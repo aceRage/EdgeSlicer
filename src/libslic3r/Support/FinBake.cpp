@@ -28,6 +28,40 @@ double fin_bake_tine_width(FinBakeTines tines, double line_width)
     return tines == FinBakeTines::Wide ? FIN_BAKE_WIDE_TINE_LINES * line_width : line_width;
 }
 
+std::vector<coordf_t> bake_layer_height_profile(const PrintObject &source, double top_z)
+{
+    std::vector<coordf_t> out;
+    const auto           &layers = source.layers();
+    if (layers.size() < 2 || top_z <= EPSILON)
+        return out;
+    const double lh = source.config().layer_height.value;
+    if (std::all_of(layers.begin() + 1, layers.end(), [lh](const Layer *l) { return std::abs(l->height - lh) < EPSILON; }))
+        return out;
+    // The profile's Z is the object's own, before the Z shrinkage compensation generate_object_layers applies.
+    const SlicingParameters &sp = source.slicing_parameters();
+    const double c      = sp.object_shrinkage_compensation_z > EPSILON ? sp.object_shrinkage_compensation_z : 1.;
+    const double bottom = layers.front()->print_z - layers.front()->height;
+    for (const Layer *l : layers) {
+        const double z0 = l->print_z - l->height - bottom;
+        if (z0 >= top_z - EPSILON)
+            break;
+        const double z1 = std::min(l->print_z - bottom, top_z);
+        out.insert(out.end(), { coordf_t(z0 / c), coordf_t(l->height), coordf_t(z1 / c), coordf_t(l->height) });
+    }
+    // The last entry must be the object's top exactly, or the slicer drops the profile.
+    if (! out.empty())
+        out[out.size() - 2] = coordf_t(top_z / c);
+    return out;
+}
+
+double bake_mesh_top(const indexed_triangle_set &mesh)
+{
+    double top = 0.;
+    for (const Vec3f &v : mesh.vertices)
+        top = std::max(top, double(v.z()));
+    return top;
+}
+
 FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &options)
 {
     FinBakeResult            res;
@@ -105,6 +139,7 @@ FinBakeResult bake_fins(const PrintObject &object, const FinBakeOptions &options
     // The mesh is in the sliced frame: XY around the object's centre (print coordinates less the instance
     // shift), Z above the bed. The same frames as the stabilizer bake (StabilizerBake.cpp).
     if (options.placement == FinBakePlacement::SeparateObject) {
+        res.layer_profile = bake_layer_height_profile(object, bake_mesh_top(res.mesh));
         const Vec2d c = unscaled(object.center_offset());
         for (Vec3f &v : res.mesh.vertices)
             v = Vec3f(v.x() + float(c.x()), v.y() + float(c.y()), v.z());
@@ -156,6 +191,9 @@ ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResu
         // The tines are one layer of the source: slice the fins at the same height.
         if (result.layer_height > 0.)
             obj->config.set_key_value("layer_height", new ConfigOptionFloat(result.layer_height));
+        // Height ranges, a variable layer height profile: the source's own layers.
+        if (! result.layer_profile.empty())
+            obj->layer_height_profile.set(result.layer_profile);
         if (result.instance_offsets.empty())
             obj->add_instance();
         for (const Vec3d &offset : result.instance_offsets) {

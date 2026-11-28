@@ -181,7 +181,14 @@ public:
         SlicingFinsPaintUnreachable,
         SlicingFinsPaintedUnpainted,
         SlicingFinsTinesSkipped,
-        SlicingFinsByObjectFootprint
+        SlicingFinsByObjectFootprint,
+        // Rib stabilizers (stabilizer_column_shape Rib): refused for the object (a raft), ribs or tines left out, painted
+        // points a rib does not reach, and the by-object clearance not seeing the ribs. Raised in posSupportMaterial;
+        // appended, one id each.
+        SlicingRibsRefused,
+        SlicingRibsLost,
+        SlicingRibsPaintUnreachable,
+        SlicingRibsByObjectFootprint
     };
 
     typedef size_t TimeStamp;

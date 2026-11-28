@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -486,6 +487,80 @@ TEST_CASE("Fin bake as a separate object", "[SupportFins][FinBake]")
             REQUIRE_FALSE(fin_po->layers().empty());
             CHECK(fb_area(fin_po->layers().front()->lslices) > 1.);
         }
+    }
+}
+
+TEST_CASE("Fin bake as a separate object slices at the source's own layers", "[SupportFins][FinBake]")
+{
+    // The source's layers are not all layer_height: a height range, or a variable layer height profile. A copied
+    // layer_height alone would put the fin object's slicing planes between the one-layer tines.
+    for (const bool profile : { false, true }) {
+        DYNAMIC_SECTION((profile ? "a variable layer height profile" : "a height range"))
+        {
+            const DynamicPrintConfig config = fb_config({ { "initial_layer_print_height", "0.3" }, { "layer_height", "0.12" } });
+            FbPrint      p;
+            ModelObject *src = fb_add(p.model, FbPart::LeaningPlate);
+            if (profile) {
+                const double h = src->instance_bounding_box(0).size().z();
+                src->layer_height_profile.set({ 0., 0.2, 8., 0.2, 14., 0.1, h, 0.1 });
+            } else {
+                DynamicPrintConfig range;
+                range.set_key_value("layer_height", new ConfigOptionFloat(0.24));
+                src->layer_config_ranges[t_layer_height_range{ 2.5, 6. }].assign_config(std::move(range));
+            }
+            fb_process(p.print, p.model, config);
+            const PrintObject &po = p.po();
+            std::vector<std::pair<double, double>> src_layers;
+            for (const Layer *l : po.layers())
+                src_layers.emplace_back(l->print_z, l->height);
+
+            FinBakeOptions opts;
+            opts.placement = FinBakePlacement::SeparateObject;
+            const FinBakeResult res = bake_fins(po, opts);
+            REQUIRE(res.error.empty());
+            REQUIRE(res.tines > 0);
+            REQUIRE(! res.layer_profile.empty());
+            ModelObject *fins_obj = apply_fin_bake(p.model, *src, res, opts);
+            REQUIRE(fins_obj != nullptr);
+            CHECK(fins_obj->layer_height_profile.get() == res.layer_profile);
+
+            Print again;
+            fb_process(again, p.model, config);
+            const PrintObject *fin_po = nullptr;
+            for (const PrintObject *o : again.objects())
+                if (o->model_object()->name == fins_obj->name)
+                    fin_po = o;
+            REQUIRE(fin_po != nullptr);
+            REQUIRE(! fin_po->layers().empty());
+            // Every layer of the fin object is a layer of the source, with its height, and every tine layer is there.
+            std::set<long long> fin_z;
+            for (const Layer *l : fin_po->layers()) {
+                fin_z.insert(std::llround(l->print_z * 1e5));
+                const auto it = std::find_if(src_layers.begin(), src_layers.end(),
+                                             [l](const std::pair<double, double> &s) { return std::abs(s.first - l->print_z) < 1e-5; });
+                INFO("fin object layer at " << l->print_z);
+                REQUIRE(it != src_layers.end());
+                CHECK(std::abs(l->height - it->second) < 1e-5);
+            }
+            size_t tine_layers = 0;
+            for (size_t i = 0; i < res.slices.size(); ++i)
+                if (! res.slices[i].tines.empty()) {
+                    ++tine_layers;
+                    CHECK(fin_z.count(std::llround(src_layers[i].first * 1e5)) == 1);
+                }
+            CHECK(tine_layers > 0);
+        }
+    }
+    SECTION("uniform layers: no profile, the layer height is enough")
+    {
+        FbPrint p;
+        fb_add(p.model, FbPart::LeaningPlate);
+        fb_process(p.print, p.model, fb_config());
+        FinBakeOptions opts;
+        opts.placement = FinBakePlacement::SeparateObject;
+        const FinBakeResult res = bake_fins(p.po(), opts);
+        REQUIRE(res.error.empty());
+        CHECK(res.layer_profile.empty());
     }
 }
 
