@@ -172,6 +172,17 @@ TEST_CASE("LazyFaceStrings reads like the vector of every value pushed", "[LowRa
     CHECK(some.size() == 0);
     CHECK_FALSE(some.has_values());
 
+    // The very first triangle carries the first value (a fully painted object, a hand-written file).
+    LazyFaceStrings first;
+    first.push_back(std::string("8"));
+    first.push_back(std::string());
+    first.push_back(std::string("C"));
+    REQUIRE(first.size() == 3);
+    CHECK(first.has_values());
+    CHECK(first[0] == "8");
+    CHECK(first[1].empty());
+    CHECK(first[2] == "C");
+
     LazyFaceStrings never;
     CHECK(never.empty());
 }
@@ -193,6 +204,7 @@ TEST_CASE("A 3MF with paint on a few triangles and an unpainted object loads as 
     REQUIRE(tri_count > 100);
     {
         TriangleSelector selector(sphere);
+        selector.set_facet(0, EnforcerBlockerType(3)); // the first triangle too
         selector.set_facet(tri_count / 2, EnforcerBlockerType(2));
         selector.set_facet(tri_count / 2 + 1, EnforcerBlockerType(3));
         selector.set_facet(tri_count - 1, EnforcerBlockerType(2));

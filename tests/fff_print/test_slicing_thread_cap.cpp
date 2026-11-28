@@ -126,7 +126,7 @@ TEST_CASE("Low RAM thread cap: a 20 mm cube slices the same on 1, 2, 4 threads a
     require_same_gcode_under_caps(CapShape::Cube);
 }
 
-TEST_CASE("Low RAM thread cap: organic tree support slices the same on 1, 2, 4 threads and uncapped", "[LowRam][ThreadCap][slow]")
+TEST_CASE("Low RAM thread cap: organic tree support slices the same on 1, 2, 4 threads and uncapped", "[LowRam][ThreadCap]")
 {
     require_same_gcode_under_caps(CapShape::OrganicDeck);
 }
