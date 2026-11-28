@@ -2393,7 +2393,7 @@ void MenuFactory::create_object_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -2482,7 +2482,7 @@ void MenuFactory::create_extra_object_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -2567,7 +2567,7 @@ void MenuFactory::create_part_menu()
     append_menu_item(menu, wxID_ANY, _L("Split"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "split_parts", nullptr,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(menu, wxID_ANY, _L("Split by painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(menu, wxID_ANY, _L("Split by painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "split_parts", nullptr,
         []() { return plater()->can_split_by_color(); }, m_parent);
     append_menu_item_image_fill(menu);
@@ -2647,7 +2647,7 @@ void MenuFactory::create_bbl_part_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -3196,7 +3196,7 @@ wxMenu* MenuFactory::multi_selection_menu()
             append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
                 [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", menu,
                 []() { return plater()->can_split(false); }, m_parent);
-            append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+            append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
                 [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", menu,
                 []() { return plater()->can_split_by_color(); }, m_parent);
 
