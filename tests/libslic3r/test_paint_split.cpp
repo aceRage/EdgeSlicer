@@ -18,6 +18,7 @@
 #include <libslic3r/TriangleSelector.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -2811,8 +2812,26 @@ TEST_CASE("Paint split R3: the gate off is R2's claim whatever its other setting
     const PaintSplitClaim b    = paint_split_nearest_cutter(part, f.region, f.comp, off2);
     REQUIRE(!a.mesh.indices.empty());
     CHECK(a.key == b.key);
-    CHECK(a.mesh.vertices == b.mesh.vertices);
-    CHECK(a.mesh.indices == b.mesh.indices);
+    // The same triangles (the threads may hand them over in another order).
+    auto tris = [](const indexed_triangle_set& its) {
+        std::vector<std::array<float, 9>> out;
+        for (const Vec3i32& t : its.indices) {
+            int r = 0;
+            for (int q = 1; q < 3; ++q)
+                if (std::lexicographical_compare(its.vertices[t[q]].data(), its.vertices[t[q]].data() + 3, its.vertices[t[r]].data(),
+                                                 its.vertices[t[r]].data() + 3))
+                    r = q;
+            std::array<float, 9> a;
+            for (int q = 0; q < 3; ++q)
+                for (int d = 0; d < 3; ++d)
+                    a[size_t(3 * q + d)] = its.vertices[t[(r + q) % 3]][d];
+            out.push_back(a);
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    CHECK(a.mesh.indices.size() == b.mesh.indices.size());
+    CHECK(tris(a.mesh) == tris(b.mesh));
     // On, it is another claim (and another key).
     PaintSplitSkinParams on;
     const PaintSplitClaim c = paint_split_nearest_cutter(part, f.region, f.comp, on);
