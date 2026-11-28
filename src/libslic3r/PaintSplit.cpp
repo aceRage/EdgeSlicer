@@ -570,9 +570,10 @@ PaintSplitRegion paint_split_region(const indexed_triangle_set& mesh, const Tria
                 drop[size_t(c)] = 1;
                 ++r.specks_dropped;
             }
+        // Unpainted surface only: specks alone are no body worth keeping.
         bool rest_left = false;
         for (size_t f = 0; f < nf && !rest_left; ++f)
-            rest_left = comp[f] < 0 || drop[size_t(comp[f])];
+            rest_left = comp[f] < 0;
         if (!rest_left) {
             const int big = int(std::max_element(a.begin(), a.end()) - a.begin());
             drop[size_t(big)] = 1;

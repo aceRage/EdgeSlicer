@@ -2676,17 +2676,88 @@ TEST_CASE("Paint split R4: touching colour patches come off in one pass, each it
                                  << m.loose.size() << " rest piece(s)");
 }
 
-// The R4 knob measurement (run by hand on the owner's figure, PAINT_SPLIT_GRINCH): what Advanced's "Smooth along the
-// skin" and "Fused-neighbour cone" change on the biggest colour patches. Per region and setting: how far the cut face
-// moves against the defaults (mean, 95th percentile, max, share of its vertices moved over 0.1 and 0.2 mm), the
-// roughness next to the skin and the claim's time. PAINT_SPLIT_KNOBS_N limits the regions (default 6).
-TEST_CASE("Paint split R4: Advanced knob measurement", "[.][PaintSplitKnobs]")
+// The R4 knob measurement (run by hand): what Advanced's "Smooth along the skin" and "Fused-neighbour cone" change. Per
+// region and setting: how far the cut face moves against the defaults (mean, 95th percentile, max, share of its vertices
+// moved over 0.1 and 0.2 mm), the roughness next to the skin and the claim's time. Always on the R2 wavy band and the R3
+// fused leg; with PAINT_SPLIT_GRINCH also on the owner's figure's biggest colour patches (PAINT_SPLIT_KNOBS_N, default 6).
+namespace {
+void ps_measure_knobs(const std::string& name, const indexed_triangle_set& mesh, const PaintSplitRegion& r, int comp)
 {
-    const char* path = std::getenv("PAINT_SPLIT_GRINCH");
-    if (path == nullptr || *path == 0) {
-        WARN("PAINT_SPLIT_GRINCH not set");
+    const PaintSplitPart part = paint_split_prepare_part(mesh);
+    if (!part.ok) {
+        WARN(name << ": the part could not be prepared");
         return;
     }
+    const AABBMesh skin_tree(part.mesh);
+    struct Setting { const char* name; double skin; double cone; };
+    const std::vector<Setting> settings = { { "default (skin 0.75, cone 75)", 0.75, 75. },
+                                            { "skin 0", 0., 75. }, { "skin 0.5", 0.5, 75. }, { "skin 1", 1., 75. },
+                                            { "cone 30", 0.75, 30. }, { "cone 120", 0.75, 120. }, { "cone 179", 0.75, 179. },
+                                            { "cone off (180)", 0.75, 180. } };
+    indexed_triangle_set      base_face;
+    std::unique_ptr<AABBMesh> base_tree;
+    for (const Setting& st : settings) {
+        PaintSplitSkinParams p;
+        p.skin_smoothing = st.skin;
+        p.cone_deg       = st.cone;
+        const auto                              t0    = std::chrono::steady_clock::now();
+        const PaintSplitClaim                   cl    = paint_split_nearest_cutter(part, r, comp, p);
+        const double                            secs  = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const std::vector<indexed_triangle_set> faces = paint_split_claim_cut_surfaces(part.mesh, { &cl });
+        const indexed_triangle_set              face  = faces.empty() ? indexed_triangle_set() : faces.front();
+        const double rough_skin = ps_roughness_band(face, skin_tree, 0., 0.3), rough_near = ps_roughness_band(face, skin_tree, 0.3, 1.);
+        if (!base_tree) {
+            base_face = face;
+            if (base_face.indices.empty()) {
+                WARN(name << ": no cut face");
+                return;
+            }
+            base_tree = std::make_unique<AABBMesh>(base_face);
+            WARN(name << " " << st.name << ": face " << face.indices.size() << " tris, roughness 0-0.3 mm " << rough_skin << " deg, 0.3-1 mm "
+                      << rough_near << " deg, voxel " << cl.stats.voxel << " / " << cl.stats.near_skin_voxel << " mm, " << secs << " s");
+            continue;
+        }
+        std::vector<double> d;
+        d.reserve(face.vertices.size());
+        for (const Vec3f& v : face.vertices)
+            d.push_back(std::sqrt(base_tree->squared_distance(v.cast<double>())));
+        std::sort(d.begin(), d.end());
+        double sum = 0.;
+        size_t over01 = 0, over02 = 0;
+        for (double x : d) {
+            sum += x;
+            over01 += x > 0.1;
+            over02 += x > 0.2;
+        }
+        const double n = double(std::max<size_t>(1, d.size()));
+        WARN(name << " " << st.name << ": moved mean " << (d.empty() ? 0. : sum / n) << " mm, p95 " << (d.empty() ? 0. : d[size_t(0.95 * (n - 1))])
+                  << " mm, max " << (d.empty() ? 0. : d.back()) << " mm; " << 100. * double(over01) / n << " % over 0.1 mm, "
+                  << 100. * double(over02) / n << " % over 0.2 mm; roughness 0-0.3 mm " << rough_skin << " deg, 0.3-1 mm " << rough_near
+                  << " deg; " << secs << " s");
+    }
+}
+} // namespace
+
+TEST_CASE("Paint split R4: Advanced knob measurement", "[.][PaintSplitKnobs]")
+{
+    {
+        // R2's wavy band round a cylinder (the skin smoothing fixture).
+        const indexed_triangle_set cyl = ps_ring_cylinder(10., 0., 40., 40, 48);
+        const PaintSplitRegion     r   = paint_split_region(cyl, ps_mask_where(cyl, [](int, const Vec3d& g) {
+            const double th = std::atan2(g.y(), g.x());
+            return std::hypot(g.x(), g.y()) > 5. && g.z() > 16. + 2. * std::sin(3. * th) && g.z() < 24.;
+        }));
+        REQUIRE(r.error == PaintSplitError::None);
+        ps_measure_knobs("band", cyl, r, 0);
+    }
+    {
+        // R3's leg fused into a sack (the cone fixture).
+        const PsFusedLeg f = ps_fused_leg();
+        ps_measure_knobs("fused leg", f.mesh, f.region, f.comp);
+    }
+    const char* path = std::getenv("PAINT_SPLIT_GRINCH");
+    if (path == nullptr || *path == 0)
+        return;
     const char*  nenv = std::getenv("PAINT_SPLIT_KNOBS_N");
     const size_t nmax = nenv != nullptr && *nenv != 0 ? size_t(std::atoi(nenv)) : 6;
     DynamicPrintConfig        config;
@@ -2701,7 +2772,7 @@ TEST_CASE("Paint split R4: Advanced knob measurement", "[.][PaintSplitKnobs]")
     REQUIRE(mv != nullptr);
     const TriangleMesh&                           tm    = mv->mesh();
     const TriangleSelector::TriangleSplittingData paint = mv->mmu_segmentation_facets.get_data();
-    WARN("facets " << tm.its.indices.size());
+    WARN("facets " << tm.its.indices.size() << ", open edges " << its_num_open_edges(tm.its));
 
     // The biggest connected patches of every colour (what Pick colour takes per click).
     struct Patch { double area; int state; TriangleSelector::TriangleSplittingData mask; };
@@ -2738,63 +2809,25 @@ TEST_CASE("Paint split R4: Advanced knob measurement", "[.][PaintSplitKnobs]")
     if (patches.size() > nmax)
         patches.resize(nmax);
     REQUIRE(!patches.empty());
-
-    const PaintSplitPart part = paint_split_prepare_part(tm.its);
-    REQUIRE(part.ok);
-    const AABBMesh skin_tree(part.mesh);
-    struct Setting { const char* name; double skin; double cone; };
-    const std::vector<Setting> settings = { { "default (skin 0.75, cone 75)", 0.75, 75. },
-                                            { "skin 0", 0., 75. }, { "skin 0.5", 0.5, 75. }, { "skin 1", 1., 75. },
-                                            { "cone 30", 0.75, 30. }, { "cone 120", 0.75, 120. }, { "cone 179", 0.75, 179. },
-                                            { "cone off (180)", 0.75, 180. } };
     for (size_t ri = 0; ri < patches.size(); ++ri) {
         const PaintSplitRegion r = paint_split_region(tm.its, patches[ri].mask);
         if (r.error != PaintSplitError::None || r.num_components() == 0) {
-            WARN("region " << ri + 1 << ": " << paint_split_error_message(r.error));
+            std::string why;
+            try {
+                extract_color_patches(tm.its, patches[ri].mask);
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            WARN("region " << ri + 1 << ": " << paint_split_error_message(r.error) << " (" << why << "; repair needed " << r.repair.needed
+                           << ", ok " << r.repair.ok << ", non-manifold edges " << r.repair.nonmanifold_edges << ")");
             continue;
         }
         int comp = 0;
         for (int k = 1; k < int(r.num_components()); ++k)
             if (r.area[size_t(k)] > r.area[size_t(comp)])
                 comp = k;
-        indexed_triangle_set base_face;
-        std::unique_ptr<AABBMesh> base_tree;
-        for (const Setting& st : settings) {
-            PaintSplitSkinParams p;
-            p.skin_smoothing = st.skin;
-            p.cone_deg       = st.cone;
-            const auto                 t0   = std::chrono::steady_clock::now();
-            const PaintSplitClaim      cl   = paint_split_nearest_cutter(part, r, comp, p);
-            const double               secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            const std::vector<indexed_triangle_set> faces = paint_split_claim_cut_surfaces(part.mesh, { &cl });
-            const indexed_triangle_set              face  = faces.empty() ? indexed_triangle_set() : faces.front();
-            const double rough_skin = ps_roughness_band(face, skin_tree, 0., 0.3), rough_near = ps_roughness_band(face, skin_tree, 0.3, 1.);
-            if (!base_tree) {
-                base_face = face;
-                base_tree = std::make_unique<AABBMesh>(base_face);
-                WARN("region " << ri + 1 << " (state " << patches[ri].state << ", " << patches[ri].area << " mm2, " << r.loops[size_t(comp)].size()
-                               << " edge(s)) " << st.name << ": face " << face.indices.size() << " tris, roughness 0-0.3 mm " << rough_skin
-                               << " deg, 0.3-1 mm " << rough_near << " deg, voxel " << cl.stats.voxel << " / " << cl.stats.near_skin_voxel
-                               << " mm, " << secs << " s");
-                continue;
-            }
-            std::vector<double> d;
-            d.reserve(face.vertices.size());
-            for (const Vec3f& v : face.vertices)
-                d.push_back(std::sqrt(base_tree->squared_distance(v.cast<double>())));
-            std::sort(d.begin(), d.end());
-            double sum = 0.;
-            size_t over01 = 0, over02 = 0;
-            for (double x : d) {
-                sum += x;
-                over01 += x > 0.1;
-                over02 += x > 0.2;
-            }
-            const double n = double(std::max<size_t>(1, d.size()));
-            WARN("region " << ri + 1 << " " << st.name << ": moved mean " << (d.empty() ? 0. : sum / n) << " mm, p95 "
-                           << (d.empty() ? 0. : d[size_t(0.95 * (n - 1))]) << " mm, max " << (d.empty() ? 0. : d.back()) << " mm; "
-                           << 100. * double(over01) / n << " % over 0.1 mm, " << 100. * double(over02) / n << " % over 0.2 mm; roughness 0-0.3 mm "
-                           << rough_skin << " deg, 0.3-1 mm " << rough_near << " deg; " << secs << " s");
-        }
+        ps_measure_knobs("grinch region " + std::to_string(ri + 1) + " (state " + std::to_string(patches[ri].state) + ", " +
+                             std::to_string(int(patches[ri].area)) + " mm2, " + std::to_string(r.loops[size_t(comp)].size()) + " edges)",
+                         tm.its, r, comp);
     }
 }
