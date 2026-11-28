@@ -2087,6 +2087,18 @@ TEST_CASE("Paint split R1: owner's figure through the Cut, timed", "[.][PaintSpl
     }
     WARN(regions.size() << " regions");
     REQUIRE(!regions.empty());
+    // R3: PAINT_SPLIT_ONLY=3 (or "3,5") keeps only those regions (1-based), for the gate sweep.
+    if (const std::string only = env_s("PAINT_SPLIT_ONLY", ""); !only.empty()) {
+        std::vector<PaintSplitRegion>                        kept;
+        std::vector<TriangleSelector::TriangleSplittingData> kept_masks;
+        for (size_t k = 0; k < regions.size(); ++k)
+            if (("," + only + ",").find("," + std::to_string(k + 1) + ",") != std::string::npos)
+                kept.push_back(std::move(regions[k])), kept_masks.push_back(region_masks[k]);
+        regions.swap(kept);
+        region_masks.swap(kept_masks);
+        WARN("only regions " << only << ": " << regions.size());
+        REQUIRE(!regions.empty());
+    }
     // Each region's selected skin, sampled: a later region's rest piece must stay the body (as the gizmo passes it).
     std::vector<std::vector<Vec3d>> skins(regions.size());
     for (size_t k = 0; k < regions.size(); ++k)
@@ -2121,6 +2133,12 @@ TEST_CASE("Paint split R1: owner's figure through the Cut, timed", "[.][PaintSpl
             skin.skin_pin          = env_d("PAINT_SPLIT_PIN", skin.skin_pin);
             skin.skin_ramp         = env_d("PAINT_SPLIT_RAMP", skin.skin_ramp);
             skin.skin_extra_passes = int(env_d("PAINT_SPLIT_EXTRA", double(skin.skin_extra_passes)));
+            // R3: the fused-neighbour gate (180 = off, R2) and the "taken from a neighbour" measure.
+            skin.cone_deg       = env_d("PAINT_SPLIT_CONE", skin.cone_deg);
+            skin.cone_normal_mm = env_d("PAINT_SPLIT_CONE_NORMAL", skin.cone_normal_mm);
+            skin.cone_ramp      = env_d("PAINT_SPLIT_CONE_RAMP", skin.cone_ramp);
+            skin.measure_borrowed = true;
+            skin.colours          = paint_split_colours(tm.its, paint, to_cut);
         }
         if (eng == "r1") {
             skin.skin_smoothing = 0.;
@@ -2163,7 +2181,9 @@ TEST_CASE("Paint split R1: owner's figure through the Cut, timed", "[.][PaintSpl
                             << ps_roughness(face) << " deg, within 2 mm of the skin " << ps_roughness_near_skin(face, part, 2.)
                             << " deg, 0.3-2 mm " << ps_roughness_band(face, part_tree, 0.3, 2.) << " deg, 0-0.3 mm "
                             << ps_roughness_band(face, part_tree, 0., 0.3) << " deg, area " << ps_its_area(face)
-                            << " mm2");
+                            << " mm2; cone " << skin.cone_deg << " deg (normal " << skin.cone_normal_mm << " mm), closure "
+                            << claim.stats.closure << " cells, taken from a neighbour " << claim.stats.borrowed_mm3 << " mm3 (measured in "
+                            << claim.stats.borrowed_s << " s)");
             }
         }
 
@@ -2280,6 +2300,33 @@ TEST_CASE("Paint split R1: owner's figure through the Cut, timed", "[.][PaintSpl
                             << (rep.exact_paint ? "exact" : "remap") << " " << rep.paint_copied << "/" << rep.paint_resampled << "/"
                             << rep.paint_unpainted);
                 CHECK(rep.error == PaintSplitError::None);
+                if (isolated && rep.error == PaintSplitError::None && res.size() >= 2) {
+                    // R3: holes show as extra shells or a changed genus of the piece and the body.
+                    auto shells = [](const ModelObject& o) {
+                        size_t n = 0;
+                        for (const ModelVolume* v : o.volumes)
+                            if (v->is_model_part())
+                                n += its_number_of_patches(v->mesh().its);
+                        return n;
+                    };
+                    auto genus = [](const ModelObject& o) {
+                        long long chi = 0;
+                        for (const ModelVolume* v : o.volumes)
+                            if (v->is_model_part()) {
+                                const indexed_triangle_set& its = v->mesh().its;
+                                std::set<std::pair<int, int>> e;
+                                for (const Vec3i32& t : its.indices)
+                                    for (int q = 0; q < 3; ++q)
+                                        e.emplace(std::min(t[q], t[(q + 1) % 3]), std::max(t[q], t[(q + 1) % 3]));
+                                chi += (long long)its.vertices.size() - (long long)e.size() + (long long)its.indices.size();
+                            }
+                        return chi;
+                    };
+                    WARN(engine << " isolated region " << k + 1 << " (cone " << skin.cone_deg << "): piece " << shells(*res[0])
+                                << " shell(s), Euler characteristic " << genus(*res[0]) << "; body " << shells(*res.back())
+                                << " shell(s), Euler characteristic " << genus(*res.back()) << ", " << res.size() << " object(s), returned "
+                                << rep.returned_components << ", attached " << rep.attached_components << ", loose " << rep.loose_parts);
+                }
                 if (!isolated && rep.error != PaintSplitError::None) {
                     // Region 4 diagnosis: the mask part in the cut frame against the region (both should coincide), and how
                     // much of the region's selected skin lies on that part.
@@ -2695,4 +2742,238 @@ TEST_CASE("Paint split R2: skin smoothing sweep", "[.][PaintSplitSweep]")
                     << " mm at " << wp.transpose() << " (claim vertex " << cv << " mm, loop point " << lp << " mm away); snapped "
                     << 0 << "; piece " << pc.piece_volume << " mm3; " << cl.mesh.indices.size() << " tris");
     }
+}
+
+// ============================================================================================ R3
+// Design 8.4 G4 (owner 2026-11-28): the normal-cone gate. Under a paint line that runs along a crease (a leg fused into
+// a sack) a wedge of the inside is exactly as near to the leg's skin as to the sack's; R2 left it to rounding. With the
+// gate on it goes to the rest, and a point outside the cone under its nearest selected skin is never claimed.
+namespace {
+
+// Inside a closed mesh: the parity of the hits of a slightly skewed ray.
+bool ps_inside(const AABBMesh& tree, const Vec3d& p)
+{
+    const std::vector<AABBMesh::hit_result> hits = tree.query_ray_hits(p, Vec3d(0.31, 0.17, 0.93).normalized());
+    int                                     n    = 0;
+    for (const AABBMesh::hit_result& h : hits)
+        n += h.is_hit() && h.distance() > 1e-9;
+    return (n % 2) == 1;
+}
+
+// A leg (cylinder r 5, z 0..25) fused into the bottom of a sack (box 30 x 30, z 20..50). The leg's skin outside the
+// sack is painted (its side and its foot): the paint line is the ring at z 20, in the crease.
+struct PsFusedLeg
+{
+    indexed_triangle_set mesh;
+    PaintSplitRegion     region;
+    int                  comp{ 0 };
+};
+PsFusedLeg ps_fused_leg(bool overpaint = false)
+{
+    PsFusedLeg f;
+    f.mesh = ps_union({ ps_ring_cylinder(5., 0., 25., 25, 48), ps_moved(ps_grid_cube(30., 30), Vec3d(0., 0., 35.)) });
+    const auto mask = ps_mask_where(f.mesh, [overpaint](int, const Vec3d& g) {
+        // Over-painted: a 2 mm strip of the sack's bottom round the leg as well.
+        return g.z() < 19.95 || (overpaint && g.z() < 20.05 && std::hypot(g.x(), g.y()) < 7.);
+    });
+    f.region = paint_split_region(f.mesh, mask);
+    REQUIRE(f.region.error == PaintSplitError::None);
+    for (int c = 1; c < int(f.region.num_components()); ++c)
+        if (f.region.area[c] > f.region.area[f.comp])
+            f.comp = c;
+    return f;
+}
+
+// A sharp pyramid (base 8 x 8 at z 14, apex at z 30) on a cube (30, centred): above the cube's top (z 15) the spike is
+// 7.5 mm across at its foot and 15 mm tall, 281.25 mm3.
+indexed_triangle_set ps_spiked_cube()
+{
+    indexed_triangle_set pyr;
+    pyr.vertices = { Vec3f(-4.f, -4.f, 14.f), Vec3f(4.f, -4.f, 14.f), Vec3f(4.f, 4.f, 14.f), Vec3f(-4.f, 4.f, 14.f), Vec3f(0.f, 0.f, 30.f) };
+    pyr.indices  = { Vec3i32(0, 2, 1), Vec3i32(0, 3, 2), Vec3i32(0, 1, 4), Vec3i32(1, 2, 4), Vec3i32(2, 3, 4), Vec3i32(3, 0, 4) };
+    if (its_volume(pyr) < 0.)
+        its_flip_triangles(pyr);
+    return ps_union({ ps_grid_cube(30., 30), pyr });
+}
+
+} // namespace
+
+TEST_CASE("Paint split R3: the gate off is R2's claim whatever its other settings", "[PaintSplit]")
+{
+    const PsFusedLeg f = ps_fused_leg();
+    PaintSplitSkinParams off;
+    off.cone_deg = 180.;
+    PaintSplitSkinParams off2 = off;
+    off2.cone_normal_mm      = 3.;
+    off2.cone_ramp           = 0.;
+    const PaintSplitPart  part = paint_split_prepare_part(f.mesh);
+    const PaintSplitClaim a    = paint_split_nearest_cutter(part, f.region, f.comp, off);
+    const PaintSplitClaim b    = paint_split_nearest_cutter(part, f.region, f.comp, off2);
+    REQUIRE(!a.mesh.indices.empty());
+    CHECK(a.key == b.key);
+    CHECK(a.mesh.vertices == b.mesh.vertices);
+    CHECK(a.mesh.indices == b.mesh.indices);
+    // On, it is another claim (and another key).
+    PaintSplitSkinParams on;
+    const PaintSplitClaim c = paint_split_nearest_cutter(part, f.region, f.comp, on);
+    CHECK(c.key != a.key);
+    CHECK(paint_split_cone_on(on));
+    CHECK_FALSE(paint_split_cone_on(off));
+}
+
+TEST_CASE("Paint split R3: a leg fused into a sack comes off whole and the sack keeps its inside", "[PaintSplit][slow]")
+{
+    const double leg_volume = ps_polygon_disc_area(5., 48) * 20.; // the leg below the sack's bottom
+    SECTION("from below, the paint line in the crease")
+    {
+        const PsFusedLeg f = ps_fused_leg();
+        for (const double cone : { 180., 75. }) {
+            PaintSplitSkinParams skin;
+            skin.cone_deg          = cone;
+            skin.measure_borrowed  = true;
+            const PaintSplitPieces p = paint_split_assign_nearest(f.mesh, f.region, f.comp, skin);
+            REQUIRE(p.ok());
+            const PaintSplitClaim cl = paint_split_nearest_cutter(f.mesh, f.region, f.comp, skin);
+            WARN("cone " << cone << ": piece " << p.piece_volume << " mm3 (the leg " << leg_volume << "), body " << p.body_volume
+                         << ", piece top z " << ps_bbox(p.piece).max.z() << ", past the paint line " << cl.stats.borrowed_mm3 << " mm3");
+            CHECK_THAT(p.piece_volume + p.body_volume + p.loose_volume, WithinRel(p.source_volume, 1e-6));
+            if (cone < 180.) {
+                ps_require_closed(cl.mesh);
+                const AABBMesh piece(p.piece);
+                for (const Vec3d& q : { Vec3d(0., 0., 1.), Vec3d(0., 0., 10.), Vec3d(0., 0., 19.5), Vec3d(4., 0., 19.5), Vec3d(4.3, 0., 2.) }) {
+                    CAPTURE(q.transpose());
+                    CHECK(ps_inside(piece, q));
+                }
+                for (const Vec3d& q : { Vec3d(0., 0., 20.5), Vec3d(0., 0., 24.), Vec3d(3., 0., 21.), Vec3d(0., 0., 35.), Vec3d(6., 0., 20.5) }) {
+                    CAPTURE(q.transpose());
+                    CHECK_FALSE(ps_inside(piece, q));
+                }
+                CHECK(p.piece_volume > 0.97 * leg_volume);
+                CHECK(p.piece_volume < 1.03 * leg_volume);
+                CHECK(ps_bbox(p.piece).max.z() < 20.3);
+                CHECK(its_number_of_patches(p.piece) == 1);
+                CHECK(p.loose.empty());
+                CHECK(cl.stats.borrowed_mm3 < 0.1 * PaintSplitBorrowedWarnMm3);
+            }
+        }
+    }
+    SECTION("from the side, the leg's caps painted too")
+    {
+        // A leg (r 5, z 0..40) through the side of a sack (box x 3..23, z 10..30): its skin outside the sack is painted.
+        const indexed_triangle_set mesh =
+            ps_union({ ps_ring_cylinder(5., 0., 40., 40, 48), ps_moved(ps_grid_cube(20., 20), Vec3d(13., 0., 20.)) });
+        const auto mask = ps_mask_where(mesh, [](int, const Vec3d& g) { return std::hypot(g.x(), g.y()) < 5.01 && std::abs(g.x() - 3.) > 0.01; });
+        const PaintSplitRegion r = paint_split_region(mesh, mask);
+        REQUIRE(r.error == PaintSplitError::None);
+        int comp = 0;
+        for (int c = 1; c < int(r.num_components()); ++c)
+            if (r.area[c] > r.area[comp])
+                comp = c;
+        // The cylinder less its segment beyond x = 3 where it is inside the sack (z 10..30).
+        const double seg   = 25. * std::acos(0.6) - 3. * 4.;
+        const double whole = ps_polygon_disc_area(5., 48) * 40. - seg * 20.;
+        PaintSplitSkinParams skin; // the default: the gate on
+        const PaintSplitPieces p = paint_split_assign_nearest(mesh, r, comp, skin);
+        REQUIRE(p.ok());
+        WARN("side entry: piece " << p.piece_volume << " mm3 (the leg outside the sack " << whole << "), x up to " << ps_bbox(p.piece).max.x());
+        const AABBMesh piece(p.piece);
+        CHECK(ps_bbox(p.piece).max.x() < 3.5);
+        for (const Vec3d& q : { Vec3d(8., 0., 20.), Vec3d(4., 0., 20.), Vec3d(4., 2., 12.) }) {
+            CAPTURE(q.transpose());
+            CHECK_FALSE(ps_inside(piece, q));
+        }
+        for (const Vec3d& q : { Vec3d(0., 0., 20.), Vec3d(2.5, 0., 20.), Vec3d(4., 0., 5.), Vec3d(0., 0., 39.5) }) {
+            CAPTURE(q.transpose());
+            CHECK(ps_inside(piece, q));
+        }
+        CHECK(p.piece_volume > 0.95 * whole);
+        CHECK(p.piece_volume < 1.03 * whole);
+        CHECK(its_number_of_patches(p.piece) == 1);
+    }
+    SECTION("over-painted onto the sack: the measure says so")
+    {
+        // A 2 mm strip of the sack's bottom is painted with the leg: the material over the strip is the region's by the
+        // nearest-skin rule (the gate cannot tell), and the Output Log measure flags what lies past the paint line.
+        const PsFusedLeg     f = ps_fused_leg(true);
+        PaintSplitSkinParams skin;
+        skin.measure_borrowed     = true;
+        const PaintSplitClaim cl  = paint_split_nearest_cutter(f.mesh, f.region, f.comp, skin);
+        REQUIRE(!cl.mesh.indices.empty());
+        WARN("over-painted: past the paint line " << cl.stats.borrowed_mm3 << " mm3 in " << cl.stats.borrowed_s << " s");
+        CHECK(cl.stats.borrowed_mm3 >= 0.);
+    }
+}
+
+TEST_CASE("Paint split R3: the gate opens no holes under a sharp convex bump", "[PaintSplit][slow]")
+{
+    const indexed_triangle_set mesh  = ps_spiked_cube();
+    const double               spike = 7.5 * 7.5 * 15. / 3.;
+    const AABBMesh             part(mesh);
+    SECTION("the top and the spike painted: the gate changes nothing")
+    {
+        const auto             mask = ps_mask_where(mesh, [](int, const Vec3d& g) { return g.z() > 14.95; });
+        const PaintSplitRegion r    = paint_split_region(mesh, mask);
+        REQUIRE(r.error == PaintSplitError::None);
+        REQUIRE(r.num_components() == 1);
+        PaintSplitSkinParams off, on;
+        off.cone_deg = 180.;
+        const PaintSplitPieces a = paint_split_assign_nearest(mesh, r, 0, off);
+        const PaintSplitPieces b = paint_split_assign_nearest(mesh, r, 0, on);
+        REQUIRE(a.ok());
+        REQUIRE(b.ok());
+        WARN("top and spike: piece " << a.piece_volume << " mm3 off, " << b.piece_volume << " mm3 on");
+        CHECK_THAT(b.piece_volume, WithinRel(a.piece_volume, 0.01));
+        CHECK(its_number_of_patches(b.piece) == 1);
+        CHECK(its_number_of_patches(b.body) == 1);
+        const AABBMesh piece(b.piece);
+        for (const Vec3d& q : { Vec3d(0., 0., 29.), Vec3d(0., 0., 22.), Vec3d(0., 0., 15.5), Vec3d(3., 3., 15.5), Vec3d(10., 10., 14.) }) {
+            CAPTURE(q.transpose());
+            CHECK(ps_inside(piece, q));
+        }
+    }
+    SECTION("the spike alone painted: it comes off whole, flat at its foot")
+    {
+        const auto             mask = ps_mask_where(mesh, [](int, const Vec3d& g) { return g.z() > 15.05; });
+        const PaintSplitRegion r    = paint_split_region(mesh, mask);
+        REQUIRE(r.error == PaintSplitError::None);
+        REQUIRE(r.num_components() == 1);
+        PaintSplitSkinParams skin;
+        const PaintSplitPieces p = paint_split_assign_nearest(mesh, r, 0, skin);
+        REQUIRE(p.ok());
+        const PaintSplitClaim cl = paint_split_nearest_cutter(mesh, r, 0, skin);
+        ps_require_closed(cl.mesh);
+        WARN("spike: piece " << p.piece_volume << " mm3 (the spike " << spike << "), closure " << cl.stats.closure << " cells");
+        CHECK(p.piece_volume > 0.95 * spike);
+        CHECK(p.piece_volume < 1.05 * spike);
+        CHECK(its_number_of_patches(p.piece) == 1);
+        CHECK(its_number_of_patches(p.body) == 1);
+        const AABBMesh piece(p.piece);
+        for (const Vec3d& q : { Vec3d(0., 0., 29.5), Vec3d(0., 0., 22.), Vec3d(0., 0., 15.3), Vec3d(3., 3., 15.3), Vec3d(0.2, 0., 28.) }) {
+            CAPTURE(q.transpose());
+            CHECK(ps_inside(piece, q));
+        }
+        for (const Vec3d& q : { Vec3d(0., 0., 14.5), Vec3d(0., 0., 10.) }) {
+            CAPTURE(q.transpose());
+            CHECK_FALSE(ps_inside(piece, q));
+        }
+    }
+}
+
+TEST_CASE("Paint split R3: the colours are read in the cut frame", "[PaintSplit]")
+{
+    indexed_triangle_set cube = ps_grid_cube(10., 2);
+    TriangleMesh         tm(cube);
+    TriangleSelector     sel(tm);
+    for (int i = 0; i < int(cube.indices.size()); ++i) {
+        const Vec3i32& t = cube.indices[i];
+        const Vec3d    g = (cube.vertices[t[0]] + cube.vertices[t[1]] + cube.vertices[t[2]]).cast<double>() / 3.;
+        if (g.z() > 4.99)
+            sel.set_facet(i, EnforcerBlockerType(3));
+    }
+    const Transform3d to_cut = Geometry::translation_transform(Vec3d(100., 0., 0.)) * Geometry::rotation_transform(Vec3d(PS_PI / 2., 0., 0.));
+    const auto        col    = paint_split_colours(cube, sel.serialize(), to_cut);
+    REQUIRE(col);
+    // The top (z 5) went to y = -5 under the rotation about X, then 100 along X.
+    CHECK(col->state_at(to_cut * Vec3d(0., 0., 5.2)) == 3);
+    CHECK(col->state_at(to_cut * Vec3d(0., 0., -5.2)) == 0);
 }

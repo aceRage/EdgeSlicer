@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 
 namespace Slic3r { namespace GUI {
@@ -90,6 +91,13 @@ void PaintSplitJob::process(Ctl &ctl)
         keep.components.push_back(p.component);
         keep.claims.push_back(p.claim);
     }
+    // R3: the colours for the "taken from a neighbour" measure, when a claim is still to be computed (Show cut's carry it).
+    if (keep.skin.measure_borrowed && !keep.skin.colours &&
+        std::any_of(keep.claims.begin(), keep.claims.end(), [](const std::shared_ptr<const PaintSplitClaim> &c) { return !c; })) {
+        const ModelVolume *mv     = source->volumes[size_t(m_plan.mask_volume_idx)];
+        const Transform3d  to_cut = source->instances[size_t(m_plan.instance)]->get_transformation().get_matrix_no_offset() * mv->get_matrix();
+        keep.skin.colours         = paint_split_colours(mv->mesh().its, mv->mmu_segmentation_facets.get_data(), to_cut);
+    }
     const auto             t_start = std::chrono::steady_clock::now();
     Cut                    cut(source, m_plan.instance, Transform3d::Identity(), attrs);
     PaintSplitReport       rep;
@@ -105,6 +113,10 @@ void PaintSplitJob::process(Ctl &ctl)
     for (size_t k = 0; k < m_plan.pieces.size() && k < rep.region_times.size(); ++k) {
         const PaintSplitTimes &t = rep.region_times[k];
         m_log.push_back(GUI::format(_u8L("%1%: field %2% s, cut %3% s"), m_plan.pieces[k].label, secs(t.field + t.mesh + t.smooth), secs(t.cut)));
+        // R3 (design 8.4 G4): the cut still reaches past the paint line into a differently coloured neighbour.
+        if (k < rep.region_claims.size() && rep.region_claims[k].borrowed_mm3 > PaintSplitBorrowedWarnMm3)
+            m_log.push_back(GUI::format(_u8L("%1% takes about %2% mm³ past its paint line from a differently coloured neighbour. A Depth keeps it with the neighbour."),
+                                        m_plan.pieces[k].label, int(std::lround(rep.region_claims[k].borrowed_mm3))));
     }
     m_log.push_back(GUI::format(_u8L("All regions: repair %1% s, field %2% s, cut %3% s, paint %4% s, rest %5% s; %6% of %7% cut(s) from Show cut"),
                                 secs(rep.times.repair), secs(rep.times.field + rep.times.mesh + rep.times.smooth), secs(rep.times.cut),

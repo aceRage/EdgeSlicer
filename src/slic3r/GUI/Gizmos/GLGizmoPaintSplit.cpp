@@ -159,13 +159,14 @@ bool GLGizmoPaintSplit::defer_close(std::function<void()> close)
 
 void GLGizmoPaintSplit::on_save(cereal::BinaryOutputArchive &ar) const
 {
-    // Version 5 (R2): the second float after the hole fill (the unused Lip angle's slot) is Smooth along the skin.
-    // Version 4 (R1): the third is Smooth cut face. Version 3 (nearest skin): the first is Depth (0 = unlimited), the
-    // other two were kept for the layout. Version 2 held Follow paint's Depth, Lip angle and Smoothing.
-    const int      version = 5;
+    // Version 6 (R3): the fused-neighbour cone follows, last. Version 5 (R2): the second float after the hole fill (the
+    // unused Lip angle's slot) is Smooth along the skin. Version 4 (R1): the third is Smooth cut face. Version 3 (nearest
+    // skin): the first is Depth (0 = unlimited), the other two were kept for the layout. Version 2 held Follow paint's
+    // Depth, Lip angle and Smoothing.
+    const int      version = 6;
     const uint64_t object  = uint64_t(m_committed_object);
     ar(version, object, m_committed, m_picked_filament, int(m_mode), int(m_style), m_fill_holes_pct, m_depth, m_skin_smoothing, m_smoothing,
-       m_snap_to_bed, m_keep_as_parts);
+       m_snap_to_bed, m_keep_as_parts, m_cone_deg);
 }
 
 void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
@@ -180,6 +181,11 @@ void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
         m_smoothing = std::clamp(c, 0.f, 1.f);
     if (version >= 5)
         m_skin_smoothing = std::clamp(b, 0.f, 1.f);
+    if (version >= 6) {
+        float cone = 75.f;
+        ar(cone);
+        m_cone_deg = std::clamp(cone, 30.f, 180.f);
+    }
     m_loaded_object = size_t(object);
     m_loaded_valid  = true;
     m_mode          = Mode(std::clamp(mode, 0, int(Mode::PickSegment)));
@@ -469,6 +475,10 @@ PaintSplitSkinParams GLGizmoPaintSplit::skin_params() const
     sp.depth          = m_depth; // 0 = unlimited
     sp.smoothing      = m_smoothing;
     sp.skin_smoothing = m_skin_smoothing;
+    // R3: the fused-neighbour gate; 180 is off (the slider's top). The Output Log says when a cut still takes from a
+    // differently coloured neighbour.
+    sp.cone_deg         = m_cone_deg >= 179.5f ? 180. : double(m_cone_deg);
+    sp.measure_borrowed = true;
     return sp;
 }
 
@@ -540,6 +550,7 @@ void GLGizmoPaintSplit::start_preview()
     m_restart_region = false;
     in.claims        = m_show_cut;
     in.skin          = skin_params();
+    in.colour_paint  = mv->mmu_segmentation_facets.get_data();
     m_worker->start(std::move(in));
     m_parent.set_as_dirty();
 }
@@ -955,6 +966,9 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         m_advanced_open = true;
         cut_changed |= slider("##ps_skin_smooth", _L("Smooth along the skin"), &m_skin_smoothing, 0.f, 1.f, "%.2f", 0.05f,
                               _L("How smooth the piece's inner wall is right next to the painted skin (0 = it follows every painted triangle and the skin's facets, as in earlier versions). The cut still meets the skin on the paint line."));
+        // R3 (design 8.4 G4): the fused-neighbour gate. 180 = off, as before R3.
+        cut_changed |= slider("##ps_cone", _L("Fused-neighbour cone"), &m_cone_deg, 30.f, 180.f, m_cone_deg >= 179.5f ? "Off" : "%.0f deg", 1.f,
+                              _L("Where the region is fused into a neighbour (legs into a sack), the piece keeps only material that lies under its own painted skin, within this angle of the skin's inward direction; material as near to the neighbour's skin as to the region's stays with the neighbour. 180 is off (the cut of earlier versions)."));
         ImGui::TreePop();
     } else
         m_advanced_open = false;
