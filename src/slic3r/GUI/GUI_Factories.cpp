@@ -171,7 +171,9 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     // Rib stabilizers: the tine comb (support fins PR 3), after the fins.
                     {"stabilizer_rib_tine_spacing","",56},{"stabilizer_rib_grip_from","",57},
                     // Per-object prime towers: the object's own tower on or off (design D13).
-                    {"object_prime_tower","",58}
+                    {"object_prime_tower","",58},
+                    // Overhang fin walls (support fins phase 1).
+                    {"support_fin_walls","",59},{"support_fin_wall_spacing","",60}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}

@@ -4062,6 +4062,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("support_fin_tine_depth");
         optgroup->append_single_option_line("support_fin_tine_base_rows");
         optgroup->append_single_option_line("support_fin_lean_side_only");
+        // Overhang fin walls (libslic3r/Support/FinWalls.hpp): walls standing on the bed under overhangs, with the
+        // fins' thickness, gap and tines.
+        optgroup->append_single_option_line("support_fin_walls");
+        optgroup->append_single_option_line("support_fin_wall_spacing");
 
     page = add_options_page(L("Multimaterial"), "custom-gcode_multi_material"); // ORCA: icon only visible on placeholders
         optgroup = page->new_optgroup(L("Prime tower"), L"param_tower");

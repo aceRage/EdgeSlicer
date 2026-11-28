@@ -491,6 +491,12 @@ static const t_config_enum_values s_keys_map_SupportFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
 
+static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
+    { "off",  sfwOff  },
+    { "auto", sfwAuto }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallsMode)
+
 // Bambu Studio 02.09.01.70 PrintConfig.cpp:929-942.
 static const t_config_enum_values s_keys_map_ReduceInfillRetractionMode = {
     { "Disabled", rirDisabled },
@@ -9941,6 +9947,37 @@ void PrintConfigDef::init_fff_params()
                      "contact). A part balanced on its edge gets fins on both sides either way.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
+
+    // Overhang fin walls (Support/FinWalls.hpp). Credit: Support Fins (gittrahan/support-fins, printfins.com, MIT).
+    def = this->add("support_fin_walls", coEnum);
+    def->label = L("Fin walls under overhangs");
+    def->category = L("Support");
+    def->tooltip = L("Thin breakaway walls that stand on the build plate under an overhang, in rows across it and along "
+                     "its free edge, their tops one fin gap under its underside. Where a wall meets a sloped underside "
+                     "from the side it gets one-layer tines, like the support fins. The overhangs the walls hold get no "
+                     "other support; supports, when on, still cover the rest. Printed with the support filament, speed "
+                     "and line width; Enable supports does not need to be on. Not with a raft. The fin thickness, gap "
+                     "and tine settings apply to the walls too, and the gap under the overhang is rounded up to whole "
+                     "layers (0.28 mm at 0.28 mm layers).\n\n"
+                     "Off: no walls.\n"
+                     "Auto: walls standing on the build plate under the overhangs they can reach.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportFinWallsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
+
+    def = this->add("support_fin_wall_spacing", coFloat);
+    def->label = L("Fin wall spacing");
+    def->category = L("Support");
+    def->tooltip = L("Largest distance between neighbouring fin walls under an overhang. The overhang bridges between them.");
+    def->sidetext = L("mm");
+    def->min = 3.;
+    def->max = 30.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10.));
 
     // FDM hollowing: an even-thickness shell around an empty cavity (FDMHollowing.hpp).
     def = this->add("hollow_interior", coBool);

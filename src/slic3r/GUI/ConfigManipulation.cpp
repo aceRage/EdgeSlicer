@@ -1127,6 +1127,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
             toggle_line(el, fins_on);
         for (auto el : {"support_fin_spacing", "support_fin_lean_side_only"})
             toggle_field(el, fins_mode == sfmAuto);
+        // Overhang fin walls: their own switch. They share the thickness, gap and tine settings, so those show
+        // while either is on (depth, height, spacing and lean side are edge-fin settings only).
+        const bool walls_on = config->has("support_fin_walls") && config->opt_enum<SupportFinWallsMode>("support_fin_walls") != sfwOff;
+        toggle_field("support_fin_walls", true);
+        toggle_line("support_fin_wall_spacing", walls_on);
+        for (auto el : {"support_fin_thickness", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows"})
+            toggle_line(el, fins_on || walls_on);
     }
     toggle_field("support_threshold_angle", have_support_material && is_auto(support_type));
     toggle_field("support_threshold_overlap", config->opt_int("support_threshold_angle") == 0 && have_support_material && is_auto(support_type));

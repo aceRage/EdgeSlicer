@@ -538,6 +538,12 @@ enum SupportFinsMode {
     sfmOff, sfmAuto, sfmPainted
 };
 
+// Overhang fin walls (Support/FinWalls.hpp): off, or Auto (walls standing on the bed under the overhangs they
+// reach). Full (walls standing on the part too) is a later, backward-compatible extension of this enum.
+enum SupportFinWallsMode {
+    sfwOff, sfwAuto
+};
+
 // Cross-section of the side stabilizer pillars: round, a filleted rectangle like a prime tower (stiffer),
 // or round with rounded-rectangle columns where a pillar is tall and left unbraced. Rib: no struts or
 // pillars at all but an edge-on rib against the part's side with a comb of one-layer tines (sway braces).
@@ -1307,6 +1313,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(DraftShield)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(CurvedTopsPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(StabilizerMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FanDirection)
@@ -2076,6 +2083,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              support_fin_tine_depth))
     ((ConfigOptionBool,               support_fin_tine_base_rows))
     ((ConfigOptionBool,               support_fin_lean_side_only))
+    // Overhang fin walls (Support/FinWalls.hpp)
+    ((ConfigOptionEnum<SupportFinWallsMode>, support_fin_walls))
+    ((ConfigOptionFloat,              support_fin_wall_spacing))
     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
     // ((ConfigOptionBool,               adaptive_layer_height))
     ((ConfigOptionFloat,              support_bottom_interface_spacing))

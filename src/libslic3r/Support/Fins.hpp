@@ -174,6 +174,37 @@ std::vector<FinSlice> slice_fins(const std::vector<FinLayer> &layers, const FinS
                                  const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
                                  FinReport *report, const std::function<void()> &throw_if_canceled);
 
+// --- shared by the fins and the overhang fin walls (FinWalls.hpp) ------------------------------------
+
+// What a fin or a wall keeps the gap off on each layer: the part on its layer and on the layers up to the gap
+// above (the next layer always, or an overhang would print straight onto the wall's top), grown by the gap.
+// The fins count a layer as within the gap by its top; `by_bottom` (the fin walls) by its bottom, so the
+// space under a ceiling is the gap rounded up to whole layers, never less.
+std::vector<ExPolygons> part_clearance(const std::vector<FinLayer> &layers, double gap, bool by_bottom = false);
+
+// `obstacles` grown by half a line, one per layer (empty where there are none, or all empty for null).
+std::vector<ExPolygons> grown_obstacles(size_t n, const std::vector<ExPolygons> *obstacles, double line_width);
+
+// One band (a fin or a fin wall) through the layers from the bed up. On layer i the section is band_at(i)
+// (false ends the band) minus clip[i] and keep_out[i]; on the bed on_bed (may be null) filters it, above it
+// the section never grows (it is cut to the layer below's); slivers under half a line and specks under
+// 0.3 x 0.3 mm are dropped, and an empty section ends the band. on_layer(i, sec) sees each section and may
+// change it: what it leaves is what the next layer stands on.
+void slice_band(const std::vector<FinLayer> &layers, const std::vector<ExPolygons> &clip, const std::vector<ExPolygons> &keep_out,
+                double line_width, const std::function<bool(size_t, ExPolygons &)> &band_at,
+                const std::function<void(ExPolygons &)> &on_bed, const std::function<void(size_t, ExPolygons &)> &on_layer);
+
+// The tine of fin `f` on a layer: a single bead along the centre line from inside the wall `section`, across the
+// opening, tine_depth into the part's section. False when the wall is not on the centre line there, the part is
+// not in front of it, or the opening is wider than a tine bridges (gap + TINE_MAX_EXTRA_SPAN).
+bool make_tine(const Fin &f, const FinLayer &layer, const ExPolygons &section, const FinSettings &settings, Polyline &path,
+               ExPolygon &area);
+
+// The sections into the object's support layers at the object layers' heights (support layers are inserted
+// where none exist): bodies as solid concentric loops, tines as one-bead open paths, with the object layer's
+// support flow. The tines are moved out of `slices`.
+void emit_fin_slices(PrintObject &object, std::vector<FinSlice> &slices);
+
 // The painted fin spots of a PrintObject (paint state SUPPORT_FIN, one spot per patch).
 std::vector<stabilizers::PaintedSpot> painted_fin_spots(const PrintObject &object);
 
