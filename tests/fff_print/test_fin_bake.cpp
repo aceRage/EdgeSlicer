@@ -528,7 +528,7 @@ TEST_CASE("Fin bake as a separate object slices at the source's own layers", "[S
             fb_process(again, p.model, config);
             const PrintObject *fin_po = nullptr;
             for (const PrintObject *o : again.objects())
-                if (o->model_object() == fins_obj)
+                if (o->model_object()->name == fins_obj->name)
                     fin_po = o;
             REQUIRE(fin_po != nullptr);
             REQUIRE(! fin_po->layers().empty());

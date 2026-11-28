@@ -914,7 +914,7 @@ TEST_CASE("Ribs baked as a separate object slice at the source's own layers", "[
     sr_process(again, p.model, config);
     const PrintObject *rib_po = nullptr;
     for (const PrintObject *o : again.objects())
-        if (o->model_object() == ribs_obj)
+        if (o->model_object()->name == ribs_obj->name)
             rib_po = o;
     REQUIRE(rib_po != nullptr);
     REQUIRE(! rib_po->layers().empty());
