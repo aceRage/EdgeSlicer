@@ -87,6 +87,10 @@ struct StabilizerBakeResult
     double                   tip_gap          = 0.;
     double                   sliced_tip_gap   = 0.;
     double                   layer_height     = 0.;
+    // Ribs as a separate object, when the source's layers are not all layer_height: the source's layers as
+    // the new object's layer height profile, so the one-layer tines land on them (bake_layer_height_profile,
+    // FinBake.hpp). Empty otherwise.
+    std::vector<coordf_t>    layer_profile;
     // The source's support filament, 1-based; 0 = the object's own.
     int                      support_filament = 0;
     // The stabilizer walls and infill (stabilizer_wall_loops, _infill_density 0..1, _infill_pattern) the

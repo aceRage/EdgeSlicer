@@ -1040,11 +1040,13 @@ static bool rib_t_range(const Rib &r, const ExPolygons &expolys, double &tmin, d
 
 // The part's outermost point on the rib's centre line (its band) on any layer up to its top: where the rib's
 // inner edge starts. Only the part's pieces that begin before the contact (`contact_t` along the line)
-// count, not another island further out. False when the band never meets the part.
+// count, not another island further out: the nearest of those is where the rib stops (Rib::stop). False
+// when the band never meets the part.
 static bool rib_edge(const std::vector<LayerOutline> &layers, Rib &r, double contact_t)
 {
     const ExPolygons b{ rib_band(r, 0., 1000., 0.5 * r.thickness) };
     bool             found = false;
+    double           stop  = std::numeric_limits<double>::max();
     for (size_t i = 0; i < layers.size(); ++i) {
         if (layers[i].slice_z > r.top_z + EPSILON)
             break;
@@ -1053,13 +1055,39 @@ static bool rib_edge(const std::vector<LayerOutline> &layers, Rib &r, double con
             continue;
         for (const ExPolygon &piece : intersection_ex(islands, b)) {
             double tmin, tmax;
-            if (! rib_t_range(r, ExPolygons{ piece }, tmin, tmax) || tmin > contact_t + 1.)
+            if (! rib_t_range(r, ExPolygons{ piece }, tmin, tmax))
                 continue;
+            if (tmin > contact_t + 1.) {
+                stop = std::min(stop, tmin);
+                continue;
+            }
             r.edge = found ? std::max(r.edge, tmax) : tmax;
             found  = true;
         }
     }
+    if (found && stop > r.edge)
+        r.stop = stop;
     return found;
+}
+
+// Whether contact `c` lies on the island the rib's centre line starts in: the line from the rib's origin to
+// the contact stays inside one island of the contact's layer. Two parts standing in line on one ring angle
+// are two islands and get a rib each; the rings of one part narrowing upwards share one.
+static bool rib_same_island(const std::vector<LayerOutline> &layers, const Rib &r, const Contact &c)
+{
+    const ExPolygons &islands = islands_at(layers, c.layer);
+    // Just inside the contact, which lies on the outline.
+    const Vec2d    b = c.pos - c.dir * 0.05;
+    const Polyline seg(Point(scaled(r.origin.x()), scaled(r.origin.y())), Point(scaled(b.x()), scaled(b.y())));
+    for (const ExPolygon &e : islands) {
+        if (! e.contour.contains(seg.first_point()))
+            continue;
+        double outside = 0.;
+        for (const Polyline &pl : diff_pl(seg, Polygons{ e.contour }))
+            outside += unscaled(pl.length());
+        return outside < 0.1;
+    }
+    return false;
 }
 
 std::vector<size_t> rib_tine_layers(const std::vector<LayerOutline> &layers, const StabilizerSettings &st, double top_z)
@@ -1098,15 +1126,16 @@ Plan plan_ribs(const std::vector<LayerOutline> &layers, const StabilizerSettings
         Rib    rib;
         double contact_t = 0.;  // the first contact's distance along the centre line
         bool   ring      = false;
-        std::vector<size_t> spots;  // painted spots it serves
+        std::vector<std::pair<size_t, double>> spots;  // painted spots it serves, with their contact heights
     };
     std::vector<Group> groups;
-    auto add = [&groups](const Contact &c, bool painted_spot, size_t spot) {
+    auto add = [&groups, &layers](const Contact &c, bool painted_spot, size_t spot) {
         for (Group &g : groups)
-            if (g.rib.dir.dot(c.dir) > RIB_MERGE_COS && std::abs((c.pos - g.rib.origin).dot(g.rib.perp())) < RIB_MERGE_DISTANCE) {
+            if (g.rib.dir.dot(c.dir) > RIB_MERGE_COS && std::abs((c.pos - g.rib.origin).dot(g.rib.perp())) < RIB_MERGE_DISTANCE &&
+                rib_same_island(layers, g.rib, c)) {
                 g.rib.top_z = std::max(g.rib.top_z, double(c.z));
                 if (painted_spot)
-                    g.spots.push_back(spot);
+                    g.spots.emplace_back(spot, double(c.z));
                 else
                     g.ring = true;
                 return painted_spot && g.ring;
@@ -1121,7 +1150,7 @@ Plan plan_ribs(const std::vector<LayerOutline> &layers, const StabilizerSettings
         g.contact_t     = back;
         g.ring          = ! painted_spot;
         if (painted_spot)
-            g.spots.push_back(spot);
+            g.spots.emplace_back(spot, double(c.z));
         groups.emplace_back(std::move(g));
         return false;
     };
@@ -1151,9 +1180,12 @@ Plan plan_ribs(const std::vector<LayerOutline> &layers, const StabilizerSettings
         if (rib_edge(layers, g.rib, g.contact_t)) {
             if (! g.ring)
                 rep.painted_placed += g.spots.size();
+            // slice_ribs checks that the rib reaches them.
+            for (const auto &[k, z] : g.spots)
+                g.rib.spots.emplace_back(z, spots[k].pos);
             plan.ribs.push_back(g.rib);
-        } else if (! g.ring)
-            for (size_t k : g.spots)
+        } else
+            for (const auto &[k, z] : g.spots)
                 rep.unreachable.push_back(spots[k].pos);
     }
     rep.ribs = plan.ribs.size();
@@ -1197,7 +1229,8 @@ static bool rib_tine(const Rib &r, const ExPolygons &islands, const ExPolygons &
 }
 
 std::vector<RibSlice> slice_ribs(const std::vector<LayerOutline> &layers, const StabilizerSettings &st, const Plan &plan,
-                                 PlanReport *report, const std::function<void()> &throw_if_canceled)
+                                 PlanReport *report, const std::function<void()> &throw_if_canceled,
+                                 const std::vector<ExPolygons> *obstacles)
 {
     const size_t          n = layers.size();
     std::vector<RibSlice> out(n);
@@ -1220,6 +1253,9 @@ std::vector<RibSlice> slice_ribs(const std::vector<LayerOutline> &layers, const 
             clip[i] = offset_ex(union_ex(part), scaled<float>(gap));
     }
     const std::set<size_t> tine_set(plan.rib_tine_layers.begin(), plan.rib_tine_layers.end());
+    auto obstacle = [obstacles](size_t i) -> const ExPolygons * {
+        return obstacles != nullptr && i < obstacles->size() && ! (*obstacles)[i].empty() ? &(*obstacles)[i] : nullptr;
+    };
 
     for (const Rib &r : plan.ribs) {
         if (throw_if_canceled)
@@ -1227,6 +1263,7 @@ std::vector<RibSlice> slice_ribs(const std::vector<LayerOutline> &layers, const 
         const double half = 0.5 * r.thickness;
         ExPolygons   prev;
         double       prev_z = 0.;
+        double       reached_z = -1.;  // the rib's highest layer, -1 when it does not stand
         for (size_t i = 0; i < n; ++i) {
             const double z = layers[i].slice_z;
             if (z > r.top_z + EPSILON)
@@ -1250,12 +1287,25 @@ std::vector<RibSlice> slice_ribs(const std::vector<LayerOutline> &layers, const 
             sec.erase(std::remove_if(sec.begin(), sec.end(), [min_area](const ExPolygon &e) { return e.area() < min_area; }), sec.end());
             if (sec.empty())
                 break;
-            if (i == 0 && report != nullptr)
+            reached_z = z;
+            const ExPolygons *other = obstacle(i);
+            if (i == 0 && report != nullptr) {
                 ++report->ribs_standing;
+                // Other support (obstacles) takes all of its first layer: it no longer stands on the bed.
+                double left = 0.;
+                if (other != nullptr) {
+                    for (const ExPolygon &e : diff_ex(sec, *other))
+                        left += e.area();
+                    if (left < min_area)
+                        ++report->ribs_lost;
+                }
+            }
             if (tine_set.count(i)) {
                 Polyline  path;
                 ExPolygon area;
-                if (rib_tine(r, islands_at(layers, i), sec, z, w, path, area)) {
+                // Never print twice where other support is: leave the tine out instead.
+                if (rib_tine(r, islands_at(layers, i), sec, z, w, path, area) &&
+                    (other == nullptr || intersection_ex(ExPolygons{ area }, *other).empty())) {
                     out[i].tines.push_back(std::move(path));
                     out[i].tine_areas.push_back(std::move(area));
                     if (report != nullptr)
@@ -1263,10 +1313,20 @@ std::vector<RibSlice> slice_ribs(const std::vector<LayerOutline> &layers, const 
                 } else if (report != nullptr)
                     ++report->rib_tines_skipped;
             }
-            expolygons_append(out[i].body, sec);
+            // The rib's own shape stands on the layer below whatever other support takes of it (the rib then
+            // stands on that support), so other support only cuts what prints.
+            if (other != nullptr)
+                expolygons_append(out[i].body, diff_ex(sec, *other));
+            else
+                expolygons_append(out[i].body, sec);
             prev   = std::move(sec);
             prev_z = z;
         }
+        // A painted spot above where the rib breaks off is not reached.
+        if (report != nullptr)
+            for (const auto &[z, pos] : r.spots)
+                if (z > reached_z + EPSILON)
+                    report->unreachable.push_back(pos);
     }
     for (RibSlice &s : out)
         if (s.body.size() > 1)
@@ -1406,11 +1466,40 @@ static void generate_rib_supports(PrintObject &object, const Plan &plan, PlanRep
 {
     const std::vector<LayerOutline> outlines = outlines_of(object);
     const StabilizerSettings        st       = settings_of(object);
-    std::vector<RibSlice>           slices   = slice_ribs(outlines, st, plan, &report, throw_if_canceled);
+    const size_t                    n        = std::min(object.layers().size(), outlines.size());
+
+    // Keep out of every support layer whose Z range overlaps the object layer's, whatever its print_z
+    // (independent support layer heights and trees put support layers between and across the object's),
+    // by half a line, as the fins do. Taken before the ribs insert any layer of their own.
+    double top = 0.;
+    for (const Rib &r : plan.ribs)
+        top = std::max(top, r.top_z);
+    std::vector<ExPolygons> obstacles(n);
+    for (size_t i = 0; i < n && outlines[i].slice_z <= top + EPSILON; ++i) {
+        const Layer &layer = *object.layers()[i];
+        ExPolygons   o     = support_layer_util::support_coverage(object, layer.print_z - layer.height, layer.print_z);
+        if (! o.empty())
+            obstacles[i] = offset_ex(o, scaled<float>(0.5 * st.line_width));
+    }
+    std::vector<RibSlice> slices = slice_ribs(outlines, st, plan, &report, throw_if_canceled, &obstacles);
+
+    // How far the ribs reach beyond the object's own footprint.
+    {
+        BoundingBox part_bb, rib_bb;
+        for (const Layer *l : object.layers())
+            for (const ExPolygon &e : l->lslices)
+                part_bb.merge(get_extents(e.contour));
+        for (const RibSlice &s : slices)
+            for (const ExPolygon &e : s.body)
+                rib_bb.merge(get_extents(e.contour));
+        if (part_bb.defined && rib_bb.defined)
+            report.rib_beyond_footprint = unscaled(std::max<coord_t>({ coord_t(0), part_bb.min.x() - rib_bb.min.x(), part_bb.min.y() - rib_bb.min.y(),
+                                                                       rib_bb.max.x() - part_bb.max.x(), rib_bb.max.y() - part_bb.max.y() }));
+    }
 
     const double min_island_area = sqr(scaled<double>(0.2));
     bool         inserted        = false;
-    for (size_t i = 0; i < object.layers().size() && i < slices.size(); ++i) {
+    for (size_t i = 0; i < n && i < slices.size(); ++i) {
         RibSlice &s = slices[i];
         if (s.body.empty() && s.tines.empty())
             continue;
@@ -1419,11 +1508,8 @@ static void generate_rib_supports(PrintObject &object, const Plan &plan, PlanRep
                                       support_material_flow(&object, float(layer.height));
         const float half_w  = 0.5f * float(flow.scaled_width());
         const float spacing = float(flow.scaled_spacing());
-
-        // Where the regular supports already print, don't print a second time.
-        const SupportLayer *existing = support_layer_find(object, layer);
-        const bool          other    = existing != nullptr && ! existing->support_islands.empty();
-        ExPolygons          body     = other ? diff_ex(s.body, existing->support_islands) : std::move(s.body);
+        // Other support is cut out already (slice_ribs).
+        ExPolygons body = std::move(s.body);
 
         auto      *coll = new ExtrusionEntityCollection();
         ExPolygons printed;
@@ -1444,11 +1530,6 @@ static void generate_rib_supports(PrintObject &object, const Plan &plan, PlanRep
         // Tines: one bead each, an open path (a loop would trace the thin footprint twice).
         Polylines tines;
         for (size_t k = 0; k < s.tines.size() && k < s.tine_areas.size(); ++k) {
-            if (other && ! intersection_ex(ExPolygons{ s.tine_areas[k] }, existing->support_islands).empty()) {
-                --report.rib_tines;
-                ++report.rib_tines_skipped;
-                continue;
-            }
             tines.push_back(std::move(s.tines[k]));
             printed.push_back(std::move(s.tine_areas[k]));
         }
@@ -1467,7 +1548,9 @@ static void generate_rib_supports(PrintObject &object, const Plan &plan, PlanRep
     if (inserted)
         support_layer_util::relink_support_layers(object);
     BOOST_LOG_TRIVIAL(debug) << "Stabilizer ribs: " << plan.ribs.size() << " ribs, " << report.ribs_standing << " standing, "
-                             << report.rib_tines << " tines, " << report.rib_tines_skipped << " tines skipped";
+                             << report.ribs_lost << " lost to other support, " << report.rib_tines << " tines, "
+                             << report.rib_tines_skipped << " tines skipped, " << report.unreachable.size() << " painted unreachable, "
+                             << report.rib_beyond_footprint << " mm beyond the footprint";
 }
 
 } // namespace stabilizers
@@ -1478,6 +1561,12 @@ stabilizers::PlanReport generate_stabilizer_supports(PrintObject &object, const 
     const PrintObjectConfig &cfg = object.config();
     if (cfg.stabilizer_supports.value == smOff || object.layers().size() < 2)
         return report;
+    // Ribs on a raft would stand on the raft, not on the bed, reaching out beside it into the air: refuse them,
+    // as the fins and the rib bake do. (Struts on a raft are as they always were.)
+    if (cfg.stabilizer_column_shape.value == scsRib && object.has_raft()) {
+        report.ribs_refused_raft = true;
+        return report;
+    }
 
     const stabilizers::Plan plan = stabilizers::plan_stabilizers(object, &report);
     BOOST_LOG_TRIVIAL(debug) << "Stabilizers: " << plan.struts.size() << " struts, " << plan.pillars.size() << " pillars, "
