@@ -26095,7 +26095,9 @@ static void warn_live_fins_dropped(NotificationManager *notifications, const Mod
     if (names.size() > 3)
         list += " " + format(_u8L("and %1% more"), names.size() - 3);
     notifications->push_plater_warning_notification(
-        format(_u8L("The support fins of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them."), list));
+        format(_u8L("The support fins of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them. "
+                    "Right-click the object and choose \"Bake fins...\" to keep them as geometry, then export again."),
+               list));
 }
 
 void Plater::export_bambu_3mf()

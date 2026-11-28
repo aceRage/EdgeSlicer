@@ -7095,8 +7095,10 @@ void ObjectList::bake_stabilizers()
     StabilizerBakeOptions options;
     {
         // The tip settings are shown, not chosen: the bake uses exactly those of the slice.
+        const bool ribs = po->config().stabilizer_column_shape.value == scsRib;
         StabilizerBakeDialog dlg(wxGetApp().mainframe, from_u8(name), mode_label, po->config().stabilizer_tip_diameter.value,
-                                 po->config().stabilizer_tip_gap.value, by_object, part_allowed);
+                                 po->config().stabilizer_tip_gap.value, by_object, part_allowed, ribs,
+                                 std::max(po->config().stabilizer_tip_gap.value, stabilizers::RIB_MIN_GAP));
         if (dlg.ShowModal() != wxID_OK)
             return;
         options = dlg.options();

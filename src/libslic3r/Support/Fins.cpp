@@ -589,6 +589,9 @@ fins::FinReport generate_fin_supports(PrintObject &object, const std::function<v
     // (displace_supports_for_fins), so in practice that is the side stabilizers.
     std::vector<ExPolygons> obstacles, blockers;
     fins::fin_blockers(object, obstacles, blockers);
+    // The blocker volumes alone, for the count below: what they take is the user's own choice, not lost to
+    // other support.
+    const std::vector<ExPolygons> volumes = obstacles;
     for (size_t i = 0; i < n; ++i) {
         const Layer &layer = *object.layers()[i];
         ExPolygons   o     = support_layer_util::support_coverage(object, layer.print_z - layer.height, layer.print_z);
@@ -599,10 +602,11 @@ fins::FinReport generate_fin_supports(PrintObject &object, const std::function<v
     }
 
     std::vector<fins::FinSlice> slices = fins::slice_fins(layers, st, plan, &obstacles, &blockers, &report, throw_if_canceled);
-    // What the other support took: the plan sliced without it, so a fin or tine that disappears is never silent.
+    // What the other support took: the plan sliced without it (but with the blocker volumes), so a fin or tine
+    // that disappears is never silent.
     {
         fins::FinReport free_report;
-        fins::slice_fins(layers, st, plan, nullptr, &blockers, &free_report, throw_if_canceled);
+        fins::slice_fins(layers, st, plan, &volumes, &blockers, &free_report, throw_if_canceled);
         report.fins_lost  = free_report.fins_standing > report.fins_standing ? free_report.fins_standing - report.fins_standing : 0;
         report.tines_lost = free_report.tines > report.tines ? free_report.tines - report.tines : 0;
     }

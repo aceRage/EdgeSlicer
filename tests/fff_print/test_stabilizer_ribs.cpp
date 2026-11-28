@@ -41,6 +41,7 @@
 
 using namespace Slic3r;
 using namespace Slic3r::stabilizers;
+using Catch::Matchers::WithinAbs;
 
 namespace {
 
@@ -66,14 +67,30 @@ int sr_opt_int(const ModelConfigObject &config, const char *key)
     return opt == nullptr ? -1 : opt->getInt();
 }
 
-// The 6 x 60 mm pin of the stabilizer tests, a cone (8 mm radius at the bed, narrowing to a point at 60 mm)
-// and a stepped pin (10 mm across up to 20 mm, 4 mm above, 60 mm tall).
-enum class SrPart { Pin, Cone, Step };
+// The 6 x 60 mm pin of the stabilizer tests, a cone (8 mm radius at the bed, narrowing to a point at 60 mm),
+// a stepped pin (10 mm across up to 20 mm, 4 mm above, 60 mm tall), two pins 30 mm apart along X in one
+// object, two pins 6.3 mm apart (0.3 mm between them), and a pin with a 15 mm ledge along +X at 50 mm (the
+// support under it stands where the +X rib does).
+enum class SrPart { Pin, Cone, Step, TwoPins, TwoPinsClose, PinLedge };
 
 TriangleMesh sr_mesh(SrPart part)
 {
     if (part == SrPart::Pin)
         return TriangleMesh(its_make_cylinder(3., 60., M_PI / 90.));
+    if (part == SrPart::TwoPins || part == SrPart::TwoPinsClose) {
+        indexed_triangle_set a = its_make_cylinder(3., 60., M_PI / 90.);
+        indexed_triangle_set b = its_make_cylinder(3., 60., M_PI / 90.);
+        its_translate(b, Vec3f(part == SrPart::TwoPins ? 30.f : 6.3f, 0.f, 0.f));
+        its_merge(a, b);
+        return TriangleMesh(a);
+    }
+    if (part == SrPart::PinLedge) {
+        indexed_triangle_set pin   = its_make_cylinder(3., 60., M_PI / 90.);
+        indexed_triangle_set ledge = its_make_cube(15., 6., 2.);
+        its_translate(ledge, Vec3f(0.f, -3.f, 50.f));
+        its_merge(pin, ledge);
+        return TriangleMesh(pin);
+    }
     if (part == SrPart::Cone)
         return TriangleMesh(its_make_cone(8., 60., M_PI / 90.));
     indexed_triangle_set lower = its_make_cylinder(5., 20., M_PI / 90.);
@@ -113,7 +130,7 @@ struct SrPrint
 ModelObject *sr_add(Model &model, SrPart part)
 {
     ModelObject *object = model.add_object();
-    object->name        = part == SrPart::Pin ? "pin" : part == SrPart::Cone ? "cone" : "step";
+    object->name        = part == SrPart::Pin ? "pin" : part == SrPart::Cone ? "cone" : part == SrPart::Step ? "step" : "pins";
     object->add_volume(sr_mesh(part));
     object->add_instance();
     object->ensure_on_bed();
@@ -234,36 +251,36 @@ bool sr_round_trip(Model &model, Model &loaded, const char *name)
 TEST_CASE("Rib profile: depth at the bed, flat top, thickness growing with height", "[SupportMaterial][Fins][Stabilizer]")
 {
     // 15 % of the height at the bed, never less than the flat top.
-    CHECK(rib_bed_depth(45.) == Approx(6.75));
-    CHECK(rib_bed_depth(100.) == Approx(15.));
-    CHECK(rib_bed_depth(10.) == Approx(RIB_TOP_DEPTH));
+    CHECK_THAT(rib_bed_depth(45.), WithinAbs(6.75, 1e-9));
+    CHECK_THAT(rib_bed_depth(100.), WithinAbs(15., 1e-9));
+    CHECK_THAT(rib_bed_depth(10.), WithinAbs(RIB_TOP_DEPTH, 1e-9));
     // 1.2 mm plus 0.004 mm per mm of height, at most 2.4 mm, never under two lines.
-    CHECK(rib_thickness(0., 0.42) == Approx(1.2));
-    CHECK(rib_thickness(45., 0.42) == Approx(1.38));
-    CHECK(rib_thickness(100., 0.42) == Approx(1.6));
-    CHECK(rib_thickness(300., 0.42) == Approx(2.4));
-    CHECK(rib_thickness(1000., 0.42) == Approx(2.4));
-    CHECK(rib_thickness(10., 1.0) == Approx(2.0));
+    CHECK_THAT(rib_thickness(0., 0.42), WithinAbs(1.2, 1e-9));
+    CHECK_THAT(rib_thickness(45., 0.42), WithinAbs(1.38, 1e-9));
+    CHECK_THAT(rib_thickness(100., 0.42), WithinAbs(1.6, 1e-9));
+    CHECK_THAT(rib_thickness(300., 0.42), WithinAbs(2.4, 1e-9));
+    CHECK_THAT(rib_thickness(1000., 0.42), WithinAbs(2.4, 1e-9));
+    CHECK_THAT(rib_thickness(10., 1.0), WithinAbs(2.0, 1e-9));
     CHECK(rib_thickness(50., 0.42) < rib_thickness(150., 0.42));
 
     Rib r;
     r.top_z = 80.;
     r.edge  = 3.;
     r.gap   = 0.2;
-    CHECK(r.depth_at(0.) == Approx(12.));
-    CHECK(r.depth_at(40.) == Approx(8.));
-    CHECK(r.depth_at(80.) == Approx(RIB_TOP_DEPTH));
-    CHECK(r.depth_at(90.) == Approx(RIB_TOP_DEPTH));
-    CHECK(r.outer_at(0.) == Approx(15.2));
+    CHECK_THAT(r.depth_at(0.), WithinAbs(12., 1e-9));
+    CHECK_THAT(r.depth_at(40.), WithinAbs(8., 1e-9));
+    CHECK_THAT(r.depth_at(80.), WithinAbs(RIB_TOP_DEPTH, 1e-9));
+    CHECK_THAT(r.depth_at(90.), WithinAbs(RIB_TOP_DEPTH, 1e-9));
+    CHECK_THAT(r.outer_at(0.), WithinAbs(15.2, 1e-9));
 
     // The defaults: ribs only when asked for, a tine every 6 mm from the bed up.
     const DynamicPrintConfig defaults = DynamicPrintConfig::full_print_config();
     CHECK(defaults.opt_enum<StabilizerColumnShape>("stabilizer_column_shape") == scsRound);
-    CHECK(defaults.opt_float("stabilizer_rib_tine_spacing") == Approx(6.));
-    CHECK(defaults.opt_float("stabilizer_rib_grip_from") == Approx(0.));
+    CHECK_THAT(defaults.opt_float("stabilizer_rib_tine_spacing"), WithinAbs(6., 1e-9));
+    CHECK_THAT(defaults.opt_float("stabilizer_rib_grip_from"), WithinAbs(0., 1e-9));
     const StabilizerSettings st = StabilizerSettings::from_config(PrintObjectConfig(), 0.42);
     CHECK(! st.ribs());
-    CHECK(st.rib_gap() == Approx(RIB_MIN_GAP));
+    CHECK_THAT(st.rib_gap(), WithinAbs(RIB_MIN_GAP, 1e-9));
 }
 
 TEST_CASE("Rib tine comb: even spacing from the grip height", "[SupportMaterial][Fins][Stabilizer]")
@@ -342,9 +359,9 @@ TEST_CASE("Ribs on a pin: one per direction, deep at the bed, a flat top, the ga
         INFO("rib along " << r.dir.transpose());
         // Up to the highest ring, 45 mm.
         CHECK(std::abs(r.top_z - 45.) < 0.15);
-        CHECK(r.thickness == Approx(rib_thickness(r.top_z, w)));
+        CHECK_THAT(r.thickness, WithinAbs(rib_thickness(r.top_z, w), 1e-9));
         CHECK(std::abs(r.edge - 3.) < 0.05);
-        CHECK(r.gap == Approx(RIB_MIN_GAP));
+        CHECK_THAT(r.gap, WithinAbs(RIB_MIN_GAP, 1e-9));
 
         size_t top_layer = 0;
         for (size_t i = 0; i < outlines.size(); ++i) {
@@ -579,7 +596,7 @@ TEST_CASE("Rib bake: the mesh slices back to the live ribs and keeps the one-lay
             CHECK(res.mesh_report.closed);
             CHECK(its_num_open_edges(res.mesh) == 0);
             const double lw = settings_of(po).line_width;
-            CHECK(res.rib_tine_width == Approx(2.5 * lw));
+            CHECK_THAT(res.rib_tine_width, WithinAbs(2.5 * lw, 1e-9));
 
             // The mesh in the planner's frame, sliced at the object's own layers.
             fins::FinMeshReport        mrep;
@@ -690,6 +707,232 @@ TEST_CASE("Ribs baked as a part of the object fuse to it at the tines only", "[S
     CHECK(fused == 21);
 }
 
+TEST_CASE("Two parts in line on a ring angle get a rib each", "[SupportMaterial][Fins][Stabilizer]")
+{
+    // Two pins 30 mm apart along X, four contacts per ring: each pin's +X and -X ribs are its own (sharing them
+    // would leave the second pin with none on that axis).
+    SrPrint p;
+    sr_slice(p, SrPart::TwoPins, { { "stabilizer_points_per_ring", "4" } });
+    const PrintObject              &po       = p.po();
+    PlanReport                      rep;
+    const Plan                      plan     = plan_stabilizers(po, &rep);
+    const StabilizerSettings        st       = settings_of(po);
+    const std::vector<LayerOutline> outlines = outlines_of(po);
+    REQUIRE(plan.ribs.size() == 8);
+    CHECK(rep.ribs == 8);
+
+    // In the object's frame the pins stand at x = -15 and x = +15.
+    size_t left = 0, right = 0;
+    for (const Rib &r : plan.ribs) {
+        INFO("rib from " << r.origin.transpose() << " along " << r.dir.transpose());
+        CHECK(std::abs(std::abs(r.origin.x()) - 15.) < 0.1);
+        CHECK(std::abs(r.origin.y()) < 0.1);
+        (r.origin.x() < 0. ? left : right) += 1;
+        // Each rib's inner edge is its own pin's side.
+        CHECK(std::abs(r.edge - 3.) < 0.05);
+        // The two ribs between the pins end the gap short of the other pin; the others are open-ended.
+        const bool inward = r.dir.x() * r.origin.x() < -0.5;
+        if (inward)
+            CHECK(std::abs(r.stop - 27.) < 0.05);
+        else
+            CHECK(r.stop > 1e6);
+    }
+    CHECK(left == 4);
+    CHECK(right == 4);
+
+    PlanReport                  srep;
+    const std::vector<RibSlice> slices = slice_ribs(outlines, st, plan, &srep, nullptr);
+    CHECK(srep.ribs_standing == 8);
+    CHECK(srep.rib_tines == 8 * plan.rib_tine_layers.size());
+    CHECK(srep.rib_tines_skipped == 0);
+    // Never within the gap of either pin, on any layer (only the tines cross it).
+    for (size_t i = 0; i < outlines.size(); ++i)
+        CHECK(sr_area(intersection_ex(slices[i].body, offset_ex(*outlines[i].islands, scaled<float>(RIB_MIN_GAP - 0.02)))) < 0.01);
+}
+
+TEST_CASE("A painted point above where its rib ends is reported unreachable", "[SupportMaterial][Fins][Stabilizer]")
+{
+    SrPrint p;
+    sr_slice(p, SrPart::Pin);
+    const PrintObject &po   = p.po();
+    Plan               plan = plan_stabilizers(po);
+    REQUIRE(plan.ribs.size() == 3);
+    // One spot the first rib reaches, one above its flat top.
+    const double top = plan.ribs.front().top_z;
+    plan.ribs.front().spots = { { top - 10., Vec3d(3., 0., top - 10.) }, { top + 5., Vec3d(3., 0., top + 5.) } };
+    PlanReport rep;
+    slice_ribs(outlines_of(po), settings_of(po), plan, &rep, nullptr);
+    REQUIRE(rep.unreachable.size() == 1);
+    CHECK_THAT(rep.unreachable.front().z(), WithinAbs(top + 5., 1e-9));
+}
+
+TEST_CASE("Live ribs are refused on a raft, with a warning", "[SupportMaterial][Fins][Stabilizer]")
+{
+    SrPrint p;
+    sr_slice(p, SrPart::Pin, { { "raft_layers", "2" } });
+    const PrintObject &po = p.po();
+    bool warned = false;
+    for (const PrintStateBase::Warning &w : po.step_state_with_warnings(posSupportMaterial).warnings)
+        warned |= w.message_id == PrintStateBase::SlicingRibsRefused;
+    CHECK(warned);
+    // Only the raft prints as support: nothing at the object's layers.
+    REQUIRE(! po.layers().empty());
+    const double first_bottom = po.layers().front()->print_z - po.layers().front()->height;
+    for (const SupportLayer *sl : po.support_layers())
+        CHECK(sl->print_z <= first_bottom + EPSILON);
+}
+
+namespace {
+
+ExPolygons sr_coverage(const SupportLayer &sl)
+{
+    ExPolygons c = sl.support_islands;
+    expolygons_append(c, sl.tree_support_areas());
+    return c.empty() ? c : union_ex(c);
+}
+
+struct SrOverlap
+{
+    size_t rib_layers = 0;   // object layers where the ribs printed
+    size_t off_grid   = 0;   // support layers off the object's layer heights, printing something
+    double overlap    = 0.;  // rib extrusions where another support layer overlapping in Z prints, mm^2
+};
+
+// Where the live ribs print against the other support: the ribs' extrusions (the support layer's last
+// collection at an object layer, when it lies on the ribs as planned), against the support printed on every
+// other support layer whose Z range overlaps that object layer's.
+SrOverlap sr_rib_overlap(const PrintObject &po)
+{
+    SrOverlap                               r;
+    const Plan                              plan = plan_stabilizers(po);
+    const std::vector<RibSlice>             ribs = slice_ribs(outlines_of(po), settings_of(po), plan, nullptr, nullptr);
+    const std::vector<const SupportLayer *> sls  = po.support_layers().vector();
+    for (const SupportLayer *sl : sls) {
+        const bool on_grid = std::any_of(po.layers().begin(), po.layers().end(),
+                                         [sl](const Layer *l) { return std::abs(l->print_z - sl->print_z) < EPSILON; });
+        if (! on_grid && sr_area(sr_coverage(*sl)) > 1.)
+            ++r.off_grid;
+    }
+    for (size_t i = 0; i < ribs.size() && i < po.layers().size(); ++i) {
+        if (ribs[i].body.empty())
+            continue;
+        const Layer &layer = *po.layers()[i];
+        ExPolygons   planned = ribs[i].body;
+        expolygons_append(planned, ribs[i].tine_areas);
+        planned = offset_ex(planned, scaled<float>(0.5));
+        for (const SupportLayer *own : sls) {
+            if (std::abs(own->print_z - layer.print_z) > EPSILON || own->support_fills.entities.empty())
+                continue;
+            const auto *coll = dynamic_cast<const ExtrusionEntityCollection *>(own->support_fills.entities.back());
+            if (coll == nullptr)
+                continue;
+            Polylines pls;
+            coll->collect_polylines(pls);
+            if (pls.empty() || ! std::all_of(pls.begin(), pls.end(), [&planned](const Polyline &pl) {
+                    return std::all_of(pl.points.begin(), pl.points.end(), [&planned](const Point &pt) { return sr_inside(planned, pt); });
+                }))
+                continue;
+            ++r.rib_layers;
+            const ExPolygons printed = union_ex(offset(pls, scaled<float>(0.2)));
+            for (const SupportLayer *sl : sls) {
+                if (sl == own)
+                    continue;
+                const double bottom = sl->print_z - std::max({ double(sl->height), sl->base_slab_height, sl->interface_slab_height });
+                if (sl->print_z <= layer.print_z - layer.height + EPSILON || bottom >= layer.print_z - EPSILON)
+                    continue;
+                r.overlap += sr_area(intersection_ex(printed, sr_coverage(*sl)));
+            }
+        }
+    }
+    return r;
+}
+
+} // namespace
+
+TEST_CASE("Live ribs keep out of support printing in their Z range", "[SupportMaterial][Fins][Stabilizer]")
+{
+    // The support under the pin's ledge stands where its +X rib does.
+    const SrSettings independent = { { "enable_support", "1" }, { "independent_support_layer_height", "1" },
+                                     { "support_top_z_distance", "0.15" }, { "support_bottom_z_distance", "0.15" } };
+    SECTION("normal supports at the object's layer heights: the +X rib is lost, and says so")
+    {
+        SrPrint p;
+        sr_slice(p, SrPart::PinLedge, { { "enable_support", "1" }, { "support_type", "normal(auto)" } });
+        const SrOverlap r = sr_rib_overlap(p.po());
+        CHECK(r.rib_layers > 0);
+        CHECK(r.overlap < 0.01);
+        bool warned = false;
+        for (const PrintStateBase::Warning &w : p.po().step_state_with_warnings(posSupportMaterial).warnings)
+            warned |= w.message_id == PrintStateBase::SlicingRibsLost;
+        CHECK(warned);
+    }
+    for (const char *type : { "normal(auto)", "tree(auto)" }) {
+        DYNAMIC_SECTION(type << " supports with an independent support layer height")
+        {
+            SrSettings extra = independent;
+            extra.push_back({ "support_type", type });
+            SrPrint p;
+            sr_slice(p, SrPart::PinLedge, extra);
+            const SrOverlap r = sr_rib_overlap(p.po());
+            WARN("rib layers " << r.rib_layers << ", off-grid support layers " << r.off_grid << ", overlap " << r.overlap << " mm^2");
+            CHECK(r.rib_layers > 0);
+            if (std::string(type) == "normal(auto)")
+                CHECK(r.off_grid > 0);
+            CHECK(r.overlap < 0.01);
+        }
+    }
+}
+
+TEST_CASE("Ribs baked as a separate object slice at the source's own layers", "[SupportMaterial][Fins][Stabilizer][StabilizerBake]")
+{
+    // A height range: the source's layers are not all layer_height, so a copied layer_height alone would put
+    // the separate object's slicing planes between the one-layer tines.
+    const DynamicPrintConfig config = sr_config({ { "initial_layer_print_height", "0.3" }, { "layer_height", "0.12" } });
+    SrPrint      p;
+    ModelObject *src = sr_add(p.model, SrPart::Pin);
+    DynamicPrintConfig range;
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.24));
+    src->layer_config_ranges[t_layer_height_range{ 10., 30. }].assign_config(std::move(range));
+    sr_process(p.print, p.model, config);
+    const PrintObject &po = p.po();
+    std::vector<std::pair<double, double>> src_layers;
+    for (const Layer *l : po.layers())
+        src_layers.emplace_back(l->print_z, l->height);
+
+    StabilizerBakeOptions opts;
+    opts.placement = StabilizerBakePlacement::SeparateObject;
+    const StabilizerBakeResult res = bake_stabilizers(po, opts);
+    REQUIRE(res.error.empty());
+    REQUIRE(res.ribs());
+    REQUIRE(res.rib_tines > 0);
+    REQUIRE(! res.layer_profile.empty());
+    ModelObject *ribs_obj = apply_stabilizer_bake(p.model, *src, res, opts);
+    REQUIRE(ribs_obj != nullptr);
+    CHECK(ribs_obj->layer_height_profile.get() == res.layer_profile);
+
+    Print again;
+    sr_process(again, p.model, config);
+    const PrintObject *rib_po = nullptr;
+    for (const PrintObject *o : again.objects())
+        if (o->model_object() == ribs_obj)
+            rib_po = o;
+    REQUIRE(rib_po != nullptr);
+    REQUIRE(! rib_po->layers().empty());
+    // Every layer of the rib object is a layer of the source, with its height, and every tine layer is there.
+    std::set<long long> rib_z;
+    for (const Layer *l : rib_po->layers()) {
+        rib_z.insert(std::llround(l->print_z * 1e5));
+        const auto it = std::find_if(src_layers.begin(), src_layers.end(),
+                                     [l](const std::pair<double, double> &s) { return std::abs(s.first - l->print_z) < 1e-5; });
+        INFO("rib object layer at " << l->print_z);
+        REQUIRE(it != src_layers.end());
+        CHECK_THAT(l->height, WithinAbs(it->second, 1e-5));
+    }
+    for (size_t i : res.plan.rib_tine_layers)
+        if (! res.rib_slices[i].tines.empty())
+            CHECK(rib_z.count(std::llround(src_layers[i].first * 1e5)) == 1);
+}
+
 TEST_CASE("Rib stabilizers survive a 3MF round trip", "[SupportMaterial][Fins][Stabilizer][3mf]")
 {
     SECTION("the settings")
@@ -706,8 +949,8 @@ TEST_CASE("Rib stabilizers survive a 3MF round trip", "[SupportMaterial][Fins][S
         const ModelConfigObject &cfg = loaded.objects.front()->config;
         REQUIRE(cfg.option("stabilizer_column_shape") != nullptr);
         CHECK(sr_opt_int(cfg, "stabilizer_column_shape") == int(scsRib));
-        CHECK(cfg.opt_float("stabilizer_rib_tine_spacing") == Approx(4.5));
-        CHECK(cfg.opt_float("stabilizer_rib_grip_from") == Approx(12.));
+        CHECK_THAT(cfg.opt_float("stabilizer_rib_tine_spacing"), WithinAbs(4.5, 1e-9));
+        CHECK_THAT(cfg.opt_float("stabilizer_rib_grip_from"), WithinAbs(12., 1e-9));
     }
     SECTION("the baked ribs")
     {

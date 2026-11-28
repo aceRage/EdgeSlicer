@@ -71,7 +71,7 @@ void FinBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
     ModelObject *source = model.objects[size_t(obj_idx)];
 
     // One snapshot for the new geometry and the switched-off live setting, so one Undo takes back both.
-    Plater::TakeSnapshot snapshot(m_plater, "Bake fins");
+    Plater::TakeSnapshot snapshot(m_plater, _u8L("Bake fins"));
     ModelObject *target = apply_fin_bake(model, *source, m_result, m_options);
     if (target == nullptr)
         return;

@@ -1111,8 +1111,38 @@ void PrintObject::generate_support_material()
         if (this->has_stabilizers() && !m_shared_object) {
             m_print->set_status(50, L("Generating side stabilizers"));
             const stabilizers::PlanReport stab = generate_stabilizer_supports(*this, [this]() { this->throw_if_canceled(); });
+            const bool ribs = m_config.stabilizer_column_shape.value == scsRib;
+            const std::string &stab_name = this->model_object()->name;
+            if (stab.ribs_refused_raft)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: rib stabilizers can't stand on a raft, so none were generated. "
+                                        "Set the raft layers to 0, or choose another column shape."), stab_name),
+                    PrintStateBase::SlicingRibsRefused);
+            if (ribs && (stab.ribs > stab.ribs_standing || stab.ribs_lost > 0 || stab.rib_tines_skipped > 0))
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% of its %3% stabilizer rib(s) do not stand on the build plate (no room beside the part, "
+                                        "or other support prints there), and %4% rib tine(s) were left out (the part too far from the rib "
+                                        "for a tine to bridge, or other support printing there)."),
+                                   stab_name, (stab.ribs > stab.ribs_standing ? stab.ribs - stab.ribs_standing : 0) + stab.ribs_lost,
+                                   stab.ribs, stab.rib_tines_skipped),
+                    PrintStateBase::SlicingRibsLost);
+            if (ribs && ! stab.unreachable.empty()) {
+                const Vec3d &p = stab.unreachable.front();
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% painted stabilizer point(s) cannot be reached by a rib standing on the build plate "
+                                        "(the first at a height of %3% mm). Move the paint lower, onto a side of the part with room "
+                                        "beside it, or choose another column shape."),
+                                   stab_name, stab.unreachable.size(), std::round(p.z() * 10.) / 10.),
+                    PrintStateBase::SlicingRibsPaintUnreachable);
+            }
+            if (ribs && m_print->config().print_sequence == PrintSequence::ByObject && stab.rib_beyond_footprint > EPSILON)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its stabilizer ribs reach up to %2% mm beyond the object. Arrange and the print-by-object "
+                                        "clearance do not see them, so leave that much more room around it."),
+                                   stab_name, std::round(stab.rib_beyond_footprint * 10.) / 10.),
+                    PrintStateBase::SlicingRibsByObjectFootprint);
             // Painted stabilizer points are an explicit ask: say so when one cannot be honoured.
-            if (! stab.unreachable.empty()) {
+            if (! ribs && ! stab.unreachable.empty()) {
                 const Vec3d &p = stab.unreachable.front();
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                     Slic3r::format(_u8L("Object %1%: %2% painted stabilizer point(s) cannot be reached by a printable strut (the first at a height of %3% mm). "
