@@ -67,6 +67,31 @@ What the measurements say:
    - **T2's saving** is therefore sized from `moves` only, not from this delta.
 4. **Thread count barely matters on these models.** The cut was −16 % on bunny+organic (support-heavy, per-thread scratch) and 0 % on showcase (load-dominated).
 
+### 2.1b PR 1 findings: the pre-slice spike (#0) found and fixed (2026-11-28)
+
+**Cause.** The 3MF reader (`bbs_3mf.cpp`, `Geometry`) kept **13 `std::string` per triangle** while parsing a mesh: custom supports, seam, MMU paint, fuzzy skin, 8 texture-displacement masks and face properties. That is 13 × 32 B = **416 B per triangle even when no triangle carries any attribute**, plus `std::vector` growth (up to 2.5× while reallocating). `interlock_test.3mf`'s `Assembly_3.model` has 1,326,334 triangles: about 550 MB of empty strings, more at each regrowth. On top of that, the sub-model merge loop took a `const` reference and called `std::move`, so it **copied** every parsed geometry before the importer was deleted. The cost is per triangle, not per sub-model file, which is why one big sub-model showed it.
+
+**Fix (PR 1).** `LazyFaceStrings` (`src/libslic3r/Format/LazyFaceStrings.hpp`) stores nothing until a triangle has a value, then one string per triangle as before. `size()`, `empty()` and `operator[]` read like the old vector, so the readers and the loaded model are unchanged. The merge moves. Unit tests: the list itself (first triangle painted, none painted, moves) and a painted round trip through both readers (root model and split `3D/Objects`). The gate's `paint_proj` (painted Benchy) and the existing 3MF paint tests cover the painted path.
+
+**Measured** (CLI, peak commit = `PeakPagedMemorySize64`, `tests/measure_lowram.ps1`, same machine, `_baseline` fce80afb1b vs this branch; "Low RAM" is `--memory-mode low`, which caps no threads on this 64 GB / 20-thread PC):
+
+| Run | Before | After (Normal) | After (Low RAM) |
+|---|---|---|---|
+| `interlock_test.3mf` plate 1 | 1,211 MB | **660 MB** | 678 MB |
+| `missingbrim_plate1.3mf` plate 10 | 1,154 MB | **324 MB** | 283 MB |
+| `interlock_test.3mf` all plates | 1,308 MB | 1,307 MB | 1,311 MB |
+| `missingbrim_plate1.3mf` all 10 plates | 2,062 MB | 2,083 MB | 2,043 MB |
+| `showcase_s5b.3mf` | 1,657 MB | 1,684 MB | 1,683 MB |
+
+Peak commit when slicing starts (`memory step` lines, `--debug 4`): interlock **1,267 → 529 MB**; showcase 487 MB.
+
+**What is left.**
+- Multi-plate runs now peak at the *last* plate, with the earlier plates' data still held (interlock: 694 MB private after plate 1's export, 1,363 MB peak in plate 2). That is #4, PR 2's per-plate release.
+- `showcase_s5b` is not load-dominated after all: it peaks at 1.78 GB **inside** `Print::process` and the layer export (272 MB private before, 1,137 MB after). Its target belongs to PR 2-4, not T12.
+- Preset loading holds 135-370 MB (interlock with the H2C presets: 114 → 480 MB private at "presets loaded"). Retained, not transient; a candidate for a later look.
+- Export split (2.1 item 3): on interlock plate 2, `GCodeProcessor::finalize` adds only about 8 MB; the growth from slicing start to "layers written" (694 → 1,229 MB private) is slicing plus layer G-code generation, which the new lines do not yet separate (a `log_memory_step` between `Print::process` and `export_gcode` is the next split).
+- A real thread-cap saving (D4) still needs a run on a PC where the formula caps, or `--max-slicing-threads` measurements; PR 1 only proves the cap leaves the G-code alone.
+
 ### 2.2 Ranked consumers (code-reading estimates where not measured)
 
 The memory falls into two classes:
