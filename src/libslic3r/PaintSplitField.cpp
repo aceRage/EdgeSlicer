@@ -15,7 +15,6 @@
 // smaller skin.
 #include "PaintSplit.hpp"
 #include "AABBMesh.hpp"
-#include "KDTreeIndirect.hpp"
 #include "MeshRepair.hpp"
 #include "TriangleMesh.hpp"
 
@@ -32,7 +31,6 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -378,16 +376,23 @@ struct PsField
 
     // The claim's own term f (< 0 = claimed) without the clip and the box, with R3's tie rule and gate: p's nearest
     // selected point cs on S facet fs, ds and du its distances to S and U; `nq` counts the extra queries.
-    double claim_f(const Vec3d& p, double ds, int fs, const Vec3d& cs, double du, size_t& nq) const
+    double claim_f(const Vec3d& p, double ds, int fs, const Vec3d& cs, double du, int fu, size_t& nq) const
     {
         double f = std::max(ds - du, ds - reach);
         if (depth > 0.)
             f = std::max(f, ds - depth);
         if (cone == nullptr || !cone->on)
             return f;
-        if (std::abs(ds - du) <= 1e-9 * (1. + ds))
-            // As near to the selected skin as to the rest (the wedge under a crease): the rest's, not rounding's.
-            return std::max(f, 1e-9);
+        if (std::abs(ds - du) <= 1e-9 * (1. + ds) && fu >= 0) {
+            // As near to the selected skin as to the rest: the wedge under a paint line in a crease, which R2 left to
+            // rounding. It is the rest's where it lies under the rest's skin there (inside the sack a leg is fused
+            // into), else the selection's (the leg's own inside next to the sack's wall).
+            if ((p - cs).dot(tu->normal_by_face_id(fu)) < 0.)
+                return std::max(f, 1e-9);
+            f = std::max(-1e-9, ds - reach);
+            if (depth > 0.)
+                f = std::max(f, ds - depth);
+        }
         if (cone->te != nullptr) {
             // Inside an earlier cut's territory nothing is gated: that wall is the earlier cut alone.
             ++nq;
@@ -424,9 +429,11 @@ struct PsField
                 queries->fetch_add(nq, std::memory_order_relaxed);
             return out;
         }
-        const double du = std::sqrt(tu->squared_distance(p));
+        int          fu = -1;
+        Vec3d        cu;
+        const double du = std::sqrt(tu->squared_distance(p, fu, cu));
         ++nq;
-        const double f = claim_f(p, ds, fs, cs, du, nq);
+        const double f = claim_f(p, ds, fs, cs, du, fu, nq);
         double       v = complement ? -f : f;
         const double d = std::min(ds, du);
         out.d          = float(d);
@@ -699,92 +706,6 @@ indexed_triangle_set ps_dense_claim(const indexed_triangle_set& mesh, const inde
     stats.mesh_s    = ps_secs_since(t2);
     stats.triangles = claim.indices.size();
     return claim;
-}
-
-// R3: the claimed volume inside the part that lies past the paint line in a differently coloured neighbour, sampled on a
-// grid of at most about 250k points. Counted: p is claimed, inside the part (not flooded, on the inner side of its
-// nearest selected facet), past the paint line (on the far side of the nearest paint-line edge, against the direction
-// that runs from that edge into the selected skin: under a neighbour, not under the region's own skin), and its nearest
-// unselected skin is another colour than the selection's (every colour counts without `colours`).
-template<class Cancel>
-double ps_borrowed_volume(const indexed_triangle_set& S, const AABBMesh& ts, const AABBMesh& tu, const PsField& field, const PsCone& line,
-                          const BoundingBoxf3& box, double tol, const PaintSplitSkinParams& params, const Cancel& canceled)
-{
-    // The paint line's edges: their midpoints and the in-surface direction from each into the selected skin.
-    std::vector<Vec3d> lm, lt;
-    for (size_t f = 0; f < S.indices.size(); ++f)
-        for (int k = 0; k < 3; ++k) {
-            if (!line.edge_line[3 * f + size_t(k)])
-                continue;
-            const Vec3d  a = S.vertices[S.indices[f][k]].cast<double>(), b = S.vertices[S.indices[f][(k + 1) % 3]].cast<double>();
-            const Vec3d  c = S.vertices[S.indices[f][(k + 2) % 3]].cast<double>();
-            const Vec3d  ab = b - a;
-            const double l2 = ab.squaredNorm();
-            if (l2 <= 0.)
-                continue;
-            const Vec3d t = (c - a) - ab * ((c - a).dot(ab) / l2);
-            if (t.squaredNorm() <= 0.)
-                continue;
-            lm.push_back(0.5 * (a + b));
-            lt.push_back(t.normalized());
-        }
-    if (lm.empty() || field.outside == nullptr)
-        return 0.;
-    struct LineCoords
-    {
-        const std::vector<Vec3d>* v;
-        double operator()(size_t i, size_t d) const { return (*v)[i][int(d)]; }
-    };
-    const KDTreeIndirect<3, double, LineCoords> kd(LineCoords{ &lm }, lm.size());
-    int own = -1;
-    if (params.colours) {
-        std::map<int, double> votes;
-        const size_t          stride = std::max<size_t>(1, S.indices.size() / 4000);
-        for (size_t f = 0; f < S.indices.size(); f += stride) {
-            const Vec3i32& t = S.indices[f];
-            const Vec3d    a = S.vertices[t[0]].cast<double>(), b = S.vertices[t[1]].cast<double>(), c = S.vertices[t[2]].cast<double>();
-            votes[params.colours->state_at((a + b + c) / 3.)] += 0.5 * (b - a).cross(c - a).norm();
-        }
-        double best = -1.;
-        for (const auto& [s, w] : votes)
-            if (w > best)
-                best = w, own = s;
-    }
-    const Vec3d  size = box.size();
-    const double sp   = std::max(0.5, std::cbrt(std::max(1., size.x() * size.y() * size.z()) / 250000.));
-    const int    nx = std::max(1, int(size.x() / sp)), ny = std::max(1, int(size.y() / sp)), nz = std::max(1, int(size.z() / sp));
-    std::atomic<size_t> count{ 0 };
-    tbb::parallel_for(tbb::blocked_range<int>(0, nz), [&](const tbb::blocked_range<int>& r) {
-        if (canceled())
-            return;
-        size_t n = 0;
-        for (int k = r.begin(); k < r.end(); ++k)
-            for (int j = 0; j < ny; ++j)
-                for (int i = 0; i < nx; ++i) {
-                    const Vec3d p = box.min + sp * Vec3d(i + 0.5, j + 0.5, k + 0.5);
-                    if (field.outside->flooded(p))
-                        continue;
-                    int          fs = -1;
-                    Vec3d        cs;
-                    const double ds = std::sqrt(ts.squared_distance(p, fs, cs));
-                    if (ds > field.reach || fs < 0 || (p - cs).dot(line.fn[size_t(fs)]) > 0.)
-                        continue;
-                    const size_t li = find_closest_point(kd, p);
-                    if (li >= lm.size() || (p - lm[li]).dot(lt[li]) > -tol)
-                        continue;
-                    int          fu = -1;
-                    Vec3d        cu;
-                    const double du = std::sqrt(tu.squared_distance(p, fu, cu));
-                    size_t       nq = 0;
-                    if (field.claim_f(p, ds, fs, cs, du, nq) >= 0.)
-                        continue;
-                    if (params.colours && own >= 0 && params.colours->state_at(cu) == own)
-                        continue;
-                    ++n;
-                }
-        count.fetch_add(n, std::memory_order_relaxed);
-    });
-    return double(count.load()) * sp * sp * sp;
 }
 
 PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintSplitPart* part, const PaintSplitRegion& region, int comp,
@@ -1222,27 +1143,6 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
         return stop();
     st.closure = closure_added;
 
-    // ---- R3: what the claim takes from a differently coloured neighbour (the Output Log warning).
-    if (params.measure_borrowed) {
-        const auto t4 = PsClock::now();
-        BoundingBoxf3 mbox(sb.min - Vec3d::Constant(reach + 1.), sb.max + Vec3d::Constant(reach + 1.));
-        mbox.min = mbox.min.cwiseMax(mb.min);
-        mbox.max = mbox.max.cwiseMin(mb.max);
-        // The paint line (with the excluded components' borders too) comes from a cone's tables.
-        PsCone line;
-        if (!cone.on || !params.exclude_components.empty()) {
-            PaintSplitSkinParams lp = params;
-            lp.cone_deg             = 75.;
-            lp.cone_normal_mm       = 0.;
-            lp.exclude_components.clear();
-            line = ps_make_cone(region, S, comp, lp, h0);
-        }
-        st.borrowed_mm3 = ps_borrowed_volume(S, tree_s, tree_u, field, line.on ? line : cone, mbox, h0, params, canceled);
-        st.borrowed_s = ps_secs_since(t4);
-        if (canceled())
-            return stop();
-    }
-
     if (its_volume(claim) < 0.)
         its_flip_triangles(claim);
     st.triangles = claim.indices.size();
@@ -1256,31 +1156,6 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
 }
 
 } // namespace
-
-int PaintSplitColours::state_at(const Vec3d& p) const
-{
-    if (!tree || !paint)
-        return -1;
-    int   f = -1;
-    Vec3d c;
-    tree->squared_distance(p, f, c);
-    return f < 0 ? -1 : int(paint->leaf_state_at(f, c.cast<float>()));
-}
-
-std::shared_ptr<const PaintSplitColours> paint_split_colours(const indexed_triangle_set& mesh, const TriangleSelector::TriangleSplittingData& paint,
-                                                             const Transform3d& to_cut)
-{
-    if (mesh.indices.empty())
-        return nullptr;
-    auto out  = std::make_shared<PaintSplitColours>();
-    out->mesh = std::make_shared<TriangleMesh>(mesh);
-    // No left-handed fix: the facets and their corners keep their order, which the painting refers to.
-    out->mesh->transform(to_cut, false);
-    out->paint = std::make_shared<TriangleSelector>(*out->mesh);
-    out->paint->deserialize(paint, true);
-    out->tree = std::make_shared<AABBMesh>(out->mesh->its);
-    return out;
-}
 
 PaintSplitPart paint_split_prepare_part(const indexed_triangle_set& mesh)
 {

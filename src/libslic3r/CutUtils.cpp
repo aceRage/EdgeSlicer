@@ -2583,7 +2583,6 @@ const ModelObjectPtrs& Cut::perform_paint_split_one_pass(const PaintSplitKeep& k
     rep.times                = pieces.total;
     rep.region_times         = pieces.times;
     rep.region_piece_volume  = pieces.piece_volume;
-    rep.region_claims        = pieces.claims;
     rep.claims_reused        = pieces.claims_reused;
     rep.body_volume          = pieces.body_volume;
     rep.loose_volume         = pieces.loose_volume;

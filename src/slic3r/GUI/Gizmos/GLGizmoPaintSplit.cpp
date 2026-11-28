@@ -475,10 +475,8 @@ PaintSplitSkinParams GLGizmoPaintSplit::skin_params() const
     sp.depth          = m_depth; // 0 = unlimited
     sp.smoothing      = m_smoothing;
     sp.skin_smoothing = m_skin_smoothing;
-    // R3: the fused-neighbour gate; 180 is off (the slider's top). The Output Log says when a cut still takes from a
-    // differently coloured neighbour.
-    sp.cone_deg         = m_cone_deg >= 179.5f ? 180. : double(m_cone_deg);
-    sp.measure_borrowed = true;
+    // R3: the fused-neighbour gate; 180 is off (the slider's top).
+    sp.cone_deg = m_cone_deg >= 179.5f ? 180. : double(m_cone_deg);
     return sp;
 }
 
@@ -550,7 +548,6 @@ void GLGizmoPaintSplit::start_preview()
     m_restart_region = false;
     in.claims        = m_show_cut;
     in.skin          = skin_params();
-    in.colour_paint  = mv->mmu_segmentation_facets.get_data();
     m_worker->start(std::move(in));
     m_parent.set_as_dirty();
 }

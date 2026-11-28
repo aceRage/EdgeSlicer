@@ -23,7 +23,6 @@ PaintSplitSkinParams paint_split_coarse_params(const PaintSplitSkinParams& fine)
     p.voxel                = std::max(1.2, 2. * (fine.voxel > 0. ? fine.voxel : 0.6));
     p.skin_refine          = std::min(fine.skin_refine, 1);
     p.root_iterations      = std::min(fine.root_iterations, 2);
-    p.measure_borrowed     = false;
     return p;
 }
 
@@ -146,12 +145,6 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
     if (!in.claims || !part || !part->ok || comps.empty() || cancel->load())
         return;
 
-    // R3: the colours for the fine claims' measure (not part of a claim's key).
-    if (in.skin.measure_borrowed && !in.skin.colours && in.mesh)
-        in.skin.colours = paint_split_colours(in.mesh->its, in.colour_paint, in.to_cut);
-    if (cancel->load())
-        return;
-
     // ---- Show cut: coarse, then fine (E6). Each claim with the earlier components excluded, as Apply cuts them.
     for (const bool fine : { false, true }) {
         const auto           t1   = PspClock::now();
@@ -192,11 +185,6 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
                 std::snprintf(buf, sizeof(buf), "Region %d: %.1f s (field %.1f s, mesh %.1f s, smooth %.1f s), voxel %.2f mm, %.3f mm at the skin",
                               comps[k] + 1, secs[k], s.setup_s + s.field_s, s.mesh_s, s.smooth_s, s.voxel, s.near_skin_voxel);
                 r.log.emplace_back(buf);
-                if (s.borrowed_mm3 > PaintSplitBorrowedWarnMm3) {
-                    std::snprintf(buf, sizeof(buf), "Region %d takes about %.0f mm3 past its paint line from a differently coloured neighbour",
-                                  comps[k] + 1, s.borrowed_mm3);
-                    r.log.emplace_back(buf);
-                }
             }
             std::snprintf(buf, sizeof(buf), "Cut surfaces: %.1f s", psp_secs(t2));
             r.log.emplace_back(buf);

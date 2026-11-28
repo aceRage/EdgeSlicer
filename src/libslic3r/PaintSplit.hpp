@@ -221,24 +221,6 @@ PaintSplitFollowCut paint_split_follow_cut(const indexed_triangle_set& mesh, con
 // the region's neighbourhood and its zero level set (the "claim") is cut out of the exact mesh.
 // ---------------------------------------------------------------------------------------------------------
 
-// R3 (design 8.4 G4): the part's painted colours in the cut frame, for the "taken from a neighbour" measure.
-class AABBMesh;
-struct PaintSplitColours
-{
-    std::shared_ptr<TriangleMesh>     mesh; // the part, cut frame (facet order and vertex order kept)
-    std::shared_ptr<TriangleSelector> paint;
-    std::shared_ptr<AABBMesh>         tree;
-    // The painted state (0 = the part's own filament) at the skin point nearest to `p`, cut frame.
-    int state_at(const Vec3d& p) const;
-};
-// `mesh` is the part's own mesh (its object frame) and `paint` its colour painting; `to_cut` takes them into the cut
-// frame. Null when the part has no facets.
-std::shared_ptr<const PaintSplitColours> paint_split_colours(const indexed_triangle_set& mesh, const TriangleSelector::TriangleSplittingData& paint,
-                                                             const Transform3d& to_cut);
-
-// R3: a claim that takes more than this from a differently coloured neighbour gets an Output Log line.
-constexpr double PaintSplitBorrowedWarnMm3 = 100.;
-
 // R1 (design 8.2 E1, 8.3 S1/S2, D22, D23 a; PaintSplitField.cpp): the same field, sampled coarse to fine only
 // near its zero set, meshed by marching tetrahedra with exact roots, refined near the skin and smoothed with the
 // seam pinned. `dense` keeps the P2 evaluation (a dense grid meshed by OpenVDB) for comparison.
@@ -275,17 +257,14 @@ struct PaintSplitSkinParams
     // is claimed only when it lies within this half angle (degrees) of the inward normal under its nearest selected
     // skin point c: (p - c).(-n_c) >= cos(angle) |p - c|, taken into the field with max(). 180 = off: R2's claim bit for
     // bit. When on, a point exactly as near to the selected skin as to the rest of it (the wedge under a paint line that
-    // runs along a crease, which R2 left to rounding) goes to the rest.
+    // runs along a crease, which R2 left to rounding) goes to the rest where it lies under the rest's skin there, else to
+    // the selection.
     double cone_deg{ 75. };
     // The normal n_c: 0 = the selected facet's own (the gate then only ever acts where c lies on the paint line); above
     // 0 the selected skin's normals averaged over this radius in mm, interpolated at c.
     double cone_normal_mm{ 0. };
     // The gate rejects nothing within this depth (mm) under the skin, so a sharp bump keeps its skin side (-1 = 2 voxels).
     double cone_ramp{ -1. };
-    // R3: measure the claimed volume that lies past the paint line in a differently coloured neighbour
-    // (PaintSplitClaimStats::borrowed_mm3). Neither is part of a claim's key.
-    bool                                     measure_borrowed{ false };
-    std::shared_ptr<const PaintSplitColours> colours; // null: every unselected skin counts as another colour
 };
 
 inline bool paint_split_cone_on(const PaintSplitSkinParams& p) { return !p.dense && p.cone_deg < 180. - 1e-9; }
@@ -300,10 +279,6 @@ struct PaintSplitClaimStats
     size_t simplified{ 0 };           // triangles of the cutter after Manifold's simplify (paint_split_assign_nearest)
     double setup_s{ 0. }, field_s{ 0. }, mesh_s{ 0. }, smooth_s{ 0. };
     size_t closure{ 0 };              // cells the closure pass added (R3: the gate breaks the field's Lipschitz bound)
-    // R3: the claimed volume (mm3) inside the part that lies past the paint line (beyond the nearest paint-line edge, away
-    // from the selected skin) and whose nearest unselected skin is another colour than the selection's (-1 = not
-    // measured), and what measuring took.
-    double borrowed_mm3{ -1. }, borrowed_s{ 0. };
 };
 
 struct PaintSplitClaim
@@ -526,7 +501,6 @@ struct PaintSplitReport
     // R2 one pass (PaintSplitKeep::components): per entry, and the entry that failed.
     std::vector<PaintSplitTimes>   region_times;
     std::vector<double>            region_piece_volume;
-    std::vector<PaintSplitClaimStats> region_claims; // R3: per entry (the "taken from a neighbour" measure among them)
     int                            bad_index{ -1 };
     int                            claims_reused{ 0 };
 };
