@@ -90,7 +90,14 @@ Peak commit when slicing starts (`memory step` lines, `--debug 4`): interlock **
 - `showcase_s5b` is not load-dominated after all: it peaks at 1.78 GB **inside** `Print::process` and the layer export (272 MB private before, 1,137 MB after). Its target belongs to PR 2-4, not T12.
 - Preset loading holds 135-370 MB (interlock with the H2C presets: 114 → 480 MB private at "presets loaded"). Retained, not transient; a candidate for a later look.
 - Export split (2.1 item 3): on interlock plate 2, `GCodeProcessor::finalize` adds only about 8 MB; the growth from slicing start to "layers written" (694 → 1,229 MB private) is slicing plus layer G-code generation, which the new lines do not yet separate (a `log_memory_step` between `Print::process` and `export_gcode` is the next split).
-- A real thread-cap saving (D4) still needs a run on a PC where the formula caps, or `--max-slicing-threads` measurements; PR 1 only proves the cap leaves the G-code alone.
+- **Thread cap saving (D4, T6), measured with `--max-slicing-threads`** (peak commit, same PC, time in brackets). The cap matters far more than the affinity runs of 2.1 suggested:
+
+  | Run | Uncapped (20) | Cap 4 | Cap 2 |
+  |---|---|---|---|
+  | U1 Benchy, organic tree (`u1_benchy_tree`) | 404 MB (5 s) | 358 MB (6 s) | 343 MB (8 s) |
+  | `showcase_s5b.3mf` | 1,688 MB (26 s) | **1,110 MB** (36 s) | **1,045 MB** (49 s) |
+
+  The showcase slicing peak is mostly per-thread scratch: −34 % at 4 threads, −38 % at 2. An 8 GB / 8-thread PC gets a cap of 4 from the formula.
 
 ### 2.2 Ranked consumers (code-reading estimates where not measured)
 
