@@ -2305,7 +2305,7 @@ std::shared_ptr<const fins::WallPlan> PrintObject::fin_wall_plan() const
         return nullptr;
     if (m_fin_wall_plan != nullptr)
         return m_fin_wall_plan;
-    return fins::plan_fin_walls(*this, [this]() { this->throw_if_canceled(); });
+    return fins::plan_fin_walls(*this, [this]() { const_cast<PrintObject *>(this)->throw_if_canceled(); });
 }
 
 void PrintObject::append_fin_wall_blockers(std::vector<Polygons> &blockers) const

@@ -596,13 +596,13 @@ std::vector<ExPolygons> held_areas(const std::vector<FinLayer> &layers, const Wa
             continue;
         // The wall tops that stand under this layer's bottom by at most the gap and a layer.
         const double bottom = layers[i].print_z - layers[i].height;
-        ExPolygons   near;
+        ExPolygons   close_by;
         for (size_t j = i; j-- > 0;) {
             if (layers[j].print_z < bottom - st.fin.gap - std::max(layers[i].height, layers[j].height) - EPSILON)
                 break;
-            expolygons_append(near, foot[j]);
+            expolygons_append(close_by, foot[j]);
         }
-        if (near.empty())
+        if (close_by.empty())
             continue;
         // Everything past the layer below (the generators' overhangs lie inside it).
         const ExPolygons over = lower == nullptr || lower->empty() ? *cur : diff_ex(*cur, *lower);
@@ -610,7 +610,7 @@ std::vector<ExPolygons> held_areas(const std::vector<FinLayer> &layers, const Wa
             continue;
         // Within half the spacing of a wall top, or within half the spacing of the part the underside hangs from and
         // the spacing of a wall top (it bridges from the part to the wall).
-        const ExPolygons tops    = union_ex(near);
+        const ExPolygons tops    = union_ex(close_by);
         ExPolygons       holders = offset_ex(tops, scaled<float>(0.5 * st.spacing));
         if (lower != nullptr && ! lower->empty())
             expolygons_append(holders, intersection_ex(offset_ex(*lower, scaled<float>(0.5 * st.spacing)), offset_ex(tops, scaled<float>(st.spacing))));

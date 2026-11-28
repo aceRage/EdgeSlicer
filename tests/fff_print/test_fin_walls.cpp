@@ -121,9 +121,9 @@ void check_clear_of_part(const Synth &s, const fins::WallSettings &st, const std
             expolygons_append(part, s.islands[i + 1]);
         if (part.empty())
             continue;
-        const ExPolygons near = offset_ex(union_ex(part), scaled<float>(st.fin.gap - 0.02));
-        CHECK(area_mm2(intersection_ex(slices[i].body, near)) < 1e-3);
-        CHECK(area_mm2(intersection_ex(slices[i].tip_areas, near)) < 1e-3);
+        const ExPolygons close_by = offset_ex(union_ex(part), scaled<float>(st.fin.gap - 0.02));
+        CHECK(area_mm2(intersection_ex(slices[i].body, close_by)) < 1e-3);
+        CHECK(area_mm2(intersection_ex(slices[i].tip_areas, close_by)) < 1e-3);
         if (i > 0) {
             // Never wider than the layer below.
             ExPolygons below = slices[i - 1].body;
