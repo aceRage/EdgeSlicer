@@ -169,7 +169,9 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"stabilizer_column_length","",41},{"stabilizer_column_min_height","",42},{"stabilizer_wall_loops","",43},{"stabilizer_infill_density","",44},{"stabilizer_infill_pattern","",45},
                     {"support_fins","",46},{"support_fin_thickness","",47},{"support_fin_depth","",48},{"support_fin_height","",49},{"support_fin_spacing","",50},{"support_fin_gap","",51},{"support_fin_tine_spacing","",52},{"support_fin_tine_depth","",53},{"support_fin_tine_base_rows","",54},{"support_fin_lean_side_only","",55},
                     // Per-object prime towers: the object's own tower on or off (design D13).
-                    {"object_prime_tower","",56}
+                    {"object_prime_tower","",56},
+                    // Rib stabilizers: the tine comb (support fins PR 3).
+                    {"stabilizer_rib_tine_spacing","",57},{"stabilizer_rib_grip_from","",58}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}
@@ -2452,6 +2454,13 @@ void MenuFactory::create_extra_object_menu()
         _L("Turn this object's side stabilizers into real geometry, as a separate object or a part, so they print in any slicer"),
         [](wxCommandEvent&) { obj_list()->bake_stabilizers(); }, "", &m_object_menu,
         []() { return ObjectList::can_bake_stabilizers(); }, m_parent);
+    // Support fins as real geometry (a part of the object by default, so the tines fuse), so they print in
+    // other slicers too. Enabled once the object is sliced with its support fins on.
+    // tests/design_support_fins.md (PR 2)
+    append_menu_item(&m_object_menu, wxID_ANY, _L("Bake fins..."),
+        _L("Turn this object's support fins into real geometry, as a part of the object or a separate object, so they print in any slicer"),
+        [](wxCommandEvent&) { obj_list()->bake_fins(); }, "", &m_object_menu,
+        []() { return ObjectList::can_bake_fins(); }, m_parent);
     // Image Fill (Phase 2): on the object menu too - a single-part object never opens the part menu.
     append_menu_item_image_fill(&m_object_menu);
     // merge to single part
