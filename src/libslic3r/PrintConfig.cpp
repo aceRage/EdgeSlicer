@@ -14986,6 +14986,21 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->cli_params = "textured_pei";
     def->set_default_value(new ConfigOptionString(""));
 
+    def = this->add("memory_mode", coString);
+    def->label = L("Memory mode");
+    def->tooltip = L("Memory use while slicing: auto, normal or low. Low RAM keeps less in memory and slices with fewer "
+                     "threads at once; the G-code is the same. Auto is Low RAM on PCs with 8 GB of RAM or less. Default: auto.");
+    def->cli_params = "low";
+    def->set_default_value(new ConfigOptionString("auto"));
+
+    def = this->add("max_slicing_threads", coInt);
+    def->label = L("Maximum slicing threads");
+    def->tooltip = L("Cap the number of threads that slice at once, whatever the memory mode (0: no cap). "
+                     "For testing that the thread count leaves the G-code alone.");
+    def->cli_params = "2";
+    def->min = 0;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("allow_multicolor_oneplate", coBool);
     def->label = L("Allow multiple colors on one plate");
     def->tooltip = L("If enabled, Arrange will allow multiple colors on one plate.");

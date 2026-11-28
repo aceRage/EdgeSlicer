@@ -2664,6 +2664,17 @@ wxWindow* PreferencesDialog::create_page_slicing()
            "The trade-off: if the PC really runs out of memory, the slicer may freeze or crash and unsaved work can be lost. "
            "Slicing started from the phone or hub is always stopped when memory runs out, regardless of this setting."),
         50, "warn_low_memory_slicing"));
+    {
+        // Low RAM slicing mode (design_low_memory_slicing.md D1/D2). Applied when the next slice starts.
+        std::vector<wxString>    memoryModeOptions       = { _L("Auto"), _L("Normal"), _L("Low RAM") };
+        std::vector<std::string> memoryModeConfigOptions = { "auto", "normal", "low" };
+        add_row(sec, create_item_combobox(_L("Memory use while slicing"), row(sec),
+            _L("Low RAM keeps less in memory so big and multi-plate projects slice on PCs with 8 GB of RAM or less. "
+               "It slices with fewer threads at once, so slicing is slower, and it warns earlier when memory runs low. "
+               "The G-code is exactly the same.\n"
+               "Auto: Low RAM on PCs with 8 GB of RAM or less, Normal otherwise."),
+            "memory_mode", memoryModeOptions, memoryModeConfigOptions));
+    }
     add_row(sec, create_item_checkbox(_L("Auto arrange plate after cloning"), row(sec), _L("Auto arrange plate after object cloning"), 50, "auto_arrange"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));
