@@ -1183,12 +1183,8 @@ void PrintObject::generate_support_material()
                                    this->model_object()->name, stab.unreachable.size(), std::round(p.z() * 10.) / 10.),
                     PrintStateBase::SlicingStabilizerPaintUnreachable);
             }
-            if (stab.manual_without_paint)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    Slic3r::format(_u8L("Object %1%: side stabilizers are set to Manual but no stabilizer points are painted, so none were generated. "
-                                        "Paint them with the support painting tool, or set the stabilizers to Auto."),
-                                   this->model_object()->name),
-                    PrintStateBase::SlicingStabilizerManualUnpainted);
+            // Manual stabilizers with nothing painted (stab.manual_without_paint) is a normal state, not worth a
+            // warning (owner 2026-11-30: noise); SlicingStabilizerManualUnpainted stays reserved, never raised.
         }
         // Support fins (Support/Fins.hpp): after the supports (already cut back from them) and the
         // stabilizers, which they keep out of.
