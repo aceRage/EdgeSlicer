@@ -99,6 +99,24 @@ Peak commit when slicing starts (`memory step` lines, `--debug 4`): interlock **
 
   The showcase slicing peak is mostly per-thread scratch: −34 % at 4 threads, −38 % at 2. An 8 GB / 8-thread PC gets a cap of 4 from the formula.
 
+### 2.1c PR 2: per-plate release (2026-11-28)
+
+**What it does.** `Print::release_slice_data()` frees every object's layers and support layers once the plate's G-code is exported, and marks every step undone except `psGCodeExport`. That is the state of a plate whose G-code came from a 3MF, which the GUI already handles. `GCodeProcessorResult::release_moves()` drops `moves` and `lines_ends` and sets `moves_released`; `has_slice_moves()` replaces the "empty moves = unsliced" checks.
+- **Kept:** the G-code file, the statistics, the tool ordering, the wipe tower data, the conflict result, and each object's first-layer bbox, area and height (`get_first_layer_bbox()` returns them after a release, so `plate_N.json` is unchanged).
+- **Shared objects** are detached (`clear_shared_object()`) before the owners' layers are deleted.
+- **CLI:** after each plate's export (and `--export-slicedata`). **GUI:** in `Plater::select_plate`, the plate left behind (slice-all switches plates the same way). The preview, the Showcase toolpaths and the plate switch re-read the moves with `reload_gcode_moves()`; if the file is gone, the plate turns unsliced. An edit invalidates the export, and the plate slices again from `posSlice`.
+
+**Measured** (CLI, `tests/measure_lowram.ps1`, peak commit, same PC):
+
+| Run | `_baseline` f795f8c8d7 | PR 2, Normal | PR 2, Low RAM |
+|---|---|---|---|
+| `missingbrim_plate1.3mf` all 10 plates | 2,036 MB | 2,071 MB | **1,341 MB** |
+| `interlock_test.3mf` all plates | 1,274 MB | 1,270 MB | **1,181 MB** |
+
+The missingbrim target (≤ 1,300 MB) is missed by about 3 %; the peak is now the largest plate plus the project and presets.
+
+**Guard threshold (T11) changed.** PR 1's uncapped 15 % of RAM warned below 9.6 GB available on a 64 GB PC ("available" is the smaller of free physical memory and free commit) and stopped hub slices at 1.2 GB on 8 GB. It is now max(512 MB, min(10 % of RAM, 1 GiB)): 512 MB on 4 GB, 819 MB on 8 GB, 1 GiB from about 10 GB up.
+
 ### 2.2 Ranked consumers (code-reading estimates where not measured)
 
 The memory falls into two classes:
