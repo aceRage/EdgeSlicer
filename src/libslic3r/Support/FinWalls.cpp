@@ -459,11 +459,20 @@ void place_walls(const std::vector<FinLayer> &layers, const WallSettings &st, co
         if (r.area < min_len * st.fin.thickness)
             continue;
         // Full stands walls on the part, so a wall could end up inside a hole or slot too narrow to pull it out of:
-        // none under a ceiling whose free space on the layer below has no WALL_SMALL_HOLE wide room under it.
-        if (full && r.first > 0 && layers[r.first - 1].islands != nullptr && ! layers[r.first - 1].islands->empty()) {
-            const ExPolygons open_space = diff_ex(offset_ex(r.shadow, scaled<float>(WALL_SMALL_HOLE)), *layers[r.first - 1].islands);
-            const ExPolygons room = opening_ex(open_space, scaled<float>(0.5 * WALL_SMALL_HOLE));
-            if (intersection_ex(room, r.shadow).empty()) {
+        // none under a ceiling whose free space under it has no WALL_SMALL_HOLE wide room on any layer, from the one
+        // below the ceiling down to where that space closes (a bore's floor) or the bed. A bore is widest well below
+        // the ceiling's first overhang layer, so every layer counts, not only the next one.
+        if (full && r.first > 0) {
+            const ExPolygons around = offset_ex(r.shadow, scaled<float>(WALL_SMALL_HOLE));
+            bool             room   = false;
+            for (size_t j = r.first; j-- > 0 && ! room;) {
+                const ExPolygons open_space = layers[j].islands == nullptr || layers[j].islands->empty() ? around : diff_ex(around, *layers[j].islands);
+                // The space under the ceiling closes here: a floor.
+                if (intersection_ex(open_space, r.shadow).empty())
+                    break;
+                room = ! intersection_ex(opening_ex(open_space, scaled<float>(0.5 * WALL_SMALL_HOLE)), r.shadow).empty();
+            }
+            if (! room) {
                 plan.regions[ri].small_hole = true;
                 ++plan.report.small_holes;
                 continue;

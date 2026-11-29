@@ -905,8 +905,8 @@ TEST_CASE("Fin walls Full: walls stand on the lower step one whole-layer gap abo
     CHECK(a.report.on_part == 0);
     CHECK(f.report.on_part > 0);
     check_full_clear_of_part(s, full_walls(), f.slices);
-    // Over the step: Auto has nothing; Full's lowest wall layer there starts one gap above the step's top.
-    CHECK(a.report.walls_standing == 0);
+    // Over the step: Auto has nothing (only the rims' feet poke past the step's edge on the bed); Full's lowest wall
+    // layer there starts one gap above the step's top.
     const ExPolygons over_step{ rect(10.5, 0.5, 29.5, 29.5) };
     size_t lowest = s.layers.size();
     for (size_t i = 0; i < s.layers.size(); ++i) {
@@ -942,6 +942,10 @@ TEST_CASE("Fin walls Full: no walls inside a hole narrower than 6 mm", "[Support
         const fins::WallPlan f = fins::plan_walls(s.layers, full_walls(), fins::overhang_offsets(s.layers, 30.), nullptr, nullptr, {});
         CHECK(f.report.small_holes == 0);
         CHECK(f.report.on_part > 0);
+        double inside = 0.;
+        for (size_t i = 0; i < s.layers.size(); ++i)
+            inside += area_mm2(intersection_ex(f.footprint[i], bore_zone));
+        CHECK(inside > 1.);
         check_full_clear_of_part(s, full_walls(), f.slices);
     }
     SECTION("Auto: the hole rule is Full's (Auto stands on the bed only)")
@@ -961,8 +965,24 @@ TEST_CASE("Fin walls Full: two ledges, supports off, walls on the lower ledge an
     const std::shared_ptr<const fins::WallPlan> pa = a.po().fin_wall_plan(), pf = f.po().fin_wall_plan();
     REQUIRE(pa != nullptr);
     REQUIRE(pf != nullptr);
-    CHECK(pf->report.on_part > 0);
     CHECK(pf->report.bare_area < pa->report.bare_area - 50.);
+    // Walls on the lower ledge (z 8-10, x 9-20 from the post) under the upper one, none there with Auto. Those walls
+    // may be pieces of walls that also stand on the bed further out, so this is checked by place, not by on_part.
+    const PrintObject &po = f.po();
+    const BoundingBox  post = get_extents(po.layers().front()->lslices);
+    const double       x0 = unscaled(post.min.x()), y0 = unscaled(post.min.y()), y1 = unscaled(post.max.y());
+    const ExPolygons   over_lower{ rect(x0 + 10.5, y0 + 0.5, x0 + 19.5, y1 - 0.5) };
+    double             full_there = 0., auto_there = 0.;
+    for (size_t i = 0; i < po.layers().size(); ++i) {
+        const double z = po.layers()[i]->print_z;
+        if (z < 10.3 || z > 17.9)
+            continue;
+        full_there += area_mm2(intersection_ex(pf->footprint[i], over_lower));
+        if (i < pa->footprint.size())
+            auto_there += area_mm2(intersection_ex(pa->footprint[i], over_lower));
+    }
+    CHECK(full_there > 10.);
+    CHECK(auto_there < 1e-3);
     // Every support layer is at an object layer's height, one per Z.
     const std::vector<const SupportLayer *> sls = f.po().support_layers().vector();
     REQUIRE(! sls.empty());
