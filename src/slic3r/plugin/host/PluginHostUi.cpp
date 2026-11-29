@@ -1060,7 +1060,7 @@ bool arg_bool(const json& args, const char* key, bool fallback)
 
 int arg_owned_id(const plugin_ipc::HostCall& call)
 {
-    const int id = arg_int(call.args, "id", 1, std::numeric_limits<int>::max(), 0);
+    const int id = arg_int(call.args, "id", 1, (std::numeric_limits<int>::max)(), 0);
     if (id == 0 || !UiRegistry::instance().owned_by(id, call.plugin_key))
         throw std::invalid_argument("not a window of this plugin");
     return id;
@@ -1176,7 +1176,7 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
         return ok_value(json::object());
     }
     if (method == "host.ui.is_open") {
-        const int id = arg_int(args, "id", 0, std::numeric_limits<int>::max(), 0);
+        const int id = arg_int(args, "id", 0, (std::numeric_limits<int>::max)(), 0);
         return ok_value({{"open", UiRegistry::instance().owned_by(id, call.plugin_key) && UiRegistry::instance().is_open(id)}});
     }
     if (method == "host.ui.progress") {
@@ -1184,7 +1184,7 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
         if (op == "create") {
             constexpr int allowed = wxPD_APP_MODAL | wxPD_AUTO_HIDE | wxPD_CAN_ABORT | wxPD_CAN_SKIP | wxPD_ELAPSED_TIME |
                                     wxPD_ESTIMATED_TIME | wxPD_REMAINING_TIME | wxPD_SMOOTH;
-            const int style = arg_int(args, "style", 0, std::numeric_limits<int>::max(), wxPD_APP_MODAL | wxPD_AUTO_HIDE);
+            const int style = arg_int(args, "style", 0, (std::numeric_limits<int>::max)(), wxPD_APP_MODAL | wxPD_AUTO_HIDE);
             if ((style & ~allowed) != 0)
                 throw std::invalid_argument("unsupported progress dialog style flags");
             const UiProgressHandle h = progress_create_in_app(call.plugin_key, arg_string(args, "title", 256),
@@ -1195,7 +1195,7 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
         }
         if (op != "pulse" && op != "update" && op != "start_pulse" && op != "stop_pulse" && op != "close" && op != "is_open")
             throw std::invalid_argument("unknown progress operation");
-        const int id = arg_int(args, "id", 0, std::numeric_limits<int>::max(), 0);
+        const int id = arg_int(args, "id", 0, (std::numeric_limits<int>::max)(), 0);
         if (!UiRegistry::instance().owned_by(id, call.plugin_key))
             return ok_value({{"continue", false}, {"open", false}});
         if (op == "is_open")
