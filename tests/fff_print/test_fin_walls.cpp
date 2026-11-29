@@ -1233,14 +1233,21 @@ TEST_CASE("Fin wall cutouts: walls without room for a 3 mm window stay solid", "
         CHECK(rep.windows == 0);
         CHECK(layers_with_cuts(slices) == 0);
     }
-    SECTION("a 7.5 mm row: one window between the end posts")
+    SECTION("a 7.5 mm row: one column of windows between the end posts")
     {
         const Synth          s    = synth(uniform(22., 0.2), tall_ledge_section);
         const fins::WallPlan plan = one_row(20., 10., 17.5, s.layers.back().print_z);
         fins::WallReport     rep;
         const std::vector<fins::WallSlice> slices = fins::slice_walls(s.layers, diamond_walls(), plan, nullptr, nullptr, &rep, {});
-        CHECK(rep.windows == 1);
+        // 3.5 mm windows, stacked up the 20 mm wall with webs between them.
+        CHECK(rep.windows >= 1);
         CHECK(layers_with_cuts(slices) > 0);
+        for (const fins::WallSlice &sl : slices)
+            for (const ExPolygon &c : sl.cuts) {
+                const BoundingBox bb = get_extents(c.contour);
+                CHECK_THAT(0.5 * (unscaled(bb.min.y()) + unscaled(bb.max.y())), WithinAbs(13.75, 0.01));
+                CHECK(unscaled(bb.max.y() - bb.min.y()) <= 3.5 + 0.01);
+            }
     }
     SECTION("under a 7 mm ledge: too low for a window under the rails")
     {
