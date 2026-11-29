@@ -14,6 +14,7 @@
 // selected skin is the larger side the complement is meshed instead: the claim's outside shell then wraps the
 // smaller skin.
 #include "PaintSplit.hpp"
+#include "PaintSplitInternal.hpp"
 #include "AABBMesh.hpp"
 #include "MeshRepair.hpp"
 #include "TriangleMesh.hpp"
@@ -1036,6 +1037,11 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     std::vector<Tri> tris;
     for (std::vector<Tri>& t : tls)
         tris.insert(tris.end(), t.begin(), t.end());
+    // In a fixed order (by their edge keys, which do not depend on the threads): the thread-local lists come in any
+    // order, and the refinement's summed normals, the smoothing's input and Manifold's import all follow it, so an
+    // unsorted claim differed run to run (Rust P0, sections 3.1 and 3.3). Each triangle keeps its own corner order.
+    if (!PaintSplitDetail::engine_switches().claim_unsorted)
+        tbb::parallel_sort(tris.begin(), tris.end());
     std::vector<uint64_t> edges;
     edges.reserve(tris.size() * 3 / 2 + 16);
     for (const Tri& t : tris)

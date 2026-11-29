@@ -15,6 +15,8 @@ struct EngineSwitches
     bool rest_decompose{ false };
     // Counts the rests split from their export (so a test can tell the path ran).
     std::atomic<size_t> rest_export_splits{ 0 };
+    // true: a claim's triangles in the order the threads made them (before 2026-11-29). false: sorted by their edge keys.
+    bool claim_unsorted{ false };
 };
 EngineSwitches& engine_switches();
 

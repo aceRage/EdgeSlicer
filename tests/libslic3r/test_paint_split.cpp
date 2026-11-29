@@ -30,11 +30,13 @@
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
 #include <memory>
 #include <vector>
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
@@ -3270,6 +3272,7 @@ struct PssSwitchGuard
     {
         PaintSplitDetail::EngineSwitches& s = PaintSplitDetail::engine_switches();
         s.rest_decompose = false;
+        s.claim_unsorted = false;
     }
 };
 
@@ -3387,9 +3390,15 @@ TEST_CASE("Paint split speed: owner's figure, before and after", "[.][PaintSplit
     {
         const char* name;
         bool        rest_decompose;
+        bool        claim_unsorted;
     };
-    const std::vector<Cfg> cfgs = { { "before (Decompose)", true }, { "after (rest split)", false } };
-    auto set = [&sw](const Cfg& c) { sw.rest_decompose = c.rest_decompose; };
+    const std::vector<Cfg> cfgs = { { "before (Decompose)", true, true },
+                                    { "after (rest split)", false, true },
+                                    { "+ claim order", false, false } };
+    auto set = [&sw](const Cfg& c) {
+        sw.rest_decompose = c.rest_decompose;
+        sw.claim_unsorted = c.claim_unsorted;
+    };
     std::vector<std::vector<double>>                 total(cfgs.size()), cut(cfgs.size());
     std::vector<std::vector<PaintSplitMultiPieces>>  first(cfgs.size());
     for (int run = 0; run < runs; ++run)
@@ -3444,4 +3453,57 @@ TEST_CASE("Paint split speed: owner's figure, before and after", "[.][PaintSplit
         CHECK(d.identical);
         CHECK(d.max_rel_volume < 1e-12);
     }
+}
+
+TEST_CASE("Paint split determinism: a claim and its pieces do not depend on the thread count", "[PaintSplit][slow]")
+{
+    PssSwitchGuard                    guard;
+    PaintSplitDetail::EngineSwitches& sw = PaintSplitDetail::engine_switches();
+    const PsThreeRegions              f  = ps_three_regions();
+    REQUIRE(f.region.num_components() == 3);
+    const std::vector<int>     comps = { 0, 1, 2 };
+    const PaintSplitSkinParams skin;
+    const PaintSplitPart       part = paint_split_prepare_part(f.cyl);
+    REQUIRE(part.ok);
+    auto claim_in = [&](int threads) {
+        tbb::task_arena arena(threads);
+        PaintSplitClaim c;
+        arena.execute([&]() { c = paint_split_nearest_cutter(part, f.region, comps[1], paint_split_pass_params(skin, comps, 1)); });
+        return c;
+    };
+    auto multi_in = [&](int threads) {
+        tbb::task_arena       arena(threads);
+        PaintSplitMultiPieces m;
+        arena.execute([&]() { m = paint_split_assign_nearest_multi(f.cyl, f.region, comps, skin); });
+        return m;
+    };
+    auto same_mesh = [](const indexed_triangle_set& a, const indexed_triangle_set& b) {
+        return a.vertices == b.vertices && a.indices == b.indices;
+    };
+    const int many = std::max(4, int(std::thread::hardware_concurrency()));
+    {
+        // Before: the thread-local order (only reported; one thread against many usually differs).
+        sw.claim_unsorted     = true;
+        const PaintSplitClaim a = claim_in(1), b = claim_in(many);
+        sw.claim_unsorted     = false;
+        WARN("unsorted claim, 1 thread against " << many << ": " << (same_mesh(a.mesh, b.mesh) ? "the same" : "different") << " ("
+                                                 << a.mesh.indices.size() << " / " << b.mesh.indices.size() << " triangles)");
+    }
+    const PaintSplitClaim a = claim_in(1), b = claim_in(many);
+    REQUIRE(!a.mesh.indices.empty());
+    CHECK(same_mesh(a.mesh, b.mesh)); // bit for bit, in the same order
+    const PaintSplitMultiPieces m1 = multi_in(1), m2 = multi_in(many);
+    REQUIRE(m1.ok());
+    REQUIRE(m2.ok());
+    REQUIRE(m1.pieces.size() == m2.pieces.size());
+    REQUIRE(m1.loose.size() == m2.loose.size());
+    for (size_t k = 0; k < m1.pieces.size(); ++k) {
+        CHECK(same_mesh(m1.pieces[k], m2.pieces[k]));
+        CHECK(m1.pieces_from_source[k] == m2.pieces_from_source[k]);
+        CHECK(m1.piece_volume[k] == m2.piece_volume[k]);
+    }
+    CHECK(same_mesh(m1.body, m2.body));
+    CHECK(m1.body_volume == m2.body_volume);
+    for (size_t i = 0; i < m1.loose.size(); ++i)
+        CHECK(same_mesh(m1.loose[i], m2.loose[i]));
 }
