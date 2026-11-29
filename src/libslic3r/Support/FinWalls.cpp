@@ -792,16 +792,21 @@ void place_walls(const std::vector<FinLayer> &layers, const WallSettings &st, co
             plan.walls.push_back(std::move(w));
             ++(rim ? plan.report.rims : plan.report.rows);
         };
-        // A curved underside: rows downhill along the local direction, their low ends at the part (tined). When none
-        // fits, the placement it would have had otherwise.
+        // A curved underside: rows downhill along the local direction, their low ends at the part (tined). The shadow is
+        // closed first (CURVED_SHADOW_CLOSING): on a steep cone a layer's band is a thin ring that can come out in
+        // pieces, and the specks dropped would leave cracks that cut the rim and the rows short. When no row fits, the
+        // region gets the placement it would have had otherwise and is not curved.
         if (r.curved) {
-            Polylines curved = curved_rows(r, offset_ex(r.shadow, -scaled<float>(half)), st, min_len);
+            Polylines curved = curved_rows(r, offset_ex(closing_ex(r.shadow, scaled<float>(CURVED_SHADOW_CLOSING)), -scaled<float>(half)), st, min_len);
             if (! curved.empty()) {
                 ++plan.report.curved_regions;
                 for (Polyline &pl : curved)
                     add(std::move(pl), false, true);
                 continue;
             }
+            plan.regions[ri].curved   = false;
+            plan.regions[ri].slope_at = std::vector<Vec2d>();
+            plan.regions[ri].slope_up = std::vector<Vec2d>();
         }
         if (r.level) {
             ++plan.report.level_regions;
@@ -1436,7 +1441,17 @@ WallPlan plan_walls(const std::vector<FinLayer> &layers, const WallSettings &st,
                 a += e.area();
             if (a < WALL_MIN_LENGTH_FULL * st.fin.thickness * sqr(scaled<double>(1.)))
                 continue;
-            const ExPolygons area = offset_ex(bare, -scaled<float>(half));
+            ExPolygons area = offset_ex(bare, -scaled<float>(half));
+            // A curved region's rows converge, so the bare wedges between them reach close to their ends: fill rows keep
+            // clear of them (curved regions only; the others as before).
+            if (r.curved && ! area.empty()) {
+                Polylines own;
+                for (size_t k = 0; k < before; ++k)
+                    if (plan.walls[k].region == ri)
+                        own.push_back(plan.walls[k].centre);
+                if (! own.empty())
+                    area = diff_ex(area, offset(own, scaled<float>(st.fin.thickness + CURVED_HEAD_ON_GAP)));
+            }
             if (area.empty())
                 continue;
             const Vec2d n_axis = minor_axis_of(bare);

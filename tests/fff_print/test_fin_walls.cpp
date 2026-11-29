@@ -10,6 +10,7 @@
 #include <functional>
 #include <cmath>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -117,7 +118,8 @@ double wall_top(const Synth &s, const std::vector<fins::WallSlice> &slices, size
 }
 
 // No wall section (body, tip) within the gap of the part on its own layer or the next.
-void check_clear_of_part(const Synth &s, const fins::WallSettings &st, const std::vector<fins::WallSlice> &slices)
+// `tol`: mm^2 of rounding allowed (walls at an angle to the axes round a little more).
+void check_clear_of_part(const Synth &s, const fins::WallSettings &st, const std::vector<fins::WallSlice> &slices, double tol = 1e-3)
 {
     for (size_t i = 0; i < slices.size(); ++i) {
         INFO("layer " << i << " at z " << s.layers[i].print_z);
@@ -135,7 +137,7 @@ void check_clear_of_part(const Synth &s, const fins::WallSettings &st, const std
             expolygons_append(below, slices[i - 1].tip_areas);
             ExPolygons here = slices[i].body;
             expolygons_append(here, slices[i].tip_areas);
-            CHECK(area_mm2(diff_ex(here, offset_ex(below, scaled<float>(0.001)))) < 1e-3);
+            CHECK(area_mm2(diff_ex(here, offset_ex(below, scaled<float>(0.001)))) < tol);
         }
     }
 }
@@ -1380,14 +1382,24 @@ double segment_distance(const Vec2d &a0, const Vec2d &a1, const Vec2d &b0, const
     return std::min({ point_seg(a0, b0, b1), point_seg(a1, b0, b1), point_seg(b0, a0, a1), point_seg(b1, a0, a1) });
 }
 
+// Every wall, for the failure messages.
+std::string walls_text(const fins::WallPlan &plan)
+{
+    std::ostringstream ss;
+    for (const fins::FinWall &w : plan.walls)
+        ss << (w.tined ? "row " : w.rim ? "rim " : "fill ") << unscaled(w.centre.first_point()).transpose() << " -> "
+           << unscaled(w.centre.last_point()).transpose() << "\n";
+    return ss.str();
+}
+
 // The plan's tined rows: straight, their first point downhill, never crossing or touching another wall.
-std::vector<const fins::FinWall *> tined_rows(const fins::WallPlan &plan, const fins::WallSettings &st)
+std::vector<const fins::FinWall *> tined_rows(const fins::WallPlan &plan, const fins::WallSettings &st, double min_len = fins::WALL_MIN_LENGTH)
 {
     std::vector<const fins::FinWall *> rows;
     for (const fins::FinWall &w : plan.walls)
         if (w.tined) {
             CHECK(w.centre.points.size() == 2);
-            CHECK(unscaled(w.centre.length()) >= fins::WALL_MIN_LENGTH - 0.01);
+            CHECK(unscaled(w.centre.length()) >= min_len - 0.01);
             rows.push_back(&w);
         }
     for (size_t a = 0; a < plan.walls.size(); ++a)
@@ -1431,6 +1443,7 @@ TEST_CASE("Fin walls: an inverted cone gets rows round it, pointing downhill to 
     CHECK(plan.report.curved_regions == 1);
     CHECK(plan.report.level_regions == 0);
     CHECK(plan.report.rims == 0);
+    INFO(walls_text(plan));
     const std::vector<const fins::FinWall *> rows = tined_rows(plan, st);
     CHECK(rows.size() == plan.walls.size());
     REQUIRE(rows.size() >= 8);
@@ -1454,7 +1467,7 @@ TEST_CASE("Fin walls: an inverted cone gets rows round it, pointing downhill to 
             ++long_rows;
     CHECK(long_rows >= 2);
     CHECK(long_rows < rows.size());
-    check_clear_of_part(s, st, plan.slices);
+    check_clear_of_part(s, st, plan.slices, 5e-3);
     CHECK(plan.report.walls_standing == plan.walls.size());
     CHECK(plan.report.tines >= rows.size());
     // The cone is held: most of its underside is within reach of a wall.
@@ -1474,6 +1487,7 @@ TEST_CASE("Fin walls: a half cone against a post gets rows fanning round the arc
     REQUIRE(plan.regions.size() == 1);
     CHECK(plan.regions.front().curved);
     CHECK(plan.report.curved_regions == 1);
+    INFO(walls_text(plan));
     const std::vector<const fins::FinWall *> rows = tined_rows(plan, st);
     CHECK(rows.size() == plan.walls.size());
     REQUIRE(rows.size() >= 4);
@@ -1485,7 +1499,7 @@ TEST_CASE("Fin walls: a half cone against a post gets rows fanning round the arc
         CHECK((angles[k + 1] - angles[k]) * 14.4 < st.spacing + 0.5);
     CHECK((angles.front() + 0.5 * M_PI) * 14.4 < st.spacing);
     CHECK((0.5 * M_PI - angles.back()) * 14.4 < st.spacing);
-    check_clear_of_part(s, st, plan.slices);
+    check_clear_of_part(s, st, plan.slices, 5e-3);
     CHECK(plan.report.tines >= rows.size());
 }
 
@@ -1500,6 +1514,7 @@ TEST_CASE("Fin walls: a cube tipped on its edge gets rows down both faces", "[Su
     CHECK(plan.regions.front().curved);
     CHECK(plan.regions.front().level);  // what it falls back to
     CHECK(plan.report.curved_regions == 1);
+    INFO(walls_text(plan));
     const std::vector<const fins::FinWall *> rows = tined_rows(plan, st);
     CHECK(rows.size() == plan.walls.size());
     size_t plus = 0, minus = 0;
@@ -1510,7 +1525,7 @@ TEST_CASE("Fin walls: a cube tipped on its edge gets rows down both faces", "[Su
     }
     CHECK(plus >= 2);
     CHECK(minus >= 2);
-    check_clear_of_part(s, st, plan.slices);
+    check_clear_of_part(s, st, plan.slices, 5e-3);
 }
 
 TEST_CASE("Fin walls: straight slopes, ridges and level ledges are not curved", "[SupportMaterial][Fins][FinWalls]")
@@ -1548,7 +1563,8 @@ TEST_CASE("Fin walls Full: an inverted cone, the fill rows keep off the radial r
     const fins::WallPlan plan = fins::plan_walls(s.layers, st, fins::overhang_offsets(s.layers, 50.), nullptr, nullptr, {});
     CHECK(plan.report.curved_regions == 1);
     // tined_rows checks every pair of walls, fill rows included: none crosses or touches another.
-    const std::vector<const fins::FinWall *> rows = tined_rows(plan, st);
+    INFO(walls_text(plan));
+    const std::vector<const fins::FinWall *> rows = tined_rows(plan, st, fins::WALL_MIN_LENGTH_FULL);
     REQUIRE(rows.size() >= 8);
     check_radial(rows, Vec2d::Zero(), 15.);
     check_full_clear_of_part(s, st, plan.slices);

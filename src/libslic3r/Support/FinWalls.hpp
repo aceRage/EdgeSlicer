@@ -76,6 +76,9 @@ static constexpr double CURVED_ROW_MAX_TURN_DEG = 60.;
 // Rows that converge stop where they come within half the spacing of a row kept before them; rows meeting head on
 // (a tipped part's two faces) only keep this much more than a wall apart, mm.
 static constexpr double CURVED_HEAD_ON_GAP     = 1.5;
+// A curved region's shadow is closed by this before its rows are placed (cracks where a thin band came out in specks),
+// and Full's fill rows there keep a wall and CURVED_HEAD_ON_GAP off its rows, mm.
+static constexpr double CURVED_SHADOW_CLOSING  = 1.;
 
 // Cutouts (support_fin_wall_cutouts, PR 4): diamond windows in each wall's own (s, z) plane, s along its centre
 // line. The rails, posts, webs and the 55 degree roof rule are Support Fins' (gittrahan/support-fins, MIT); the
