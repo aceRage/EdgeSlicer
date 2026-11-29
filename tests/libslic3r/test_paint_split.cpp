@@ -3149,9 +3149,11 @@ TEST_CASE("Paint split worker P0: dump fixtures", "[.][PaintSplitWorkerDump]")
     }
     const std::string          root(root_c);
     const PaintSplitSkinParams skin; // the shipped defaults (voxel 0 = 0.6 mm, Depth Unlimited, cone 75)
+    const char*                only_c = std::getenv("PSW_DUMP_ONLY"); // "grinch": skip the synthetic fixtures
+    const bool                 synthetic = only_c == nullptr || std::string(only_c) != "grinch";
 
     // 1. Two bands round a cylinder and its top cap: three components in one pass (one-pass exclusions).
-    {
+    if (synthetic) {
         const PsThreeRegions f = ps_three_regions();
         psw_dump_fixture(root, "cyl3", f.cyl, f.region, { 0, 1, 2 }, skin, "ps_three_regions: two bands and the top cap, one pass");
         // 5. The already-split body (re-split, design fixture 5): the C++ body of that pass, a new band painted on it.
@@ -3167,18 +3169,18 @@ TEST_CASE("Paint split worker P0: dump fixtures", "[.][PaintSplitWorkerDump]")
             WARN("resplit: paint_split_region refused the C++ body: " << paint_split_error_message(rr.error) << " (P-1)");
     }
     // 2. A leg fused into a sack: the paint line in the crease (the R3 cone gate).
-    {
+    if (synthetic) {
         const PsFusedLeg f = ps_fused_leg();
         psw_dump_fixture(root, "fused_leg", f.mesh, f.region, { f.comp }, skin, "ps_fused_leg: leg fused into a sack, paint line in the crease");
     }
     // 3. The figure with a ponytail, the head painted (a hard-surface-ish union of primitives).
-    {
+    if (synthetic) {
         const indexed_triangle_set fig  = ps_figure(true);
         const auto                 mask = ps_mask_sphere(fig, PS_HEAD_C, PS_HEAD_R);
         psw_dump_fixture(root, "figure_head", fig, paint_split_region(fig, mask), {}, skin, "ps_figure(ponytail): the head painted");
     }
     // 4. A fine sphere (about 160k facets) with a thin band round its equator and a cap: a mid-size benchmark.
-    {
+    if (synthetic) {
         const indexed_triangle_set sp   = its_make_sphere(30., 2. * PS_PI / 400.);
         const auto                 mask = ps_mask_where(sp, [](int, const Vec3d& g) { return std::abs(g.z()) < 2.5 || g.z() > 24.; });
         psw_dump_fixture(root, "sphere_band", sp, paint_split_region(sp, mask), {}, skin, "sphere r 30, a 5 mm equator band and a cap");
@@ -3203,6 +3205,9 @@ TEST_CASE("Paint split worker P0: dump fixtures", "[.][PaintSplitWorkerDump]")
         const TriangleSelector::TriangleSplittingData paint = mv->mmu_segmentation_facets.get_data();
         const Transform3d to_cut = src_obj->instances.front()->get_transformation().get_matrix_no_offset() * mv->get_matrix();
         std::vector<TriangleSelector::TriangleSplittingData> masks;
+        const char*  ml        = std::getenv("PSW_GRINCH_MIN_LOOPS");
+        const size_t min_loops = ml != nullptr && *ml != 0 ? size_t(std::atoi(ml)) : 1;
+        size_t       rejected[4] = { 0, 0, 0, 0 };
         {
             TriangleSelector sel(tm);
             sel.deserialize(paint, true);
@@ -3226,12 +3231,18 @@ TEST_CASE("Paint split worker P0: dump fixtures", "[.][PaintSplitWorkerDump]")
                         if (f >= 0)
                             covered[size_t(f)] = 1;
                     const PaintSplitRegion r = paint_split_region(tm.its, mask);
-                    if (r.error != PaintSplitError::None || r.num_components() != 1 || r.loops[0].size() < 2 || r.area[0] < 100.)
+                    // Any closed patch of 100 mm2 or more (the loops harness also asked for two edges, which the owner's
+                    // current file no longer has: [PaintSplitGrinchApply] finds 0 regions on it).
+                    if (r.error != PaintSplitError::None || r.num_components() != 1 || r.loops[0].size() < min_loops || r.area[0] < 100.) {
+                        ++rejected[r.error != PaintSplitError::None ? 0 : r.num_components() != 1 ? 1 : r.loops[0].size() < min_loops ? 2 : 3];
                         continue;
+                    }
                     masks.push_back(mask);
                 }
             }
         }
+        WARN("grinch: " << masks.size() << " patches kept; rejected: " << rejected[0] << " refused, " << rejected[1] << " not one component, "
+                        << rejected[2] << " too few edges, " << rejected[3] << " under 100 mm2");
         REQUIRE(!masks.empty());
         auto all = masks.front();
         size_t picked = 1;
