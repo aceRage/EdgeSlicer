@@ -1304,8 +1304,24 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
 
     m_settings.spiral_vase_mode = gcode_data.spiral_vase_mode;
 
+    // EDGE (Low RAM mode PR 3): travel left out of the vertices still counts in the total and travel times. A
+    // layer's share goes in once the vertices reach the next layer, so a colour change's start time is still
+    // right at layer granularity.
+    const std::vector<std::array<float, TIME_MODES_COUNT>> skipped_travel = std::move(gcode_data.skipped_travel_layer_times);
+    size_t skipped_folded = 0;
+    auto fold_skipped_travel = [this, &skipped_travel, &skipped_folded](size_t up_to_layer) {
+        for (; skipped_folded < skipped_travel.size() && skipped_folded < up_to_layer; ++skipped_folded)
+            for (size_t j = 0; j < TIME_MODES_COUNT; ++j) {
+                m_total_time[j] += skipped_travel[skipped_folded][j];
+                m_travels_time[j] += skipped_travel[skipped_folded][j];
+            }
+    };
+
     for (size_t i = 0; i < m_vertices.size(); ++i) {
         const PathVertex& v = m_vertices[i];
+
+        if (!skipped_travel.empty())
+            fold_skipped_travel(static_cast<size_t>(v.layer_id));
 
         m_layers.update(v, static_cast<uint32_t>(i));
 
@@ -1348,6 +1364,13 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         }
     }
 
+    // EDGE (Low RAM mode PR 3): the rest of the left-out travel time, and each layer's share in its layer time.
+    if (!skipped_travel.empty()) {
+        fold_skipped_travel(skipped_travel.size());
+        for (size_t l = 0; l < skipped_travel.size(); ++l)
+            m_layers.add_time(l, skipped_travel[l]);
+    }
+
     // Populate layer_duration for each vertex from the accumulated layer times
     for (PathVertex& v : m_vertices) {
         v.layer_duration = m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
@@ -1382,6 +1405,17 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
             if (i < m_vertices.size()) {
                 for (size_t j = 0; j < TIME_MODES_COUNT; ++j)
                     running[j] += m_vertices[i].times[j];
+            }
+        }
+        // EDGE (Low RAM mode PR 3): a layer starts after every left-out travel of the layers below it.
+        if (!skipped_travel.empty()) {
+            std::array<float, TIME_MODES_COUNT> below{};
+            for (size_t l = 0; l < m_layer_first_vertex.size(); ++l) {
+                for (size_t j = 0; j < TIME_MODES_COUNT; ++j)
+                    m_layer_start_times[j][l] += below[j];
+                if (l < skipped_travel.size())
+                    for (size_t j = 0; j < TIME_MODES_COUNT; ++j)
+                        below[j] += skipped_travel[l][j];
             }
         }
     }

@@ -278,6 +278,10 @@ private:
     // EDGE (#642 memory guard): set when the toolpaths were not loaded because memory ran low while
     // slicing; libvgcode then holds only a per-layer summary (layers, times, roles) and draws nothing.
     mutable bool m_no_render_path { false };
+    // EDGE (Low RAM mode PR 3, D6): the toolpaths were loaded without travel moves (travel hidden in Low RAM).
+    // Showing travel loads them again with it, at the next idle (m_travel_reload_queued).
+    bool m_travels_skipped { false };
+    bool m_travel_reload_queued { false };
     bool m_is_dark = false;
 
     libvgcode::Viewer m_viewer;

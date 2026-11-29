@@ -127,6 +127,10 @@ void AppConfig::set_defaults()
             set_bool("background_processing", false);
 #endif
 
+        // Low RAM slicing mode (Preferences > Slicing): auto / normal / low, Auto = Low RAM at 8 GB of RAM or less.
+        if (get("memory_mode").empty())
+            set("memory_mode", "auto");
+
         // Orca #11407: auto slice after changes (Preferences > General), off by default.
         if (get("auto_slice_after_change").empty())
             set_bool("auto_slice_after_change", false);
@@ -171,6 +175,11 @@ void AppConfig::set_defaults()
 
         if (get("single_instance").empty())
             set_bool("single_instance", false);
+        // Discord Rich Presence sends activity off the machine, so it is opt-in.
+        if (get("discord_rich_presence").empty())
+            set_bool("discord_rich_presence", false);
+        if (get("discord_rich_presence_hide_names").empty())
+            set_bool("discord_rich_presence_hide_names", false);
 
 #ifdef SUPPORT_REMEMBER_OUTPUT_PATH
         if (get("remember_output_path").empty())

@@ -70,8 +70,11 @@ extern ETimeMode convert(const Slic3r::PrintEstimatedStatistics::ETimeMode& mode
 extern Slic3r::PrintEstimatedStatistics::ETimeMode convert(const ETimeMode& mode);
 
 // mapping from Slic3r::GCodeProcessorResult to libvgcode::GCodeInputData
+// EDGE (Low RAM mode PR 3): skip_travels leaves travel moves out (all but the first vertex of a layer) while the
+// preview hides travel; their times go to GCodeInputData::skipped_travel_layer_times, so libvgcode's total, travel
+// and layer times stay as with every travel loaded. GCodeViewer loads again with travel when it is shown.
 extern GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,
-    const std::vector<std::string>& str_color_print_colors, const Viewer& viewer);
+    const std::vector<std::string>& str_color_print_colors, const Viewer& viewer, bool skip_travels = false);
 
 // EDGE (#642 memory guard): a per-layer summary of the result, a few vertices per layer / role /
 // extruder / colour carrying the summed times. libvgcode then knows the layers, layer times, roles and

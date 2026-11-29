@@ -13,6 +13,7 @@ add_executable(${_TEST_NAME}_tests
     wizard_networking_tests.cpp
     print_host_sending_tests.cpp
     plugin_guard_tests.cpp
+    discord_presence_tests.cpp
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lifecycle.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_install.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config.cpp>
@@ -147,8 +148,10 @@ add_executable(${_TEST_NAME}_tests
     stream_page_icon_tests.cpp
     dual_nozzle_layout_tests.cpp
     nozzle_temp_rows_tests.cpp
+    tool_temp_layout_tests.cpp
     nozzle_info_tests.cpp
     device_controls_tests.cpp
+    bambu_rack_temps_tests.cpp
     bambu_fans_tests.cpp
     bambu_ams_report_tests.cpp
     printer_timelapse_tests.cpp
@@ -164,6 +167,7 @@ add_executable(${_TEST_NAME}_tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
     bambu_send_diagnosis_tests.cpp
+    birdseye_camera_tests.cpp
     ams_match_tests.cpp
     win_firewall_tests.cpp
     bambu_setup_notice_tests.cpp

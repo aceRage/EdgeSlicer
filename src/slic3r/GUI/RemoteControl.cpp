@@ -1,6 +1,7 @@
 #include "RemoteControl.hpp"
 
 #include "AmsTypes.hpp"
+#include "BambuRackTemps.hpp"
 #include "DeviceControls.hpp"
 #include "FilamentCommands.hpp"
 #include "DeviceManager.hpp"
@@ -158,6 +159,14 @@ static DeviceControls::Caps bambu_caps(MachineObject* m)
         caps.heaters.push_back(Heater { "chamber", "Chamber", m->chamber_temp, m->chamber_temp_target, DEFAULT_CHAMBER_MAX, true, false });
     else if (m->get_printer_series() == PrinterSeries::SERIES_X1)
         caps.heaters.push_back(Heater { "chamber", "Chamber", m->chamber_temp, 0, DEFAULT_CHAMBER_MAX, false, false });
+    // The nozzle rack's positions, read-only (controls.rack[], never heaters[]: D2, D4). Empty, and
+    // so left out of the JSON, unless a rack nozzle reports a temperature (the H3C).
+    {
+        std::vector<BambuRackTemps::NozzleSample> rack;
+        for (const auto& n : m->m_nozzle_data.nozzles)
+            rack.push_back({ n.id, n.addr_id, n.exist, n.has_temp, n.temp, n.target_temp, n.temp_state });
+        caps.rack = BambuRackTemps::rack_heaters(rack, m->has_rack_ams(), m->nozzle_max_temperature);
+    }
 
     caps.has_speed = true;
     caps.speed     = Speed { "level", (int) m->printing_speed_lvl, 1, 4, m->is_in_printing() };
@@ -996,7 +1005,13 @@ static std::pair<int, std::string> prepare_filament_bambu(const Request& req, st
         } else {
             target = obj->get_ams_tray(ams, slot);
         }
-        if (!target) return { 404, obj->dev_name + " has no " + (holder ? "spool holder " + ams : "AMS 3H slot " + std::to_string(std::atoi(slot.c_str()) + 1)) };
+        int rack_type = GUI::AmsTypes::RACK_A;
+        if (!holder) {
+            auto it = obj->amsList.find(ams);
+            if (it != obj->amsList.end() && it->second)
+                rack_type = it->second->type;
+        }
+        if (!target) return { 404, obj->dev_name + " has no " + (holder ? "spool holder " + ams : GUI::AmsTypes::rack_slot_where(rack_type, std::atoi(slot.c_str()))) };
         const bool exists = holder ? tray_present(*target) : target->is_exists;
         FilamentCommands::PrinterState st = filament_state(obj);
         st.filament_at_extruder           = true; // a rack slot unloads into its own feeder (Bambu Studio sends it regardless)
@@ -1016,7 +1031,7 @@ static std::pair<int, std::string> prepare_filament_bambu(const Request& req, st
         p->fil_new_temp    = FilamentCommands::tray_mid_temp(target->nozzle_temp_min, target->nozzle_temp_max);
         if (const AmsTray* curr = obj->get_curr_tray())
             p->fil_old_temp = FilamentCommands::tray_mid_temp(curr->nozzle_temp_min, curr->nozzle_temp_max);
-        const std::string where = holder ? GUI::AmsTypes::rack_ext_label(std::atoi(ams.c_str())) : "AMS 3H slot " + std::to_string(std::atoi(slot.c_str()) + 1);
+        const std::string where = holder ? GUI::AmsTypes::rack_ext_label(std::atoi(ams.c_str())) : GUI::AmsTypes::rack_slot_where(rack_type, std::atoi(slot.c_str()));
         p->setting_text       = std::string(load ? "load " : "unload ") + where;
         p->status_before      = obj->print_status;
         p->print_error_before = obj->print_error;
@@ -1717,10 +1732,9 @@ static void fill_from_heaters(const json& status, json& p)
         p["bed_target"] = target;
     }
     json nozzles = json::array();
-    for (int i = 0; i < 4; ++i) {
-        const std::string ex = i == 0 ? "extruder" : ("extruder" + std::to_string(i));
-        if (!status.contains(ex) || !num_of(status[ex], "temperature", temp) || !num_of(status[ex], "target", target)) continue;
-        nozzles.push_back(json { { "temp", temp }, { "target", target } });
+    for (const DeviceControls::KlipperTool& t : DeviceControls::klipper_extruders(status)) {
+        if (!t.has_temp || !t.has_target) continue;
+        nozzles.push_back(json { { "temp", t.temp }, { "target", t.target } });
     }
     if (!nozzles.empty()) p["nozzles"] = nozzles;
 }
@@ -1839,10 +1853,10 @@ static void describe_moonraker_hosts(const std::vector<HostTarget>& targets, jso
                 return a;
             }
             // Read-only: what the printer says it is doing and how warm it is (the objects the LAN
-            // list asks a Snapmaker for; extruder1.. answer empty where there is no such nozzle).
-            // Never a command.
+            // list asks a Snapmaker for; extruder1.. answer empty where there is no such nozzle,
+            // up to DeviceControls::MAX_KLIPPER_TOOLS). Never a command.
             std::string body;
-            if (moonraker_http(t.base + "/printer/objects/query?print_stats&heater_bed&extruder&extruder1&extruder2&extruder3&" +
+            if (moonraker_http(t.base + "/printer/objects/query?print_stats&heater_bed&" + DeviceControls::klipper_extruders_query() + "&" +
                                    DeviceControls::moonraker_controls_query(),
                                false, body, a.error, 2)) {
                 const json j = parse_or_raw(body);
