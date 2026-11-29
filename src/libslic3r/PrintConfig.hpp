@@ -538,10 +538,10 @@ enum SupportFinsMode {
     sfmOff, sfmAuto, sfmPainted
 };
 
-// Overhang fin walls (Support/FinWalls.hpp): off, or Auto (walls standing on the bed under the overhangs they
-// reach). Full (walls standing on the part too) is a later, backward-compatible extension of this enum.
+// Overhang fin walls (Support/FinWalls.hpp): off, Auto (walls standing on the bed under the overhangs they
+// reach) or Full (also walls standing on the part, short walls and fill rows under what Auto leaves bare).
 enum SupportFinWallsMode {
-    sfwOff, sfwAuto
+    sfwOff, sfwAuto, sfwFull
 };
 
 // Cross-section of the side stabilizer pillars: round, a filleted rectangle like a prime tower (stiffer),

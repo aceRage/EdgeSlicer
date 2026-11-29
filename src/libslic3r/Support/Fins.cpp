@@ -422,7 +422,8 @@ std::vector<ExPolygons> grown_obstacles(size_t n, const std::vector<ExPolygons> 
 
 void slice_band(const std::vector<FinLayer> &layers, const std::vector<ExPolygons> &clip, const std::vector<ExPolygons> &keep_out,
                 double line_width, const std::function<bool(size_t, ExPolygons &)> &band_at,
-                const std::function<void(ExPolygons &)> &on_bed, const std::function<void(size_t, ExPolygons &)> &on_layer)
+                const std::function<void(ExPolygons &)> &on_bed, const std::function<void(size_t, ExPolygons &)> &on_layer,
+                const std::vector<ExPolygons> *standable)
 {
     const size_t n        = layers.size();
     const float  half_w   = scaled<float>(0.5 * line_width);
@@ -438,14 +439,28 @@ void slice_band(const std::vector<FinLayer> &layers, const std::vector<ExPolygon
         if (i == 0) {
             if (on_bed)
                 on_bed(sec);
-        } else
+        } else if (standable == nullptr)
             // Each layer stands on the one below: a fin never grows, so it never hangs over anything.
             sec = intersection_ex(sec, prev);
+        else {
+            // Or on the part's top a gap below (fin walls, Full).
+            ExPolygons base = prev;
+            if (i < standable->size() && ! (*standable)[i].empty()) {
+                expolygons_append(base, (*standable)[i]);
+                if (! prev.empty())
+                    base = union_ex(base);
+            }
+            sec = base.empty() ? ExPolygons() : intersection_ex(sec, base);
+        }
         // No slivers thinner than half a line.
         sec = offset2_ex(sec, -0.5f * half_w, 0.5f * half_w);
         sec.erase(std::remove_if(sec.begin(), sec.end(), [min_area](const ExPolygon &e) { return e.area() < min_area; }), sec.end());
-        if (sec.empty())
-            break;
+        if (sec.empty()) {
+            if (standable == nullptr)
+                break;
+            prev.clear();
+            continue;
+        }
         on_layer(i, sec);
         prev = std::move(sec);
     }

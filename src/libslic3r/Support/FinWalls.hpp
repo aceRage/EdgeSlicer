@@ -42,6 +42,11 @@ namespace fins {
 static constexpr double WALL_TIP_HEIGHT        = 1.;
 // Rows and rim pieces shorter than this are dropped, mm.
 static constexpr double WALL_MIN_LENGTH        = 3.;
+// Full: the short walls under small overhangs and the fill rows may be this short, mm.
+static constexpr double WALL_MIN_LENGTH_FULL   = 1.5;
+// Full: no walls under the ceiling of a hole or slot whose free opening under it is narrower than this, mm (a wall
+// inside one cannot be pulled out).
+static constexpr double WALL_SMALL_HOLE        = 6.;
 // A rim piece is at most this long and turns at most this much, so no rim is a ring that cannot be pulled
 // out; pieces are WALL_RIM_BREAK apart.
 static constexpr double WALL_RIM_MAX_LENGTH    = 40.;
@@ -92,6 +97,8 @@ struct OverhangRegion
     double     area   = 0.;  // the overhang area, mm^2
     bool       level  = true;
     Vec2d      uphill = Vec2d::Zero();  // sloped: unit, the way the underside rises (away from the part)
+    // Full: the ceiling of a hole or slot too narrow to pull a wall out of (WALL_SMALL_HOLE): no walls.
+    bool       small_hole = false;
 };
 
 // Two layers' overhangs belong to one region when they lie within the layer's offset (the strip between them)
@@ -140,6 +147,11 @@ struct WallReport
     size_t painted_placed   = 0;
     size_t painted_on_auto  = 0;
     std::vector<Vec3d> painted_unreachable;
+    // Full: walls whose lowest layer stands on the part's top (not the bed), fill rows under what the first pass left
+    // bare, and overhang regions left out as small holes.
+    size_t on_part          = 0;
+    size_t fill_rows        = 0;
+    size_t small_holes      = 0;
     double held_area        = 0.;  // mm^2, summed over the layers
     double bare_area        = 0.;  // overhang no wall holds, mm^2
     double bare_z           = -1.; // the lowest layer with bare overhang (its print_z), -1 for none
@@ -173,6 +185,8 @@ struct WallPlan
     // The walls' clearance off the part (part_clearance by the layers' bottoms), computed once and reused by the live
     // slicing.
     std::vector<ExPolygons>     clip;
+    // Full: per layer, where a wall may start on the part's top one gap (whole layers) above it; empty for Auto.
+    std::vector<ExPolygons>     standable;
     WallReport                  report;
 };
 
@@ -191,6 +205,10 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
                                    const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
                                    WallReport *report, const std::function<void()> &throw_if_canceled,
                                    const std::vector<ExPolygons> *clip = nullptr);
+
+// Full: per layer i, the part's top surfaces a wall section on layer i may stand on: the outline of the highest layer
+// whose top is at least `gap` under layer i's bottom, less whatever lies on it up to layer i (grown by the gap).
+std::vector<ExPolygons> part_tops(const std::vector<FinLayer> &layers, double gap);
 
 // Per object layer i with an overhang: the part of layer i's overhang (everything past the layer below) within
 // half the spacing of a wall section that stands at most a gap and a layer under layer i's bottom, or within half

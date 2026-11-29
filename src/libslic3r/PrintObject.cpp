@@ -1239,8 +1239,16 @@ void PrintObject::generate_support_material()
                     Slic3r::format(_u8L("Object %1%: fin walls can't stand on a raft, so none were generated. "
                                         "Set the raft layers to 0, or turn the fin walls off."), name),
                     PrintStateBase::SlicingFinsRefused);
-            // With supports off, what no wall holds prints over air.
-            if (! wr.refused_raft && ! this->has_support() && wr.bare_area >= 1.)
+            // With supports off, what no wall holds prints over air. Full stands walls on the part too, so what it leaves
+            // is out of reach (or a small hole).
+            if (! wr.refused_raft && ! this->has_support() && wr.bare_area >= 1. && m_config.support_fin_walls.value == sfwFull)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: fin walls (Full) could not reach %2% mm2 of its overhangs (the lowest at a height of "
+                                        "%3% mm; holes and slots under 6 mm get none), and supports are off, so those print over air. "
+                                        "Turn supports on to support the rest."),
+                                   name, std::round(wr.bare_area), std::round(wr.bare_z * 10.) / 10.),
+                    PrintStateBase::SlicingFinWallsBare);
+            else if (! wr.refused_raft && ! this->has_support() && wr.bare_area >= 1.)
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                     Slic3r::format(_u8L("Object %1%: fin walls standing on the build plate do not reach %2% mm2 of its overhangs (the lowest "
                                         "at a height of %3% mm), and supports are off, so those print over air. Turn supports on to "
