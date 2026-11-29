@@ -2,7 +2,9 @@
 
 Date: 2026-11-29. Branch `feat/paint-split-rust-p0`. Measured on origin/main 8acdd35b34. #1236 (R4) merged during the
 run and the branch has merged it since. R4 does not touch `PaintSplitField.cpp` or `paint_split_assign_nearest_multi`,
-so the numbers stand.
+so the numbers stand. The post-merge check backs this: on the merged executable (job 2361) the fixtures dump
+byte-identical, the fused_leg C++ pieces come out bit-identical to the pre-merge run, and cyl3 matches within C++'s
+run-to-run noise (all of O1-O8 pass).
 Design: `tests/design_paint_split_rust_worker.md` (P0, section 5; oracle, section 2.5). Crate: `tools/paint_split_worker/`.
 
 **Verdict: the speed and build gates are met. The parity gate as written is not met.**
@@ -84,7 +86,10 @@ pieces in **19 s**, and with `MANIFOLD_PAR=ON` in **9.8 s** (section 4). That ch
   in both engines. That points at the weld inside `extract_color_patches`, as design 0.2 infers.
 - The existing hidden harness `[PaintSplitGrinchApply]` finds **0 regions** on this file (474,812 facets; #1228 used a
   455k-facet version).
-- This is P-1's re-split refusal, seen on a real file.
+- This is P-1's re-split refusal, seen on a real file. It was seen through the test harness, not the GUI, and it
+  persists after R4 (re-checked on the merged executable).
+- `paintsplit_grinch.3mf` is the only Paint Split model in `C:/Dev/EdgeSlicerTest/test_files` by name, so the other
+  fixtures are synthetic.
 - The fixture therefore labels the part's own facets by the colour covering most of each facet, and cuts the three
   biggest same-colour patches after the biggest one: 16,353 / 6,993 / 4,635 mm2, in one pass.
 - The engine input is just as real; only the seam follows facet edges rather than the sub-facet paint.
