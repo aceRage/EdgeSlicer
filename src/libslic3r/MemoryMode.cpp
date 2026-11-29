@@ -71,8 +71,11 @@ size_t memory_guard_threshold_for_mode(bool low_memory, uint64_t total_ram_bytes
 {
     if (!low_memory)
         return default_bytes;
-    const uint64_t fifteen_percent = total_ram_bytes / 100 * 15;
-    return size_t(std::max<uint64_t>(default_bytes, fifteen_percent));
+    // 10 % of the RAM, capped at 1 GiB, never below the Normal threshold. PR 1's uncapped 15 % warned whenever less
+    // than 9.6 GB was available on a 64 GB PC, far from running out, and stopped hub slices at 1.2 GB on an 8 GB one.
+    const uint64_t ten_percent = total_ram_bytes / 10;
+    const uint64_t capped      = std::min<uint64_t>(ten_percent, LOW_RAM_GUARD_CAP_BYTES);
+    return size_t(std::max<uint64_t>(default_bytes, capped));
 }
 
 // ---- Process-wide state -------------------------------------------------------------------------------

@@ -11,7 +11,8 @@
 // G-code is written, or caps how many threads slice at once (proved identical by the G-code gate).
 //
 // PR 1 holds the setting, its Auto rule, the slicing thread cap and the earlier memory guard threshold.
-// The per-plate release (PR 2) and the lighter preview and undo budget (PR 3) build on low_memory_mode().
+// PR 2 releases a finished plate's layers and moves (Print::release_slice_data(), GCodeProcessorResult::
+// release_moves()). The lighter preview and undo budget (PR 3) build on low_memory_mode() too.
 
 namespace Slic3r {
 
@@ -42,8 +43,12 @@ bool resolve_low_memory(MemoryMode setting, uint64_t total_ram_bytes);
 // Fewer threads at once means less per-thread scratch memory; the G-code does not depend on it.
 unsigned int low_ram_thread_cap(unsigned int cores, uint64_t total_ram_bytes);
 
-// Memory guard threshold: default_bytes in Normal; in Low RAM the larger of default_bytes and 15 % of
-// the physical RAM, so the warning comes before Windows starts paging.
+// The Low RAM memory guard threshold never goes above this (1 GiB).
+constexpr uint64_t LOW_RAM_GUARD_CAP_BYTES = 1024ULL * 1024 * 1024;
+
+// Memory guard threshold: default_bytes in Normal; in Low RAM max(default_bytes, min(10 % of the physical RAM,
+// 1 GiB)), so the warning comes a little before Windows starts paging: 512 MB on 4 GB, 819 MB on 8 GB, and
+// 1 GiB from about 10 GB of RAM up.
 size_t memory_guard_threshold_for_mode(bool low_memory, uint64_t total_ram_bytes, size_t default_bytes);
 
 // ---- Process-wide state -------------------------------------------------------------------------------

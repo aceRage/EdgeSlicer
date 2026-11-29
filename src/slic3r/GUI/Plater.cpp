@@ -11,6 +11,7 @@
 #include "MixedSublayerUi.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp" // kFullSpectrumSlotCount (recommended slot write-back)
 #include "libslic3r/Config.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/NozzleSync.hpp"
 #include "libslic3r/FilamentSyncMatch.hpp"
 #include "libslic3r/PlateBedTypes.hpp"
@@ -30697,11 +30698,20 @@ void Plater::apply_background_progress()
 }
 
 //BBS: select Plate
+// Preferences > Slicing > Memory use while slicing, as it is now (a slice reads it again when it starts).
+static bool low_ram_mode_from_config()
+{
+    if (wxGetApp().app_config != nullptr)
+        set_memory_mode(memory_mode_from_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY)));
+    return low_memory_mode();
+}
+
 int Plater::select_plate(int plate_index, bool need_slice)
 {
     int ret;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, need_slice %3% ")%__LINE__ %plate_index  %need_slice;
     take_snapshot("select partplate!");
+    PartPlate* const plate_left = p->partplate_list.get_curr_plate();
     ret = p->partplate_list.select_plate(plate_index);
     if (!ret) {
         if (is_view3D_shown())
@@ -30712,6 +30722,13 @@ int Plater::select_plate(int plate_index, bool need_slice)
     {
         //select successfully
         p->partplate_list.update_slice_context_to_current_plate(p->background_process);
+        // Low RAM mode (design_low_memory_slicing.md T1/T2/T10): the sliced plate left behind keeps only its G-code,
+        // so the memory follows the plate shown, not every plate sliced so far ("slice all" switches plates the same
+        // way). Nothing is processing it: the background process is idle and now points at the new plate, and no UI
+        // job is running (seam auto-paint reads a sliced plate's layers on the worker thread).
+        if (plate_left != nullptr && plate_left != p->partplate_list.get_curr_plate() && p->m_worker.is_idle() &&
+            low_ram_mode_from_config())
+            plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
         // The nozzle strip shows the selected plate's filaments.
@@ -30736,7 +30753,8 @@ int Plater::select_plate(int plate_index, bool need_slice)
             if (is_preview_shown())
             {
                 if (need_slice) { //from preview's thumbnail
-                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || (gcode_result->moves.empty())){
+                    // A plate whose moves Low RAM mode released is still sliced: the preview re-reads them.
+                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || !gcode_result->has_slice_moves()){
                         if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
                             part_plate->update_slice_result_valid_state(false);
                         p->process_completed_with_error = -1;

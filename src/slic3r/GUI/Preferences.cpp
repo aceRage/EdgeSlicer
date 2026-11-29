@@ -2671,6 +2671,8 @@ wxWindow* PreferencesDialog::create_page_slicing()
         add_row(sec, create_item_combobox(_L("Memory use while slicing"), row(sec),
             _L("Low RAM keeps less in memory so big and multi-plate projects slice on PCs with 8 GB of RAM or less. "
                "It slices with fewer threads at once, so slicing is slower, and it warns earlier when memory runs low. "
+               "A sliced plate you leave keeps only its G-code: going back to it re-reads its preview from the G-code, "
+               "and editing it slices it again from the start. "
                "The G-code is exactly the same.\n"
                "Auto: Low RAM on PCs with 8 GB of RAM or less, Normal otherwise."),
             "memory_mode", memoryModeOptions, memoryModeConfigOptions));
