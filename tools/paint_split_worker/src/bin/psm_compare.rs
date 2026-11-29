@@ -133,6 +133,22 @@ fn dist_to_polylines(loops: &[Vec<[f64; 3]>], q: V3) -> f64 {
     best
 }
 
+/// The paint line of component c from the surface itself (two-point polylines): the edges between its facets and others.
+fn paint_line(surface: &Mesh, facet_comp: &[i32], c: i32) -> Vec<Vec<[f64; 3]>> {
+    let mut side: HashMap<u64, u8> = HashMap::new();
+    for (f, t) in surface.t.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
+            *side.entry(((a as u64) << 32) | b as u64).or_default() |= if facet_comp[f] == c { 1 } else { 2 };
+        }
+    }
+    let p = |i: u64| {
+        let v = surface.v[i as usize];
+        [v[0] as f64, v[1] as f64, v[2] as f64]
+    };
+    side.into_iter().filter(|(_, m)| *m == 3).map(|(e, _)| vec![p(e >> 32), p(e & 0xFFFF_FFFF)]).collect()
+}
+
 fn quantile(mut v: Vec<f64>, q: f64) -> f64 {
     if v.is_empty() {
         return 0.;
@@ -186,6 +202,8 @@ fn oracle(fx: PathBuf, ra: String, rb: String) -> Result<bool> {
     let man = read_manifest(&fx)?;
     let (part, _) = read_psm(&fx.join(&man.part))?;
     let part_tree = Bvh::new(&part.v, &part.t);
+    let (surface, fc) = read_psm(&fx.join(&man.surface))?;
+    let facet_comp = fc.unwrap_or_default();
     let da = fx.join(&ra);
     let db = fx.join(&rb);
     let res_a: Value = serde_json::from_str(&std::fs::read_to_string(da.join("result.json")).context("result a")?)?;
@@ -264,7 +282,14 @@ fn oracle(fx: PathBuf, ra: String, rb: String) -> Result<bool> {
         o6.push(json!({ "mesh": name, "skin_area": [tot_a, tot_b], "cut_area": [cut_a, cut_b], "source_facet_overlap": jacc,
                         "b_face_id_valid": fid, "ok": ok6 }));
         if let Some(k) = name.strip_prefix("piece_").and_then(|s| s.strip_suffix(".psm")).and_then(|s| s.parse::<usize>().ok()) {
-            let loops = &man.components[man.comps[k] as usize].loops;
+            let c = man.comps[k];
+            let derived;
+            let loops = if man.components[c as usize].loops.is_empty() {
+                derived = paint_line(&surface, &facet_comp, c);
+                &derived
+            } else {
+                &man.components[c as usize].loops
+            };
             if !loops.is_empty() {
                 let da5: Vec<f64> = seam_points(&a).par_iter().map(|q| dist_to_polylines(loops, *q)).collect();
                 let db5: Vec<f64> = seam_points(&b).par_iter().map(|q| dist_to_polylines(loops, *q)).collect();
