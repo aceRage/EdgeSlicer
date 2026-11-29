@@ -34,7 +34,7 @@ using ColorSplitProgress = std::function<bool(int)>;
 
 // Spec 3.1: the conforming, T-joint-free retriangulation F of the volume surface with a state per facet.
 struct ColorPatches {
-    indexed_triangle_set surface;     // welded; zero open edges
+    indexed_triangle_set surface;     // closed by its indices (welded first unless it already was); zero open edges
     std::vector<int>     facet_state; // per triangle of `surface`: 0 = unpainted, else 1-based filament id
     std::vector<int>     states;      // ascending painted states present (>= 1)
 };
