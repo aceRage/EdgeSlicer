@@ -11,6 +11,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/PresetBundle.hpp"
 //BBS: add convex hull logic for toolpath check
 #include "libslic3r/Geometry/ConvexHull.hpp"
@@ -1351,8 +1352,15 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
 
     m_preview_lights_applied = false;   // glow G1: the palette set below is the real one again
 
+    // EDGE (Low RAM mode PR 3, D6): in Low RAM the toolpaths leave travel out while travel is hidden (about two
+    // vertices per travel move). Normal mode loads as before.
+    const bool skip_travels = !skip_toolpaths && wxGetApp().is_editor() &&
+                              !m_viewer.is_option_visible(libvgcode::EOptionType::Travels) &&
+                              low_memory_mode_for_config_value(get_app_config()->get(MEMORY_MODE_CONFIG_KEY));
+
     // avoid processing if called with the same gcode_result
-    if (m_last_result_id == gcode_result.id && wxGetApp().is_editor() && skip_toolpaths == m_no_render_path) {
+    if (m_last_result_id == gcode_result.id && wxGetApp().is_editor() && skip_toolpaths == m_no_render_path &&
+        (skip_travels == m_travels_skipped || !m_travels_skipped)) {
         //BBS: add logs
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": the same id %1%, return directly, result %2% ") % m_last_result_id % (&gcode_result);
 
@@ -1401,9 +1409,13 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // EDGE (#642 memory guard): when memory ran low while slicing and the user chose to continue, only a
     // per-layer summary goes to libvgcode (layers, layer times, roles, extruders), and nothing is drawn.
     m_no_render_path = skip_toolpaths;
+    m_travels_skipped = skip_travels;
     libvgcode::GCodeInputData data = skip_toolpaths ?
         libvgcode::convert_summary(gcode_result, str_tool_colors, str_color_print_colors) :
-        libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer);
+        libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer, skip_travels);
+    if (skip_travels)
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": Low RAM mode, travel hidden: %1% moves loaded as %2% vertices without travel")
+            % gcode_result.moves.size() % data.vertices.size() << log_memory_info(true);
     if (skip_toolpaths)
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": skip_toolpaths, %1% moves summarised into %2% vertices")
             % gcode_result.moves.size() % data.vertices.size() << log_memory_info(true);
@@ -1795,6 +1807,7 @@ void GCodeViewer::reset()
     m_sequential_view.gcode_window.reset();
     m_contained_in_bed = true;
     m_no_render_path = false; // EDGE (#642)
+    m_travels_skipped = false; // EDGE (Low RAM mode PR 3)
     m_support_overlay.reset();
 }
 
@@ -1811,6 +1824,23 @@ void GCodeViewer::render(int canvas_width, int canvas_height, int right_margin)
 
     if (m_viewer.get_extrusion_roles().empty())
         return;
+
+    // EDGE (Low RAM mode PR 3, D6): travel was left out of the toolpaths and something (the legend, the hub's
+    // preview look) has shown it: load again with travel once the current event is done. The check runs again
+    // then, so a show that was only for one render (RemoteAccess's look scope) does not reload.
+    if (m_travels_skipped && !m_travel_reload_queued && m_viewer.is_option_visible(libvgcode::EOptionType::Travels)) {
+        m_travel_reload_queued = true;
+        wxGetApp().CallAfter([this]() {
+            m_travel_reload_queued = false;
+            Plater *plater = wxGetApp().plater();
+            if (plater == nullptr || plater->is_shutting_down())
+                return;
+            if (m_travels_skipped && m_viewer.is_option_visible(libvgcode::EOptionType::Travels)) {
+                BOOST_LOG_TRIVIAL(info) << "Low RAM mode: travel shown, loading the toolpaths again with travel moves";
+                plater->refresh_print();
+            }
+        });
+    }
 
     // EDGE (#642): the summary-only load (memory guard) has no toolpaths to draw.
     if (!m_no_render_path && !OpenGLManager::gl_skip("libvgcode"))

@@ -78,6 +78,17 @@ size_t memory_guard_threshold_for_mode(bool low_memory, uint64_t total_ram_bytes
     return size_t(std::max<uint64_t>(default_bytes, capped));
 }
 
+size_t undo_memory_limit_for_mode(bool low_memory, uint64_t total_ram_bytes)
+{
+    return low_memory ? size_t(std::min<uint64_t>(total_ram_bytes / 20, LOW_RAM_UNDO_CAP_BYTES))
+                      : size_t(std::min<uint64_t>(total_ram_bytes / 10, NORMAL_UNDO_CAP_BYTES));
+}
+
+bool low_memory_mode_for_config_value(const std::string &value)
+{
+    return resolve_low_memory(memory_mode_from_config_value(value), uint64_t(total_physical_memory()));
+}
+
 // ---- Process-wide state -------------------------------------------------------------------------------
 
 namespace {

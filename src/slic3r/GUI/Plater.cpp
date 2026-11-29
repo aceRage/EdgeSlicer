@@ -12985,7 +12985,9 @@ struct Plater::priv
 
     bool background_processing_enabled() const {
 #ifdef SUPPORT_BACKGROUND_PROCESSING
-        return this->get_config("background_processing") == "1";
+        // Low RAM (D5): never in Low RAM mode.
+        return this->get_config("background_processing") == "1" &&
+               !low_memory_mode_for_config_value(this->get_config(MEMORY_MODE_CONFIG_KEY));
 #else
         return false;
 #endif
@@ -16400,6 +16402,14 @@ void Plater::priv::schedule_background_process()
     this->view3D->get_canvas3d()->set_config(this->config);
 }
 
+// Low RAM mode PR 3: Preferences > Slicing > Memory use as it is now. Unlike low_ram_mode_from_config() it leaves
+// the process-wide state alone (a slice sets that when it starts).
+static bool low_ram_setting_now()
+{
+    return wxGetApp().app_config != nullptr &&
+           low_memory_mode_for_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY));
+}
+
 // Orca #11407 / #12153: re-slice by itself after a slicing setting changes, while the Preview tab is shown, after "auto_slice_change_delay_seconds"
 // (edits within the delay are grouped into one slice).
 void Plater::priv::schedule_auto_reslice_if_needed()
@@ -16407,6 +16417,14 @@ void Plater::priv::schedule_auto_reslice_if_needed()
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
         return;
+
+    // Low RAM (D5): no auto slicing, so a speculative slice never sits next to the plate's last result. The
+    // user's choice stays in the config and comes back in Normal.
+    if (low_ram_setting_now()) {
+        auto_reslice_pending = false;
+        auto_reslice_timer.Stop();
+        return;
+    }
 
     // Edge: a hidden hub instance slices only when asked.
     if (wxGetApp().is_hub_managed() && RemoteAccess::get().hidden())
@@ -16459,6 +16477,10 @@ void Plater::priv::trigger_auto_reslice_now()
 
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
+        return;
+
+    // Low RAM (D5): Memory use may have changed to Low RAM while the delay ran.
+    if (low_ram_setting_now())
         return;
 
     if (wxGetApp().is_hub_managed() && RemoteAccess::get().hidden())
@@ -21184,6 +21206,16 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
     if (snapshot_type == UndoRedo::SnapshotType::ProjectSeparator) {
         this->undo_redo_stack().clear();
         ++project_generation;
+    }
+    // Low RAM mode PR 3 (D7): the undo budget follows Memory use as it is now, min(5 % RAM, 256 MB) in Low RAM and the
+    // stack's own min(10 % RAM, 1 GiB) otherwise. Applied before the trim below, to both stacks.
+    {
+        const size_t undo_limit = undo_memory_limit_for_mode(low_ram_setting_now(), uint64_t(total_physical_memory()));
+        if (m_undo_redo_stack_main.get_memory_limit() != undo_limit) {
+            BOOST_LOG_TRIVIAL(info) << "Undo / Redo memory limit: " << Slic3r::format_memsize_MB(undo_limit);
+            m_undo_redo_stack_main.set_memory_limit(undo_limit);
+            m_undo_redo_stack_gizmos.set_memory_limit(undo_limit);
+        }
     }
     this->undo_redo_stack().take_snapshot(snapshot_name, model, get_current_canvas3D()->get_canvas_type() == GLCanvas3D::CanvasAssembleView ? assemble_view->get_canvas3d()->get_selection() : view3D->get_canvas3d()->get_selection(), gizmos, partplate_list, snapshot_data);
     if (snapshot_type == UndoRedo::SnapshotType::LeavingGizmoWithAction) {

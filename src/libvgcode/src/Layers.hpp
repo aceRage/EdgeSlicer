@@ -20,6 +20,12 @@ class Layers
 {
 public:
     void update(const PathVertex& vertex, uint32_t vertex_id);
+    // EDGE (Low RAM mode PR 3): time of moves on this layer that have no vertex (travel left out of the preview).
+    void add_time(std::size_t layer_id, const std::array<float, TIME_MODES_COUNT>& times) {
+        if (layer_id < m_items.size())
+            for (std::size_t i = 0; i < TIME_MODES_COUNT; ++i)
+                m_items[layer_id].times[i] += times[i];
+    }
     void reset();
     
     bool empty() const { return m_items.empty(); }
