@@ -3473,6 +3473,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         for (const PrintObject* object : m_objects)
             if (object->has_fins())
                 return {L("Spiral vase mode can't be used with support fins. Turn the fins off or spiral vase mode off."), object, "support_fins"};
+        for (const PrintObject* object : m_objects)
+            if (object->has_fin_walls())
+                return {L("Spiral vase mode can't be used with fin walls. Turn the fin walls off or spiral vase mode off."), object, "support_fin_walls"};
         // Orca #17143: the vase is refused for the filaments it prints, not for regions that merely differ.
         // A height range or modifier that only changes a speed or a wall setting splits the object into
         // regions that are not perimeter compatible, yet still prints one filament. object_extruders()
