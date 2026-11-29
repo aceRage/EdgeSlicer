@@ -37,15 +37,6 @@ namespace Slic3r { namespace GUI {
 
 wxDEFINE_EVENT(EVT_PROJECT_RELOAD, wxCommandEvent);
 
-const std::vector<std::string> license_list = {
-    "BSD License",
-    "Apache License",
-    "GPL License",
-    "LGPL License",
-    "MIT License",
-    "CC License"
-};
-
 ProjectPanel::ProjectPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style) : wxPanel(parent, id, pos, size, style)
 {
     m_project_home_url = file_url_from_path(boost::filesystem::path(resources_dir()) / "web/model/index.html");
