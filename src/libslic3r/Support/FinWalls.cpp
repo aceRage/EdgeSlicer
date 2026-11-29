@@ -815,9 +815,9 @@ std::shared_ptr<WallPlan> plan_fin_walls(const PrintObject &object, const std::f
     std::vector<stabilizers::PaintedSpot> spots = painted_fin_spots(object);
     spots.erase(std::remove_if(spots.begin(), spots.end(), [](const stabilizers::PaintedSpot &s) { return ! is_downward_spot(s); }), spots.end());
     // The edge fins' footprint, from the support step's one fin plan.
-    const std::shared_ptr<const FinStepPlan> fins = object.fin_step_plan(throw_if_canceled);
+    const std::shared_ptr<const FinStepPlan> fin_step = object.fin_step_plan(throw_if_canceled);
     return std::make_shared<WallPlan>(plan_walls(layers, wall_settings_of(object), overhang_offsets(object), &volumes, &painted, throw_if_canceled,
-                                                 &spots, fins != nullptr ? &fins->footprint : nullptr));
+                                                 &spots, fin_step != nullptr ? &fin_step->footprint : nullptr));
 }
 
 } // namespace fins
