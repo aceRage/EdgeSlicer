@@ -43,6 +43,12 @@ contract check). `[PaintSplitWorkerRef]` writes the same layout from the C++ eng
 That changes which coplanar edges Manifold may collapse, so the default is the C++-identical import plus a centroid
 lookup on the part.
 
+Diagnostics (environment):
+- `PSW_FAST_REST=1` splits the final rest from its own export instead of `Manifold::Decompose`, which costs
+  O(components x mesh). The output is the same.
+- `PSW_BVH_TIES=1|2` breaks equal-distance BVH ties by the lowest or the highest face index.
+- `PSW_SHUFFLE_CLAIMS=<seed>` reorders the triangles of `--claims-from` claims.
+
 ## Protocol sketch (P1, design 1.2-1.5)
 
 - Transport: JSON Lines on stdin/stdout (one object per line), stderr = log; bulk meshes as `.psm` files in a
