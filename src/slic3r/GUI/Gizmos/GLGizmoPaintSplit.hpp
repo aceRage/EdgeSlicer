@@ -38,6 +38,9 @@ public:
     // D13: a close the USER asked for (toolbar button, Esc). With a selection this asks "Discard?" and runs
     // `close` on Yes, returning true (the caller does nothing now); without one it returns false.
     bool defer_close(std::function<void()> close);
+    // "Split by painted colour" (R4): Pick colour mode, with "Select every colour" acting on model part `part`
+    // (-1 = the painted part with the most facets).
+    void start_pick_colour(int part = -1);
 
 protected:
     void on_set_state() override;
@@ -65,7 +68,6 @@ private:
     void on_shutdown() override;
 
     enum class Mode : int { Brush, Bucket, SmartFill, PickColour, PickSegment };
-    enum class Style : int { Auto, Plane };
 
     bool pick_mode() const { return m_mode == Mode::PickColour || m_mode == Mode::PickSegment; }
     bool raycast(const Vec2d &mouse_position, int &mesh_id, size_t &facet, Vec3f &hit) const;
@@ -73,6 +75,10 @@ private:
     // lands on the selection (owner 2026-11-25).
     void pick(int mesh_id, size_t facet, const Vec3f &hit, bool clear, bool add);
     void clear_selection();
+    // R4 "Select every colour": every colour patch of one part, each its own region (PaintSplitRegionParams::by_colour).
+    void select_every_colour();
+    // The mask the region is computed from: the colour mask with every colour on, else the part's selector.
+    TriangleSelector::TriangleSplittingData region_mask(int part) const;
     void apply();
 
 
@@ -103,21 +109,24 @@ private:
     bool                                                 m_loaded_valid{ false };
     // The picked filament per part (D6), 1-based; 0 = none picked.
     std::vector<int>                                     m_picked_filament;
+    // R4 "Select every colour": the model part it selected (-1 = off; any other change of the mask turns it off), that
+    // part's painting less its own filament with the states kept (the region's input), and what on_load read.
+    int                                                  m_every_colour_part{ -1 };
+    TriangleSelector::TriangleSplittingData              m_colour_mask;
+    int                                                  m_loaded_every_colour{ -1 };
+    int                                                  m_preferred_part{ -1 }; // start_pick_colour()'s part
 
     // The model's paint, shown under the mask (one per model part, like m_triangle_selectors).
     std::vector<std::unique_ptr<TriangleSelectorGUI>>    m_paint_views;
 
     Mode  m_mode{ Mode::Brush };
-    Style m_style{ Style::Auto };
     float m_fill_holes_pct{ 10.f };
-    // Follow paint (the cut style since the owner's hand test 2026-11-26).
+    // The nearest-skin cut (the cut since the owner's hand test 2026-11-26).
     float m_depth{ 0.f };      // mm under the selected skin; 0 = unlimited
-    float m_lip_angle{ 0.f };  // unused since the nearest-skin cut (kept in the undo archive's layout)
     float m_smoothing{ 0.5f }; // "Smooth cut face" (D22, R1): 0..1, the seam stays pinned
     float m_skin_smoothing{ 0.75f }; // R2, Advanced "Smooth along the skin": 0..1 (0 = R1)
     float m_cone_deg{ 75.f };        // R3, Advanced "Fused-neighbour cone": degrees, 180 = off (R2's cut)
     bool  m_advanced_open{ false };
-    bool  m_snap_to_bed{ false }; // the flat core level
     bool  m_keep_as_parts{ false };
     bool  m_cut_only_painted_part{ false };
 

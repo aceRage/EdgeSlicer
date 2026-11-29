@@ -39,7 +39,8 @@ struct PaintSplitPreviewResult
     std::vector<int>                                    comps;    // the components one Apply cuts, in pass order
     std::vector<std::shared_ptr<const PaintSplitClaim>> claims;   // per comps entry; Fine: keyed, for Apply
     std::vector<indexed_triangle_set>                   surfaces; // per comps entry: the cut surface inside the part
-    std::vector<std::string>                            log;      // Fine: one time line per region
+    std::vector<double>                                 region_seconds; // Fine: per comps entry, its claim (the gizmo words the Output Log, B4)
+    double                                              surfaces_seconds{ 0. }; // Fine: the cut surfaces
     double                                              seconds{ 0. };
 };
 
