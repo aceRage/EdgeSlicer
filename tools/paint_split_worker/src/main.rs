@@ -51,7 +51,7 @@ fn peak_rss_mb() -> f64 {
     0.
 }
 
-fn run(dir: PathBuf, out_name: String, keep_claims: bool, face_id: bool) -> Result<()> {
+fn run(dir: PathBuf, out_name: String, keep_claims: bool, face_id: bool, claims_from: Option<String>) -> Result<()> {
     let t_proc = Instant::now();
     let man = psm::read_manifest(&dir)?;
     let (part, _) = psm::read_psm(&dir.join(&man.part))?;
@@ -68,7 +68,30 @@ fn run(dir: PathBuf, out_name: String, keep_claims: bool, face_id: bool) -> Resu
     }
     let load_s = t_proc.elapsed().as_secs_f64();
     let t0 = Instant::now();
-    let mp = split::assign_nearest_multi(&part, &region, &man.comps, &man.skin, keep_claims, face_id);
+    // --claims-from <run>: that run's claim_K.psm (and complement flags) instead of computing them (diagnostics).
+    let given = match &claims_from {
+        Some(r) => {
+            let res: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(r).join("result.json"))?)?;
+            let mut g = Vec::new();
+            for k in 0..man.comps.len() {
+                let (mut m, _) = psm::read_psm(&dir.join(r).join(format!("claim_{k}.psm")))?;
+                // PSW_SHUFFLE_CLAIMS=<seed>: the same triangles in another order (Manifold's order sensitivity).
+                if let Ok(seed) = std::env::var("PSW_SHUFFLE_CLAIMS") {
+                    let mut s: u64 = seed.parse().unwrap_or(1);
+                    for i in (1..m.t.len()).rev() {
+                        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        m.t.swap(i, ((s >> 33) as usize) % (i + 1));
+                    }
+                }
+                let pc = &res["per_comp"][k];
+                let c = pc["claim_complement"].as_bool().or(pc["complement"].as_bool()).unwrap_or(false);
+                g.push((m, c));
+            }
+            Some(g)
+        }
+        None => None,
+    };
+    let mp = split::assign_nearest_multi_with(&part, &region, &man.comps, &man.skin, keep_claims, face_id, given);
     let engine_s = t0.elapsed().as_secs_f64();
     let peak = peak_rss_mb();
 
@@ -155,11 +178,12 @@ fn main() -> Result<()> {
         }
         Some("run") => {
             let Some(dir) = args.get(2) else {
-                bail!("usage: paint_split_worker run <fixture_dir> [--out name] [--threads n] [--no-claims] [--face-id]")
+                bail!("usage: paint_split_worker run <fixture_dir> [--out name] [--threads n] [--no-claims] [--face-id] [--claims-from <run>]")
             };
             let mut out = "rust".to_string();
             let mut claims = true;
             let mut face_id = false;
+            let mut claims_from: Option<String> = None;
             let mut i = 3;
             while i < args.len() {
                 match args[i].as_str() {
@@ -174,11 +198,15 @@ fn main() -> Result<()> {
                     }
                     "--no-claims" => claims = false,
                     "--face-id" => face_id = true,
+                    "--claims-from" => {
+                        claims_from = Some(args[i + 1].clone());
+                        i += 1;
+                    }
                     a => bail!("unknown argument {a}"),
                 }
                 i += 1;
             }
-            run(PathBuf::from(dir), out, claims, face_id)
+            run(PathBuf::from(dir), out, claims, face_id, claims_from)
         }
         _ => bail!("usage: paint_split_worker run <fixture_dir> | version"),
     }

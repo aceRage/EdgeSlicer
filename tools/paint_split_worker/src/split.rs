@@ -81,6 +81,19 @@ pub fn pass_params(skin: &Skin, comps: &[i32], k: usize) -> Params {
 }
 
 pub fn assign_nearest_multi(part_mesh: &Mesh, region: &Region, comps: &[i32], skin: &Skin, keep_claims: bool, face_id: bool) -> Multi {
+    assign_nearest_multi_with(part_mesh, region, comps, skin, keep_claims, face_id, None)
+}
+
+/// The same with the claims given (diagnostics: another engine's claims through these booleans): (mesh, complement).
+pub fn assign_nearest_multi_with(
+    part_mesh: &Mesh,
+    region: &Region,
+    comps: &[i32],
+    skin: &Skin,
+    keep_claims: bool,
+    face_id: bool,
+    given: Option<Vec<(Mesh, bool)>>,
+) -> Multi {
     let mut out = Multi { bad_index: -1, ..Default::default() };
     let n = comps.len();
     if n == 0 {
@@ -101,8 +114,10 @@ pub fn assign_nearest_multi(part_mesh: &Mesh, region: &Region, comps: &[i32], sk
     let part = PreparedPart { mesh: part_mesh, tree: &tree, outside: Mutex::new(vec![]) };
     out.total.repair = t_stage.elapsed().as_secs_f64();
 
-    let claims: Vec<Claim> =
-        (0..n).into_par_iter().map(|k| nearest_cutter(&part, region, comps[k], &pass_params(skin, comps, k))).collect();
+    let claims: Vec<Claim> = match given {
+        Some(g) => g.into_iter().map(|(mesh, complement)| Claim { mesh, complement, stats: ClaimStats::default() }).collect(),
+        None => (0..n).into_par_iter().map(|k| nearest_cutter(&part, region, comps[k], &pass_params(skin, comps, k))).collect(),
+    };
     out.times = vec![Times::default(); n];
     for k in 0..n {
         let st = &claims[k].stats;
