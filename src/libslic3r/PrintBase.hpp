@@ -192,7 +192,10 @@ public:
         // Overhang fin walls (Support/FinWalls.hpp): overhang area no wall holds with supports off, and walls or tines left
         // out where other support prints. Raised in posSupportMaterial; appended, one id each.
         SlicingFinWallsBare,
-        SlicingFinWallsLost
+        SlicingFinWallsLost,
+        // Tree branch sections the fin walls' cut left floating, and painted downward fin spots no wall reaches.
+        SlicingFinWallsTreeCut,
+        SlicingFinWallsPaintUnreachable
     };
 
     typedef size_t TimeStamp;

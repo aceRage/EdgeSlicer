@@ -111,6 +111,9 @@ struct FinWall
     size_t   tine_from = 0;
     size_t   tine_to   = 0;
     double   top_z     = 0.;
+    // Asked for by a fin spot painted on a downward face (D8): it must reach up to under `spot`.
+    bool     painted   = false;
+    Vec3d    spot      = Vec3d::Zero();
 };
 
 // What the planner and the slicer did, for the warnings and the tests.
@@ -128,6 +131,15 @@ struct WallReport
     // The live generator's count of what other support (stabilizers, edge fins) took.
     size_t walls_lost       = 0;
     size_t tines_lost       = 0;
+    // What the edge fins took at planning (the walls keep out of the fins' footprint): walls and tines that stand
+    // without the fins and not with them.
+    size_t walls_lost_to_fins = 0;
+    size_t tines_lost_to_fins = 0;
+    // Fin spots painted on downward faces (D8): placed as walls, already under an automatic wall, or out of reach.
+    size_t painted          = 0;
+    size_t painted_placed   = 0;
+    size_t painted_on_auto  = 0;
+    std::vector<Vec3d> painted_unreachable;
     double held_area        = 0.;  // mm^2, summed over the layers
     double bare_area        = 0.;  // overhang no wall holds, mm^2
     double bare_z           = -1.; // the lowest layer with bare overhang (its print_z), -1 for none
@@ -158,19 +170,27 @@ struct WallPlan
     // layer under it), and everything the walls print.
     std::vector<ExPolygons>     held;
     std::vector<ExPolygons>     footprint;
+    // The walls' clearance off the part (part_clearance by the layers' bottoms), computed once and reused by the live
+    // slicing.
+    std::vector<ExPolygons>     clip;
     WallReport                  report;
 };
 
 // Overhangs, regions and wall placement (Auto: rim and rows under a level underside, rows downhill under a
 // sloped one), and the tine layers. Fills plan.overhangs, regions, walls, tine_layers and the report counts.
-void place_walls(const std::vector<FinLayer> &layers, const WallSettings &settings, const std::vector<double> &offsets, WallPlan &plan);
+// `painted` (may be null): fin spots painted on downward faces, each a wall under it unless an automatic wall
+// stands within half the spacing of it.
+void place_walls(const std::vector<FinLayer> &layers, const WallSettings &settings, const std::vector<double> &offsets, WallPlan &plan,
+                 const std::vector<stabilizers::PaintedSpot> *painted = nullptr);
 
 // The walls' sections at the layers, by the fins' rules (slice_band): `obstacles[i]` (other support on
 // overlapping Z ranges, blocker volumes) are kept out of by half a line, and a wall that touches
 // `blockers[i]` (painted support blockers) on any layer is left out whole. Either may be null.
+// `clip` (may be null) is plan.clip when the plan has one.
 std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const WallSettings &settings, const WallPlan &plan,
                                    const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
-                                   WallReport *report, const std::function<void()> &throw_if_canceled);
+                                   WallReport *report, const std::function<void()> &throw_if_canceled,
+                                   const std::vector<ExPolygons> *clip = nullptr);
 
 // Per object layer i with an overhang: the part of layer i's overhang (everything past the layer below) within
 // half the spacing of a wall section that stands at most a gap and a layer under layer i's bottom, or within half
@@ -181,15 +201,19 @@ std::vector<ExPolygons> held_areas(const std::vector<FinLayer> &layers, const Wa
 std::vector<ExPolygons> wall_footprints(const std::vector<WallSlice> &slices);
 
 // The whole plan for plain layers: placement, slicing (with `obstacles` and `blockers`, either may be null),
-// held areas, footprint and the bare area.
+// held areas, footprint and the bare area. `fin_obstacles` (may be null): the edge fins' footprint on the same
+// object, which the walls keep out of like other obstacles (one plan for fins and walls); what it takes is counted
+// in walls_lost_to_fins. `painted` as for place_walls.
 WallPlan plan_walls(const std::vector<FinLayer> &layers, const WallSettings &settings, const std::vector<double> &offsets,
                     const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
-                    const std::function<void()> &throw_if_canceled);
+                    const std::function<void()> &throw_if_canceled,
+                    const std::vector<stabilizers::PaintedSpot> *painted = nullptr, const std::vector<ExPolygons> *fin_obstacles = nullptr);
 
 // The walls' sections as the fins' FinSlice, for emit_fin_slices (tips and tines are open paths).
 std::vector<FinSlice> to_fin_slices(std::vector<WallSlice> slices);
 
-// The plan of a PrintObject, with its support blockers (null unless PrintObject::fin_walls_active()).
+// The plan of a PrintObject, with its support blockers, the edge fins' footprint (FinStepPlan) and its fin spots
+// painted on downward faces (null unless PrintObject::fin_walls_active()).
 std::shared_ptr<WallPlan> plan_fin_walls(const PrintObject &object, const std::function<void()> &throw_if_canceled);
 
 } // namespace fins

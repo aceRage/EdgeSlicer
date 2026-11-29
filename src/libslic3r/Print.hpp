@@ -51,7 +51,7 @@ class PresetCollection;
 class PresetBundle;
 struct NozzleFilamentRuleMismatch;
 struct ExtrusionLayers;
-namespace fins { struct WallPlan; }
+namespace fins { struct WallPlan; struct FinStepPlan; }
 
 #define MAX_OUTER_NOZZLE_DIAMETER   4
 // BBS: move from PrintObjectSlice.cpp
@@ -673,6 +673,13 @@ public:
     // unless fin_walls_active()). Kept while the support step runs, so the generators, the displacement and
     // the emission read one plan; computed afresh at any other time (the slice-time surface classifier).
     std::shared_ptr<const fins::WallPlan> fin_wall_plan() const;
+    // Appends the fin walls' footprint, grown by the fin gap and a support line, to `obstacles` (per object layer):
+    // what the organic tree's branches route around (TreeModelVolumes anti-overhang). No-op unless fin_walls_active().
+    void                        append_fin_wall_obstacles(std::vector<Polygons> &obstacles) const;
+    // The support fins of this object for one support step (Support/Fins.hpp FinStepPlan): planned and sliced with
+    // the blockers once while posSupportMaterial runs and shared by the displacement, the fin walls and the live
+    // fins; computed afresh at any other time. Null unless support_fins is on (and no raft, two layers or more).
+    std::shared_ptr<const fins::FinStepPlan> fin_step_plan(const std::function<void()> &throw_if_canceled = {}) const;
     // Stabilizers or fins: support-role extrusions with the support filament (never the interface
     // filament) whether or not supports are on.
     bool                        has_support_addons()    const { return has_support_addons(m_config); }
@@ -1019,6 +1026,9 @@ private:
     PrintObject*                            m_shared_object{ nullptr };
     // The fin walls' plan, held only while posSupportMaterial runs (fin_wall_plan()).
     std::shared_ptr<const fins::WallPlan>   m_fin_wall_plan;
+    // The support fins' plan, kept from its first use until posSupportMaterial ends (fin_step_plan()).
+    mutable std::shared_ptr<const fins::FinStepPlan> m_fin_step_plan;
+    bool                                    m_fin_step_open { false };
 
     
     // SoftFever

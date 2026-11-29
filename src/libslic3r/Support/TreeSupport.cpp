@@ -4259,6 +4259,17 @@ TreeSupportData::TreeSupportData(const PrintObject &object, coordf_t xy_distance
         else
             m_layer_outlines_below.push_back(union_ex(m_layer_outlines_below.end()[-1], outline));
     }
+    // Fin walls: no-op with the walls off.
+    {
+        std::vector<Polygons> walls;
+        object.append_fin_wall_obstacles(walls);
+        if (! walls.empty()) {
+            m_fin_wall_obstacles.assign(object.layers().size(), ExPolygons());
+            for (size_t i = 0; i < walls.size() && i < m_fin_wall_obstacles.size(); ++i)
+                if (! walls[i].empty())
+                    m_fin_wall_obstacles[i] = union_ex(walls[i]);
+        }
+    }
 }
 
 const ExPolygons& TreeSupportData::get_collision(coordf_t radius, size_t layer_nr) const
@@ -4336,6 +4347,9 @@ const ExPolygons& TreeSupportData::calculate_collision(const RadiusLayerPair& ke
     assert(key.layer_nr < m_layer_outlines.size());
 
     ExPolygons collision_areas = offset_ex(m_layer_outlines[key.layer_nr], scale_(key.radius+m_xy_distance));
+    // Fin walls (collision only; never with the walls off).
+    if (key.layer_nr < m_fin_wall_obstacles.size() && ! m_fin_wall_obstacles[key.layer_nr].empty())
+        collision_areas = union_ex(collision_areas, offset_ex(m_fin_wall_obstacles[key.layer_nr], scale_(key.radius)));
     collision_areas = expolygons_simplify(collision_areas, scale_(m_radius_sample_resolution));
     // collision_areas.emplace_back(m_machine_border);
     const auto ret = m_collision_cache.insert({ key, std::move(collision_areas) });
