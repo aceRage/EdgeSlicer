@@ -110,6 +110,13 @@ struct HostedLayerRegion
 
 struct HostedLayer
 {
+    // Owns its regions: never copied (MSVC instantiates the copy otherwise).
+    HostedLayer()                              = default;
+    HostedLayer(const HostedLayer&)            = delete;
+    HostedLayer& operator=(const HostedLayer&) = delete;
+    HostedLayer(HostedLayer&&)                 = default;
+    HostedLayer& operator=(HostedLayer&&)      = default;
+
     std::size_t                                     index{0};
     double                                          print_z{0}, slice_z{0}, height{0};
     std::vector<std::unique_ptr<HostedLayerRegion>> regions;
@@ -122,6 +129,12 @@ struct HostedLayer
 
 struct HostedPrintObject
 {
+    HostedPrintObject()                                    = default;
+    HostedPrintObject(const HostedPrintObject&)            = delete;
+    HostedPrintObject& operator=(const HostedPrintObject&) = delete;
+    HostedPrintObject(HostedPrintObject&&)                 = default;
+    HostedPrintObject& operator=(HostedPrintObject&&)      = default;
+
     std::uint64_t                             id{0};
     HostedModelObject                         model_object;
     std::array<std::int64_t, 4>               bbox{{0, 0, 0, 0}};
