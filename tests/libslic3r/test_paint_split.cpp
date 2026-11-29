@@ -2831,3 +2831,300 @@ TEST_CASE("Paint split R4: Advanced knob measurement", "[.][PaintSplitKnobs]")
                          tm.its, r, comp);
     }
 }
+
+// ------------------------------------------------------------------------------------------- re-split (P-1)
+// tests/design_paint_split_rust_worker.md P-1: a body an earlier Paint Split exported from Manifold is closed by its
+// indices but keeps vertices Manifold held apart in doubles that round to one float. extract_color_patches() used to
+// weld those by position, which pinched the body into zero-area faces, so splitting it again said "not a clean solid".
+
+namespace {
+
+// Every undirected edge used exactly twice and no face repeating an index.
+bool ps_closed_by_indices(const indexed_triangle_set& its)
+{
+    std::map<uint64_t, int> use;
+    for (const Vec3i32& t : its.indices) {
+        if (t[0] == t[1] || t[1] == t[2] || t[2] == t[0])
+            return false;
+        for (int k = 0; k < 3; ++k) {
+            int a = t[k], b = t[(k + 1) % 3];
+            if (a > b)
+                std::swap(a, b);
+            ++use[(uint64_t(uint32_t(a)) << 32) | uint32_t(b)];
+        }
+    }
+    for (const auto& [e, n] : use)
+        if (n != 2)
+            return false;
+    return !its.indices.empty();
+}
+
+// Vertices that share their position with another vertex.
+size_t ps_position_duplicates(const indexed_triangle_set& its)
+{
+    std::map<std::array<float, 3>, int> seen;
+    for (const Vec3f& v : its.vertices)
+        ++seen[{ v.x(), v.y(), v.z() }];
+    size_t n = 0;
+    for (const auto& [p, k] : seen)
+        if (k > 1)
+            n += size_t(k);
+    return n;
+}
+
+// Splits vertex `v` of a closed mesh into two at the SAME float position, as a Manifold export leaves a vertex pair
+// kept apart in doubles: half of v's umbrella moves to the new vertex and two zero-area faces close the seam, so the
+// mesh stays closed by its indices while welding by position turns those two faces degenerate. Returns the new index.
+int ps_split_vertex_in_place(indexed_triangle_set& its, int v)
+{
+    // v's umbrella in order: a face (v, a, b) is followed by the face (v, b, c).
+    std::map<int, int> by_first; // a -> face
+    for (int f = 0; f < int(its.indices.size()); ++f) {
+        const Vec3i32& t = its.indices[f];
+        for (int k = 0; k < 3; ++k)
+            if (t[k] == v)
+                by_first[t[(k + 1) % 3]] = f;
+    }
+    REQUIRE(by_first.size() >= 4);
+    auto after_v = [&](int f, int step) {
+        const Vec3i32& t = its.indices[f];
+        for (int k = 0; k < 3; ++k)
+            if (t[k] == v)
+                return t[(k + step) % 3];
+        return -1;
+    };
+    std::vector<int> fan{ by_first.begin()->second };
+    while (fan.size() < by_first.size()) {
+        const auto it = by_first.find(after_v(fan.back(), 2));
+        REQUIRE(it != by_first.end());
+        if (it->second == fan.front())
+            break;
+        fan.push_back(it->second);
+    }
+    REQUIRE(fan.size() == by_first.size());
+    const int v2 = int(its.vertices.size());
+    its.vertices.push_back(its.vertices[size_t(v)]);
+    const size_t half = fan.size() / 2;
+    // The first half of the fan moves to v2. The seam runs along v - n_in (the first moved face's first neighbour,
+    // which the kept face before it uses as n_in -> v) and v - n_out (the last moved face's second neighbour, which
+    // the kept face after it uses as v -> n_out). The moved faces then use v2 -> n_in and n_out -> v2.
+    const int n_in = after_v(fan.front(), 1), n_out = after_v(fan[half - 1], 2);
+    REQUIRE(n_in != n_out);
+    for (size_t i = 0; i < half; ++i)
+        for (int k = 0; k < 3; ++k)
+            if (its.indices[size_t(fan[i])][k] == v)
+                its.indices[size_t(fan[i])][k] = v2;
+    // One zero-area face per seam edge pairs both sides; their v - v2 edges pair each other.
+    its.indices.emplace_back(v, n_in, v2);  // v -> n_in, n_in -> v2, v2 -> v
+    its.indices.emplace_back(n_out, v, v2); // n_out -> v, v -> v2, v2 -> n_out
+    return v2;
+}
+
+// The vertex with the most faces among those `pick` accepts (-1 if none).
+int ps_busiest_vertex(const indexed_triangle_set& its, const std::function<bool(const Vec3f&)>& pick)
+{
+    std::vector<int> valence(its.vertices.size(), 0);
+    for (const Vec3i32& t : its.indices)
+        for (int k = 0; k < 3; ++k)
+            ++valence[size_t(t[k])];
+    int best = -1;
+    for (int i = 0; i < int(its.vertices.size()); ++i)
+        if (pick(its.vertices[size_t(i)]) && (best < 0 || valence[size_t(i)] > valence[size_t(best)]))
+            best = i;
+    return best;
+}
+
+} // namespace
+
+TEST_CASE("Paint split re-split: a body closed by its indices with float duplicates is not welded into a pinch", "[PaintSplit]")
+{
+    indexed_triangle_set cube = ps_grid_cube(40., 4);
+    REQUIRE(ps_closed_by_indices(cube));
+    // The top face's centre vertex.
+    const int v = ps_busiest_vertex(cube, [](const Vec3f& p) {
+        return std::abs(p.x()) < 1e-4f && std::abs(p.y()) < 1e-4f && std::abs(p.z() - 20.f) < 1e-4f;
+    });
+    REQUIRE(v >= 0);
+    ps_split_vertex_in_place(cube, v);
+    // The fixture: closed by its indices, but a weld by position pinches it (what made the old weld refuse it).
+    REQUIRE(ps_closed_by_indices(cube));
+    CHECK(ps_position_duplicates(cube) == 2);
+    {
+        indexed_triangle_set welded = cube;
+        its_merge_vertices(welded);
+        CHECK_FALSE(ps_closed_by_indices(welded));
+        WARN("welded copy: " << its_num_open_edges(welded) << " open edges");
+    }
+
+    const auto mask = ps_mask_where(cube, [](int, const Vec3d& g) { return g.z() > 19.9; });
+    // Split by colour's patch extraction takes it as it is.
+    const ColorPatches patches = extract_color_patches(cube, mask);
+    CHECK(ps_closed_by_indices(patches.surface));
+    // And so does the Paint Split region: no repair, no refusal, the whole top face.
+    const PaintSplitRegion r = paint_split_region(cube, mask);
+    REQUIRE(r.error == PaintSplitError::None);
+    CHECK_FALSE(r.repaired);
+    REQUIRE(r.num_components() == 1);
+    CHECK(r.component_ok(0));
+    CHECK_THAT(r.area[0], WithinRel(1600., 1e-6));
+}
+
+TEST_CASE("Paint split re-split: a split body splits again, by colour and through the Cut", "[PaintSplit][slow]")
+{
+    // First split: the colour cube's top and side patches come off in one pass.
+    const PsColourCube     c = ps_colour_cube(false);
+    const TriangleMesh     tm(c.mesh);
+    PaintSplitRegionParams rp;
+    rp.by_colour = true;
+    const PaintSplitRegion r1 = paint_split_region(c.mesh, paint_split_every_colour_mask(tm, c.paint, EnforcerBlockerType::Extruder1, false), rp);
+    REQUIRE(r1.error == PaintSplitError::None);
+    const std::vector<int> comps1 = paint_split_pass_components(r1);
+    REQUIRE(comps1.size() == 2);
+    PaintSplitSkinParams sp;
+    sp.voxel = 0.5;
+    const PaintSplitMultiPieces m1 = paint_split_assign_nearest_multi(c.mesh, r1, comps1, sp);
+    REQUIRE(m1.ok());
+    REQUIRE(m1.pieces.size() == 2);
+    // The export contract: every piece and the body closed by their indices after the rounding to floats.
+    for (const indexed_triangle_set& p : m1.pieces)
+        CHECK(ps_closed_by_indices(p));
+    REQUIRE(ps_closed_by_indices(m1.body));
+
+    // The body as an earlier export leaves it: Manifold's float duplicates. This one may have none of its own, so one
+    // pair is made on the -X face (the Extruder1 side, the face the second split takes).
+    indexed_triangle_set body = m1.body;
+    const size_t         own  = ps_position_duplicates(body);
+    WARN("first split's body: " << body.indices.size() << " facets, " << own << " vertices sharing a position");
+    const int seam = ps_busiest_vertex(body, [](const Vec3f& p) { return p.x() < -14.99f && std::abs(p.y()) < 10.f && std::abs(p.z()) < 10.f; });
+    REQUIRE(seam >= 0);
+    ps_split_vertex_in_place(body, seam);
+    REQUIRE(ps_closed_by_indices(body));
+    REQUIRE(ps_position_duplicates(body) >= 2);
+    const double body_volume = its_volume(body);
+    REQUIRE(body_volume > 1000.);
+
+    // Second split: the -X face (painted afresh, as the owner would) comes off the body.
+    const auto mask2 = ps_mask_where(body, [&body](int i, const Vec3d& g) {
+        return g.x() < -14.9 && its_face_normal(body, i).x() < -0.9f;
+    });
+    const PaintSplitRegion r2 = paint_split_region(body, mask2);
+    REQUIRE(r2.error == PaintSplitError::None);
+    CHECK_FALSE(r2.repaired);
+    REQUIRE(r2.num_components() == 1);
+    REQUIRE(r2.component_ok(0));
+
+    SECTION("one pass")
+    {
+        const PaintSplitMultiPieces m2 = paint_split_assign_nearest_multi(body, r2, { 0 }, sp);
+        REQUIRE(m2.ok());
+        REQUIRE(m2.pieces.size() == 1);
+        ps_require_closed(m2.pieces[0]);
+        ps_require_closed(m2.body);
+        CHECK(its_number_of_patches(m2.pieces[0]) == 1);
+        CHECK(m2.piece_volume[0] > 100.);
+        CHECK_THAT(m2.source_volume, WithinRel(body_volume, 1e-5));
+        CHECK_THAT(m2.piece_volume[0] + m2.body_volume + m2.loose_volume, WithinRel(body_volume, 1e-5));
+        // And the re-split pieces are re-splittable in turn.
+        CHECK(ps_closed_by_indices(m2.pieces[0]));
+        CHECK(ps_closed_by_indices(m2.body));
+    }
+    SECTION("through the Cut, as Apply does")
+    {
+        Model        model;
+        ModelObject* mo = model.add_object();
+        mo->name        = "body";
+        ModelVolume* mv = mo->add_volume(TriangleMesh(body));
+        mv->name        = "body";
+        mo->add_instance();
+        PaintSplitKeep keep;
+        keep.mask_volume_idx = 0;
+        keep.region          = &r2;
+        keep.nearest_skin    = true;
+        keep.skin.voxel      = 0.5;
+        keep.components      = { 0 };
+        Cut                    cut(mo, 0, Transform3d::Identity(),
+                                   ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower | ModelObjectCutAttribute::KeepPaint);
+        PaintSplitReport       rep;
+        const ModelObjectPtrs& res = cut.perform_with_paint_split_planes(keep, &rep);
+        REQUIRE(rep.error == PaintSplitError::None);
+        REQUIRE(res.size() == 2); // the piece, then the body
+        double sum = 0.;
+        for (const ModelObject* o : res)
+            for (const ModelVolume* vol : o->volumes) {
+                CAPTURE(vol->name);
+                ps_require_closed(vol->mesh().its);
+                sum += its_volume(vol->mesh().its);
+            }
+        CHECK_THAT(sum, WithinRel(body_volume, 1e-4));
+    }
+}
+
+// The owner's already-split figure (not committed): every painted part, the pieces of an earlier split among them, is
+// taken as it is and gives a region. Run by hand with PAINT_SPLIT_GRINCH=<copy of the 3MF>; PAINT_SPLIT_RESPLIT_CUT=1
+// also splits the smallest such piece's biggest colour patch off.
+TEST_CASE("Paint split re-split: owner's already-split figure", "[.][PaintSplitResplit]")
+{
+    const char* path = std::getenv("PAINT_SPLIT_GRINCH");
+    if (path == nullptr || *path == 0) {
+        WARN("PAINT_SPLIT_GRINCH not set");
+        return;
+    }
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
+    Model                     model = Model::read_from_file(path, &config, &ctxt, LoadStrategy::LoadModel | LoadStrategy::Silence);
+    REQUIRE(!model.objects.empty());
+    const ModelVolume* smallest = nullptr;
+    PaintSplitRegion   smallest_region;
+    int                parts = 0;
+    for (const ModelObject* o : model.objects)
+        for (const ModelVolume* v : o->volumes) {
+            if (!v->is_model_part() || v->mmu_segmentation_facets.empty())
+                continue;
+            ++parts;
+            const TriangleMesh& tm = v->mesh();
+            indexed_triangle_set welded = tm.its;
+            its_merge_vertices(welded);
+            const bool   closed  = ps_closed_by_indices(tm.its);
+            const size_t open_w  = its_num_open_edges(welded);
+            WARN(o->name << " / " << v->name << ": " << tm.its.indices.size() << " facets, closed by indices "
+                         << (closed ? "yes" : "no") << ", " << its_num_open_edges(tm.its) << " open edges as loaded, "
+                         << ps_position_duplicates(tm.its) << " vertices sharing a position, " << open_w
+                         << " open edges after the old weld");
+            const EnforcerBlockerType base = EnforcerBlockerType(std::clamp(v->extruder_id() > 0 ? v->extruder_id() : 1, 1,
+                                                                            int(EnforcerBlockerType::ExtruderMax)));
+            const auto mask = paint_split_every_colour_mask(tm, v->mmu_segmentation_facets.get_data(), base, false);
+            if (mask.triangles_to_split.empty()) {
+                WARN("  nothing painted but the part's own filament");
+                continue;
+            }
+            PaintSplitRegionParams rp;
+            rp.by_colour             = true;
+            PaintSplitRegion r       = paint_split_region(tm.its, mask, rp);
+            CAPTURE(o->name, v->name);
+            CHECK(r.error == PaintSplitError::None);
+            WARN("  region: " << paint_split_error_message(r.error) << ", " << r.num_components() << " components");
+            if (r.error == PaintSplitError::None && r.num_components() > 0 &&
+                (smallest == nullptr || tm.its.indices.size() < smallest->mesh().its.indices.size())) {
+                smallest        = v;
+                smallest_region = std::move(r);
+            }
+        }
+    CHECK(parts > 0);
+    if (smallest == nullptr || std::getenv("PAINT_SPLIT_RESPLIT_CUT") == nullptr)
+        return;
+    int comp = 0;
+    for (int k = 1; k < int(smallest_region.num_components()); ++k)
+        if (smallest_region.area[size_t(k)] > smallest_region.area[size_t(comp)])
+            comp = k;
+    const auto                  t0 = std::chrono::steady_clock::now();
+    const PaintSplitMultiPieces m  = paint_split_assign_nearest_multi(smallest->mesh().its, smallest_region, { comp }, PaintSplitSkinParams());
+    REQUIRE(m.ok());
+    double sum = m.body_volume + m.loose_volume;
+    for (size_t k = 0; k < m.pieces.size(); ++k) {
+        ps_require_closed(m.pieces[k]);
+        sum += m.piece_volume[k];
+    }
+    CHECK_THAT(sum, WithinRel(m.source_volume, 1e-4));
+    WARN("re-split " << smallest->name << " patch " << comp << ": " << m.pieces.size() << " piece(s), "
+                     << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s");
+}
