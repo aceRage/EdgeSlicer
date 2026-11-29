@@ -491,6 +491,19 @@ static const t_config_enum_values s_keys_map_SupportFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
 
+static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
+    { "off",  sfwOff  },
+    { "auto", sfwAuto },
+    { "full", sfwFull }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallsMode)
+
+static const t_config_enum_values s_keys_map_SupportFinWallCutouts = {
+    { "none",    sfwcNone    },
+    { "diamond", sfwcDiamond }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallCutouts)
+
 // Bambu Studio 02.09.01.70 PrintConfig.cpp:929-942.
 static const t_config_enum_values s_keys_map_ReduceInfillRetractionMode = {
     { "Disabled", rirDisabled },
@@ -519,7 +532,8 @@ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FanDirection)
 static const t_config_enum_values s_keys_map_StabilizerColumnShape = {
     { "round",        scsRound       },
     { "rounded_rect", scsRoundedRect },
-    { "auto",         scsAuto        }
+    { "auto",         scsAuto        },
+    { "rib",          scsRib         }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(StabilizerColumnShape)
 
@@ -9718,14 +9732,20 @@ void PrintConfigDef::init_fff_params()
                      "Rounded rectangle: every pillar is a column with a filleted rectangular cross-section, like a "
                      "prime tower, which is much stiffer than a thin round pillar.\n"
                      "Auto: round pillars, and a rounded-rectangle column for a pillar at least the column height "
-                     "tall that stands alone or still has a stretch longer than the max unbraced height.");
+                     "tall that stands alone or still has a stretch longer than the max unbraced height.\n"
+                     "Rib: no struts or pillars. An edge-on rib stands on the plate against the part's side in each "
+                     "stabilizer direction, up to the highest ring: 15% of its height deep at the plate, narrowing to a "
+                     "4 mm flat top, 1.2 mm thick plus 0.004 mm per mm of height (at most 2.4 mm). It keeps the tip gap "
+                     "(at least 0.2 mm) off the part, and one-layer tines bridge that gap every rib tine spacing.");
     def->enum_keys_map = &ConfigOptionEnum<StabilizerColumnShape>::get_enum_values();
     def->enum_values.push_back("round");
     def->enum_values.push_back("rounded_rect");
     def->enum_values.push_back("auto");
+    def->enum_values.push_back("rib");
     def->enum_labels.push_back(L("Round"));
     def->enum_labels.push_back(L("Rounded rectangle"));
     def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Rib"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<StabilizerColumnShape>(scsRound));
 
@@ -9798,6 +9818,32 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Gyroid"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+
+    // Rib stabilizers (stabilizer_column_shape = rib): the tine comb. The technique (sway braces with an
+    // evenly spaced tine comb) follows Support Fins (gittrahan/support-fins, MIT); EdgeSlicer's own code.
+    def = this->add("stabilizer_rib_tine_spacing", coFloat);
+    def->label = L("Rib tine spacing");
+    def->category = L("Support");
+    def->tooltip = L("With the Rib column shape: the height between two tines of a rib. A tine is a single bead, one "
+                     "layer tall, that bridges the gap between the rib and the part and fuses a little into the part, "
+                     "so the part cannot sway away from the rib; it snaps off by bending. 0 prints plain ribs without tines.");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(6.));
+
+    def = this->add("stabilizer_rib_grip_from", coFloat);
+    def->label = L("Rib tines from");
+    def->category = L("Support");
+    def->tooltip = L("With the Rib column shape: the height above the plate of the first rib tine; the others follow "
+                     "every rib tine spacing above it. Never on the first layer. Raise it to keep tine marks off the "
+                     "bottom of the part.");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
 
     // Support fins (Support/Fins.hpp). The fin keys share OrcaSlicer PR #15839's support_fin_* names where the
     // meaning is the same (thickness, height, spacing, tine spacing and depth, base rows, lean side only), so a
@@ -9908,6 +9954,62 @@ void PrintConfigDef::init_fff_params()
                      "contact). A part balanced on its edge gets fins on both sides either way.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
+
+    // Overhang fin walls (Support/FinWalls.hpp). Credit: Support Fins (gittrahan/support-fins, printfins.com, MIT).
+    def = this->add("support_fin_walls", coEnum);
+    def->label = L("Fin walls under overhangs");
+    def->category = L("Support");
+    def->tooltip = L("Thin breakaway walls that stand on the build plate under an overhang, in rows across it and along "
+                     "its free edge, their tops one fin gap under its underside. Where a wall meets a sloped underside "
+                     "from the side it gets one-layer tines, like the support fins. The overhangs the walls hold get no "
+                     "other support; supports, when on, still cover the rest. Printed with the support filament, speed "
+                     "and line width; Enable supports does not need to be on. Not with a raft. The fin thickness, gap "
+                     "and tine settings apply to the walls too, and the gap under the overhang is rounded up to whole "
+                     "layers (0.28 mm at 0.28 mm layers).\n\n"
+                     "Off: no walls.\n"
+                     "Auto: walls standing on the build plate under the overhangs they can reach.\n"
+                     "Full: also walls standing on the part's own top surfaces (one fin gap above them, in whole "
+                     "layers), short walls under small overhangs and fill rows under whatever Auto left bare, so the "
+                     "part should need no other support. Holes and slots narrower than 6 mm get no walls, since a "
+                     "wall inside one cannot be pulled out.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportFinWallsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("full");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Full"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
+
+    def = this->add("support_fin_wall_spacing", coFloat);
+    def->label = L("Fin wall spacing");
+    def->category = L("Support");
+    def->tooltip = L("Largest distance between neighbouring fin walls under an overhang. The overhang bridges between them.");
+    def->sidetext = L("mm");
+    def->min = 3.;
+    def->max = 30.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10.));
+
+    // Cutouts through the fin walls (FinWalls.hpp). Credit: Support Fins (gittrahan/support-fins, printfins.com, MIT).
+    def = this->add("support_fin_wall_cutouts", coEnum);
+    def->label = L("Fin wall cutouts");
+    def->category = L("Support");
+    def->tooltip = L("Windows through the fin walls, to save filament and make the walls easier to break away.\n\n"
+                     "None: solid walls.\n"
+                     "Diamond: diamond windows 3 to 6 mm wide through walls with room for them. Each window's roof "
+                     "rises at 60 degrees, so it prints without bridging. Solid rails stay along the foot and under "
+                     "the top (1.2 mm each), 2 mm posts at the wall's ends and corners and 1.6 mm webs between the "
+                     "windows. Walls too short or too low for a 3 mm window stay solid, and no window is cut near a "
+                     "tine.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportFinWallCutouts>::get_enum_values();
+    def->enum_values.push_back("none");
+    def->enum_values.push_back("diamond");
+    def->enum_labels.push_back(L("None"));
+    def->enum_labels.push_back(L("Diamond"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportFinWallCutouts>(sfwcNone));
 
     // FDM hollowing: an even-thickness shell around an empty cavity (FDMHollowing.hpp).
     def = this->add("hollow_interior", coBool);
@@ -14943,6 +15045,30 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->tooltip = L("Load filament IDs for each object.");
     def->cli_params = "\"1,2,3,1\"";
     def->set_default_value(new ConfigOptionInts());
+
+    def = this->add("bed_type", coString);
+    def->label = L("Bed type");
+    def->tooltip = L("Plate (bed) type for every plate that is sliced, for preset slices and for --load projects. "
+                     "Short keys: cool, engineering, high_temp, textured_pei, textured_cool, supertack, graphic_effect. "
+                     "The full names (\"Textured PEI Plate\") are accepted too. Without it the plate keeps its own bed type "
+                     "(project) or the printer default.");
+    def->cli_params = "textured_pei";
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("memory_mode", coString);
+    def->label = L("Memory mode");
+    def->tooltip = L("Memory use while slicing: auto, normal or low. Low RAM keeps less in memory and slices with fewer "
+                     "threads at once; the G-code is the same. Auto is Low RAM on PCs with 8 GB of RAM or less. Default: auto.");
+    def->cli_params = "low";
+    def->set_default_value(new ConfigOptionString("auto"));
+
+    def = this->add("max_slicing_threads", coInt);
+    def->label = L("Maximum slicing threads");
+    def->tooltip = L("Cap the number of threads that slice at once, whatever the memory mode (0: no cap). "
+                     "For testing that the thread count leaves the G-code alone.");
+    def->cli_params = "2";
+    def->min = 0;
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("allow_multicolor_oneplate", coBool);
     def->label = L("Allow multiple colors on one plate");

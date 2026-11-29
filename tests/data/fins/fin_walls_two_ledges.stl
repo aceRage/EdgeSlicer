@@ -1,0 +1,254 @@
+solid fin_walls_two_ledges.stl
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0 0
+   vertex 10 0 0
+   vertex 10 0 20
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 30 0
+   vertex 10 30 20
+   vertex 10 30 0
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 0 0 0
+   vertex 10 0 20
+   vertex 0 0 20
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 0 30 0
+   vertex 0 30 20
+   vertex 10 30 20
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0 0 0
+   vertex 0 30 0
+   vertex 10 30 0
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 0 0 0
+   vertex 10 30 0
+   vertex 10 0 0
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex 10 0 0
+   vertex 10 30 0
+   vertex 10 30 20
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex 10 0 0
+   vertex 10 30 20
+   vertex 10 0 20
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 10 0 20
+   vertex 10 30 20
+   vertex 0 30 20
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 10 0 20
+   vertex 0 30 20
+   vertex 0 0 20
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0 0 20
+   vertex 0 30 20
+   vertex 0 30 0
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 0 0 20
+   vertex 0 30 0
+   vertex 0 0 0
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 9 0 18
+   vertex 30 0 18
+   vertex 30 0 20
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 9 30 18
+   vertex 30 30 20
+   vertex 30 30 18
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 9 0 18
+   vertex 30 0 20
+   vertex 9 0 20
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 9 30 18
+   vertex 9 30 20
+   vertex 30 30 20
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 9 0 18
+   vertex 9 30 18
+   vertex 30 30 18
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 9 0 18
+   vertex 30 30 18
+   vertex 30 0 18
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex 30 0 18
+   vertex 30 30 18
+   vertex 30 30 20
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex 30 0 18
+   vertex 30 30 20
+   vertex 30 0 20
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 30 0 20
+   vertex 30 30 20
+   vertex 9 30 20
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 30 0 20
+   vertex 9 30 20
+   vertex 9 0 20
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 9 0 20
+   vertex 9 30 20
+   vertex 9 30 18
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 9 0 20
+   vertex 9 30 18
+   vertex 9 0 18
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 9 0 8
+   vertex 20 0 8
+   vertex 20 0 10
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 9 30 8
+   vertex 20 30 10
+   vertex 20 30 8
+  endloop
+ endfacet
+ facet normal 0 -1 0
+  outer loop
+   vertex 9 0 8
+   vertex 20 0 10
+   vertex 9 0 10
+  endloop
+ endfacet
+ facet normal 0 1 0
+  outer loop
+   vertex 9 30 8
+   vertex 9 30 10
+   vertex 20 30 10
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 9 0 8
+   vertex 9 30 8
+   vertex 20 30 8
+  endloop
+ endfacet
+ facet normal 0 0 -1
+  outer loop
+   vertex 9 0 8
+   vertex 20 30 8
+   vertex 20 0 8
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex 20 0 8
+   vertex 20 30 8
+   vertex 20 30 10
+  endloop
+ endfacet
+ facet normal 1 0 0
+  outer loop
+   vertex 20 0 8
+   vertex 20 30 10
+   vertex 20 0 10
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 20 0 10
+   vertex 20 30 10
+   vertex 9 30 10
+  endloop
+ endfacet
+ facet normal 0 0 1
+  outer loop
+   vertex 20 0 10
+   vertex 9 30 10
+   vertex 9 0 10
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 9 0 10
+   vertex 9 30 10
+   vertex 9 30 8
+  endloop
+ endfacet
+ facet normal -1 0 0
+  outer loop
+   vertex 9 0 10
+   vertex 9 30 8
+   vertex 9 0 8
+  endloop
+ endfacet
+endsolid fin_walls_two_ledges.stl

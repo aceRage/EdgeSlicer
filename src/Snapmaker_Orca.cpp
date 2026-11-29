@@ -114,6 +114,8 @@ using namespace nlohmann;
 #include "slic3r/GUI/BitmapCache.hpp"
 #include "slic3r/GUI/OpenGLManager.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PlateBedTypes.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
@@ -2181,6 +2183,10 @@ int CLI::run(int argc, char **argv)
         }
     }
 
+    // Low RAM mode / --max-slicing-threads: the thread cap holds for the whole command line run (load and slice).
+    SlicingThreadCap slicing_thread_cap;
+    log_memory_step("cli: setup done");
+
     // Read input file(s) if any.
     BOOST_LOG_TRIVIAL(info) << "Will start to read model file now, file count :" << m_input_files.size() << "\n";
     ConfigOptionInt* slice_option = m_config.option<ConfigOptionInt>("slice");
@@ -2391,6 +2397,7 @@ int CLI::run(int argc, char **argv)
                     // Convert the units and clear it, otherwise the project settings that an
                     // AMF does not have would be read (OrcaSlicer #17311).
                     cli_apply_amf_inch_flag(file, model, is_bbl_3mf);
+                    log_memory_step("cli: model file read");
                     // Snapshot keys the file actually carried before create=true reads insert defaults
                     // (printer_model, printable_area, bed_exclude_area, upward_compatible_machine, …).
                     if (project_file_keys.empty() && !config.empty())
@@ -4066,6 +4073,7 @@ int CLI::run(int argc, char **argv)
 
     // Apply command line options to a more specific DynamicPrintConfig which provides normalize()
     // (command line options override --load files)
+    log_memory_step("cli: presets loaded");
     m_print_config.apply(m_extra_config, true);
     // A project the CLI exports must say these values differ from the presets, or the GUI puts
     // them back to the system preset's on open (record_cli_overrides_as_different).
@@ -5224,6 +5232,7 @@ int CLI::run(int argc, char **argv)
 
     oriented_or_arranged |= need_arrange;
 
+    log_memory_step("cli: before arrange");
     BOOST_LOG_TRIVIAL(info) << boost::format("before arrange, need_arrange=%1%, duplicate_count %2%, filament_color_changed %3%")%need_arrange %duplicate_count %filament_color_changed;
     if (need_arrange || filament_color_changed)
     {
@@ -6583,7 +6592,9 @@ int CLI::run(int argc, char **argv)
                         DynamicPrintConfig new_print_config = m_print_config;
                         new_print_config.apply(*part_plate->config());
                         new_print_config.apply(m_extra_config, true);
+                        log_memory_step("cli: before Print::apply");
                         print->apply(model, new_print_config);
+                        log_memory_step("cli: after Print::apply");
                         BOOST_LOG_TRIVIAL(info) << boost::format("set no_check to %1%:")%no_check;
                         print->set_no_check_flag(no_check);//BBS
                         // CLI guard: check high/low temp filament mixing.
@@ -6807,6 +6818,7 @@ int CLI::run(int argc, char **argv)
                                     }
                                 }
                                 else {
+                                    log_memory_step("cli: before Print::process");
                                     print->process(&time_using_cache);
                                     BOOST_LOG_TRIVIAL(info) << "print::process: first time_using_cache is " << time_using_cache << " secs.";
                                 }
@@ -6887,6 +6899,7 @@ int CLI::run(int argc, char **argv)
                                     temp_time = (long long)Slic3r::Utils::get_current_time_utc();
                                     print_fff->set_gcode_filament_prices(gcode_filament_prices);
                                     outfile = print_fff->export_gcode(outfile, gcode_result, nullptr);
+                                    log_memory_step("cli: after G-code export");
                                     time_using_cache = time_using_cache + ((long long)Slic3r::Utils::get_current_time_utc() - temp_time);
                                     BOOST_LOG_TRIVIAL(info) << "export_gcode finished: time_using_cache update to " << time_using_cache << " secs.";
 
@@ -7023,6 +7036,10 @@ int CLI::run(int argc, char **argv)
                                         flush_and_exit(ret);
                                     }
                                 }
+                                // Low RAM mode (design_low_memory_slicing.md T1/T10): this plate is done, so it keeps only its
+                                // G-code and the first-layer data the 3MF export reads; the next plate slices without it.
+                                if (printer_technology == ptFFF && low_memory_mode() && part_plate->release_slice_data())
+                                    log_memory_step("cli: plate released");
                                 end_time = (long long)Slic3r::Utils::get_current_time_utc();
                                 sliced_plate_info.sliced_time = end_time - start_time;
                                 sliced_plate_info.sliced_time_with_cache = time_using_cache;
@@ -7728,6 +7745,9 @@ int CLI::run(int argc, char **argv)
             plate_bbox->first_extruder = print->get_tool_ordering().first_extruder();
             //bed type;
             BedType plate_bed_type = part_plate->get_bed_type();
+            // --bed-type overrides the plate's own bed type for the slice, so it is what the plate used.
+            if (m_given_option_keys.count("bed_type") > 0 || m_given_option_keys.count("curr_bed_type") > 0)
+                plate_bed_type = btDefault;
             if (plate_bed_type == btDefault) {
                 auto cur_bed_type  = m_print_config.option<ConfigOptionEnum<BedType>>("curr_bed_type");
                 if (cur_bed_type) {
@@ -8072,6 +8092,40 @@ bool CLI::setup(int argc, char **argv)
         input_file = resolve_cli_input_path(input_file);
 
     m_given_option_keys.insert(opt_order.begin(), opt_order.end());
+
+    // --bed-type <key>: the plate type for every plate that slices. It becomes curr_bed_type in the command
+    // line config, which is applied after the presets, the project and the plate's own bed type.
+    if (const ConfigOptionString *bed_type_opt = m_config.option<ConfigOptionString>("bed_type");
+        bed_type_opt != nullptr && m_given_option_keys.count("bed_type") > 0) {
+        BedType bed_type = btDefault;
+        if (!PlateBedTypes::parse_cli_bed_type(bed_type_opt->value, bed_type)) {
+            boost::nowide::cerr << "Invalid value for option --bed-type: `" << bed_type_opt->value
+                                << "`. Valid keys: " << PlateBedTypes::cli_bed_type_key_list()
+                                << " (the full names such as \"Textured PEI Plate\" work too)." << std::endl;
+            return false;
+        }
+        m_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
+    }
+
+    // --memory-mode auto|normal|low (Low RAM slicing mode; Auto = Low RAM at 8 GB of RAM or less) and
+    // --max-slicing-threads N (a thread cap whatever the mode, for G-code gates).
+    {
+        MemoryMode memory_mode = MemoryMode::Auto;
+        if (const ConfigOptionString *mode_opt = m_config.option<ConfigOptionString>("memory_mode");
+            mode_opt != nullptr && m_given_option_keys.count("memory_mode") > 0 && !parse_memory_mode(mode_opt->value, memory_mode)) {
+            boost::nowide::cerr << "Invalid value for option --memory-mode: `" << mode_opt->value << "`. Valid values: auto, normal, low." << std::endl;
+            return false;
+        }
+        set_memory_mode(memory_mode);
+        if (const ConfigOptionInt *threads_opt = m_config.option<ConfigOptionInt>("max_slicing_threads");
+            threads_opt != nullptr && m_given_option_keys.count("max_slicing_threads") > 0) {
+            if (threads_opt->value < 0) {
+                boost::nowide::cerr << "Invalid value for option --max-slicing-threads: " << threads_opt->value << " (0 = no cap)." << std::endl;
+                return false;
+            }
+            set_forced_slicing_thread_cap(unsigned(threads_opt->value));
+        }
+    }
 
     // Parse actions and transform options.
     for (auto const &opt_key : opt_order) {

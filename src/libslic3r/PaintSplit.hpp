@@ -253,7 +253,21 @@ struct PaintSplitSkinParams
     std::vector<int> exclude_components;
     // R2 (E5): set from another thread to stop the evaluation; the claim then comes back empty with stats.canceled.
     const std::atomic<bool>* cancel{ nullptr };
+    // R3 (design 8.4 G4, owner 2026-11-28), sparse only: the normal-cone gate, Advanced "Fused-neighbour cone". A point p
+    // is claimed only when it lies within this half angle (degrees) of the inward normal under its nearest selected
+    // skin point c: (p - c).(-n_c) >= cos(angle) |p - c|, taken into the field with max(). 180 = off: R2's claim bit for
+    // bit. When on, a point exactly as near to the selected skin as to the rest of it (the wedge under a paint line that
+    // runs along a crease, which R2 left to rounding) goes to the rest where it lies under the rest's skin there, else to
+    // the selection.
+    double cone_deg{ 75. };
+    // The normal n_c: 0 = the selected facet's own (the gate then only ever acts where c lies on the paint line); above
+    // 0 the selected skin's normals averaged over this radius in mm, interpolated at c.
+    double cone_normal_mm{ 0. };
+    // The gate rejects nothing within this depth (mm) under the skin, so a sharp bump keeps its skin side (-1 = 2 voxels).
+    double cone_ramp{ -1. };
 };
+
+inline bool paint_split_cone_on(const PaintSplitSkinParams& p) { return !p.dense && p.cone_deg < 180. - 1e-9; }
 
 // What evaluating one claim cost and gave (the stage timers, design 8.1 step 0).
 struct PaintSplitClaimStats
@@ -264,6 +278,7 @@ struct PaintSplitClaimStats
     size_t cells{ 0 }, samples{ 0 }, queries{ 0 }, triangles{ 0 };
     size_t simplified{ 0 };           // triangles of the cutter after Manifold's simplify (paint_split_assign_nearest)
     double setup_s{ 0. }, field_s{ 0. }, mesh_s{ 0. }, smooth_s{ 0. };
+    size_t closure{ 0 };              // cells the closure pass added (R3: the gate breaks the field's Lipschitz bound)
 };
 
 struct PaintSplitClaim

@@ -13,6 +13,7 @@
 #include "I18N.hpp"
 #include "GUI.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include <wx/language.h>
 #include <wx/notebook.h>
 #include "Notebook.hpp"
@@ -759,7 +760,38 @@ wxBoxSizer *PreferencesDialog::create_item_auto_reslice(wxString title, wxWindow
     input->Enable(checkbox->GetValue());
     input->Refresh();
 
+    m_auto_reslice_checkbox = checkbox;
+    m_auto_reslice_delay    = input;
+    m_auto_reslice_title    = checkbox_title;
+    m_auto_reslice_tooltip  = checkbox_tooltip;
+
     return sizer_row;
+}
+
+// Low RAM mode PR 3 (D5): in Low RAM the auto-slice row shows off and greyed, with a tooltip saying why. The stored
+// choice is left alone, so it comes back when Memory use goes back to Normal.
+void PreferencesDialog::update_auto_reslice_for_memory_mode(const std::string &memory_mode_value)
+{
+    if (m_auto_reslice_checkbox == nullptr || m_auto_reslice_delay == nullptr)
+        return;
+    const bool low_ram = low_memory_mode_for_config_value(memory_mode_value);
+    const bool enabled = app_config->get_bool("auto_slice_after_change");
+    const wxString tooltip = low_ram ?
+        _L("Off in Low RAM mode (Preferences > Slicing > Memory use while slicing): a slice started by itself would keep "
+           "a second result in memory next to the plate's last one. Press Slice when you are ready. "
+           "Your choice here comes back in Normal mode.") :
+        m_auto_reslice_tooltip;
+    m_auto_reslice_checkbox->SetValue(low_ram ? false : enabled);
+    m_auto_reslice_checkbox->Enable(!low_ram);
+    m_auto_reslice_checkbox->SetToolTip(tooltip);
+    if (m_auto_reslice_title != nullptr) {
+        m_auto_reslice_title->SetToolTip(tooltip);
+        m_auto_reslice_title->SetForegroundColour(low_ram ? DESIGN_GRAY400_COLOR : DESIGN_GRAY900_COLOR);
+        m_auto_reslice_title->Refresh();
+    }
+    m_auto_reslice_delay->Enable(!low_ram && enabled);
+    m_auto_reslice_checkbox->Refresh();
+    m_auto_reslice_delay->Refresh();
 }
 
 wxBoxSizer *PreferencesDialog::create_item_autosave_input(wxString title, wxWindow *parent, wxString tooltip, std::string param)
@@ -2664,6 +2696,39 @@ wxWindow* PreferencesDialog::create_page_slicing()
            "The trade-off: if the PC really runs out of memory, the slicer may freeze or crash and unsaved work can be lost. "
            "Slicing started from the phone or hub is always stopped when memory runs out, regardless of this setting."),
         50, "warn_low_memory_slicing"));
+    {
+        // Low RAM slicing mode (design_low_memory_slicing.md D1/D2). Applied when the next slice starts.
+        std::vector<wxString>    memoryModeOptions       = { _L("Auto"), _L("Normal"), _L("Low RAM") };
+        std::vector<std::string> memoryModeConfigOptions = { "auto", "normal", "low" };
+        unsigned int memoryModeIndex = 0;
+        {
+            const std::string current = app_config->get("memory_mode");
+            auto it = std::find(memoryModeConfigOptions.begin(), memoryModeConfigOptions.end(), current);
+            if (it != memoryModeConfigOptions.end())
+                memoryModeIndex = unsigned(it - memoryModeConfigOptions.begin());
+        }
+        auto [memoryModeSizer, memoryModeCombo] = create_item_combobox_base(_L("Memory use while slicing"), row(sec),
+            _L("Low RAM keeps less in memory so big and multi-plate projects slice on PCs with 8 GB of RAM or less. "
+               "It slices with fewer threads at once, so slicing is slower, and it warns earlier when memory runs low. "
+               "A sliced plate you leave keeps only its G-code: going back to it re-reads its preview from the G-code, "
+               "and editing it slices it again from the start. "
+               "The preview leaves travel moves out until you show them, undo keeps fewer steps after heavy mesh edits, "
+               "and auto slicing is off. "
+               "The G-code is exactly the same.\n"
+               "Auto: Low RAM on PCs with 8 GB of RAM or less, Normal otherwise."),
+            "memory_mode", memoryModeOptions, memoryModeIndex);
+        memoryModeCombo->GetDropDown().Bind(wxEVT_COMBOBOX, [this, memoryModeConfigOptions](wxCommandEvent &e) {
+            const int sel = e.GetSelection();
+            if (sel >= 0 && size_t(sel) < memoryModeConfigOptions.size()) {
+                app_config->set("memory_mode", memoryModeConfigOptions[sel]);
+                // Low RAM mode PR 3 (D5): grey or restore "Auto slice after changes" at once.
+                update_auto_reslice_for_memory_mode(memoryModeConfigOptions[sel]);
+            }
+            e.Skip();
+        });
+        add_row(sec, memoryModeSizer);
+        update_auto_reslice_for_memory_mode(app_config->get("memory_mode"));
+    }
     add_row(sec, create_item_checkbox(_L("Auto arrange plate after cloning"), row(sec), _L("Auto arrange plate after object cloning"), 50, "auto_arrange"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));

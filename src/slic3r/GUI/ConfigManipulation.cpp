@@ -1083,20 +1083,29 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_field("stabilizer_supports", true);
     toggle_field("support_object_xy_distance", have_support_material || stab_on);
     {
-        for (auto el : {"stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter", "stabilizer_tip_gap",
-                        "stabilizer_pillar_diameter", "stabilizer_max_island_width"})
+        // The Rib column shape builds ribs instead of struts and pillars: the strut, pillar, bracing, column and
+        // wall settings have nothing to say there, the rib tine comb does. The tip gap is the ribs' gap.
+        const StabilizerColumnShape shape  = config->opt_enum<StabilizerColumnShape>("stabilizer_column_shape");
+        const bool                  ribs   = stab_on && shape == scsRib;
+        const bool                  struts = stab_on && shape != scsRib;
+        for (auto el : {"stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_gap", "stabilizer_max_island_width"})
             toggle_line(el, stab_on);
+        for (auto el : {"stabilizer_tip_diameter", "stabilizer_pillar_diameter"})
+            toggle_line(el, struts);
         // Manual places struts at the painted points only: the ring settings have nothing to say there.
         for (auto el : {"stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_max_island_width"})
             toggle_field(el, stab_on && stab_mode == smAuto);
+        for (auto el : {"stabilizer_rib_tine_spacing", "stabilizer_rib_grip_from"})
+            toggle_line(el, ribs);
+        toggle_field("stabilizer_rib_grip_from", ribs && config->opt_float("stabilizer_rib_tine_spacing") > 0.);
 
         // v2: tapered pillars, bracing, columns, walls and infill.
-        const bool                  bracing = stab_on && config->opt_bool("stabilizer_bracing");
-        const StabilizerColumnShape shape   = config->opt_enum<StabilizerColumnShape>("stabilizer_column_shape");
-        const bool                  columns = stab_on && shape != scsRound;
-        const bool                  walls   = stab_on && config->opt_int("stabilizer_wall_loops") > 0;
-        for (auto el : {"stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_column_shape", "stabilizer_wall_loops"})
-            toggle_line(el, stab_on);
+        const bool                  bracing = struts && config->opt_bool("stabilizer_bracing");
+        const bool                  columns = struts && shape != scsRound;
+        const bool                  walls   = struts && config->opt_int("stabilizer_wall_loops") > 0;
+        toggle_line("stabilizer_column_shape", stab_on);
+        for (auto el : {"stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_wall_loops"})
+            toggle_line(el, struts);
         // The max unbraced height and span are what bracing works to, and what Auto columns call a long
         // unbraced or a lone pillar.
         for (auto el : {"stabilizer_brace_max_unbraced", "stabilizer_brace_max_span"})
@@ -1109,18 +1118,32 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     }
     // Support fins: their own switch, supports on or off; the rest shows while they are on. Lean side only is
     // an Auto setting (painted fins stand where painted).
+    const SupportFinsMode fins_mode = config->has("support_fins") ? config->opt_enum<SupportFinsMode>("support_fins") : sfmOff;
+    const bool            fins_on   = fins_mode != sfmOff;
+    const bool            walls_on  = config->has("support_fin_walls") && config->opt_enum<SupportFinWallsMode>("support_fin_walls") != sfwOff;
     {
-        const SupportFinsMode fins_mode = config->has("support_fins") ? config->opt_enum<SupportFinsMode>("support_fins") : sfmOff;
-        const bool            fins_on   = fins_mode != sfmOff;
         toggle_field("support_fins", true);
         for (auto el : {"support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing", "support_fin_gap",
                         "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows", "support_fin_lean_side_only"})
             toggle_line(el, fins_on);
         for (auto el : {"support_fin_spacing", "support_fin_lean_side_only"})
             toggle_field(el, fins_mode == sfmAuto);
+        // Overhang fin walls: their own switch. They share the thickness, gap and tine settings, so those show
+        // while either is on (depth, height, spacing and lean side are edge-fin settings only).
+        toggle_field("support_fin_walls", true);
+        toggle_line("support_fin_wall_spacing", walls_on);
+        // Cutouts: always shown, greyed while the walls are off.
+        toggle_field("support_fin_wall_cutouts", walls_on);
+        for (auto el : {"support_fin_thickness", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows"})
+            toggle_line(el, fins_on || walls_on);
     }
-    toggle_field("support_threshold_angle", have_support_material && is_auto(support_type));
-    toggle_field("support_threshold_overlap", config->opt_int("support_threshold_angle") == 0 && have_support_material && is_auto(support_type));
+    // The threshold angle (and, at 0, the overlap) is what the fin walls call an overhang and what the stabilizers and
+    // fins are shown against, so it stays editable while any of them is on, with Enable supports off or a manual
+    // support type (owner 2026-11-28).
+    const bool threshold_for_addons = stab_on || fins_on || walls_on;
+    const bool threshold_on         = (have_support_material && is_auto(support_type)) || threshold_for_addons;
+    toggle_field("support_threshold_angle", threshold_on);
+    toggle_field("support_threshold_overlap", config->opt_int("support_threshold_angle") == 0 && threshold_on);
     //toggle_field("support_closing_radius", have_support_material && support_style == smsSnug);
 
     bool support_is_tree = config->opt_bool("enable_support") && is_tree(support_type);

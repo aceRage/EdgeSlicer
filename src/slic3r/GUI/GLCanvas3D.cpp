@@ -11902,7 +11902,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         // Changing parameters does not invalid all plates, need extra logic to validate
         bool gcode_result_valid = true;
         for (const GCodeProcessorResult* gcode_result : nonempty_plate_results) {
-            if (gcode_result == nullptr || gcode_result->moves.empty()) {
+            if (gcode_result == nullptr || !gcode_result->has_slice_moves()) {
                 gcode_result_valid = false;
                 break;
             }

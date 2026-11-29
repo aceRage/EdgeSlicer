@@ -538,10 +538,22 @@ enum SupportFinsMode {
     sfmOff, sfmAuto, sfmPainted
 };
 
+// Overhang fin walls (Support/FinWalls.hpp): off, Auto (walls standing on the bed under the overhangs they
+// reach) or Full (also walls standing on the part, short walls and fill rows under what Auto leaves bare).
+enum SupportFinWallsMode {
+    sfwOff, sfwAuto, sfwFull
+};
+
+// Cutouts through the overhang fin walls (Support/FinWalls.hpp, PR 4): none, or diamond windows.
+enum SupportFinWallCutouts {
+    sfwcNone, sfwcDiamond
+};
+
 // Cross-section of the side stabilizer pillars: round, a filleted rectangle like a prime tower (stiffer),
-// or round with rounded-rectangle columns where a pillar is tall and left unbraced.
+// or round with rounded-rectangle columns where a pillar is tall and left unbraced. Rib: no struts or
+// pillars at all but an edge-on rib against the part's side with a comb of one-layer tines (sway braces).
 enum StabilizerColumnShape {
-    scsRound, scsRoundedRect, scsAuto
+    scsRound, scsRoundedRect, scsAuto, scsRib
 };
 
 enum class PerimeterGeneratorType
@@ -1306,6 +1318,8 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(DraftShield)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(CurvedTopsPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(StabilizerMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FanDirection)
@@ -2062,6 +2076,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                stabilizer_wall_loops))
     ((ConfigOptionPercent,            stabilizer_infill_density))
     ((ConfigOptionEnum<InfillPattern>, stabilizer_infill_pattern))
+    ((ConfigOptionFloat,              stabilizer_rib_tine_spacing))
+    ((ConfigOptionFloat,              stabilizer_rib_grip_from))
     // Support fins (Support/Fins.hpp)
     ((ConfigOptionEnum<SupportFinsMode>, support_fins))
     ((ConfigOptionFloat,              support_fin_thickness))
@@ -2073,6 +2089,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              support_fin_tine_depth))
     ((ConfigOptionBool,               support_fin_tine_base_rows))
     ((ConfigOptionBool,               support_fin_lean_side_only))
+    // Overhang fin walls (Support/FinWalls.hpp)
+    ((ConfigOptionEnum<SupportFinWallsMode>, support_fin_walls))
+    ((ConfigOptionFloat,              support_fin_wall_spacing))
+    ((ConfigOptionEnum<SupportFinWallCutouts>, support_fin_wall_cutouts))
     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
     // ((ConfigOptionBool,               adaptive_layer_height))
     ((ConfigOptionFloat,              support_bottom_interface_spacing))

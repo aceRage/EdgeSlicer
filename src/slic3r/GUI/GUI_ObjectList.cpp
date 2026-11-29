@@ -7033,7 +7033,8 @@ static bool stabilizers_baking_allowed(const PrintObject* po, const ModelObject*
     for (const char* key : { "stabilizer_supports", "stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter",
                              "stabilizer_tip_gap", "stabilizer_pillar_diameter", "stabilizer_max_island_width",
                              "stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_brace_max_unbraced", "stabilizer_brace_max_span", "stabilizer_column_shape", "stabilizer_column_width",
-                             "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern" }) {
+                             "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern",
+                             "stabilizer_rib_tine_spacing", "stabilizer_rib_grip_from" }) {
         const ConfigOption* now    = stabilizer_model_option(mo, key);
         const ConfigOption* sliced = po->config().option(key);
         if (now != nullptr && sliced != nullptr && !(*now == *sliced)) {
@@ -7094,8 +7095,10 @@ void ObjectList::bake_stabilizers()
     StabilizerBakeOptions options;
     {
         // The tip settings are shown, not chosen: the bake uses exactly those of the slice.
+        const bool ribs = po->config().stabilizer_column_shape.value == scsRib;
         StabilizerBakeDialog dlg(wxGetApp().mainframe, from_u8(name), mode_label, po->config().stabilizer_tip_diameter.value,
-                                 po->config().stabilizer_tip_gap.value, by_object, part_allowed);
+                                 po->config().stabilizer_tip_gap.value, by_object, part_allowed, ribs,
+                                 std::max(po->config().stabilizer_tip_gap.value, stabilizers::RIB_MIN_GAP));
         if (dlg.ShowModal() != wxID_OK)
             return;
         options = dlg.options();

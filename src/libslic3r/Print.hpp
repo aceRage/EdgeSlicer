@@ -51,6 +51,7 @@ class PresetCollection;
 class PresetBundle;
 struct NozzleFilamentRuleMismatch;
 struct ExtrusionLayers;
+namespace fins { struct WallPlan; struct FinStepPlan; }
 
 #define MAX_OUTER_NOZZLE_DIAMETER   4
 // BBS: move from PrintObjectSlice.cpp
@@ -644,8 +645,9 @@ public:
     static bool                 has_support_material(const PrintObjectConfig &config) { return has_support(config) || has_raft(config); }
     static bool                 has_stabilizers(const PrintObjectConfig &config)      { return config.stabilizer_supports.value != smOff; }
     static bool                 has_fins(const PrintObjectConfig &config)             { return config.support_fins.value != sfmOff; }
-    // Support-role additions that print without Enable supports: side stabilizers and support fins.
-    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config); }
+    static bool                 has_fin_walls(const PrintObjectConfig &config)        { return config.support_fin_walls.value != sfwOff; }
+    // Support-role additions that print without Enable supports: side stabilizers, support fins and fin walls.
+    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
@@ -656,6 +658,28 @@ public:
     // Support fins (Support/Fins.hpp) are configured for this object. Like the stabilizers they print as
     // support-role extrusions of their own, with or without Enable supports.
     bool                        has_fins()              const { return has_fins(m_config); }
+    // Overhang fin walls (Support/FinWalls.hpp): walls standing on the bed under overhangs, support-role
+    // extrusions like the fins, with or without Enable supports.
+    bool                        has_fin_walls()         const { return has_fin_walls(m_config); }
+    // Fin walls are generated for this object: configured, no raft, at least two layers and not sharing
+    // another object's support. The same gate decides the walls' blockers and their emission, so an
+    // overhang a wall holds never ends up with neither a wall nor support.
+    bool                        fin_walls_active()      const;
+    // Appends what the fin walls hold (FinWalls.hpp, per object layer) to the support generators' blocker
+    // layers, so the overhangs the walls hold get no other support (owner D3 a). No-op unless
+    // fin_walls_active(); call it before a site expands its blockers.
+    void                        append_fin_wall_blockers(std::vector<Polygons> &blockers) const;
+    // The fin walls of this object, planned and sliced with nothing but support blockers in the way (null
+    // unless fin_walls_active()). Kept while the support step runs, so the generators, the displacement and
+    // the emission read one plan; computed afresh at any other time (the slice-time surface classifier).
+    std::shared_ptr<const fins::WallPlan> fin_wall_plan() const;
+    // Appends the fin walls' footprint, grown by the fin gap and a support line, to `obstacles` (per object layer):
+    // what the organic tree's branches route around (TreeModelVolumes anti-overhang). No-op unless fin_walls_active().
+    void                        append_fin_wall_obstacles(std::vector<Polygons> &obstacles) const;
+    // The support fins of this object for one support step (Support/Fins.hpp FinStepPlan): planned and sliced with
+    // the blockers once while posSupportMaterial runs and shared by the displacement, the fin walls and the live
+    // fins; computed afresh at any other time. Null unless support_fins is on (and no raft, two layers or more).
+    std::shared_ptr<const fins::FinStepPlan> fin_step_plan(const std::function<void()> &throw_if_canceled = {}) const;
     // Stabilizers or fins: support-role extrusions with the support filament (never the interface
     // filament) whether or not supports are on.
     bool                        has_support_addons()    const { return has_support_addons(m_config); }
@@ -824,6 +848,8 @@ public:
     void project_and_append_custom_facets(bool seam, EnforcerBlockerType type, std::vector<Polygons>& expolys, std::vector<std::pair<Vec3f,Vec3f>>* vertical_points=nullptr) const;
 
     //BBS
+    // After Print::release_slice_data() (Low RAM mode) the layers are gone; this then returns what the first layer
+    // gave before the release, so a released plate's sliced 3MF and send metadata stay the same.
     BoundingBox get_first_layer_bbox(float& area, float& layer_height, std::string& name);
     void         get_certain_layers(float start, float end, std::vector<LayerPtrs> &out, std::vector<BoundingBox> &boundingbox_objects);
     Points       get_instances_shift_without_plate_offset();
@@ -874,6 +900,21 @@ public:
 
 	PrintObject(Print* print, ModelObject* model_object, const Transform3d& trafo, PrintInstances&& instances);
 	~PrintObject();
+
+    // Low RAM mode (Print::release_slice_data()): the first layer's bbox, area and height, kept for
+    // get_first_layer_bbox() once the layers are freed. Valid only while the layers are released.
+    struct ReleasedFirstLayer {
+        bool        valid{ false };
+        BoundingBox bbox;
+        float       area{ 0.f };
+        float       layer_height{ 0.f };
+    };
+    ReleasedFirstLayer      m_released_first_layer;
+    // Step 1 of Print::release_slice_data(): remember the first layer while the layers (own or shared) are there.
+    void                    remember_first_layer_for_release();
+    // Step 2: free this object's layers and support layers and mark all its steps undone, without the cancel
+    // callback (nothing is running on this print). Call clear_shared_object() on every object first.
+    void                    release_slice_data();
 
     void                    config_apply(const ConfigBase &other, bool ignore_nonexistent = false) { m_config.apply(other, ignore_nonexistent); }
     void                    config_apply_only(const ConfigBase &other, const t_config_option_keys &keys, bool ignore_nonexistent = false) { m_config.apply_only(other, keys, ignore_nonexistent); }
@@ -1000,6 +1041,11 @@ private:
     ExtrusionEntityCollection               m_skirt;
 
     PrintObject*                            m_shared_object{ nullptr };
+    // The fin walls' plan, held only while posSupportMaterial runs (fin_wall_plan()).
+    std::shared_ptr<const fins::WallPlan>   m_fin_wall_plan;
+    // The support fins' plan, kept from its first use until posSupportMaterial ends (fin_step_plan()).
+    mutable std::shared_ptr<const fins::FinStepPlan> m_fin_step_plan;
+    bool                                    m_fin_step_open { false };
 
     
     // SoftFever
@@ -1805,7 +1851,19 @@ public:
     // place (post-processing scripts or plugins), so the preview and its G-code window follow the file on
     // disk. Everything else in `result` was computed while slicing and is kept. If the file cannot be
     // re-read, the moves are kept and the line offsets are cleared, which hides the G-code window.
-    void reload_gcode_moves(GCodeProcessorResult* result) const;
+    // Also brings back the moves of a result whose moves were released (Low RAM mode, moves_released).
+    // False when the file could not be read.
+    bool reload_gcode_moves(GCodeProcessorResult* result) const;
+
+    // Low RAM mode (tests/design_low_memory_slicing.md, T1): once this plate's G-code is exported, free the
+    // layers and support layers of every object and mark every step undone except psGCodeExport, the state
+    // a plate whose G-code was loaded from a 3MF is in. The G-code file, the statistics, the tool ordering,
+    // the wipe tower data and the conflict result are kept, so the plate stays sliced: viewing it re-reads its
+    // moves from the file, sending or exporting it uses the file, and any change that invalidates the export
+    // slices it again from posSlice. Call only while nothing is processing this print. True if it freed layers.
+    bool release_slice_data();
+    // True after release_slice_data() until the G-code is exported again (or invalidated).
+    bool slice_data_released() const { return m_slice_data_released && this->is_step_done(psGCodeExport); }
 
     // Whether the exported G-code carries the costs: the "; filament cost" and "; total filament cost"
     // lines, and filament_cost and time_cost (the machine rate) in the CONFIG_BLOCK. Everything else in the
@@ -2017,6 +2075,8 @@ private:
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
     bool                                    m_support_used {false};
+    // Low RAM mode: release_slice_data() freed the layers (see slice_data_released()).
+    bool                                    m_slice_data_released {false};
 
     //BBS: plate's origin
     // Eigen does not value-initialise a Vec3d member, and a Print built without

@@ -155,6 +155,205 @@ std::shared_ptr<const PaintSplitOutside> ps_part_outside(const PaintSplitPart& p
 
 // ----------------------------------------------------------------------------------------- the field
 
+// ----------------------------------------------------------------------------------------- R3: the normal-cone gate
+//
+// Design 8.4 G4: p is claimed only when it lies within a cone of half angle theta round the inward normal under its
+// nearest selected skin point c. With the facet's own normal the gate can only act where c lies on the paint line:
+// anywhere else on the selected skin p - c runs along the normal (or within the normal cone of an edge or a vertex),
+// so the cone holds at any angle. With `cone_normal_mm` > 0 the normal is the selected skin's averaged over that
+// radius, which leans away from a facet's own near a fused junction.
+//
+// The term k = min(cos(theta) |p - c| - d, d) - ramp, with d = (p - c).(-n_c), is positive (reject) only on the
+// inner side of c (d > 0) and outside the cone; it is continuous in d, and points outside the part (d < 0) are never
+// gated (the clip shell past the skin must stay).
+struct PsCone
+{
+    bool   on{ false };
+    double cos_t{ -1. };
+    double ramp{ 0. };
+    const indexed_triangle_set* S{ nullptr };
+    std::vector<Vec3d>   fn;        // per S facet: unit outward normal
+    std::vector<uint8_t> edge_line; // per S facet x 3: edge k (t[k] -> t[k+1]) lies on the paint line
+    std::vector<uint8_t> vert_line; // per vertex (of region.surface): on the paint line
+    std::vector<uint32_t> vstart, vfaces; // S facets per vertex
+    std::vector<Vec3d>   vn;        // regional normals per vertex (cone_normal_mm > 0), else empty
+    const AABBMesh*      te{ nullptr }; // the excluded components' skin: inside their territory nothing is gated
+
+    // The gate term at p (nearest selected point c on S facet f, |p - c| = ds); false when p is not gated.
+    bool term(const Vec3d& p, int f, const Vec3d& c, double ds, double& k) const
+    {
+        const Vec3i32& t = S->indices[size_t(f)];
+        const Vec3d    d = p - c;
+        double         dot;
+        if (!vn.empty()) {
+            // Regional normal, interpolated by c's barycentric coordinates.
+            const Vec3d a = S->vertices[t[0]].cast<double>(), b = S->vertices[t[1]].cast<double>(), e = S->vertices[t[2]].cast<double>();
+            const Vec3d v0 = b - a, v1 = e - a, v2 = c - a;
+            const double d00 = v0.dot(v0), d01 = v0.dot(v1), d11 = v1.dot(v1), d20 = v2.dot(v0), d21 = v2.dot(v1);
+            const double den = d00 * d11 - d01 * d01;
+            Vec3d        n   = fn[size_t(f)];
+            if (std::abs(den) > 1e-30) {
+                const double w1 = (d11 * d20 - d01 * d21) / den, w2 = (d00 * d21 - d01 * d20) / den, w0 = 1. - w1 - w2;
+                const Vec3d  m  = w0 * vn[size_t(t[0])] + w1 * vn[size_t(t[1])] + w2 * vn[size_t(t[2])];
+                if (m.squaredNorm() > 1e-12)
+                    n = m.normalized();
+            }
+            dot = -d.dot(n);
+        } else {
+            // The facet's own normal: only a paint-line edge or vertex can fail the cone.
+            const double eps2 = 1e-8; // (1e-4 mm)
+            int          vert = -1, edge = -1;
+            for (int k = 0; k < 3 && vert < 0; ++k)
+                if (vert_line[size_t(t[k])] && (S->vertices[t[k]].cast<double>() - c).squaredNorm() < eps2)
+                    vert = t[k];
+            if (vert < 0)
+                for (int k = 0; k < 3 && edge < 0; ++k) {
+                    if (!edge_line[3 * size_t(f) + size_t(k)])
+                        continue;
+                    const Vec3d  a = S->vertices[t[k]].cast<double>(), b = S->vertices[t[(k + 1) % 3]].cast<double>();
+                    const Vec3d  ab = b - a;
+                    const double s  = ab.squaredNorm() > 0. ? std::clamp((c - a).dot(ab) / ab.squaredNorm(), 0., 1.) : 0.;
+                    if ((a + s * ab - c).squaredNorm() < eps2)
+                        edge = k;
+                }
+            if (vert >= 0) {
+                dot = -std::numeric_limits<double>::max();
+                for (uint32_t i = vstart[size_t(vert)]; i < vstart[size_t(vert) + 1]; ++i)
+                    dot = std::max(dot, -d.dot(fn[vfaces[i]]));
+            } else if (edge >= 0)
+                dot = -d.dot(fn[size_t(f)]);
+            else
+                return false;
+        }
+        k = std::min(cos_t * ds - dot, dot) - ramp;
+        return true;
+    }
+};
+
+PsCone ps_make_cone(const PaintSplitRegion& region, const indexed_triangle_set& S, int comp, const PaintSplitSkinParams& params, double h0)
+{
+    PsCone cone;
+    cone.on    = paint_split_cone_on(params);
+    if (!cone.on)
+        return cone;
+    cone.cos_t = std::cos(std::clamp(params.cone_deg, 0., 180.) * 3.14159265358979323846 / 180.);
+    cone.ramp  = params.cone_ramp >= 0. ? params.cone_ramp : 2. * h0;
+    cone.S     = &S;
+    const size_t nf = S.indices.size(), nv = S.vertices.size();
+    cone.fn.resize(nf);
+    for (size_t f = 0; f < nf; ++f) {
+        const Vec3i32& t = S.indices[f];
+        const Vec3d    n = (S.vertices[t[1]] - S.vertices[t[0]]).cast<double>().cross((S.vertices[t[2]] - S.vertices[t[0]]).cast<double>());
+        cone.fn[f]       = n.squaredNorm() > 0. ? Vec3d(n.normalized()) : Vec3d::Zero();
+    }
+    auto ekey = [](int a, int b) {
+        if (a > b)
+            std::swap(a, b);
+        return (uint64_t(uint32_t(a)) << 32) | uint32_t(b);
+    };
+    // The paint line: S's edges used by one S facet, but not those bordering an excluded component (that wall is the
+    // earlier cut's, and the claim reaches past it on purpose).
+    std::vector<std::pair<uint64_t, uint32_t>> edges;
+    edges.reserve(3 * nf);
+    for (size_t f = 0; f < nf; ++f)
+        for (int k = 0; k < 3; ++k)
+            edges.emplace_back(ekey(S.indices[f][k], S.indices[f][(k + 1) % 3]), uint32_t(3 * f + size_t(k)));
+    tbb::parallel_sort(edges.begin(), edges.end());
+    std::vector<uint64_t> line_keys;
+    cone.edge_line.assign(3 * nf, 0);
+    for (size_t i = 0; i < edges.size();) {
+        size_t e = i;
+        while (e < edges.size() && edges[e].first == edges[i].first)
+            ++e;
+        if (e - i == 1)
+            cone.edge_line[edges[i].second] = 1, line_keys.push_back(edges[i].first);
+        i = e;
+    }
+    if (!params.exclude_components.empty() && !line_keys.empty()) {
+        std::vector<uint64_t> excluded;
+        for (size_t f = 0; f < region.surface.indices.size(); ++f) {
+            const int c = region.facet_comp[f];
+            if (c < 0 || c == comp ||
+                std::find(params.exclude_components.begin(), params.exclude_components.end(), c) == params.exclude_components.end())
+                continue;
+            const Vec3i32& t = region.surface.indices[f];
+            for (int k = 0; k < 3; ++k) {
+                const uint64_t key = ekey(t[k], t[(k + 1) % 3]);
+                if (std::binary_search(line_keys.begin(), line_keys.end(), key))
+                    excluded.push_back(key);
+            }
+        }
+        std::sort(excluded.begin(), excluded.end());
+        for (const auto& [key, fk] : edges)
+            if (cone.edge_line[fk] && std::binary_search(excluded.begin(), excluded.end(), key))
+                cone.edge_line[fk] = 0;
+    }
+    cone.vert_line.assign(nv, 0);
+    for (size_t f = 0; f < nf; ++f)
+        for (int k = 0; k < 3; ++k)
+            if (cone.edge_line[3 * f + size_t(k)])
+                cone.vert_line[size_t(S.indices[f][k])] = cone.vert_line[size_t(S.indices[f][(k + 1) % 3])] = 1;
+    cone.vstart.assign(nv + 1, 0);
+    for (const Vec3i32& t : S.indices)
+        for (int k = 0; k < 3; ++k)
+            ++cone.vstart[size_t(t[k]) + 1];
+    for (size_t v = 0; v < nv; ++v)
+        cone.vstart[v + 1] += cone.vstart[v];
+    cone.vfaces.resize(cone.vstart[nv]);
+    {
+        std::vector<uint32_t> fill(cone.vstart.begin(), cone.vstart.end() - 1);
+        for (size_t f = 0; f < nf; ++f)
+            for (int k = 0; k < 3; ++k)
+                cone.vfaces[fill[size_t(S.indices[f][k])]++] = uint32_t(f);
+    }
+    if (params.cone_normal_mm > 0.) {
+        // Regional normals: per vertex, the area-weighted normals of the selected facets whose centroid lies within the
+        // radius (a hash grid of the centroids, cell = the radius).
+        const double r = params.cone_normal_mm;
+        std::vector<Vec3d> cen(nf), wn(nf);
+        for (size_t f = 0; f < nf; ++f) {
+            const Vec3i32& t = S.indices[f];
+            cen[f] = (S.vertices[t[0]] + S.vertices[t[1]] + S.vertices[t[2]]).cast<double>() / 3.;
+            wn[f]  = 0.5 * (S.vertices[t[1]] - S.vertices[t[0]]).cast<double>().cross((S.vertices[t[2]] - S.vertices[t[0]]).cast<double>());
+        }
+        auto cell_of = [r](const Vec3d& p) {
+            return Vec3i32(int(std::floor(p.x() / r)), int(std::floor(p.y() / r)), int(std::floor(p.z() / r)));
+        };
+        auto ckey = [](const Vec3i32& c) {
+            return (uint64_t(uint32_t(c.x() + (1 << 20)) & 0x1FFFFF) << 42) | (uint64_t(uint32_t(c.y() + (1 << 20)) & 0x1FFFFF) << 21) |
+                   uint64_t(uint32_t(c.z() + (1 << 20)) & 0x1FFFFF);
+        };
+        std::vector<std::pair<uint64_t, uint32_t>> grid(nf);
+        for (size_t f = 0; f < nf; ++f)
+            grid[f] = { ckey(cell_of(cen[f])), uint32_t(f) };
+        tbb::parallel_sort(grid.begin(), grid.end());
+        cone.vn.assign(nv, Vec3d::Zero());
+        std::vector<uint8_t> used(nv, 0);
+        for (const Vec3i32& t : S.indices)
+            used[size_t(t[0])] = used[size_t(t[1])] = used[size_t(t[2])] = 1;
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, nv), [&](const tbb::blocked_range<size_t>& rg) {
+            for (size_t v = rg.begin(); v < rg.end(); ++v) {
+                if (!used[v])
+                    continue;
+                const Vec3d   p  = S.vertices[v].cast<double>();
+                const Vec3i32 c0 = cell_of(p);
+                Vec3d         n  = Vec3d::Zero();
+                for (int dz = -1; dz <= 1; ++dz)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const uint64_t key = ckey(Vec3i32(c0.x() + dx, c0.y() + dy, c0.z() + dz));
+                            auto it = std::lower_bound(grid.begin(), grid.end(), std::make_pair(key, uint32_t(0)));
+                            for (; it != grid.end() && it->first == key; ++it)
+                                if ((cen[it->second] - p).squaredNorm() <= r * r)
+                                    n += wn[it->second];
+                        }
+                cone.vn[v] = n.squaredNorm() > 0. ? Vec3d(n.normalized()) : Vec3d::Zero();
+            }
+        });
+    }
+    return cone;
+}
+
 struct PsValue
 {
     double g{ 0. };        // the field (exact where its sign can change; otherwise a valid lower bound of |g|)
@@ -173,6 +372,38 @@ struct PsField
     bool             complement{ false };
     BoundingBoxf3    box;
     std::atomic<size_t>* queries{ nullptr };
+    const PsCone*    cone{ nullptr }; // R3: on, or null / off for R2's field
+
+    // The claim's own term f (< 0 = claimed) without the clip and the box, with R3's tie rule and gate: p's nearest
+    // selected point cs on S facet fs, ds and du its distances to S and U; `nq` counts the extra queries.
+    double claim_f(const Vec3d& p, double ds, int fs, const Vec3d& cs, double du, int fu, size_t& nq) const
+    {
+        double f = std::max(ds - du, ds - reach);
+        if (depth > 0.)
+            f = std::max(f, ds - depth);
+        if (cone == nullptr || !cone->on)
+            return f;
+        if (std::abs(ds - du) <= 1e-9 * (1. + ds) && fu >= 0) {
+            // As near to the selected skin as to the rest: the wedge under a paint line in a crease, which R2 left to
+            // rounding. It is the rest's where it lies under the rest's skin there (inside the sack a leg is fused
+            // into), else the selection's (the leg's own inside next to the sack's wall).
+            if ((p - cs).dot(tu->normal_by_face_id(fu)) < 0.)
+                return std::max(f, 1e-9);
+            f = std::max(-1e-9, ds - reach);
+            if (depth > 0.)
+                f = std::max(f, ds - depth);
+        }
+        if (cone->te != nullptr) {
+            // Inside an earlier cut's territory nothing is gated: that wall is the earlier cut alone.
+            ++nq;
+            if (cone->te->squared_distance(p) < du * du)
+                return f;
+        }
+        double k = 0.;
+        if (cone->term(p, fs, cs, ds, k))
+            f = std::max(f, k);
+        return f;
+    }
 
     double box_sdf(const Vec3d& p) const
     {
@@ -185,7 +416,9 @@ struct PsField
     {
         PsValue      out;
         const double bx = box_sdf(p);
-        const double ds = std::sqrt(ts->squared_distance(p));
+        int          fs = -1;
+        Vec3d        cs;
+        const double ds = std::sqrt(ts->squared_distance(p, fs, cs));
         size_t       nq = 1;
         if (!complement && ds - reach > 0.) {
             // Beyond the reach: outside the claim whatever U says.
@@ -196,11 +429,11 @@ struct PsField
                 queries->fetch_add(nq, std::memory_order_relaxed);
             return out;
         }
-        const double du = std::sqrt(tu->squared_distance(p));
+        int          fu = -1;
+        Vec3d        cu;
+        const double du = std::sqrt(tu->squared_distance(p, fu, cu));
         ++nq;
-        double f = std::max(ds - du, ds - reach);
-        if (depth > 0.)
-            f = std::max(f, ds - depth);
+        const double f = claim_f(p, ds, fs, cs, du, fu, nq);
         double       v = complement ? -f : f;
         const double d = std::min(ds, du);
         out.d          = float(d);
@@ -554,6 +787,24 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
         box = BoundingBoxf3(mb.min - Vec3d::Constant(field.clip + 2. * h0), mb.max + Vec3d::Constant(field.clip + 2. * h0));
     field.box = box;
     field.queries    = &queries;
+    // R3: the normal-cone gate (and the tie rule that comes with it).
+    PsCone                    cone = ps_make_cone(region, S, comp, params, h0);
+    std::unique_ptr<AABBMesh> tree_e;
+    indexed_triangle_set      E; // the tree keeps a pointer to it
+    if (cone.on && !params.exclude_components.empty()) {
+        E.vertices = region.surface.vertices;
+        for (size_t f = 0; f < region.surface.indices.size(); ++f) {
+            const int c = region.facet_comp[f];
+            if (c >= 0 && c != comp &&
+                std::find(params.exclude_components.begin(), params.exclude_components.end(), c) != params.exclude_components.end())
+                E.indices.push_back(region.surface.indices[f]);
+        }
+        if (!E.indices.empty()) {
+            tree_e  = std::make_unique<AABBMesh>(E);
+            cone.te = tree_e.get();
+        }
+    }
+    field.cone = cone.on ? &cone : nullptr;
     out.complement   = field.complement;
     st.complement    = field.complement;
     st.setup_s       = ps_secs_since(t0);
@@ -890,6 +1141,7 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     st.smooth_s = ps_secs_since(t3);
     if (canceled())
         return stop();
+    st.closure = closure_added;
 
     if (its_volume(claim) < 0.)
         its_flip_triangles(claim);
@@ -922,7 +1174,7 @@ PaintSplitPart paint_split_prepare_part(const indexed_triangle_set& mesh)
 uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegion& region, int comp, const PaintSplitSkinParams& p)
 {
     uint64_t h = 1469598103934665603ull;
-    h          = ps_hash_val(h, uint32_t(2)); // the engine version (R2)
+    h          = ps_hash_val(h, uint32_t(3)); // the engine version (R3: the cone gate)
     h          = ps_hash_val(h, part.hash);
     h          = ps_hash_vec(h, region.surface.vertices);
     h          = ps_hash_vec(h, region.surface.indices);
@@ -937,6 +1189,12 @@ uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegio
     h = ps_hash_val(h, p.skin_pin);
     h = ps_hash_val(h, p.skin_ramp);
     h = ps_hash_vec(h, p.exclude_components);
+    // R3: the gate (off hashes the same whatever its other settings).
+    const bool cone = paint_split_cone_on(p);
+    h               = ps_hash_val(h, int(cone));
+    if (cone)
+        for (double v : { p.cone_deg, p.cone_normal_mm, p.cone_ramp })
+            h = ps_hash_val(h, v);
     return h == 0 ? 1 : h;
 }
 

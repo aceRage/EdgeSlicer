@@ -11,6 +11,7 @@
 #include "MixedSublayerUi.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp" // kFullSpectrumSlotCount (recommended slot write-back)
 #include "libslic3r/Config.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/NozzleSync.hpp"
 #include "libslic3r/FilamentSyncMatch.hpp"
 #include "libslic3r/PlateBedTypes.hpp"
@@ -12984,7 +12985,9 @@ struct Plater::priv
 
     bool background_processing_enabled() const {
 #ifdef SUPPORT_BACKGROUND_PROCESSING
-        return this->get_config("background_processing") == "1";
+        // Low RAM (D5): never in Low RAM mode.
+        return this->get_config("background_processing") == "1" &&
+               !low_memory_mode_for_config_value(this->get_config(MEMORY_MODE_CONFIG_KEY));
 #else
         return false;
 #endif
@@ -16399,6 +16402,14 @@ void Plater::priv::schedule_background_process()
     this->view3D->get_canvas3d()->set_config(this->config);
 }
 
+// Low RAM mode PR 3: Preferences > Slicing > Memory use as it is now. Unlike low_ram_mode_from_config() it leaves
+// the process-wide state alone (a slice sets that when it starts).
+static bool low_ram_setting_now()
+{
+    return wxGetApp().app_config != nullptr &&
+           low_memory_mode_for_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY));
+}
+
 // Orca #11407 / #12153: re-slice by itself after a slicing setting changes, while the Preview tab is shown, after "auto_slice_change_delay_seconds"
 // (edits within the delay are grouped into one slice).
 void Plater::priv::schedule_auto_reslice_if_needed()
@@ -16406,6 +16417,14 @@ void Plater::priv::schedule_auto_reslice_if_needed()
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
         return;
+
+    // Low RAM (D5): no auto slicing, so a speculative slice never sits next to the plate's last result. The
+    // user's choice stays in the config and comes back in Normal.
+    if (low_ram_setting_now()) {
+        auto_reslice_pending = false;
+        auto_reslice_timer.Stop();
+        return;
+    }
 
     // Edge: a hidden hub instance slices only when asked.
     if (wxGetApp().is_hub_managed() && RemoteAccess::get().hidden())
@@ -16458,6 +16477,10 @@ void Plater::priv::trigger_auto_reslice_now()
 
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
+        return;
+
+    // Low RAM (D5): Memory use may have changed to Low RAM while the delay ran.
+    if (low_ram_setting_now())
         return;
 
     if (wxGetApp().is_hub_managed() && RemoteAccess::get().hidden())
@@ -21183,6 +21206,16 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
     if (snapshot_type == UndoRedo::SnapshotType::ProjectSeparator) {
         this->undo_redo_stack().clear();
         ++project_generation;
+    }
+    // Low RAM mode PR 3 (D7): the undo budget follows Memory use as it is now, min(5 % RAM, 256 MB) in Low RAM and the
+    // stack's own min(10 % RAM, 1 GiB) otherwise. Applied before the trim below, to both stacks.
+    {
+        const size_t undo_limit = undo_memory_limit_for_mode(low_ram_setting_now(), uint64_t(total_physical_memory()));
+        if (m_undo_redo_stack_main.get_memory_limit() != undo_limit) {
+            BOOST_LOG_TRIVIAL(info) << "Undo / Redo memory limit: " << Slic3r::format_memsize_MB(undo_limit);
+            m_undo_redo_stack_main.set_memory_limit(undo_limit);
+            m_undo_redo_stack_gizmos.set_memory_limit(undo_limit);
+        }
     }
     this->undo_redo_stack().take_snapshot(snapshot_name, model, get_current_canvas3D()->get_canvas_type() == GLCanvas3D::CanvasAssembleView ? assemble_view->get_canvas3d()->get_selection() : view3D->get_canvas3d()->get_selection(), gizmos, partplate_list, snapshot_data);
     if (snapshot_type == UndoRedo::SnapshotType::LeavingGizmoWithAction) {
@@ -26095,7 +26128,9 @@ static void warn_live_fins_dropped(NotificationManager *notifications, const Mod
     if (names.size() > 3)
         list += " " + format(_u8L("and %1% more"), names.size() - 3);
     notifications->push_plater_warning_notification(
-        format(_u8L("The support fins of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them."), list));
+        format(_u8L("The support fins or fin walls of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them. "
+                    "Right-click the object and choose \"Bake fins...\" to keep the fins as geometry, then export again."),
+               list));
 }
 
 void Plater::export_bambu_3mf()
@@ -30695,11 +30730,20 @@ void Plater::apply_background_progress()
 }
 
 //BBS: select Plate
+// Preferences > Slicing > Memory use while slicing, as it is now (a slice reads it again when it starts).
+static bool low_ram_mode_from_config()
+{
+    if (wxGetApp().app_config != nullptr)
+        set_memory_mode(memory_mode_from_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY)));
+    return low_memory_mode();
+}
+
 int Plater::select_plate(int plate_index, bool need_slice)
 {
     int ret;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, need_slice %3% ")%__LINE__ %plate_index  %need_slice;
     take_snapshot("select partplate!");
+    PartPlate* const plate_left = p->partplate_list.get_curr_plate();
     ret = p->partplate_list.select_plate(plate_index);
     if (!ret) {
         if (is_view3D_shown())
@@ -30710,6 +30754,13 @@ int Plater::select_plate(int plate_index, bool need_slice)
     {
         //select successfully
         p->partplate_list.update_slice_context_to_current_plate(p->background_process);
+        // Low RAM mode (design_low_memory_slicing.md T1/T2/T10): the sliced plate left behind keeps only its G-code,
+        // so the memory follows the plate shown, not every plate sliced so far ("slice all" switches plates the same
+        // way). Nothing is processing it: the background process is idle and now points at the new plate, and no UI
+        // job is running (seam auto-paint reads a sliced plate's layers on the worker thread).
+        if (plate_left != nullptr && plate_left != p->partplate_list.get_curr_plate() && p->m_worker.is_idle() &&
+            low_ram_mode_from_config())
+            plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
         // The nozzle strip shows the selected plate's filaments.
@@ -30734,7 +30785,8 @@ int Plater::select_plate(int plate_index, bool need_slice)
             if (is_preview_shown())
             {
                 if (need_slice) { //from preview's thumbnail
-                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || (gcode_result->moves.empty())){
+                    // A plate whose moves Low RAM mode released is still sliced: the preview re-reads them.
+                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || !gcode_result->has_slice_moves()){
                         if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
                             part_plate->update_slice_result_valid_state(false);
                         p->process_completed_with_error = -1;

@@ -3473,6 +3473,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         for (const PrintObject* object : m_objects)
             if (object->has_fins())
                 return {L("Spiral vase mode can't be used with support fins. Turn the fins off or spiral vase mode off."), object, "support_fins"};
+        for (const PrintObject* object : m_objects)
+            if (object->has_fin_walls())
+                return {L("Spiral vase mode can't be used with fin walls. Turn the fin walls off or spiral vase mode off."), object, "support_fin_walls"};
         // Orca #17143: the vase is refused for the filaments it prints, not for regions that merely differ.
         // A height range or modifier that only changes a speed or a wall setting splits the object into
         // regions that are not perimeter compatible, yet still prints one filament. object_extruders()
@@ -4584,7 +4587,12 @@ BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std
     BoundingBox bbox;
     a = 0;
     name = this->model_object()->name;
-    if (layer_count() > 0) {
+    if (layer_count() == 0 && m_released_first_layer.valid) {
+        // Low RAM mode: the layers were released after the export (Print::release_slice_data()).
+        bbox         = m_released_first_layer.bbox;
+        a            = m_released_first_layer.area;
+        layer_height = m_released_first_layer.layer_height;
+    } else if (layer_count() > 0) {
         auto layer = get_layer(0);
         layer_height = layer->height;
         // only work for object with single instance
@@ -6735,6 +6743,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": this=%1%, enter, use_cache=%2%, object size=%3%")%this%use_cache%m_objects.size();
     // Print by object: the plan of an earlier run may name objects apply() has deleted since; rebuilt below.
     m_by_object_plan.clear();
+    // Low RAM mode: a released print slices again from scratch (all its steps are undone); the layers come back.
+    m_slice_data_released = false;
+    for (PrintObject *obj : m_objects)
+        obj->m_released_first_layer = PrintObject::ReleasedFirstLayer();
     if (m_objects.empty())
         return;
 
@@ -9455,7 +9467,7 @@ void Print::export_gcode_from_previous_file(const std::string& file, GCodeProces
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ <<  boost::format(":  process the G-code file %1% successfully")%file.c_str();
 }
 
-void Print::reload_gcode_moves(GCodeProcessorResult* result) const
+bool Print::reload_gcode_moves(GCodeProcessorResult* result) const
 {
     GCodeProcessor processor;
     GCodeProcessor::s_IsBBLPrinter = is_BBL_printer();
@@ -9471,13 +9483,43 @@ void Print::reload_gcode_moves(GCodeProcessorResult* result) const
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": cannot re-read the G-code file " << result->filename << ": " << ex.what();
         std::lock_guard<std::mutex> lock(result->result_mutex);
         result->lines_ends.clear();
-        return;
+        return false;
     }
 
     GCodeProcessorResult& reloaded = processor.result();
     std::lock_guard<std::mutex> lock(result->result_mutex);
-    result->moves      = std::move(reloaded.moves);
-    result->lines_ends = std::move(reloaded.lines_ends);
+    result->moves          = std::move(reloaded.moves);
+    result->lines_ends     = std::move(reloaded.lines_ends);
+    result->moves_released = false;
+    return true;
+}
+
+bool Print::release_slice_data()
+{
+    if (!this->is_step_done(psGCodeExport))
+        return false;
+    bool has_layers = false;
+    for (const PrintObject *object : m_objects)
+        has_layers |= object->layer_count() > 0 || !object->support_layers().empty();
+    if (!has_layers)
+        return false;
+
+    // The first layers first: a sharing object's layers are its source's, and clear_shared_object() drops them.
+    for (PrintObject *object : m_objects)
+        object->remember_first_layer_for_release();
+    {
+        std::scoped_lock<std::mutex> lock(this->state_mutex());
+        for (PrintObject *object : m_objects)
+            object->clear_shared_object();
+        for (PrintObject *object : m_objects)
+            object->release_slice_data();
+        // Every step but the export, so nothing that needs the layers reads as done. An edit that invalidates the
+        // export then runs the whole slice again (the objects' steps are all undone).
+        this->invalidate_steps_without_cancel({ psWipeTower, psSkirtBrim, psConflictCheck });
+        m_slice_data_released = true;
+    }
+    BOOST_LOG_TRIVIAL(info) << "Low RAM mode: plate " << (m_plate_index + 1) << " released its layers after the G-code export";
+    return true;
 }
 
 std::tuple<float, float> Print::object_skirt_offset(double margin_height) const

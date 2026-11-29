@@ -101,6 +101,10 @@ struct FinBakeResult
     // The support line width on the first layer (what the live walls are printed with there), mm.
     double                        first_layer_line_width = 0.;
     double                        layer_height     = 0.;
+    // SeparateObject, when the source's layers are not all layer_height (height ranges, a variable layer
+    // height profile, precise Z): the source's layers as the new object's layer height profile, so its
+    // one-layer tines land on the source's layers (bake_layer_height_profile). Empty otherwise.
+    std::vector<coordf_t>         layer_profile;
     // The source's support filament, 1-based; 0 = the object's own.
     int                           support_filament = 0;
     // Why there is no mesh (or, for plan_fin_bake, no fins), when there is none.
@@ -119,6 +123,14 @@ FinBakeResult bake_fins(const PrintObject &object, const FinBakeOptions &options
 // (SeparateObject), and switches `source`'s live fins off. Returns `source` for a part or the new object;
 // null when the result has no mesh.
 ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResult &result, const FinBakeOptions &options);
+
+// The layer height profile (ModelObject::layer_height_profile: z, height pairs) that slices a separately
+// baked object standing on the bed up to `top_z` (the bake's sliced frame) at exactly `source`'s layers: two
+// entries per source layer, so its one-layer tines are not lost between the new object's slicing planes.
+// Empty when every layer of `source` above the first is its layer_height, where copying that is enough.
+std::vector<coordf_t> bake_layer_height_profile(const PrintObject &source, double top_z);
+// The highest vertex of a baked mesh, mm.
+double bake_mesh_top(const indexed_triangle_set &mesh);
 
 // The name the separate object gets, and the part's name.
 std::string fin_bake_object_name(const ModelObject &source);
