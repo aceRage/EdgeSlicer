@@ -128,9 +128,9 @@ TEST_CASE("Layer API: slices survive the round trip, oriented as Slic3r keeps th
     CHECK(limits.max_points == 1000000 - 12);
 
     // A coordinate that does not fit the wire format is refused, never truncated.
-    Surfaces far;
-    far.emplace_back(stInternal, square(coord_t(3000000000LL), 0, 10));
-    CHECK_FALSE(pl::encode_surfaces(far, blob));
+    Surfaces too_far;
+    too_far.emplace_back(stInternal, square(coord_t(3000000000LL), 0, 10));
+    CHECK_FALSE(pl::encode_surfaces(too_far, blob));
 }
 
 TEST_CASE("Layer API: hostile slices are refused", "[PluginLayers]")
@@ -174,7 +174,7 @@ TEST_CASE("Layer API: a snapshot goes to the helper and its edits come back, all
     init_print_cube(print, model, DynamicPrintConfig());
     REQUIRE_NOTHROW(print.process());
     REQUIRE(print.objects().size() == 1);
-    PrintObject& object = *print.objects().front();
+    PrintObject& object = const_cast<PrintObject&>(*print.objects().front());
     REQUIRE(object.layers().size() > 3);
 
     json             snapshot;
