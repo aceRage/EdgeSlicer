@@ -498,6 +498,12 @@ static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallsMode)
 
+static const t_config_enum_values s_keys_map_SupportFinWallCutouts = {
+    { "none",    sfwcNone    },
+    { "diamond", sfwcDiamond }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallCutouts)
+
 // Bambu Studio 02.09.01.70 PrintConfig.cpp:929-942.
 static const t_config_enum_values s_keys_map_ReduceInfillRetractionMode = {
     { "Disabled", rirDisabled },
@@ -9985,6 +9991,25 @@ void PrintConfigDef::init_fff_params()
     def->max = 30.;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(10.));
+
+    // Cutouts through the fin walls (FinWalls.hpp). Credit: Support Fins (gittrahan/support-fins, printfins.com, MIT).
+    def = this->add("support_fin_wall_cutouts", coEnum);
+    def->label = L("Fin wall cutouts");
+    def->category = L("Support");
+    def->tooltip = L("Windows through the fin walls, to save filament and make the walls easier to break away.\n\n"
+                     "None: solid walls.\n"
+                     "Diamond: diamond windows 3 to 6 mm wide through walls with room for them. Each window's roof "
+                     "rises at 60 degrees, so it prints without bridging. Solid rails stay along the foot and under "
+                     "the top (1.2 mm each), 2 mm posts at the wall's ends and corners and 1.6 mm webs between the "
+                     "windows. Walls too short or too low for a 3 mm window stay solid, and no window is cut near a "
+                     "tine.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportFinWallCutouts>::get_enum_values();
+    def->enum_values.push_back("none");
+    def->enum_values.push_back("diamond");
+    def->enum_labels.push_back(L("None"));
+    def->enum_labels.push_back(L("Diamond"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportFinWallCutouts>(sfwcNone));
 
     // FDM hollowing: an even-thickness shell around an empty cavity (FDMHollowing.hpp).
     def = this->add("hollow_interior", coBool);

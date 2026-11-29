@@ -4066,6 +4066,7 @@ void TabPrint::build()
         // fins' thickness, gap and tines.
         optgroup->append_single_option_line("support_fin_walls");
         optgroup->append_single_option_line("support_fin_wall_spacing");
+        optgroup->append_single_option_line("support_fin_wall_cutouts");
 
     page = add_options_page(L("Multimaterial"), "custom-gcode_multi_material"); // ORCA: icon only visible on placeholders
         optgroup = page->new_optgroup(L("Prime tower"), L"param_tower");

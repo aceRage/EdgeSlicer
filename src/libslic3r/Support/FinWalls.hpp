@@ -62,10 +62,33 @@ static constexpr double LEVEL_SLOPE_DEG        = 10.;
 // (a cone around a post): it gets level placement.
 static constexpr double SLOPE_MIN_DRIFT        = 0.2;
 
+// Cutouts (support_fin_wall_cutouts, PR 4): diamond windows in each wall's own (s, z) plane, s along its centre
+// line. The rails, posts, webs and the 55 degree roof rule are Support Fins' (gittrahan/support-fins, MIT); the
+// layout below is our own. A window is CUTOUT_MIN_HOLE to CUTOUT_MAX_HOLE wide, its roof rises at CUTOUT_ROOF_DEG
+// (steeper than the CUTOUT_ROOF_MIN_DEG rule, so a layer never reaches further over the window than
+// layer height / tan(55 degrees)), with solid CUTOUT_FOOT_RAIL above the wall's foot, CUTOUT_TIP_RAIL under its full
+// body's top (the one-bead tip above stays whole), CUTOUT_END_POST at each end and corner of a wall and CUTOUT_WEB
+// between windows. A wall without room for a CUTOUT_MIN_HOLE window stays solid, and no window comes within
+// CUTOUT_END_POST along the wall or CUTOUT_TIP_RAIL in height of a tine's attachment.
+static constexpr double CUTOUT_FOOT_RAIL       = 1.2;
+static constexpr double CUTOUT_TIP_RAIL        = 1.2;
+static constexpr double CUTOUT_END_POST        = 2.;
+static constexpr double CUTOUT_WEB             = 1.6;
+static constexpr double CUTOUT_ROOF_MIN_DEG    = 55.;
+static constexpr double CUTOUT_ROOF_DEG        = 60.;
+static constexpr double CUTOUT_MIN_HOLE        = 3.;
+static constexpr double CUTOUT_MAX_HOLE        = 6.;
+// A wall's centre line is cut into straight runs where it turns more than this from the run's first direction; each
+// run gets its own windows and end posts, mm and degrees.
+static constexpr double CUTOUT_RUN_MAX_TURN_DEG = 6.;
+// The wall's height profile is sampled this often along a run, mm.
+static constexpr double CUTOUT_STATION         = 0.25;
+
 struct WallSettings
 {
-    SupportFinWallsMode mode    = sfwOff;
-    double              spacing = 10.;   // largest distance between neighbouring walls, mm
+    SupportFinWallsMode   mode    = sfwOff;
+    double                spacing = 10.;   // largest distance between neighbouring walls, mm
+    SupportFinWallCutouts cutouts = sfwcNone;
     // Thickness, gap, tine rhythm and depth, line width: the fins' own keys.
     FinSettings         fin;
 
@@ -152,6 +175,9 @@ struct WallReport
     size_t on_part          = 0;
     size_t fill_rows        = 0;
     size_t small_holes      = 0;
+    // Cutouts: diamond windows cut, and the walls that got any.
+    size_t windows          = 0;
+    size_t cut_walls        = 0;
     double held_area        = 0.;  // mm^2, summed over the layers
     double bare_area        = 0.;  // overhang no wall holds, mm^2
     double bare_z           = -1.; // the lowest layer with bare overhang (its print_z), -1 for none
@@ -167,6 +193,9 @@ struct WallSlice
     ExPolygons tip_areas;
     Polylines  tines;
     ExPolygons tine_areas;
+    // Cutouts: what the windows took out of `body`. Not printed; the walls' footprint and held areas count it, so
+    // support never fills a window and the held areas are those of the solid walls.
+    ExPolygons cuts;
 };
 
 struct WallPlan
@@ -201,6 +230,8 @@ void place_walls(const std::vector<FinLayer> &layers, const WallSettings &settin
 // overlapping Z ranges, blocker volumes) are kept out of by half a line, and a wall that touches
 // `blockers[i]` (painted support blockers) on any layer is left out whole. Either may be null.
 // `clip` (may be null) is plan.clip when the plan has one.
+// With settings.cutouts diamond, each wall is first sliced solid (what each layer stands on), then its windows are
+// laid out on its own height profile and taken out of the printed bodies only (WallSlice::cuts); tips and tines stay.
 std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const WallSettings &settings, const WallPlan &plan,
                                    const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
                                    WallReport *report, const std::function<void()> &throw_if_canceled,
@@ -215,7 +246,8 @@ std::vector<ExPolygons> part_tops(const std::vector<FinLayer> &layers, double ga
 // the spacing of the part on the layer below and the spacing of such a wall (it bridges from the part to the wall).
 std::vector<ExPolygons> held_areas(const std::vector<FinLayer> &layers, const WallSettings &settings, const std::vector<WallSlice> &slices);
 
-// Everything the walls print per layer (bodies, tips and tines).
+// Everything the walls take per layer (bodies, tips and tines, and the cutouts' windows, so it is the solid walls'
+// footprint).
 std::vector<ExPolygons> wall_footprints(const std::vector<WallSlice> &slices);
 
 // The whole plan for plain layers: placement, slicing (with `obstacles` and `blockers`, either may be null),

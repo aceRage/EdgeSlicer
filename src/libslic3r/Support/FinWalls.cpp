@@ -35,7 +35,8 @@ WallSettings WallSettings::from_config(const PrintObjectConfig &cfg, double supp
     WallSettings s;
     s.mode    = cfg.support_fin_walls.value;
     s.spacing = std::clamp(cfg.support_fin_wall_spacing.value, 3., 30.);
-    s.fin     = FinSettings::from_config(cfg, support_line_width);
+    s.cutouts = cfg.support_fin_wall_cutouts.value;
+    s.fin     =FinSettings::from_config(cfg, support_line_width);
     return s;
 }
 
@@ -581,6 +582,208 @@ static double wall_half_at(const WallSettings &st, double z)
     return 0.5 * st.fin.thickness + std::clamp(FOOT_HEIGHT - z, 0., FOOT_GROWTH);
 }
 
+// --- cutouts --------------------------------------------------------------------------------------
+//
+// Diamond windows (support_fin_wall_cutouts, PR 4). The rails, posts, webs and roof rule follow Support Fins
+// (gittrahan/support-fins, printfins.com, MIT), after Slant3D's designed-in supports; the layout and the code are
+// EdgeSlicer's own. A wall is sliced solid first (slice_band: each layer stands on the one below, so a window cut there
+// would become a slot open to the top); the windows are then taken out of the printed bodies only.
+
+namespace {
+
+// One wall's printed pieces on one object layer, held back until its windows are known.
+struct CutPiece
+{
+    size_t     layer = 0;
+    ExPolygons body;
+    Polylines  tips;
+    ExPolygons tip_area;
+    bool       has_tine = false;
+    Polyline   tine;
+    ExPolygon  tine_area;
+};
+
+// A straight run of a wall's centre line: from `a` along unit `d`, `len` mm.
+struct CutRun
+{
+    Vec2d  a;
+    Vec2d  d;
+    double len;
+};
+
+// A diamond window in a run's (s, z) plane: centre (sc, zc), half width hw along the run, half height hh.
+struct CutWindow
+{
+    Vec2d  a;
+    Vec2d  d;
+    double sc, zc, hw, hh;
+};
+
+} // namespace
+
+// The centre line cut where it turns more than CUTOUT_RUN_MAX_TURN_DEG from a run's first direction.
+static std::vector<CutRun> straight_runs(const Polyline &pl)
+{
+    std::vector<CutRun> out;
+    if (pl.points.size() < 2)
+        return out;
+    const double max_turn = Geometry::deg2rad(CUTOUT_RUN_MAX_TURN_DEG);
+    size_t       start    = 0;
+    Vec2d        d0       = Vec2d::Zero();
+    auto close = [&](size_t end) {
+        const Vec2d  a   = unscaled(pl.points[start]), b = unscaled(pl.points[end]);
+        const double len = (b - a).norm();
+        if (len > EPSILON)
+            out.push_back({ a, Vec2d((b - a) / len), len });
+    };
+    for (size_t k = 1; k < pl.points.size(); ++k) {
+        const Vec2d  seg = unscaled(pl.points[k]) - unscaled(pl.points[k - 1]);
+        const double l   = seg.norm();
+        if (l < EPSILON)
+            continue;
+        const Vec2d d = seg / l;
+        if (d0.squaredNorm() == 0.)
+            d0 = d;
+        else if (std::acos(std::clamp(d0.dot(d), -1., 1.)) > max_turn) {
+            close(k - 1);
+            start = k - 1;
+            d0    = d;
+        }
+    }
+    close(pl.points.size() - 1);
+    return out;
+}
+
+// The windows of one wall, laid out on its own height profile: per station along each run, the bottom and top of the
+// contiguous solid body over it (layers in `pieces` order, which is bottom up).
+static std::vector<CutWindow> diamond_windows(const std::vector<FinLayer> &layers, const Polyline &centre, const std::vector<CutPiece> &pieces)
+{
+    std::vector<CutWindow> out;
+    if (pieces.empty())
+        return out;
+    const double tan_roof = std::tan(Geometry::deg2rad(CUTOUT_ROOF_DEG));
+    std::vector<std::vector<BoundingBox>> bbs(pieces.size());
+    for (size_t p = 0; p < pieces.size(); ++p)
+        for (const ExPolygon &e : pieces[p].body)
+            bbs[p].push_back(get_extents(e.contour));
+    auto inside = [&](size_t p, const Point &pt) {
+        for (size_t k = 0; k < pieces[p].body.size(); ++k)
+            if (bbs[p][k].contains(pt) && pieces[p].body[k].contains(pt))
+                return true;
+        return false;
+    };
+    // Where the tines attach (their wall end) and their layer's bottom and top.
+    struct TineAt { Vec2d p; double z0, z1; };
+    std::vector<TineAt> tines;
+    for (const CutPiece &pc : pieces)
+        if (pc.has_tine && ! pc.tine.points.empty())
+            tines.push_back({ unscaled(pc.tine.first_point()), layers[pc.layer].print_z - layers[pc.layer].height, layers[pc.layer].print_z });
+
+    for (const CutRun &run : straight_runs(centre)) {
+        // End posts at both ends of the run (a wall's ends, or a corner).
+        const double room = run.len - 2. * CUTOUT_END_POST;
+        if (room < CUTOUT_MIN_HOLE - EPSILON)
+            continue;
+        // The profile: zb[k] the bottom, zt[k] the top of the solid body over station k (-1: none).
+        const size_t        ns = size_t(std::floor(run.len / CUTOUT_STATION)) + 1;
+        std::vector<double> st_s(ns), zb(ns, -1.), zt(ns, -1.);
+        for (size_t k = 0; k < ns; ++k) {
+            st_s[k]        = std::min(run.len, double(k) * CUTOUT_STATION);
+            const Point pt = to_point(run.a + run.d * st_s[k]);
+            size_t      last  = 0;
+            bool        found = false;
+            for (size_t p = 0; p < pieces.size(); ++p) {
+                const size_t li = pieces[p].layer;
+                if (! inside(p, pt) || (found && li != last + 1)) {
+                    if (found)
+                        break;
+                    continue;
+                }
+                if (! found)
+                    zb[k] = layers[li].print_z - layers[li].height;
+                zt[k] = layers[li].print_z;
+                last  = li;
+                found = true;
+            }
+        }
+        // Columns: as many windows of at most CUTOUT_MAX_HOLE as fit along the run with CUTOUT_WEB between them.
+        size_t cols  = std::max<size_t>(1, size_t(std::ceil((room + CUTOUT_WEB) / (CUTOUT_MAX_HOLE + CUTOUT_WEB) - EPSILON)));
+        double width = (room + CUTOUT_WEB) / double(cols) - CUTOUT_WEB;
+        if (width < CUTOUT_MIN_HOLE - EPSILON && cols > 1) {
+            --cols;
+            width = (room + CUTOUT_WEB) / double(cols) - CUTOUT_WEB;
+        }
+        width              = std::min(width, CUTOUT_MAX_HOLE);
+        const double total = double(cols) * width + double(cols - 1) * CUTOUT_WEB;
+        const double s0    = CUTOUT_END_POST + 0.5 * (room - total);
+        for (size_t c = 0; c < cols; ++c) {
+            const double sc = s0 + 0.5 * width + double(c) * (width + CUTOUT_WEB);
+            // The widest window that fits this column, narrowed step by step down to CUTOUT_MIN_HOLE.
+            for (double hw = 0.5 * width;;) {
+                const double hh = hw * tan_roof;
+                // Window centres zc that keep the rails over and under it at every station it spans, and the wall solid
+                // beside it (the web or post) from a rail under its widest row to a rail over it.
+                double lo = std::numeric_limits<double>::lowest(), hi = std::numeric_limits<double>::max();
+                bool   ok = true;
+                for (size_t k = 0; k < ns && ok; ++k) {
+                    const double ds = std::abs(st_s[k] - sc);
+                    if (ds > hw + CUTOUT_WEB + EPSILON)
+                        continue;
+                    if (zb[k] < 0.) {
+                        ok = false;
+                        break;
+                    }
+                    const double f = ds < hw ? hh * (1. - ds / hw) : 0.;
+                    lo             = std::max(lo, zb[k] + CUTOUT_FOOT_RAIL + f);
+                    hi             = std::min(hi, zt[k] - CUTOUT_TIP_RAIL - f);
+                }
+                if (ok && lo <= hi + EPSILON) {
+                    // Stacked windows, CUTOUT_WEB apart, centred in the room.
+                    const double pitch = 2. * hh + CUTOUT_WEB;
+                    const size_t m     = size_t(std::floor(std::max(0., hi - lo) / pitch + EPSILON)) + 1;
+                    const double z0    = lo + 0.5 * (std::max(0., hi - lo) - double(m - 1) * pitch);
+                    for (size_t j = 0; j < m; ++j) {
+                        const double zc = z0 + double(j) * pitch;
+                        // Never where a tine attaches: no point of the window within a post's length along the wall and a
+                        // rail's height of it (the tine is inside the window grown by that box).
+                        const bool near_tine = std::any_of(tines.begin(), tines.end(), [&](const TineAt &t) {
+                            const Vec2d  rel = t.p - run.a;
+                            const double off = std::abs(rel.x() * run.d.y() - rel.y() * run.d.x());
+                            if (off >= CUTOUT_END_POST)
+                                return false;
+                            const double ds = std::max(0., std::abs(rel.dot(run.d) - sc) - CUTOUT_END_POST);
+                            const double dz = std::max(0., std::max(t.z0 - zc, zc - t.z1) - CUTOUT_TIP_RAIL);
+                            return ds / hw + dz / hh < 1. + EPSILON;
+                        });
+                        if (! near_tine)
+                            out.push_back({ run.a, run.d, sc, zc, hw, hh });
+                    }
+                    break;
+                }
+                if (hw <= 0.5 * CUTOUT_MIN_HOLE + EPSILON)
+                    break;
+                hw = std::max(0.5 * CUTOUT_MIN_HOLE, 0.85 * hw);
+            }
+        }
+    }
+    return out;
+}
+
+// What a window takes out of a layer: its width through the whole layer (the narrower of its widths at the layer's
+// bottom and top, so the roof steps in by layer height / tan(CUTOUT_ROOF_DEG) per layer), across the wall by `reach`.
+static ExPolygons window_cut(const CutWindow &win, const FinLayer &layer, double reach)
+{
+    const double z0 = layer.print_z - layer.height, z1 = layer.print_z;
+    auto half_at = [&win](double z) { return win.hw * (1. - std::abs(z - win.zc) / win.hh); };
+    const double half = std::min(half_at(z0), half_at(z1));
+    if (half <= 0.005)
+        return {};
+    const Vec2d n(-win.d.y(), win.d.x());
+    const Vec2d p0 = win.a + win.d * (win.sc - half), p1 = win.a + win.d * (win.sc + half);
+    // Counter-clockwise: along d, then back on the left (n).
+    return ExPolygons{ ExPolygon(Polygon({ to_point(p0 - n * reach), to_point(p1 - n * reach), to_point(p1 + n * reach), to_point(p0 + n * reach) })) };
+}
+
 std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const WallSettings &st, const WallPlan &plan,
                                    const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
                                    WallReport *report, const std::function<void()> &throw_if_canceled,
@@ -619,8 +822,13 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
     if (full && plan.standable.size() != n)
         tops_own = part_tops(layers, st.fin.gap);
     const std::vector<ExPolygons> *standable = ! full ? nullptr : plan.standable.size() == n ? &plan.standable : &tops_own;
+    // Cutouts: a wall's pieces are held back until its windows are known (none: appended at once, as before).
+    const bool             cut        = st.cutouts == sfwcDiamond;
+    const double           cut_reach  = 0.5 * st.fin.thickness + FOOT_GROWTH + w;
+    std::vector<CutPiece>  pieces;
 
     for (const FinWall &wall : plan.walls) {
+        pieces.clear();
         if (throw_if_canceled)
             throw_if_canceled();
         // A painted support blocker anywhere along the wall removes it.
@@ -687,9 +895,19 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
             }
             if (wall.painted && layers[i].print_z >= wall.spot.z() - 2. - EPSILON)
                 reached = true;
-            expolygons_append(o.body, std::move(body));
-            polylines_append(o.tips, std::move(tips));
-            expolygons_append(o.tip_areas, std::move(tip_area));
+            CutPiece *pc = nullptr;
+            if (cut) {
+                pieces.emplace_back();
+                pc           = &pieces.back();
+                pc->layer    = i;
+                pc->body     = std::move(body);
+                pc->tips     = std::move(tips);
+                pc->tip_area = std::move(tip_area);
+            } else {
+                expolygons_append(o.body, std::move(body));
+                polylines_append(o.tips, std::move(tips));
+                expolygons_append(o.tip_areas, std::move(tip_area));
+            }
             // End tines where a row meets the sloped underside sideways, on the part's own layers.
             if (wall.tined && i >= wall.tine_from && i <= wall.tine_to && tine_set.count(i) && ! sec.empty()) {
                 Polyline  path;
@@ -699,8 +917,14 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
                         if (report != nullptr)
                             ++report->tines_skipped;
                     } else {
-                        o.tines.push_back(std::move(path));
-                        o.tine_areas.push_back(std::move(area));
+                        if (pc != nullptr) {
+                            pc->has_tine  = true;
+                            pc->tine      = std::move(path);
+                            pc->tine_area = std::move(area);
+                        } else {
+                            o.tines.push_back(std::move(path));
+                            o.tine_areas.push_back(std::move(area));
+                        }
                         if (report != nullptr)
                             ++report->tines;
                     }
@@ -708,6 +932,36 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
             }
         };
         slice_band(layers, clip, keep_out, w, band_at, nullptr, on_layer, standable);
+        if (cut && ! pieces.empty()) {
+            // The windows come out of the bodies only; the tips, tines and what each layer stood on stay solid.
+            const std::vector<CutWindow> windows = diamond_windows(layers, wall.centre, pieces);
+            if (report != nullptr && ! windows.empty()) {
+                report->windows += windows.size();
+                ++report->cut_walls;
+            }
+            for (CutPiece &p : pieces) {
+                WallSlice &o = out[p.layer];
+                if (! windows.empty() && ! p.body.empty()) {
+                    ExPolygons cuts;
+                    for (const CutWindow &win : windows)
+                        expolygons_append(cuts, window_cut(win, layers[p.layer], cut_reach));
+                    if (! cuts.empty()) {
+                        ExPolygons taken = intersection_ex(p.body, cuts);
+                        if (! taken.empty()) {
+                            p.body = diff_ex(p.body, cuts);
+                            expolygons_append(o.cuts, std::move(taken));
+                        }
+                    }
+                }
+                expolygons_append(o.body, std::move(p.body));
+                polylines_append(o.tips, std::move(p.tips));
+                expolygons_append(o.tip_areas, std::move(p.tip_area));
+                if (p.has_tine) {
+                    o.tines.push_back(std::move(p.tine));
+                    o.tine_areas.push_back(std::move(p.tine_area));
+                }
+            }
+        }
         if (! reached && report != nullptr)
             report->painted_unreachable.push_back(wall.spot);
     }
@@ -716,6 +970,8 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
             s.body = union_ex(s.body);
         if (s.tip_areas.size() > 1)
             s.tip_areas = union_ex(s.tip_areas);
+        if (s.cuts.size() > 1)
+            s.cuts = union_ex(s.cuts);
     }
     return out;
 }
@@ -725,11 +981,13 @@ std::vector<ExPolygons> wall_footprints(const std::vector<WallSlice> &slices)
     std::vector<ExPolygons> out(slices.size());
     for (size_t i = 0; i < slices.size(); ++i) {
         const WallSlice &s = slices[i];
-        if (s.body.empty() && s.tip_areas.empty() && s.tine_areas.empty())
+        if (s.body.empty() && s.tip_areas.empty() && s.tine_areas.empty() && s.cuts.empty())
             continue;
         ExPolygons f = s.body;
         expolygons_append(f, s.tip_areas);
         expolygons_append(f, s.tine_areas);
+        // The windows count as wall: nothing else prints in them.
+        expolygons_append(f, s.cuts);
         out[i] = union_ex(f);
     }
     return out;
@@ -829,7 +1087,7 @@ WallPlan plan_walls(const std::vector<FinLayer> &layers, const WallSettings &st,
     const std::vector<Vec3d> place_unreachable = plan.report.painted_unreachable;
     auto slice_all = [&]() {
         WallReport &r = plan.report;
-        r.walls_standing = r.tines = r.tines_skipped = r.blocked = r.on_part = 0;
+        r.walls_standing = r.tines = r.tines_skipped = r.blocked = r.on_part = r.windows = r.cut_walls = 0;
         r.painted_unreachable = place_unreachable;
         if (with_fins) {
             WallReport free_report = r;
@@ -962,6 +1220,8 @@ fins::WallReport generate_fin_wall_supports(PrintObject &object, const std::func
     report.tines_skipped    = 0;
     report.blocked          = 0;
     report.on_part          = 0;
+    report.windows          = 0;
+    report.cut_walls        = 0;
     report.painted_unreachable.clear();
     if (plan->walls.empty())
         return report;
@@ -1014,7 +1274,7 @@ fins::WallReport generate_fin_wall_supports(PrintObject &object, const std::func
                              << " rim pieces, " << report.rows << " rows, " << report.walls_standing << " standing, " << report.tines << " tines, "
                              << report.tines_skipped << " tines skipped, " << report.blocked << " blocked, held " << report.held_area << " mm2, bare "
                              << report.bare_area << " mm2, " << report.on_part << " on the part, " << report.fill_rows << " fill rows, "
-                             << report.small_holes << " small holes";
+                             << report.small_holes << " small holes, " << report.windows << " windows in " << report.cut_walls << " walls";
     return report;
 }
 
