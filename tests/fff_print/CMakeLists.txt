@@ -5,11 +5,15 @@ add_executable(${_TEST_NAME}_tests
 	test_data.hpp
 	test_extrusion_entity.cpp
 	test_extrusion_processor.cpp
+	test_height_slowdown.cpp
+	test_infill_retraction_mode.cpp
+	test_overhang_overrides.cpp
 	test_fill.cpp
 	test_narrow_solid_infill.cpp
 	test_flow.cpp
 	test_gcode.cpp
 	test_cooling.cpp
+	test_bambu_cooling.cpp
 	test_mass_limited_acceleration.cpp
 	test_min_layer_time_pause.cpp
 	test_fine_detail_print.cpp
@@ -45,6 +49,9 @@ add_executable(${_TEST_NAME}_tests
 	test_printgcode.cpp
 	test_h2c_timelapse_placement.cpp
 	test_h2c_tower_wait_pos.cpp
+	test_flush_by_nozzle_held.cpp
+	test_wipe_tower_data.cpp
+	test_object_prime_towers.cpp
 	test_nozzle_process_gcode.cpp
 	test_tool_slots_gcode.cpp
 	test_nozzle_widths_gcode.cpp
@@ -53,6 +60,7 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_override_gcode.cpp
 	test_nozzle_tool_process_gcode.cpp
 	test_nozzle_rack_slots_gcode.cpp
+	test_h2c_rack_pins_by_object.cpp
 	test_nozzle_layer_height_gcode.cpp
 	test_mixed_width_tower.cpp
 	test_bbs_tower_ramming.cpp
@@ -92,6 +100,8 @@ add_executable(${_TEST_NAME}_tests
 	test_status_callback_race.cpp
 	test_modifier_effect.cpp
 	test_tree_support_determinism.cpp
+	test_slicing_thread_cap.cpp
+	test_low_ram_release.cpp
 	test_tree_support.cpp
 	test_organic_foot_gap.cpp
 	test_support_interface.cpp
@@ -100,10 +110,16 @@ add_executable(${_TEST_NAME}_tests
 	test_stabilizer_bake.cpp
 	test_stabilizers_v2.cpp
 	test_stabilizers_without_supports.cpp
+	test_support_fins.cpp
+	test_fin_bake.cpp
+	test_fin_walls.cpp
+	test_stabilizer_ribs.cpp
 	test_fdm_hollowing.cpp
 	test_empty_first_layer_warning.cpp
 	test_extra_bridge_layer_determinism.cpp
 	test_bridge_controls.cpp
+	test_bridge_anchor.cpp
+	test_first_filament_toolchange.cpp
 	test_ironing_overrides.cpp
 	test_bed_temperature.cpp
 	test_chamber_temperature.cpp
@@ -115,6 +131,8 @@ add_executable(${_TEST_NAME}_tests
 	test_adaptive_pa.cpp
 	test_tool_ordering.cpp
 	test_adaptive_pressure_advance.cpp
+	test_cooling_filter_gcode.cpp
+	test_adaptive_volumetric_speed.cpp
 	test_extruder_variant_arrays.cpp
 	test_filament_map_roundtrip.cpp
 	test_filament_map_bounds.cpp

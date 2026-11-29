@@ -196,7 +196,10 @@ void disable_multi_threading()
 {
     // Disable parallelization so the Shiny profiler works
 #ifdef TBB_HAS_GLOBAL_CONTROL
-    tbb::global_control(tbb::global_control::max_allowed_parallelism, 1);
+    // Kept alive for the rest of the process: a temporary global_control (as this was before) is destroyed at
+    // the end of the statement and limits nothing. Never freed, like the task_scheduler_init below.
+    static tbb::global_control *single_thread = new tbb::global_control(tbb::global_control::max_allowed_parallelism, 1);
+    UNUSED(single_thread);
 #else // TBB_HAS_GLOBAL_CONTROL
     static tbb::task_scheduler_init *tbb_init = new tbb::task_scheduler_init(1);
     UNUSED(tbb_init);
@@ -1880,6 +1883,13 @@ std::string log_memory_info(bool ignore_loglevel)
 #endif
     }
     return out;
+}
+
+void log_memory_step(const char *where)
+{
+    if (logSeverity > boost::log::trivial::debug)
+        return;
+    BOOST_LOG_TRIVIAL(debug) << "memory step [" << (where ? where : "") << "]" << log_memory_info(true);
 }
 
 // Returns the size of physical memory (RAM) in bytes.

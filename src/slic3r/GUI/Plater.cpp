@@ -11,6 +11,7 @@
 #include "MixedSublayerUi.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp" // kFullSpectrumSlotCount (recommended slot write-back)
 #include "libslic3r/Config.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/NozzleSync.hpp"
 #include "libslic3r/FilamentSyncMatch.hpp"
 #include "libslic3r/PlateBedTypes.hpp"
@@ -253,6 +254,7 @@
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Platform.hpp"
 #include "libslic3r/Support/StabilizerBake.hpp"
+#include "libslic3r/Support/Fins.hpp"
 #include "nlohmann/json.hpp"
 
 #include "PhysicalPrinterDialog.hpp"
@@ -271,7 +273,9 @@
 #include "ImageFillDialog.hpp"
 #include <wx/filename.h>
 #include "ImageTraceDialog.hpp"
+#include "ImageToObjectDialog.hpp"
 #include "CloneDialog.hpp"
+#include "ApplyTransformDialog.hpp"
 #include "WebPreprintDialog.hpp"
 #include "SSWCP.hpp" // Ultra: the U1 send leaves its end-of-print unload choice for sw_SendGCodes
 
@@ -12540,7 +12544,9 @@ bool drop_image(Plater &plater, const wxString &image_file, const Vec2d &mouse_d
         hovered_object = -1;
 
     bool can_color_fill = hovered_object >= 0 || plater.can_apply_image_fill();
-    switch (ask_image_drop_action(nullptr, wxFileName(image_file).GetFullName(), can_color_fill)) {
+    switch (ask_image_drop_action(nullptr, wxFileName(image_file).GetFullName(), can_color_fill, plater.can_add_model())) {
+    case ImageDropAction::Object:
+        return create_object_from_image(image_file);
     case ImageDropAction::Trace:
         // the question took the mouse out of the canvas
         refresh_hover();
@@ -12979,7 +12985,9 @@ struct Plater::priv
 
     bool background_processing_enabled() const {
 #ifdef SUPPORT_BACKGROUND_PROCESSING
-        return this->get_config("background_processing") == "1";
+        // Low RAM (D5): never in Low RAM mode.
+        return this->get_config("background_processing") == "1" &&
+               !low_memory_mode_for_config_value(this->get_config(MEMORY_MODE_CONFIG_KEY));
 #else
         return false;
 #endif
@@ -16394,6 +16402,14 @@ void Plater::priv::schedule_background_process()
     this->view3D->get_canvas3d()->set_config(this->config);
 }
 
+// Low RAM mode PR 3: Preferences > Slicing > Memory use as it is now. Unlike low_ram_mode_from_config() it leaves
+// the process-wide state alone (a slice sets that when it starts).
+static bool low_ram_setting_now()
+{
+    return wxGetApp().app_config != nullptr &&
+           low_memory_mode_for_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY));
+}
+
 // Orca #11407 / #12153: re-slice by itself after a slicing setting changes, while the Preview tab is shown, after "auto_slice_change_delay_seconds"
 // (edits within the delay are grouped into one slice).
 void Plater::priv::schedule_auto_reslice_if_needed()
@@ -16401,6 +16417,14 @@ void Plater::priv::schedule_auto_reslice_if_needed()
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
         return;
+
+    // Low RAM (D5): no auto slicing, so a speculative slice never sits next to the plate's last result. The
+    // user's choice stays in the config and comes back in Normal.
+    if (low_ram_setting_now()) {
+        auto_reslice_pending = false;
+        auto_reslice_timer.Stop();
+        return;
+    }
 
     // Edge: a hidden hub instance slices only when asked.
     if (wxGetApp().is_hub_managed() && RemoteAccess::get().hidden())
@@ -16453,6 +16477,10 @@ void Plater::priv::trigger_auto_reslice_now()
 
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
+        return;
+
+    // Low RAM (D5): Memory use may have changed to Low RAM while the delay ran.
+    if (low_ram_setting_now())
         return;
 
     if (wxGetApp().is_hub_managed() && RemoteAccess::get().hidden())
@@ -16734,6 +16762,13 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
     }
     Print::ApplyStatus invalidated = background_process.apply(this->model, wxGetApp().preset_bundle->full_config());
     notify_filament_compatibility_after_apply();
+
+    // Per-object prime towers (PR 5): re-plan the current plate's towers for the 3D view while nothing slices (the plan
+    // reads the Print's objects, which slicing writes to), and redraw the scene when they changed.
+    if (printer_technology == ptFFF && !background_process.running()) {
+        if (PartPlate *plate = this->partplate_list.get_curr_plate(); plate != nullptr && plate->update_object_tower_previews())
+            return_state |= UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE;
+    }
 
     if ((invalidated == Print::APPLY_STATUS_CHANGED) || (invalidated == Print::APPLY_STATUS_INVALIDATED))
         // BBS: add only gcode mode
@@ -17692,7 +17727,8 @@ void Plater::priv::replace_with_stl()
 
     wxString title = _L("Select a new file");
     title += ":";
-    wxFileDialog dialog(q, title, "", from_u8(input_path.filename().string()), file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    const wxString start_dir = input_path.has_parent_path() ? from_u8(input_path.parent_path().string()) : from_u8(wxGetApp().app_config->get_last_dir());
+    wxFileDialog dialog(q, title, start_dir, from_u8(input_path.filename().string()), file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dialog.ShowModal() != wxID_OK)
         return;
 
@@ -17858,7 +17894,8 @@ void Plater::priv::reload_from_disk()
         title += " (" + from_u8(search.filename().string()) + ")";
 #endif // __APPLE__
         title += ":";
-        wxFileDialog dialog(q, title, "", from_u8(search.filename().string()), file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+        const wxString start_dir = search.has_parent_path() ? from_u8(search.parent_path().string()) : from_u8(wxGetApp().app_config->get_last_dir());
+        wxFileDialog dialog(q, title, start_dir, from_u8(search.filename().string()), file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
         if (dialog.ShowModal() != wxID_OK)
             return;
 
@@ -19422,6 +19459,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     if (is_finished)
     {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(":finished, reload print soon");
+        m_slice_all = false;
         m_is_slicing = false;
         // Refresh the button after m_is_slicing clears: the cancelled branch
         // above still sees m_is_slicing == true and would keep Slice disabled.
@@ -19448,6 +19486,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         m_cur_slice_plate = q->find_next_sliceable_plate_for_slice_all(m_cur_slice_plate + 1);
         if (m_cur_slice_plate < 0)
         {
+            m_slice_all = false;
             m_is_slicing = false;
             return;
         }
@@ -19458,6 +19497,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         int ret = q->start_next_slice();
         if (ret) {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(":slicing all, plate %1% can not be sliced, will stop")%m_cur_slice_plate;
+            m_slice_all = false;
             m_is_slicing = false;
         }
         //not the last plate
@@ -21167,6 +21207,16 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
         this->undo_redo_stack().clear();
         ++project_generation;
     }
+    // Low RAM mode PR 3 (D7): the undo budget follows Memory use as it is now, min(5 % RAM, 256 MB) in Low RAM and the
+    // stack's own min(10 % RAM, 1 GiB) otherwise. Applied before the trim below, to both stacks.
+    {
+        const size_t undo_limit = undo_memory_limit_for_mode(low_ram_setting_now(), uint64_t(total_physical_memory()));
+        if (m_undo_redo_stack_main.get_memory_limit() != undo_limit) {
+            BOOST_LOG_TRIVIAL(info) << "Undo / Redo memory limit: " << Slic3r::format_memsize_MB(undo_limit);
+            m_undo_redo_stack_main.set_memory_limit(undo_limit);
+            m_undo_redo_stack_gizmos.set_memory_limit(undo_limit);
+        }
+    }
     this->undo_redo_stack().take_snapshot(snapshot_name, model, get_current_canvas3D()->get_canvas_type() == GLCanvas3D::CanvasAssembleView ? assemble_view->get_canvas3d()->get_selection() : view3D->get_canvas3d()->get_selection(), gizmos, partplate_list, snapshot_data);
     if (snapshot_type == UndoRedo::SnapshotType::LeavingGizmoWithAction) {
         // Filter all but the last UndoRedo::SnapshotType::GizmoAction in a row between the last UndoRedo::SnapshotType::EnteringGizmo and UndoRedo::SnapshotType::LeavingGizmoWithAction.
@@ -21385,7 +21435,6 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
                     tower_x_opt->set_at(&tower_x_new, plate_idx, 0);
                     tower_y_opt->set_at(&tower_y_new, plate_idx, 0);
                     need_update = true;
-                    break;
                 }
             }
 
@@ -23292,6 +23341,7 @@ void Plater::calib_max_vol_speed(const Calib_Params& params)
     filament_config->set_key_value("slow_down_layer_time", new ConfigOptionFloats{0.0});
     printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
     obj_cfg.set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    obj_cfg.set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     obj_cfg.set_key_value("wall_loops", new ConfigOptionInt(1));
     obj_cfg.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
     obj_cfg.set_key_value("top_shell_layers", new ConfigOptionInt(0));
@@ -23576,6 +23626,7 @@ void Plater::calib_VFA(const Calib_Params& params)
     printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
     filament_config->set_key_value("slow_down_layer_time", new ConfigOptionFloats { 0.0 });
     print_config->set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config->set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
@@ -23640,6 +23691,7 @@ void Plater::calib_input_shaping_freq(const Calib_Params& params)
     // Orca #11178: keep the filament's own pressure advance when it is on.
     calib_enable_pressure_advance_if_off(*filament_config, plater_calib_filament_volume_type());
     print_config->set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config->set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     // A 100% factor sends Klipper MINIMUM_CRUISE_RATIO=0 with every acceleration change, for the whole test.
     print_config->set_key_value("accel_to_decel_enable", new ConfigOptionBools { true });
     print_config->set_key_value("accel_to_decel_factor", new ConfigOptionPercents { 100 });
@@ -23704,6 +23756,7 @@ void Plater::calib_input_shaping_damp(const Calib_Params& params)
     // Orca #11178: keep the filament's own pressure advance when it is on.
     calib_enable_pressure_advance_if_off(*filament_config, plater_calib_filament_volume_type());
     print_config->set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config->set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     // A 100% factor sends Klipper MINIMUM_CRUISE_RATIO=0 with every acceleration change, for the whole test.
     print_config->set_key_value("accel_to_decel_enable", new ConfigOptionBools { true });
     print_config->set_key_value("accel_to_decel_factor", new ConfigOptionPercents { 100 });
@@ -23779,6 +23832,7 @@ void Plater::Calib_Cornering(const Calib_Params& params)
     // Orca #11178: keep the filament's own pressure advance when it is on.
     calib_enable_pressure_advance_if_off(*filament_config, plater_calib_filament_volume_type());
     print_config->set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config->set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("top_shell_layers", new ConfigOptionInt(0));
@@ -24121,6 +24175,18 @@ void Plater::load_gcode(const wxString& filename)
     // Same breakdown as a sliced plate, machine time included. Prices come only from the file: one
     // exported without filament prices shows "not in file" rather than today's preset prices.
     current_print.print_statistics().total_cost = compute_cost(*current_result).total;
+    // Orca #17679: the legend shows the filament length and weight too, and subtracts the support and
+    // tower filament from them, so an opened file read 0 in total and a negative model filament.
+    double total_used_filament = 0.;
+    double total_weight        = 0.;
+    for (const auto &[extruder_id, volume] : current_result->print_statistics.total_volumes_per_extruder) {
+        if (extruder_id < current_result->filament_diameters.size() && current_result->filament_diameters[extruder_id] > 0.f)
+            total_used_filament += volume / (PI * sqr(0.5 * double(current_result->filament_diameters[extruder_id])));
+        if (extruder_id < current_result->filament_densities.size())
+            total_weight += volume * double(current_result->filament_densities[extruder_id]) * 0.001;
+    }
+    current_print.print_statistics().total_used_filament = total_used_filament;
+    current_print.print_statistics().total_weight        = total_weight;
 
     current_print.set_gcode_file_ready();
 
@@ -26049,6 +26115,24 @@ static void warn_live_stabilizers_dropped(NotificationManager *notifications, co
                list));
 }
 
+// Support fins are EdgeSlicer-only settings too: say which objects lose them in a Bambu Studio export.
+static void warn_live_fins_dropped(NotificationManager *notifications, const Model &model)
+{
+    const std::vector<std::string> names =
+        fins::objects_with_live_fins(model, wxGetApp().preset_bundle->prints.get_edited_preset().config);
+    if (names.empty() || notifications == nullptr)
+        return;
+    std::string list;
+    for (size_t i = 0; i < names.size() && i < 3; ++i)
+        list += (i == 0 ? "\"" : ", \"") + names[i] + "\"";
+    if (names.size() > 3)
+        list += " " + format(_u8L("and %1% more"), names.size() - 3);
+    notifications->push_plater_warning_notification(
+        format(_u8L("The support fins or fin walls of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them. "
+                    "Right-click the object and choose \"Bake fins...\" to keep the fins as geometry, then export again."),
+               list));
+}
+
 void Plater::export_bambu_3mf()
 {
     wxString path = p->get_export_file(FT_3MF);
@@ -26066,6 +26150,7 @@ void Plater::export_bambu_3mf()
     p->notification_manager->push_notification(NotificationType::CustomNotification,
                                                NotificationManager::NotificationLevel::RegularNotificationLevel, into_u8(msg));
     warn_live_stabilizers_dropped(p->notification_manager.get(), p->model);
+    warn_live_fins_dropped(p->notification_manager.get(), p->model);
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -26171,6 +26256,7 @@ void Plater::export_and_open_in_bambu_studio()
     p->notification_manager->push_notification(NotificationType::CustomNotification,
                                                NotificationManager::NotificationLevel::RegularNotificationLevel, into_u8(msg));
     warn_live_stabilizers_dropped(p->notification_manager.get(), p->model);
+    warn_live_fins_dropped(p->notification_manager.get(), p->model);
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.
@@ -30204,6 +30290,107 @@ bool Plater::is_shutting_down() const
 void Plater::center_selection()     { p->center_selection(); }
 void Plater::drop_selection()       { p->drop_selection(); }
 void Plater::mirror(Axis axis)      { p->mirror(axis); }
+
+bool Plater::can_apply_transformation(bool position) const
+{
+    if (!is_view3D_shown())
+        return false;
+    // The gizmos that edit a mesh or its painting hold on to the mesh that is about to change.
+    const GLGizmosManager::EType gizmo = p->view3D->get_canvas3d()->get_gizmos_manager().get_current_type();
+    if (gizmo != GLGizmosManager::Undefined && gizmo != GLGizmosManager::Move && gizmo != GLGizmosManager::Rotate &&
+        gizmo != GLGizmosManager::Scale)
+        return false;
+
+    const Selection &selection = get_selection();
+    if (selection.is_empty() || selection.is_wipe_tower() || p->sidebar->obj_list()->has_selected_cut_object())
+        return false;
+
+    if (selection.get_mode() != Selection::Volume)
+        // An object has no place of its own to bake: its position is where it stands on the plate.
+        return !position;
+
+    for (unsigned int idx : selection.get_volume_idxs()) {
+        const GLVolume *gl_volume = selection.get_volume(idx);
+        if (gl_volume == nullptr)
+            continue;
+        const int obj_idx = gl_volume->object_idx();
+        const int vol_idx = gl_volume->volume_idx();
+        if (obj_idx < 0 || obj_idx >= int(model().objects.size()) || vol_idx < 0 || vol_idx >= int(model().objects[obj_idx]->volumes.size()))
+            continue;
+        if (ModelObject::can_apply_volume_transformation(*model().objects[obj_idx]->volumes[vol_idx]))
+            return true;
+    }
+    return false;
+}
+
+void Plater::apply_transformation_dialog(bool position, bool rotation, bool scale)
+{
+    if (!can_apply_transformation(false))
+        return;
+    ApplyTransformDialog dlg(this, can_apply_transformation(true), position, rotation, scale);
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+    // The selection can not change under a modal dialog, but the checks are cheap.
+    apply_transformation(dlg.position(), dlg.rotation(), dlg.scale());
+}
+
+void Plater::apply_transformation(bool position, bool rotation, bool scale)
+{
+    if (!can_apply_transformation(false))
+        return;
+
+    // What to apply, read before the model changes under the selection.
+    const Selection &selection = get_selection();
+    std::set<std::pair<int, int>> targets; // object + instance, or object + volume
+    const bool parts = selection.get_mode() == Selection::Volume;
+    // An object has no place of its own to bake.
+    position = position && parts;
+    if (!position && !rotation && !scale)
+        return;
+    for (unsigned int idx : selection.get_volume_idxs()) {
+        const GLVolume *gl_volume = selection.get_volume(idx);
+        if (gl_volume == nullptr)
+            continue;
+        const int obj_idx = gl_volume->object_idx();
+        if (obj_idx < 0 || obj_idx >= int(model().objects.size()))
+            continue;
+        const int sub_idx = parts ? gl_volume->volume_idx() : gl_volume->instance_idx();
+        if (sub_idx < 0)
+            continue;
+        if (!parts) {
+            // One instance per object: the others follow it.
+            const auto it = targets.lower_bound({obj_idx, -1});
+            if (it != targets.end() && it->first == obj_idx)
+                continue;
+        }
+        targets.insert({obj_idx, sub_idx});
+    }
+    if (targets.empty())
+        return;
+
+    const std::string name = position && (rotation || scale) ? "Apply transform" : position ? "Apply position" :
+                             rotation && scale ? "Apply rotation and scale" : rotation ? "Apply rotation" : "Apply scale";
+    Plater::TakeSnapshot snapshot(this, name);
+
+    std::set<int> changed;
+    for (const std::pair<int, int> &target : targets) {
+        ModelObject &object = *model().objects[target.first];
+        const bool done = parts ? object.apply_volume_transformation(size_t(target.second), position, rotation, scale) :
+                                  object.apply_instance_transformation(size_t(target.second), rotation, scale);
+        if (done)
+            changed.insert(target.first);
+    }
+
+    for (int obj_idx : changed) {
+        // BBS: backup
+        Slic3r::save_object_mesh(*model().objects[obj_idx]);
+        changed_mesh(obj_idx);
+    }
+    if (GLCanvas3D *canvas = p->view3D->get_canvas3d()) {
+        canvas->get_gizmos_manager().update_data();
+        canvas->set_as_dirty();
+    }
+}
 void Plater::split_object()         { p->split_object(); }
 void Plater::split_volume()         { p->split_volume(); }
 
@@ -30219,8 +30406,7 @@ void Plater::split_by_color()
     // A painting gizmo owns the very paint this action is about to consume - and its own undo stack.
     if (const GLCanvas3D *canvas = canvas3D()) {
         const GLGizmosManager::EType gizmo = canvas->get_gizmos_manager().get_current_type();
-        if (gizmo == GLGizmosManager::FdmSupports || gizmo == GLGizmosManager::Seam ||
-            gizmo == GLGizmosManager::FuzzySkin || gizmo == GLGizmosManager::MmSegmentation) {
+        if (GLGizmosManager::owns_mesh_annotations(gizmo)) {
             get_notification_manager()->push_plater_warning_notification(_u8L("Close the painting tool before splitting by colour."));
             return;
         }
@@ -30544,11 +30730,20 @@ void Plater::apply_background_progress()
 }
 
 //BBS: select Plate
+// Preferences > Slicing > Memory use while slicing, as it is now (a slice reads it again when it starts).
+static bool low_ram_mode_from_config()
+{
+    if (wxGetApp().app_config != nullptr)
+        set_memory_mode(memory_mode_from_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY)));
+    return low_memory_mode();
+}
+
 int Plater::select_plate(int plate_index, bool need_slice)
 {
     int ret;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, need_slice %3% ")%__LINE__ %plate_index  %need_slice;
     take_snapshot("select partplate!");
+    PartPlate* const plate_left = p->partplate_list.get_curr_plate();
     ret = p->partplate_list.select_plate(plate_index);
     if (!ret) {
         if (is_view3D_shown())
@@ -30559,6 +30754,13 @@ int Plater::select_plate(int plate_index, bool need_slice)
     {
         //select successfully
         p->partplate_list.update_slice_context_to_current_plate(p->background_process);
+        // Low RAM mode (design_low_memory_slicing.md T1/T2/T10): the sliced plate left behind keeps only its G-code,
+        // so the memory follows the plate shown, not every plate sliced so far ("slice all" switches plates the same
+        // way). Nothing is processing it: the background process is idle and now points at the new plate, and no UI
+        // job is running (seam auto-paint reads a sliced plate's layers on the worker thread).
+        if (plate_left != nullptr && plate_left != p->partplate_list.get_curr_plate() && p->m_worker.is_idle() &&
+            low_ram_mode_from_config())
+            plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
         // The nozzle strip shows the selected plate's filaments.
@@ -30583,7 +30785,8 @@ int Plater::select_plate(int plate_index, bool need_slice)
             if (is_preview_shown())
             {
                 if (need_slice) { //from preview's thumbnail
-                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || (gcode_result->moves.empty())){
+                    // A plate whose moves Low RAM mode released is still sliced: the preview re-reads them.
+                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || !gcode_result->has_slice_moves()){
                         if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
                             part_plate->update_slice_result_valid_state(false);
                         p->process_completed_with_error = -1;

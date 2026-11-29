@@ -51,6 +51,7 @@ class PresetCollection;
 class PresetBundle;
 struct NozzleFilamentRuleMismatch;
 struct ExtrusionLayers;
+namespace fins { struct WallPlan; struct FinStepPlan; }
 
 #define MAX_OUTER_NOZZLE_DIAMETER   4
 // BBS: move from PrintObjectSlice.cpp
@@ -516,6 +517,10 @@ public:
     // The height is snug.
     coord_t 				     height() const         { return m_size.z(); }
     double                      max_z() const         { return m_max_z; }
+    // Orca #17445: top of the printed object above the bed, scaled: object_print_z_max of the slicing
+    // parameters, so the raft and the Z shrinkage compensation count, as in the printable-height check
+    // of Print::validate(). (Edge has no belt printers, which upstream measures by the model's top.)
+    double                      print_z_max() const;
     // Centering offset of the sliced mesh from the scaled and rotated mesh of the model.
     const Point& 			     center_offset() const  { return m_center_offset; }
     const AdaptiveInfillField*       adaptive_infill_field(AdaptiveInfillMode mode) const { return m_adaptive_infill_fields[size_t(mode)].get(); }
@@ -603,6 +608,10 @@ public:
     SupportLayer*   get_support_layer_at_printz(coordf_t print_z, coordf_t epsilon);
     SupportLayer*   add_support_layer(int id, int interface_id, coordf_t height, coordf_t print_z);
     SupportLayerPtrs::iterator insert_support_layer(SupportLayerPtrs::iterator pos, size_t id, size_t interface_id, coordf_t height, coordf_t print_z, coordf_t slice_z);
+    // A support layer of this object that the object does not hold: a per-object prime tower keeps its tower-only layers
+    // in its WipeTowerData (virtual_support_layers) and frees them with delete_detached_support_layer().
+    SupportLayer*   new_detached_support_layer(size_t id, size_t interface_id, coordf_t height, coordf_t print_z, coordf_t slice_z);
+    static void     delete_detached_support_layer(SupportLayer *layer);
 
     // Initialize the layer_height_profile from the model_object's layer_height_profile, from model_object's layer height table, or from slicing parameters.
     // Returns true, if the layer_height_profile was changed.
@@ -635,6 +644,10 @@ public:
     static bool                 has_raft(const PrintObjectConfig &config)             { return config.raft_layers > 0; }
     static bool                 has_support_material(const PrintObjectConfig &config) { return has_support(config) || has_raft(config); }
     static bool                 has_stabilizers(const PrintObjectConfig &config)      { return config.stabilizer_supports.value != smOff; }
+    static bool                 has_fins(const PrintObjectConfig &config)             { return config.support_fins.value != sfmOff; }
+    static bool                 has_fin_walls(const PrintObjectConfig &config)        { return config.support_fin_walls.value != sfwOff; }
+    // Support-role additions that print without Enable supports: side stabilizers, support fins and fin walls.
+    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
@@ -642,9 +655,37 @@ public:
     // Enable supports: they print as support-role extrusions of their own, so with supports off the
     // support step runs in a stabilizers-only mode (no support, interface or raft is made).
     bool                        has_stabilizers()       const { return has_stabilizers(m_config); }
-    // Something prints with the support filament: supports, a raft or stabilizers. The support
+    // Support fins (Support/Fins.hpp) are configured for this object. Like the stabilizers they print as
+    // support-role extrusions of their own, with or without Enable supports.
+    bool                        has_fins()              const { return has_fins(m_config); }
+    // Overhang fin walls (Support/FinWalls.hpp): walls standing on the bed under overhangs, support-role
+    // extrusions like the fins, with or without Enable supports.
+    bool                        has_fin_walls()         const { return has_fin_walls(m_config); }
+    // Fin walls are generated for this object: configured, no raft, at least two layers and not sharing
+    // another object's support. The same gate decides the walls' blockers and their emission, so an
+    // overhang a wall holds never ends up with neither a wall nor support.
+    bool                        fin_walls_active()      const;
+    // Appends what the fin walls hold (FinWalls.hpp, per object layer) to the support generators' blocker
+    // layers, so the overhangs the walls hold get no other support (owner D3 a). No-op unless
+    // fin_walls_active(); call it before a site expands its blockers.
+    void                        append_fin_wall_blockers(std::vector<Polygons> &blockers) const;
+    // The fin walls of this object, planned and sliced with nothing but support blockers in the way (null
+    // unless fin_walls_active()). Kept while the support step runs, so the generators, the displacement and
+    // the emission read one plan; computed afresh at any other time (the slice-time surface classifier).
+    std::shared_ptr<const fins::WallPlan> fin_wall_plan() const;
+    // Appends the fin walls' footprint, grown by the fin gap and a support line, to `obstacles` (per object layer):
+    // what the organic tree's branches route around (TreeModelVolumes anti-overhang). No-op unless fin_walls_active().
+    void                        append_fin_wall_obstacles(std::vector<Polygons> &obstacles) const;
+    // The support fins of this object for one support step (Support/Fins.hpp FinStepPlan): planned and sliced with
+    // the blockers once while posSupportMaterial runs and shared by the displacement, the fin walls and the live
+    // fins; computed afresh at any other time. Null unless support_fins is on (and no raft, two layers or more).
+    std::shared_ptr<const fins::FinStepPlan> fin_step_plan(const std::function<void()> &throw_if_canceled = {}) const;
+    // Stabilizers or fins: support-role extrusions with the support filament (never the interface
+    // filament) whether or not supports are on.
+    bool                        has_support_addons()    const { return has_support_addons(m_config); }
+    // Something prints with the support filament: supports, a raft, stabilizers or fins. The support
     // INTERFACE filament is used only when has_support_material().
-    bool                        uses_support_filament() const { return this->has_support_material() || this->has_stabilizers(); }
+    bool                        uses_support_filament() const { return this->has_support_material() || this->has_support_addons(); }
     // Checks if the model object is painted using the multi-material painting gizmo.
     bool                        is_mm_painted()         const { return this->model_object()->is_mm_painted(); }
     // Checks if the model object is painted using the fuzzy skin painting gizmo.
@@ -807,6 +848,8 @@ public:
     void project_and_append_custom_facets(bool seam, EnforcerBlockerType type, std::vector<Polygons>& expolys, std::vector<std::pair<Vec3f,Vec3f>>* vertical_points=nullptr) const;
 
     //BBS
+    // After Print::release_slice_data() (Low RAM mode) the layers are gone; this then returns what the first layer
+    // gave before the release, so a released plate's sliced 3MF and send metadata stay the same.
     BoundingBox get_first_layer_bbox(float& area, float& layer_height, std::string& name);
     void         get_certain_layers(float start, float end, std::vector<LayerPtrs> &out, std::vector<BoundingBox> &boundingbox_objects);
     Points       get_instances_shift_without_plate_offset();
@@ -857,6 +900,21 @@ public:
 
 	PrintObject(Print* print, ModelObject* model_object, const Transform3d& trafo, PrintInstances&& instances);
 	~PrintObject();
+
+    // Low RAM mode (Print::release_slice_data()): the first layer's bbox, area and height, kept for
+    // get_first_layer_bbox() once the layers are freed. Valid only while the layers are released.
+    struct ReleasedFirstLayer {
+        bool        valid{ false };
+        BoundingBox bbox;
+        float       area{ 0.f };
+        float       layer_height{ 0.f };
+    };
+    ReleasedFirstLayer      m_released_first_layer;
+    // Step 1 of Print::release_slice_data(): remember the first layer while the layers (own or shared) are there.
+    void                    remember_first_layer_for_release();
+    // Step 2: free this object's layers and support layers and mark all its steps undone, without the cancel
+    // callback (nothing is running on this print). Call clear_shared_object() on every object first.
+    void                    release_slice_data();
 
     void                    config_apply(const ConfigBase &other, bool ignore_nonexistent = false) { m_config.apply(other, ignore_nonexistent); }
     void                    config_apply_only(const ConfigBase &other, const t_config_option_keys &keys, bool ignore_nonexistent = false) { m_config.apply_only(other, keys, ignore_nonexistent); }
@@ -983,6 +1041,11 @@ private:
     ExtrusionEntityCollection               m_skirt;
 
     PrintObject*                            m_shared_object{ nullptr };
+    // The fin walls' plan, held only while posSupportMaterial runs (fin_wall_plan()).
+    std::shared_ptr<const fins::WallPlan>   m_fin_wall_plan;
+    // The support fins' plan, kept from its first use until posSupportMaterial ends (fin_step_plan()).
+    mutable std::shared_ptr<const fins::FinStepPlan> m_fin_step_plan;
+    bool                                    m_fin_step_open { false };
 
     
     // SoftFever
@@ -1188,10 +1251,24 @@ struct WipeTowerData
         Polygon bottom;
     };
     std::optional<WipeTowerMeshData>                      wipe_tower_mesh_data;
+    // The tower-only layers of a per-object prime tower (a tower layer that prints neither object nor support, between
+    // the raft and the object), sorted by print_z. They belong to this tower alone: GCode::collect_layers_to_print(object,
+    // warn, tower) merges them into that copy's layers only. The plate tower leaves this empty and inserts its
+    // tower-only layers into the first object's support layers, as before. Owned here, freed by clear().
+    SupportLayerPtrs                                      virtual_support_layers;
 
     void construct_mesh(float width, float depth, float height, float brim_width, bool is_rib_wipe_tower, float rib_width, float rib_length, bool fillet_wall, float cone_angle = 0.f);
 
+    ~WipeTowerData() { clear_virtual_support_layers(); }
+
+    void clear_virtual_support_layers() {
+        for (SupportLayer *layer : virtual_support_layers)
+            PrintObject::delete_detached_support_layer(layer);
+        virtual_support_layers.clear();
+    }
+
     void clear() {
+        clear_virtual_support_layers();
         priming.reset(nullptr);
         tool_changes.clear();
         local_z_tool_changes.clear();
@@ -1216,6 +1293,7 @@ private:
 	// Only allow the WipeTowerData to be instantiated internally by Print, 
 	// as this WipeTowerData shares reference to Print::m_tool_ordering.
 	friend class Print;
+	friend struct WipeTowerDataTestAccess;
 	WipeTowerData(ToolOrdering &tool_ordering) : tool_ordering(tool_ordering) { clear(); }
 	WipeTowerData(const WipeTowerData & /* rhs */) = delete;
 	WipeTowerData &operator=(const WipeTowerData & /* rhs */) = delete;
@@ -1331,6 +1409,120 @@ struct SupportInterfaceTemperatures
 // filament's flow-variant slot (the one get_value_at(config, ..., Filament, id) reads).
 void apply_support_interface_temperatures(ConfigBase &config, const std::map<unsigned int, int> &temperatures);
 
+// Print by object (per-object prime towers, PR 1): the plan Print::process makes for a plate printed by object, so the
+// G-code export and later the per-object prime towers read one result.
+// - blocks: one per printed copy, in print order (sort_object_instances_by_model_order), from the first copy that
+//   prints anything. Each copy's tool ordering is chained from the previous block's last filament, exactly as the
+//   export's per-instance loop chains it.
+// - orderings: the tool orderings those blocks print with, one per (object, first filament asked for).
+// - nozzle_status_before: what every nozzle last held when the block starts (the start G-code's load is the first
+//   block's first filament). Plan data only so far: nothing reads it yet.
+struct ByObjectBlock
+{
+    const PrintInstance                   *instance        = nullptr;
+    // The export builds a new ordering for this copy (another object, or the previous one does not start with the
+    // filament the nozzle holds); otherwise it keeps printing with the previous block's.
+    bool                                   rebuilt         = false;
+    // The first filament the new ordering was asked to start with (the previous block's last filament).
+    unsigned int                           chained_from    = (unsigned int) -1;
+    // Index into ByObjectPlan::orderings; -1 when the copy prints nothing and the export skips it.
+    int                                    ordering        = -1;
+    unsigned int                           first_extruder  = (unsigned int) -1;
+    unsigned int                           last_extruder   = (unsigned int) -1;
+    // The filament loaded when the block's first layer starts: the start G-code's for the first block (which gets no
+    // tool change before it, though its ordering may start with another), else first_extruder. GCode::process_layer
+    // starts each layer with the loaded filament, so a copy's prime tower plans from this one.
+    unsigned int                           loaded_extruder = (unsigned int) -1;
+    MultiNozzleUtils::NozzleStatusRecorder nozzle_status_before;
+};
+
+struct ByObjectPlan
+{
+    struct Ordering
+    {
+        const PrintObject *object         = nullptr;
+        unsigned int       first_extruder = (unsigned int) -1;
+        ToolOrdering       tool_ordering;
+    };
+    std::vector<Ordering>                  orderings;
+    std::vector<ByObjectBlock>             blocks;
+    // What every nozzle holds after the last block.
+    MultiNozzleUtils::NozzleStatusRecorder nozzle_status_after;
+
+    bool empty() const { return orderings.empty(); }
+    void clear() { orderings.clear(); blocks.clear(); nozzle_status_after = MultiNozzleUtils::NozzleStatusRecorder(); }
+    // The stored ToolOrdering(object, first_extruder), or null.
+    const ToolOrdering *find(const PrintObject *object, unsigned int first_extruder) const
+    {
+        for (const Ordering &o : orderings)
+            if (o.object == object && o.first_extruder == first_extruder)
+                return &o.tool_ordering;
+        return nullptr;
+    }
+};
+
+// Per-object prime towers (PR 3 and PR 4 of tests/design_per_object_prime_towers.md): with prime_tower_per_object on a plate
+// printed by object, every copy that changes filament gets its own tower beside it (Type 1 on Bambu Lab printers, Type 2
+// on the U1, Voron and other WipeTower2 printers), printed inside that copy's block, up to the block's last tool change.
+// - ObjectTowerPlan: where the towers go, decided from the model alone (the copies' outlines and an estimate of each
+//   tower's size), so validate() before slicing, process() and the export see the same towers. At most
+//   max_object_towers candidates, in model list order (object, then instance) among copies whose object uses more than
+//   one filament; never print order, which itself depends on the towers.
+// - ObjectWipeTower: a generated tower, one per towered copy. Owns the copy's tool ordering (the block's chained one from
+//   the by-object plan, with the tower's own marks) and the tower data; the export prints the block with both.
+struct ObjectTowerPlacement
+{
+    const PrintInstance *instance   = nullptr;
+    // False when no position beside the copy is clear (the copy then prints without a tower).
+    bool                 placed     = false;
+    // The tower body's front left corner, plate coordinates (as wipe_tower_x / wipe_tower_y).
+    Vec2d                pos        { 0., 0. };
+    // The estimated first-layer outline at pos, brim included, in bed coordinates (plate origin added) and scaled, as
+    // the instances' hulls in the sequential clearance check.
+    Polygon              outline;
+    double               width      = 0.;
+    double               depth      = 0.;
+    double               brim_width = 0.;
+    // PR 5 (GUI): the estimated height (the copy's), and the centre of the copy's bounding box in plate coordinates,
+    // which the object's prime_tower_offset_x/y are measured from.
+    double               height     = 0.;
+    Vec2d                copy_center { 0., 0. };
+    // The tower stands where the user dragged it (the object's prime_tower_offset_x/y).
+    bool                 from_offset = false;
+    // The object asks for a dragged position that is not clear (requested_pos, plate coordinates): the tower is placed
+    // automatically instead, with a warning, and the GUI draws the dragged one red.
+    bool                 offset_rejected = false;
+    Vec2d                requested_pos { 0., 0. };
+};
+
+struct ObjectTowerPlan
+{
+    // Owner 2026-11-27: 4 (was 2 in phase 1). Nothing technical caps it lower: the GUI ids leave 64 slots per plate, and
+    // the planner and the arrange (ModelArrange reserve_object_prime_tower) treat any number of units alike.
+    static constexpr size_t max_object_towers = 4;
+    // The candidates within the cap, in model list order, placed or not.
+    std::vector<ObjectTowerPlacement> towers;
+    // One line per copy printed without a tower the user asked for (over the cap, no room), or whose dragged tower is
+    // not clear where it was put.
+    std::vector<std::string>          warnings;
+
+    const ObjectTowerPlacement *find(const PrintInstance *instance) const
+    {
+        for (const ObjectTowerPlacement &t : towers)
+            if (t.instance == instance)
+                return &t;
+        return nullptr;
+    }
+};
+
+struct ObjectWipeTower
+{
+    const PrintInstance           *instance = nullptr;
+    Vec2d                          pos { 0., 0. };
+    std::unique_ptr<ToolOrdering>  tool_ordering;
+    std::unique_ptr<WipeTowerData> data;
+};
+
 // The complete print tray with possibly multiple objects.
 class Print : public PrintBaseWithState<PrintStep, psCount>
 {
@@ -1392,6 +1584,13 @@ public:
         return std::dynamic_pointer_cast<MultiNozzleUtils::LayeredNozzleGroupResult>(m_nozzle_group_result);
     }
 
+    // Print by object: the per-copy plan process() made (ByObjectPlan). Empty for a plate printed by layer.
+    const ByObjectPlan &by_object_plan() const { return m_by_object_plan; }
+    // ToolOrdering(object, first_extruder) for the G-code export of a by-object plate: the stored one when process()
+    // planned it, otherwise built here (counted in by_object_plan_misses() and logged).
+    ToolOrdering        by_object_tool_ordering(const PrintObject &object, unsigned int first_extruder) const;
+    size_t              by_object_plan_misses() const { return m_by_object_plan_misses; }
+
     // Ultra (dual-nozzle): inputs to the filament->nozzle grouping compute. In BBS these are populated by
     // GUI slice-prep; this fork does not populate them yet (stubbed-input grouping), so the getters return
     // empty and the grouper treats every filament as reachable on every nozzle. Setters exist so a later
@@ -1407,6 +1606,10 @@ public:
     // Edge: Plater sets the live AMS inventory in restart_background_process(), after apply(). This installs
     // a pending payload there, the way apply() would. True when the grouping steps were taken back.
     bool install_pending_extruder_filament_info();
+    // Flow variants PR 1: on a mixed-drive grouping machine (X2D) the printer's per-variant retraction values follow
+    // the filament map the grouping computed (ToolOrdering): each filament reads its extruder's slot, then its own
+    // filament overrides. True when a value changed. A no-op on every other printer.
+    bool realign_printer_variants_to_filament_map(const std::vector<int> &filament_map);
     std::unordered_map<int, std::unordered_map<int, double>> get_filament_print_time() const { return m_filament_print_time; }
     void set_filament_print_time(const std::unordered_map<int, std::unordered_map<int, double>>& v) { m_filament_print_time = v; }
     const std::vector<std::set<int>>& get_geometric_unprintable_filaments() const { return m_geometric_unprintable_filaments; }
@@ -1585,10 +1788,32 @@ public:
     // bed shape (a delta or custom bed's missing corner); empty when it fits or there is no tower.
     std::string                 prime_tower_off_bed_error() const;
     const WipeTowerData&        wipe_tower_data(size_t filaments_cnt = 0) const;
+
+    // Per-object prime towers (see ObjectTowerPlan).
+    // The plate asks for them: printed by object, more than one printed copy, prime_tower_per_object on and the prime
+    // tower kept on by normalize_fdm_2 (more than one filament, no spiral vase), no smooth timelapse.
+    // has_wipe_tower() (the plate tower) is false on such a plate, as it was when normalize turned the tower off.
+    bool                        object_towers_requested() const;
+    // Why a plate that asks for them gets none (a feature that does not combine with them); empty when none.
+    std::string                 object_towers_unsupported_reason() const;
+    bool                        object_tower_mode() const { return this->object_towers_requested() && this->object_towers_unsupported_reason().empty(); }
+    // Where the towers go (empty unless object_tower_mode()). Model geometry and config only: the same before slicing.
+    ObjectTowerPlan             plan_object_towers() const;
+    // At least one tower was generated (process(), psWipeTower).
+    bool                        has_object_wipe_towers() const { return !m_object_wipe_towers.empty(); }
+    const std::vector<std::unique_ptr<ObjectWipeTower>> &object_wipe_towers() const { return m_object_wipe_towers; }
+    // The tower generated for that copy, or null.
+    const ObjectWipeTower      *object_wipe_tower(const PrintInstance *instance) const;
+    // The towers' used filament and tool changes summed (the plate statistics of a print with object towers).
+    const WipeTowerData        &object_tower_statistics() const { return m_object_tower_statistics; }
+    // Printed copies on the plate (what normalize_fdm_2 counts as objects).
+    size_t                      printed_copies_count() const;
     // Re-run clearance with current instance / tower / z_offset / toolhead values and
     // copy the matching TCR into wipe_tower_data().final_purge. Safe when the tower
     // step was skipped (N2: drag object or tower, change clearance, change z_offset).
-    void                        select_final_purge_variant();
+    void                        select_final_purge_variant() { this->select_final_purge_variant(m_wipe_tower_data); }
+    // The same for the plate tower generated into data (_make_wipe_tower(data, nullptr, pos)).
+    void                        select_final_purge_variant(WipeTowerData &data);
     const ToolOrdering& 		tool_ordering() const { return m_tool_ordering; }
     // Orca/BambuStudio: the 0-based physical filaments the first layer prints with (first_layer = true), or the
     // whole print (false). Set when the skirt and brim are made.
@@ -1626,7 +1851,19 @@ public:
     // place (post-processing scripts or plugins), so the preview and its G-code window follow the file on
     // disk. Everything else in `result` was computed while slicing and is kept. If the file cannot be
     // re-read, the moves are kept and the line offsets are cleared, which hides the G-code window.
-    void reload_gcode_moves(GCodeProcessorResult* result) const;
+    // Also brings back the moves of a result whose moves were released (Low RAM mode, moves_released).
+    // False when the file could not be read.
+    bool reload_gcode_moves(GCodeProcessorResult* result) const;
+
+    // Low RAM mode (tests/design_low_memory_slicing.md, T1): once this plate's G-code is exported, free the
+    // layers and support layers of every object and mark every step undone except psGCodeExport, the state
+    // a plate whose G-code was loaded from a 3MF is in. The G-code file, the statistics, the tool ordering,
+    // the wipe tower data and the conflict result are kept, so the plate stays sliced: viewing it re-reads its
+    // moves from the file, sending or exporting it uses the file, and any change that invalidates the export
+    // slices it again from posSlice. Call only while nothing is processing this print. True if it freed layers.
+    bool release_slice_data();
+    // True after release_slice_data() until the G-code is exported again (or invalidated).
+    bool slice_data_released() const { return m_slice_data_released && this->is_step_done(psGCodeExport); }
 
     // Whether the exported G-code carries the costs: the "; filament cost" and "; total filament cost"
     // lines, and filament_cost and time_cost (the machine rate) in the CONFIG_BLOCK. Everything else in the
@@ -1651,13 +1888,19 @@ public:
     }
 
     //BBS
-    static StringObjectException sequential_print_clearance_valid(const Print &print, Polygons *polygons = nullptr, std::vector<std::pair<Polygon, float>>* height_polygons = nullptr);
+    // rod_warning, when given, receives the non-blocking "tall and close to a later object" warning: on an i3 printer an
+    // instance that reaches above extruder_clearance_height_to_rod, with a later instance closer to it in Y than
+    // extruder_clearance_dist_to_rod (Bambu Studio's reach) but outside the reach the error above uses.
+    static StringObjectException sequential_print_clearance_valid(const Print &print, Polygons *polygons = nullptr, std::vector<std::pair<Polygon, float>>* height_polygons = nullptr,
+                                                                  StringObjectException *rod_warning = nullptr);
     // Orca: pre-slice clearance check for a prime tower compacted by "No sparse layers".
     static StringObjectException compacted_wipe_tower_clearance_valid(const Print &print, Polygons *polygons = nullptr, std::vector<std::pair<Polygon, float>>* height_polygons = nullptr);
     ConflictResultOpt            get_conflict_result() const { return m_conflict_result; }
 
     // Return 4 wipe tower corners in the world coordinates (shifted and rotated), including the wipe tower brim.
     Points first_layer_wipe_tower_corners(bool check_wipe_tower_existance=true) const;
+    // Per-object prime towers: each generated tower's first-layer outline (brim included), on the bed (plate origin added).
+    std::vector<Points> object_towers_first_layer_corners() const;
 
     //SoftFever
     bool &is_BBL_printer() { return m_isBBLPrinter; }
@@ -1689,7 +1932,7 @@ public:
     static int get_compatible_filament_type(const std::set<int>& types);
 
     bool is_all_objects_are_short() const {
-        return std::all_of(this->objects().begin(), this->objects().end(), [&](PrintObject* obj) { return obj->height() < scale_(this->config().nozzle_height.value); });
+        return std::all_of(this->objects().begin(), this->objects().end(), [&](PrintObject* obj) { return obj->print_z_max() < scale_(this->config().nozzle_height.value); });
     }
     
     // Orca: Implement prusa's filament shrink compensation approach
@@ -1712,7 +1955,26 @@ private:
     bool                invalidate_state_by_config_options(const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys);
 
     void                _make_skirt();
-    void                _make_wipe_tower();
+    // Print by object, run by process() on every call before psWipeTower: the filament -> nozzle grouping
+    // (it used to run in GCode::_do_export), then the per-copy plan (m_by_object_plan).
+    void                group_print_by_object();
+    void                plan_print_by_object();
+    // Generate a prime tower into data, its left front corner at pos (mm, plate coordinates as wipe_tower_x / y).
+    // - inst == nullptr: the plate tower. process() calls it with m_wipe_tower_data and the plate's wipe_tower_x / y;
+    //   it plans from the plate's tool ordering, inserts the tower-only layers into the first object's support layers,
+    //   and sets up the fake tower and the final purge choice, as before.
+    // - inst != nullptr: a tower for that printed copy alone (per-object prime towers). It plans from the copy's ordering
+    //   in the by-object plan, keeps its tower-only layers in data.virtual_support_layers, and leaves the plate's fake
+    //   tower and final purge alone. Nothing calls it this way yet.
+    void                _make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos);
+    // Per-object prime towers: generate one tower per towered copy of the plan into m_object_wipe_towers (psWipeTower).
+    // notices: raise the copies printed without a tower as a warning of the active step (none is active between steps).
+    void                make_object_wipe_towers(bool notices = true);
+    // What the object towers were generated from (placements, print order, chained first filaments); a change re-runs
+    // psWipeTower, which moving a copy alone does not invalidate.
+    std::string         object_towers_signature() const;
+    // The plate tower's position, the left front corner (wipe_tower_x / wipe_tower_y of this plate).
+    Vec2d               plate_wipe_tower_position() const;
     void                finalize_first_layer_convex_hull();
 
     static void append_model_object_extruders(const ModelObject &mo, std::vector<unsigned int> &extruders);
@@ -1735,6 +1997,14 @@ private:
     // Ultra (dual-nozzle): filament->nozzle grouping result set externally before process(); null on
     // classic machines. Reset in clear().
     std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> m_nozzle_group_result;
+    // Print by object: see ByObjectPlan. Rebuilt by every process() call, cleared in clear().
+    ByObjectPlan                                            m_by_object_plan;
+    mutable size_t                                          m_by_object_plan_misses { 0 };
+    // Per-object prime towers: the generated towers, what they were generated from, and their summed statistics.
+    std::vector<std::unique_ptr<ObjectWipeTower>>           m_object_wipe_towers;
+    std::string                                             m_object_towers_signature;
+    ToolOrdering                                            m_object_tower_statistics_ordering;
+    WipeTowerData                                           m_object_tower_statistics { m_object_tower_statistics_ordering };
     // EdgeSlicer: support_interface_nozzle_temperature resolved per filament (apply()).
     SupportInterfaceTemperatures                            m_support_interface_temperatures;
     // Ultra (dual-nozzle): grouping inputs (see getters). Empty until an input-population pass fills them.
@@ -1757,6 +2027,11 @@ private:
     // support the slice rewrites m_config.filament_volume_type from the final filament_map (ToolOrdering,
     // BambuFlowSupport::apply_filament_volume_types_from_map); same keep rule as m_filament_map_input.
     std::vector<int>                                      m_filament_volume_type_input;
+    // Flow variants PR 1: the unresolved per-variant printer values (every slot, before
+    // resolve_printer_extruder_variants) of the last apply() on a mixed-drive grouping machine (X2D), else null.
+    // Read by realign_printer_variants_to_filament_map from the slicing thread, hence the mutex.
+    std::shared_ptr<const DynamicPrintConfig>             m_printer_variant_layout;
+    std::mutex                                            m_printer_variant_layout_mutex;
     // Print config keys that differed in the last apply() (diagnostics for the GUI).
     std::vector<std::string>                              m_last_apply_changed_keys;
 
@@ -1800,6 +2075,8 @@ private:
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
     bool                                    m_support_used {false};
+    // Low RAM mode: release_slice_data() freed the layers (see slice_data_released()).
+    bool                                    m_slice_data_released {false};
 
     //BBS: plate's origin
     // Eigen does not value-initialise a Vec3d member, and a Print built without
@@ -1828,6 +2105,8 @@ private:
     friend class GCode;
     // Allow PrintObject to access m_mutex and m_cancel_callback.
     friend class PrintObject;
+    // Tests of _make_wipe_tower(data, inst, pos) (tests/fff_print/test_wipe_tower_data.cpp).
+    friend struct WipeTowerDataTestAccess;
 
 public:
     //BBS: this was a print config and now seems to be useless so we move it to here

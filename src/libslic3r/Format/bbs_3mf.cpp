@@ -1,6 +1,7 @@
 #include "../libslic3r.h"
 #include "../Exception.hpp"
 #include "BambuExport.hpp"
+#include "LazyFaceStrings.hpp"
 #include "BambuMultiDiameter.hpp"
 #include "../Model.hpp"
 #include "../NozzleOverride.hpp"
@@ -219,6 +220,8 @@ const std::string CUT_INFORMATION_FILE = "Metadata/cut_information.xml";
 const std::string CUT_RECIPE_FILE = "Metadata/cut_recipe.xml";
 // Height colour pattern records (HeightColourPattern.hpp). EdgeSlicer-only; written only when an object has one.
 const std::string HEIGHT_PATTERNS_FILE = "Metadata/edgeslicer_height_patterns.json";
+// "Image to object": settings and source image of the objects made from an image, EdgeSlicer only
+const std::string IMAGE_OBJECTS_FILE = "Metadata/edgeslicer_image_objects.json";
 const std::string CUT_RECIPE_MESH_DIR = "Metadata/cut_recipe/";
 
 const unsigned int AUXILIARY_STR_LEN = 12;
@@ -1021,14 +1024,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         {
             std::vector<Vec3f> vertices;
             std::vector<Vec3i32> triangles;
-            std::vector<std::string> custom_supports;
-            std::vector<std::string> custom_seam;
-            std::vector<std::string> mmu_segmentation;
-            std::vector<std::string> fuzzy_skin;
+            LazyFaceStrings custom_supports;
+            LazyFaceStrings custom_seam;
+            LazyFaceStrings mmu_segmentation;
+            LazyFaceStrings fuzzy_skin;
             // One per texture displacement layer slot, each parallel to `triangles` like the masks above.
-            std::vector<std::string> texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
+            LazyFaceStrings texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
             // BBS
-            std::vector<std::string> face_properties;
+            LazyFaceStrings face_properties;
 
             bool empty() { return vertices.empty() || triangles.empty(); }
 
@@ -1047,7 +1050,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 custom_seam.clear();
                 mmu_segmentation.clear();
                 fuzzy_skin.clear();
-                for (std::vector<std::string> &slot : texture_displacement)
+                for (LazyFaceStrings &slot : texture_displacement)
                     slot.clear();
             }
         };
@@ -1410,6 +1413,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         IdToCutRecipeInfoMap       m_cut_recipe_infos;
         // 1 based model object index -> height colour pattern records
         std::map<int, std::vector<HeightColourPattern>> m_height_patterns;
+        // 1 based model object index -> "Image to object" recipe
+        std::map<int, ImageObjectRecipe> m_image_object_recipes;
         std::map<std::string, TriangleMesh> m_cut_recipe_meshes;
         IdToLayerHeightsProfileMap m_layer_heights_profiles;
         IdToLayerConfigRangesMap m_layer_config_ranges;
@@ -1495,6 +1500,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // pre-cut mesh blob per distinct mesh.
         void _extract_cut_recipe_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat);
         void _extract_height_patterns_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat);
+        void _extract_image_objects_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat);
         void _extract_cut_recipe_mesh_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat);
         void _extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
         void _extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions);
@@ -1713,6 +1719,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_layer_heights_profiles.clear();
         m_layer_config_ranges.clear();
         m_height_patterns.clear();
+        m_image_object_recipes.clear();
         m_brim_ear_points.clear();
         //m_sla_support_points.clear();
         m_curr_metadata_name.clear();
@@ -2149,10 +2156,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return false;
             }
 
+            log_memory_step("3mf: sub-object models parsed");
             //merge these objects into one
             for (auto obj_importer : m_object_importers) {
-                for (const IdToCurrentObjectMap::value_type&  obj : obj_importer->object_list)
-                    m_current_objects.insert({ std::move(obj.first), std::move(obj.second)});
+                // Moved, not copied (the loop used a const reference, so std::move copied): each geometry was held twice at
+                // the end of the load, until the importer was deleted.
+                for (IdToCurrentObjectMap::value_type &obj : obj_importer->object_list)
+                    m_current_objects.insert({ obj.first, std::move(obj.second) });
                 for (auto group_color : obj_importer->object_group_id_to_color)
                     m_group_id_to_color.insert(std::move(group_color));
 
@@ -2283,6 +2293,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
                 else if (boost::algorithm::iequals(name, HEIGHT_PATTERNS_FILE)) {
                     _extract_height_patterns_from_archive(archive, stat);
+                }
+                else if (boost::algorithm::iequals(name, IMAGE_OBJECTS_FILE)) {
+                    _extract_image_objects_from_archive(archive, stat);
                 }
                 else if (boost::algorithm::istarts_with(name, CUT_RECIPE_MESH_DIR)) {
                     _extract_cut_recipe_mesh_from_archive(archive, stat);
@@ -2496,6 +2509,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             // the object any more is still kept: the state check reports it as modified.
             if (auto pat = m_height_patterns.find(object.second + 1); pat != m_height_patterns.end())
                 model_object->height_colour_patterns = std::move(pat->second);
+            if (auto recipe = m_image_object_recipes.find(object.second + 1); recipe != m_image_object_recipes.end())
+                model_object->image_object_recipe = std::move(recipe->second);
 
             IdToBrimPointsMap::iterator obj_brim_points = m_brim_ear_points.find(object.second + 1);
             if (obj_brim_points != m_brim_ear_points.end())
@@ -2747,6 +2762,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 //        model.adjust_min_z();
 
         //BBS progress point
+        log_memory_step("3mf: objects assembled");
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format("import 3mf IMPORT_STAGE_LOADING_PLATES, m_plater_data size %1%, m_backup_path %2%\n")%m_plater_data.size() %m_backup_path;
         if (proFn) {
             proFn(IMPORT_STAGE_LOADING_PLATES, 0, 1, cb_cancel);
@@ -3611,6 +3627,21 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
         for (auto &entry : height_patterns_from_json(buffer))
             m_height_patterns.emplace(entry.first, std::move(entry.second));
+    }
+
+    // Metadata/edgeslicer_image_objects.json. Untrusted file content, as the height patterns: the
+    // parser drops what it cannot make sense of, and without the file the objects are plain meshes.
+    void _BBS_3MF_Importer::_extract_image_objects_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat)
+    {
+        if (stat.m_uncomp_size == 0 || stat.m_uncomp_size > 256ull * 1024ull * 1024ull)
+            return;
+        std::string buffer((size_t) stat.m_uncomp_size, 0);
+        if (mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void *) buffer.data(), (size_t) stat.m_uncomp_size, 0) == 0) {
+            add_error("Error while reading image object data to buffer");
+            return;
+        }
+        for (auto &entry : image_object_recipes_from_json(buffer))
+            m_image_object_recipes.emplace(entry.first, std::move(entry.second));
     }
 
     // RE-EDITABLE CUTS: one Metadata/cut_recipe/<sha256>.bin pre-cut mesh blob.
@@ -6261,7 +6292,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 its.vertices.assign(sub_object->geometry.vertices.begin(), sub_object->geometry.vertices.end());
 
                 // BBS
-                for (const std::string& prop_str : sub_object->geometry.face_properties) {
+                for (size_t face_idx = 0; face_idx < sub_object->geometry.face_properties.size(); ++face_idx) {
+                    const std::string &prop_str = sub_object->geometry.face_properties[face_idx];
                     FaceProperty face_prop;
                     face_prop.from_string(prop_str);
                     its.properties.push_back(face_prop);
@@ -6346,7 +6378,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 volume->fuzzy_skin_facets.shrink_to_fit();
                 volume->fuzzy_skin_facets.touch();
                 for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot) {
-                    const std::vector<std::string> &mask = sub_object->geometry.texture_displacement[slot];
+                    const LazyFaceStrings &mask = sub_object->geometry.texture_displacement[slot];
                     if (mask.empty())
                         continue; // written by a build without the feature
                     FacetsAnnotation &facets = volume->texture_displacement_facet(slot);
@@ -6526,7 +6558,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 its.vertices.assign(geometry.vertices.begin() + min_id, geometry.vertices.begin() + max_id + 1);
 
                 // BBS
-                for (const std::string prop_str : geometry.face_properties) {
+                for (size_t face_idx = 0; face_idx < geometry.face_properties.size(); ++face_idx) {
+                    const std::string &prop_str = geometry.face_properties[face_idx];
                     FaceProperty face_prop;
                     face_prop.from_string(prop_str);
                     its.properties.push_back(face_prop);
@@ -6580,7 +6613,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             volume->mmu_segmentation_facets.shrink_to_fit();
 
             for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot) {
-                const std::vector<std::string> &mask = geometry.texture_displacement[slot];
+                const LazyFaceStrings &mask = geometry.texture_displacement[slot];
                 if (mask.empty())
                     continue; // written by a build without the feature
                 FacetsAnnotation &facets = volume->texture_displacement_facet(slot);
@@ -7314,6 +7347,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // "Metadata/edgeslicer_height_patterns.json": only when an object has a height colour
         // pattern, and never in "Export Bambu 3MF" (the plain ranges are what Bambu reads).
         bool _add_height_patterns_file_to_archive(mz_zip_archive &archive, Model &model);
+        // "Metadata/edgeslicer_image_objects.json": only when an object was made by "Image to object"
+        bool _add_image_objects_file_to_archive(mz_zip_archive &archive, Model &model);
         // Showcase tab: "Metadata/showcase/scenes.json" plus the images the scenes use.
         bool _add_showcase_to_archive(mz_zip_archive &archive, const Model &model);
         bool _add_slice_info_config_file_to_archive(mz_zip_archive &archive, const Model &model, PlateDataPtrs &plate_data_list, const ObjectToObjectDataMap &objects_data, const DynamicPrintConfig& config);
@@ -7969,6 +8004,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         if (!m_bambu_compat && !_add_height_patterns_file_to_archive(archive, model)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":" << __LINE__ << ", _add_height_patterns_file_to_archive failed";
+            return false;
+        }
+
+        if (!m_bambu_compat && !_add_image_objects_file_to_archive(archive, model)) {
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":" << __LINE__ << ", _add_image_objects_file_to_archive failed";
             return false;
         }
 
@@ -10093,6 +10133,23 @@ static void add_texture_displacement(std::stringstream &stream, const ModelVolum
         const std::string out = height_patterns_to_json(per_object);
         if (!mz_zip_writer_add_mem(&archive, HEIGHT_PATTERNS_FILE.c_str(), (const void *) out.data(), out.length(), MZ_DEFAULT_COMPRESSION)) {
             add_error("Unable to add height colour patterns file to archive");
+            return false;
+        }
+        return true;
+    }
+
+    bool _BBS_3MF_Exporter::_add_image_objects_file_to_archive(mz_zip_archive &archive, Model &model)
+    {
+        std::vector<const ImageObjectRecipe *> per_object;
+        per_object.reserve(model.objects.size());
+        for (const ModelObject *object : model.objects)
+            per_object.push_back(&object->image_object_recipe);
+        // Empty when no object has a recipe: write nothing, so other projects are unchanged.
+        const std::string out = image_object_recipes_to_json(per_object);
+        if (out.empty())
+            return true;
+        if (!mz_zip_writer_add_mem(&archive, IMAGE_OBJECTS_FILE.c_str(), (const void *) out.data(), out.length(), MZ_DEFAULT_COMPRESSION)) {
+            add_error("Unable to add image objects file to archive");
             return false;
         }
         return true;

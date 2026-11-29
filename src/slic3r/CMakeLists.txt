@@ -90,6 +90,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CameraPopup.hpp
     GUI/CameraUtils.cpp
     GUI/CameraUtils.hpp
+    GUI/ApplyTransformDialog.cpp
+    GUI/ApplyTransformDialog.hpp
     GUI/CloneDialog.cpp
     GUI/CloneDialog.hpp
     GUI/FillBedDialog.cpp
@@ -109,6 +111,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SliceBakeDialog.hpp
     GUI/StabilizerBakeDialog.cpp
     GUI/StabilizerBakeDialog.hpp
+    GUI/FinBakeDialog.cpp
+    GUI/FinBakeDialog.hpp
     GUI/ColorSplitDialog.cpp
     GUI/ColorSplitDialog.hpp
     GUI/ImageFillDialog.cpp
@@ -119,6 +123,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SimpleShapeDialog.hpp
     GUI/ImageTraceDialog.cpp
     GUI/ImageTraceDialog.hpp
+    GUI/ImageToObjectDialog.cpp
+    GUI/ImageToObjectDialog.hpp
     GUI/SvgSplitDialog.cpp
     GUI/SvgSplitDialog.hpp
     GUI/ConfigManipulation.cpp
@@ -136,6 +142,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/DesktopIntegrationDialog.hpp
     GUI/DeviceManager.cpp
     GUI/DeviceManager.hpp
+    GUI/DiscordPresenceSnapshot.cpp
+    GUI/DiscordPresenceSnapshot.hpp
     GUI/Downloader.cpp
     GUI/DownloaderFileGet.cpp
     GUI/DownloaderFileGet.hpp
@@ -247,6 +255,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoCadFillet.hpp
     GUI/Gizmos/GLGizmoSplitToFit.cpp
     GUI/Gizmos/GLGizmoSplitToFit.hpp
+    GUI/Gizmos/GLGizmoPaintSplit.cpp
+    GUI/Gizmos/GLGizmoPaintSplit.hpp
     GUI/Gizmos/GLGizmoSculpt.cpp
     GUI/Gizmos/GLGizmoSculpt.hpp
     GUI/Gizmos/GLGizmoSimplify.cpp
@@ -385,8 +395,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/SliceBakeJob.hpp
     GUI/Jobs/StabilizerBakeJob.cpp
     GUI/Jobs/StabilizerBakeJob.hpp
+    GUI/Jobs/FinBakeJob.cpp
+    GUI/Jobs/FinBakeJob.hpp
     GUI/Jobs/SplitToFitJob.cpp
     GUI/Jobs/SplitToFitJob.hpp
+    GUI/Jobs/PaintSplitJob.cpp
+    GUI/Jobs/PaintSplitJob.hpp
     GUI/Jobs/SeamAutoPaintJob.cpp
     GUI/Jobs/SeamAutoPaintJob.hpp
     GUI/Jobs/QuadRemeshJob.cpp
@@ -522,6 +536,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsDialog.cpp
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
+    GUI/SettingsViewSelector.cpp
+    GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
     GUI/PartPlate.cpp
     GUI/PartPlate.hpp
@@ -635,9 +651,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/DeviceModelCode.cpp
     GUI/NozzleInfo.hpp
     GUI/NozzleTempRows.hpp
+    GUI/ToolTempLayout.hpp
+    GUI/BambuRackTemps.hpp
     GUI/DeviceControls.hpp
     GUI/BambuFans.hpp
     GUI/ChamberLights.hpp
+    GUI/BirdsEyeCamera.hpp
     GUI/FilamentCommands.hpp
     GUI/SnapmakerLan.hpp
     GUI/RemoteHub.cpp
@@ -947,6 +966,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/TabCtrl.hpp
     GUI/Widgets/TempInput.cpp
     GUI/Widgets/TempInput.hpp
+    GUI/Widgets/ToolTempList.cpp
+    GUI/Widgets/ToolTempList.hpp
     GUI/Widgets/TextInput.cpp
     GUI/Widgets/TextInput.hpp
     GUI/Widgets/WebView.cpp
@@ -1061,6 +1082,10 @@ set(SLIC3R_GUI_SOURCES
     Utils/Spoolman.cpp
     Utils/Spoolman.hpp
     Utils/Http.hpp
+    Utils/DiscordIPC.cpp
+    Utils/DiscordIPC.hpp
+    Utils/DiscordPresence.cpp
+    Utils/DiscordPresence.hpp
     Utils/InstanceID.cpp
     Utils/InstanceID.hpp
     Utils/LoginUserAgent.cpp
@@ -1358,6 +1383,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash
     GUI/BindDialog.cpp                            # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
+    GUI/FileArchiveDialog.cpp                     # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/calib_dlg.cpp                             # file-local names clash
     GUI/CalibrationWizard.cpp                     # NA_STR also in CalibrationWizardCaliPage.cpp
     GUI/ConfigWizard.cpp                          # _MSW_DARK_MODE from a neighbour's GUI_App.hpp pulls a missing header
@@ -1372,6 +1398,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/CodeEmbossDialog.cpp                      # CFG_SECTION also in other dialogs
     GUI/SimpleShapeDialog.cpp                     # filament_label() also in CodeEmbossDialog.cpp
     GUI/ImageTraceDialog.cpp                      # file-local preview helpers with common names
+    GUI/ImageToObjectDialog.cpp                   # file-local preview helpers, as ImageTraceDialog.cpp
     GUI/Gizmos/GLGizmoSVG.cpp                     # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/GLCanvas3D.cpp                            # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
     GUI/ImGuiWrapper.cpp                          # needs IMGUI_DEFINE_MATH_OPERATORS before the first imgui.h
@@ -1502,6 +1529,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Widgets/WebView.cpp                       # Windows shell headers declare UserNotification (clashes with UserNotification.hpp)
     GUI/AMSSetting.cpp                            # ::CheckBox vs GUI::CheckBox (Field.hpp)
     GUI/Calibration.cpp                           # ::CheckBox vs GUI::CheckBox (Field.hpp)
+    GUI/ApplyTransformDialog.cpp                  # ::CheckBox vs GUI::CheckBox (Field.hpp)
     GUI/CloneDialog.cpp                           # ::CheckBox vs GUI::CheckBox (Field.hpp)
     GUI/FillBedDialog.cpp                         # ::CheckBox vs GUI::CheckBox (Field.hpp)
     GUI/HeightPatternDialog.cpp                   # ::CheckBox vs GUI::CheckBox (Field.hpp)
@@ -1733,6 +1761,11 @@ endif ()
 
 # Add a definition so that we can tell we are compiling slic3r.
 target_compile_definitions(libslic3r_gui PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
+
+# Discord Rich Presence application id override (empty keeps EdgeSlicer's own id).
+if (SLIC3R_DISCORD_APP_ID)
+    target_compile_definitions(libslic3r_gui PRIVATE SLIC3R_DISCORD_APP_ID="${SLIC3R_DISCORD_APP_ID}")
+endif ()
 
 # Sentry crash reporting integration
 if (SLIC3R_SENTRY)

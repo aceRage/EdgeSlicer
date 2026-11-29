@@ -13,6 +13,7 @@
 #include "I18N.hpp"
 #include "GUI.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include <wx/language.h>
 #include <wx/notebook.h>
 #include "Notebook.hpp"
@@ -41,6 +42,7 @@
 #include "libslic3r/ZipWorkCleaner.hpp"
 #include "ModelBrowserPanel.hpp"
 #include "LayerlingPanel.hpp"
+#include "slic3r/Utils/DiscordPresence.hpp"
 
 #ifdef __WINDOWS__
 #ifdef _MSW_DARK_MODE
@@ -758,7 +760,38 @@ wxBoxSizer *PreferencesDialog::create_item_auto_reslice(wxString title, wxWindow
     input->Enable(checkbox->GetValue());
     input->Refresh();
 
+    m_auto_reslice_checkbox = checkbox;
+    m_auto_reslice_delay    = input;
+    m_auto_reslice_title    = checkbox_title;
+    m_auto_reslice_tooltip  = checkbox_tooltip;
+
     return sizer_row;
+}
+
+// Low RAM mode PR 3 (D5): in Low RAM the auto-slice row shows off and greyed, with a tooltip saying why. The stored
+// choice is left alone, so it comes back when Memory use goes back to Normal.
+void PreferencesDialog::update_auto_reslice_for_memory_mode(const std::string &memory_mode_value)
+{
+    if (m_auto_reslice_checkbox == nullptr || m_auto_reslice_delay == nullptr)
+        return;
+    const bool low_ram = low_memory_mode_for_config_value(memory_mode_value);
+    const bool enabled = app_config->get_bool("auto_slice_after_change");
+    const wxString tooltip = low_ram ?
+        _L("Off in Low RAM mode (Preferences > Slicing > Memory use while slicing): a slice started by itself would keep "
+           "a second result in memory next to the plate's last one. Press Slice when you are ready. "
+           "Your choice here comes back in Normal mode.") :
+        m_auto_reslice_tooltip;
+    m_auto_reslice_checkbox->SetValue(low_ram ? false : enabled);
+    m_auto_reslice_checkbox->Enable(!low_ram);
+    m_auto_reslice_checkbox->SetToolTip(tooltip);
+    if (m_auto_reslice_title != nullptr) {
+        m_auto_reslice_title->SetToolTip(tooltip);
+        m_auto_reslice_title->SetForegroundColour(low_ram ? DESIGN_GRAY400_COLOR : DESIGN_GRAY900_COLOR);
+        m_auto_reslice_title->Refresh();
+    }
+    m_auto_reslice_delay->Enable(!low_ram && enabled);
+    m_auto_reslice_checkbox->Refresh();
+    m_auto_reslice_delay->Refresh();
 }
 
 wxBoxSizer *PreferencesDialog::create_item_autosave_input(wxString title, wxWindow *parent, wxString tooltip, std::string param)
@@ -1514,6 +1547,12 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " sync_user_preset: " << (sync ? "true" : "false");
         }
 
+        if (param == "discord_rich_presence") {
+            // Takes effect immediately: enabling starts publishing, disabling
+            // clears the presence from the user's profile.
+            wxGetApp().apply_discord_presence_setting();
+        }
+
         // The Layerling tab appears or goes at once.
         if (param == "show_layerling_tab") {
             if (MainFrame* mf = wxGetApp().mainframe; mf != nullptr)
@@ -1569,11 +1608,10 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
 
         if (param == "developer_mode") {
             m_developer_mode_def = app_config->get("developer_mode");
-            if (m_developer_mode_def == "true") {
-                Slic3r::GUI::wxGetApp().save_mode(comDevelop);
-            } else {
-                Slic3r::GUI::wxGetApp().save_mode(comAdvanced);
-            }
+            // Settings views (owner, 2026-11-25): Developer mode is a flag on top of the chosen view
+            // (Basic / Advanced / Bambu); toggling it no longer writes user_mode. update_mode() re-reads
+            // the level (Advanced and Bambu reach comDevelop) and the curved tops developer gate.
+            Slic3r::GUI::wxGetApp().update_mode();
         }
 
         // webview  dump_vedio
@@ -2389,7 +2427,7 @@ wxWindow* PreferencesDialog::create_page_general()
 
     // The "User Experience" section ("Join Customer Experience Improvement Program", linking to
     // Snapmaker's privacy policy) is gone: EdgeSlicer runs no such program. What replaced it is
-    // the one thing EdgeSlicer can send, opt-in crash reports (docs/privacy.md).
+    // what EdgeSlicer can send, all opt-in: crash reports and Discord activity (docs/privacy.md).
     sec = begin_section(page, "general.privacy", _L("Privacy"));
     const wxString crash_reports_what =
         _L("When EdgeSlicer crashes, send a crash report to its developers (via Sentry): the crash stack trace, "
@@ -2420,6 +2458,24 @@ wxWindow* PreferencesDialog::create_page_general()
     crash_sizer->Add(crash_reports_link, 0, wxTOP, FromDIP(2));
     crash_sizer->Add(crash_reports_text, 0, wxTOP | wxBOTTOM, FromDIP(4));
     add_row(sec, crash_sizer);
+
+    // Discord Rich Presence: talks only to the local Discord app (named pipe / unix socket).
+    auto item_discord = create_item_checkbox(_L("Show current activity on Discord"), row(sec),
+        _L("Publish what you are working on to your Discord profile: the current project, slicing progress, "
+           "and print progress when a printer is connected. Nothing is sent when Discord is not running."),
+        50, "discord_rich_presence");
+    if (Slic3r::discord_default_application_id().empty() && app_config->get("discord_rich_presence_app_id").empty()) {
+        // No Discord application to publish as: grey the switch out rather than offer one that does nothing.
+        // (Item 1 is the checkbox, as for the crash-report row above.)
+        if (wxSizerItem* cb = item_discord->GetItem(size_t(1)); cb != nullptr && cb->GetWindow() != nullptr) {
+            cb->GetWindow()->Disable();
+            cb->GetWindow()->SetToolTip(_L("This build has no Discord application id, so it cannot show activity on Discord."));
+        }
+    }
+    add_row(sec, item_discord);
+    add_row(sec, create_item_checkbox(_L("Hide project and print job names on Discord"), row(sec),
+        _L("Replace project and print job names with generic wording, while still showing progress and status."),
+        50, "discord_rich_presence_hide_names"));
 
     return page;
 }
@@ -2640,6 +2696,39 @@ wxWindow* PreferencesDialog::create_page_slicing()
            "The trade-off: if the PC really runs out of memory, the slicer may freeze or crash and unsaved work can be lost. "
            "Slicing started from the phone or hub is always stopped when memory runs out, regardless of this setting."),
         50, "warn_low_memory_slicing"));
+    {
+        // Low RAM slicing mode (design_low_memory_slicing.md D1/D2). Applied when the next slice starts.
+        std::vector<wxString>    memoryModeOptions       = { _L("Auto"), _L("Normal"), _L("Low RAM") };
+        std::vector<std::string> memoryModeConfigOptions = { "auto", "normal", "low" };
+        unsigned int memoryModeIndex = 0;
+        {
+            const std::string current = app_config->get("memory_mode");
+            auto it = std::find(memoryModeConfigOptions.begin(), memoryModeConfigOptions.end(), current);
+            if (it != memoryModeConfigOptions.end())
+                memoryModeIndex = unsigned(it - memoryModeConfigOptions.begin());
+        }
+        auto [memoryModeSizer, memoryModeCombo] = create_item_combobox_base(_L("Memory use while slicing"), row(sec),
+            _L("Low RAM keeps less in memory so big and multi-plate projects slice on PCs with 8 GB of RAM or less. "
+               "It slices with fewer threads at once, so slicing is slower, and it warns earlier when memory runs low. "
+               "A sliced plate you leave keeps only its G-code: going back to it re-reads its preview from the G-code, "
+               "and editing it slices it again from the start. "
+               "The preview leaves travel moves out until you show them, undo keeps fewer steps after heavy mesh edits, "
+               "and auto slicing is off. "
+               "The G-code is exactly the same.\n"
+               "Auto: Low RAM on PCs with 8 GB of RAM or less, Normal otherwise."),
+            "memory_mode", memoryModeOptions, memoryModeIndex);
+        memoryModeCombo->GetDropDown().Bind(wxEVT_COMBOBOX, [this, memoryModeConfigOptions](wxCommandEvent &e) {
+            const int sel = e.GetSelection();
+            if (sel >= 0 && size_t(sel) < memoryModeConfigOptions.size()) {
+                app_config->set("memory_mode", memoryModeConfigOptions[sel]);
+                // Low RAM mode PR 3 (D5): grey or restore "Auto slice after changes" at once.
+                update_auto_reslice_for_memory_mode(memoryModeConfigOptions[sel]);
+            }
+            e.Skip();
+        });
+        add_row(sec, memoryModeSizer);
+        update_auto_reslice_for_memory_mode(app_config->get("memory_mode"));
+    }
     add_row(sec, create_item_checkbox(_L("Auto arrange plate after cloning"), row(sec), _L("Auto arrange plate after object cloning"), 50, "auto_arrange"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));

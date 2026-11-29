@@ -1428,6 +1428,8 @@ struct SupportAnnotations
         // Append custom supports.
         object.project_and_append_custom_facets(false, EnforcerBlockerType::ENFORCER, enforcers_layers);
         object.project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers_layers);
+        // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
+        object.append_fin_wall_blockers(blockers_layers);
 
         // Expand the blocker a bit. Custom blockers produce strips
         // spanning just the projection between the two slices.
@@ -1459,6 +1461,22 @@ static const double area_thresh_well_supported = SQ(length_thresh_well_supported
 static const double sharp_tail_xy_gap = 0.2f;
 static const double no_overlap_xy_gap = 0.2f;
 static const double sharp_tail_max_support_height = 16.f;
+
+// Orca #17680: grows overhangs by distance in 0.5 mm steps off the layer below. A piece a step reaches only
+// across the layer below touches nothing it grew from and is dropped, so the expansion never gets past a
+// wall, however thin.
+static Polygons expand_overhangs_inside_walls(const Polygons &overhangs, float distance, const Polygons &lower)
+{
+    const float step  = scaled<float>(0.5);
+    ExPolygons  grown = union_ex(overhangs);
+    for (float done = 0.f; done < distance && ! grown.empty(); done += step) {
+        ExPolygons reached = diff_ex(expand(grown, std::min(step, distance - done), SUPPORT_SURFACES_OFFSET_PARAMETERS), lower);
+        reached.erase(std::remove_if(reached.begin(), reached.end(), [&grown](const ExPolygon &piece) { return ! overlaps(grown, piece); }),
+                      reached.end());
+        grown = std::move(reached);
+    }
+    return to_polygons(std::move(grown));
+}
 
 // Tuple: overhang_polygons, contact_polygons, enforcer_polygons, no_interface_offset
 // no_interface_offset: minimum of external perimeter widths
@@ -1580,7 +1598,10 @@ static inline ExPolygons detect_overhangs(
             if (normal_support_overhang_too_thin(diff_polygons, fw))
                 continue;
 
-            if (xy_expansion != 0) { diff_polygons = expand(diff_polygons, xy_expansion, SUPPORT_SURFACES_OFFSET_PARAMETERS); }
+            if (xy_expansion > 0)
+                diff_polygons = expand_overhangs_inside_walls(diff_polygons, float(xy_expansion), lower_layer_polygons);
+            else if (xy_expansion < 0)
+                diff_polygons = shrink(diff_polygons, float(-xy_expansion), SUPPORT_SURFACES_OFFSET_PARAMETERS);
 
             polygons_append(overhang_polygons, diff_polygons);
         } // for each layer.region

@@ -1000,6 +1000,8 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
     m_vertical_enforcer_points.clear();
     m_object->project_and_append_custom_facets(false, EnforcerBlockerType::ENFORCER, enforcers, &m_vertical_enforcer_points);
     m_object->project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers);
+    // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
+    m_object->append_fin_wall_blockers(blockers);
 
     if (is_auto(stype) && config_remove_small_overhangs) {
         // remove small overhangs
@@ -1168,7 +1170,8 @@ void TreeSupport::create_tree_support_layers()
     if (m_raft_layers > 0) { //create raft layers
         coordf_t raft_print_z = 0.f;
         coordf_t raft_slice_z = 0.f;
-        {
+        // A one layer raft is only its interface layer.
+        if (m_slicing_params.base_raft_layers > 0) {
             // Do not add the raft contact layer, 1st layer should use first_print_layer_height
             coordf_t height = m_slicing_params.first_print_layer_height;
             raft_print_z += height;
@@ -1417,13 +1420,14 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
             raft_areas.push_back(expoly);
     }
 
-    raft_areas = std::move(offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion)));
+    // Orca: these styles size every raft layer by the first layer expansion, see ConfigManipulation.
+    raft_areas = offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion));
 
     size_t layer_nr = 0;
     for (; layer_nr < m_slicing_params.base_raft_layers; layer_nr++) {
         SupportLayer *ts_layer = m_object->get_support_layer(layer_nr);
-        coordf_t expand_offset = (layer_nr == 0 ? m_object_config->raft_first_layer_expansion.value : 0.);
-        auto raft_areas1 = offset_ex(raft_areas, scale_(expand_offset));
+        // The first layer used to be grown by the expansion a second time.
+        ExPolygons    raft_areas1 = raft_areas;
 
         Flow support_flow = Flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
         Fill* filler_raft = Fill::new_from_type(ipRectilinear);
@@ -3712,6 +3716,13 @@ void TreeSupport::drop_nodes()
             }
         }
 
+        // Layer 0 is never dropped from, so its nodes are not checked at the top of the loop.
+        if (layer_nr_next == 0 && support_on_buildplate_only) {
+            for (SupportNode *node : contact_nodes[layer_nr_next])
+                if (!node->to_buildplate)
+                    unsupported_branch_leaves.push_front({ size_t(layer_nr_next), node });
+        }
+
 #ifdef SUPPORT_TREE_DEBUG_TO_SVG
         if (contact_nodes[layer_nr].empty() == false) {
             draw_contours_and_nodes_to_svg(debug_out_path("contact_points_%.2f.svg", contact_nodes[layer_nr][0]->print_z), get_collision(0,obj_layer_nr_next),
@@ -4248,6 +4259,17 @@ TreeSupportData::TreeSupportData(const PrintObject &object, coordf_t xy_distance
         else
             m_layer_outlines_below.push_back(union_ex(m_layer_outlines_below.end()[-1], outline));
     }
+    // Fin walls: no-op with the walls off.
+    {
+        std::vector<Polygons> walls;
+        object.append_fin_wall_obstacles(walls);
+        if (! walls.empty()) {
+            m_fin_wall_obstacles.assign(object.layers().size(), ExPolygons());
+            for (size_t i = 0; i < walls.size() && i < m_fin_wall_obstacles.size(); ++i)
+                if (! walls[i].empty())
+                    m_fin_wall_obstacles[i] = union_ex(walls[i]);
+        }
+    }
 }
 
 const ExPolygons& TreeSupportData::get_collision(coordf_t radius, size_t layer_nr) const
@@ -4325,6 +4347,9 @@ const ExPolygons& TreeSupportData::calculate_collision(const RadiusLayerPair& ke
     assert(key.layer_nr < m_layer_outlines.size());
 
     ExPolygons collision_areas = offset_ex(m_layer_outlines[key.layer_nr], scale_(key.radius+m_xy_distance));
+    // Fin walls (collision only; never with the walls off).
+    if (key.layer_nr < m_fin_wall_obstacles.size() && ! m_fin_wall_obstacles[key.layer_nr].empty())
+        collision_areas = union_ex(collision_areas, offset_ex(m_fin_wall_obstacles[key.layer_nr], scale_(key.radius)));
     collision_areas = expolygons_simplify(collision_areas, scale_(m_radius_sample_resolution));
     // collision_areas.emplace_back(m_machine_border);
     const auto ret = m_collision_cache.insert({ key, std::move(collision_areas) });

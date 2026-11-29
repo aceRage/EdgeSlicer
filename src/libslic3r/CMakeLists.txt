@@ -95,8 +95,15 @@ set(lisbslic3r_sources
     BrimFilament.hpp
     PaintDepth.cpp
     PaintDepth.hpp
+    PaintSplit.cpp
+    PaintSplit.hpp
+    PaintSplitField.cpp
+    PaintSplitPreview.cpp
+    PaintSplitPreview.hpp
     PaintTransfer.cpp
     PaintTransfer.hpp
+    RepairPaint.cpp
+    RepairPaint.hpp
     PaintWire.cpp
     PaintWire.hpp
     ColorSplit.cpp
@@ -222,6 +229,12 @@ set(lisbslic3r_sources
     CodeEmboss.hpp
     ImageTrace.cpp
     ImageTrace.hpp
+    OutlineObjects.cpp
+    OutlineObjects.hpp
+    ImageObjectRecipe.cpp
+    ImageObjectRecipe.hpp
+    MeshPreview.cpp
+    MeshPreview.hpp
     SimpleShape.cpp
     SimpleShape.hpp
     enum_bitmask.hpp
@@ -339,6 +352,7 @@ set(lisbslic3r_sources
     Format/AssembleList.hpp
     Format/bbs_3mf.cpp
     Format/bbs_3mf.hpp
+    Format/LazyFaceStrings.hpp
     Format/BambuExport.cpp
     Format/BambuExport.hpp
     Format/BambuKeyAliases.cpp
@@ -346,6 +360,8 @@ set(lisbslic3r_sources
     Format/BambuMultiDiameter.cpp
     Format/BambuMultiDiameter.hpp
     Format/BambuKnownKeys.cpp
+    Format/BambuUiKeys.cpp
+    Format/BambuUiKeys.hpp
     Format/GLTF.cpp
     Format/GLTF.hpp
     format.hpp
@@ -613,6 +629,8 @@ set(lisbslic3r_sources
     StartupProfile.hpp
     Preset.cpp
     Preset.hpp
+    SettingsView.cpp
+    SettingsView.hpp
     PresetFlowVariant.cpp
     PresetFlowVariant.hpp
     PrincipalComponents2D.cpp
@@ -628,6 +646,8 @@ set(lisbslic3r_sources
     PrintApply.cpp
     PrintBase.cpp
     MemoryGuardPolicy.hpp
+    MemoryMode.cpp
+    MemoryMode.hpp
     PrintBase.hpp
     SlicingStatusCollector.hpp
     PrintConfig.cpp
@@ -730,6 +750,16 @@ set(lisbslic3r_sources
     Support/SupportParameters.hpp
     Support/Stabilizers.cpp
     Support/Stabilizers.hpp
+    Support/SupportLayerAt.cpp
+    Support/SupportLayerAt.hpp
+    Support/Fins.cpp
+    Support/Fins.hpp
+    Support/FinWalls.cpp
+    Support/FinWalls.hpp
+    Support/FinBake.cpp
+    Support/FinBake.hpp
+    Support/FinMesh.cpp
+    Support/FinMesh.hpp
     Support/StabilizerMesh.cpp
     Support/StabilizerMesh.hpp
     Support/StabilizerBake.cpp
@@ -818,6 +848,8 @@ set(lisbslic3r_sources
     ZipOpen.hpp
     ZipWorkCleaner.cpp
     ZipWorkCleaner.hpp
+    CoalescingWorker.cpp
+    CoalescingWorker.hpp
 )
 
 if (APPLE)

@@ -210,8 +210,48 @@ static bool starts_path(const Slic3r::GCodeProcessorResult::MoveVertex& prev,
         || prev.mm3_per_mm != curr.mm3_per_mm || prev.acceleration != curr.acceleration || prev.jerk != curr.jerk;
 }
 
+// EDGE (Low RAM mode PR 3): which travel moves convert() leaves out when asked to. A travel goes unless it would be
+// the first vertex of its layer, so every layer keeps a vertex and libvgcode's layer ids stay dense. The move
+// after a left-out one starts a path (its phantom sits at the left-out travel's end, where it starts). The count
+// and the fill both run one of these from the first move, so they agree.
+namespace {
+struct TravelFilter
+{
+    bool         active{ false };
+    bool         any_emitted{ false };
+    bool         travel_kept{ false };
+    unsigned int emitted_layer{ 0 };
+
+    // True when moves[i] is left out. Call once per move, in order. The first travel stays too, so libvgcode
+    // lists Travel among the options and the legend can show it.
+    bool skip(const Slic3r::GCodeProcessorResult::MoveVertex& m)
+    {
+        const bool travel = m.type == Slic3r::EMoveType::Travel;
+        const bool out    = active && travel && travel_kept && any_emitted && emitted_layer == m.layer_id;
+        if (travel && !out)
+            travel_kept = true;
+        if (!out) {
+            any_emitted   = true;
+            emitted_layer = m.layer_id;
+        }
+        return out;
+    }
+};
+} // namespace
+
+static bool starts_path_after(const Slic3r::GCodeProcessorResult::MoveVertex& prev,
+                              const Slic3r::GCodeProcessorResult::MoveVertex& curr, bool first_move, bool prev_skipped)
+{
+    if (starts_path(prev, curr, first_move))
+        return true;
+    if (!prev_skipped)
+        return false;
+    const EOptionType option_type = move_type_to_option(convert(curr.type));
+    return option_type == EOptionType::COUNT || option_type == EOptionType::Travels || option_type == EOptionType::Wipes;
+}
+
 GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,
-    const std::vector<std::string>& str_color_print_colors, const Viewer& viewer)
+    const std::vector<std::string>& str_color_print_colors, const Viewer& viewer, bool skip_travels)
 {
     GCodeInputData ret;
 
@@ -233,16 +273,39 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
     // the exact count leaves nothing to shrink afterwards, and shrinking would copy the whole array
     // while both copies are alive (Orca #16440). convert_summary (Stream) already keeps a thin
     // per-run buffer and is unchanged. Edge PR #487 is a different reset-capacity issue.
-    size_t vertices_count = moves.empty() ? 0 : moves.size() - 1;
-    for (size_t i = 1; i < moves.size(); ++i)
-        if (starts_path(moves[i - 1], moves[i], i == 1))
-            ++vertices_count;
+    // EDGE (Low RAM mode PR 3): with skip_travels, a left-out travel adds no vertex and its time goes to
+    // skipped_travel_layer_times instead.
+    size_t vertices_count = 0;
+    {
+        TravelFilter filter{ skip_travels };
+        bool         prev_skipped = false;
+        for (size_t i = 1; i < moves.size(); ++i) {
+            if (filter.skip(moves[i])) {
+                prev_skipped = true;
+                continue;
+            }
+            vertices_count += starts_path_after(moves[i - 1], moves[i], i == 1, prev_skipped) ? 2 : 1;
+            prev_skipped = false;
+        }
+    }
     ret.vertices.reserve(vertices_count);
+    TravelFilter filter{ skip_travels };
+    bool         prev_skipped = false;
     for (size_t i = 1; i < moves.size(); ++i) {
         const Slic3r::GCodeProcessorResult::MoveVertex& curr = moves[i];
         const Slic3r::GCodeProcessorResult::MoveVertex& prev = moves[i - 1];
+        if (filter.skip(curr)) {
+            if (ret.skipped_travel_layer_times.size() <= curr.layer_id)
+                ret.skipped_travel_layer_times.resize(size_t(curr.layer_id) + 1, std::array<float, TIME_MODES_COUNT>{});
+            for (size_t j = 0; j < TIME_MODES_COUNT && j < curr.time.size(); ++j)
+                ret.skipped_travel_layer_times[curr.layer_id][j] += curr.time[j];
+            prev_skipped = true;
+            continue;
+        }
+        const bool path_start = starts_path_after(prev, curr, i == 1, prev_skipped);
+        prev_skipped = false;
         const EMoveType curr_type = convert(curr.type);
-        if (starts_path(prev, curr, i == 1)) {
+        if (path_start) {
             // to allow libvgcode to properly detect the start/end of a path we need to add a 'phantom' vertex
             // equal to the current one with the exception of the position, which should match the previous move position,
             // and the times, which are set to zero
