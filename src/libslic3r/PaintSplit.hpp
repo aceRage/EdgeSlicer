@@ -394,6 +394,7 @@ struct PaintSplitMultiPieces
     double                            body_volume{ 0. }, loose_volume{ 0. }, source_volume{ 0. };
     int                               returned_components{ 0 };
     int                               claims_reused{ 0 };
+    size_t                            rest_specks{ 0 }; // rest pieces dropped as specks (volume at most max(0.01 mm3, 1e-7 x the part))
     std::vector<PaintSplitWarning>    warnings;
     std::vector<PaintSplitTimes>      times;  // per comps entry: field, mesh, smooth (its claim) and cut (its booleans)
     std::vector<PaintSplitClaimStats> claims; // per comps entry

@@ -98,6 +98,7 @@ set(lisbslic3r_sources
     PaintSplit.cpp
     PaintSplit.hpp
     PaintSplitField.cpp
+    PaintSplitInternal.hpp
     PaintSplitPreview.cpp
     PaintSplitPreview.hpp
     PaintTransfer.cpp
