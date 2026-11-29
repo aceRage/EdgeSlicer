@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Paint Split worker, P0 spike (tests/design_paint_split_rust_worker.md). Not shipped.
+[package]
+name = "paint_split_worker"
+version = "0.0.1"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "EdgeSlicer Paint Split cut engine (sparse nearest-skin field + Manifold booleans), P0 spike"
+
+[dependencies]
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+crc32fast = "1.4"
+anyhow = "1"
+
+[build-dependencies]
+cc = "1.1"
+
+[[bin]]
+name = "paint_split_worker"
+path = "src/main.rs"
+
+[[bin]]
+name = "psm-compare"
+path = "src/bin/psm_compare.rs"
+
+# The iteration profile: what the benchmark and the incremental-build numbers use.
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+incremental = true
+debug = 1
+panic = "unwind"
+
+# What would ship (design 3.1): one codegen unit, thin LTO.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+incremental = false
