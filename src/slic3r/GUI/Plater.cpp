@@ -27206,37 +27206,14 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
         }
     }
 
-    // handle Design Info
-    bool has_design_info = false;
-    ModelDesignInfo designInfo;
-    if (p->model.design_info != nullptr) {
-        if (!p->model.design_info->Designer.empty()) {
-            BOOST_LOG_TRIVIAL(trace) << "design_info, found designer = " << p->model.design_info->Designer;
-            has_design_info = true;
-        }
-    }
-    if (!has_design_info) {
-        // add Designed Info
-        if (p->model.design_info == nullptr) {
-            // set designInfo before export and reset after export
-            if (wxGetApp().is_user_login()) {
-                p->model.design_info                 = std::make_shared<ModelDesignInfo>();
-                //p->model.design_info->Designer       = wxGetApp().getAgent()->get_user_nickanme();
-                p->model.design_info->Designer       = "";
-                p->model.design_info->DesignerUserId = wxGetApp().getAgent()->get_user_id();
-                BOOST_LOG_TRIVIAL(trace) << "design_info prepare, designer = "<< "";
-                BOOST_LOG_TRIVIAL(trace) << "design_info prepare, designer_user_id = " << p->model.design_info->DesignerUserId;
-            }
-        }
-    }
+    // Design Info: Bambu Studio stamps the logged-in account's user id into DesignerUserId here.
+    // EdgeSlicer never writes this user's own id (privacy); the writer keeps only the id a loaded
+    // MakerWorld file carried for its designer (bbs_3mf.cpp, owner 2026-11-30).
 
     bool store_result = Slic3r::store_bbs_3mf(store_params);
     p->last_export_error = store_result ? std::string() : store_params.error;
     if (!store_result)
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": exporting " << path_u8 << " failed: " << store_params.error;
-    // reset designed info
-    if (!has_design_info)
-        p->model.design_info = nullptr;
 
     if (store_result) {
         if (!(store_params.strategy & SaveStrategy::Silence)) {
