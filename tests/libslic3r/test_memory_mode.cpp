@@ -89,16 +89,47 @@ TEST_CASE("Low RAM thread cap is max(2, min(cores, RAM GiB / 2)), RAM rounded to
     CHECK(low_ram_thread_cap(0, 8 * GiB) == 2); // unknown core count
 }
 
-TEST_CASE("Memory guard threshold: 512 MB, or max(512 MB, 15 % of RAM) in Low RAM", "[LowRam][MemoryGuard]")
+TEST_CASE("Memory guard threshold: 512 MB, or max(512 MB, min(10 % of RAM, 1 GiB)) in Low RAM", "[LowRam][MemoryGuard]")
 {
     const size_t def = PrintBase::MEM_GUARD_THRESHOLD;
     REQUIRE(def == 512 * MiB);
+    REQUIRE(LOW_RAM_GUARD_CAP_BYTES == 1 * GiB);
     CHECK(memory_guard_threshold_for_mode(false, 8 * GiB, def) == def);
     CHECK(memory_guard_threshold_for_mode(false, 64 * GiB, def) == def);
-    CHECK(memory_guard_threshold_for_mode(true, 8 * GiB, def) == 8 * GiB / 100 * 15); // about 1.2 GB
-    CHECK(memory_guard_threshold_for_mode(true, 16 * GiB, def) == 16 * GiB / 100 * 15);
-    CHECK(memory_guard_threshold_for_mode(true, 2 * GiB, def) == def);                // 15 % = 307 MB < 512 MB
+    CHECK(memory_guard_threshold_for_mode(true, 8 * GiB, def) == 8 * GiB / 10);   // 819 MB (PR 1: 1.2 GB)
+    CHECK(memory_guard_threshold_for_mode(true, 6 * GiB, def) == 6 * GiB / 10);   // 614 MB
+    CHECK(memory_guard_threshold_for_mode(true, 16 * GiB, def) == 1 * GiB);       // capped (10 % = 1.6 GB)
+    CHECK(memory_guard_threshold_for_mode(true, 64 * GiB, def) == 1 * GiB);       // capped (PR 1: 9.6 GB)
+    CHECK(memory_guard_threshold_for_mode(true, 4 * GiB, def) == def);            // 10 % = 410 MB < 512 MB
+    CHECK(memory_guard_threshold_for_mode(true, 2 * GiB, def) == def);
     CHECK(memory_guard_threshold_for_mode(true, 0, def) == def);
+}
+
+// Low RAM mode PR 3 (D7): the undo / redo budget.
+TEST_CASE("Undo budget: min(10 % of RAM, 1 GiB), or min(5 % of RAM, 256 MiB) in Low RAM", "[LowRam][UndoRedo]")
+{
+    REQUIRE(NORMAL_UNDO_CAP_BYTES == 1 * GiB);
+    REQUIRE(LOW_RAM_UNDO_CAP_BYTES == 256 * MiB);
+    // Normal is the undo stack's own default, min(RAM / 10, 1 GiB) (UndoRedo.cpp StackImpl).
+    CHECK(undo_memory_limit_for_mode(false, 4 * GiB) == 4 * GiB / 10);
+    CHECK(undo_memory_limit_for_mode(false, 8 * GiB) == 8 * GiB / 10);
+    CHECK(undo_memory_limit_for_mode(false, 16 * GiB) == 1 * GiB);
+    CHECK(undo_memory_limit_for_mode(false, 64 * GiB) == 1 * GiB);
+    // Low RAM: 5 %, capped at 256 MiB from about 5 GiB of RAM up.
+    CHECK(undo_memory_limit_for_mode(true, 4 * GiB) == 4 * GiB / 20);   // 205 MB
+    CHECK(undo_memory_limit_for_mode(true, 5 * GiB) == 256 * MiB);
+    CHECK(undo_memory_limit_for_mode(true, 8 * GiB) == 256 * MiB);
+    CHECK(undo_memory_limit_for_mode(true, 64 * GiB) == 256 * MiB);
+    CHECK(undo_memory_limit_for_mode(true, 0) == 0);
+    for (uint64_t ram : { 2 * GiB, 4 * GiB, 8 * GiB, 16 * GiB, 64 * GiB }) {
+        INFO("RAM " << ram / MiB << " MiB");
+        CHECK(undo_memory_limit_for_mode(true, ram) < undo_memory_limit_for_mode(false, ram));
+    }
+
+    // The config value read the way the GUI reads it (no process-wide state).
+    CHECK(low_memory_mode_for_config_value("low"));
+    CHECK_FALSE(low_memory_mode_for_config_value("normal"));
+    CHECK(low_memory_mode_for_config_value("") == resolve_low_memory(MemoryMode::Auto, uint64_t(total_physical_memory())));
 }
 
 TEST_CASE("The CLI's --memory-mode and --max-slicing-threads set the process-wide state", "[LowRam]")
