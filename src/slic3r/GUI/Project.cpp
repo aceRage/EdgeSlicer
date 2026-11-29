@@ -7,6 +7,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <regex>
 
 #include <wx/app.h>
 #include <wx/button.h>
@@ -71,15 +72,29 @@ ProjectPanel::ProjectPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, 
 
 ProjectPanel::~ProjectPanel() {}
 
-// Helper to convert newlines to <br>
-static std::string convert_newlines_to_br(const std::string& text) {
-    std::string result = text;
-    size_t pos = 0;
-    while ((pos = result.find('\n', pos)) != std::string::npos) {
-        result.replace(pos, 1, "<br>");
-        pos += 4;
+// A description as the page's HTML. MakerWorld / Bambu Studio descriptions are HTML already
+// (their line breaks are markup; turning their newlines into <br> added blank lines), so text
+// with a tag in it is passed as it is. Anything else is plain text, typed in the editor or
+// written by another slicer: it is escaped and its newlines become <br>.
+static std::string description_to_html(const std::string& text) {
+    static const std::regex tag(R"(<\s*/?\s*[A-Za-z][A-Za-z0-9]*(\s[^<>]*)?/?\s*>)");
+    if (std::regex_search(text, tag))
+        return text;
+    std::string out;
+    out.reserve(text.size() + 16);
+    for (char c : text) {
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        case '\'': out += "&#39;"; break;
+        case '\r': break;
+        case '\n': out += "<br>"; break;
+        default: out += c; break;
+        }
     }
-    return result;
+    return out;
 }
 
 void ProjectPanel::onWebNavigating(wxWebViewEvent& evt)
@@ -220,7 +235,7 @@ void ProjectPanel::on_reload(wxCommandEvent& evt)
         j["model"]["name"] = wxGetApp().url_encode(model_name);
         j["model"]["author"] = wxGetApp().url_encode(model_author);;
         j["model"]["cover_img"] = wxGetApp().url_encode(cover_file);
-        j["model"]["description"] = wxGetApp().url_encode(convert_newlines_to_br(description));
+        j["model"]["description"] = wxGetApp().url_encode(description_to_html(description));
         j["model"]["preview_img"] = files["Model Pictures"];
         j["model"]["upload_type"] = update_type;
 
@@ -230,7 +245,7 @@ void ProjectPanel::on_reload(wxCommandEvent& evt)
 
         j["profile"]["name"] = wxGetApp().url_encode(p_name);
         j["profile"]["author"] = wxGetApp().url_encode(p_author);
-        j["profile"]["description"] = wxGetApp().url_encode(p_description);
+        j["profile"]["description"] = wxGetApp().url_encode(description_to_html(p_description));
         j["profile"]["cover_img"] = wxGetApp().url_encode(p_cover_file);
         j["profile"]["preview_img"] = files["Profile Pictures"];
 
