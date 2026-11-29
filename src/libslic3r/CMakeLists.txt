@@ -754,6 +754,8 @@ set(lisbslic3r_sources
     Support/SupportLayerAt.hpp
     Support/Fins.cpp
     Support/Fins.hpp
+    Support/FinWalls.cpp
+    Support/FinWalls.hpp
     Support/FinBake.cpp
     Support/FinBake.hpp
     Support/FinMesh.cpp

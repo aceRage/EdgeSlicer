@@ -51,6 +51,7 @@ class PresetCollection;
 class PresetBundle;
 struct NozzleFilamentRuleMismatch;
 struct ExtrusionLayers;
+namespace fins { struct WallPlan; }
 
 #define MAX_OUTER_NOZZLE_DIAMETER   4
 // BBS: move from PrintObjectSlice.cpp
@@ -644,8 +645,9 @@ public:
     static bool                 has_support_material(const PrintObjectConfig &config) { return has_support(config) || has_raft(config); }
     static bool                 has_stabilizers(const PrintObjectConfig &config)      { return config.stabilizer_supports.value != smOff; }
     static bool                 has_fins(const PrintObjectConfig &config)             { return config.support_fins.value != sfmOff; }
-    // Support-role additions that print without Enable supports: side stabilizers and support fins.
-    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config); }
+    static bool                 has_fin_walls(const PrintObjectConfig &config)        { return config.support_fin_walls.value != sfwOff; }
+    // Support-role additions that print without Enable supports: side stabilizers, support fins and fin walls.
+    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
@@ -656,6 +658,21 @@ public:
     // Support fins (Support/Fins.hpp) are configured for this object. Like the stabilizers they print as
     // support-role extrusions of their own, with or without Enable supports.
     bool                        has_fins()              const { return has_fins(m_config); }
+    // Overhang fin walls (Support/FinWalls.hpp): walls standing on the bed under overhangs, support-role
+    // extrusions like the fins, with or without Enable supports.
+    bool                        has_fin_walls()         const { return has_fin_walls(m_config); }
+    // Fin walls are generated for this object: configured, no raft, at least two layers and not sharing
+    // another object's support. The same gate decides the walls' blockers and their emission, so an
+    // overhang a wall holds never ends up with neither a wall nor support.
+    bool                        fin_walls_active()      const;
+    // Appends what the fin walls hold (FinWalls.hpp, per object layer) to the support generators' blocker
+    // layers, so the overhangs the walls hold get no other support (owner D3 a). No-op unless
+    // fin_walls_active(); call it before a site expands its blockers.
+    void                        append_fin_wall_blockers(std::vector<Polygons> &blockers) const;
+    // The fin walls of this object, planned and sliced with nothing but support blockers in the way (null
+    // unless fin_walls_active()). Kept while the support step runs, so the generators, the displacement and
+    // the emission read one plan; computed afresh at any other time (the slice-time surface classifier).
+    std::shared_ptr<const fins::WallPlan> fin_wall_plan() const;
     // Stabilizers or fins: support-role extrusions with the support filament (never the interface
     // filament) whether or not supports are on.
     bool                        has_support_addons()    const { return has_support_addons(m_config); }
@@ -1000,6 +1017,8 @@ private:
     ExtrusionEntityCollection               m_skirt;
 
     PrintObject*                            m_shared_object{ nullptr };
+    // The fin walls' plan, held only while posSupportMaterial runs (fin_wall_plan()).
+    std::shared_ptr<const fins::WallPlan>   m_fin_wall_plan;
 
     
     // SoftFever

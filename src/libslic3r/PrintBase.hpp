@@ -188,7 +188,11 @@ public:
         SlicingRibsRefused,
         SlicingRibsLost,
         SlicingRibsPaintUnreachable,
-        SlicingRibsByObjectFootprint
+        SlicingRibsByObjectFootprint,
+        // Overhang fin walls (Support/FinWalls.hpp): overhang area no wall holds with supports off, and walls or tines left
+        // out where other support prints. Raised in posSupportMaterial; appended, one id each.
+        SlicingFinWallsBare,
+        SlicingFinWallsLost
     };
 
     typedef size_t TimeStamp;

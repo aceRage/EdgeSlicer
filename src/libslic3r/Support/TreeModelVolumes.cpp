@@ -94,6 +94,8 @@ TreeModelVolumes::TreeModelVolumes(
 #else
     {
         m_anti_overhang = print_object.slice_support_blockers();
+        // Branches keep out of the overhangs the fin walls hold (Support/FinWalls.hpp). No-op with the walls off.
+        print_object.append_fin_wall_blockers(m_anti_overhang);
         TreeSupportMeshGroupSettings mesh_settings(print_object);
         const TreeSupportSettings config{ mesh_settings, print_object.slicing_parameters() };
         m_current_min_xy_dist = config.xy_min_distance;
