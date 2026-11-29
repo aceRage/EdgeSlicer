@@ -7036,6 +7036,10 @@ int CLI::run(int argc, char **argv)
                                         flush_and_exit(ret);
                                     }
                                 }
+                                // Low RAM mode (design_low_memory_slicing.md T1/T10): this plate is done, so it keeps only its
+                                // G-code and the first-layer data the 3MF export reads; the next plate slices without it.
+                                if (printer_technology == ptFFF && low_memory_mode() && part_plate->release_slice_data())
+                                    log_memory_step("cli: plate released");
                                 end_time = (long long)Slic3r::Utils::get_current_time_utc();
                                 sliced_plate_info.sliced_time = end_time - start_time;
                                 sliced_plate_info.sliced_time_with_cache = time_using_cache;

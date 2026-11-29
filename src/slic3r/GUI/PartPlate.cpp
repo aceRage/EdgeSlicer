@@ -3362,6 +3362,44 @@ void PartPlate::update_slice_result_valid_state(bool valid)
     }
 }
 
+bool PartPlate::release_slice_data()
+{
+    if (!m_slice_result_valid || m_print == nullptr || m_gcode_result == nullptr || !m_print->finished())
+        return false;
+    // Only a result whose moves came from a G-code file on disk can be released: that file brings them back.
+    if (m_gcode_result->filename.empty() || !boost::filesystem::exists(m_gcode_result->filename))
+        return false;
+    const bool layers = m_print->release_slice_data();
+    const bool moves  = m_gcode_result->release_moves();
+    if (layers || moves)
+        BOOST_LOG_TRIVIAL(info) << "Low RAM mode: plate " << (m_plate_index + 1) << " released" << (layers ? " its layers" : "")
+                                << (layers && moves ? " and" : "") << (moves ? " its G-code moves" : "") << ", "
+                                << get_available_memory_description();
+    return layers || moves;
+}
+
+bool PartPlate::reload_released_moves()
+{
+    if (m_gcode_result == nullptr || !m_gcode_result->moves_released)
+        return true;
+    if (m_slice_result_valid && m_print != nullptr && m_print->finished()) {
+        wxBusyCursor busy;
+        if (m_print->reload_gcode_moves(m_gcode_result) && !m_gcode_result->moves.empty()) {
+            BOOST_LOG_TRIVIAL(info) << "Low RAM mode: plate " << (m_plate_index + 1) << " re-read " << m_gcode_result->moves.size()
+                                    << " moves from " << m_gcode_result->filename;
+            return true;
+        }
+    }
+    // The G-code file is gone (or the plate changed): the plate is unsliced now, and slicing it starts from scratch.
+    BOOST_LOG_TRIVIAL(warning) << "Low RAM mode: plate " << (m_plate_index + 1) << " cannot re-read its moves from "
+                               << m_gcode_result->filename << ", it needs slicing again";
+    m_gcode_result->moves_released = false;
+    if (m_print != nullptr && m_print->finished())
+        m_print->set_gcode_file_invalidated();
+    update_slice_result_valid_state(false);
+    return false;
+}
+
 //update current slice context into backgroud slicing process
 void PartPlate::update_slice_context(BackgroundSlicingProcess & process)
 {

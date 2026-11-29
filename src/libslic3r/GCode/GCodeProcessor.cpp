@@ -741,6 +741,17 @@ void GCodeProcessor::UsedFilaments::process_caches(GCodeProcessor* processor)
     process_total_volume_cache(processor);
 }
 
+bool GCodeProcessorResult::release_moves()
+{
+    std::lock_guard<std::mutex> lock(result_mutex);
+    if (moves.empty())
+        return false;
+    clear_and_shrink(moves);
+    clear_and_shrink(lines_ends);
+    moves_released = true;
+    return true;
+}
+
 #if ENABLE_GCODE_VIEWER_STATISTICS
 void GCodeProcessorResult::reset() {
     //BBS: add mutex for protection of gcode result
@@ -779,6 +790,7 @@ void GCodeProcessorResult::reset() {
     // moves and lines_ends grow with the print: free them, as no reset result reuses the capacity.
     clear_and_shrink(moves);
     clear_and_shrink(lines_ends);
+    moves_released = false;
     plate_mass = {};
     object_masses.clear();
     body_masses.clear();

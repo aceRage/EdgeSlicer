@@ -99,6 +99,24 @@ Peak commit when slicing starts (`memory step` lines, `--debug 4`): interlock **
 
   The showcase slicing peak is mostly per-thread scratch: −34 % at 4 threads, −38 % at 2. An 8 GB / 8-thread PC gets a cap of 4 from the formula.
 
+### 2.1c PR 2: per-plate release (2026-11-28)
+
+**What it does.** `Print::release_slice_data()` frees every object's layers and support layers once the plate's G-code is exported, and marks every step undone except `psGCodeExport`. That is the state of a plate whose G-code came from a 3MF, which the GUI already handles. `GCodeProcessorResult::release_moves()` drops `moves` and `lines_ends` and sets `moves_released`; `has_slice_moves()` replaces the "empty moves = unsliced" checks.
+- **Kept:** the G-code file, the statistics, the tool ordering, the wipe tower data, the conflict result, and each object's first-layer bbox, area and height (`get_first_layer_bbox()` returns them after a release, so `plate_N.json` is unchanged).
+- **Shared objects** are detached (`clear_shared_object()`) before the owners' layers are deleted.
+- **CLI:** after each plate's export (and `--export-slicedata`). **GUI:** in `Plater::select_plate`, the plate left behind (slice-all switches plates the same way). The preview, the Showcase toolpaths and the plate switch re-read the moves with `reload_gcode_moves()`; if the file is gone, the plate turns unsliced. An edit invalidates the export, and the plate slices again from `posSlice`.
+
+**Measured** (CLI, `tests/measure_lowram.ps1`, peak commit, same PC):
+
+| Run | `_baseline` f795f8c8d7 | PR 2, Normal | PR 2, Low RAM |
+|---|---|---|---|
+| `missingbrim_plate1.3mf` all 10 plates | 2,036 MB | 2,071 MB | **1,341 MB** |
+| `interlock_test.3mf` all plates | 1,274 MB | 1,270 MB | **1,181 MB** |
+
+The missingbrim target (≤ 1,300 MB) is missed by about 3 %. A `--debug 4` run shows a per-plate residue: private bytes at each "cli: plate released" step climb from 849 MB (plate 1) to 1,220 MB (plate 10), about 40 MB per plate after the release (592 MB before plate 1). Candidates: the wipe tower / tool ordering / skirt and brim data kept on each Print, the first-layer slices, and heap high-water. Finding it is the next step before PR 2b.
+
+**Guard threshold (T11) changed.** PR 1's uncapped 15 % of RAM warned whenever less than 9.6 GB was available on a 64 GB PC, far from running out, and stopped hub slices at 1.2 GB on 8 GB. It is now max(512 MB, min(10 % of RAM, 1 GiB)): 512 MB on 4 GB, 819 MB on 8 GB, 1 GiB from about 10 GB up.
+
 ### 2.2 Ranked consumers (code-reading estimates where not measured)
 
 The memory falls into two classes:
@@ -159,7 +177,7 @@ Every technique belongs to one of two classes:
 | T12 | **Find and bound the pre-slice spike (#0).**
 - **Step 1, instrumentation.** `log_memory_info()` after the 3MF parse, the merge, mesh repair/statistics, preset load and `Print::apply`.
 - **Step 2, the fix.** Bound whatever owns the spike. Serialising the sub-model `parallel_for` (`bbs_3mf.cpp:2139`) helps only multi-file models such as zephyra. | A (if the fix only changes load order or lifetimes) | Unknown until step 1: up to about 800 MB on interlock if the spike is avoidable | Probably a slower load of big projects | None for G-code if the loaded model is identical (tested) | S (instrumentation), then unknown |
-| T11 | Earlier memory guard: in Low RAM mode, raise the guard threshold from 512 MB to about 15 % of RAM, so the user is warned before the OS pages | A | Prevents crashes rather than saving memory | None | None | XS |
+| T11 | Earlier memory guard: in Low RAM mode, raise the guard threshold from 512 MB to max(512 MB, min(10 % of RAM, 1 GiB)), so the user is warned before the OS pages. (PR 1 shipped an uncapped 15 %, which warned at 9.6 GB on a 64 GB PC; PR 2 changed it, see 2.1c.) | A | Prevents crashes rather than saving memory | None | None | XS |
 
 *A\* = expected identity-safe, but proven only by the gate (T6).*
 
@@ -189,7 +207,7 @@ What it changes, and identity:
 | T4: undo budget `min(RAM/20, 256 MB)` | Yes |
 | T5: background and auto slice forced off (the checkboxes show greyed, with a note) | Yes |
 | T6: TBB workers capped at `max(2, min(cores, RAM_GB/2))` | Expected yes; **gated** at 1/2/4 workers before it ships |
-| T11: memory guard threshold max(512 MB, 15 % RAM) | Yes |
+| T11: memory guard threshold max(512 MB, min(10 % RAM, 1 GiB)) | Yes |
 | T12: the pre-slice spike fix, once identified | Yes only if the loaded model is identical (tested) |
 | T7/T8 (phase 3, only if phases 1-2 are not enough) | Only if the audit and gate prove it; otherwise not shipped |
 
