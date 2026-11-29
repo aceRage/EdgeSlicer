@@ -115,7 +115,7 @@ Peak commit when slicing starts (`memory step` lines, `--debug 4`): interlock **
 
 The missingbrim target (≤ 1,300 MB) is missed by about 3 %; the peak is now the largest plate plus the project and presets.
 
-**Guard threshold (T11) changed.** PR 1's uncapped 15 % of RAM warned below 9.6 GB available on a 64 GB PC ("available" is the smaller of free physical memory and free commit) and stopped hub slices at 1.2 GB on 8 GB. It is now max(512 MB, min(10 % of RAM, 1 GiB)): 512 MB on 4 GB, 819 MB on 8 GB, 1 GiB from about 10 GB up.
+**Guard threshold (T11) changed.** PR 1's uncapped 15 % of RAM warned whenever less than 9.6 GB was available on a 64 GB PC, far from running out, and stopped hub slices at 1.2 GB on 8 GB. It is now max(512 MB, min(10 % of RAM, 1 GiB)): 512 MB on 4 GB, 819 MB on 8 GB, 1 GiB from about 10 GB up.
 
 ### 2.2 Ranked consumers (code-reading estimates where not measured)
 

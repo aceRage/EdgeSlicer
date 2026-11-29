@@ -30724,8 +30724,10 @@ int Plater::select_plate(int plate_index, bool need_slice)
         p->partplate_list.update_slice_context_to_current_plate(p->background_process);
         // Low RAM mode (design_low_memory_slicing.md T1/T2/T10): the sliced plate left behind keeps only its G-code,
         // so the memory follows the plate shown, not every plate sliced so far ("slice all" switches plates the same
-        // way). Nothing is processing it: the background process is idle and now points at the new plate.
-        if (plate_left != nullptr && plate_left != p->partplate_list.get_curr_plate() && low_ram_mode_from_config())
+        // way). Nothing is processing it: the background process is idle and now points at the new plate, and no UI
+        // job is running (seam auto-paint reads a sliced plate's layers on the worker thread).
+        if (plate_left != nullptr && plate_left != p->partplate_list.get_curr_plate() && p->m_worker.is_idle() &&
+            low_ram_mode_from_config())
             plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
