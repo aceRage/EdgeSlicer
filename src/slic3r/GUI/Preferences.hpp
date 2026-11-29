@@ -106,6 +106,12 @@ public:
     wxWindow *   m_gcode_archive_dir_item      = {nullptr};
     ::TextInput *m_gcode_archive_max_textinput = {nullptr};
     ::CheckBox * m_legacy_networking_ckeckbox     = {nullptr};
+    // Low RAM mode PR 3 (D5): "Auto slice after changes" shows greyed and off while Memory use means Low RAM.
+    ::CheckBox *  m_auto_reslice_checkbox = {nullptr};
+    ::TextInput * m_auto_reslice_delay    = {nullptr};
+    wxStaticText *m_auto_reslice_title    = {nullptr};
+    wxString      m_auto_reslice_tooltip;
+    void          update_auto_reslice_for_memory_mode(const std::string &memory_mode_value);
 
     wxString m_developer_mode_def;
     wxString m_internal_developer_mode_def;

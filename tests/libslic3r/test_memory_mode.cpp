@@ -105,6 +105,33 @@ TEST_CASE("Memory guard threshold: 512 MB, or max(512 MB, min(10 % of RAM, 1 GiB
     CHECK(memory_guard_threshold_for_mode(true, 0, def) == def);
 }
 
+// Low RAM mode PR 3 (D7): the undo / redo budget.
+TEST_CASE("Undo budget: min(10 % of RAM, 1 GiB), or min(5 % of RAM, 256 MiB) in Low RAM", "[LowRam][UndoRedo]")
+{
+    REQUIRE(NORMAL_UNDO_CAP_BYTES == 1 * GiB);
+    REQUIRE(LOW_RAM_UNDO_CAP_BYTES == 256 * MiB);
+    // Normal is the undo stack's own default, min(RAM / 10, 1 GiB) (UndoRedo.cpp StackImpl).
+    CHECK(undo_memory_limit_for_mode(false, 4 * GiB) == 4 * GiB / 10);
+    CHECK(undo_memory_limit_for_mode(false, 8 * GiB) == 8 * GiB / 10);
+    CHECK(undo_memory_limit_for_mode(false, 16 * GiB) == 1 * GiB);
+    CHECK(undo_memory_limit_for_mode(false, 64 * GiB) == 1 * GiB);
+    // Low RAM: 5 %, capped at 256 MiB from about 5 GiB of RAM up.
+    CHECK(undo_memory_limit_for_mode(true, 4 * GiB) == 4 * GiB / 20);   // 205 MB
+    CHECK(undo_memory_limit_for_mode(true, 5 * GiB) == 256 * MiB);
+    CHECK(undo_memory_limit_for_mode(true, 8 * GiB) == 256 * MiB);
+    CHECK(undo_memory_limit_for_mode(true, 64 * GiB) == 256 * MiB);
+    CHECK(undo_memory_limit_for_mode(true, 0) == 0);
+    for (uint64_t ram : { 2 * GiB, 4 * GiB, 8 * GiB, 16 * GiB, 64 * GiB }) {
+        INFO("RAM " << ram / MiB << " MiB");
+        CHECK(undo_memory_limit_for_mode(true, ram) < undo_memory_limit_for_mode(false, ram));
+    }
+
+    // The config value read the way the GUI reads it (no process-wide state).
+    CHECK(low_memory_mode_for_config_value("low"));
+    CHECK_FALSE(low_memory_mode_for_config_value("normal"));
+    CHECK(low_memory_mode_for_config_value("") == resolve_low_memory(MemoryMode::Auto, uint64_t(total_physical_memory())));
+}
+
 TEST_CASE("The CLI's --memory-mode and --max-slicing-threads set the process-wide state", "[LowRam]")
 {
     // What CLI::setup() does with --memory-mode low / normal / auto.
