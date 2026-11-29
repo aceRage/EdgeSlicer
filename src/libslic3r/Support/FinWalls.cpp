@@ -14,6 +14,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -25,6 +26,9 @@ namespace Slic3r {
 namespace fins {
 
 // --- settings and overhangs -----------------------------------------------------------------------
+
+static std::atomic<size_t> s_wall_plans{ 0 };
+size_t wall_plan_count() { return s_wall_plans.load(); }
 
 WallSettings WallSettings::from_config(const PrintObjectConfig &cfg, double support_line_width)
 {
@@ -366,7 +370,78 @@ static void split_rim(const Polyline &line, bool closed, Polylines &out)
     finish();
 }
 
-void place_walls(const std::vector<FinLayer> &layers, const WallSettings &st, const std::vector<double> &offsets, WallPlan &plan)
+// The distance (mm) from `pt` to the polyline.
+static double distance_mm(const Polyline &pl, const Point &pt)
+{
+    double d = std::numeric_limits<double>::max();
+    if (pl.points.size() == 1)
+        d = unscaled((pl.points.front() - pt).cast<double>().norm());
+    for (const Line &l : pl.lines())
+        d = std::min(d, unscaled(l.distance_to(pt)));
+    return d;
+}
+
+// A wall under a fin spot painted on a downward face (D8): along the long axis of the part's outline at the
+// underside's layer, at most the spacing long, half a wall inside that outline. False when the spot lies on no layer
+// outline (painted on a face the slices do not have).
+static bool painted_wall(const std::vector<FinLayer> &layers, const WallSettings &st, const stabilizers::PaintedSpot &spot, FinWall &w)
+{
+    const Vec2d pos(spot.pos.x(), spot.pos.y());
+    const Point pt   = to_point(pos);
+    const double half = 0.5 * st.fin.thickness;
+    // The underside's layer: the first above the spot whose outline has the spot (within 1 mm).
+    size_t L = layers.size();
+    for (size_t i = 1; i < layers.size(); ++i) {
+        if (layers[i].print_z <= spot.pos.z() + EPSILON)
+            continue;
+        if (layers[i].print_z > spot.pos.z() + 1. + layers[i].height)
+            break;
+        if (layers[i].islands != nullptr &&
+            std::any_of(layers[i].islands->begin(), layers[i].islands->end(),
+                        [&pt](const ExPolygon &e) { return e.contains(pt) || unscaled((e.point_projection(pt) - pt).cast<double>().norm()) < 1.; })) {
+            L = i;
+            break;
+        }
+    }
+    if (L >= layers.size())
+        return false;
+    // The outline piece the spot is on.
+    const ExPolygon *own = nullptr;
+    double           best = std::numeric_limits<double>::max();
+    for (const ExPolygon &e : *layers[L].islands) {
+        const double d = e.contains(pt) ? 0. : unscaled((e.point_projection(pt) - pt).cast<double>().norm());
+        if (d < best) {
+            best = d;
+            own  = &e;
+        }
+    }
+    if (own == nullptr)
+        return false;
+    const Vec2d      n         = minor_axis_of(ExPolygons{ *own });
+    const Vec2d      along(n.y(), -n.x());
+    const double     half_len  = std::max(0.5 * st.spacing, 0.5 * WALL_MIN_LENGTH);
+    const ExPolygons inside    = offset_ex(*own, -scaled<float>(half));
+    const Polylines  pieces    = intersection_pl(Polylines{ Polyline(to_point(pos - along * half_len), to_point(pos + along * half_len)) }, inside);
+    const Polyline  *pick      = nullptr;
+    best = std::numeric_limits<double>::max();
+    for (const Polyline &pl : pieces) {
+        const double d = distance_mm(pl, pt);
+        if (d < best && unscaled(pl.length()) >= 1.) {
+            best = d;
+            pick = &pl;
+        }
+    }
+    if (pick == nullptr || best > 1.)
+        return false;
+    w.centre  = *pick;
+    w.painted = true;
+    w.spot    = spot.pos;
+    w.top_z   = layers[L].print_z;
+    return true;
+}
+
+void place_walls(const std::vector<FinLayer> &layers, const WallSettings &st, const std::vector<double> &offsets, WallPlan &plan,
+                 const std::vector<stabilizers::PaintedSpot> *painted)
 {
     plan.overhangs = detect_overhangs(layers, offsets);
     plan.regions   = overhang_regions(layers, plan.overhangs, offsets);
@@ -432,6 +507,31 @@ void place_walls(const std::vector<FinLayer> &layers, const WallSettings &st, co
                 add(std::move(pl), false, true);
         }
     }
+    // Fin spots painted on downward faces (D8): a wall under each, unless an automatic wall already stands within half
+    // the spacing of it and reaches its height.
+    if (painted != nullptr) {
+        const size_t n_auto = plan.walls.size();
+        for (const stabilizers::PaintedSpot &spot : *painted) {
+            if (! is_downward_spot(spot))
+                continue;
+            ++plan.report.painted;
+            const Point pt = to_point(Vec2d(spot.pos.x(), spot.pos.y()));
+            if (std::any_of(plan.walls.begin(), plan.walls.begin() + n_auto, [&](const FinWall &w) {
+                    return w.top_z >= spot.pos.z() - EPSILON && distance_mm(w.centre, pt) < 0.5 * st.spacing;
+                })) {
+                ++plan.report.painted_on_auto;
+                continue;
+            }
+            FinWall w;
+            w.region = plan.regions.size();
+            if (! painted_wall(layers, st, spot, w)) {
+                plan.report.painted_unreachable.push_back(spot.pos);
+                continue;
+            }
+            plan.walls.push_back(std::move(w));
+            ++plan.report.painted_placed;
+        }
+    }
     plan.tine_layers = top > 0. ? tine_layers(layers, st.fin, top) : std::vector<size_t>();
 }
 
@@ -459,7 +559,8 @@ static double wall_half_at(const WallSettings &st, double z)
 
 std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const WallSettings &st, const WallPlan &plan,
                                    const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
-                                   WallReport *report, const std::function<void()> &throw_if_canceled)
+                                   WallReport *report, const std::function<void()> &throw_if_canceled,
+                                   const std::vector<ExPolygons> *clip_in)
 {
     const size_t           n = layers.size();
     std::vector<WallSlice> out(n);
@@ -473,7 +574,10 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
         max_top = std::max(max_top, wall.top_z);
 
     // By the layers' bottoms: the space under a ceiling is the gap rounded up to whole layers (D6).
-    const std::vector<ExPolygons> clip     = part_clearance(layers, st.fin.gap, true);
+    std::vector<ExPolygons>        clip_own;
+    if (clip_in == nullptr || clip_in->size() != n)
+        clip_own = part_clearance(layers, st.fin.gap, true);
+    const std::vector<ExPolygons> &clip     = clip_in != nullptr && clip_in->size() == n ? *clip_in : clip_own;
     const std::vector<ExPolygons> keep_out = grown_obstacles(n, obstacles, w);
     // The tip zone of a layer: what the part takes from a wall on the layers up to WALL_TIP_HEIGHT above it.
     std::vector<ExPolygons> tip_zone(n);
@@ -507,6 +611,8 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
             }
         }
         const Fin tine_fin = wall.tined ? row_fin(wall) : Fin();
+        // A painted wall must reach up to under its spot (the fins' rule: within 2 mm).
+        bool reached = ! wall.painted;
         auto band_at = [&](size_t i, ExPolygons &b) {
             const double z = layers[i].print_z;
             if (z > wall.top_z + EPSILON)
@@ -541,6 +647,8 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
                 return;
             if (i == 0 && report != nullptr)
                 ++report->walls_standing;
+            if (wall.painted && layers[i].print_z >= wall.spot.z() - 2. - EPSILON)
+                reached = true;
             expolygons_append(o.body, std::move(body));
             polylines_append(o.tips, std::move(tips));
             expolygons_append(o.tip_areas, std::move(tip_area));
@@ -562,6 +670,8 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
             }
         };
         slice_band(layers, clip, keep_out, w, band_at, nullptr, on_layer);
+        if (! reached && report != nullptr)
+            report->painted_unreachable.push_back(wall.spot);
     }
     for (WallSlice &s : out) {
         if (s.body.size() > 1)
@@ -623,15 +733,40 @@ std::vector<ExPolygons> held_areas(const std::vector<FinLayer> &layers, const Wa
 
 WallPlan plan_walls(const std::vector<FinLayer> &layers, const WallSettings &st, const std::vector<double> &offsets,
                     const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
-                    const std::function<void()> &throw_if_canceled)
+                    const std::function<void()> &throw_if_canceled,
+                    const std::vector<stabilizers::PaintedSpot> *painted, const std::vector<ExPolygons> *fin_obstacles)
 {
     WallPlan plan;
     if (! st.on() || layers.size() < 2)
         return plan;
-    place_walls(layers, st, offsets, plan);
+    ++s_wall_plans;
+    place_walls(layers, st, offsets, plan, painted);
     if (throw_if_canceled)
         throw_if_canceled();
-    plan.slices    = slice_walls(layers, st, plan, obstacles, blockers, &plan.report, throw_if_canceled);
+    plan.clip = part_clearance(layers, st.fin.gap, true);
+    // The edge fins on the same object are obstacles like the blocker volumes (one plan for both): count what they
+    // take against the walls sliced without them.
+    const bool with_fins = fin_obstacles != nullptr && std::any_of(fin_obstacles->begin(), fin_obstacles->end(), [](const ExPolygons &f) { return ! f.empty(); });
+    std::vector<ExPolygons> all_obstacles;
+    if (with_fins) {
+        WallReport free_report = plan.report;
+        free_report.painted_unreachable.clear();
+        slice_walls(layers, st, plan, obstacles, blockers, &free_report, throw_if_canceled, &plan.clip);
+        const size_t n = layers.size();
+        all_obstacles.assign(n, ExPolygons());
+        for (size_t i = 0; i < n; ++i) {
+            if (obstacles != nullptr && i < obstacles->size())
+                all_obstacles[i] = (*obstacles)[i];
+            if (i < fin_obstacles->size() && ! (*fin_obstacles)[i].empty()) {
+                expolygons_append(all_obstacles[i], (*fin_obstacles)[i]);
+                all_obstacles[i] = union_ex(all_obstacles[i]);
+            }
+        }
+        plan.slices = slice_walls(layers, st, plan, &all_obstacles, blockers, &plan.report, throw_if_canceled, &plan.clip);
+        plan.report.walls_lost_to_fins = free_report.walls_standing > plan.report.walls_standing ? free_report.walls_standing - plan.report.walls_standing : 0;
+        plan.report.tines_lost_to_fins = free_report.tines > plan.report.tines ? free_report.tines - plan.report.tines : 0;
+    } else
+        plan.slices = slice_walls(layers, st, plan, obstacles, blockers, &plan.report, throw_if_canceled, &plan.clip);
     plan.footprint = wall_footprints(plan.slices);
     plan.held      = held_areas(layers, st, plan.slices);
     // What no wall holds.
@@ -676,7 +811,13 @@ std::shared_ptr<WallPlan> plan_fin_walls(const PrintObject &object, const std::f
     const std::vector<FinLayer> layers = layers_of(object);
     std::vector<ExPolygons>     volumes, painted;
     fin_blockers(object, volumes, painted);
-    return std::make_shared<WallPlan>(plan_walls(layers, wall_settings_of(object), overhang_offsets(object), &volumes, &painted, throw_if_canceled));
+    // Fin spots painted on downward faces ask for walls (D8), whether or not the edge fins are on.
+    std::vector<stabilizers::PaintedSpot> spots = painted_fin_spots(object);
+    spots.erase(std::remove_if(spots.begin(), spots.end(), [](const stabilizers::PaintedSpot &s) { return ! is_downward_spot(s); }), spots.end());
+    // The edge fins' footprint, from the support step's one fin plan.
+    const std::shared_ptr<const FinStepPlan> fin_step = object.fin_step_plan(throw_if_canceled);
+    return std::make_shared<WallPlan>(plan_walls(layers, wall_settings_of(object), overhang_offsets(object), &volumes, &painted, throw_if_canceled,
+                                                 &spots, fin_step != nullptr ? &fin_step->footprint : nullptr));
 }
 
 } // namespace fins
@@ -701,6 +842,7 @@ fins::WallReport generate_fin_wall_supports(PrintObject &object, const std::func
     report.tines            = 0;
     report.tines_skipped    = 0;
     report.blocked          = 0;
+    report.painted_unreachable.clear();
     if (plan->walls.empty())
         return report;
     throw_if_canceled();
@@ -721,10 +863,15 @@ fins::WallReport generate_fin_wall_supports(PrintObject &object, const std::func
         expolygons_append(o, obstacles[i]);
         obstacles[i] = union_ex(o);
     }
-    std::vector<fins::WallSlice> slices = fins::slice_walls(layers, st, *plan, &obstacles, &blockers, &report, throw_if_canceled);
-    // What the other support took, against the plan (sliced with the blockers only).
-    report.walls_lost = plan->report.walls_standing > report.walls_standing ? plan->report.walls_standing - report.walls_standing : 0;
-    report.tines_lost = plan->report.tines > report.tines ? plan->report.tines - report.tines : 0;
+    // The edge fins print already (they are in support_coverage), so the walls keep out of them here too.
+    std::vector<fins::WallSlice> slices = fins::slice_walls(layers, st, *plan, &obstacles, &blockers, &report, throw_if_canceled, &plan->clip);
+    // What the other support took, against the plan (sliced with the blockers and the fins' footprint), plus what the
+    // fins took at planning.
+    report.walls_lost = (plan->report.walls_standing > report.walls_standing ? plan->report.walls_standing - report.walls_standing : 0) +
+                        plan->report.walls_lost_to_fins;
+    report.tines_lost = (plan->report.tines > report.tines ? plan->report.tines - report.tines : 0) + plan->report.tines_lost_to_fins;
+    // The painted spots out of reach are the plan's (the live slicing only loses walls, counted above).
+    report.painted_unreachable = plan->report.painted_unreachable;
 
     // How far the walls reach beyond the object's own footprint.
     {

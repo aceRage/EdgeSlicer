@@ -20,6 +20,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Support/FinWalls.hpp"
 #include "libslic3r/Support/Fins.hpp"
+#include "libslic3r/Support/Stabilizers.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
@@ -547,6 +548,7 @@ TEST_CASE("Fin walls: an independent support layer height never prints twice whe
     REQUIRE(! po.support_layers().empty());
     const InterplayResult r = check_interplay(po);
     CHECK(r.near_walls < 1.);
+    CHECK(r.held_supported < 1.);
     CHECK(r.duplicate_z == 0);
     // The walls' own extrusions are on object layers, with the object layer's height.
     const std::shared_ptr<const fins::WallPlan> plan = po.fin_wall_plan();
@@ -610,4 +612,233 @@ TEST_CASE("Fin walls: blockers and the raft", "[SupportMaterial][Fins][FinWalls]
         CHECK(has_warning(b.po(), PrintStateBase::SlicingFinsRefused));
         CHECK(b.po().fin_wall_plan() == nullptr);
     }
+}
+
+// --- PR 2: interplay hardening -------------------------------------------------------------------------
+
+namespace {
+
+// A post 10 mm wide with a 5 mm ledge at z 10-12: at a threshold of 1 degree (an offset of 11 mm a layer) it is no
+// overhang, so Auto places nothing there.
+ExPolygons narrow_ledge_section(double z)
+{
+    return z < 10. ? ExPolygons{ rect(0., 0., 10., 30.) } : z < 12. ? ExPolygons{ rect(0., 0., 15., 30.) } : ExPolygons{};
+}
+
+// Two ledges on a post: a 10 mm one at z 8-10 and a 20 mm one at z 18-20 over it.
+ExPolygons two_ledges_section(double z)
+{
+    if (z >= 20.)
+        return {};
+    if (z >= 18.)
+        return ExPolygons{ rect(0., 0., 30., 30.) };
+    if (z >= 8. && z < 10.)
+        return ExPolygons{ rect(0., 0., 20., 30.) };
+    return ExPolygons{ rect(0., 0., 10., 30.) };
+}
+
+stabilizers::PaintedSpot downward_spot(double x, double y, double z)
+{
+    return { Vec3d(x, y, z), Vec3d(0., 0., -1.) };
+}
+
+} // namespace
+
+TEST_CASE("Fin walls: a fin spot painted on a downward face becomes a wall, only with the walls on", "[SupportMaterial][Fins][FinWalls]")
+{
+    const Synth s = synth(uniform(12., 0.2), narrow_ledge_section);
+    const std::vector<stabilizers::PaintedSpot> spots{ downward_spot(12.5, 15., 10.) };
+    const std::vector<double> offsets = fins::overhang_offsets(s.layers, 1.);
+    SECTION("walls on: a wall under the spot, holding it")
+    {
+        const fins::WallSettings st   = auto_walls();
+        const fins::WallPlan     none = fins::plan_walls(s.layers, st, offsets, nullptr, nullptr, {});
+        CHECK(none.walls.empty());
+        const fins::WallPlan plan = fins::plan_walls(s.layers, st, offsets, nullptr, nullptr, {}, &spots);
+        CHECK(plan.report.painted == 1);
+        CHECK(plan.report.painted_placed == 1);
+        CHECK(plan.report.painted_unreachable.empty());
+        REQUIRE(plan.walls.size() == 1);
+        CHECK(plan.walls.front().painted);
+        CHECK(plan.report.walls_standing == 1);
+        check_clear_of_part(s, st, plan.slices);
+        const size_t c = ceiling_layer(s, 10.5);
+        REQUIRE(c < s.layers.size());
+        const Point spot_pt(scaled(12.5), scaled(15.));
+        CHECK(std::any_of(plan.held[c].begin(), plan.held[c].end(), [&](const ExPolygon &e) { return e.contains(spot_pt); }));
+        // Its top one whole-layer gap under the ledge.
+        const double top = wall_top(s, plan.slices, c);
+        CHECK_THAT(s.layers[c].print_z - s.layers[c].height - top, WithinAbs(0.2, 1e-6));
+    }
+    SECTION("walls on, an automatic wall already there: no second wall")
+    {
+        const Synth          l    = synth(uniform(12., 0.2), ledge_section);
+        const std::vector<stabilizers::PaintedSpot> on_ledge{ downward_spot(20., 15., 10.) };
+        const fins::WallPlan a    = fins::plan_walls(l.layers, auto_walls(), fins::overhang_offsets(l.layers, 30.), nullptr, nullptr, {});
+        const fins::WallPlan b    = fins::plan_walls(l.layers, auto_walls(), fins::overhang_offsets(l.layers, 30.), nullptr, nullptr, {}, &on_ledge);
+        CHECK(b.report.painted_on_auto == 1);
+        CHECK(b.walls.size() == a.walls.size());
+    }
+    SECTION("over a lower ledge the bed is out of reach: reported")
+    {
+        const Synth          t    = synth(uniform(20., 0.2), two_ledges_section);
+        const std::vector<stabilizers::PaintedSpot> high{ downward_spot(15., 15., 18.) };
+        const fins::WallPlan plan = fins::plan_walls(t.layers, auto_walls(), fins::overhang_offsets(t.layers, 1.), nullptr, nullptr, {}, &high);
+        CHECK(plan.report.painted == 1);
+        CHECK(plan.report.painted_unreachable.size() == 1);
+    }
+    SECTION("the edge fins: unreachable as before with the walls off, left to the walls with them on")
+    {
+        fins::FinSettings fst;
+        fst.mode = sfmPainted;
+        fins::FinReport off_rep, on_rep;
+        fins::plan_fins(s.layers, fst, spots, &off_rep);
+        CHECK(off_rep.unreachable.size() == 1);
+        CHECK(off_rep.painted_to_walls == 0);
+        fst.downward_to_walls = true;
+        fins::plan_fins(s.layers, fst, spots, &on_rep);
+        CHECK(on_rep.unreachable.empty());
+        CHECK(on_rep.painted_to_walls == 1);
+        // A spot on a top face is still the fins' to report.
+        const std::vector<stabilizers::PaintedSpot> up{ { Vec3d(12.5, 15., 12.), Vec3d(0., 0., 1.) } };
+        fins::FinReport up_rep;
+        fins::plan_fins(s.layers, fst, up, &up_rep);
+        CHECK(up_rep.unreachable.size() == 1);
+    }
+}
+
+TEST_CASE("Fin walls: what the edge fins take is counted, not lost silently", "[SupportMaterial][Fins][FinWalls]")
+{
+    const Synth              s  = synth(uniform(12., 0.2), ledge_section);
+    const fins::WallSettings st = auto_walls();
+    const std::vector<double> offsets = fins::overhang_offsets(s.layers, 30.);
+    const fins::WallPlan     free_plan = fins::plan_walls(s.layers, st, offsets, nullptr, nullptr, {});
+    REQUIRE(free_plan.report.walls_standing > 0);
+    // A fin footprint over the whole space under the ledge.
+    const std::vector<ExPolygons> fins_foot(s.layers.size(), ExPolygons{ rect(10.3, -1., 31., 31.) });
+    const fins::WallPlan plan = fins::plan_walls(s.layers, st, offsets, nullptr, nullptr, {}, nullptr, &fins_foot);
+    CHECK(plan.report.walls_standing == 0);
+    CHECK(plan.report.walls_lost_to_fins == free_plan.report.walls_standing);
+    // A fin footprint elsewhere takes nothing, and the walls are those of the plan without fins.
+    const std::vector<ExPolygons> far_foot(s.layers.size(), ExPolygons{ rect(-20., -20., -10., -10.) });
+    const fins::WallPlan same = fins::plan_walls(s.layers, st, offsets, nullptr, nullptr, {}, nullptr, &far_foot);
+    CHECK(same.report.walls_lost_to_fins == 0);
+    CHECK(same.report.walls_standing == free_plan.report.walls_standing);
+    CHECK_THAT(area_mm2(same.footprint[10]), WithinAbs(area_mm2(free_plan.footprint[10]), 1e-6));
+}
+
+TEST_CASE("Fin walls: edge fins and walls on one tipped part keep out of each other", "[SupportMaterial][Fins][FinWalls][slow]")
+{
+    // A cube balanced on its edge at a threshold of 50 degrees: its 45 degree undersides are overhangs, so it gets
+    // tined walls under them and edge fins beside it.
+    WallPrint p;
+    slice_part(p, Part::TiltedCube, { { "support_fins", "auto" }, { "support_threshold_angle", "50" } });
+    const PrintObject &po = p.po();
+    const std::shared_ptr<const fins::WallPlan>      walls = po.fin_wall_plan();
+    const std::shared_ptr<const fins::FinStepPlan>   fins_ = po.fin_step_plan();
+    REQUIRE(walls != nullptr);
+    REQUIRE(fins_ != nullptr);
+    CHECK(walls->report.walls_standing > 0);
+    CHECK(fins_->free_report.fins_standing > 0);
+    double wall_area = 0., fin_area = 0.;
+    for (size_t i = 0; i < walls->footprint.size() && i < fins_->footprint.size(); ++i) {
+        INFO("layer " << i);
+        wall_area += area_mm2(walls->footprint[i]);
+        fin_area += area_mm2(fins_->footprint[i]);
+        CHECK(area_mm2(intersection_ex(walls->footprint[i], fins_->footprint[i])) < 1e-3);
+    }
+    CHECK(wall_area > 10.);
+    CHECK(fin_area > 10.);
+    REQUIRE(! po.support_layers().empty());
+    // One support layer per Z.
+    const std::vector<const SupportLayer *> sls = po.support_layers().vector();
+    for (size_t k = 1; k < sls.size(); ++k)
+        CHECK(sls[k]->print_z > sls[k - 1]->print_z + EPSILON);
+}
+
+TEST_CASE("Fin walls: one fin plan and one wall plan per slice", "[SupportMaterial][Fins][FinWalls]")
+{
+    auto check = [](const Settings &extra) {
+        const size_t fins0 = fins::fin_plan_count(), walls0 = fins::wall_plan_count();
+        WallPrint    p;
+        slice_part(p, Part::Ledge, extra);
+        // Read before anything after the slice plans afresh.
+        CHECK(fins::fin_plan_count() - fins0 == 1);
+        CHECK(fins::wall_plan_count() - walls0 == 1);
+        REQUIRE(! p.po().support_layers().empty());
+    };
+    SECTION("supports off")
+    {
+        check({ { "support_fins", "auto" } });
+    }
+    SECTION("organic tree supports")
+    {
+        check({ { "support_fins", "auto" }, { "enable_support", "1" }, { "support_type", "tree(auto)" }, { "support_style", "tree_organic" } });
+    }
+}
+
+TEST_CASE("Fin walls: a height range keeps the whole-layer gap of its own layers", "[SupportMaterial][Fins][FinWalls]")
+{
+    WallPrint p;
+    slice_part(p, Part::Ledge, {}, [](ModelObject &o) {
+        DynamicPrintConfig range;
+        range.set_key_value("layer_height", new ConfigOptionFloat(0.1));
+        o.layer_config_ranges[t_layer_height_range{ 5., 11. }].assign_config(std::move(range));
+    });
+    const PrintObject &po = p.po();
+    const std::shared_ptr<const fins::WallPlan> plan = po.fin_wall_plan();
+    REQUIRE(plan != nullptr);
+    REQUIRE(plan->report.walls_standing > 0);
+    // The ceiling: the first layer reaching past the post.
+    const double x0 = unscaled(get_extents(po.layers().front()->lslices).min.x());
+    size_t       c  = po.layers().size();
+    for (size_t i = 0; i < po.layers().size() && c == po.layers().size(); ++i)
+        if (! po.layers()[i]->lslices.empty() && unscaled(get_extents(po.layers()[i]->lslices).max.x()) > x0 + 10.5)
+            c = i;
+    REQUIRE(c < po.layers().size());
+    double top = -1.;
+    for (size_t i = 0; i < c; ++i)
+        if (! plan->footprint[i].empty())
+            top = po.layers()[i]->print_z;
+    REQUIRE(top > 0.);
+    const double bottom = po.layers()[c]->print_z - po.layers()[c]->height;
+    double       between = 0.;
+    for (size_t i = 0; i < c; ++i)
+        if (po.layers()[i]->print_z > top + EPSILON)
+            between += po.layers()[i]->height;
+    // At 0.1 mm layers the 0.2 mm gap is exactly two layers.
+    CHECK_THAT(bottom - top, WithinAbs(between, 1e-6));
+    CHECK_THAT(bottom - top, WithinAbs(0.2, 1e-6));
+    // Every wall layer prints at an object layer's height.
+    for (size_t i = 0; i < po.layers().size(); ++i) {
+        if (plan->footprint[i].empty())
+            continue;
+        const double z = po.layers()[i]->print_z;
+        CHECK(std::any_of(po.support_layers().begin(), po.support_layers().end(),
+                          [z](const SupportLayer *sl) { return std::abs(sl->print_z - z) < EPSILON; }));
+    }
+}
+
+TEST_CASE("Fin walls: interface layers next to the walls stay off them", "[SupportMaterial][Fins][FinWalls][slow]")
+{
+    WallPrint p;
+    slice_part(p, Part::TwoLedges,
+               { { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_interface_top_layers", "3" },
+                 { "support_interface_bottom_layers", "2" } });
+    const InterplayResult r = check_interplay(p.po());
+    CHECK(r.held_supported < 1.);
+    CHECK(r.near_walls < 1.);
+    CHECK(r.duplicate_z == 0);
+}
+
+TEST_CASE("Fin walls: organic branches route around the walls", "[SupportMaterial][Fins][FinWalls][slow]")
+{
+    WallPrint p;
+    slice_part(p, Part::TwoLedges, { { "enable_support", "1" }, { "support_type", "tree(auto)" }, { "support_style", "tree_organic" } });
+    const PrintObject &po = p.po();
+    REQUIRE(! po.support_layers().empty());
+    const InterplayResult r = check_interplay(po);
+    CHECK(r.near_walls < 1.);
+    // No branch section was left floating by the cut.
+    CHECK(! has_warning(po, PrintStateBase::SlicingFinWallsTreeCut));
 }
