@@ -4,6 +4,7 @@
 #include "libslic3r.h"
 #include "Utils.hpp"
 #include "MemoryGuardPolicy.hpp"
+#include "MemoryMode.hpp"
 #include <set>
 #include <vector>
 #include <string>
@@ -715,7 +716,11 @@ protected:
         if (avail == 0)
             return;
 
-        static const size_t threshold = memory_guard_threshold_bytes(std::getenv(MEMORY_GUARD_FORCE_MB_ENV), MEM_GUARD_THRESHOLD);
+        // The env override (0 when unset) wins; otherwise 512 MB, or max(512 MB, 15 % of RAM) in Low RAM mode.
+        static const size_t forced_threshold = memory_guard_threshold_bytes(std::getenv(MEMORY_GUARD_FORCE_MB_ENV), 0);
+        static const size_t total_ram        = Slic3r::total_physical_memory();
+        const size_t threshold = forced_threshold > 0 ? forced_threshold :
+            memory_guard_threshold_for_mode(low_memory_mode(), total_ram, MEM_GUARD_THRESHOLD);
         if (avail < threshold) {
             // Require sustained low memory (2 consecutive samples = 1 second)
             // to avoid false triggers from transient OS cache fluctuations.

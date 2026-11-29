@@ -100,6 +100,7 @@ add_executable(${_TEST_NAME}_tests
 	test_status_callback_race.cpp
 	test_modifier_effect.cpp
 	test_tree_support_determinism.cpp
+	test_slicing_thread_cap.cpp
 	test_tree_support.cpp
 	test_organic_foot_gap.cpp
 	test_support_interface.cpp

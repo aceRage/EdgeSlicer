@@ -1,6 +1,7 @@
 #include "../libslic3r.h"
 #include "../Exception.hpp"
 #include "BambuExport.hpp"
+#include "LazyFaceStrings.hpp"
 #include "BambuMultiDiameter.hpp"
 #include "../Model.hpp"
 #include "../NozzleOverride.hpp"
@@ -1023,14 +1024,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         {
             std::vector<Vec3f> vertices;
             std::vector<Vec3i32> triangles;
-            std::vector<std::string> custom_supports;
-            std::vector<std::string> custom_seam;
-            std::vector<std::string> mmu_segmentation;
-            std::vector<std::string> fuzzy_skin;
+            LazyFaceStrings custom_supports;
+            LazyFaceStrings custom_seam;
+            LazyFaceStrings mmu_segmentation;
+            LazyFaceStrings fuzzy_skin;
             // One per texture displacement layer slot, each parallel to `triangles` like the masks above.
-            std::vector<std::string> texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
+            LazyFaceStrings texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
             // BBS
-            std::vector<std::string> face_properties;
+            LazyFaceStrings face_properties;
 
             bool empty() { return vertices.empty() || triangles.empty(); }
 
@@ -1049,7 +1050,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 custom_seam.clear();
                 mmu_segmentation.clear();
                 fuzzy_skin.clear();
-                for (std::vector<std::string> &slot : texture_displacement)
+                for (LazyFaceStrings &slot : texture_displacement)
                     slot.clear();
             }
         };
@@ -2155,10 +2156,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return false;
             }
 
+            log_memory_step("3mf: sub-object models parsed");
             //merge these objects into one
             for (auto obj_importer : m_object_importers) {
-                for (const IdToCurrentObjectMap::value_type&  obj : obj_importer->object_list)
-                    m_current_objects.insert({ std::move(obj.first), std::move(obj.second)});
+                // Moved, not copied (the loop used a const reference, so std::move copied): each geometry was held twice at
+                // the end of the load, until the importer was deleted.
+                for (IdToCurrentObjectMap::value_type &obj : obj_importer->object_list)
+                    m_current_objects.insert({ obj.first, std::move(obj.second) });
                 for (auto group_color : obj_importer->object_group_id_to_color)
                     m_group_id_to_color.insert(std::move(group_color));
 
@@ -2758,6 +2762,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 //        model.adjust_min_z();
 
         //BBS progress point
+        log_memory_step("3mf: objects assembled");
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format("import 3mf IMPORT_STAGE_LOADING_PLATES, m_plater_data size %1%, m_backup_path %2%\n")%m_plater_data.size() %m_backup_path;
         if (proFn) {
             proFn(IMPORT_STAGE_LOADING_PLATES, 0, 1, cb_cancel);
@@ -6287,7 +6292,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 its.vertices.assign(sub_object->geometry.vertices.begin(), sub_object->geometry.vertices.end());
 
                 // BBS
-                for (const std::string& prop_str : sub_object->geometry.face_properties) {
+                for (size_t face_idx = 0; face_idx < sub_object->geometry.face_properties.size(); ++face_idx) {
+                    const std::string &prop_str = sub_object->geometry.face_properties[face_idx];
                     FaceProperty face_prop;
                     face_prop.from_string(prop_str);
                     its.properties.push_back(face_prop);
@@ -6372,7 +6378,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 volume->fuzzy_skin_facets.shrink_to_fit();
                 volume->fuzzy_skin_facets.touch();
                 for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot) {
-                    const std::vector<std::string> &mask = sub_object->geometry.texture_displacement[slot];
+                    const LazyFaceStrings &mask = sub_object->geometry.texture_displacement[slot];
                     if (mask.empty())
                         continue; // written by a build without the feature
                     FacetsAnnotation &facets = volume->texture_displacement_facet(slot);
@@ -6552,7 +6558,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 its.vertices.assign(geometry.vertices.begin() + min_id, geometry.vertices.begin() + max_id + 1);
 
                 // BBS
-                for (const std::string prop_str : geometry.face_properties) {
+                for (size_t face_idx = 0; face_idx < geometry.face_properties.size(); ++face_idx) {
+                    const std::string &prop_str = geometry.face_properties[face_idx];
                     FaceProperty face_prop;
                     face_prop.from_string(prop_str);
                     its.properties.push_back(face_prop);
@@ -6606,7 +6613,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             volume->mmu_segmentation_facets.shrink_to_fit();
 
             for (int slot = 0; slot < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot) {
-                const std::vector<std::string> &mask = geometry.texture_displacement[slot];
+                const LazyFaceStrings &mask = geometry.texture_displacement[slot];
                 if (mask.empty())
                     continue; // written by a build without the feature
                 FacetsAnnotation &facets = volume->texture_displacement_facet(slot);
