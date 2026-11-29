@@ -321,8 +321,28 @@ fn oracle(fx: PathBuf, ra: String, rb: String) -> Result<bool> {
         let name = format!("claim_{k}.psm");
         if let (Some(a), Some(b)) = (load(&da, &name)?, load(&db, &name)?) {
             let (hmax, hmean) = hausdorff(&a.mesh, &b.mesh);
+            // Where the claims part: samples of either more than 0.05 mm from the other, and the worst one's distances to
+            // this component's selected skin S and to the rest U (exclusions as in the pass).
+            let c = man.comps[k];
+            let excl = &man.comps[..k];
+            let s_m = sub(&surface, |f| facet_comp[f] == c);
+            let u_m = sub(&surface, |f| facet_comp[f] != c && (facet_comp[f] < 0 || !excl.contains(&facet_comp[f])));
+            let (ts, tu) = (Bvh::new(&s_m.v, &s_m.t), Bvh::new(&u_m.v, &u_m.t));
+            let ta = Bvh::new(&a.mesh.v, &a.mesh.t);
+            let tb = Bvh::new(&b.mesh.v, &b.mesh.t);
+            let mut far: Vec<(f64, V3)> = samples(&a.mesh).par_iter().map(|p| (tb.sq_dist(*p).sqrt(), *p)).filter(|x| x.0 > 0.05).collect();
+            far.extend(samples(&b.mesh).par_iter().map(|p| (ta.sq_dist(*p).sqrt(), *p)).filter(|x| x.0 > 0.05).collect::<Vec<_>>());
+            far.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap());
+            let worst: Vec<Value> = far
+                .iter()
+                .take(5)
+                .map(|(d, p)| {
+                    let (ds, du) = (ts.sq_dist(*p).sqrt(), tu.sq_dist(*p).sqrt());
+                    json!({ "dist": d, "at": [p.x, p.y, p.z], "ds": ds, "du": du, "ds_minus_du": ds - du })
+                })
+                .collect();
             claims.push(json!({ "claim": k, "tris": [a.mesh.t.len(), b.mesh.t.len()], "volume": [a.mesh.volume(), b.mesh.volume()],
-                                "hausdorff_max": hmax, "hausdorff_mean": hmean }));
+                                "hausdorff_max": hmax, "hausdorff_mean": hmean, "samples_over_0_05": far.len(), "worst": worst }));
         }
     }
     let report = json!({

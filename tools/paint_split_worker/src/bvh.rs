@@ -4,6 +4,11 @@
 //! median split on the longest axis, up to 4 triangles per leaf; nearer child first, deterministic.
 use crate::vec::{fd, V3};
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Diagnostics (PSW_BVH_TIES): how equal squared distances pick the face. 0 = the first found (the default, like
+/// AABBTreeIndirect's strict `<`), 1 = the lowest face index, 2 = the highest. 1 and 2 are order independent.
+pub static TIE_MODE: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -142,13 +147,15 @@ impl Bvh {
         if self.ids.is_empty() {
             return (best, bf, bc);
         }
+        let tie = TIE_MODE.load(Ordering::Relaxed);
         let mut stack: [u32; 96] = [0; 96];
         let mut sp = 1usize;
         stack[0] = 0;
         while sp > 0 {
             sp -= 1;
             let node = &self.nodes[stack[sp] as usize];
-            if box_d2(node.lo, node.hi, p) >= best {
+            let bd = box_d2(node.lo, node.hi, p);
+            if bd > best || (bd == best && tie == 0) {
                 continue;
             }
             if node.count > 0 {
@@ -157,7 +164,8 @@ impl Bvh {
                     let t = &self.tris[i];
                     let c = closest_point_on_triangle(p, t[0], t[1], t[2]);
                     let d2 = (p - c).norm2();
-                    if d2 < best {
+                    let id = self.ids[i] as i32;
+                    if d2 < best || (d2 == best && ((tie == 1 && id < bf) || (tie == 2 && id > bf))) {
                         best = d2;
                         bf = self.ids[i] as i32;
                         bc = c;
@@ -169,20 +177,20 @@ impl Bvh {
                 let dr = box_d2(self.nodes[l + 1].lo, self.nodes[l + 1].hi, p);
                 // Push the farther first so the nearer is popped first.
                 if dl <= dr {
-                    if dr < best {
+                    if dr < best || (tie != 0 && dr == best) {
                         stack[sp] = (l + 1) as u32;
                         sp += 1;
                     }
-                    if dl < best {
+                    if dl < best || (tie != 0 && dl == best) {
                         stack[sp] = l as u32;
                         sp += 1;
                     }
                 } else {
-                    if dl < best {
+                    if dl < best || (tie != 0 && dl == best) {
                         stack[sp] = l as u32;
                         sp += 1;
                     }
-                    if dr < best {
+                    if dr < best || (tie != 0 && dr == best) {
                         stack[sp] = (l + 1) as u32;
                         sp += 1;
                     }

@@ -167,6 +167,9 @@ fn run(dir: PathBuf, out_name: String, keep_claims: bool, face_id: bool, claims_
 }
 
 fn main() -> Result<()> {
+    if let Ok(t) = std::env::var("PSW_BVH_TIES") {
+        paint_split_worker::bvh::TIE_MODE.store(t.parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+    }
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
         Some("version") => {

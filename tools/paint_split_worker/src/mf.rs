@@ -108,6 +108,7 @@ impl Clone for Mf {
 /// An export: f32 vertices (as ColorSplitDetail::from_meshgl64), plus per triangle the run's original ID and faceID.
 pub struct Export {
     pub mesh: Mesh,
+    pub pos64: Vec<[f64; 3]>,
     pub orig: Vec<u32>,
     pub face_id: Vec<u64>,
 }
@@ -237,7 +238,8 @@ impl Mf {
             if fid.len() != nt {
                 fid = vec![u64::MAX; nt];
             }
-            Export { mesh, orig, face_id: fid }
+            let pos64 = (0..nv).map(|i| [vp[i * np], vp[i * np + 1], vp[i * np + 2]]).collect();
+            Export { mesh, pos64, orig, face_id: fid }
         }
     }
 }

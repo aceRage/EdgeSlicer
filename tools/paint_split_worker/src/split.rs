@@ -30,6 +30,13 @@ pub struct TotalTimes {
     pub smooth: f64,
     pub cut: f64,
     pub export: f64,
+    // Inside `cut` (Manifold evaluates lazily; each is forced where it is timed):
+    pub import_part: f64,
+    pub import_claims: f64,
+    pub intersect_decompose: f64,
+    pub carry_test: f64,
+    pub union_and_rest: f64,
+    pub rest_decompose: f64,
 }
 
 pub struct Out {
@@ -144,6 +151,8 @@ pub fn assign_nearest_multi_with(
         }
     };
     out.source_volume = m.volume();
+    out.total.import_part = t_cut.elapsed().as_secs_f64();
+    let t_ci = Instant::now();
     let imported: Vec<(Option<Mf>, f64)> =
         claims
             .par_iter()
@@ -175,6 +184,7 @@ pub fn assign_nearest_multi_with(
         }
     }
 
+    out.total.import_claims = t_ci.elapsed().as_secs_f64();
     let mut rest = m.clone();
     let mut piece_m: Vec<Mf> = Vec::with_capacity(n);
     for k in 0..n {
@@ -184,9 +194,13 @@ pub fn assign_nearest_multi_with(
             .map(|f| (region.surface.centroid(f), region.surface.area(f)))
             .collect();
         let sel_area = region.area[comps[k] as usize];
+        let t_i = Instant::now();
         let cut = if claims[k].complement { rest.minus(&cm[k]) } else { rest.and(&cm[k]) };
+        let comps_k = cut.decompose();
+        out.total.intersect_decompose += t_i.elapsed().as_secs_f64();
+        let t_c = Instant::now();
         let mut kept: Vec<Mf> = Vec::new();
-        for pc in cut.decompose() {
+        for pc in comps_k {
             let (lo, hi) = pc.bbox();
             let near_sel = sel.iter().any(|(g, _)| {
                 g.x >= lo[0] - 1e-3
@@ -213,56 +227,147 @@ pub fn assign_nearest_multi_with(
             out.bad_index = k as i32;
             return out;
         }
+        out.total.carry_test += t_c.elapsed().as_secs_f64();
+        let t_u = Instant::now();
         let piece = Mf::union_all(&kept);
         if !piece.ok() {
             out.error = Some(("BooleanFailed", format!("piece status {}", piece.status())));
             return out;
         }
         rest = rest.minus(&piece);
+        let _ = rest.status();
         if !rest.ok() {
             out.error = Some(("BooleanFailed", format!("rest status {}", rest.status())));
             return out;
         }
         out.piece_volume.push(piece.volume());
+        out.total.union_and_rest += t_u.elapsed().as_secs_f64();
         piece_m.push(piece);
         out.times[k].cut = t0.elapsed().as_secs_f64();
     }
-    let mut parts: Vec<Mf> = Vec::new();
-    for p in rest.decompose() {
-        if p.volume() > 0.01f64.max(1e-7 * out.source_volume) {
-            parts.push(p);
-        } else {
-            out.specks += 1;
+    let t_rd = Instant::now();
+    let fast_rest = std::env::var("PSW_FAST_REST").is_ok();
+    let speck = 0.01f64.max(1e-7 * out.source_volume);
+    if fast_rest {
+        // The rest is only exported, never cut again: export it once and split it into connected pieces here, instead of
+        // Manifold::Decompose, which costs O(components x mesh) (900+ specks on the owner's figure).
+        let e = rest.export();
+        let nv = e.mesh.v.len();
+        let mut parent: Vec<u32> = (0..nv as u32).collect();
+        fn find(p: &mut [u32], mut x: u32) -> u32 {
+            while p[x as usize] != x {
+                p[x as usize] = p[p[x as usize] as usize];
+                x = p[x as usize];
+            }
+            x
         }
-    }
-    if parts.is_empty() {
-        out.error = Some(("EmptyBody", String::new()));
-        return out;
-    }
-    let mut body_idx = 0;
-    let vols: Vec<f64> = parts.iter().map(|p| p.volume()).collect();
-    for j in 1..parts.len() {
-        if vols[j] > vols[body_idx] {
-            body_idx = j;
+        for t in &e.mesh.t {
+            for k in 1..3 {
+                let (a, b) = (find(&mut parent, t[0]), find(&mut parent, t[k]));
+                if a != b {
+                    parent[a.max(b) as usize] = a.min(b);
+                }
+            }
         }
+        let mut comp_of: Vec<i64> = vec![-1; nv];
+        let mut roots: Vec<u32> = Vec::new();
+        let mut tris: Vec<Vec<usize>> = Vec::new();
+        let mut vol: Vec<f64> = Vec::new();
+        for (f, t) in e.mesh.t.iter().enumerate() {
+            let r = find(&mut parent, t[0]) as usize;
+            if comp_of[r] < 0 {
+                comp_of[r] = roots.len() as i64;
+                roots.push(r as u32);
+                tris.push(Vec::new());
+                vol.push(0.);
+            }
+            let c = comp_of[r] as usize;
+            tris[c].push(f);
+            let p = |i: u32| {
+                let q = e.pos64[i as usize];
+                V3 { x: q[0], y: q[1], z: q[2] }
+            };
+            vol[c] += p(t[0]).dot(p(t[1]).cross(p(t[2]))) / 6.;
+        }
+        let kept: Vec<usize> = (0..vol.len()).filter(|&c| vol[c] > speck).collect();
+        out.specks = vol.len() - kept.len();
+        if kept.is_empty() {
+            out.error = Some(("EmptyBody", String::new()));
+            return out;
+        }
+        let body_c = *kept.iter().max_by(|a, b| vol[**a].partial_cmp(&vol[**b]).unwrap()).unwrap();
+        out.total.rest_decompose = t_rd.elapsed().as_secs_f64();
+        out.total.cut = t_cut.elapsed().as_secs_f64();
+        let t_exp = Instant::now();
+        let sub_out = |c: usize| -> Out {
+            let mut map: Vec<u32> = vec![u32::MAX; nv];
+            let mut m = Mesh::default();
+            let mut orig = Vec::new();
+            for &f in &tris[c] {
+                let t = e.mesh.t[f];
+                let mut nt = [0u32; 3];
+                for k in 0..3 {
+                    let v = t[k] as usize;
+                    if map[v] == u32::MAX {
+                        map[v] = m.v.len() as u32;
+                        m.v.push(e.mesh.v[v]);
+                    }
+                    nt[k] = map[v];
+                }
+                m.t.push(nt);
+                orig.push(e.orig[f]);
+            }
+            let attr = (0..m.t.len()).map(|f| if orig[f] != src_id { -1 } else { tree.closest(m.centroid(f)).1 }).collect();
+            Out { mesh: m, attr }
+        };
+        let mut rest_c: Vec<usize> = vec![body_c];
+        rest_c.extend(kept.iter().copied().filter(|&c| c != body_c));
+        let mut rest_out: Vec<Out> = rest_c.par_iter().map(|&c| sub_out(c)).collect();
+        out.pieces = piece_m.par_iter().map(|m| tagged(m.export(), src_id, face_id, &tree)).collect();
+        out.loose = rest_out.split_off(1);
+        out.body = rest_out.pop();
+        out.body_volume = vol[body_c];
+        out.loose_volume = rest_c[1..].iter().map(|&c| vol[c]).sum();
+        out.total.export = t_exp.elapsed().as_secs_f64();
+    } else {
+        let mut parts: Vec<Mf> = Vec::new();
+        for p in rest.decompose() {
+            if p.volume() > speck {
+                parts.push(p);
+            } else {
+                out.specks += 1;
+            }
+        }
+        if parts.is_empty() {
+            out.error = Some(("EmptyBody", String::new()));
+            return out;
+        }
+        let mut body_idx = 0;
+        let vols: Vec<f64> = parts.iter().map(|p| p.volume()).collect();
+        for j in 1..parts.len() {
+            if vols[j] > vols[body_idx] {
+                body_idx = j;
+            }
+        }
+        out.total.rest_decompose = t_rd.elapsed().as_secs_f64();
+        out.total.cut = t_cut.elapsed().as_secs_f64();
+        // The exports, in parallel.
+        let t_exp = Instant::now();
+        let mut jobs: Vec<&Mf> = piece_m.iter().collect();
+        jobs.push(&parts[body_idx]);
+        let loose_idx: Vec<usize> = (0..parts.len()).filter(|&j| j != body_idx).collect();
+        for &j in &loose_idx {
+            jobs.push(&parts[j]);
+        }
+        let mut exported: Vec<Out> = jobs.par_iter().map(|m| tagged(m.export(), src_id, face_id, &tree)).collect();
+        let loose: Vec<Out> = exported.split_off(n + 1);
+        out.body = exported.pop();
+        out.pieces = exported;
+        out.loose = loose;
+        out.body_volume = vols[body_idx];
+        out.loose_volume = loose_idx.iter().map(|&j| vols[j]).sum();
+        out.total.export = t_exp.elapsed().as_secs_f64();
     }
-    out.total.cut = t_cut.elapsed().as_secs_f64();
-    // The exports, in parallel.
-    let t_exp = Instant::now();
-    let mut jobs: Vec<&Mf> = piece_m.iter().collect();
-    jobs.push(&parts[body_idx]);
-    let loose_idx: Vec<usize> = (0..parts.len()).filter(|&j| j != body_idx).collect();
-    for &j in &loose_idx {
-        jobs.push(&parts[j]);
-    }
-    let mut exported: Vec<Out> = jobs.par_iter().map(|m| tagged(m.export(), src_id, face_id, &tree)).collect();
-    let loose: Vec<Out> = exported.split_off(n + 1);
-    out.body = exported.pop();
-    out.pieces = exported;
-    out.loose = loose;
-    out.body_volume = vols[body_idx];
-    out.loose_volume = loose_idx.iter().map(|&j| vols[j]).sum();
-    out.total.export = t_exp.elapsed().as_secs_f64();
     out.provenance_face_id = face_id;
     if !out.loose.is_empty() {
         out.warnings.push("LoosePieces");
