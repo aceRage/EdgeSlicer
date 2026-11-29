@@ -212,9 +212,10 @@ void require_purges_in_bands(const Tower &t, const std::vector<int> &category_of
 
 TEST_CASE("Material blocks: band planner", "[WipeTower2][Blocks]")
 {
-    using namespace WipeTowerBands;
+    using WipeTowerBands::Plan;
+    using WipeTowerBands::plan;
     // PLA (100) -> PETG (300) on one layer, PETG -> PLA on the next; each change rams 1.0 and wipes 4.5 on fresh rows.
-    std::vector<Layer> layers(2);
+    std::vector<WipeTowerBands::Layer> layers(2);
     layers[0].changes.push_back({ 100, 300, 5.f, 1.f, 4.5f });
     layers[1].changes.push_back({ 300, 100, 5.f, 1.f, 4.5f });
     const Plan p = plan(layers, [](size_t li) { return li % 2 == 0; });
@@ -237,7 +238,7 @@ TEST_CASE("Material blocks: band planner", "[WipeTower2][Blocks]")
     REQUIRE_THAT(p.layers[1].used[1], WithinAbs(1.f, 1e-6f));
 
     // Same category, or no ram: one box (required depth) in the new filament's band.
-    std::vector<Layer> joined(1);
+    std::vector<WipeTowerBands::Layer> joined(1);
     joined[0].changes.push_back({ 100, 100, 5.f, 1.f, 4.5f });
     joined[0].changes.push_back({ 100, 600, 3.f, 0.f, 3.f });
     REQUIRE_FALSE(joined[0].changes[0].split());
