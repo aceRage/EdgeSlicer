@@ -493,7 +493,8 @@ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
 
 static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
     { "off",  sfwOff  },
-    { "auto", sfwAuto }
+    { "auto", sfwAuto },
+    { "full", sfwFull }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallsMode)
 
@@ -9960,12 +9961,18 @@ void PrintConfigDef::init_fff_params()
                      "and tine settings apply to the walls too, and the gap under the overhang is rounded up to whole "
                      "layers (0.28 mm at 0.28 mm layers).\n\n"
                      "Off: no walls.\n"
-                     "Auto: walls standing on the build plate under the overhangs they can reach.");
+                     "Auto: walls standing on the build plate under the overhangs they can reach.\n"
+                     "Full: also walls standing on the part's own top surfaces (one fin gap above them, in whole "
+                     "layers), short walls under small overhangs and fill rows under whatever Auto left bare, so the "
+                     "part should need no other support. Holes and slots narrower than 6 mm get no walls, since a "
+                     "wall inside one cannot be pulled out.");
     def->enum_keys_map = &ConfigOptionEnum<SupportFinWallsMode>::get_enum_values();
     def->enum_values.push_back("off");
     def->enum_values.push_back("auto");
+    def->enum_values.push_back("full");
     def->enum_labels.push_back(L("Off"));
     def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Full"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
 

@@ -201,9 +201,13 @@ std::vector<ExPolygons> grown_obstacles(size_t n, const std::vector<ExPolygons> 
 // the section never grows (it is cut to the layer below's); slivers under half a line and specks under
 // 0.3 x 0.3 mm are dropped, and an empty section ends the band. on_layer(i, sec) sees each section and may
 // change it: what it leaves is what the next layer stands on.
+// `standable` (may be null: on the bed only, the edge fins' and Auto walls' rule) gives, per layer, where a band may
+// start above the bed (on the part's top, a gap under it): there the section is not cut to the layer below's, and an
+// empty section does not end the band (band_at still does).
 void slice_band(const std::vector<FinLayer> &layers, const std::vector<ExPolygons> &clip, const std::vector<ExPolygons> &keep_out,
                 double line_width, const std::function<bool(size_t, ExPolygons &)> &band_at,
-                const std::function<void(ExPolygons &)> &on_bed, const std::function<void(size_t, ExPolygons &)> &on_layer);
+                const std::function<void(ExPolygons &)> &on_bed, const std::function<void(size_t, ExPolygons &)> &on_layer,
+                const std::vector<ExPolygons> *standable = nullptr);
 
 // The tine of fin `f` on a layer: a single bead along the centre line from inside the wall `section`, across the
 // opening, tine_depth into the part's section. False when the wall is not on the centre line there, the part is

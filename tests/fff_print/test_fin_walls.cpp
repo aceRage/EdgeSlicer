@@ -6,6 +6,7 @@
 #include <catch2/catch.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <set>
 #include <string>
@@ -841,4 +842,153 @@ TEST_CASE("Fin walls: organic branches route around the walls", "[SupportMateria
     CHECK(r.near_walls < 1.);
     // No branch section was left floating by the cut.
     CHECK(! has_warning(po, PrintStateBase::SlicingFinWallsTreeCut));
+}
+
+// --- PR 3: Full ------------------------------------------------------------------------------------------
+
+namespace {
+
+fins::WallSettings full_walls()
+{
+    fins::WallSettings st;
+    st.mode = sfwFull;
+    return st;
+}
+
+// A post 10 mm wide on a 4 mm step reaching past the slab (to x 32), under a slab reaching to x 30 at z 10-12: no
+// point of the slab's underside can be reached from the bed.
+ExPolygons stepped_section(double z)
+{
+    return z < 4. ? ExPolygons{ rect(0., 0., 32., 30.) } : z < 10. ? ExPolygons{ rect(0., 0., 10., 30.) } :
+           z < 12. ? ExPolygons{ rect(0., 0., 30., 30.) } : ExPolygons{};
+}
+
+// A 20 x 30 x 16 mm block with a horizontal bore of radius `r` along Y at x 10, z 8.
+std::function<ExPolygons(double)> bored_block(double r)
+{
+    return [r](double z) -> ExPolygons {
+        if (z >= 16.)
+            return {};
+        const double dz = z - 8.;
+        if (std::abs(dz) >= r)
+            return ExPolygons{ rect(0., 0., 20., 30.) };
+        const double hw = std::sqrt(r * r - dz * dz);
+        return ExPolygons{ rect(0., 0., 10. - hw, 30.), rect(10. + hw, 0., 20., 30.) };
+    };
+}
+
+// No wall section (body, tip) within the gap of the part on its own layer or the next (Full walls may grow where they
+// stand on the part, so only the clearance is checked).
+void check_full_clear_of_part(const Synth &s, const fins::WallSettings &st, const std::vector<fins::WallSlice> &slices)
+{
+    for (size_t i = 0; i < slices.size(); ++i) {
+        INFO("layer " << i << " at z " << s.layers[i].print_z);
+        ExPolygons part = s.islands[i];
+        if (i + 1 < s.islands.size())
+            expolygons_append(part, s.islands[i + 1]);
+        if (part.empty())
+            continue;
+        const ExPolygons close_by = offset_ex(union_ex(part), scaled<float>(st.fin.gap - 0.02));
+        CHECK(area_mm2(intersection_ex(slices[i].body, close_by)) < 1e-3);
+        CHECK(area_mm2(intersection_ex(slices[i].tip_areas, close_by)) < 1e-3);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Fin walls Full: walls stand on the lower step one whole-layer gap above it", "[SupportMaterial][Fins][FinWalls]")
+{
+    const Synth               s       = synth(uniform(12., 0.2), stepped_section);
+    const std::vector<double> offsets = fins::overhang_offsets(s.layers, 30.);
+    const fins::WallPlan      a       = fins::plan_walls(s.layers, auto_walls(), offsets, nullptr, nullptr, {});
+    const fins::WallPlan      f       = fins::plan_walls(s.layers, full_walls(), offsets, nullptr, nullptr, {});
+    CHECK(a.report.on_part == 0);
+    CHECK(f.report.on_part > 0);
+    check_full_clear_of_part(s, full_walls(), f.slices);
+    // Over the step: Auto has nothing (only the rims' feet poke past the step's edge on the bed); Full's lowest wall
+    // layer there starts one gap above the step's top.
+    const ExPolygons over_step{ rect(10.5, 0.5, 29.5, 29.5) };
+    size_t lowest = s.layers.size();
+    for (size_t i = 0; i < s.layers.size(); ++i) {
+        CHECK(area_mm2(intersection_ex(a.footprint[i], over_step)) < 1e-3);
+        if (lowest == s.layers.size() && area_mm2(intersection_ex(f.footprint[i], over_step)) > 0.1)
+            lowest = i;
+    }
+    REQUIRE(lowest < s.layers.size());
+    CHECK_THAT(s.layers[lowest].print_z - s.layers[lowest].height, WithinAbs(4.2, 1e-6));
+    // And holds the slab over the step: Full leaves less bare than Auto.
+    CHECK(f.report.bare_area < a.report.bare_area - 50.);
+    size_t c = 0;
+    while (c < s.layers.size() && s.layers[c].print_z < 10. + 0.1)
+        ++c;
+    REQUIRE(c < s.layers.size());
+    CHECK(area_mm2(intersection_ex(f.held[c], over_step)) > 0.9 * area_mm2(intersection_ex(f.overhangs[c], over_step)));
+}
+
+TEST_CASE("Fin walls Full: no walls inside a hole narrower than 6 mm", "[SupportMaterial][Fins][FinWalls]")
+{
+    const ExPolygons bore_zone{ rect(6.5, -1., 13.5, 31.) };
+    SECTION("a 5 mm bore: left out, no wall in it")
+    {
+        const Synth          s = synth(uniform(16., 0.2), bored_block(2.5));
+        const fins::WallPlan f = fins::plan_walls(s.layers, full_walls(), fins::overhang_offsets(s.layers, 30.), nullptr, nullptr, {});
+        CHECK(f.report.small_holes >= 1);
+        for (size_t i = 0; i < s.layers.size(); ++i)
+            CHECK(area_mm2(intersection_ex(f.footprint[i], bore_zone)) < 1e-3);
+    }
+    SECTION("a 10 mm bore: walls stand on its floor")
+    {
+        const Synth          s = synth(uniform(16., 0.2), bored_block(5.));
+        const fins::WallPlan f = fins::plan_walls(s.layers, full_walls(), fins::overhang_offsets(s.layers, 30.), nullptr, nullptr, {});
+        CHECK(f.report.small_holes == 0);
+        CHECK(f.report.on_part > 0);
+        double inside = 0.;
+        for (size_t i = 0; i < s.layers.size(); ++i)
+            inside += area_mm2(intersection_ex(f.footprint[i], bore_zone));
+        CHECK(inside > 1.);
+        check_full_clear_of_part(s, full_walls(), f.slices);
+    }
+    SECTION("Auto: the hole rule is Full's (Auto stands on the bed only)")
+    {
+        const Synth          s = synth(uniform(16., 0.2), bored_block(2.5));
+        const fins::WallPlan a = fins::plan_walls(s.layers, auto_walls(), fins::overhang_offsets(s.layers, 30.), nullptr, nullptr, {});
+        CHECK(a.report.small_holes == 0);
+        CHECK(a.report.walls_standing == 0);
+    }
+}
+
+TEST_CASE("Fin walls Full: two ledges, supports off, walls on the lower ledge and the warning wording", "[SupportMaterial][Fins][FinWalls]")
+{
+    WallPrint a, f;
+    slice_part(a, Part::TwoLedges, {});
+    slice_part(f, Part::TwoLedges, { { "support_fin_walls", "full" } });
+    const std::shared_ptr<const fins::WallPlan> pa = a.po().fin_wall_plan(), pf = f.po().fin_wall_plan();
+    REQUIRE(pa != nullptr);
+    REQUIRE(pf != nullptr);
+    CHECK(pf->report.bare_area < pa->report.bare_area - 50.);
+    // Walls on the lower ledge (z 8-10, x 9-20 from the post) under the upper one, none there with Auto. Those walls
+    // may be pieces of walls that also stand on the bed further out, so this is checked by place, not by on_part.
+    const PrintObject &po = f.po();
+    const BoundingBox  post = get_extents(po.layers().front()->lslices);
+    const double       x0 = unscaled(post.min.x()), y0 = unscaled(post.min.y()), y1 = unscaled(post.max.y());
+    const ExPolygons   over_lower{ rect(x0 + 10.5, y0 + 0.5, x0 + 19.5, y1 - 0.5) };
+    double             full_there = 0., auto_there = 0.;
+    for (size_t i = 0; i < po.layers().size(); ++i) {
+        const double z = po.layers()[i]->print_z;
+        if (z < 10.3 || z > 17.9)
+            continue;
+        full_there += area_mm2(intersection_ex(pf->footprint[i], over_lower));
+        if (i < pa->footprint.size())
+            auto_there += area_mm2(intersection_ex(pa->footprint[i], over_lower));
+    }
+    CHECK(full_there > 10.);
+    CHECK(auto_there < 1e-3);
+    // Every support layer is at an object layer's height, one per Z.
+    const std::vector<const SupportLayer *> sls = f.po().support_layers().vector();
+    REQUIRE(! sls.empty());
+    for (size_t k = 0; k < sls.size(); ++k) {
+        CHECK(std::any_of(f.po().layers().begin(), f.po().layers().end(), [&](const Layer *l) { return std::abs(l->print_z - sls[k]->print_z) < EPSILON; }));
+        if (k > 0)
+            CHECK(sls[k]->print_z > sls[k - 1]->print_z + EPSILON);
+    }
 }

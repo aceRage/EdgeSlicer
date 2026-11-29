@@ -283,7 +283,8 @@ static Point to_point(const Vec2d &v) { return Point(scaled<coord_t>(v.x()), sca
 
 // Rows along `along` across `area` at most `spacing` apart, each in the middle of its share of `cover`'s
 // width across them; the pieces inside `area` at least WALL_MIN_LENGTH long.
-static Polylines rows_across(const ExPolygons &cover, const ExPolygons &area, const Vec2d &along, double spacing)
+static Polylines rows_across(const ExPolygons &cover, const ExPolygons &area, const Vec2d &along, double spacing,
+                             double min_len = WALL_MIN_LENGTH)
 {
     Polylines   out;
     const Vec2d across(-along.y(), along.x());
@@ -296,7 +297,7 @@ static Polylines rows_across(const ExPolygons &cover, const ExPolygons &area, co
         const double s = lo + span * (double(j) + 0.5) / double(k);
         const Polyline line(to_point(across * s + along * (alo - 1.)), to_point(across * s + along * (ahi + 1.)));
         for (Polyline &pl : intersection_pl(Polylines{ line }, area)) {
-            if (unscaled(pl.length()) < WALL_MIN_LENGTH)
+            if (unscaled(pl.length()) < min_len)
                 continue;
             // Oriented along `along`: the first point is the low end.
             if ((unscaled(pl.last_point()) - unscaled(pl.first_point())).dot(along) < 0.)
@@ -448,12 +449,35 @@ void place_walls(const std::vector<FinLayer> &layers, const WallSettings &st, co
     if (! st.on())
         return;
     const double half  = 0.5 * st.fin.thickness;
+    const bool   full  = st.mode == sfwFull;
+    // Full keeps short walls under small overhangs.
+    const double min_len = full ? WALL_MIN_LENGTH_FULL : WALL_MIN_LENGTH;
     double       top   = 0.;
     for (size_t ri = 0; ri < plan.regions.size(); ++ri) {
         const OverhangRegion &r = plan.regions[ri];
         // Too small to hold a wall.
-        if (r.area < WALL_MIN_LENGTH * st.fin.thickness)
+        if (r.area < min_len * st.fin.thickness)
             continue;
+        // Full stands walls on the part, so a wall could end up inside a hole or slot too narrow to pull it out of:
+        // none under a ceiling whose free space under it has no WALL_SMALL_HOLE wide room on any layer, from the one
+        // below the ceiling down to where that space closes (a bore's floor) or the bed. A bore is widest well below
+        // the ceiling's first overhang layer, so every layer counts, not only the next one.
+        if (full && r.first > 0) {
+            const ExPolygons around = offset_ex(r.shadow, scaled<float>(WALL_SMALL_HOLE));
+            bool             room   = false;
+            for (size_t j = r.first; j-- > 0 && ! room;) {
+                const ExPolygons open_space = layers[j].islands == nullptr || layers[j].islands->empty() ? around : diff_ex(around, *layers[j].islands);
+                // The space under the ceiling closes here: a floor.
+                if (intersection_ex(open_space, r.shadow).empty())
+                    break;
+                room = ! intersection_ex(opening_ex(open_space, scaled<float>(0.5 * WALL_SMALL_HOLE)), r.shadow).empty();
+            }
+            if (! room) {
+                plan.regions[ri].small_hole = true;
+                ++plan.report.small_holes;
+                continue;
+            }
+        }
         ++plan.report.regions;
         const double top_z  = layers[r.last].print_z;
         auto add = [&](Polyline &&pl, bool rim, bool tined) {
@@ -497,13 +521,13 @@ void place_walls(const std::vector<FinLayer> &layers, const WallSettings &st, co
                 const Vec2d      n     = minor_axis_of(r.shadow);
                 const Vec2d      along(n.y(), -n.x());
                 const ExPolygons area  = offset_ex(r.shadow, -scaled<float>(half + st.fin.thickness + WALL_ROW_RIM_CLEARANCE));
-                for (Polyline &pl : rows_across(interior, area, along, st.spacing))
+                for (Polyline &pl : rows_across(interior, area, along, st.spacing, min_len))
                     add(std::move(pl), false, false);
             }
         } else {
             // Rows downhill: their low ends meet the part under the slope, sideways, and take tines there.
             const ExPolygons area = offset_ex(r.shadow, -scaled<float>(half));
-            for (Polyline &pl : rows_across(area, area, r.uphill, st.spacing))
+            for (Polyline &pl : rows_across(area, area, r.uphill, st.spacing, min_len))
                 add(std::move(pl), false, true);
         }
     }
@@ -589,6 +613,12 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
             tip_zone[i] = union_ex(z);
     }
     const std::set<size_t> tine_set(plan.tine_layers.begin(), plan.tine_layers.end());
+    // Full: walls may start on the part's top a gap below (whole layers), not only on the bed.
+    std::vector<ExPolygons>        tops_own;
+    const bool                     full = st.mode == sfwFull;
+    if (full && plan.standable.size() != n)
+        tops_own = part_tops(layers, st.fin.gap);
+    const std::vector<ExPolygons> *standable = ! full ? nullptr : plan.standable.size() == n ? &plan.standable : &tops_own;
 
     for (const FinWall &wall : plan.walls) {
         if (throw_if_canceled)
@@ -613,6 +643,7 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
         const Fin tine_fin = wall.tined ? row_fin(wall) : Fin();
         // A painted wall must reach up to under its spot (the fins' rule: within 2 mm).
         bool reached = ! wall.painted;
+        bool stood   = false;
         auto band_at = [&](size_t i, ExPolygons &b) {
             const double z = layers[i].print_z;
             if (z > wall.top_z + EPSILON)
@@ -645,8 +676,15 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
                 sec = union_ex(sec);
             if (sec.empty())
                 return;
-            if (i == 0 && report != nullptr)
-                ++report->walls_standing;
+            // Its first section: on the bed (Auto: always layer 0), or on the part's top (Full).
+            if (! stood) {
+                stood = true;
+                if (report != nullptr) {
+                    ++report->walls_standing;
+                    if (i > 0)
+                        ++report->on_part;
+                }
+            }
             if (wall.painted && layers[i].print_z >= wall.spot.z() - 2. - EPSILON)
                 reached = true;
             expolygons_append(o.body, std::move(body));
@@ -669,7 +707,7 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
                 }
             }
         };
-        slice_band(layers, clip, keep_out, w, band_at, nullptr, on_layer);
+        slice_band(layers, clip, keep_out, w, band_at, nullptr, on_layer, standable);
         if (! reached && report != nullptr)
             report->painted_unreachable.push_back(wall.spot);
     }
@@ -693,6 +731,31 @@ std::vector<ExPolygons> wall_footprints(const std::vector<WallSlice> &slices)
         expolygons_append(f, s.tip_areas);
         expolygons_append(f, s.tine_areas);
         out[i] = union_ex(f);
+    }
+    return out;
+}
+
+std::vector<ExPolygons> part_tops(const std::vector<FinLayer> &layers, double gap)
+{
+    const size_t            n = layers.size();
+    std::vector<ExPolygons> out(n);
+    for (size_t i = 1; i < n; ++i) {
+        const double bottom = layers[i].print_z - layers[i].height;
+        // The highest layer whose top is at least the gap under this layer's bottom.
+        size_t t = n;
+        for (size_t j = i; j-- > 0;)
+            if (layers[j].print_z <= bottom - gap + EPSILON) {
+                t = j;
+                break;
+            }
+        if (t >= n || layers[t].islands == nullptr || layers[t].islands->empty())
+            continue;
+        // Less what lies on it below layer i (layer i's own part is in the clearance already).
+        ExPolygons above;
+        for (size_t j = t + 1; j < i; ++j)
+            if (layers[j].islands != nullptr)
+                expolygons_append(above, *layers[j].islands);
+        out[i] = above.empty() ? *layers[t].islands : diff_ex(*layers[t].islands, offset_ex(union_ex(above), scaled<float>(gap)));
     }
     return out;
 }
@@ -743,16 +806,15 @@ WallPlan plan_walls(const std::vector<FinLayer> &layers, const WallSettings &st,
     place_walls(layers, st, offsets, plan, painted);
     if (throw_if_canceled)
         throw_if_canceled();
+    const size_t n = layers.size();
     plan.clip = part_clearance(layers, st.fin.gap, true);
+    if (st.mode == sfwFull)
+        plan.standable = part_tops(layers, st.fin.gap);
     // The edge fins on the same object are obstacles like the blocker volumes (one plan for both): count what they
     // take against the walls sliced without them.
     const bool with_fins = fin_obstacles != nullptr && std::any_of(fin_obstacles->begin(), fin_obstacles->end(), [](const ExPolygons &f) { return ! f.empty(); });
     std::vector<ExPolygons> all_obstacles;
     if (with_fins) {
-        WallReport free_report = plan.report;
-        free_report.painted_unreachable.clear();
-        slice_walls(layers, st, plan, obstacles, blockers, &free_report, throw_if_canceled, &plan.clip);
-        const size_t n = layers.size();
         all_obstacles.assign(n, ExPolygons());
         for (size_t i = 0; i < n; ++i) {
             if (obstacles != nullptr && i < obstacles->size())
@@ -762,24 +824,81 @@ WallPlan plan_walls(const std::vector<FinLayer> &layers, const WallSettings &st,
                 all_obstacles[i] = union_ex(all_obstacles[i]);
             }
         }
-        plan.slices = slice_walls(layers, st, plan, &all_obstacles, blockers, &plan.report, throw_if_canceled, &plan.clip);
-        plan.report.walls_lost_to_fins = free_report.walls_standing > plan.report.walls_standing ? free_report.walls_standing - plan.report.walls_standing : 0;
-        plan.report.tines_lost_to_fins = free_report.tines > plan.report.tines ? free_report.tines - plan.report.tines : 0;
-    } else
-        plan.slices = slice_walls(layers, st, plan, obstacles, blockers, &plan.report, throw_if_canceled, &plan.clip);
-    plan.footprint = wall_footprints(plan.slices);
-    plan.held      = held_areas(layers, st, plan.slices);
-    // What no wall holds.
+    }
+    // The painted spots place_walls could not place stay reported whatever the slicing does.
+    const std::vector<Vec3d> place_unreachable = plan.report.painted_unreachable;
+    auto slice_all = [&]() {
+        WallReport &r = plan.report;
+        r.walls_standing = r.tines = r.tines_skipped = r.blocked = r.on_part = 0;
+        r.painted_unreachable = place_unreachable;
+        if (with_fins) {
+            WallReport free_report = r;
+            free_report.painted_unreachable.clear();
+            slice_walls(layers, st, plan, obstacles, blockers, &free_report, throw_if_canceled, &plan.clip);
+            plan.slices = slice_walls(layers, st, plan, &all_obstacles, blockers, &r, throw_if_canceled, &plan.clip);
+            r.walls_lost_to_fins = free_report.walls_standing > r.walls_standing ? free_report.walls_standing - r.walls_standing : 0;
+            r.tines_lost_to_fins = free_report.tines > r.tines ? free_report.tines - r.tines : 0;
+        } else
+            plan.slices = slice_walls(layers, st, plan, obstacles, blockers, &r, throw_if_canceled, &plan.clip);
+        plan.footprint = wall_footprints(plan.slices);
+        plan.held      = held_areas(layers, st, plan.slices);
+    };
+    slice_all();
     const double min_area = min_area_scaled(OVERHANG_MIN_AREA);
+    // What no wall holds on layer i.
+    auto bare_at = [&](size_t i) {
+        ExPolygons bare = i < plan.held.size() && ! plan.held[i].empty() ? diff_ex(plan.overhangs[i], plan.held[i]) : plan.overhangs[i];
+        return opening_ex(bare, scaled<float>(0.1));
+    };
+    // Full: fill rows under what the first pass left bare, region by region (plain walls, as short as
+    // WALL_MIN_LENGTH_FULL), then the plan is sliced again with them.
+    if (st.mode == sfwFull) {
+        const double half  = 0.5 * st.fin.thickness;
+        const size_t before = plan.walls.size();
+        for (size_t ri = 0; ri < plan.regions.size(); ++ri) {
+            const OverhangRegion &r = plan.regions[ri];
+            if (r.small_hole)
+                continue;
+            ExPolygons            bare;
+            for (size_t i = r.first; i <= r.last && i < plan.overhangs.size(); ++i)
+                if (! plan.overhangs[i].empty())
+                    expolygons_append(bare, intersection_ex(bare_at(i), r.shadow));
+            if (bare.empty())
+                continue;
+            bare = opening_ex(union_ex(bare), scaled<float>(0.5));
+            double a = 0.;
+            for (const ExPolygon &e : bare)
+                a += e.area();
+            if (a < WALL_MIN_LENGTH_FULL * st.fin.thickness * sqr(scaled<double>(1.)))
+                continue;
+            const ExPolygons area = offset_ex(bare, -scaled<float>(half));
+            if (area.empty())
+                continue;
+            const Vec2d n_axis = minor_axis_of(bare);
+            const Vec2d along(n_axis.y(), -n_axis.x());
+            for (Polyline &pl : rows_across(bare, area, along, st.spacing, WALL_MIN_LENGTH_FULL)) {
+                FinWall w;
+                w.centre = std::move(pl);
+                w.region = ri;
+                w.top_z  = layers[r.last].print_z;
+                plan.walls.push_back(std::move(w));
+                ++plan.report.fill_rows;
+            }
+        }
+        if (plan.walls.size() > before) {
+            if (throw_if_canceled)
+                throw_if_canceled();
+            slice_all();
+        }
+    }
+    // What no wall holds.
     for (size_t i = 0; i < plan.overhangs.size(); ++i) {
         if (i < plan.held.size())
             for (const ExPolygon &e : plan.held[i])
                 plan.report.held_area += unscaled(unscaled(e.area()));
         if (plan.overhangs[i].empty())
             continue;
-        ExPolygons bare = i < plan.held.size() && ! plan.held[i].empty() ? diff_ex(plan.overhangs[i], plan.held[i]) : plan.overhangs[i];
-        bare            = opening_ex(bare, scaled<float>(0.1));
-        for (const ExPolygon &e : bare)
+        for (const ExPolygon &e : bare_at(i))
             if (e.area() >= min_area) {
                 plan.report.bare_area += unscaled(unscaled(e.area()));
                 if (plan.report.bare_z < 0.)
@@ -842,6 +961,7 @@ fins::WallReport generate_fin_wall_supports(PrintObject &object, const std::func
     report.tines            = 0;
     report.tines_skipped    = 0;
     report.blocked          = 0;
+    report.on_part          = 0;
     report.painted_unreachable.clear();
     if (plan->walls.empty())
         return report;
@@ -893,7 +1013,8 @@ fins::WallReport generate_fin_wall_supports(PrintObject &object, const std::func
     BOOST_LOG_TRIVIAL(debug) << "Fin walls: " << report.regions << " overhang regions (" << report.level_regions << " level), " << report.rims
                              << " rim pieces, " << report.rows << " rows, " << report.walls_standing << " standing, " << report.tines << " tines, "
                              << report.tines_skipped << " tines skipped, " << report.blocked << " blocked, held " << report.held_area << " mm2, bare "
-                             << report.bare_area << " mm2";
+                             << report.bare_area << " mm2, " << report.on_part << " on the part, " << report.fill_rows << " fill rows, "
+                             << report.small_holes << " small holes";
     return report;
 }
 
