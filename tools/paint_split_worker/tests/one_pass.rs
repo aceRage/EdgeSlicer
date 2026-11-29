@@ -90,3 +90,31 @@ fn sphere_cap_and_band_one_pass() {
         assert_eq!(x.attr, y.attr);
     }
 }
+
+/// Timing on a 160k-facet sphere (cargo test --release -- --ignored --nocapture big_sphere).
+#[test]
+#[ignore]
+fn big_sphere_timing() {
+    let sp = uv_sphere(30., 400, 200);
+    let facet_comp: Vec<i32> = (0..sp.t.len())
+        .map(|f| {
+            let z = sp.centroid(f).z;
+            if z > 24. {
+                0
+            } else if z.abs() < 2.5 {
+                1
+            } else {
+                -1
+            }
+        })
+        .collect();
+    let area = |c: i32| (0..sp.t.len()).filter(|&f| facet_comp[f] == c).map(|f| sp.area(f)).sum::<f64>();
+    let areas = vec![area(0), area(1)];
+    let region = Region { surface: sp.clone(), facet_comp, area: areas };
+    let t = std::time::Instant::now();
+    let a = assign_nearest_multi(&sp, &region, &[0, 1], &skin(), false, false);
+    eprintln!("{} facets: {:.2} s total, {:?}", sp.t.len(), t.elapsed().as_secs_f64(), a.total);
+    for (k, c) in a.claims.iter().enumerate() {
+        eprintln!("claim {k}: {c:?}");
+    }
+}
