@@ -3,26 +3,35 @@
 //
 // Links Manifold 3.5.2 (the version deps/Manifold pins) built from the deps' own source with the C bindings on, and
 // compiles shim/psw_manifold.cpp (the one call the 3.5.2 C API cannot make: an import with MeshGL64::tolerance set).
-// See README.md "Building Manifold" for the cmake line. PSW_MANIFOLD_DIR is that build's root (it holds
-// lib/Release/*.lib and include/), PSW_MANIFOLD_SRC the source tree.
+// Two layouts:
+// - PSW_MANIFOLD_PREFIX: an installed Manifold (lib/manifold.lib, lib/manifoldc.lib, include/manifold/*.h), what the
+//   CMake build makes (cmake/EdgePaintSplitWorker.cmake);
+// - else PSW_MANIFOLD_DIR (a build tree: lib/Release/*.lib, include/) plus PSW_MANIFOLD_SRC (the source tree), as in
+//   README.md "Building Manifold" (the P0 iteration layout under target/mf).
 use std::env;
 use std::path::PathBuf;
 
 fn main() {
     let crate_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let build = env::var("PSW_MANIFOLD_DIR").map(PathBuf::from).unwrap_or_else(|_| crate_dir.join("target/mf/build-par0"));
-    let src = env::var("PSW_MANIFOLD_SRC").map(PathBuf::from).unwrap_or_else(|_| crate_dir.join("target/mf/src-3.5.2"));
+    println!("cargo:rerun-if-env-changed=PSW_MANIFOLD_PREFIX");
     println!("cargo:rerun-if-env-changed=PSW_MANIFOLD_DIR");
     println!("cargo:rerun-if-env-changed=PSW_MANIFOLD_SRC");
     println!("cargo:rerun-if-changed=shim/psw_manifold.cpp");
-    let lib = build.join("lib/Release");
+    let (lib, includes): (PathBuf, Vec<PathBuf>) = if let Ok(prefix) = env::var("PSW_MANIFOLD_PREFIX") {
+        let p = PathBuf::from(prefix);
+        (p.join("lib"), vec![p.join("include")])
+    } else {
+        let build = env::var("PSW_MANIFOLD_DIR").map(PathBuf::from).unwrap_or_else(|_| crate_dir.join("target/mf/build-par0"));
+        let src = env::var("PSW_MANIFOLD_SRC").map(PathBuf::from).unwrap_or_else(|_| crate_dir.join("target/mf/src-3.5.2"));
+        (build.join("lib/Release"), vec![src.join("include"), build.join("include"), src.join("bindings/c/include")])
+    };
     assert!(lib.join("manifold.lib").exists(), "Manifold not built at {} (see README.md)", lib.display());
-    cc::Build::new()
-        .cpp(true)
+    let mut cc = cc::Build::new();
+    for i in &includes {
+        cc.include(i);
+    }
+    cc.cpp(true)
         .file("shim/psw_manifold.cpp")
-        .include(src.join("include"))
-        .include(build.join("include"))
-        .include(src.join("bindings/c/include"))
         .define("NOMINMAX", None)
         .flag_if_supported("/std:c++17")
         .flag_if_supported("/EHsc")

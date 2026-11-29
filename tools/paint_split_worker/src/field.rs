@@ -6,7 +6,9 @@
 //! pinned Taubin smoothing (S2 / R2). TBB loops are rayon loops; every parallel collect keeps input order, so a run is
 //! deterministic (the C++ thread-local concatenation is not).
 //!
-//! Not ported (P0 scope): the dense OpenVDB path, regional cone normals (cone_normal_mm > 0), cancel.
+//! Not ported: the dense OpenVDB path and regional cone normals (cone_normal_mm > 0). Cancel (P1): the coarse-to-fine
+//! loop, the closure pass and the refinement rounds stop at their next step once `crate::cancel` is set; the claim then
+//! comes back empty, as C++'s does with stats.canceled.
 use crate::bvh::Bvh;
 use crate::psm::Skin;
 use crate::vec::{fd, v3, Mesh, F3, V3};
@@ -825,6 +827,9 @@ pub fn nearest_cutter(part: &PreparedPart, region: &Region, comp: i32, params: &
     let mut evaluated = 0usize;
     let mut prev_kept = 0usize;
     loop {
+        if crate::cancel::requested() {
+            return out;
+        }
         let size = (1u32 << level) as f64;
         let lim = 3f64.sqrt() * size * h0 * 1.001 + 1e-9;
         let keep: Vec<bool> = cells
@@ -885,6 +890,9 @@ pub fn nearest_cutter(part: &PreparedPart, region: &Region, comp: i32, params: &
     let mut frontier = cells.clone();
     let mut pass = 0;
     while pass < 100000 && !frontier.is_empty() {
+        if crate::cancel::requested() {
+            return out;
+        }
         pass += 1;
         let nodes_r = &nodes;
         let nval_r = &nval;
@@ -1044,6 +1052,9 @@ pub fn nearest_cutter(part: &PreparedPart, region: &Region, comp: i32, params: &
     let mut fine = h;
     let mut round = 0;
     while round < skin.skin_refine && fine * 0.5 >= 0.05 - 1e-9 {
+        if crate::cancel::requested() {
+            return out;
+        }
         refine_near_skin(&mut claim, &mut dist, &field, if round == 0 { 1. } else { 0.5 } * h);
         fine *= 0.5;
         round += 1;

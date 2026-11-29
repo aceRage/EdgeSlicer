@@ -2959,6 +2959,14 @@ wxWindow* PreferencesDialog::create_page_advanced()
     sec = begin_section(page, "advanced.develop", _L("Develop mode"), false);
     add_row(sec, create_item_checkbox(_L("Develop mode"), row(sec), _L("Develop mode"), 50, "developer_mode"));
     add_row(sec, create_item_checkbox(_L("Skip AMS blacklist check"), row(sec), _L("Skip AMS blacklist check"), 50, "skip_ams_blacklist_check"), true);
+#ifdef _WIN32
+    // Rust worker P1 (tests/design_paint_split_rust_worker.md D2): opt-in until the worker matches the built-in engine.
+    add_row(sec, create_item_checkbox(_L("Paint Split: external engine"), row(sec),
+        _L("Develop mode only. Paint Split computes Show cut and Apply in a separate process (edgeslicer-paint-split.exe next to "
+           "EdgeSlicer.exe). When that process is missing, crashes or stops answering, the built-in engine is used instead. "
+           "Takes effect the next time Paint Split opens."),
+        50, "paint_split_worker"), true);
+#endif
 
     return page;
 }

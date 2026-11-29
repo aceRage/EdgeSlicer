@@ -63,6 +63,7 @@ pub struct Multi {
     pub claim_meshes: Vec<Claim>,
     pub total: TotalTimes,
     pub provenance_face_id: bool,
+    pub claims_reused: usize,
 }
 
 /// Per facet: the source facet index (-1 = cut face). With `face_id` imports Manifold's faceID names it; otherwise
@@ -91,7 +92,7 @@ pub fn assign_nearest_multi(part_mesh: &Mesh, region: &Region, comps: &[i32], sk
     assign_nearest_multi_with(part_mesh, region, comps, skin, keep_claims, face_id, None)
 }
 
-/// The same with the claims given (diagnostics: another engine's claims through these booleans): (mesh, complement).
+/// The same with the claims given, all of them (diagnostics: another engine's claims through these booleans).
 pub fn assign_nearest_multi_with(
     part_mesh: &Mesh,
     region: &Region,
@@ -101,30 +102,67 @@ pub fn assign_nearest_multi_with(
     face_id: bool,
     given: Option<Vec<(Mesh, bool)>>,
 ) -> Multi {
+    let g = given.map(|g| g.into_iter().map(Some).collect());
+    assign_nearest_multi_given(part_mesh, region, comps, skin, keep_claims, face_id, g)
+}
+
+fn canceled(out: &mut Multi) -> bool {
+    if crate::cancel::requested() {
+        out.error = Some(("Canceled", String::new()));
+        return true;
+    }
+    false
+}
+
+/// The pass with some claims given (per comps entry, None = compute): Show cut's claims reused by Apply (`serve`).
+/// The part is repaired first, as paint_split_prepare_part does (a part closed by its indices is used as it is).
+pub fn assign_nearest_multi_given(
+    part_mesh: &Mesh,
+    region: &Region,
+    comps: &[i32],
+    skin: &Skin,
+    keep_claims: bool,
+    face_id: bool,
+    given: Option<Vec<Option<(Mesh, bool)>>>,
+) -> Multi {
     let mut out = Multi { bad_index: -1, ..Default::default() };
     let n = comps.len();
     if n == 0 {
         out.error = Some(("EmptyMask", String::new()));
         return out;
     }
-    // Repair is not ported (P0): the part must be closed by its indices, which paint_split_prepare_part gives.
     let t_stage = Instant::now();
-    let (open, many, degen) = part_mesh.closed_by_index();
-    if open != 0 || many != 0 || degen != 0 {
-        out.error = Some((
-            "RepairFailed",
-            format!("part not closed by index: {open} open, {many} repeated half-edges, {degen} degenerate (repair not ported)"),
-        ));
+    crate::progress::set("repair", -1, 0.);
+    let (fixed, rst) = crate::repair::repair(part_mesh);
+    if !rst.ok {
+        out.error = Some(("RepairFailed", format!("{rst:?}")));
         return out;
     }
+    if rst.needed {
+        out.warnings.push("Repaired");
+    }
+    let part_mesh: &Mesh = fixed.as_ref().unwrap_or(part_mesh);
     let tree = Bvh::new(&part_mesh.v, &part_mesh.t);
     let part = PreparedPart { mesh: part_mesh, tree: &tree, outside: Mutex::new(vec![]) };
     out.total.repair = t_stage.elapsed().as_secs_f64();
 
-    let claims: Vec<Claim> = match given {
-        Some(g) => g.into_iter().map(|(mesh, complement)| Claim { mesh, complement, stats: ClaimStats::default() }).collect(),
-        None => (0..n).into_par_iter().map(|k| nearest_cutter(&part, region, comps[k], &pass_params(skin, comps, k))).collect(),
-    };
+    let mut given = given.unwrap_or_default();
+    given.resize_with(n, || None);
+    let reused: Vec<bool> = given.iter().map(|g| g.is_some()).collect();
+    crate::progress::set("field", -1, 0.);
+    let claims: Vec<Claim> = given
+        .into_iter()
+        .enumerate()
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|(k, g)| match g {
+            Some((mesh, complement)) => Claim { mesh, complement, stats: ClaimStats::default() },
+            None => nearest_cutter(&part, region, comps[k], &pass_params(skin, comps, k)),
+        })
+        .collect();
+    if canceled(&mut out) {
+        return out;
+    }
     out.times = vec![Times::default(); n];
     for k in 0..n {
         let st = &claims[k].stats;
@@ -185,9 +223,14 @@ pub fn assign_nearest_multi_with(
     }
 
     out.total.import_claims = t_ci.elapsed().as_secs_f64();
+    out.claims_reused = reused.iter().filter(|&&r| r).count();
     let mut rest = m.clone();
     let mut piece_m: Vec<Mf> = Vec::with_capacity(n);
     for k in 0..n {
+        if canceled(&mut out) {
+            return out;
+        }
+        crate::progress::set("boolean", k as i32, k as f64 / n as f64);
         let t0 = Instant::now();
         let sel: Vec<(V3, f64)> = (0..region.surface.t.len())
             .filter(|&f| region.facet_comp[f] == comps[k])
@@ -245,6 +288,10 @@ pub fn assign_nearest_multi_with(
         piece_m.push(piece);
         out.times[k].cut = t0.elapsed().as_secs_f64();
     }
+    if canceled(&mut out) {
+        return out;
+    }
+    crate::progress::set("rest", -1, 1.);
     let t_rd = Instant::now();
     let fast_rest = std::env::var("PSW_FAST_REST").is_ok();
     let speck = 0.01f64.max(1e-7 * out.source_volume);

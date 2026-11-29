@@ -1,8 +1,23 @@
-# paint_split_worker (P0 spike)
+# edgeslicer-paint-split (the Paint Split worker)
 
-The Paint Split cut engine (sparse nearest-skin field, Manifold booleans) ported to Rust as a standalone CLI, to decide
-go/no-go for an out-of-process worker. Design: `tests/design_paint_split_rust_worker.md`. Results:
-`tests/paint_split_rust_p0_results.md`. **Not shipped, not built by CMake.**
+The Paint Split cut engine (sparse nearest-skin field, Manifold booleans) ported to Rust and run out of process.
+Design: `tests/design_paint_split_rust_worker.md`. P0 results: `tests/paint_split_rust_p0_results.md`.
+
+**P1 (Windows):** `serve` (below), the C++ client `src/libslic3r/PaintSplitWorkerClient.*` behind the
+`PaintSplitEngine` interface, and the CMake build (`cmake/EdgePaintSplitWorker.cmake`, option
+`EDGESLICER_PAINT_SPLIT_WORKER`, ON when cargo is found). The exe installs next to `EdgeSlicer.exe`. EdgeSlicer uses it
+only with Developer mode and Preferences > Develop mode > "Paint Split: external engine" on; it falls back to the
+built-in engine when the worker is missing, crashes, hangs, answers another protocol, cannot do a request or returns a
+mesh that is not closed (D3). The last failing request is kept in `%TEMP%\edgeslicer-paintsplit-failed` (a fixture:
+`edgeslicer-paint-split run <dir>` replays it).
+
+## serve (P1)
+
+`edgeslicer-paint-split serve --dir <session_dir>`: JSON Lines on stdin/stdout, stderr = log (a panic hook writes the
+panic and a backtrace there). The messages are listed at the top of `src/serve.rs`; file names are relative to the
+session directory. The worker repairs the part on `load_part` (`src/repair.rs`, a port of `paint_split_repair`), keeps
+it for the session, and honours `cancel` at its stage boundaries (the client kills it 3 s after a cancel with no
+answer). `PSW_FAULT` (protocol, crash, hang, panic, badout, slow=<s>) injects the failures the tests check.
 
 ## What is ported
 
@@ -28,8 +43,9 @@ Every rayon collect keeps input order, so a run is deterministic (the C++ thread
 ## Usage
 
 ```
-paint_split_worker run <fixture_dir> [--out <name>] [--threads <n>] [--no-claims] [--face-id]
-paint_split_worker version
+edgeslicer-paint-split serve --dir <session_dir>
+edgeslicer-paint-split run <fixture_dir> [--out <name>] [--threads <n>] [--no-claims] [--face-id]
+edgeslicer-paint-split version
 psm-compare oracle <fixture_dir> <run_a> <run_b>     # O1-O8 of design 2.5
 psm-compare same <dir_a> <dir_b>                     # O9: bit identity
 ```
@@ -49,7 +65,7 @@ Diagnostics (environment):
 - `PSW_BVH_TIES=1|2` breaks equal-distance BVH ties by the lowest or the highest face index.
 - `PSW_SHUFFLE_CLAIMS=<seed>` reorders the triangles of `--claims-from` claims.
 
-## Protocol sketch (P1, design 1.2-1.5)
+## Protocol sketch (design 1.2-1.5; as built, see src/serve.rs)
 
 - Transport: JSON Lines on stdin/stdout (one object per line), stderr = log; bulk meshes as `.psm` files in a
   per-session temp directory.
@@ -83,5 +99,8 @@ cargo build --release
 
 `PSW_MANIFOLD_DIR` / `PSW_MANIFOLD_SRC` override the build and source paths. For a `MANIFOLD_PAR=ON` build add
 `-DMANIFOLD_PAR=ON -DTBB_DIR=<deps>/usr/local/lib/cmake/TBB` and set `PSW_TBB_LIB_DIR=<deps>/usr/local/lib`.
+
+In the EdgeSlicer build, CMake builds Manifold 3.5.2 from the deps' cached tarball into
+`<build>/paint_split_worker/manifold` and runs `cargo build --profile dist --locked` with `PSW_MANIFOLD_PREFIX` set to it.
 
 `cargo deny check licenses bans sources` enforces the AGPL-compatible licence allowlist in `deny.toml`.

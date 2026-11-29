@@ -1,55 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright the EdgeSlicer contributors.
-//! paint_split_worker, P0 spike (tests/design_paint_split_rust_worker.md):
-//!   paint_split_worker run <fixture_dir> [--out <name>] [--threads <n>] [--no-claims]
-//!   paint_split_worker version
+//! edgeslicer-paint-split, the Paint Split worker (tests/design_paint_split_rust_worker.md):
+//!   edgeslicer-paint-split serve --dir <session_dir>     the stdio session the EdgeSlicer client drives (serve.rs)
+//!   edgeslicer-paint-split run <fixture_dir> [--out <name>] [--threads <n>] [--no-claims]
+//!   edgeslicer-paint-split version
+//! `run` also replays a failing request the client saved (it writes the same fixture layout).
 //! `run` reads <fixture_dir>/{manifest.json, part.psm, surface.psm} (written by the C++ hidden test
 //! [PaintSplitWorkerDump]), runs the default (sparse nearest-skin) one-pass Paint Split and writes
 //! <fixture_dir>/<out>/{piece_K.psm, body.psm, loose_I.psm, claim_K.psm, result.json}; the piece / body / loose
 //! attribute is the source facet index (-1 = cut face).
-use paint_split_worker::{field, psm, split, vec};
+use paint_split_worker::serve::{ENGINE_VERSION, PROTOCOL};
+use paint_split_worker::sys::peak_rss_mb;
+use paint_split_worker::{field, psm, serve, split, vec};
 
 use anyhow::{bail, Result};
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::Instant;
-
-pub const ENGINE_VERSION: u32 = 3; // the integer paint_split_claim_key hashes (R3)
-pub const PROTOCOL: u32 = 1;
-
-#[repr(C)]
-#[allow(non_snake_case)]
-struct ProcessMemoryCounters {
-    cb: u32,
-    PageFaultCount: u32,
-    PeakWorkingSetSize: usize,
-    WorkingSetSize: usize,
-    QuotaPeakPagedPoolUsage: usize,
-    QuotaPagedPoolUsage: usize,
-    QuotaPeakNonPagedPoolUsage: usize,
-    QuotaNonPagedPoolUsage: usize,
-    PagefileUsage: usize,
-    PeakPagefileUsage: usize,
-}
-
-#[cfg(windows)]
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetCurrentProcess() -> *mut std::ffi::c_void;
-    fn K32GetProcessMemoryInfo(h: *mut std::ffi::c_void, pmc: *mut ProcessMemoryCounters, cb: u32) -> i32;
-}
-
-fn peak_rss_mb() -> f64 {
-    #[cfg(windows)]
-    unsafe {
-        let mut p: ProcessMemoryCounters = std::mem::zeroed();
-        p.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
-        if K32GetProcessMemoryInfo(GetCurrentProcess(), &mut p, p.cb) != 0 {
-            return p.PeakWorkingSetSize as f64 / (1024. * 1024.);
-        }
-    }
-    0.
-}
 
 fn run(dir: PathBuf, out_name: String, keep_claims: bool, face_id: bool, claims_from: Option<String>) -> Result<()> {
     let t_proc = Instant::now();
@@ -167,16 +134,23 @@ fn run(dir: PathBuf, out_name: String, keep_claims: bool, face_id: bool, claims_
 }
 
 fn main() -> Result<()> {
+    paint_split_worker::sys::install_panic_hook();
     if let Ok(t) = std::env::var("PSW_BVH_TIES") {
         paint_split_worker::bvh::TIE_MODE.store(t.parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
     }
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
+        Some("serve") => {
+            let dir = match (args.get(2).map(|s| s.as_str()), args.get(3)) {
+                (Some("--dir"), Some(d)) => PathBuf::from(d),
+                _ => bail!("usage: edgeslicer-paint-split serve --dir <session_dir>"),
+            };
+            let out: serve::Out = std::sync::Arc::new(std::sync::Mutex::new(Box::new(std::io::stdout())));
+            let code = serve::serve(std::io::stdin().lock(), out, dir);
+            std::process::exit(code);
+        }
         Some("version") => {
-            println!(
-                "{}",
-                json!({ "protocol": PROTOCOL, "engine_version": ENGINE_VERSION, "features": ["nearest_skin", "cone_gate", "complement", "exclude"] })
-            );
+            println!("{}", json!({ "protocol": PROTOCOL, "engine_version": ENGINE_VERSION, "features": serve::FEATURES }));
             Ok(())
         }
         Some("run") => {
@@ -211,6 +185,6 @@ fn main() -> Result<()> {
             }
             run(PathBuf::from(dir), out, claims, face_id, claims_from)
         }
-        _ => bail!("usage: paint_split_worker run <fixture_dir> | version"),
+        _ => bail!("usage: edgeslicer-paint-split serve --dir <dir> | run <fixture_dir> | version"),
     }
 }

@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Paint Split worker, P0 spike (tests/design_paint_split_rust_worker.md). Not shipped.
+# Paint Split worker (tests/design_paint_split_rust_worker.md). P1: built by CMake on Windows (EDGESLICER_PAINT_SPLIT_WORKER)
+# and installed next to EdgeSlicer.exe as edgeslicer-paint-split.exe; used only with the Developer switch.
 [package]
 name = "paint_split_worker"
 version = "0.0.1"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
-description = "EdgeSlicer Paint Split cut engine (sparse nearest-skin field + Manifold booleans), P0 spike"
+description = "EdgeSlicer Paint Split cut engine (sparse nearest-skin field + Manifold booleans), out-of-process worker"
 
 [dependencies]
 rayon = "1.10"
@@ -19,7 +20,7 @@ anyhow = "1"
 cc = "1.1"
 
 [[bin]]
-name = "paint_split_worker"
+name = "edgeslicer-paint-split"
 path = "src/main.rs"
 
 [[bin]]

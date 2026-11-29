@@ -918,6 +918,8 @@ if(SLIC3R_STATIC)
 endif ()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EdgePythonPlugins.cmake")
+# Paint Split Rust worker (Windows, P1): edgeslicer-paint-split.exe, built with cargo when it is found.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EdgePaintSplitWorker.cmake")
 
 find_package(OpenVDB 5.0 COMPONENTS openvdb)
 if(OpenVDB_FOUND)
@@ -1063,6 +1065,17 @@ endif()
 if(BUILD_TESTS)
     add_subdirectory(tests)
 endif()
+
+# The app ships the Paint Split worker next to it, and the [PaintSplitWorker] tests drive the one this tree built.
+if (TARGET paint_split_worker)
+    if (TARGET Snapmaker_Orca)
+        add_dependencies(Snapmaker_Orca paint_split_worker)
+    endif ()
+    if (TARGET libslic3r_tests)
+        add_dependencies(libslic3r_tests paint_split_worker)
+        target_compile_definitions(libslic3r_tests PRIVATE "PAINT_SPLIT_WORKER_EXE=\"${PAINT_SPLIT_WORKER_EXE}\"")
+    endif ()
+endif ()
 
 if (NOT WIN32 AND NOT APPLE)
     set(SLIC3R_APP_CMD "EdgeSlicer")
