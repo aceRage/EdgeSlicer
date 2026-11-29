@@ -68,8 +68,14 @@ private:
     wxString   m_project_home_url;
     wxString   m_root_dir;
     static inline int m_sequence_id = 8000;
+    // The last script sent to (or meant for) the page, resent on request_3mf_info so a page that
+    // finished loading after a reload still shows the project. UI thread only.
+    std::string m_last_payload;
+    // Bumped by every reload / clear on the UI thread; a worker's result for an older one is dropped.
+    unsigned    m_reload_generation{0};
 
     void show_info_editor(bool show);
+    void send_payload(const std::string &script);
     
 
 public:

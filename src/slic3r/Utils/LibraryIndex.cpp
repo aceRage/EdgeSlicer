@@ -2,6 +2,7 @@
 #include "MeshThumbnail.hpp"
 
 #include "libslic3r/miniz_extension.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -199,10 +200,25 @@ std::string rels_thumbnail(const std::string& rels_xml)
 std::string model_metadata(const std::string& model_xml_head, const std::string& name)
 {
     static const std::regex meta_re(R"(<\s*metadata\b([^>]*)>([^<]*)<\s*/\s*metadata\s*>)");
-    for (auto it = std::sregex_iterator(model_xml_head.begin(), model_xml_head.end(), meta_re); it != std::sregex_iterator(); ++it)
-        if (attribute((*it)[1].str(), "name") == name)
-            return trim(xml_unescape((*it)[2].str()));
-    return std::string();
+    std::string value, application;
+    bool        found = false, marker = false;
+    for (auto it = std::sregex_iterator(model_xml_head.begin(), model_xml_head.end(), meta_re); it != std::sregex_iterator(); ++it) {
+        const std::string key = attribute((*it)[1].str(), "name");
+        if (key == name && !found) {
+            value = xml_unescape((*it)[2].str());
+            found = true;
+        }
+        if (key == "Application")
+            application = xml_unescape((*it)[2].str());
+        else if (key == "edgeslicer_metadata_escape")
+            marker = true;
+    }
+    if (!found)
+        return std::string();
+    // The text carries a second entity level (bbs_3mf.hpp), except in files from EdgeSlicer 2.4.0.0 .. 2.4.9.8.
+    if (!Slic3r::bbs_3mf_metadata_single_level(application, marker))
+        value = Slic3r::bbs_3mf_metadata_inner_unescape(value);
+    return trim(value);
 }
 
 std::vector<std::string> plate_names(const std::string& xml)
