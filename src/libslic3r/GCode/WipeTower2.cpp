@@ -4174,8 +4174,13 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
     if (layer_result.empty())
         layer_result.emplace_back(std::move(pre));
     else if (have_pre) {
-        layer_result[0]              = merge_tcr(pre, layer_result[0]);
-        layer_result[0].force_travel = true;
+        // The head comes in through the first change's wall gap (merge_tcr() keeps the fill's empty one).
+        const bool  has_gap_entry     = layer_result[0].has_gap_entry;
+        const Vec2f gap_entry         = layer_result[0].gap_entry;
+        layer_result[0]               = merge_tcr(pre, layer_result[0]);
+        layer_result[0].force_travel  = true;
+        layer_result[0].has_gap_entry = has_gap_entry;
+        layer_result[0].gap_entry     = gap_entry;
     }
 
     // What the next layer's first rows in each band land on.
