@@ -363,7 +363,8 @@ TEST_CASE("libvgcode input: Low RAM leaves travel out and keeps the times", "[li
         for (const auto& t : lowram.skipped_travel_layer_times)
             low_travel_time += t[mode];
         INFO("mode " << mode);
-        CHECK(full_travel_time > 0.0);
+        if (mode == 0) // this G-code has no stealth-mode estimate, so its mode 1 times are all 0
+            CHECK(full_travel_time > 0.0);
         CHECK_THAT(low_travel_time, Catch::Matchers::WithinAbs(full_travel_time, 1e-4));
     }
 }
