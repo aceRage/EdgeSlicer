@@ -238,7 +238,7 @@ bool validate_child_message(const nlohmann::json& msg, std::string& error)
         }
         if (type == k_type_unload_ok)
             return check_id(msg, true, error);
-        if (type == k_type_event_ok) {
+        if (type == k_type_event_ok || type == k_type_ui_event_ok) {
             if (!check_id(msg, true, error))
                 return false;
             for (const char* counter : {"delivered", "failed"}) {

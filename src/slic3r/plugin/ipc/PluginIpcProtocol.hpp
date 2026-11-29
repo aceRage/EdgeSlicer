@@ -18,7 +18,8 @@ namespace Slic3r::plugin_ipc {
 
 // 2 (D3, 2026-11-20): load_ok carries the capabilities the helper imported, and the helper may
 // forward a load-time permission request ("plugin.request_permissions") to EdgeSlicer.
-inline constexpr int         k_protocol_version     = 2;
+// 3 (2026-11-29): the UI bridge (host.ui.* / host.plater.* host calls, ui_event / ui_event_ok).
+inline constexpr int         k_protocol_version     = 3;
 inline constexpr uint32_t    k_max_payload_bytes    = 16u * 1024u * 1024u;
 inline constexpr const char* k_helper_name          = "edge-plugin-host";
 inline constexpr int         k_default_timeout_ms   = 120000;
@@ -47,6 +48,20 @@ inline constexpr const char* k_type_audit_result  = "audit_result";
 // batch so the channel stays in step).
 inline constexpr const char* k_type_event         = "lifecycle_event";
 inline constexpr const char* k_type_event_ok      = "lifecycle_event_ok";
+// UI bridge: events from a hosted plugin's windows (page message, submit, close, notification
+// click), acknowledged per batch.
+inline constexpr const char* k_type_ui_event      = "ui_event";
+inline constexpr const char* k_type_ui_event_ok   = "ui_event_ok";
+inline constexpr const char* k_ui_kind_message    = "message";
+inline constexpr const char* k_ui_kind_submit     = "submit";
+inline constexpr const char* k_ui_kind_close      = "close";
+inline constexpr const char* k_ui_kind_click      = "click";
+inline constexpr std::size_t k_max_ui_event_queue = 256;
+// A page message or a window post: at most this much JSON.
+inline constexpr std::size_t k_max_ui_payload_bytes = 1024u * 1024u;
+// A host call that waits on the person (host.ui.message): the helper waits this long for the
+// answer instead of k_default_timeout_ms.
+inline constexpr int         k_blocking_ui_timeout_ms = 30 * 60 * 1000;
 
 inline constexpr const char* k_kind_script       = "script";
 inline constexpr const char* k_kind_post_process = "post_process";

@@ -9,6 +9,7 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
+#include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
 
 #include <boost/filesystem/path.hpp>
@@ -79,12 +80,47 @@ std::unique_ptr<Model> model_from_snapshot_json(const nlohmann::json& snapshot)
             dy = std::max(1.0, obj_json["bbox_max"][1].get<double>() - obj_json["bbox_min"][1].get<double>());
             dz = std::max(1.0, obj_json["bbox_max"][2].get<double>() - obj_json["bbox_min"][2].get<double>());
         }
-        object->add_volume(make_cube(dx, dy, dz));
-        object->add_instance();
-        if (obj_json.contains("bbox_min") && obj_json["bbox_min"].is_array() && obj_json["bbox_min"].size() >= 3) {
-            object->instances.front()->set_offset(Vec3d(obj_json["bbox_min"][0].get<double>(),
-                                                        obj_json["bbox_min"][1].get<double>(),
-                                                        obj_json["bbox_min"][2].get<double>()));
+        const auto vec3 = [](const nlohmann::json& v, Vec3d& out) {
+            if (!v.is_array() || v.size() < 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number())
+                return false;
+            out = Vec3d(v[0].get<double>(), v[1].get<double>(), v[2].get<double>());
+            return true;
+        };
+        // The parts: a box of each part's size where it sits (no mesh crosses the boundary).
+        bool parts = false;
+        if (obj_json.contains("volumes") && obj_json["volumes"].is_array()) {
+            for (const auto& v : obj_json["volumes"]) {
+                Vec3d lo, hi;
+                if (!v.is_object() || !vec3(v.value("min", nlohmann::json()), lo) || !vec3(v.value("max", nlohmann::json()), hi))
+                    continue;
+                TriangleMesh mesh = make_cube(std::max(0.01, hi.x() - lo.x()), std::max(0.01, hi.y() - lo.y()), std::max(0.01, hi.z() - lo.z()));
+                mesh.translate(lo.cast<float>());
+                ModelVolume* volume = object->add_volume(std::move(mesh));
+                volume->name        = v.value("name", std::string());
+                parts               = true;
+            }
+        }
+        if (!parts)
+            object->add_volume(make_cube(dx, dy, dz));
+        bool copies = false;
+        if (obj_json.contains("instances") && obj_json["instances"].is_array()) {
+            for (const auto& i : obj_json["instances"]) {
+                Vec3d offset;
+                if (!i.is_object() || !vec3(i.value("offset", nlohmann::json()), offset))
+                    continue;
+                ModelInstance* instance = object->add_instance();
+                instance->set_offset(offset);
+                instance->printable = i.value("printable", true);
+                copies              = true;
+            }
+        }
+        if (!copies) {
+            object->add_instance();
+            if (obj_json.contains("bbox_min") && obj_json["bbox_min"].is_array() && obj_json["bbox_min"].size() >= 3) {
+                object->instances.front()->set_offset(Vec3d(obj_json["bbox_min"][0].get<double>(),
+                                                            obj_json["bbox_min"][1].get<double>(),
+                                                            obj_json["bbox_min"][2].get<double>()));
+            }
         }
     }
     return model;
@@ -96,7 +132,8 @@ HostResult handle_host_call(const HostCall& call)
         return deny("host_call missing plugin_key");
     if (call.method.empty())
         return deny("host_call missing method");
-    if (allowed_methods().count(call.method) == 0)
+    const bool bridge = PluginHostUi::is_bridge_method(call.method);
+    if (!bridge && allowed_methods().count(call.method) == 0)
         return deny("unknown host method: " + call.method);
 
     const std::string current = PluginAuditManager::instance().current_plugin();
@@ -106,6 +143,10 @@ HostResult handle_host_call(const HostCall& call)
     std::string trust_error;
     if (!trust_allows(call.plugin_key, trust_error))
         return deny(trust_error);
+
+    // UI bridge: windows, panels, progress, notifications and plater state, performed here.
+    if (bridge)
+        return PluginHostUi::handle_bridge_call(call);
 
     try {
         HostResult ok;

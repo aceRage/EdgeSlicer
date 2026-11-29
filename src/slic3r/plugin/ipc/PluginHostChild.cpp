@@ -11,6 +11,7 @@
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PyPluginTrampoline.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/pluginTypes/script/ScriptPluginCapability.hpp>
 #include <slic3r/plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp>
 
@@ -56,7 +57,7 @@ Channel*                    g_channel  = nullptr;
 std::recursive_mutex*       g_io_mutex = nullptr;
 std::atomic<std::uint64_t>* g_next_id  = nullptr;
 
-nlohmann::json rpc_roundtrip(nlohmann::json request)
+nlohmann::json rpc_roundtrip(nlohmann::json request, int timeout_ms = k_default_timeout_ms)
 {
     if (g_channel == nullptr || g_io_mutex == nullptr || g_next_id == nullptr)
         throw std::runtime_error("plugin host RPC is not available");
@@ -68,7 +69,7 @@ nlohmann::json rpc_roundtrip(nlohmann::json request)
         std::lock_guard<std::recursive_mutex> lock(*g_io_mutex);
         if (!g_channel->write_json(request, k_default_timeout_ms, error))
             throw std::runtime_error(error.empty() ? "host RPC write failed" : error);
-        if (!g_channel->read_json(reply, k_default_timeout_ms, error))
+        if (!g_channel->read_json(reply, timeout_ms, error))
             throw std::runtime_error(error.empty() ? "host RPC read failed" : error);
     };
     // Release the GIL only when this thread holds it (a Python binding calling in). A forwarded
@@ -362,7 +363,9 @@ nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
         {"capability", PluginAuditManager::instance().current_capability()},
         {"args", args},
     };
-    const nlohmann::json reply = rpc_roundtrip(std::move(request));
+    // A message box waits on the person, not on EdgeSlicer.
+    const int            timeout = method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms;
+    const nlohmann::json reply   = rpc_roundtrip(std::move(request), timeout);
     if (reply.value("type", std::string()) != k_type_host_result)
         throw std::runtime_error("unexpected host RPC reply");
     if (!reply.value("ok", false))
@@ -593,6 +596,26 @@ int run_child(Channel& channel)
                     reply = deliver_lifecycle_events(msg);
                 } catch (const std::exception& ex) {
                     reply = {{"type", k_type_error}, {"message", std::string("lifecycle events failed: ") + ex.what()}};
+                }
+            }
+            stamp_request_id(reply, msg);
+            if (!channel.write_json(reply, k_default_timeout_ms, error))
+                break;
+            continue;
+        }
+        if (type == k_type_ui_event) {
+            // UI bridge: events from this plugin's windows. Never imports: a window belongs to the
+            // import that opened it, and EdgeSlicer sends these only to that helper.
+            nlohmann::json    reply;
+            const std::string plugin_key = msg.value("plugin_key", std::string());
+            if (!PluginManager::instance().is_plugin_loaded(plugin_key)) {
+                reply = {{"type", k_type_error}, {"message", "plugin not loaded in this helper: " + plugin_key}};
+            } else {
+                try {
+                    const auto counts = PluginHostUi::deliver_hosted_events(plugin_key, msg.value("events", nlohmann::json::array()));
+                    reply = {{"type", k_type_ui_event_ok}, {"delivered", counts.first}, {"failed", counts.second}};
+                } catch (const std::exception& ex) {
+                    reply = {{"type", k_type_error}, {"message", std::string("window events failed: ") + ex.what()}};
                 }
             }
             stamp_request_id(reply, msg);

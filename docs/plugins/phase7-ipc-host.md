@@ -31,10 +31,11 @@ Windows named pipe.
 Versioned, length-prefixed JSON:
 
 - 4-byte little-endian payload length, then UTF-8 JSON object with a `type` field
-- protocol version **1**
+- protocol version **3** (2 = D3 import in the helper, 3 = UI bridge)
 - max payload 16 MiB
 - handshake `hello` / `hello_ok`
 - `load` / `load_ok`, `execute` / `result` / `error`, `lifecycle_event` / `lifecycle_event_ok`,
+  `ui_event` / `ui_event_ok`,
   `shutdown` / `shutdown_ok`
 - nested `host_call` / `host_result` and `audit_check` / `audit_result` during execute
 
@@ -74,8 +75,11 @@ execute worker, so they cannot pop a permission dialog off the UI thread.
   helper's `load_ok` lists the capabilities (name, type, config HTML, default config); Edge
   checks it strictly (`parse_hosted_capabilities`) and builds proxies. A load-time
   `orca.request_permissions` is relayed to Edge as the `plugin.request_permissions` host call,
-  accepted only while Edge waits for that import. The helper is reset when another plugin
-  runs, so module state between runs is not guaranteed (the plugin is imported again).
+  accepted only while Edge waits for that import. Since the UI bridge (2026-11-29) each plugin
+  has its own helper process (at most 4; the least recently used one without open windows is
+  stopped first, and unloading a plugin stops its helper), so another plugin's run no longer
+  resets it. A helper is still restarted when the plugin's grants change, after a crash, a
+  timeout or a protocol violation; its windows then close.
 - **Lifecycle events** reach hosted plugins as `lifecycle_event` batches (acknowledged by
   `lifecycle_event_ok`). `load_ok` flags each capability whose Python class overrides
   `on_lifecycle_event`. `fire_lifecycle_event` only queues a plain-data snapshot per plugin
@@ -107,9 +111,32 @@ execute worker, so they cannot pop a permission dialog off the UI thread.
   the child has the process's ambient filesystem.
 - Early slicing-pipeline steps remain in-process and unsandboxed, for publisher-signed plugins
   imported in-process only.
-- `host.preset_bundle` / `host.plater` are not snapshotted over IPC in this phase (they throw
-  in the child the same way they throw without a GUI). Script and post-process fixtures do not
-  need them.
+- **UI bridge** (protocol 3, 2026-11-29). In the helper, `orca.host.ui.*` and the `host.plater()`
+  state calls become host calls that EdgeSlicer checks and performs
+  (`PluginHostUi::handle_bridge_call`); no plugin code runs in EdgeSlicer:
+
+  | Call | In EdgeSlicer |
+  |---|---|
+  | `ui.message` | native message box; the helper waits up to 30 min for the answer, and the time spent waiting is not counted against the run |
+  | `ui.create_window` (modeless or `WINDOW_MODAL`), `UiWindow.post/close/is_open` | an HTML window owned by EdgeSlicer; `on_message`, `on_submit`, `on_close` stay in the helper and get the page's events as `ui_event` batches |
+  | `ui.create_dock_panel`, `UiDockPanel.post/show/hide/close/is_open` | a tool window kept above the main window at that edge (EdgeSlicer has no plugin dock area); in-process plugins get the same panel |
+  | `ui.ProgressDialog` / `create_progress_dialog`, its methods | native progress dialog |
+  | `ui.push_notification` | plater notification; a click runs `on_click` in the helper and always closes the notification |
+  | `host.plater()`: `is_project_dirty`, `is_presets_dirty`, `inside_snapshot_capture`, `project_path`, `model` | answered from the live plater; `project_path` is empty unless the plugin's grants cover the project's folder |
+
+  Checks in EdgeSlicer: every argument is typed and bounded (HTML 1 MiB, messages and posts
+  1 MiB, titles 256 bytes, known buttons/icons/dock edges/progress flags), a window id must
+  belong to the calling plugin, and nothing opens while the plugin is being imported. A hosted
+  page is locked down: a Content-Security-Policy allows only the page's own inline script and
+  style and `data:` images and fonts (no network, files or frames), navigation away from the page
+  and new windows are refused. The page talks to the plugin only through Orca's `window.orca`
+  bridge (`postMessage`, `submit`, `close`, `onMessage`). Window events are fire-and-forget like
+  lifecycle events (256 per plugin, the oldest page message dropped first) and go only to the
+  helper process that opened the window; when that helper is gone its windows are closed.
+- Not bridged: `host.preset_bundle` (and the `orca.host.preset.*` write API, which is not in
+  this Edge build at all), `Plater.export_3mf_copy`, `gl_info`, `selected_printer`. They raise in
+  the helper as before. `host.model` is a snapshot: names, sizes, parts and copies, no meshes or
+  per-object settings.
 - Printer-agent hooks stay unwired. No catalog and no pages.
 
 ## Missing helper
