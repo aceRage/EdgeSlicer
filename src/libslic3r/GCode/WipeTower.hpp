@@ -80,19 +80,29 @@ public:
         float nozzle_diameter        = 0.f;
         float line_width             = 0.f;
         float slab_height            = 0.f;
+        // Edge (Type 2 material blocks, type2 only): the filament's ram when it leaves (mm3; 0 = it does not ram), its
+        // ramming line width (which also shortens the purge rows, as in WipeTower2::plan_toolchange()) and the purge
+        // extra flow (wipe_tower_extra_flow).
+        float ramming_volume         = 0.f;
+        float ramming_line_width     = 0.f;
+        float extra_flow             = 1.f;
     };
     // Depth of the Type1 purge stack at the given width (also the rectangle-wall depth): each
     // purge is whole lines at the block infill gap, one block per adhesiveness category sized by
     // its worst layer, stacked behind one perimeter width.
     // max_height >= 0: a rectangle tower that tall, whose blocks with ramming may lay their purge rows at the ramming
     // pitch (calc_block_infill_gap()); < 0 leaves that out (a rib tower never does it).
-    static float estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float line_width = 0.f, float max_height = -1.f);
+    // type2 (Edge, Type 2 material blocks): the WipeTower2 band depth instead, one band per category holding every
+    // filament's purge on fresh rows plus its ram, rows as WipeTower2 plans them, behind one perimeter width; an upper
+    // bound of the generated depth (max_height is not read).
+    static float estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float line_width = 0.f, float max_height = -1.f, bool type2 = false);
     // Side of the square bounding a rib-wall tower's first layer, brim excluded: the body plus the
     // rib bulge, with the ribs extended to the height-based minimum as both generators do (type2: WipeTower2's table).
     static float rib_footprint_side(float width, float depth, float rib_width, float extra_rib_length, float max_height, bool type2 = false);
     // Type1 rib tower: plan_tower_new() squares the tower from the depth at the configured width,
     // then re-plans the depth at the squared width.
-    static float estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float line_width = 0.f);
+    // type2: the WipeTower2 bands (estimate_tower_blocks_depth(type2)) and WipeTower2's stability table.
+    static float estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float line_width = 0.f, bool type2 = false);
     static TriangleMesh its_make_rib_brim(const Polygon &brim, float layer_height);
     // Fillets the corners of a rib wall (Bambu Studio WipeTower.cpp:128 rounding_polygon()).
     static Polygon rounding_polygon(Polygon &polygon, double rounding = 2., double angle_tol = 30. / 180. * PI);

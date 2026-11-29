@@ -209,6 +209,35 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         }
     }
 
+    // Edge (Type 2 material blocks, wipe_tower_material_blocks): WipeTower2 bands the tower by adhesiveness category
+    // when the plate's filaments span two or more of them, except where PR 1 keeps today's plan (single extruder
+    // multi-material, no sparse layers, sparse layer combination). Each filament's prime volume and ram, by category.
+    std::vector<WipeTower::PurgeEstimate> type2_bands;
+    if (!type1 && filaments_cnt > 1 && opt_bool("wipe_tower_material_blocks") && !opt_bool("single_extruder_multi_material") &&
+        !opt_bool("wipe_tower_no_sparse_layers") && !opt_bool("wipe_tower_sparse_layers_combination")) {
+        const auto  *ramming_bits = dynamic_cast<const ConfigOptionBools *>(option_of(config, "filament_multitool_ramming"));
+        const double ram_ratio    = opt_float("ramming_line_width_ratio");
+        const double extra_flow   = opt_float("wipe_tower_extra_flow") / 100.;
+        std::set<int> categories;
+        for (size_t i = 0; i < filaments_cnt; ++i) {
+            const unsigned int                 id   = filament_ids[i];
+            const TowerInterface::FilamentKind kind = TowerInterface::filament_kind(config, id);
+            WipeTower::PurgeEstimate           purge;
+            purge.prime_volume       = float(prime_volume);
+            purge.category           = WipeTower::adhesiveness_category(int_at("filament_adhesiveness_category", id, 0), kind.type, kind.is_support);
+            purge.ramming_line_width = float(nozzle_diameter * 1.25 * (ram_ratio > 0. ? ram_ratio : 1.));
+            purge.extra_flow         = float(extra_flow > EPSILON ? extra_flow : 1.);
+            const double ram_volume  = float_at("filament_multitool_ramming_volume", id, 0.);
+            const bool   rams        = ramming_bits != nullptr && !ramming_bits->values.empty() && ramming_bits->get_at(id) &&
+                                float_at("filament_multitool_ramming_flow", id, 0.) > 0. && ram_volume > 0.;
+            purge.ramming_volume     = rams ? float(ram_volume) : 0.f;
+            type2_bands.push_back(purge);
+            categories.insert(purge.category);
+        }
+        if (categories.size() < 2)
+            type2_bands.clear();
+    }
+
     // PR-C: on a mixed-diameter rack printer (H3C; the only one the merged tower runs on) the Type 1 tower keeps one block
     // per category and nozzle, each purge at its nozzle's tower width (Bambu Studio 2.9.1's per-diameter table: 0.4 mm lines
     // for a 0.2 nozzle, 0.8 mm for 0.4 / 0.6 / 0.8). The structure width follows the finest nozzle. Every nozzle purges its
@@ -251,7 +280,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         // Both planners square the tower to the purge area and extend the ribs, not the body,
         // below the stability minimum.
         double side;
-        if (!purges.empty())
+        if (!type2_bands.empty())
+            side = WipeTower::estimate_rib_tower_bbox_side(type2_bands, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing),
+                                                           float(rib_width), float(extra_rib_length), float(max_object_height), 0.f, true);
+        else if (!purges.empty())
             side = WipeTower::estimate_rib_tower_bbox_side(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), float(rib_width), float(extra_rib_length), float(max_object_height), tower_line_width);
         else {
             // Type2 squares the tower from its purge volume; Type1 with no purge list (a lone
@@ -267,6 +299,9 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             // plan_tower_new stretches a short purge stack to the stability minimum behind its
             // leading perimeter width.
             depth = purges.empty() ? idle_depth : std::max(min_depth + perimeter_width, double(WipeTower::estimate_tower_blocks_depth(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), tower_line_width, float(max_object_height))));
+        } else if (!type2_bands.empty()) {
+            depth = std::max(min_depth, double(WipeTower::estimate_tower_blocks_depth(type2_bands, float(width), float(layer_height),
+                                                                                      float(nozzle_diameter), float(extra_spacing), 0.f, -1.f, true)));
         } else {
             depth = volume / (layer_height * width);
             // The flush volumes already hold the spacing between wipes.

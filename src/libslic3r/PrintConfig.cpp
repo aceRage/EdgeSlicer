@@ -3981,10 +3981,13 @@ void PrintConfigDef::init_fff_params()
     // every category into its own block, so PLA is never purged onto PETG, TPU or a support material.
     def = this->add("filament_adhesiveness_category", coInts);
     def->label = L("Adhesiveness category");
-    def->tooltip = L("Filament category. The prime tower of Bambu Lab printers purges filaments of different categories "
-                     "into separate blocks, so materials that do not bond are not purged onto each other.");
+    def->tooltip = L("Filament category. The prime tower of Bambu Lab printers, and the Type 2 prime tower with "
+                     "\"Separate materials\" on, purge filaments of different categories into separate blocks, so materials "
+                     "that do not bond are not purged onto each other. 0 takes the category from the filament type (PLA, "
+                     "PETG, TPU, ...); give two filaments the same value to purge them together, or different values to "
+                     "keep them apart.");
     def->min = 0;
-    def->mode = comDevelop;
+    def->mode = comAdvanced; // Edge D10 (Type 2 material blocks): was comDevelop
     def->set_default_value(new ConfigOptionInts{ 0 });
 
     // Bambu Studio 02.09.01.70 PrintConfig.cpp:3310-3327 (Filament > Basic information).
@@ -11100,6 +11103,19 @@ void PrintConfigDef::init_fff_params()
     def->min = 100.;
     def->max = 300.;
     def->set_default_value(new ConfigOptionPercent(100.));
+
+    // Edge (design tests/design_type2_tower_material_blocks.md, D1/D12): WipeTower2 only; the Type 1 tower
+    // always separates categories.
+    def = this->add("wipe_tower_material_blocks", coBool);
+    def->label = L("Separate materials");
+    def->tooltip = L("Purges filaments of different material categories (PLA, PETG, TPU, support, ...) into separate bands of "
+                     "the prime tower, so materials that do not bond are not purged onto each other. The category comes from "
+                     "the filament type, or from the filament's Adhesiveness category when one is set. Makes the tower deeper "
+                     "when the plate mixes categories; plates with one category are not changed. Not used with no sparse "
+                     "layers, sparse layer combination, per-object prime towers, mixed colour sublayers or a final purge "
+                     "that rams (single extruder multi-material printers): the tower is planned as without this option there.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("wipe_tower_extra_flow", coPercent);
     def->label = L("Extra flow for purging");
