@@ -3208,7 +3208,9 @@ TEST_CASE("Paint split worker P0: dump fixtures", "[.][PaintSplitWorkerDump]")
         const char*  ml        = std::getenv("PSW_GRINCH_MIN_LOOPS");
         const size_t min_loops = ml != nullptr && *ml != 0 ? size_t(std::atoi(ml)) : 1;
         size_t       rejected[4] = { 0, 0, 0, 0 };
-        {
+        std::map<int, size_t> refused_by; // PaintSplitError -> patches
+        const bool facets_only = std::getenv("PSW_GRINCH_FACETS") != nullptr;
+        if (!facets_only) {
             TriangleSelector sel(tm);
             sel.deserialize(paint, true);
             std::vector<char> covered(tm.its.indices.size(), 0);
@@ -3235,6 +3237,8 @@ TEST_CASE("Paint split worker P0: dump fixtures", "[.][PaintSplitWorkerDump]")
                     // current file no longer has: [PaintSplitGrinchApply] finds 0 regions on it).
                     if (r.error != PaintSplitError::None || r.num_components() != 1 || r.loops[0].size() < min_loops || r.area[0] < 100.) {
                         ++rejected[r.error != PaintSplitError::None ? 0 : r.num_components() != 1 ? 1 : r.loops[0].size() < min_loops ? 2 : 3];
+                        if (r.error != PaintSplitError::None)
+                            ++refused_by[int(r.error)];
                         continue;
                     }
                     masks.push_back(mask);
@@ -3243,7 +3247,101 @@ TEST_CASE("Paint split worker P0: dump fixtures", "[.][PaintSplitWorkerDump]")
         }
         WARN("grinch: " << masks.size() << " patches kept; rejected: " << rejected[0] << " refused, " << rejected[1] << " not one component, "
                         << rejected[2] << " too few edges, " << rejected[3] << " under 100 mm2");
-        REQUIRE(!masks.empty());
+        for (const auto& [e, n] : refused_by)
+            WARN("grinch: " << n << " patches refused by paint_split_region: " << paint_split_error_message(PaintSplitError(e)) << " (code " << e << ")");
+        if (masks.empty()) {
+            // paint_split_region refuses every patch of the current file (P-1: extract_color_patches). The engine only needs a
+            // closed part and a per-facet component labelling, so label the part's own facets by the painted state covering
+            // most of each, and take the three biggest same-colour patches (100 mm2 or more) other than the biggest one.
+            TriangleMesh in_cut(tm);
+            in_cut.transform(to_cut, true);
+            const size_t        nf = tm.its.indices.size();
+            std::vector<int>    fstate(nf, 0);
+            std::vector<double> best(nf, 0.);
+            TriangleSelector    sel(tm);
+            sel.deserialize(paint, true);
+            for (size_t st = 0; st < paint.used_states.size(); ++st) {
+                if (!paint.used_states[st])
+                    continue;
+                std::vector<int>           src;
+                const indexed_triangle_set leaves = sel.get_facets_strict(EnforcerBlockerType(st), &src);
+                std::vector<double>        acc(nf, 0.);
+                for (size_t i = 0; i < leaves.indices.size(); ++i)
+                    if (src[i] >= 0)
+                        acc[size_t(src[i])] += ps_facet_area(leaves, int(i));
+                for (size_t f = 0; f < nf; ++f)
+                    if (acc[f] > best[f])
+                        best[f] = acc[f], fstate[f] = int(st);
+            }
+            indexed_triangle_set  fixed;
+            std::vector<int>      old_to_new;
+            PaintSplitRepairStats rs;
+            REQUIRE(paint_split_repair(in_cut.its, fixed, &old_to_new, rs));
+            const indexed_triangle_set& surf = rs.needed ? fixed : in_cut.its;
+            std::vector<int>            state(surf.indices.size(), -1);
+            for (size_t f = 0; f < nf; ++f)
+                if (!rs.needed)
+                    state[f] = fstate[f];
+                else if (old_to_new[f] >= 0)
+                    state[size_t(old_to_new[f])] = fstate[f];
+            // Same-state patches, connected across edges.
+            std::map<std::pair<int, int>, std::vector<int>> efaces;
+            for (int f = 0; f < int(surf.indices.size()); ++f)
+                for (int q = 0; q < 3; ++q) {
+                    int a = surf.indices[f][q], b = surf.indices[f][(q + 1) % 3];
+                    efaces[{ std::min(a, b), std::max(a, b) }].push_back(f);
+                }
+            std::vector<std::vector<int>> nb(surf.indices.size());
+            for (const auto& [e, fs] : efaces)
+                for (int x : fs)
+                    for (int y : fs)
+                        if (x != y && state[size_t(x)] == state[size_t(y)] && state[size_t(x)] >= 0)
+                            nb[size_t(x)].push_back(y);
+            std::vector<int>    patch(surf.indices.size(), -1);
+            std::vector<double> parea;
+            for (int f0 = 0; f0 < int(surf.indices.size()); ++f0) {
+                if (patch[size_t(f0)] >= 0 || state[size_t(f0)] < 0)
+                    continue;
+                const int        id = int(parea.size());
+                double           a  = 0.;
+                std::vector<int> stack{ f0 };
+                patch[size_t(f0)] = id;
+                while (!stack.empty()) {
+                    const int f = stack.back();
+                    stack.pop_back();
+                    a += ps_facet_area(surf, f);
+                    for (int g : nb[size_t(f)])
+                        if (patch[size_t(g)] < 0)
+                            patch[size_t(g)] = id, stack.push_back(g);
+                }
+                parea.push_back(a);
+            }
+            std::vector<int> order(parea.size());
+            for (size_t i = 0; i < order.size(); ++i)
+                order[i] = int(i);
+            std::sort(order.begin(), order.end(), [&](int x, int y) { return parea[size_t(x)] > parea[size_t(y)]; });
+            PaintSplitRegion fr;
+            fr.surface = surf;
+            fr.facet_comp.assign(surf.indices.size(), -1);
+            for (size_t k = 1; k < order.size() && fr.area.size() < 3; ++k) {
+                if (parea[size_t(order[k])] < 100.)
+                    break;
+                const int c = int(fr.area.size());
+                for (size_t f = 0; f < surf.indices.size(); ++f)
+                    if (patch[f] == order[k])
+                        fr.facet_comp[f] = c;
+                fr.area.push_back(parea[size_t(order[k])]);
+                fr.comp_error.push_back(PaintSplitError::None);
+                fr.loops.emplace_back();
+                fr.holes_filled.push_back(0);
+            }
+            WARN("grinch: " << parea.size() << " same-colour facet patches; the biggest " << (parea.empty() ? 0. : parea[size_t(order[0])])
+                            << " mm2 is left whole; cut " << fr.area.size() << " (repair needed " << rs.needed << ")");
+            REQUIRE(!fr.area.empty());
+            psw_dump_fixture(root, "grinch", surf, fr, {}, skin,
+                             "owner's paintsplit_grinch.3mf: per-facet colour patches (paint_split_region refuses the file, P-1)");
+            return;
+        }
         auto all = masks.front();
         size_t picked = 1;
         for (size_t k = 1; k < masks.size(); ++k) {
