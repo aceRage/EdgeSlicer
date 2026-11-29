@@ -42,6 +42,25 @@ namespace {
 const ColorRGBA PS_MASK_COLOR(1.f, 0.54f, 0.24f, 0.70f);
 const ColorRGBA PS_PLANE_COLOR(0.f, 0.59f, 0.53f, 0.22f);
 const char     *PS_KEEP_AS_PARTS_KEY = "paint_split_keep_as_parts";
+// The panel lists this many regions; "Select every colour" on a busy figure can make dozens.
+const size_t    PS_MAX_LISTED_REGIONS = 10;
+
+// The painted state a patch shares with the body: the part's own filament.
+EnforcerBlockerType ps_base_state(const ModelVolume &mv)
+{
+    const int e = mv.extruder_id();
+    return EnforcerBlockerType(std::clamp(e > 0 ? e : 1, 1, int(EnforcerBlockerType::ExtruderMax)));
+}
+
+// The model parts of `mo`, in the order the selectors are kept.
+std::vector<const ModelVolume *> ps_model_parts(const ModelObject &mo)
+{
+    std::vector<const ModelVolume *> out;
+    for (const ModelVolume *mv : mo.volumes)
+        if (mv->is_model_part())
+            out.push_back(mv);
+    return out;
+}
 } // namespace
 
 GLGizmoPaintSplit::GLGizmoPaintSplit(GLCanvas3D &parent, const std::string &icon_filename, unsigned int sprite_id)
@@ -64,10 +83,8 @@ bool GLGizmoPaintSplit::on_init()
     m_desc["clear"]         = _L("Clear selection");
     m_desc["style"]         = _L("Cut: nearest skin");
     m_desc["depth"]         = _L("Depth");
-    m_desc["lip_angle"]     = _L("Lip angle");
-    m_desc["smoothing"]     = _L("Smoothing");
     m_desc["smooth_face"]   = _L("Smooth cut face");
-    m_desc["snap"]          = _L("Square to bed");
+    m_desc["every_colour"]  = _L("Select every colour");
     m_desc["result"]        = _L("Result");
     m_desc["keep_as_parts"] = _L("Keep as parts");
     m_desc["only_painted"]  = _L("Cut only the painted part");
@@ -130,7 +147,10 @@ void GLGizmoPaintSplit::on_set_state()
         // A fresh session: an undo that re-opens the gizmo loads its mask right after this (on_load).
         m_committed.clear();
         m_picked_filament.clear();
-        m_committed_object = 0;
+        m_committed_object   = 0;
+        m_every_colour_part  = -1;
+        m_colour_mask        = TriangleSelector::TriangleSplittingData();
+        m_preferred_part     = -1;
     }
     m_was_on = get_state() == On;
     GLGizmoPainterBase::on_set_state();
@@ -159,14 +179,17 @@ bool GLGizmoPaintSplit::defer_close(std::function<void()> close)
 
 void GLGizmoPaintSplit::on_save(cereal::BinaryOutputArchive &ar) const
 {
-    // Version 6 (R3): the fused-neighbour cone follows, last. Version 5 (R2): the second float after the hole fill (the
+    // Version 7 (R4): "Select every colour"'s part follows, last (-1 = off); the unused cut style and Square to bed keep
+    // their slots (0, false). Version 6 (R3): the fused-neighbour cone follows the snap. Version 5 (R2): the second float after the hole fill (the
     // unused Lip angle's slot) is Smooth along the skin. Version 4 (R1): the third is Smooth cut face. Version 3 (nearest
     // skin): the first is Depth (0 = unlimited), the other two were kept for the layout. Version 2 held Follow paint's
     // Depth, Lip angle and Smoothing.
-    const int      version = 6;
+    const int      version = 7;
     const uint64_t object  = uint64_t(m_committed_object);
-    ar(version, object, m_committed, m_picked_filament, int(m_mode), int(m_style), m_fill_holes_pct, m_depth, m_skin_smoothing, m_smoothing,
-       m_snap_to_bed, m_keep_as_parts, m_cone_deg);
+    const int      style   = 0;
+    const bool     snap    = false;
+    ar(version, object, m_committed, m_picked_filament, int(m_mode), style, m_fill_holes_pct, m_depth, m_skin_smoothing, m_smoothing, snap,
+       m_keep_as_parts, m_cone_deg, m_every_colour_part);
 }
 
 void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
@@ -174,7 +197,8 @@ void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
     int      version = 0, mode = 0, style = 0;
     uint64_t object  = 0;
     float a = 0.f, b = 0.f, c = 0.f;
-    ar(version, object, m_loaded, m_picked_filament, mode, style, m_fill_holes_pct, a, b, c, m_snap_to_bed, m_keep_as_parts);
+    bool  snap = false;
+    ar(version, object, m_loaded, m_picked_filament, mode, style, m_fill_holes_pct, a, b, c, snap, m_keep_as_parts);
     if (version >= 3)
         m_depth = a; // older versions held other cut styles' values: Depth keeps its own
     if (version >= 4)
@@ -186,10 +210,12 @@ void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
         ar(cone);
         m_cone_deg = std::clamp(cone, 30.f, 180.f);
     }
+    m_loaded_every_colour = -1;
+    if (version >= 7)
+        ar(m_loaded_every_colour);
     m_loaded_object = size_t(object);
     m_loaded_valid  = true;
     m_mode          = Mode(std::clamp(mode, 0, int(Mode::PickSegment)));
-    m_style         = Style(std::clamp(style, 0, int(Style::Plane)));
     m_preview_dirty = true;
     m_region_dirty  = true;
     // The base schedules update_from_model_object(), which takes the selectors from m_loaded.
@@ -208,7 +234,10 @@ bool GLGizmoPaintSplit::paint_differs_from_model() const
 
 void GLGizmoPaintSplit::update_model_object()
 {
-    // Nothing goes into the model: the mask is committed to the gizmo's own archive.
+    // Nothing goes into the model: the mask is committed to the gizmo's own archive. Any change of the mask ends
+    // "Select every colour" (select_every_colour() turns it on again after calling this).
+    m_every_colour_part = -1;
+    m_colour_mask       = TriangleSelector::TriangleSplittingData();
     const ModelObject *mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
     m_committed.resize(m_triangle_selectors.size());
     for (size_t i = 0; i < m_triangle_selectors.size(); ++i)
@@ -239,10 +268,11 @@ void GLGizmoPaintSplit::update_from_model_object(bool /*first_update*/)
 
     // The mask to show: what an undo just loaded, else what this session committed, else nothing.
     std::vector<TriangleSelector::TriangleSplittingData> source;
+    int                                                  every = -1;
     if (m_loaded_valid && m_loaded_object == mo->id().id && m_loaded.size() == parts)
-        source = m_loaded;
+        source = m_loaded, every = m_loaded_every_colour;
     else if (m_committed_object == mo->id().id && m_committed.size() == parts)
-        source = m_committed;
+        source = m_committed, every = m_every_colour_part;
     else
         m_picked_filament.clear();
     m_loaded_valid = false;
@@ -280,6 +310,18 @@ void GLGizmoPaintSplit::update_from_model_object(bool /*first_update*/)
     m_committed_object = mo->id().id;
     m_preview_dirty    = true;
     m_region_dirty     = true;
+    // "Select every colour" comes back with its mask (an undo, or the object refreshed): its colours from the painting.
+    m_every_colour_part = -1;
+    m_colour_mask       = TriangleSelector::TriangleSplittingData();
+    const std::vector<const ModelVolume *> model_parts = ps_model_parts(*mo);
+    if (every >= 0 && size_t(every) < model_parts.size()) {
+        const ModelVolume *pv = model_parts[size_t(every)];
+        m_colour_mask = paint_split_every_colour_mask(pv->mesh(), pv->mmu_segmentation_facets.get_data(), ps_base_state(*pv), false);
+        if (!m_colour_mask.triangles_to_split.empty())
+            m_every_colour_part = every;
+        else
+            m_colour_mask = TriangleSelector::TriangleSplittingData();
+    }
 }
 
 // ------------------------------------------------------------------------------------------- picking
@@ -380,6 +422,76 @@ void GLGizmoPaintSplit::clear_selection()
     }
     std::fill(m_picked_filament.begin(), m_picked_filament.end(), 0);
     update_model_object();
+}
+
+void GLGizmoPaintSplit::start_pick_colour(int part)
+{
+    m_preferred_part = part;
+    if (m_mode != Mode::PickColour) {
+        m_mode = Mode::PickColour;
+        for (auto &sel : m_triangle_selectors) {
+            sel->seed_fill_unselect_all_triangles();
+            sel->request_update_render_data();
+        }
+    }
+    m_parent.set_as_dirty();
+}
+
+void GLGizmoPaintSplit::select_every_colour()
+{
+    const ModelObject *mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
+    if (mo == nullptr)
+        return;
+    const std::vector<const ModelVolume *> parts = ps_model_parts(*mo);
+    if (parts.size() != m_triangle_selectors.size())
+        return;
+    // The part: the one the selection is on, else the one the menu was opened on, else the biggest painted one.
+    int count = 0;
+    int part  = masked_part(&count);
+    if (count != 1)
+        part = m_preferred_part;
+    if (part < 0 || size_t(part) >= parts.size() || !parts[size_t(part)]->is_mm_painted()) {
+        part = -1;
+        for (size_t i = 0; i < parts.size(); ++i)
+            if (parts[i]->is_mm_painted() &&
+                (part < 0 || parts[i]->mesh().its.indices.size() > parts[size_t(part)]->mesh().its.indices.size()))
+                part = int(i);
+    }
+    Plater *plater = wxGetApp().plater();
+    if (part < 0) {
+        plater->get_notification_manager()->push_plater_warning_notification(_u8L("No part of this object is colour painted."));
+        return;
+    }
+    const ModelVolume                            &mv    = *parts[size_t(part)];
+    const TriangleSelector::TriangleSplittingData &paint = mv.mmu_segmentation_facets.get_data();
+    TriangleSelector::TriangleSplittingData       one   = paint_split_every_colour_mask(mv.mesh(), paint, ps_base_state(mv), true);
+    if (one.triangles_to_split.empty()) {
+        plater->get_notification_manager()->push_plater_warning_notification(
+            _u8L("This part is painted only in its own filament: there is no other colour to split off."));
+        return;
+    }
+    Plater::TakeSnapshot snapshot(plater, _u8L("Select every colour"), UndoRedo::SnapshotType::GizmoAction);
+    for (size_t i = 0; i < m_triangle_selectors.size(); ++i) {
+        if (int(i) == part)
+            m_triangle_selectors[i]->deserialize(one, true, EnforcerBlockerType::ENFORCER);
+        else
+            m_triangle_selectors[i]->reset();
+        m_triangle_selectors[i]->request_update_render_data(true);
+    }
+    m_picked_filament.assign(m_triangle_selectors.size(), 0);
+    update_model_object();
+    // After update_model_object(), which ends every colour for any other change of the mask.
+    m_every_colour_part = part;
+    m_colour_mask       = paint_split_every_colour_mask(mv.mesh(), paint, ps_base_state(mv), false);
+    m_region_dirty      = true;
+    m_preview_dirty     = true;
+}
+
+TriangleSelector::TriangleSplittingData GLGizmoPaintSplit::region_mask(int part) const
+{
+    if (part >= 0 && part == m_every_colour_part)
+        return m_colour_mask;
+    return m_triangle_selectors[size_t(part)]->serialize();
 }
 
 bool GLGizmoPaintSplit::gizmo_event(SLAGizmoEventType action, const Vec2d &mouse_position, bool shift_down, bool alt_down, bool control_down)
@@ -539,8 +651,9 @@ void GLGizmoPaintSplit::start_preview()
     in.generation                   = m_preview_gen;
     in.mesh                         = mv->mesh_ptr();
     in.to_cut                       = part_to_cut_frame(m_preview_part);
-    in.mask                         = m_triangle_selectors[size_t(m_preview_part)]->serialize();
+    in.mask                         = region_mask(m_preview_part);
     in.region_params.fill_holes_pct = m_fill_holes_pct;
+    in.region_params.by_colour      = m_preview_part == m_every_colour_part;
     if (!m_restart_region && m_region && m_part) {
         in.region = m_region;
         in.part   = m_part;
@@ -570,8 +683,19 @@ void GLGizmoPaintSplit::on_preview_results()
             if (r.stage == PaintSplitPreviewResult::Stage::Fine) {
                 m_claims      = std::move(r.claims);
                 m_cut_pending = false;
-                m_show_log    = r.log;
-                m_show_log.insert(m_show_log.begin(), GUI::format(_u8L("Show cut: %1% s"), wxString::Format("%.1f", r.seconds).ToStdString()));
+                // B4: the times come as numbers and are worded here, translatable.
+                auto secs = [](double v) { return wxString::Format("%.1f", v).ToStdString(); };
+                m_show_log.clear();
+                m_show_log.push_back(GUI::format(_u8L("Show cut: %1% s"), secs(r.seconds)));
+                for (size_t k = 0; k < m_claims.size() && k < r.comps.size(); ++k) {
+                    const PaintSplitClaimStats &st = m_claims[k]->stats;
+                    const double                t  = k < r.region_seconds.size() ? r.region_seconds[k] : 0.;
+                    m_show_log.push_back(GUI::format(_u8L("Region %1%: %2% s (field %3% s, mesh %4% s, smooth %5% s), voxel %6% mm, %7% mm at the skin"),
+                                                     r.comps[k] + 1, secs(t), secs(st.setup_s + st.field_s), secs(st.mesh_s), secs(st.smooth_s),
+                                                     wxString::Format("%.2f", st.voxel).ToStdString(),
+                                                     wxString::Format("%.3f", st.near_skin_voxel).ToStdString()));
+                }
+                m_show_log.push_back(GUI::format(_u8L("Cut surfaces: %1% s"), secs(r.surfaces_seconds)));
                 BOOST_LOG_TRIVIAL(info) << "Paint split Show cut: " << m_claims.size() << " region(s) in " << r.seconds << " s";
             }
         }
@@ -775,17 +899,30 @@ void GLGizmoPaintSplit::apply()
             plan.mask_volume_idx = int(i);
             break;
         }
-    const int filament = size_t(m_preview_part) < m_picked_filament.size() ? m_picked_filament[size_t(m_preview_part)] : 0;
-    int       n        = 0;
+    const int  picked = size_t(m_preview_part) < m_picked_filament.size() ? m_picked_filament[size_t(m_preview_part)] : 0;
+    // "Select every colour": each piece takes its own patch's filament.
+    const bool every  = m_preview_part == m_every_colour_part && region().comp_state.size() == region().num_components();
+    int        n      = 0;
+    std::map<int, int> per_filament, numbered;
+    if (every)
+        for (int c : paint_split_pass_components(region()))
+            ++per_filament[region().comp_state[size_t(c)]];
     // E4: Show cut's fine claims, when they are this pass's (the job checks each one's key again).
     const std::vector<int> comps      = paint_split_pass_components(region());
     const bool             have_cut   = !m_cut_pending && !m_claims_coarse && m_claim_comps == comps && m_claims.size() == comps.size();
     for (size_t k = 0; k < comps.size(); ++k) {
         PaintSplitApplyPiece piece;
         piece.component = comps[k];
+        int filament = every ? region().comp_state[size_t(comps[k])] : picked;
+        // A painted state past the printer's filaments has no filament to print with: the piece keeps the part's.
+        if (filament > wxGetApp().filaments_cnt())
+            filament = 0;
         piece.filament  = filament;
         piece.label     = filament > 0 ? GUI::format(_u8L("Filament %1%"), filament) : GUI::format(_u8L("Region %1%"), ++n);
-        if (filament > 0 && region().num_components() > 1)
+        if (every) {
+            if (per_filament[filament] > 1)
+                piece.label += " " + std::to_string(++numbered[filament]);
+        } else if (filament > 0 && region().num_components() > 1)
             piece.label += " " + std::to_string(++n);
         if (have_cut)
             piece.claim = m_claims[k];
@@ -822,24 +959,35 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         return;
     }
 
-    const float label_w   = m_imgui->scaled(8.f);
     const float slider_w  = m_imgui->scaled(8.f);
     const float edit_w    = m_imgui->scaled(3.5f);
     const float wrap_w    = ImGui::GetFontSize() * 22.f;
     const float tip_w     = ImGui::GetFontSize() * 20.f;
+    const float spacing   = ImGui::GetStyle().ItemSpacing.x;
+    // The label column fits the widest label of the sliders that sit beside their label (R4, owner 2026-11-28: a fixed
+    // 8 em column let longer labels and translations run under the slider at any DPI).
+    float label_w = m_imgui->scaled(8.f);
+    for (const char *key : { "cursor_size", "fill_angle", "fill_holes", "depth", "smooth_face" })
+        label_w = std::max(label_w, ImGuiWrapper::calc_text_size(m_desc.at(key)).x + 2.f * spacing);
     bool        dirty     = false; // planes, caps and tint
     // A labelled slider with its value in an edit box beside it (as the colour painter's brush size), and the
-    // tooltip on both the label and the slider.
-    auto slider = [&](const char *id, const wxString &label, float *v, float lo, float hi, const char *fmt, float step, const wxString &tip) {
+    // tooltip on both the label and the slider. `stacked`: the label on its own line above the slider (the Advanced
+    // section, whose labels are long and which is indented).
+    auto slider = [&](const char *id, const wxString &label, float *v, float lo, float hi, const char *fmt, float step, const wxString &tip,
+                      bool stacked = false) {
         ImGui::AlignTextToFramePadding();
         m_imgui->text(label);
         if (ImGui::IsItemHovered())
             m_imgui->tooltip(tip, tip_w);
-        ImGui::SameLine(label_w);
+        float x0 = label_w;
+        if (stacked)
+            x0 = ImGui::GetCursorPosX(); // the next line, at the section's indent
+        else
+            ImGui::SameLine(label_w);
         ImGui::PushItemWidth(slider_w);
         bool changed = m_imgui->bbl_slider_float_style(id, v, lo, hi, fmt, 1.0f, true, tip);
         ImGui::PopItemWidth();
-        ImGui::SameLine(label_w + slider_w + ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SameLine(x0 + slider_w + spacing);
         ImGui::PushItemWidth(edit_w);
         changed |= ImGui::BBLDragFloat((std::string(id) + "_input").c_str(), v, step, lo, hi, fmt);
         ImGui::PopItemWidth();
@@ -893,6 +1041,15 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         note(m_mode == Mode::PickColour ?
                  _L("Click a colour: the connected patch of it under the cursor is selected. Ctrl+click adds another patch, or removes a selected one. Shift+click clears the part.") :
                  _L("Click a painted area: that connected area is selected. Ctrl+click adds another area (any colour), or removes a selected one. Shift+click clears the part."));
+        if (m_mode == Mode::PickColour) {
+            // R4 (design 8.4 G3): what "Split by painted colour" did, as a selection.
+            if (m_imgui->button(m_desc.at("every_colour")))
+                select_every_colour();
+            if (ImGui::IsItemHovered())
+                m_imgui->tooltip(_L("Selects every colour patch of the part except its own filament. Each connected patch of one colour becomes its own piece, printed in that colour; the rest of the part stays as it is."), tip_w);
+            if (m_every_colour_part >= 0)
+                note(_L("Every colour is selected: each colour patch is split off as its own piece."));
+        }
         break;
     }
     if (!pick_mode())
@@ -925,19 +1082,32 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         // Owner 2026-11-25: holes no longer block the split; Apply closes them and keeps the painting.
         if (region().repaired)
             note(_L("Holes will be repaired while splitting. The painting is kept."));
+        const bool every = m_preview_part == m_every_colour_part && region().comp_state.size() == region().num_components();
+        can_apply = !paint_split_pass_components(region()).empty();
         for (size_t c = 0; c < region().num_components(); ++c) {
+            if (c == PS_MAX_LISTED_REGIONS) {
+                m_imgui->text(format_wxstr(_L("... and %1% more region(s)"), region().num_components() - c));
+                break;
+            }
             const size_t edges = region().loops[c].size();
             const wxString cut = edges == 1 ? _L("1 edge") : format_wxstr(_L("%1% edges"), edges);
-            m_imgui->text(format_wxstr(_L("Region %1%: %2%, %3% cm²"), c + 1, cut, wxString::Format("%.1f", region().area[c] / 100.)));
+            if (every)
+                m_imgui->text(format_wxstr(_L("Region %1% (filament %2%): %3%, %4% cm²"), c + 1, region().comp_state[c], cut,
+                                           wxString::Format("%.1f", region().area[c] / 100.)));
+            else
+                m_imgui->text(format_wxstr(_L("Region %1%: %2%, %3% cm²"), c + 1, cut, wxString::Format("%.1f", region().area[c] / 100.)));
             if (region().comp_error[c] != PaintSplitError::None) {
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
                 m_imgui->warning_text(_L(paint_split_error_message(region().comp_error[c])));
                 ImGui::PopTextWrapPos();
-            } else
-                can_apply = true;
+            }
             if (region().holes_filled[c] > 0)
                 m_imgui->text(format_wxstr(_L("%1% small hole(s) filled"), region().holes_filled[c]));
         }
+        if (every && region().specks_dropped > 0)
+            note(format_wxstr(_L("%1% tiny colour patch(es) stay with the rest of the part."), region().specks_dropped));
+        if (every && region().body_state > 0)
+            note(format_wxstr(_L("The part is painted all over: the biggest patch (filament %1%) stays as the body."), region().body_state));
         if (std::any_of(region().loops.begin(), region().loops.end(), [](const std::vector<PaintSplitLoop> &l) { return l.size() > 1; }))
             note(_L("The region is split off as its own piece; the rest of the part becomes one piece per connected remainder."));
     }
@@ -962,10 +1132,12 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
     if (ImGui::TreeNodeEx(into_u8(_L("Advanced")).c_str(), m_advanced_open ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
         m_advanced_open = true;
         cut_changed |= slider("##ps_skin_smooth", _L("Smooth along the skin"), &m_skin_smoothing, 0.f, 1.f, "%.2f", 0.05f,
-                              _L("How smooth the piece's inner wall is right next to the painted skin (0 = it follows every painted triangle and the skin's facets, as in earlier versions). The cut still meets the skin on the paint line."));
+                              _L("How smooth the piece's inner wall is right next to the painted skin (0 = it follows every painted triangle and the skin's facets, as in earlier versions). The cut still meets the skin on the paint line."),
+                              true);
         // R3 (design 8.4 G4): the fused-neighbour gate. 180 = off, as before R3.
         cut_changed |= slider("##ps_cone", _L("Fused-neighbour cone"), &m_cone_deg, 30.f, 180.f, m_cone_deg >= 179.5f ? "Off" : "%.0f deg", 1.f,
-                              _L("Where the region is fused into a neighbour (legs into a sack), the piece keeps only material that lies under its own painted skin, within this angle of the skin's inward direction; material as near to the neighbour's skin as to the region's stays with the neighbour. 180 is off (the cut of earlier versions)."));
+                              _L("Where the region is fused into a neighbour (legs into a sack), the piece keeps only material that lies under its own painted skin, within this angle of the skin's inward direction; material as near to the neighbour's skin as to the region's stays with the neighbour. 180 is off (the cut of earlier versions)."),
+                              true);
         ImGui::TreePop();
     } else
         m_advanced_open = false;
