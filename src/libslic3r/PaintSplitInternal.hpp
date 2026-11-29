@@ -17,6 +17,9 @@ struct EngineSwitches
     std::atomic<size_t> rest_export_splits{ 0 };
     // true: a claim's triangles in the order the threads made them (before 2026-11-29). false: sorted by their edge keys.
     bool claim_unsorted{ false };
+    // true: R3's tie rule by the normal of the one U facet the tree returns (before 2026-11-29). false: by every U facet
+    // at the vertex or edge the nearest point lies on.
+    bool tie_first_facet{ false };
 };
 EngineSwitches& engine_switches();
 

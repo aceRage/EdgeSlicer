@@ -3273,6 +3273,7 @@ struct PssSwitchGuard
         PaintSplitDetail::EngineSwitches& s = PaintSplitDetail::engine_switches();
         s.rest_decompose = false;
         s.claim_unsorted = false;
+        s.tie_first_facet = false;
     }
 };
 
@@ -3391,13 +3392,16 @@ TEST_CASE("Paint split speed: owner's figure, before and after", "[.][PaintSplit
         const char* name;
         bool        rest_decompose;
         bool        claim_unsorted;
+        bool        tie_first_facet;
     };
-    const std::vector<Cfg> cfgs = { { "before (Decompose)", true, true },
-                                    { "after (rest split)", false, true },
-                                    { "+ claim order", false, false } };
+    const std::vector<Cfg> cfgs = { { "before (Decompose)", true, true, true },
+                                    { "after (rest split)", false, true, true },
+                                    { "+ claim order", false, false, true },
+                                    { "+ tie rule", false, false, false } };
     auto set = [&sw](const Cfg& c) {
-        sw.rest_decompose = c.rest_decompose;
-        sw.claim_unsorted = c.claim_unsorted;
+        sw.rest_decompose  = c.rest_decompose;
+        sw.claim_unsorted  = c.claim_unsorted;
+        sw.tie_first_facet = c.tie_first_facet;
     };
     std::vector<std::vector<double>>                 total(cfgs.size()), cut(cfgs.size());
     std::vector<std::vector<PaintSplitMultiPieces>>  first(cfgs.size());
@@ -3506,4 +3510,46 @@ TEST_CASE("Paint split determinism: a claim and its pieces do not depend on the 
     CHECK(m1.body_volume == m2.body_volume);
     for (size_t i = 0; i < m1.loose.size(); ++i)
         CHECK(same_mesh(m1.loose[i], m2.loose[i]));
+}
+
+TEST_CASE("Paint split determinism: R3's tie rule does not depend on the skin's facet order", "[PaintSplit]")
+{
+    PssSwitchGuard                    guard;
+    PaintSplitDetail::EngineSwitches& sw = PaintSplitDetail::engine_switches();
+    const PsFusedLeg                  f  = ps_fused_leg();
+    const PaintSplitSkinParams        skin;
+    REQUIRE(paint_split_cone_on(skin));
+    const PaintSplitPart part = paint_split_prepare_part(f.mesh);
+    REQUIRE(part.ok);
+    // The same region with its surface's facets in reverse order (the corners of each kept): every distance is the
+    // same, only the tree's order among equally near facets changes.
+    PaintSplitRegion rev = f.region;
+    std::reverse(rev.surface.indices.begin(), rev.surface.indices.end());
+    std::reverse(rev.facet_comp.begin(), rev.facet_comp.end());
+    auto same_mesh = [](const indexed_triangle_set& a, const indexed_triangle_set& b) {
+        return a.vertices == b.vertices && a.indices == b.indices;
+    };
+    {
+        sw.tie_first_facet    = true;
+        const PaintSplitClaim a = paint_split_nearest_cutter(part, f.region, f.comp, skin);
+        const PaintSplitClaim b = paint_split_nearest_cutter(part, rev, f.comp, skin);
+        sw.tie_first_facet    = false;
+        WARN("tie by the facet returned, facets reversed: the claim is " << (same_mesh(a.mesh, b.mesh) ? "the same" : "different") << ", "
+                                                                         << a.mesh.indices.size() << " / " << b.mesh.indices.size()
+                                                                         << " triangles, " << pss_max_distance(a.mesh, b.mesh) << " mm apart");
+    }
+    const PaintSplitClaim a = paint_split_nearest_cutter(part, f.region, f.comp, skin);
+    const PaintSplitClaim b = paint_split_nearest_cutter(part, rev, f.comp, skin);
+    REQUIRE(!a.mesh.indices.empty());
+    // A nearest point at a shared vertex may still come out a few ulps apart from another facet, so not bit for bit:
+    // what must go is the rule's flip between the rest and the selection (P0: up to 0.8 mm).
+    const double apart = pss_max_distance(a.mesh, b.mesh);
+    WARN("tie over every facet, facets reversed: the claim is " << (same_mesh(a.mesh, b.mesh) ? "the same" : "different") << ", " << apart
+                                                                << " mm apart");
+    CHECK_THAT(apart, WithinAbs(0., 1e-3));
+    // And the leg still comes off: the new rule changes ties only.
+    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(f.mesh, f.region, { f.comp }, skin);
+    REQUIRE(m.ok());
+    REQUIRE(m.pieces.size() == 1);
+    ps_require_closed(m.pieces[0]);
 }
