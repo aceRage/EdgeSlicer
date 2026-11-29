@@ -26,8 +26,8 @@ using json   = nlohmann::json;
 namespace Slic3r::plugin_layers {
 namespace {
 
-constexpr std::int64_t k_i32_min = std::numeric_limits<std::int32_t>::min();
-constexpr std::int64_t k_i32_max = std::numeric_limits<std::int32_t>::max();
+constexpr std::int64_t k_i32_min = (std::numeric_limits<std::int32_t>::min)();
+constexpr std::int64_t k_i32_max = (std::numeric_limits<std::int32_t>::max)();
 
 void put(std::string& out, std::int32_t v)
 {
@@ -430,7 +430,7 @@ bool build_hosted_object(const json& snapshot, HostedPrintObject& out, std::stri
         for (const json& pr : snapshot.at("print_regions"))
             out.print_regions.push_back(HostedPrintRegion{pr.is_object() ? pr : json::object()});
         DecodeLimits limits;
-        limits.max_points = std::numeric_limits<std::uint64_t>::max();
+        limits.max_points = (std::numeric_limits<std::uint64_t>::max)();
         const json& layers = snapshot.at("layers");
         for (std::size_t li = 0; li < layers.size(); ++li) {
             const json& l     = layers[li];
