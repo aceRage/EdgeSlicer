@@ -30,6 +30,7 @@
 #include "slic3r/Utils/PrintHostDeviceStatus.hpp"
 #include "slic3r/Utils/PrinterStorage.hpp"
 #include "slic3r/Utils/Spoolman.hpp"
+#include "libslic3r/LifecycleFire.hpp" // includes nothing in an OFF build
 
 #include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
@@ -2467,8 +2468,82 @@ static void run_snapmaker(std::shared_ptr<Prepared> p, Sink& sink)
     sink.done(true, "", result);
 }
 
+#ifdef EDGE_PYTHON_PLUGINS
+LifecyclePlan lifecycle_plan(const Prepared& p)
+{
+    LifecyclePlan plan;
+    plan.fire       = !p.dry_run;
+    plan.device_id  = p.printer_id;
+    const auto leaf = [](const std::string& path) {
+        try {
+            return fs::path(path).filename().string();
+        } catch (...) {
+            return std::string();
+        }
+    };
+    if (p.kind == "bambu") {
+        const bool upload_only = p.mode == "upload";
+        plan.started  = static_cast<int>(upload_only ? LifecycleEvent::SendJobStarted : LifecycleEvent::PrintJobStarted);
+        plan.finished = static_cast<int>(upload_only ? LifecycleEvent::SendJobFinished : LifecycleEvent::PrintJobFinished);
+        plan.name     = !p.params.project_name.empty() ? p.params.project_name : leaf(p.params.filename);
+        plan.source   = "phone_hub:bambu";
+    } else {
+        plan.started  = static_cast<int>(LifecycleEvent::UploadStarted);
+        plan.finished = static_cast<int>(LifecycleEvent::UploadFinished);
+        if (p.kind == "snapmaker") {
+            plan.name   = leaf(p.lan_filename);
+            plan.source = "phone_hub:snapmaker_lan";
+        } else {
+            plan.name   = leaf(p.upload.upload_path.string());
+            plan.source = "phone_hub:print_host";
+            if (p.host)
+                plan.source += std::string(":") + p.host->get_name();
+        }
+    }
+    if (p.from_record)
+        plan.source += ":reprint";
+    return plan;
+}
+
+Sink with_lifecycle_events(const Prepared& p, Sink sink)
+{
+    LifecyclePlan plan;
+    try {
+        plan = lifecycle_plan(p);
+    } catch (...) {
+        return sink;
+    }
+    if (!plan.fire)
+        return sink;
+    EDGE_LIFECYCLE_FIRE(static_cast<LifecycleEvent>(plan.started),
+        ctx.name      = plan.name;
+        ctx.device_id = plan.device_id;
+        ctx.source    = plan.source;
+        ctx.code      = LifecycleEvtCode::Ok;);
+    try {
+        auto finished = std::make_shared<std::atomic<bool>>(false);
+        auto inner    = std::move(sink.done);
+        sink.done     = [plan, finished, inner](bool ok, const std::string& error, const json& result) {
+            if (!finished->exchange(true)) {
+                EDGE_LIFECYCLE_FIRE(static_cast<LifecycleEvent>(plan.finished),
+                    ctx.name      = plan.name;
+                    ctx.device_id = plan.device_id;
+                    ctx.source    = plan.source;
+                    ctx.code      = ok ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
+                    ctx.msg       = ok ? std::string() : ::Slic3r::detail::lifecycle_mask_url_secrets(error););
+            }
+            if (inner)
+                inner(ok, error, result);
+        };
+    } catch (...) {}
+    return sink;
+}
+#endif
+
 void run(std::shared_ptr<Prepared> p, Sink sink)
 {
+    // Plugin lifecycle events (flag ON only; an OFF build passes the sink on untouched).
+    EDGE_LIFECYCLE_ONLY(if (p) sink = with_lifecycle_events(*p, std::move(sink));)
     try {
         if (p->kind == "bambu")           run_bambu(p, sink);
         else if (p->kind == "snapmaker")  run_snapmaker(p, sink);

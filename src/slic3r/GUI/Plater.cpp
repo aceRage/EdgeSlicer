@@ -26261,11 +26261,27 @@ void Plater::send_to_bambu_connect(bool all_plates)
     const std::string output_u8    = into_u8(from_path(output_path));
 
     const int plate_idx = all_plates ? PLATE_ALL_IDX : plates.get_curr_plate_index();
+    // Plugin lifecycle events (flag ON only): the hand-off to Bambu Connect is a send whose printer
+    // is chosen in Bambu Connect, so there is no device id. The name is the display name, never
+    // the temporary path.
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::SendJobStarted,
+        ctx.name   = display_name;
+        ctx.source = "bambu_connect";
+        ctx.index  = plate_idx;);
+    EDGE_LIFECYCLE_ONLY(const auto bambu_connect_finished = [&display_name, plate_idx](bool ok, const char* why) {
+        EDGE_LIFECYCLE_FIRE(LifecycleEvent::SendJobFinished,
+            ctx.name   = display_name;
+            ctx.source = "bambu_connect";
+            ctx.index  = plate_idx;
+            ctx.code   = ok ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
+            ctx.msg    = why;);
+    };)
     // Exactly what "Export plate sliced file" / "Export all plate sliced file" write.
     const int ret = export_3mf(output_path, SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::WithGcode | SaveStrategy::SkipModel,
                                plate_idx);
     boost::system::error_code ec;
     if (ret < 0 || !fs::exists(output_path, ec)) {
+        EDGE_LIFECYCLE_ONLY(bambu_connect_finished(false, "export failed");)
         show_error(this, _L("Failed to export the sliced file for Bambu Connect."));
         return;
     }
@@ -26276,9 +26292,11 @@ void Plater::send_to_bambu_connect(bool all_plates)
                             << into_u8(from_path(output_path.filename())) << ", url length " << url.size();
     if (!wxLaunchDefaultBrowser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
         BOOST_LOG_TRIVIAL(warning) << "Send to Bambu Connect: the bambu-connect:// URL could not be opened";
+        EDGE_LIFECYCLE_ONLY(bambu_connect_finished(false, "Bambu Connect could not be opened");)
         show_bambu_connect_unavailable(this, true);
         return;
     }
+    EDGE_LIFECYCLE_ONLY(bambu_connect_finished(true, "");)
     p->notification_manager->push_notification(
         NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
         format(_u8L("Sent \"%1%\" to Bambu Connect. Choose the printer and start the print there."), display_name));

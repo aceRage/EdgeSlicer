@@ -58,6 +58,7 @@
 #include "slic3r/Utils/MQTT.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/LifecycleFire.hpp" // includes nothing in an OFF build
 #include <boost/filesystem/operations.hpp>
 #include <openssl/sha.h>
 
@@ -2371,12 +2372,36 @@ void SSWCP_MachineOption_Instance::sw_MachinePrintStart() {
             }
 
             auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
+#ifdef EDGE_PYTHON_PLUGINS
+            // Plugin lifecycle events: the Snapmaker connected on the Device tab starts a file it
+            // already holds (the page uploaded it). Started now, Finished on the printer's answer.
+            std::string job_name;
+            try {
+                job_name = boost::filesystem::path(filename).filename().string();
+            } catch (...) {}
+            EDGE_LIFECYCLE_FIRE(LifecycleEvent::PrintJobStarted,
+                ctx.name   = job_name;
+                ctx.source = "snapmaker_connect";);
+            host->async_start_print_job(filename, [weak_self, job_name](const json& response) {
+                EDGE_LIFECYCLE_FIRE(LifecycleEvent::PrintJobFinished,
+                    const bool refused = response.is_null() || (response.is_object() && response.contains("error"));
+                    ctx.name   = job_name;
+                    ctx.source = "snapmaker_connect";
+                    ctx.code   = refused ? LifecycleEvtCode::Error : LifecycleEvtCode::Ok;
+                    ctx.msg    = refused ? std::string("the printer did not start the print") : std::string(););
+                auto self = weak_self.lock();
+                if (self) {
+                    SSWCP_Instance::on_mqtt_msg_arrived(self, response);
+                }
+            });
+#else
             host->async_start_print_job(filename, [weak_self](const json& response) {
                 auto self = weak_self.lock();
                 if (self) {
                     SSWCP_Instance::on_mqtt_msg_arrived(self, response);
                 }
             });
+#endif
 
             // Ultra: record the job in the G-code archive here, where the print is actually
             // started, rather than only in sw_FinishPreprint. The pre-print page calls that last

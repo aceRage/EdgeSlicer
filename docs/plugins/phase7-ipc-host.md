@@ -85,7 +85,22 @@ execute worker, so they cannot pop a permission dialog off the UI thread.
   loaded with an enabled listener and dropping events that name a path its grants do not
   cover (secret stores never pass). A batch that is not acknowledged within 10 s, or any bad
   reply, resets the helper; the batch is lost. Event batches never show the "Run anyway"
-  prompt. EdgeSlicer does not fire any lifecycle event yet (Orca's fire sites are not ported).
+  prompt. EdgeSlicer fires Orca's 33 events at Orca's sites (#1145, `src/libslic3r/LifecycleFire.hpp`)
+  and from its own send paths, which have no Orca site:
+
+  | Send path | Events | `source` |
+  |---|---|---|
+  | Desktop print host upload (Moonraker/Klipper, Elegoo Link, FlashForge, OctoPrint, Snapmaker LAN, ...) through `PrintHostJobQueue` | `UploadStarted` / `UploadFinished` (Orca's site), now with `device_id` (`host` or `ph:<id>`) | `print_host:<host type>` |
+  | Phone hub send (`RemoteSend::run`), Bambu print / upload | `PrintJobStarted`/`Finished` / `SendJobStarted`/`Finished` | `phone_hub:bambu` |
+  | Phone hub send, print host / Snapmaker on the LAN | `UploadStarted` / `UploadFinished` | `phone_hub:print_host:<host type>`, `phone_hub:snapmaker_lan` (`:reprint` for an archive reprint) |
+  | Snapmaker connected on the Device tab, print start (SSWCP) | `PrintJobStarted` / `PrintJobFinished` | `snapmaker_connect` |
+  | Send to Bambu Connect (hand-off; the printer is chosen there) | `SendJobStarted` / `SendJobFinished`, `index` = plate | `bambu_connect` |
+
+  UltraNet sends travel through the Bambu network agent and fire at the PrintJob / SendJob /
+  DeviceManager sites (desktop) and at `RemoteSend::run` (phone); no UltraNet code fires events.
+  A phone dry run fires nothing. Names are file or job names only (never a path); error texts
+  pass through `lifecycle_mask_url_secrets`. Device status of non-Bambu printers (online,
+  print state) fires no event yet: those printers are only polled while a page shows them.
 - Phase 8 applies an OS sandbox to execute. A malicious child that skips its own Python audit
   hook is then still constrained by Landlock/AppContainer/App Sandbox. Edge-side host RPC and
   FS `audit_check` cover the `orca.host` surface and audited `open()` events. Without Phase 8
