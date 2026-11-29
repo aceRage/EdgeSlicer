@@ -159,7 +159,7 @@ Every technique belongs to one of two classes:
 | T12 | **Find and bound the pre-slice spike (#0).**
 - **Step 1, instrumentation.** `log_memory_info()` after the 3MF parse, the merge, mesh repair/statistics, preset load and `Print::apply`.
 - **Step 2, the fix.** Bound whatever owns the spike. Serialising the sub-model `parallel_for` (`bbs_3mf.cpp:2139`) helps only multi-file models such as zephyra. | A (if the fix only changes load order or lifetimes) | Unknown until step 1: up to about 800 MB on interlock if the spike is avoidable | Probably a slower load of big projects | None for G-code if the loaded model is identical (tested) | S (instrumentation), then unknown |
-| T11 | Earlier memory guard: in Low RAM mode, raise the guard threshold from 512 MB to about 15 % of RAM, so the user is warned before the OS pages | A | Prevents crashes rather than saving memory | None | None | XS |
+| T11 | Earlier memory guard: in Low RAM mode, raise the guard threshold from 512 MB to max(512 MB, min(10 % of RAM, 1 GiB)), so the user is warned before the OS pages. (PR 1 shipped an uncapped 15 %, which warned at 9.6 GB on a 64 GB PC; PR 2 changed it, see 2.1c.) | A | Prevents crashes rather than saving memory | None | None | XS |
 
 *A\* = expected identity-safe, but proven only by the gate (T6).*
 
@@ -189,7 +189,7 @@ What it changes, and identity:
 | T4: undo budget `min(RAM/20, 256 MB)` | Yes |
 | T5: background and auto slice forced off (the checkboxes show greyed, with a note) | Yes |
 | T6: TBB workers capped at `max(2, min(cores, RAM_GB/2))` | Expected yes; **gated** at 1/2/4 workers before it ships |
-| T11: memory guard threshold max(512 MB, 15 % RAM) | Yes |
+| T11: memory guard threshold max(512 MB, min(10 % RAM, 1 GiB)) | Yes |
 | T12: the pre-slice spike fix, once identified | Yes only if the loaded model is identical (tested) |
 | T7/T8 (phase 3, only if phases 1-2 are not enough) | Only if the audit and gate prove it; otherwise not shipped |
 

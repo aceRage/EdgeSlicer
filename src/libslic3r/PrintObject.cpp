@@ -1567,6 +1567,36 @@ void PrintObject::clear_support_layers()
     }
 }
 
+void PrintObject::remember_first_layer_for_release()
+{
+    m_released_first_layer = ReleasedFirstLayer();
+    if (layer_count() == 0 || m_instances.empty())
+        return;
+    // As get_first_layer_bbox() computes it from the layers (the brim bbox it may return instead is kept anyway).
+    const Layer *layer = get_layer(0);
+    const Point  shift = instances()[0].shift_without_plate_offset();
+    for (BoundingBox bb : layer->lslices_bboxes) {
+        bb.translate(shift.x(), shift.y());
+        m_released_first_layer.bbox.merge(bb);
+    }
+    // Summed exactly as there (float += double), so the area is the same to the last bit.
+    float a = 0;
+    for (const ExPolygon &slice : layer->lslices)
+        a += area(slice);
+    m_released_first_layer.area         = a;
+    m_released_first_layer.layer_height = layer->height;
+    m_released_first_layer.valid        = true;
+}
+
+void PrintObject::release_slice_data()
+{
+    // A sharing object was detached by clear_shared_object(), so these free only this object's own layers.
+    this->clear_support_layers();
+    this->clear_layers();
+    this->invalidate_all_steps_without_cancel();
+    m_slicing_params.valid = false;
+}
+
 std::shared_ptr<TreeSupportData> PrintObject::alloc_tree_support_preview_cache()
 {
     if (!m_tree_support_preview_cache) {

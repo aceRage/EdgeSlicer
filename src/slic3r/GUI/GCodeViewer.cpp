@@ -3304,7 +3304,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
     if (!show || gcode_result_list.empty())
         return;
     for (const GCodeProcessorResult* gcode_result : gcode_result_list) {
-        if (gcode_result == nullptr || gcode_result->moves.empty())
+        if (gcode_result == nullptr || !gcode_result->has_slice_moves())
             return;
     }
     ImGuiWrapper& imgui = *wxGetApp().imgui();

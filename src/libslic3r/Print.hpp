@@ -824,6 +824,8 @@ public:
     void project_and_append_custom_facets(bool seam, EnforcerBlockerType type, std::vector<Polygons>& expolys, std::vector<std::pair<Vec3f,Vec3f>>* vertical_points=nullptr) const;
 
     //BBS
+    // After Print::release_slice_data() (Low RAM mode) the layers are gone; this then returns what the first layer
+    // gave before the release, so a released plate's sliced 3MF and send metadata stay the same.
     BoundingBox get_first_layer_bbox(float& area, float& layer_height, std::string& name);
     void         get_certain_layers(float start, float end, std::vector<LayerPtrs> &out, std::vector<BoundingBox> &boundingbox_objects);
     Points       get_instances_shift_without_plate_offset();
@@ -874,6 +876,21 @@ public:
 
 	PrintObject(Print* print, ModelObject* model_object, const Transform3d& trafo, PrintInstances&& instances);
 	~PrintObject();
+
+    // Low RAM mode (Print::release_slice_data()): the first layer's bbox, area and height, kept for
+    // get_first_layer_bbox() once the layers are freed. Valid only while the layers are released.
+    struct ReleasedFirstLayer {
+        bool        valid{ false };
+        BoundingBox bbox;
+        float       area{ 0.f };
+        float       layer_height{ 0.f };
+    };
+    ReleasedFirstLayer      m_released_first_layer;
+    // Step 1 of Print::release_slice_data(): remember the first layer while the layers (own or shared) are there.
+    void                    remember_first_layer_for_release();
+    // Step 2: free this object's layers and support layers and mark all its steps undone, without the cancel
+    // callback (nothing is running on this print). Call clear_shared_object() on every object first.
+    void                    release_slice_data();
 
     void                    config_apply(const ConfigBase &other, bool ignore_nonexistent = false) { m_config.apply(other, ignore_nonexistent); }
     void                    config_apply_only(const ConfigBase &other, const t_config_option_keys &keys, bool ignore_nonexistent = false) { m_config.apply_only(other, keys, ignore_nonexistent); }
@@ -1805,7 +1822,19 @@ public:
     // place (post-processing scripts or plugins), so the preview and its G-code window follow the file on
     // disk. Everything else in `result` was computed while slicing and is kept. If the file cannot be
     // re-read, the moves are kept and the line offsets are cleared, which hides the G-code window.
-    void reload_gcode_moves(GCodeProcessorResult* result) const;
+    // Also brings back the moves of a result whose moves were released (Low RAM mode, moves_released).
+    // False when the file could not be read.
+    bool reload_gcode_moves(GCodeProcessorResult* result) const;
+
+    // Low RAM mode (tests/design_low_memory_slicing.md, T1): once this plate's G-code is exported, free the
+    // layers and support layers of every object and mark every step undone except psGCodeExport, the state
+    // a plate whose G-code was loaded from a 3MF is in. The G-code file, the statistics, the tool ordering,
+    // the wipe tower data and the conflict result are kept, so the plate stays sliced: viewing it re-reads its
+    // moves from the file, sending or exporting it uses the file, and any change that invalidates the export
+    // slices it again from posSlice. Call only while nothing is processing this print. True if it freed layers.
+    bool release_slice_data();
+    // True after release_slice_data() until the G-code is exported again (or invalidated).
+    bool slice_data_released() const { return m_slice_data_released && this->is_step_done(psGCodeExport); }
 
     // Whether the exported G-code carries the costs: the "; filament cost" and "; total filament cost"
     // lines, and filament_cost and time_cost (the machine rate) in the CONFIG_BLOCK. Everything else in the
@@ -2017,6 +2046,8 @@ private:
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
     bool                                    m_support_used {false};
+    // Low RAM mode: release_slice_data() freed the layers (see slice_data_released()).
+    bool                                    m_slice_data_released {false};
 
     //BBS: plate's origin
     // Eigen does not value-initialise a Vec3d member, and a Print built without

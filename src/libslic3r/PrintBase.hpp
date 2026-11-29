@@ -712,7 +712,7 @@ protected:
         if (avail == 0)
             return;
 
-        // The env override (0 when unset) wins; otherwise 512 MB, or max(512 MB, 15 % of RAM) in Low RAM mode.
+        // The env override (0 when unset) wins; otherwise 512 MB, or max(512 MB, min(10 % of RAM, 1 GiB)) in Low RAM mode.
         static const size_t forced_threshold = memory_guard_threshold_bytes(std::getenv(MEMORY_GUARD_FORCE_MB_ENV), 0);
         static const size_t total_ram        = Slic3r::total_physical_memory();
         const size_t threshold = forced_threshold > 0 ? forced_threshold :
@@ -833,6 +833,10 @@ protected:
     // cancel callback, which stops the background processing and so would wait for this very thread.
     bool            invalidate_step_from_worker(PrintStepEnum step)
         { std::scoped_lock<std::mutex> lock(this->state_mutex()); return m_state.invalidate(step, []() {}); }
+    // invalidate_steps() without the cancel callback, for a print nothing is processing (Low RAM release).
+    // The caller holds state_mutex().
+    bool            invalidate_steps_without_cancel(std::initializer_list<PrintStepEnum> il)
+        { return m_state.invalidate_multiple(il.begin(), il.end(), []() {}); }
 
 	bool            is_step_started_unguarded(PrintStepEnum step) const { return m_state.is_started_unguarded(step); }
 	bool            is_step_done_unguarded(PrintStepEnum step) const { return m_state.is_done_unguarded(step); }
