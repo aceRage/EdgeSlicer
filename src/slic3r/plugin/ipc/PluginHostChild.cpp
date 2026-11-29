@@ -12,6 +12,7 @@
 #include <slic3r/plugin/PyPluginTrampoline.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
+#include <slic3r/plugin/host/PluginHostLayers.hpp>
 #include <slic3r/plugin/pluginTypes/script/ScriptPluginCapability.hpp>
 #include <slic3r/plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp>
 
@@ -352,6 +353,55 @@ ExecutionResult run_post_process(const nlohmann::json& msg, std::string& error, 
     return result;
 }
 
+// Step.posSlice for a hosted slicing-pipeline plugin (proxied layer geometry): the plugin edits a
+// copy of the object's layers; the edits go back in `geometry_out` and EdgeSlicer checks and
+// applies them. The plugin sees the same classes and methods as in-process.
+ExecutionResult run_layer_geometry(const nlohmann::json& msg, std::string& error, nlohmann::json& geometry_out)
+{
+    const std::string plugin_key      = msg.value("plugin_key", std::string());
+    const std::string capability_name = msg.value("capability_name", std::string());
+    auto cap      = PluginManager::instance().get_plugin_capability({PluginCapabilityType::SlicingPipeline, capability_name, plugin_key});
+    auto pipeline = std::dynamic_pointer_cast<SlicingPipelinePluginCapability>(cap);
+    if (!pipeline) {
+        error = "slicing-pipeline capability not found";
+        return ExecutionResult::failure(PluginResult::FatalError, error);
+    }
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    if (msg.contains("config") && msg["config"].is_object()) {
+        ConfigSubstitutionContext subst{ForwardCompatibilitySubstitutionRule::EnableSilent};
+        for (auto it = msg["config"].begin(); it != msg["config"].end(); ++it) {
+            if (!config.has(it.key()) || !it.value().is_string())
+                continue;
+            try {
+                config.set_deserialize(it.key(), it.value().get<std::string>(), subst);
+            } catch (...) {}
+        }
+    }
+
+    auto object = std::make_unique<plugin_layers::HostedPrintObject>();
+    if (!plugin_layers::build_hosted_object(msg.value("geometry", nlohmann::json::object()), *object, error))
+        return ExecutionResult::failure(PluginResult::FatalError, error);
+
+    SlicingPipelineContext ctx;
+    ctx.orca_version                       = msg.value("orca_version", std::string());
+    ctx.step                               = SlicingPipelineStepPlugin::posSlice;
+    ctx.full_config                        = &config;
+    plugin_layers::HostedPrintObject* raw = object.get();
+    ctx.hosted_object                      = [raw]() { return pybind11::cast(raw, pybind11::return_value_policy::reference); };
+
+    ExecutionResult result = pipeline->execute(ctx);
+    if (result.status == PluginResult::Success) {
+        try {
+            geometry_out = plugin_layers::hosted_result(*object);
+        } catch (const std::exception& ex) {
+            error = std::string("the plugin's slices cannot be sent back: ") + ex.what();
+            return ExecutionResult::failure(PluginResult::FatalError, error);
+        }
+    }
+    return result;
+}
+
 } // namespace
 
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
@@ -649,6 +699,21 @@ int run_child(Channel& channel)
                         reply = execution_result_json(result, false, msg);
                         if (!gcode_out.empty() || msg.contains("gcode"))
                             reply["gcode"] = std::move(gcode_out);
+                    }
+                } catch (const std::exception& ex) {
+                    reply = {{"type", k_type_error}, {"message", ex.what()}};
+                }
+            } else if (kind == k_kind_layer_geometry) {
+                try {
+                    std::string           exec_error;
+                    nlohmann::json        geometry;
+                    const ExecutionResult result = run_layer_geometry(msg, exec_error, geometry);
+                    if (!exec_error.empty() && result.status == PluginResult::Success)
+                        reply = {{"type", k_type_error}, {"message", exec_error}};
+                    else {
+                        reply = execution_result_json(result, false, msg);
+                        if (geometry.is_object())
+                            reply["geometry"] = std::move(geometry);
                     }
                 } catch (const std::exception& ex) {
                     reply = {{"type", k_type_error}, {"message", ex.what()}};

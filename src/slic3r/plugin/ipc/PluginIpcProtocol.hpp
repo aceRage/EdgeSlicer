@@ -65,6 +65,9 @@ inline constexpr int         k_blocking_ui_timeout_ms = 30 * 60 * 1000;
 
 inline constexpr const char* k_kind_script       = "script";
 inline constexpr const char* k_kind_post_process = "post_process";
+// Step.posSlice for a hosted slicing-pipeline plugin: the request carries the object's layer
+// snapshot ("geometry"), the result the plugin's edits ("geometry"), see host/PluginHostLayers.hpp.
+inline constexpr const char* k_kind_layer_geometry = "layer_geometry";
 
 struct DecodeError
 {

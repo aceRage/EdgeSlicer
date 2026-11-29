@@ -1311,6 +1311,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/host/PluginHostUi.hpp
         plugin/host/PluginHostUnavailable.cpp
         plugin/host/PluginHostSlicing.cpp
+        plugin/host/PluginHostLayers.cpp
+        plugin/host/PluginHostLayers.hpp
         plugin/pluginTypes/script/ScriptPluginCapability.hpp
         plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp
         plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.cpp
@@ -1423,6 +1425,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/host/PluginHostUi.cpp
     plugin/host/PluginHostUnavailable.cpp
     plugin/host/PluginHostSlicing.cpp
+    plugin/host/PluginHostLayers.cpp
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
     plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.cpp
     plugin/ipc/PluginIpcProtocol.cpp

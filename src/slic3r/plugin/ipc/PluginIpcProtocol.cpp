@@ -108,6 +108,18 @@ namespace {
 
 using json = nlohmann::json;
 
+bool check_geometry(const json& msg, std::string& error)
+{
+    // A layer_geometry result's edits; their content is checked where they are applied
+    // (plugin_layers::apply_result).
+    const auto it = msg.find("geometry");
+    if (it != msg.end() && !it->is_object()) {
+        error = "field 'geometry' must be an object";
+        return false;
+    }
+    return true;
+}
+
 bool check_string(const json& msg, const char* key, bool required, std::size_t max_bytes, std::string& error)
 {
     const auto it = msg.find(key);
@@ -188,7 +200,7 @@ bool validate_child_message(const nlohmann::json& msg, std::string& error)
             return check_id(msg, true, error) && check_status(msg, error) &&
                    check_string(msg, "message", false, k_max_message_bytes, error) &&
                    check_string(msg, "data", false, k_max_data_bytes, error) && check_bool(msg, "cancelled", error) &&
-                   check_string(msg, "gcode", false, k_max_payload_bytes, error);
+                   check_string(msg, "gcode", false, k_max_payload_bytes, error) && check_geometry(msg, error);
         }
         if (type == k_type_error) {
             return check_id(msg, false, error) && check_string(msg, "message", false, k_max_message_bytes, error) &&

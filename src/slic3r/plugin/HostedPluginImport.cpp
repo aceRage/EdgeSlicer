@@ -77,10 +77,10 @@ public:
             return result;
         }
         // D2 / D3: the early steps hand the plugin the live Print, which cannot cross the process
-        // boundary. A hosted plugin is skipped there (it still runs at psGCodePostProcess).
-        const std::string message = GUI::format(_u8L("Slicing pipeline plugin '%1%' runs in the sandboxed plugin helper, so it is "
-                                                     "skipped on the early slicing steps. Only a plugin signed by a known publisher, "
-                                                     "with \"Allow plugins on the early slicing steps\" on, runs there."),
+        // boundary. The slicing hook sends Step.posSlice through a copy of the layers
+        // (plugin_hooks, host/PluginHostLayers.hpp); a direct call on an early step lands here.
+        const std::string message = GUI::format(_u8L("Slicing pipeline plugin '%1%' runs in the sandboxed plugin helper: of the early "
+                                                     "slicing steps it runs on the Slice step only, through a copy of the layers."),
                                                 name());
         bool expected = false;
         if (m_skip_reported.compare_exchange_strong(expected, true))

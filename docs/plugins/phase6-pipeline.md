@@ -20,11 +20,41 @@ presets. Startup never loads a pipeline plugin in golden or CI runs: a missing
 
 | Step | Where it runs | Sandbox |
 |---|---|---|
-| `posSlice` … `psSkirtBrim` | Slicing worker, live `Print` / `PrintObject` | **Unsandboxed in-process.** No per-run prompt. The Home card says so. |
+| `posSlice` … `psSkirtBrim` | Slicing worker, live `Print` / `PrintObject` | **Unsandboxed in-process**, only for a plugin signed by a shipped publisher key with "Allow plugins on the early slicing steps" on (D2). No per-run prompt. The Home card says so. |
+| `posSlice` for every other (hosted) plugin | **edge-plugin-host**, through a copy of the layers (proxied layer geometry, below) | OS sandbox. The edits are checked in EdgeSlicer before they touch the live layers. |
+| `posPerimeters` … `psSkirtBrim` for a hosted plugin | not run | — |
 | `psGCodePostProcess` | After G-code export | Audited. Write root is the exported G-code's folder only. UltraNet `{data_dir}/plugins` is denied. |
 
-This is the documented exception from the plan: early steps get the live graph, so they cannot
-be spawned out of process in v1.
+## Proxied layer geometry (2026-11-29)
+
+A hosted slicing-pipeline plugin runs on `Step.posSlice` without the live `Print` leaving
+EdgeSlicer (`src/slic3r/plugin/host/PluginHostLayers.hpp`). The slicing hook is now installed in
+every ON build; without the early-steps preference it runs hosted plugins only.
+
+1. **Snapshot** (slicing thread): per layer `print_z`, `slice_z`, `height`; per region its typed
+   slices and resolved config; the object's id, name, bounding box, transformation and config;
+   the print's full config (credentials removed, as for post-process). Slices travel as base64
+   int32 rings. An object over 14 MiB of geometry, 100,000 layers, 256 regions per layer or
+   with coordinates outside int32 fails the slice with a clear message (nothing partial).
+2. **Helper**: `ctx.object` is an `orca.host.HostedPrintObject` with the same methods the
+   posSlice samples use (`layers()`, `bounding_box()`, `trafo()`, `model_object().name`,
+   `config_value()`; `Layer.regions()`, `print_z`, `make_slices()`, `lslices()`;
+   `LayerRegion.slices` as a real `SurfaceCollection`, so `ExPolygon.offset/rotate/scale/translate`
+   and `SurfaceCollection.set/append` work unchanged). `ctx.print` is `None`;
+   `ctx.config_value()` reads the snapshot config; `ctx.cancelled()` is always false (a Stop
+   kills the helper instead).
+3. **Back in EdgeSlicer**: only the regions that changed and the layers whose `make_slices()` ran
+   come back. Each is checked (known layer and region indices, each once; known surface types;
+   at least 3 points per ring; at most 8x the points sent, or 2 million more; every point within
+   the object's box grown by its own size plus 100 mm) and only when all of it passes are the
+   slices replaced and `make_slices()` (with the island boxes) redone on the live layers.
+   Contours are made counter-clockwise and holes clockwise; a ring with no area is dropped.
+4. A plugin error, a hostile or malformed reply, a timeout (120 s) or a crash fails the slice
+   with the reason; Stop while it runs cancels it.
+
+Not proxied: `Layer.lslices()` edits (only `make_slices()` is replayed), perimeters, fills,
+support layers, meshes and `ctx.print`. Orca's `fuzzy_slices`, `inset` and `twistify` samples
+need none of these.
 
 ## Trust
 
@@ -60,8 +90,9 @@ without wiping the plate.
 
 ## Known limitations
 
-- Early slicing steps run **in-process and unsandboxed**. A trusted plugin can still corrupt
-  the slice graph.
+- Early slicing steps run **in-process and unsandboxed** for signed plugins with the
+  preference on. A trusted plugin can still corrupt the slice graph. Hosted plugins get
+  `posSlice` only, through the checked copy above.
 - A trusted plugin at `psGCodePostProcess` can rewrite the G-code inside the export folder.
 - Phase 5 **evaluate-then-run TOCTOU** residual: the tree hash is re-checked in
   `execute_capabilities_from_refs` immediately before dispatch, but the files can still change
