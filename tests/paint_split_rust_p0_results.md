@@ -1,6 +1,8 @@
 # Paint Split Rust worker, P0 results (go/no-go)
 
-Date: 2026-11-29. Branch `feat/paint-split-rust-p0` on origin/main 8acdd35b34 (#1236 R4 still open, not merged).
+Date: 2026-11-29. Branch `feat/paint-split-rust-p0`. Measured on origin/main 8acdd35b34. #1236 (R4) merged during the
+run and the branch has merged it since. R4 does not touch `PaintSplitField.cpp` or `paint_split_assign_nearest_multi`,
+so the numbers stand.
 Design: `tests/design_paint_split_rust_worker.md` (P0, section 5; oracle, section 2.5). Crate: `tools/paint_split_worker/`.
 
 **Verdict: GO on speed and build time. Parity: passes every hard check (O1-O3, O8) on all six fixtures and O4-O7 on

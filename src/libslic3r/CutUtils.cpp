@@ -2343,30 +2343,13 @@ const ModelObjectPtrs& Cut::perform_with_cutter_solid(const indexed_triangle_set
         return mesh;
     };
 
-    // A region with several loops (a band, a trim with holes) is cut once per loop (keep.planes); the
-    // cutters below are then those planes' half-spaces, for placing the other parts (D19).
-    const bool                        nearest = keep.nearest_skin;
-    const bool                        follow  = nearest || !keep.cutters.empty(); // the piece decides other parts
-    const bool                        multi   = follow || keep.planes.size() > 1;
-    std::vector<indexed_triangle_set> cutters;
-    if (!keep.cutters.empty())
-        cutters = keep.cutters; // (unused by the nearest-skin split, which places other parts by its piece)
-    else if (multi && !nearest) {
-        BoundingBoxf3 bbox;
-        for (const ModelVolume* v : mo->volumes)
-            if (v->is_model_part() && !v->mesh().empty())
-                bbox.merge(mesh_in_cut_frame(v).bounding_box());
-        for (const PaintSplitPlane& pl : keep.planes)
-            cutters.push_back(paint_split_half_space(pl, bbox));
-    } else if (!nearest)
-        cutters.push_back(cutter);
+    // The nearest-skin split places the other parts by its piece (D19); the plane cut by the cutter.
+    const bool nearest = keep.nearest_skin;
 
     // The masked part first: a refusal must leave nothing cloned.
     const ModelVolume* mask_volume = mo->volumes[size_t(keep.mask_volume_idx)];
     const TriangleMesh mask_mesh   = mesh_in_cut_frame(mask_volume);
     PaintSplitPieces   pieces      = nearest ? paint_split_assign_nearest(mask_mesh.its, *keep.region, keep.component, keep.skin, keep.assign) :
-                                     follow ? paint_split_assign_cutters(mask_mesh.its, *keep.region, keep.component, keep.cutters, keep.assign) :
-                                     multi  ? paint_split_assign_loops(mask_mesh.its, *keep.region, keep.component, keep.planes, keep.assign) :
                                               paint_split_assign(mask_mesh.its, *keep.region, keep.component, cutter, piece_inside, keep.assign);
     if (!pieces.ok()) {
         rep.bad_loop = pieces.bad_loop;
@@ -2477,9 +2460,9 @@ const ModelObjectPtrs& Cut::perform_with_cutter_solid(const indexed_triangle_set
         TriangleMesh whole = mesh_in_cut_frame(volume);
         bool         to_piece = false;
         if (!keep.cut_only_painted_part) {
-            // Follow paint's cutters may hold either side; the piece itself says where the part belongs.
-            const double inside = follow ? paint_split_inside_fraction(whole.its, pieces.piece) : paint_split_inside_fraction(whole.its, cutters);
-            to_piece            = inside >= 0. && (follow || piece_inside ? inside : 1. - inside) > 0.5;
+            // The nearest-skin piece itself says where the part belongs; the plane cut, the cutter.
+            const double inside = nearest ? paint_split_inside_fraction(whole.its, pieces.piece) : paint_split_inside_fraction(whole.its, cutter);
+            to_piece            = inside >= 0. && (nearest || piece_inside ? inside : 1. - inside) > 0.5;
         }
         (to_piece ? rep.other_parts_to_piece : rep.other_parts_to_body)++;
         // Not cut, so not renamed: a part keeps its name through any number of paint splits.
@@ -2732,18 +2715,18 @@ const ModelObjectPtrs& Cut::perform_with_paint_split_planes(const PaintSplitKeep
 {
     if (keep.nearest_skin && !keep.components.empty() && !m_model.objects.empty())
         return perform_paint_split_one_pass(keep, report);
-    if ((keep.nearest_skin || !keep.cutters.empty()) && !m_model.objects.empty())
+    if (keep.nearest_skin && !m_model.objects.empty())
         return perform_with_cutter_solid(indexed_triangle_set(), true, keep, report);
-    if (keep.planes.empty() || m_model.objects.empty()) {
+    // The Plane style cuts along one plane; a region with several edges is the nearest-skin split's (R4: the
+    // plane-per-edge cut was removed).
+    if (keep.planes.size() != 1 || m_model.objects.empty()) {
         if (report != nullptr) {
             *report       = PaintSplitReport();
-            report->error = PaintSplitError::BadComponent;
+            report->error = keep.planes.size() > 1 ? PaintSplitError::MultiLoop : PaintSplitError::BadComponent;
         }
         m_model.clear_objects();
         return m_model.objects;
     }
-    if (keep.planes.size() > 1)
-        return perform_with_cutter_solid(indexed_triangle_set(), true, keep, report);
     // One loop: the plane's half-space over every model part, as the gizmo always did.
     ModelObject*      mo              = m_model.objects.front();
     const Transform3d instance_matrix = mo->instances[m_instance]->get_transformation().get_matrix_no_offset();

@@ -52,10 +52,7 @@ const char* paint_split_error_message(PaintSplitError err)
     case PaintSplitError::BooleanFailed: return L("The split failed in the boolean operation.");
     case PaintSplitError::EmptyPiece: return L("The cut does not reach the selected region.");
     case PaintSplitError::EmptyBody: return L("The piece would take the whole part.");
-    case PaintSplitError::CutCrossesRegion: return L("This edge's cut passes through the selected region. Fill the region's holes or select a simpler region.");
-    case PaintSplitError::EdgeNotSeparated: return L("The cut along this edge does not go all the way round: the part stays joined past it. Raise Depth or Smoothing.");
     case PaintSplitError::VoxelFailed: return L("The cut could not be computed (the region may be too large, or this build has no voxel support).");
-    case PaintSplitError::CutterFailed: return L("This edge's cut surface could not be built (the edge folds or crosses itself). Raise Smoothing or lower Depth.");
     }
     return "";
 }
@@ -63,7 +60,7 @@ const char* paint_split_error_message(PaintSplitError err)
 const char* paint_split_warning_message(PaintSplitWarning w)
 {
     switch (w) {
-    case PaintSplitWarning::PlaneFarFromBoundary: return L("The plane is far from the region's edge. Try Follow paint for a twisted edge.");
+    case PaintSplitWarning::PlaneFarFromBoundary: return L("The plane is far from the region's edge.");
     case PaintSplitWarning::VolumeMismatch: return L("The pieces' volume differs slightly from the part's.");
     case PaintSplitWarning::ReunionSeam: return L("Returned pieces did not rejoin cleanly; the body was rebuilt by subtraction.");
     case PaintSplitWarning::ComponentsReturned: return L("Cut pieces without selected surface were left on the body.");
@@ -128,6 +125,30 @@ int ps_components(const indexed_triangle_set& its, const std::unordered_map<uint
     std::map<int, int> root_id;
     for (size_t f = 0; f < its.indices.size(); ++f) {
         if (!in_set[f])
+            continue;
+        const int r  = dsu.find(int(f));
+        auto      it = root_id.find(r);
+        if (it == root_id.end())
+            it = root_id.emplace(r, int(root_id.size())).first;
+        label[f] = it->second;
+    }
+    return int(root_id.size());
+}
+
+// The same with a key per face (0 = not in the set): faces join only when their keys are equal (R4, by colour).
+int ps_components_keyed(const indexed_triangle_set& its, const std::unordered_map<uint64_t, std::vector<int>>& edges,
+                        const std::vector<int>& key, std::vector<int>& label)
+{
+    PsDsu dsu(its.indices.size());
+    for (const auto& [k, faces] : edges)
+        for (size_t i = 0; i + 1 < faces.size(); ++i)
+            for (size_t j = i + 1; j < faces.size(); ++j)
+                if (key[faces[i]] != 0 && key[faces[i]] == key[faces[j]])
+                    dsu.unite(faces[i], faces[j]);
+    label.assign(its.indices.size(), -1);
+    std::map<int, int> root_id;
+    for (size_t f = 0; f < its.indices.size(); ++f) {
+        if (key[f] == 0)
             continue;
         const int r  = dsu.find(int(f));
         auto      it = root_id.find(r);
@@ -245,7 +266,7 @@ std::vector<PaintSplitLoop> ps_loops(const indexed_triangle_set& its, const std:
         std::vector<int> nb;
         for (PaintSplitLoop& loop : loops) {
             // Three rings each side: deeper floods reach round the next bend of a figure and can point the wrong
-            // way (owner's figure, 2026-11-25); paint_split_assign_loops tries the other side when this one fails.
+            // way (owner's figure, 2026-11-25).
             const int RINGS = 3;
             std::unordered_map<int, int> seen_in, seen_out; // face -> ring
             std::vector<int>             front_in, front_out;
@@ -528,20 +549,59 @@ PaintSplitRegion paint_split_region(const indexed_triangle_set& mesh, const Tria
     r.surface = std::move(patches.surface);
     const size_t nf = r.surface.indices.size();
 
-    std::vector<char> selected(nf, 0), unselected(nf, 0);
-    for (size_t f = 0; f < nf; ++f) {
-        selected[f]   = patches.facet_state[f] != 0;
-        unselected[f] = !selected[f];
-    }
+    // By colour (R4) a face's key is its state, else any selected state is one key.
+    std::vector<int> key(nf, 0);
+    for (size_t f = 0; f < nf; ++f)
+        key[f] = params.by_colour ? patches.facet_state[f] : int(patches.facet_state[f] != 0);
     const auto edges = ps_edge_faces(r.surface);
 
     std::vector<int> comp, ucomp;
-    const int        ncomp  = ps_components(r.surface, edges, selected, comp);
-    const int        nucomp = ps_components(r.surface, edges, unselected, ucomp);
+    int              ncomp = ps_components_keyed(r.surface, edges, key, comp);
+    if (params.by_colour && ncomp > 0) {
+        // Specks stay with the rest; and the rest must keep some surface, so a part painted all over keeps its
+        // biggest patch as the body.
+        std::vector<double> a(size_t(ncomp), 0.);
+        for (size_t f = 0; f < nf; ++f)
+            if (comp[f] >= 0)
+                a[size_t(comp[f])] += ps_tri_area(r.surface, f);
+        std::vector<char> drop(size_t(ncomp), 0);
+        for (int c = 0; c < ncomp; ++c)
+            if (a[size_t(c)] < params.min_colour_area) {
+                drop[size_t(c)] = 1;
+                ++r.specks_dropped;
+            }
+        // Unpainted surface only: specks alone are no body worth keeping.
+        bool rest_left = false;
+        for (size_t f = 0; f < nf && !rest_left; ++f)
+            rest_left = comp[f] < 0;
+        if (!rest_left) {
+            const int big = int(std::max_element(a.begin(), a.end()) - a.begin());
+            drop[size_t(big)] = 1;
+            for (size_t f = 0; f < nf; ++f)
+                if (comp[f] == big) {
+                    r.body_state = key[f];
+                    break;
+                }
+        }
+        if (std::find(drop.begin(), drop.end(), char(1)) != drop.end()) {
+            for (size_t f = 0; f < nf; ++f)
+                if (comp[f] >= 0 && drop[size_t(comp[f])])
+                    key[f] = 0;
+            ncomp = ps_components_keyed(r.surface, edges, key, comp);
+        }
+    }
+    std::vector<char> unselected(nf, 0);
+    for (size_t f = 0; f < nf; ++f)
+        unselected[f] = key[f] == 0;
+    const int nucomp = ps_components(r.surface, edges, unselected, ucomp);
     if (ncomp == 0) {
         r.error = PaintSplitError::EmptyMask;
         return r;
     }
+    r.comp_state.assign(size_t(ncomp), 0);
+    for (size_t f = 0; f < nf; ++f)
+        if (comp[f] >= 0)
+            r.comp_state[size_t(comp[f])] = patches.facet_state[f];
 
     std::vector<double> area(ncomp, 0.), uarea(nucomp, 0.);
     for (size_t f = 0; f < nf; ++f) {
@@ -638,15 +698,6 @@ static void ps_basis(const Vec3d& n, Vec3d& u, Vec3d& v)
 PaintSplitPlane paint_split_fit_plane(const PaintSplitRegion& region, int comp, const PaintSplitPlaneParams& params)
 {
     return paint_split_fit_loop_plane(region, comp, 0, params);
-}
-
-std::vector<PaintSplitPlane> paint_split_fit_planes(const PaintSplitRegion& region, int comp, const PaintSplitPlaneParams& params)
-{
-    std::vector<PaintSplitPlane> out;
-    if (comp >= 0 && size_t(comp) < region.loops.size())
-        for (size_t l = 0; l < region.loops[size_t(comp)].size(); ++l)
-            out.push_back(paint_split_fit_loop_plane(region, comp, int(l), params));
-    return out;
 }
 
 PaintSplitPlane paint_split_fit_loop_plane(const PaintSplitRegion& region, int comp, int loop, const PaintSplitPlaneParams& params)
@@ -1101,646 +1152,6 @@ PaintSplitPieces paint_split_assign(const indexed_triangle_set& mesh, const Pain
             out.body = ColorSplitDetail::from_manifold(body);
         for (const Manifold& m : loose)
             out.loose.push_back(ColorSplitDetail::from_manifold(m));
-    } catch (const ColorSplitError& e) {
-        BOOST_LOG_TRIVIAL(error) << "Paint split: " << e.what();
-        out.error = PaintSplitError::BooleanFailed;
-    } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << "Paint split: " << e.what();
-        out.error = PaintSplitError::BooleanFailed;
-    }
-    return out;
-}
-
-PaintSplitPieces paint_split_assign_loops(const indexed_triangle_set& mesh, const PaintSplitRegion& region, int comp,
-                                          const std::vector<PaintSplitPlane>& planes, const PaintSplitAssignParams& params)
-{
-    PaintSplitPieces out;
-    if (region.error != PaintSplitError::None) {
-        out.error = region.error;
-        return out;
-    }
-    if (comp < 0 || size_t(comp) >= region.num_components() || planes.size() != region.loops[size_t(comp)].size() || planes.empty()) {
-        out.error = PaintSplitError::BadComponent;
-        return out;
-    }
-    for (size_t i = 0; i < planes.size(); ++i)
-        if (!planes[i].valid) {
-            out.error    = PaintSplitError::BadComponent;
-            out.bad_loop = int(i);
-            return out;
-        }
-
-    std::vector<std::pair<Vec3d, double>> sel;
-    for (size_t f = 0; f < region.surface.indices.size(); ++f)
-        if (region.facet_comp[f] == comp)
-            sel.emplace_back(ps_tri_centroid(region.surface, f), ps_tri_area(region.surface, f));
-    const double sel_area = region.area[size_t(comp)];
-
-    indexed_triangle_set  fixed;
-    PaintSplitRepairStats repair;
-    if (!paint_split_repair(mesh, fixed, nullptr, repair)) {
-        out.error = PaintSplitError::RepairFailed;
-        return out;
-    }
-    if (repair.needed)
-        out.warnings.push_back(PaintSplitWarning::Repaired);
-    const indexed_triangle_set& src = repair.needed ? fixed : mesh;
-    BoundingBoxf3               bbox;
-    for (const Vec3f& v : src.vertices)
-        bbox.merge(v.cast<double>());
-
-    manifold::ExecutionContext ctx;
-    Manifold                   M;
-    try {
-        M = ColorSplitDetail::to_manifold64(src, ctx);
-    } catch (...) {
-        out.error = PaintSplitError::NonManifold;
-        return out;
-    }
-    if (M.Status() != Manifold::Error::NoError || M.IsEmpty()) {
-        out.error = PaintSplitError::NonManifold;
-        return out;
-    }
-
-    try {
-        out.source_volume = M.Volume();
-        auto carried_by   = [&](const AABBMesh& aabb) {
-            double a = 0.;
-            for (const auto& [g, ga] : sel)
-                if (aabb.squared_distance(g) <= 1e-6)
-                    a += ga;
-            return a;
-        };
-
-        Manifold cand = M;
-        for (size_t i = 0; i < planes.size(); ++i) {
-            const PaintSplitLoop& loop = region.loops[size_t(comp)][i];
-            // How far a piece across the cut may lie from this loop and still be "across this edge".
-            Vec3d lc = Vec3d::Zero();
-            for (const DrawCutSample& s : loop.pts)
-                lc += s.pos;
-            lc /= double(std::max<size_t>(1, loop.pts.size()));
-            double r = 0., maxd = 0., rin = 0.;
-            for (const DrawCutSample& s : loop.pts) {
-                const Vec3d d = s.pos - lc;
-                r    = std::max(r, d.norm());
-                rin  = std::max(rin, (d - planes[i].normal * planes[i].normal.dot(d)).norm());
-                maxd = std::max(maxd, std::abs(planes[i].normal.dot(s.pos - planes[i].point)));
-            }
-            const double tol = std::max(1., 0.1 * 2. * r) + maxd;
-
-            // What this loop's cut takes away: the far side of its plane, but only within a box round the loop
-            // (1.5 times its radius, plus 2 mm). An unbounded half-space through a small hole of a curved
-            // region would slice the region itself far from the hole (owner's figure, 2026-11-25).
-            auto cut_once = [&](const PaintSplitPlane& plane, bool bounded, std::vector<Manifold>& kept, int& dropped) {
-                kept.clear();
-                dropped        = 0;
-                double carried = 0.;
-                PaintSplitPlane far_side = plane; // the unbounded far side: the half-space of the flipped plane
-                far_side.normal          = -plane.normal;
-                std::swap(far_side.u, far_side.v);
-                const Manifold C = ColorSplitDetail::to_manifold64(
-                    bounded ? ps_loop_far_box(plane, lc, 1.5 * rin + 2., bbox) : paint_split_half_space(far_side, bbox), ctx);
-                ColorSplitDetail::require_ok(C, "cutter");
-                auto [outside, inside] = cand.Split(C);
-                ColorSplitDetail::require_ok(inside, "split inside");
-                ColorSplitDetail::require_ok(outside, "split outside");
-                for (Manifold& pc : inside.Decompose()) {
-                    const indexed_triangle_set its = ColorSplitDetail::from_manifold(pc);
-                    const AABBMesh             aabb(its);
-                    const double               a = carried_by(aabb);
-                    if (a >= params.carry_frac * sel_area) {
-                        kept.push_back(pc);
-                        carried += a;
-                    } else
-                        ++dropped; // material on the region's side without selection (an arm crossing the cut)
-                }
-                for (Manifold& pc : outside.Decompose()) {
-                    const indexed_triangle_set its = ColorSplitDetail::from_manifold(pc);
-                    const AABBMesh             aabb(its);
-                    std::vector<double>        d;
-                    d.reserve(loop.pts.size());
-                    for (const DrawCutSample& s : loop.pts)
-                        d.push_back(std::sqrt(aabb.squared_distance(s.pos)));
-                    if (ps_median(std::move(d)) <= tol)
-                        continue; // across this loop's own edge: the rest
-                    // Cut off by this plane, but far from this edge (beyond another loop's cut): still the piece's.
-                    carried += carried_by(aabb);
-                    kept.push_back(pc);
-                }
-                return carried;
-            };
-            // A flat cut through a wavy edge leaves some of the region's skin across it (that skin keeps its colour,
-            // on the rest); a cut that keeps less than a third of the selection goes through the region.
-            const double keep_min = 1. / 3.;
-            // Up to four ways to cut this edge. First the plane facing the way the skin says, with its far side
-            // taken whole (the clean cut: nothing across the edge stays on the piece) or, when that takes away
-            // noticeably more of the selection (a plane through a small hole of a curved region), only near
-            // the edge. When neither keeps a third of the selection, the same with the plane facing the other way.
-            PaintSplitPlane flipped = planes[i];
-            // Offset is towards the piece, so it flips with the side: mirror the plane about the loop's centre.
-            flipped.point  = flipped.point - 2. * flipped.normal * flipped.normal.dot(flipped.point - lc);
-            flipped.normal = -flipped.normal;
-            std::swap(flipped.u, flipped.v);
-            std::vector<Manifold> kept;
-            int                   dropped = 0;
-            double                carried = -1.;
-            bool                  was_flipped = false;
-            for (int side = 0; side < 2 && carried < keep_min * sel_area; ++side) {
-                const PaintSplitPlane& pl = side == 0 ? planes[i] : flipped;
-                std::vector<Manifold>  whole_kept, near_kept;
-                int                    whole_dropped = 0, near_dropped = 0;
-                const double           whole = cut_once(pl, false, whole_kept, whole_dropped);
-                const double           local  = cut_once(pl, true, near_kept, near_dropped);
-                double vw = 0., vn = 0.;
-                for (const Manifold& m : whole_kept)
-                    vw += m.Volume();
-                for (const Manifold& m : near_kept)
-                    vn += m.Volume();
-                BOOST_LOG_TRIVIAL(debug) << "Paint split loop " << i << " side " << side << ": whole keeps " << whole / sel_area
-                                         << " of the selection (" << vw << " mm3), local " << local / sel_area << " (" << vn << " mm3)";
-                // The near-only cut leaves whatever lies across the edge beyond its box on the piece: on a figure that
-                // can be half the body (owner's figure: 74 cm3 instead of 6). It is taken only when the whole cut
-                // fails, or keeps clearly less of the selection for about the same piece.
-                const bool whole_ok  = !whole_kept.empty() && whole >= keep_min * sel_area;
-                const bool use_whole = whole_ok ? (near_kept.empty() || whole >= local - 0.1 * sel_area || vn > 1.5 * vw) :
-                                                  (near_kept.empty() || whole >= local);
-                const double best = use_whole ? whole : (near_kept.empty() ? -1. : local);
-                if (best > carried) {
-                    kept        = use_whole ? std::move(whole_kept) : std::move(near_kept);
-                    dropped     = use_whole ? whole_dropped : near_dropped;
-                    carried     = best;
-                    was_flipped = side == 1;
-                }
-            }
-            if (was_flipped)
-                ++out.flipped_loops;
-            out.returned_components += dropped;
-            if (kept.empty()) {
-                out.error    = PaintSplitError::EmptyPiece;
-                out.bad_loop = int(i);
-                return out;
-            }
-            if (carried < keep_min * sel_area) {
-                out.error    = PaintSplitError::CutCrossesRegion;
-                out.bad_loop = int(i);
-                return out;
-            }
-            cand = ps_union(kept);
-            ColorSplitDetail::require_ok(cand, "piece");
-        }
-
-        // The rest: the part less the piece, seam-free, in connected pieces.
-        const Manifold rest = M - cand;
-        ColorSplitDetail::require_ok(rest, "rest");
-        std::vector<Manifold> parts;
-        for (Manifold& m : rest.Decompose())
-            if (m.Volume() > 1e-9 * std::max(1., out.source_volume))
-                parts.push_back(m);
-        if (parts.empty()) {
-            out.error = PaintSplitError::EmptyBody;
-            return out;
-        }
-        size_t body_idx = 0;
-        if (parts.size() > 1) {
-            std::vector<int>    hits(parts.size(), 0);
-            std::vector<double> vol(parts.size());
-            for (size_t j = 0; j < parts.size(); ++j) {
-                vol[j] = parts[j].Volume();
-                if (!params.body_hints.empty()) {
-                    const indexed_triangle_set its = ColorSplitDetail::from_manifold(parts[j]);
-                    const AABBMesh             aabb(its);
-                    for (const Vec3d& h : params.body_hints)
-                        if (aabb.squared_distance(h) <= 1e-6)
-                            ++hits[j];
-                }
-            }
-            for (size_t j = 1; j < parts.size(); ++j)
-                if (hits[j] > hits[body_idx] || (hits[j] == hits[body_idx] && vol[j] > vol[body_idx]))
-                    body_idx = j;
-        }
-
-        out.piece_volume = cand.Volume();
-        out.piece        = ColorSplitDetail::from_manifold(cand);
-        for (size_t j = 0; j < parts.size(); ++j) {
-            if (j == body_idx) {
-                out.body_volume = parts[j].Volume();
-                out.body        = ColorSplitDetail::from_manifold(parts[j]);
-            } else {
-                out.loose_volume += parts[j].Volume();
-                out.loose.push_back(ColorSplitDetail::from_manifold(parts[j]));
-            }
-        }
-        if (!out.loose.empty())
-            out.warnings.push_back(PaintSplitWarning::LoosePieces);
-        const double total = out.piece_volume + out.body_volume + out.loose_volume;
-        if (std::abs(total - out.source_volume) > 1e-6 * std::abs(out.source_volume) + 1e-9)
-            out.warnings.push_back(PaintSplitWarning::VolumeMismatch);
-    } catch (const ColorSplitError& e) {
-        BOOST_LOG_TRIVIAL(error) << "Paint split: " << e.what();
-        out.error = PaintSplitError::BooleanFailed;
-    } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << "Paint split: " << e.what();
-        out.error = PaintSplitError::BooleanFailed;
-    }
-    return out;
-}
-
-// -------------------------------------------------------------------------------------------- follow paint
-
-// A closed sheet of thickness `t` round an open surface: the surface offset by +-t/2 along its vertex normals,
-// the two copies joined along the boundary. Empty when the surface is not a clean manifold patch.
-static indexed_triangle_set ps_thicken(indexed_triangle_set surf, double t)
-{
-    indexed_triangle_set out;
-    its_merge_vertices(surf);
-    its_remove_degenerate_faces(surf);
-    its_compactify_vertices(surf);
-    const size_t nv = surf.vertices.size();
-    if (nv == 0 || surf.indices.empty())
-        return out;
-    std::vector<Vec3d> vn(nv, Vec3d::Zero());
-    for (const Vec3i32& f : surf.indices) {
-        const Vec3d a = surf.vertices[f[0]].cast<double>(), b = surf.vertices[f[1]].cast<double>(), c = surf.vertices[f[2]].cast<double>();
-        const Vec3d n = (b - a).cross(c - a); // area weighted
-        for (int k = 0; k < 3; ++k)
-            vn[f[k]] += n;
-    }
-    for (Vec3d& n : vn) {
-        if (n.norm() < 1e-12)
-            return out;
-        n.normalize();
-    }
-    std::map<std::pair<int, int>, int> directed;
-    for (const Vec3i32& f : surf.indices)
-        for (int k = 0; k < 3; ++k) {
-            const std::pair<int, int> e{ f[k], f[(k + 1) % 3] };
-            if (++directed[e] > 1)
-                return out; // inconsistent orientation or a non-manifold edge
-        }
-    out.vertices.reserve(2 * nv);
-    for (size_t v = 0; v < nv; ++v)
-        out.vertices.emplace_back((surf.vertices[v].cast<double>() + 0.5 * t * vn[v]).cast<float>());
-    for (size_t v = 0; v < nv; ++v)
-        out.vertices.emplace_back((surf.vertices[v].cast<double>() - 0.5 * t * vn[v]).cast<float>());
-    const int off = int(nv);
-    for (const Vec3i32& f : surf.indices) {
-        out.indices.emplace_back(f[0], f[1], f[2]);
-        out.indices.emplace_back(f[0] + off, f[2] + off, f[1] + off);
-    }
-    // Boundary: directed edges whose reverse is not there; the wall faces outward.
-    for (const auto& [e, n] : directed)
-        if (directed.find({ e.second, e.first }) == directed.end()) {
-            const int a = e.first, b = e.second;
-            out.indices.emplace_back(b, a, a + off);
-            out.indices.emplace_back(b, a + off, b + off);
-        }
-    // Outward whichever way the surface was wound.
-    double vol = 0.;
-    for (const Vec3i32& f : out.indices)
-        vol += out.vertices[f[0]].cast<double>().dot(out.vertices[f[1]].cast<double>().cross(out.vertices[f[2]].cast<double>()));
-    if (vol < 0.)
-        for (Vec3i32& f : out.indices)
-            std::swap(f[1], f[2]);
-    return out;
-}
-
-PaintSplitFollowCut paint_split_follow_cut(const indexed_triangle_set& mesh, const PaintSplitLoop& loop,
-                                           const PaintSplitFollowParams& params, const BoundingBoxf3& bbox)
-{
-    PaintSplitFollowCut out;
-    out.error = PaintSplitError::CutterFailed;
-    if (mesh.indices.empty())
-        return out;
-    // A speck of an edge (a stray unpainted facet the hole fill did not take): nothing to cut along.
-    if (loop.length < 3. || loop.pts.size() < 3) {
-        out.error   = PaintSplitError::None;
-        out.ignored = true;
-        return out;
-    }
-
-    // The paint line as a closed stroke: resampled (about 1 mm, finer on a small hole) and smoothed, then put
-    // back on the skin, since smoothing pulls a curved line off it. A wavy line whose projection crosses itself
-    // is retried smoother, then coarser.
-    DrawCutStroke stroke;
-    for (const DrawCutSample& s : loop.pts)
-        stroke.append(s.pos, s.normal, s.facet);
-    const double spacing = std::clamp(loop.length / 24., 0.05, DrawCutStroke::DefaultSpacing);
-    const double smooth  = std::clamp(params.smoothing, 0., 1.);
-    const std::array<std::pair<double, double>, 4> tries{ { { spacing, smooth }, { spacing, std::max(smooth, 0.6) },
-                                                            { 2. * spacing, 1. }, { 4. * spacing, 1. } } };
-    out.stage = 1;
-    bool finished = false;
-    for (const auto& [sp, sm] : tries)
-        if (stroke.finish(sp, sm, /*force_closed=*/true) == DrawCutError::None && stroke.is_closed()) {
-            finished = true;
-            break;
-        }
-    if (!finished)
-        return out;
-    {
-        const AABBMesh             aabb(mesh);
-        std::vector<DrawCutSample> path = stroke.path();
-        for (DrawCutSample& s : path) {
-            int   f = -1;
-            Vec3d c;
-            aabb.squared_distance(s.pos, f, c);
-            if (f >= 0) {
-                s.pos    = c;
-                s.normal = its_face_normal(mesh, f).cast<double>();
-                s.facet  = size_t(f);
-            }
-        }
-        stroke.set_path(path);
-    }
-    if (!stroke.valid())
-        return out;
-    out.stage = 2;
-    if (draw_cut_self_crossing(stroke))
-        return out;
-
-    DrawCutParams dp;
-    dp.direction  = params.square_to_bed ? DrawCutDirection::AxisZ : DrawCutDirection::SurfaceNormal;
-    dp.extension  = std::max(0., params.extension);
-    dp.through_all = false;
-    // The cut spans the loop: the band from the paint line onto a flat core in the loop's own plane, inside the
-    // loop's footprint, and nothing else (not the draw cut's closure). That parts a loop round the part (a waist,
-    // a hat's rim) across its section, and takes a cap under a curved patch (an eye on a head). When the skin
-    // inside the loop lies within Depth of that plane (a patch on a flat face) the cap would be a sliver: the cut
-    // is a plug instead, its wall straight in by Depth (Lip angle drafts it).
-    Vec3d n = Vec3d::UnitZ(), c = Vec3d::Zero();
-    if (!draw_cut_core_plane(stroke, dp, n, c))
-        return out;
-    double r = 0.;
-    for (const DrawCutSample& smp : stroke.path())
-        r = std::max(r, (smp.pos - c).norm());
-    const AABBMesh aabb_part(mesh);
-    const double   centre_depth = std::sqrt(aabb_part.squared_distance(c));
-    const bool   plug         = centre_depth < std::max(1., params.depth);
-    out.separates             = !plug;
-    // The skirt must leave the skin even where the paint line sits in a crease (fur trim over a face).
-    dp.extension = std::max(dp.extension, plug ? 2. : 0.3 * r + 1.);
-    if (!plug)
-        dp.angle_deg = std::clamp(params.angle_deg, -90., 90.);
-    else {
-        // + leans along -n (the core normal, whose sign follows the winding): into the part only when the skin's
-        // outward side is +n.
-        const double sign = draw_cut_outward_side(stroke, n, &mesh).dot(n) >= 0. ? 1. : -1.;
-        dp.angle_deg      = sign * std::clamp(90. - std::abs(params.angle_deg), 0., 90.);
-    }
-    // Inside the part: the closest skin faces away from the point.
-    auto inside = [&](const Vec3d& q) {
-        int   f = -1;
-        Vec3d cp;
-        aabb_part.squared_distance(q, f, cp);
-        return f >= 0 && (q - cp).dot(its_face_normal(mesh, f).cast<double>()) < 0.;
-    };
-    // The rim of a surface: vertices on edges used once (after welding).
-    auto rim_of = [](indexed_triangle_set& surf) {
-        its_merge_vertices(surf);
-        std::map<std::pair<int, int>, int> use;
-        for (const Vec3i32& t : surf.indices)
-            for (int k = 0; k < 3; ++k) {
-                int x = t[k], y = t[(k + 1) % 3];
-                if (x > y)
-                    std::swap(x, y);
-                ++use[{ x, y }];
-            }
-        std::set<int> rim;
-        for (const auto& [e, cnt] : use)
-            if (cnt == 1) {
-                rim.insert(e.first);
-                rim.insert(e.second);
-            }
-        return rim;
-    };
-    // Depth, lowered until the band's inset no longer folds the core (a small hole cannot take 3 mm).
-    double depth = std::max(0.05, params.depth);
-    for (int k = 0; k < 8; ++k) {
-        dp.depth = depth;
-        if (!draw_cut_band_folds(stroke, dp))
-            break;
-        depth *= 0.5;
-    }
-    dp.depth  = depth;
-    out.stage = 3;
-    if (draw_cut_band_folds(stroke, dp))
-        return out;
-    out.stage = 4;
-    out.depth     = depth;
-    out.preview = draw_cut_preview_surface(stroke, dp, bbox, 0., nullptr);
-    std::set<int> rim = rim_of(out.preview);
-    auto rim_inside = [&]() {
-        int k = 0;
-        for (int v : rim)
-            k += inside(out.preview.vertices[size_t(v)].cast<double>());
-        return k;
-    };
-    // A plug whose skirt went into the part has its wall the wrong way round: build it the other way.
-    if (plug && rim_inside() * 2 > int(rim.size())) {
-        dp.angle_deg = -dp.angle_deg;
-        out.preview  = draw_cut_preview_surface(stroke, dp, bbox, 0., nullptr);
-        rim          = rim_of(out.preview);
-    }
-    // The rim must lie outside the part, or the sheet leaves the piece joined round it: push a rim vertex still
-    // inside (a paint line in a crease, under a fur trim) on along its skirt until it is out.
-    {
-        const std::vector<DrawCutSample>& path = stroke.path();
-        for (int v : rim) {
-            Vec3d q = out.preview.vertices[size_t(v)].cast<double>();
-            if (!inside(q))
-                continue;
-            size_t best = 0;
-            for (size_t i = 1; i < path.size(); ++i)
-                if ((path[i].pos - q).squaredNorm() < (path[best].pos - q).squaredNorm())
-                    best = i;
-            Vec3d d = q - path[best].pos;
-            if (d.norm() < 1e-6)
-                continue;
-            d.normalize();
-            for (int step = 0; step < 60 && inside(q); ++step)
-                q += 0.5 * d;
-            q += 0.5 * d;
-            out.preview.vertices[size_t(v)] = q.cast<float>();
-        }
-    }
-    // The cut itself is the band + core sheet only (not the closure the draw cut adds to make a solid, which
-    // reaches far past the edge): a thin sheet the region is separated along.
-    out.stage = 5;
-    out.sheet = ps_thicken(out.preview, PaintSplitSheetThickness);
-    if (out.sheet.indices.empty())
-        return out;
-    out.error   = PaintSplitError::None;
-    out.stage   = 0;
-    return out;
-}
-
-PaintSplitPieces paint_split_assign_cutters(const indexed_triangle_set& mesh, const PaintSplitRegion& region, int comp,
-                                            const std::vector<indexed_triangle_set>& cutters, const PaintSplitAssignParams& params)
-{
-    PaintSplitPieces out;
-    if (region.error != PaintSplitError::None) {
-        out.error = region.error;
-        return out;
-    }
-    if (comp < 0 || size_t(comp) >= region.num_components() || cutters.size() != region.loops[size_t(comp)].size() || cutters.empty()) {
-        out.error = PaintSplitError::BadComponent;
-        return out;
-    }
-    if (std::all_of(cutters.begin(), cutters.end(), [](const indexed_triangle_set& c) { return c.indices.empty(); })) {
-        out.error = PaintSplitError::CutterFailed;
-        return out;
-    }
-
-    std::vector<std::pair<Vec3d, double>> sel;
-    for (size_t f = 0; f < region.surface.indices.size(); ++f)
-        if (region.facet_comp[f] == comp)
-            sel.emplace_back(ps_tri_centroid(region.surface, f), ps_tri_area(region.surface, f));
-    const double sel_area = region.area[size_t(comp)];
-
-    indexed_triangle_set  fixed;
-    PaintSplitRepairStats repair;
-    if (!paint_split_repair(mesh, fixed, nullptr, repair)) {
-        out.error = PaintSplitError::RepairFailed;
-        return out;
-    }
-    if (repair.needed)
-        out.warnings.push_back(PaintSplitWarning::Repaired);
-    const indexed_triangle_set& src = repair.needed ? fixed : mesh;
-
-    manifold::ExecutionContext ctx;
-    Manifold                   M;
-    try {
-        M = ColorSplitDetail::to_manifold64(src, ctx);
-    } catch (...) {
-        out.error = PaintSplitError::NonManifold;
-        return out;
-    }
-    if (M.Status() != Manifold::Error::NoError || M.IsEmpty()) {
-        out.error = PaintSplitError::NonManifold;
-        return out;
-    }
-
-    try {
-        out.source_volume = M.Volume();
-        // A cut keeping less than a third of the selection goes through the region.
-        const double keep_min = 1. / 3.;
-        // All the sheets at once: the region may hang on through another edge until that one is cut too (a leg,
-        // a foot in the sack, an arm back to the torso).
-        std::vector<Manifold> sheets;
-        std::vector<size_t>   sheet_loop;
-        for (size_t i = 0; i < cutters.size(); ++i)
-            if (!cutters[i].indices.empty()) { // an empty one is an ignored speck of an edge
-                sheets.push_back(ColorSplitDetail::to_manifold64(cutters[i], ctx));
-                ColorSplitDetail::require_ok(sheets.back(), "sheet");
-                sheet_loop.push_back(i);
-            }
-        const Manifold cut = M - ps_union(sheets);
-        ColorSplitDetail::require_ok(cut, "cut");
-        // The parts of the cut: each one's share of the selection and of each edge's skin across it. A part holding
-        // most of one edge's across skin is that edge's other side, even with a little selected skin on it (the
-        // smoothed line runs a facet or two off the painted one); the parts carrying the selection are the piece.
-        const std::vector<PaintSplitLoop>& loops = region.loops[size_t(comp)];
-        struct CutPart { Manifold m; double carried{ 0. }; std::vector<double> across; };
-        std::vector<CutPart> cparts;
-        for (Manifold& pc : cut.Decompose()) {
-            const indexed_triangle_set its = ColorSplitDetail::from_manifold(pc);
-            const AABBMesh             aabb(its);
-            CutPart                    cp;
-            cp.m = pc;
-            cp.across.assign(loops.size(), 0.);
-            for (const auto& [g, ga] : sel)
-                if (aabb.squared_distance(g) <= 1e-6)
-                    cp.carried += ga;
-            for (size_t i : sheet_loop)
-                for (const Vec3d& q : loops[i].across)
-                    if (aabb.squared_distance(q) <= 1e-6)
-                        cp.across[i] += 1.;
-            cparts.push_back(std::move(cp));
-        }
-        int carrying = 0;
-        for (const CutPart& cp : cparts)
-            carrying += cp.carried >= params.carry_frac * sel_area;
-        std::vector<Manifold> kept;
-        std::vector<double>   across_on(loops.size(), 0.);
-        double                carried = 0.;
-        for (const CutPart& cp : cparts) {
-            bool other_side = false;
-            for (size_t i : sheet_loop)
-                other_side = other_side || (!loops[i].across.empty() && cp.across[i] > 0.5 * double(loops[i].across.size()));
-            if (cp.carried < params.carry_frac * sel_area || (other_side && carrying > 1)) {
-                ++out.returned_components;
-                continue;
-            }
-            kept.push_back(cp.m);
-            carried += cp.carried;
-            for (size_t i : sheet_loop)
-                across_on[i] += cp.across[i];
-        }
-        BOOST_LOG_TRIVIAL(debug) << "Paint split: the sheets leave " << cparts.size() << " part(s), " << kept.size() << " kept";
-        if (kept.empty()) {
-            out.error = PaintSplitError::EmptyPiece;
-            return out;
-        }
-        // An edge whose across skin is still on the piece: its sheet did not go all the way round.
-        for (size_t i : sheet_loop)
-            if (!loops[i].across.empty() && across_on[i] > 0.5 * double(loops[i].across.size())) {
-                out.error    = PaintSplitError::EdgeNotSeparated;
-                out.bad_loop = int(i);
-                return out;
-            }
-        if (carried < keep_min * sel_area) {
-            out.error = PaintSplitError::CutCrossesRegion;
-            return out;
-        }
-        const Manifold cand = ps_union(kept);
-        ColorSplitDetail::require_ok(cand, "piece");
-
-        // The rest: the part less the piece, seam-free, in connected pieces.
-        const Manifold rest = M - cand;
-        ColorSplitDetail::require_ok(rest, "rest");
-        std::vector<Manifold> parts;
-        for (Manifold& m : rest.Decompose())
-            if (m.Volume() > 1e-9 * std::max(1., out.source_volume))
-                parts.push_back(m);
-        if (parts.empty()) {
-            out.error = PaintSplitError::EmptyBody;
-            return out;
-        }
-        size_t body_idx = 0;
-        if (parts.size() > 1) {
-            std::vector<int>    hits(parts.size(), 0);
-            std::vector<double> vol(parts.size());
-            for (size_t j = 0; j < parts.size(); ++j) {
-                vol[j] = parts[j].Volume();
-                if (!params.body_hints.empty()) {
-                    const indexed_triangle_set its = ColorSplitDetail::from_manifold(parts[j]);
-                    const AABBMesh             aabb(its);
-                    for (const Vec3d& h : params.body_hints)
-                        if (aabb.squared_distance(h) <= 1e-6)
-                            ++hits[j];
-                }
-            }
-            for (size_t j = 1; j < parts.size(); ++j)
-                if (hits[j] > hits[body_idx] || (hits[j] == hits[body_idx] && vol[j] > vol[body_idx]))
-                    body_idx = j;
-        }
-        out.piece_volume = cand.Volume();
-        out.piece        = ColorSplitDetail::from_manifold(cand);
-        for (size_t j = 0; j < parts.size(); ++j) {
-            if (j == body_idx) {
-                out.body_volume = parts[j].Volume();
-                out.body        = ColorSplitDetail::from_manifold(parts[j]);
-            } else {
-                out.loose_volume += parts[j].Volume();
-                out.loose.push_back(ColorSplitDetail::from_manifold(parts[j]));
-            }
-        }
-        if (!out.loose.empty())
-            out.warnings.push_back(PaintSplitWarning::LoosePieces);
-        const double total = out.piece_volume + out.body_volume + out.loose_volume;
-        if (std::abs(total - out.source_volume) > 1e-6 * std::abs(out.source_volume) + 1e-9)
-            out.warnings.push_back(PaintSplitWarning::VolumeMismatch);
     } catch (const ColorSplitError& e) {
         BOOST_LOG_TRIVIAL(error) << "Paint split: " << e.what();
         out.error = PaintSplitError::BooleanFailed;
@@ -2393,6 +1804,23 @@ EnforcerBlockerType paint_split_state_at(const TriangleMesh& mesh, const Triangl
         }
     }
     return best_state;
+}
+
+TriangleSelector::TriangleSplittingData paint_split_every_colour_mask(const TriangleMesh& mesh, const TriangleSelector::TriangleSplittingData& paint,
+                                                                      EnforcerBlockerType base_state, bool one_state)
+{
+    TriangleSelector sel(mesh);
+    sel.deserialize(paint, /*needs_reset=*/true);
+    EnforcerBlockerStateMap map;
+    for (size_t s = 0; s < map.size(); ++s)
+        map[s] = s == 0 || s == size_t(base_state) ? EnforcerBlockerType::NONE : one_state ? EnforcerBlockerType::ENFORCER : EnforcerBlockerType(s);
+    sel.remap_triangle_state(map);
+    sel.garbage_collect();
+    TriangleSelector::TriangleSplittingData out = sel.serialize();
+    bool any = false;
+    for (size_t s = 1; s < out.used_states.size(); ++s)
+        any = any || out.used_states[s];
+    return any ? out : TriangleSelector::TriangleSplittingData();
 }
 
 double paint_split_mask_area(const TriangleMesh& mesh, const TriangleSelector::TriangleSplittingData& mask)
