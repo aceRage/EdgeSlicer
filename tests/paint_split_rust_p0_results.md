@@ -5,15 +5,24 @@ run and the branch has merged it since. R4 does not touch `PaintSplitField.cpp` 
 so the numbers stand.
 Design: `tests/design_paint_split_rust_worker.md` (P0, section 5; oracle, section 2.5). Crate: `tools/paint_split_worker/`.
 
-**Verdict: GO on speed and build time. Parity: passes every hard check (O1-O3, O8) on all six fixtures and O4-O7 on
-four of six. Each O4-O7 miss is the size of the C++ engine's own tie and order noise, not a port error (section 3).**
-Read strictly, the oracle as written fails C++ against itself on O6, so it needs the P1 changes in section 6 before it
-can gate anything. The owner decides D1 on that basis.
+**Verdict: the speed and build gates are met. The parity gate as written is not met.**
+- O1-O3 and O8 hold on all six fixtures.
+- O4-O7 as written hold on only 2 of 6: figure_head and sphere_band. Of the four fixture types the design names, 2 of 4.
+- Rescoring O6 against C++'s own run-to-run noise gives 4 of 6, and 3 of 4 types. The Grinch fails either way.
+
+**Recommendation: GO.** Every O4-O7 miss is the size of the C++ engine's own tie and order noise, not a port error.
+Section 3 gives the evidence:
+- the same Rust engine with only its BVH tie-break changed misses by more than Rust misses C++;
+- C++'s own claims, shuffled, miss O7;
+- C++ fails O6 against itself.
+
+As written, the oracle cannot be passed by C++ against itself. It needs the P1 changes in section 6 before it can gate
+anything. The owner decides D1.
 
 | Gate (design 5, P0) | Result |
 |---|---|
 | O1-O3 and O8 on all fixtures | **pass**, 6 of 6 |
-| O4-O7 on at least 3 of 4 fixtures | 4 of 6 pass all four checks. The misses are the Grinch O4 max (0.82 mm, from BVH ties, section 3.2) and fused_leg O7 (1.4 deg, from Manifold triangle order, section 3.3). O6 is scored against C++'s own run-to-run noise, because C++ fails the 99.9 % rule against itself (section 3.4). |
+| O4-O7 on at least 3 of 4 fixtures | **not met as written**: 2 of 6 (figure_head, sphere_band). O6 fails on cyl3, resplit and the Grinch, where C++ fails it against itself too (section 3.4); the Grinch also misses O4 max (0.82 mm, BVH ties, section 3.2); fused_leg misses O7 (1.4 deg, Manifold triangle order, section 3.3). With O6 scored against C++'s run-to-run noise: 4 of 6. |
 | Rust time at most 1.2x C++ | **pass**: 0.81x to 0.96x (Grinch 55.7 s against 61.1 s, medians of 3) |
 | Incremental worker build under 2 min | **pass**: 2.1-2.8 s (release), 10.8 s (shipping profile: thin LTO, one codegen unit) |
 
@@ -54,7 +63,7 @@ pieces in **19 s**, and with `MANIFOLD_PAR=ON` in **9.8 s** (section 4). That ch
   source:
   - with the C bindings on: `MANIFOLD_CBIND` needs `CROSS_SECTION=ON`, and the `boolean2` backend avoids Clipper2;
   - with `MANIFOLD_PAR=OFF`, as in deps;
-  - with the same `/O2 /fp:precise /MD` flags as the deps build.
+  - with `/fp:precise`, as in the deps build. Only that flag was compared, against the deps' Debug configuration.
 - **Proof that the Manifold layer matches.** Rust's booleans fed C++'s own claim (`--claims-from cpp1`) reproduce the
   C++ fused_leg pieces exactly: O4 Hausdorff 0, roughness equal.
 
@@ -91,8 +100,9 @@ pieces in **19 s**, and with `MANIFOLD_PAR=ON` in **9.8 s** (section 4). That ch
 | sphere_band | ok | 0 | ok | 0.000 (0.018) | 0.034 / 0.034 | 1.0000 (0.9992) | 0.00 (0.01) | ok | ok |
 | grinch | ok | 1.5e-4 | ok | **0.823** (0.243), mean 0.0013 | 0.204 / 0.204 | 0.9807 (0.9652) | 0.12 (0.04) | ok | ok |
 
-Tolerances: O2 max(0.5 %, 5 mm3); O3 1e-5 relative, which is the engine's own one-pass rule (the design table says
-1e-6, and both engines are at or below 1.5e-7 anyway); O4 0.3 mm max and 0.06 mm mean; O5 C++ + 0.02 mm; O6 99.9 %
+Tolerances: O2 max(0.5 %, 5 mm3); O3 1e-6 relative, as the design says (the oracle tool checks 1e-5, the engine's own
+one-pass rule). The measured worst is 8.1e-7, on resplit, in both engines; the Grinch is 3e-10 even with its 922 specks
+dropped. O4 0.3 mm max and 0.06 mm mean; O5 C++ + 0.02 mm; O6 99.9 %
 overlap and skin area within 1 %; O7 ±1 deg. The full reports are `oracle_*.json` in each fixture's scratch directory.
 
 ### 3.1 The field port is faithful
@@ -129,8 +139,9 @@ overlap and skin area within 1 %; O7 ±1 deg. The full reports are `oracle_*.jso
   (0.9914) and the Grinch (0.9652). Manifold retriangulates coplanar source facets differently from run to run.
 - Rust is within that noise: 0.9922 / 0.9868 / 0.9807.
 - Skin area per piece, the paint-count proxy, matches within 0.6 % everywhere (1 % allowed).
-- Rust's provenance (the source facet index, by a centroid lookup on the part) names the right facet for 100 % of the
-  tagged facets.
+- By default Rust takes provenance (the source facet index) from a centroid lookup on the part. The oracle checks it
+  with the same lookup, so that 100 % agreement is circular. The independent check is the cargo test
+  `sphere_cap_and_band_one_pass`, which checks both modes geometrically on a sphere.
 - `--face-id` takes provenance from Manifold `faceID` instead. It works (a cargo test checks it), but it needs a
   faceID-carrying import without `AsOriginal`, which changes how Manifold collapses edges between coplanar faces. It
   is not the default.
@@ -185,8 +196,8 @@ The Rust boolean wall breaks down as follows. Manifold is lazy, so each stage is
     platform).
 - **Memory.** This is the first measurement for Paint Split.
   - Peak working set on the Grinch is 1.66-1.67 GB for C++ and 1.75-1.76 GB for Rust (+5 %; 1.83 GB with PAR=ON).
-  - The C++ figure includes the test executable's own baseline (about 50 MB). Rust's extra is its f64 triangle copies
-    in the BVHs.
+  - The C++ figure includes the test executable's own baseline. That was not measured; the small fixtures suggest
+    about 20 MB (**estimate**). Rust's extra is probably its f64 triangle copies in the BVHs (**inferred**).
   - In a worker, the 1.7 GB peak would leave EdgeSlicer's process.
 - **Process overhead.** On the Grinch the worker's file I/O is 0.01 s to load and 0.29 s to write, including 3.2M
   claim triangles. The whole process takes 56.5 s against 55.7 s of engine time.
@@ -204,8 +215,8 @@ The Rust boolean wall breaks down as follows. Manifold is lazy, so each stage is
 
 All builds ran with `nice -n 10 cargo ... -j 12`, outside every C++ build directory.
 
-**Crates.** `cargo deny check licenses bans sources` passes with an allowlist of MIT, Apache-2.0, BSD, Zlib, ISC,
-Unicode-3.0, MPL-2.0, Unlicense and AGPL-3.0-or-later. The graph:
+**Crates.** `cargo deny check licenses bans sources` passes with the owner's allowlist: MIT, Apache-2.0, BSD-2/3,
+Zlib, ISC, Unicode-3.0 and MPL-2.0. The worker crate itself is private and ignored. The graph:
 
 | Crate | Licence |
 |---|---|
