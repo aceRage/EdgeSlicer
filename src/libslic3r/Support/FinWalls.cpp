@@ -525,8 +525,10 @@ std::vector<WallSlice> slice_walls(const std::vector<FinLayer> &layers, const Wa
             Polylines  tips;
             ExPolygons tip_area;
             if (! tip_part.empty()) {
+                // However short: the bead is the narrowed top the next layer stands on, so it grows to the full tip
+                // height layer by layer instead of the wall end retreating ahead of a slope.
                 tips = intersection_pl(Polylines{ wall.centre }, tip_part);
-                tips.erase(std::remove_if(tips.begin(), tips.end(), [w](const Polyline &p) { return unscaled(p.length()) < w; }), tips.end());
+                tips.erase(std::remove_if(tips.begin(), tips.end(), [](const Polyline &p) { return unscaled(p.length()) < 0.05; }), tips.end());
                 if (! tips.empty())
                     tip_area = intersection_ex(union_ex(offset(tips, half_w)), sec);
             }

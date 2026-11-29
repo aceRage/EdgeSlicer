@@ -797,15 +797,21 @@ size_t displace_supports_for_fins(PrintObject &object, const std::function<void(
         return cut;
     std::vector<ExPolygons> foot = fins::fin_footprints(object, throw_if_canceled);
     // The overhang fin walls win their space the same way (FinWalls.hpp). Walls off: nothing is added.
-    if (object.fin_walls_active())
-        if (const std::shared_ptr<const fins::WallPlan> walls = object.fin_wall_plan(); walls != nullptr)
-            for (size_t i = 0; i < foot.size() && i < walls->footprint.size(); ++i)
-                if (! walls->footprint[i].empty()) {
-                    expolygons_append(foot[i], walls->footprint[i]);
-                    foot[i] = union_ex(foot[i]);
-                }
+    const std::shared_ptr<const fins::WallPlan> walls = object.fin_walls_active() ? object.fin_wall_plan() : nullptr;
+    if (walls != nullptr)
+        for (size_t i = 0; i < foot.size() && i < walls->footprint.size(); ++i)
+            if (! walls->footprint[i].empty()) {
+                expolygons_append(foot[i], walls->footprint[i]);
+                foot[i] = union_ex(foot[i]);
+            }
     if (std::all_of(foot.begin(), foot.end(), [](const ExPolygons &f) { return f.empty(); }))
         return cut;
+    // The ceiling the walls hold is a support blocker, but the generators grow their contacts (margins, closing),
+    // so support next to a held area can still reach under it: cut it back there too, on the support layers from
+    // the ceiling down through its top gap and interface layers.
+    const PrintObjectConfig &ocfg       = object.config();
+    const double             held_depth = ocfg.support_top_z_distance.value +
+                                          double(ocfg.support_interface_top_layers.value + 2) * ocfg.layer_height.value;
     const fins::FinSettings st = fins::settings_of(object);
     // Cut back by the fin gap, plus a line: the support's extrusions end a gap and half a line off the
     // fins, and what remains of the support's islands stays out of the fins' own keep-out (half a line).
@@ -824,9 +830,21 @@ size_t displace_supports_for_fins(PrintObject &object, const std::function<void(
                 continue;
             expolygons_append(f, foot[i]);
         }
-        if (f.empty())
+        ExPolygons held;
+        if (walls != nullptr)
+            for (size_t i = 0; i < walls->held.size() && i < object.layers().size(); ++i) {
+                const Layer &l = *object.layers()[i];
+                const double b = l.print_z - l.height;
+                if (! walls->held[i].empty() && top <= b + EPSILON && top >= b - held_depth - EPSILON)
+                    expolygons_append(held, walls->held[i]);
+            }
+        if (f.empty() && held.empty())
             continue;
-        const Polygons    mask    = offset(union_ex(f), dist);
+        Polygons mask = f.empty() ? Polygons() : offset(union_ex(f), dist);
+        if (! held.empty()) {
+            polygons_append(mask, to_polygons(held));
+            mask = union_(mask);
+        }
         const BoundingBox mask_bb = get_extents(mask);
         fin_cut_entities(sl->support_fills.entities, mask, mask_bb, min_len, cut);
         for (auto &[extruder, coll] : sl->interface_by_extruder)
