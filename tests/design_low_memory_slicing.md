@@ -113,7 +113,7 @@ Peak commit when slicing starts (`memory step` lines, `--debug 4`): interlock **
 | `missingbrim_plate1.3mf` all 10 plates | 2,036 MB | 2,071 MB | **1,341 MB** |
 | `interlock_test.3mf` all plates | 1,274 MB | 1,270 MB | **1,181 MB** |
 
-The missingbrim target (≤ 1,300 MB) is missed by about 3 %; the peak is now the largest plate plus the project and presets.
+The missingbrim target (≤ 1,300 MB) is missed by about 3 %. A `--debug 4` run shows a per-plate residue: private bytes at each "cli: plate released" step climb from 849 MB (plate 1) to 1,220 MB (plate 10), about 40 MB per plate after the release (592 MB before plate 1). Candidates: the wipe tower / tool ordering / skirt and brim data kept on each Print, the first-layer slices, and heap high-water. Finding it is the next step before PR 2b.
 
 **Guard threshold (T11) changed.** PR 1's uncapped 15 % of RAM warned whenever less than 9.6 GB was available on a 64 GB PC, far from running out, and stopped hub slices at 1.2 GB on 8 GB. It is now max(512 MB, min(10 % of RAM, 1 GiB)): 512 MB on 4 GB, 819 MB on 8 GB, 1 GiB from about 10 GB up.
 
