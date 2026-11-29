@@ -6,6 +6,8 @@
 
 #include <boost/log/trivial.hpp>
 
+#include <algorithm>
+
 #include <wx/app.h>
 #include <wx/button.h>
 #include <wx/scrolwin.h>
@@ -103,21 +105,21 @@ void ProjectPanel::onWebNavigating(wxWebViewEvent& evt)
 
 void ProjectPanel::on_reload(wxCommandEvent& evt)
 {
-    boost::thread reload = boost::thread([this] {
-        std::string update_type;
-        std::string license;
-        std::string model_name;
-        std::string model_author;
-        std::string cover_file;
-        std::string description;
-        std::string p_name;
-        std::string p_author;
-        std::string p_description;
-        std::string p_cover_file;
-
-        std::map<std::string, std::vector<json>> files;
-
-        Model model = wxGetApp().plater()->model();
+    // Read the project's text here, on the UI thread: the worker below only lists the attachment
+    // folder. (It used to copy the whole Model, meshes included, from a worker thread.)
+    std::string update_type;
+    std::string license;
+    std::string model_name;
+    std::string model_author;
+    std::string cover_file;
+    std::string description;
+    std::string p_name;
+    std::string p_author;
+    std::string p_description;
+    std::string p_cover_file;
+    std::string file_path;
+    {
+        Model &model = wxGetApp().plater()->model();
 
         auto model_info = model.model_info;
         if (model_info != nullptr) {
@@ -154,15 +156,38 @@ void ProjectPanel::on_reload(wxCommandEvent& evt)
             p_author = model.profile_info->ProfileUserName;
         }
 
-        // file info
-        std::string file_path = encode_path(wxGetApp().plater()->model().get_auxiliary_file_temp_path().c_str());
-        if (!file_path.empty()) {
-            files = Reload(file_path);
-            wxGetApp().CallAfter([this, file_path, files] { m_auxiliary->Reload(file_path, files); });
-        } else {
-            clear_model_info();
-            return;
+        try {
+            file_path = encode_path(model.get_auxiliary_file_temp_path().c_str());
+        } catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(error) << "ProjectPanel: no auxiliary folder: " << e.what();
+            file_path.clear();
         }
+    }
+    if (file_path.empty()) {
+        clear_model_info();
+        return;
+    }
+
+    // A newer reload makes this one's result stale: only the latest is shown or cached.
+    const unsigned generation = ++m_reload_generation;
+
+    boost::thread reload = boost::thread([=] {
+        std::map<std::string, std::vector<json>> files;
+        // A malformed attachment folder must not take the process down: this is a worker thread,
+        // where an escaping exception means std::terminate.
+        try {
+            files = Reload(file_path);
+        } catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(error) << "ProjectPanel: reading the project attachments failed: " << e.what();
+            files.clear();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(error) << "ProjectPanel: reading the project attachments failed";
+            files.clear();
+        }
+        wxGetApp().CallAfter([this, file_path, files, generation] {
+            if (generation == m_reload_generation)
+                m_auxiliary->Reload(file_path, files);
+        });
 
         bool has_content = false;
         for (const string& v : {
@@ -192,7 +217,10 @@ void ProjectPanel::on_reload(wxCommandEvent& evt)
         }
         if (!has_content) {
             // Nothing to show, just return
-            clear_model_info();
+            wxGetApp().CallAfter([this, generation] {
+                if (generation == m_reload_generation)
+                    clear_model_info();
+            });
             return;
         }
 
@@ -220,14 +248,21 @@ void ProjectPanel::on_reload(wxCommandEvent& evt)
         m_Res["sequence_id"] = std::to_string(ProjectPanel::m_sequence_id++);
         m_Res["model"] = j;
 
-        wxString strJS = wxString::Format("HandleStudio(%s)", m_Res.dump(-1, ' ', false, json::error_handler_t::ignore));
+        const std::string strJS = "HandleStudio(" + m_Res.dump(-1, ' ', false, json::error_handler_t::ignore) + ")";
 
-        if (m_web_init_completed) {
-            wxGetApp().CallAfter([this, strJS] {
-                RunScript(strJS.ToStdString());
-                });
-        }
+        // Kept for the page: if it has not finished loading yet, request_3mf_info sends it then.
+        wxGetApp().CallAfter([this, strJS, generation] {
+            if (generation == m_reload_generation)
+                send_payload(strJS);
+        });
     });
+}
+
+void ProjectPanel::send_payload(const std::string &script)
+{
+    m_last_payload = script;
+    if (m_web_init_completed)
+        RunScript(script);
 }
 
 void ProjectPanel::msw_rescale() 
@@ -273,7 +308,10 @@ void ProjectPanel::OnScriptMessage(wxWebViewEvent& evt)
             }
         }
         else if (strCmd == "request_3mf_info") {
+            // The page has (re)loaded: give it what the last reload produced, which it may have missed.
             m_web_init_completed = true;
+            if (!m_last_payload.empty())
+                CallAfter([this] { if (!m_last_payload.empty()) RunScript(m_last_payload); });
         }
         else if (strCmd == "edit_project_info") {
             show_info_editor(true);
@@ -320,11 +358,9 @@ void ProjectPanel::clear_model_info()
     m_Res["command"] = "clear_3mf_info";
     m_Res["sequence_id"] = std::to_string(ProjectPanel::m_sequence_id++);
 
-    wxString strJS = wxString::Format("HandleStudio(%s)", m_Res.dump(-1, ' ', false, json::error_handler_t::ignore));
-
-    wxGetApp().CallAfter([this, strJS] {
-        RunScript(strJS.ToStdString());
-    });
+    // UI thread only. Any reload still running is now stale.
+    ++m_reload_generation;
+    send_payload("HandleStudio(" + m_Res.dump(-1, ' ', false, json::error_handler_t::ignore) + ")");
 }
 
 std::map<std::string, std::vector<json>> ProjectPanel::Reload(wxString aux_path)
@@ -348,28 +384,40 @@ std::map<std::string, std::vector<json>> ProjectPanel::Reload(wxString aux_path)
 
     fs::path new_aux_path(aux_path.ToStdWstring());
 
+    // The previous project's attachment folder needs no cleanup here: Model::set_backup_path
+    // removes the old backup root (Auxiliaries included) when the project changes, and with the
+    // project strip another open project may still own a folder this panel showed before.
+
+    boost::system::error_code ec;
     // Check new path. If not exist, create a new one.
-    if (!fs::exists(new_aux_path)) {
-        fs::create_directory(new_aux_path);
+    if (!fs::exists(new_aux_path, ec)) {
+        fs::create_directory(new_aux_path, ec);
     }
 
     // Create default folders if they are not loaded
     for (auto folder : s_default_folders) {
         wxString folder_path = aux_path + "/" + folder;
-        if (fs::exists(folder_path.ToStdWstring())) continue;
-        fs::create_directory(folder_path.ToStdWstring());
+        if (fs::exists(folder_path.ToStdWstring(), ec)) continue;
+        fs::create_directory(folder_path.ToStdWstring(), ec);
     }
 
-    // Load from new path
-    for (fs::directory_iterator iter(new_aux_path); iter != iter_end; iter++) {
-        wxString path = iter->path().generic_wstring();
-        dir_cache.push_back(iter->path());
+    // Only the known sub folders are listed. A 3MF may carry plain files directly under
+    // Auxiliaries/ (or folders of its own); building a directory_iterator on a plain file throws.
+    for (fs::directory_iterator iter(new_aux_path, ec); !ec && iter != iter_end; iter.increment(ec)) {
+        boost::system::error_code dir_ec;
+        if (!fs::is_directory(iter->path(), dir_ec) || dir_ec)
+            continue;
+        const std::string name = iter->path().filename().string();
+        if (std::any_of(s_default_folders.begin(), s_default_folders.end(), [&name](const wxString &f) { return f.ToStdString() == name; }))
+            dir_cache.push_back(iter->path());
     }
-
 
     for (auto dir : dir_cache) {
-        for (fs::directory_iterator iter(dir); iter != iter_end; iter++) {
-            if (fs::is_directory(iter->path())) continue;
+        const std::string folder_name = dir.filename().string();
+        boost::system::error_code dir_ec;
+        for (fs::directory_iterator iter(dir, dir_ec); !dir_ec && iter != iter_end; iter.increment(dir_ec)) {
+            boost::system::error_code file_ec;
+            if (!fs::is_regular_file(iter->path(), file_ec) || file_ec) continue;
 
             json pfile_obj;
 
@@ -377,9 +425,8 @@ std::map<std::string, std::vector<json>> ProjectPanel::Reload(wxString aux_path)
             fs::path file_path_obj = fs::path(iter->path().string());
 
             for (auto folder : s_default_folders) {
-                auto idx = file_path.find(folder.ToStdString());
-                if (idx != std::string::npos) {
-                    
+                if (folder.ToStdString() == folder_name) {
+
                     wxStructStat strucStat;
                     wxString file_name = encode_path(file_path.c_str());
                     wxStat(file_name, &strucStat);
