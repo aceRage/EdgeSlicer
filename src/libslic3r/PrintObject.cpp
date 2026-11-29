@@ -1969,6 +1969,10 @@ bool PrintObject::invalidate_state_by_config_options(
             // (slice_support_annotations): re-slice for it, as for Enable supports.
             if (this->any_region_over_support())
                 steps.emplace_back(posSlice);
+        } else if (opt_key == "support_fin_wall_cutouts") {
+            // Windows through the walls change only what they print: their footprint and held areas are those of
+            // the solid walls, so the slices and the support blockers stay.
+            steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "hollow_interior"
             || opt_key == "hollow_shell_thickness") {

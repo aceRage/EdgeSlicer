@@ -1,7 +1,8 @@
 // Overhang fin walls (libslic3r/Support/FinWalls.hpp, tests/design_overhang_fin_walls.md PR 1): placement under a
 // level ledge and a sloped underside, the whole-layer top gap, end tines on slopes only, the held areas against
 // normal and tree support, an independent support layer height, blockers, the raft refusal, walls off = the fins
-// as they were, and the bare-overhang warning.
+// as they were, and the bare-overhang warning. PR 4: the diamond cutouts (no bridging, solid rails, posts and webs,
+// no window without room for 3 mm or near a tine).
 
 #include <catch2/catch.hpp>
 
@@ -15,6 +16,7 @@
 
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -27,6 +29,7 @@
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
 
 namespace {
 
@@ -991,4 +994,318 @@ TEST_CASE("Fin walls Full: two ledges, supports off, walls on the lower ledge an
         if (k > 0)
             CHECK(sls[k]->print_z > sls[k - 1]->print_z + EPSILON);
     }
+}
+
+// --- cutouts (PR 4) -------------------------------------------------------------------------------
+
+namespace {
+
+// A 10 x 30 mm post 20 mm tall under a 30 x 30 x 2 mm slab: a level 20 x 30 mm ledge on +X, tall enough for windows.
+ExPolygons tall_ledge_section(double z)
+{
+    return z < 20. ? ExPolygons{ rect(0., 0., 10., 30.) } : z < 22. ? ExPolygons{ rect(0., 0., 30., 30.) } : ExPolygons{};
+}
+
+// The same at 7 mm: too low for a 3 mm window under the rails.
+ExPolygons low_ledge_section(double z)
+{
+    return z < 7. ? ExPolygons{ rect(0., 0., 10., 30.) } : z < 9. ? ExPolygons{ rect(0., 0., 30., 30.) } : ExPolygons{};
+}
+
+// A 10 x 20 mm post 25 mm tall with a 45 degree chamfer under a 10 mm ledge on +X, from z 10 to 20: tined walls that
+// are tall below their tines.
+ExPolygons tall_chamfer_section(double z)
+{
+    if (z >= 25.)
+        return {};
+    const double x = z < 10. ? 10. : z < 20. ? 10. + (z - 10.) : 20.;
+    return ExPolygons{ rect(0., 0., x, 20.) };
+}
+
+fins::WallSettings diamond_walls()
+{
+    fins::WallSettings st = auto_walls();
+    st.cutouts            = sfwcDiamond;
+    return st;
+}
+
+// What a layer of walls prints that the next layer could stand on: bodies and tips (tines are one-layer beads).
+ExPolygons printed(const fins::WallSlice &sl)
+{
+    ExPolygons out = sl.body;
+    expolygons_append(out, sl.tip_areas);
+    return out.empty() ? out : union_ex(out);
+}
+
+size_t layers_with_cuts(const std::vector<fins::WallSlice> &slices)
+{
+    return size_t(std::count_if(slices.begin(), slices.end(), [](const fins::WallSlice &s) { return ! s.cuts.empty(); }));
+}
+
+// Test 16: every layer's walls lie within the layer below's grown by layer height / tan(55 degrees): no bridging.
+void check_no_bridging(const Synth &s, const std::vector<fins::WallSlice> &slices)
+{
+    const double tan55 = std::tan(Geometry::deg2rad(fins::CUTOUT_ROOF_MIN_DEG));
+    for (size_t i = 1; i < slices.size(); ++i) {
+        const ExPolygons here = printed(slices[i]);
+        if (here.empty())
+            continue;
+        INFO("layer " << i << " at z " << s.layers[i].print_z);
+        const ExPolygons below = printed(slices[i - 1]);
+        // 5 microns for the polygon rounding.
+        const float grow = scaled<float>(s.layers[i].height / tan55 + 0.005);
+        CHECK(area_mm2(diff_ex(here, below.empty() ? ExPolygons() : offset_ex(below, grow))) < 1e-3);
+    }
+}
+
+// The cuts are taken from the solid walls only: with them added back, the bodies are those of cutouts none, and the
+// footprint and the held areas do not change.
+void check_solid_kept(const Synth &s, const fins::WallPlan &none, const fins::WallPlan &cut)
+{
+    REQUIRE(none.slices.size() == cut.slices.size());
+    for (size_t i = 0; i < none.slices.size(); ++i) {
+        INFO("layer " << i << " at z " << s.layers[i].print_z);
+        ExPolygons solid = cut.slices[i].body;
+        expolygons_append(solid, cut.slices[i].cuts);
+        const ExPolygons whole = none.slices[i].body;
+        CHECK(area_mm2(diff_ex(whole, offset_ex(solid, scaled<float>(0.002)))) < 1e-3);
+        CHECK(area_mm2(diff_ex(solid, offset_ex(whole, scaled<float>(0.002)))) < 1e-3);
+        // The cuts never take what was not body.
+        CHECK(area_mm2(diff_ex(cut.slices[i].cuts, offset_ex(whole, scaled<float>(0.002)))) < 1e-3);
+        CHECK(area_mm2(intersection_ex(cut.slices[i].body, offset_ex(cut.slices[i].cuts, -scaled<float>(0.002)))) < 1e-3);
+        CHECK(area_mm2(diff_ex(none.footprint[i], offset_ex(cut.footprint[i], scaled<float>(0.002)))) < 1e-3);
+        CHECK(area_mm2(diff_ex(cut.footprint[i], offset_ex(none.footprint[i], scaled<float>(0.002)))) < 1e-3);
+        CHECK_THAT(area_mm2(cut.held[i]), WithinAbs(area_mm2(none.held[i]), 0.05));
+        // Tips and tines are never cut.
+        CHECK(cut.slices[i].tips.size() == none.slices[i].tips.size());
+        CHECK(cut.slices[i].tines.size() == none.slices[i].tines.size());
+    }
+    CHECK(cut.report.walls_standing == none.report.walls_standing);
+    CHECK(cut.report.tines == none.report.tines);
+}
+
+// A single row along +Y at x under the tall ledge, from y0 to y1.
+fins::WallPlan one_row(double x, double y0, double y1, double top_z)
+{
+    fins::WallPlan plan;
+    fins::FinWall  w;
+    w.centre = Polyline(Point(scaled(x), scaled(y0)), Point(scaled(x), scaled(y1)));
+    w.top_z  = top_z;
+    plan.walls.push_back(std::move(w));
+    return plan;
+}
+
+bool contains(const ExPolygons &e, const Point &pt)
+{
+    return std::any_of(e.begin(), e.end(), [&pt](const ExPolygon &x) { return x.contains(pt); });
+}
+
+} // namespace
+
+TEST_CASE("Fin wall cutouts: no layer bridges over a window", "[SupportMaterial][Fins][FinWalls]")
+{
+    auto run = [](const Synth &s, double threshold, size_t min_windows) {
+        const fins::WallPlan none = fins::plan_walls(s.layers, auto_walls(), fins::overhang_offsets(s.layers, threshold), nullptr, nullptr, {});
+        const fins::WallPlan cut  = fins::plan_walls(s.layers, diamond_walls(), fins::overhang_offsets(s.layers, threshold), nullptr, nullptr, {});
+        CHECK(none.report.windows == 0);
+        CHECK(layers_with_cuts(none.slices) == 0);
+        CHECK(cut.report.windows >= min_windows);
+        CHECK(layers_with_cuts(cut.slices) > 0);
+        check_no_bridging(s, cut.slices);
+        check_solid_kept(s, none, cut);
+        // The windows save material.
+        double a_none = 0., a_cut = 0.;
+        for (size_t i = 0; i < none.slices.size(); ++i) {
+            a_none += area_mm2(none.slices[i].body);
+            a_cut += area_mm2(cut.slices[i].body);
+        }
+        CHECK(a_cut < 0.95 * a_none);
+    };
+    SECTION("a tall level ledge, 0.2 mm layers")
+    {
+        run(synth(uniform(22., 0.2), tall_ledge_section), 30., 3);
+    }
+    SECTION("a tall level ledge, 0.28 mm layers")
+    {
+        run(synth(uniform(22., 0.28), tall_ledge_section), 30., 3);
+    }
+    SECTION("the 10 mm ledge: room for small windows")
+    {
+        run(synth(uniform(12., 0.2), ledge_section), 30., 1);
+    }
+    SECTION("variable layers: 0.1 mm to 8 mm, then 0.3 mm")
+    {
+        std::vector<double> h;
+        double              z = 0.;
+        while (z < 8. - EPSILON) {
+            h.push_back(0.1);
+            z += 0.1;
+        }
+        while (z < 22. - EPSILON) {
+            h.push_back(0.3);
+            z += 0.3;
+        }
+        run(synth(h, tall_ledge_section), 30., 3);
+    }
+    SECTION("a tall chamfer with tined rows")
+    {
+        run(synth(uniform(25., 0.2), tall_chamfer_section), 50., 1);
+    }
+}
+
+TEST_CASE("Fin wall cutouts: the rails, posts and webs are solid", "[SupportMaterial][Fins][FinWalls]")
+{
+    const Synth        s  = synth(uniform(22., 0.2), tall_ledge_section);
+    const fins::WallSettings st = diamond_walls();
+    // One 24 mm row under the ledge at x 20, from y 3 to 27.
+    const fins::WallPlan plan = one_row(20., 3., 27., s.layers.back().print_z);
+    fins::WallReport     rep;
+    const std::vector<fins::WallSlice> slices = fins::slice_walls(s.layers, st, plan, nullptr, nullptr, &rep, {});
+    REQUIRE(rep.walls_standing == 1);
+    CHECK(rep.cut_walls == 1);
+    // 20 mm between the end posts: three windows of at most 6 mm with 1.6 mm webs.
+    CHECK(rep.windows == 3);
+    REQUIRE(layers_with_cuts(slices) > 0);
+    std::vector<std::pair<double, double>> widest; // per window: its centre y and its widest cut along the wall
+    for (size_t i = 0; i < slices.size(); ++i) {
+        if (slices[i].cuts.empty())
+            continue;
+        INFO("layer " << i << " at z " << s.layers[i].print_z);
+        const double bottom = s.layers[i].print_z - s.layers[i].height;
+        // The foot rail: nothing cut in the bottom 1.2 mm.
+        CHECK(bottom >= fins::CUTOUT_FOOT_RAIL - 1e-6);
+        std::vector<std::pair<double, double>> spans;
+        for (const ExPolygon &c : slices[i].cuts) {
+            const BoundingBox bb = get_extents(c.contour);
+            spans.emplace_back(unscaled(bb.min.y()), unscaled(bb.max.y()));
+            // The end posts: 2 mm of solid wall at each end of the centre line.
+            CHECK(unscaled(bb.min.y()) >= 3. + fins::CUTOUT_END_POST - 0.01);
+            CHECK(unscaled(bb.max.y()) <= 27. - fins::CUTOUT_END_POST + 0.01);
+            // Across the whole wall.
+            CHECK(unscaled(bb.max.x() - bb.min.x()) >= st.fin.thickness - 0.01);
+            const double cy = 0.5 * (unscaled(bb.min.y()) + unscaled(bb.max.y())), wy = unscaled(bb.max.y() - bb.min.y());
+            auto it = std::find_if(widest.begin(), widest.end(), [cy](const std::pair<double, double> &w) { return std::abs(w.first - cy) < 0.05; });
+            if (it == widest.end())
+                widest.emplace_back(cy, wy);
+            else
+                it->second = std::max(it->second, wy);
+            // The tip rail: over the window's centre the wall is solid body for 1.2 mm above the window's top layer.
+            const Point pt(scaled(20.), scaled(cy));
+            size_t      u = i;
+            while (u + 1 < slices.size() && contains(slices[u + 1].cuts, pt))
+                ++u;
+            for (size_t j = u + 1; j < slices.size() && s.layers[j].print_z <= s.layers[u].print_z + fins::CUTOUT_TIP_RAIL + EPSILON; ++j) {
+                INFO("over the window, layer " << j);
+                CHECK(contains(slices[j].body, pt));
+                CHECK_FALSE(contains(slices[j].cuts, pt));
+            }
+            // And under it down to the foot rail: solid from the bed to the window's lowest layer.
+            size_t l = i;
+            while (l > 0 && contains(slices[l - 1].cuts, pt))
+                --l;
+            for (size_t j = 0; j < l; ++j) {
+                INFO("under the window, layer " << j);
+                CHECK(contains(slices[j].body, pt));
+            }
+        }
+        // The webs: 1.6 mm of solid wall between neighbouring windows.
+        std::sort(spans.begin(), spans.end());
+        for (size_t k = 1; k < spans.size(); ++k)
+            CHECK(spans[k].first - spans[k - 1].second >= fins::CUTOUT_WEB - 0.01);
+    }
+    // Every window is at least 3 mm wide at its widest layer (a layer straddles its widest row).
+    REQUIRE(widest.size() == 3);
+    for (const auto &w : widest) {
+        CHECK(w.second >= fins::CUTOUT_MIN_HOLE - 0.25);
+        CHECK(w.second <= fins::CUTOUT_MAX_HOLE + 0.01);
+    }
+}
+
+TEST_CASE("Fin wall cutouts: walls without room for a 3 mm window stay solid", "[SupportMaterial][Fins][FinWalls]")
+{
+    SECTION("a 6.5 mm row: no room between the end posts")
+    {
+        const Synth          s    = synth(uniform(22., 0.2), tall_ledge_section);
+        const fins::WallPlan plan = one_row(20., 10., 16.5, s.layers.back().print_z);
+        fins::WallReport     rep;
+        const std::vector<fins::WallSlice> slices = fins::slice_walls(s.layers, diamond_walls(), plan, nullptr, nullptr, &rep, {});
+        CHECK(rep.walls_standing == 1);
+        CHECK(rep.windows == 0);
+        CHECK(layers_with_cuts(slices) == 0);
+    }
+    SECTION("a 7.5 mm row: one window between the end posts")
+    {
+        const Synth          s    = synth(uniform(22., 0.2), tall_ledge_section);
+        const fins::WallPlan plan = one_row(20., 10., 17.5, s.layers.back().print_z);
+        fins::WallReport     rep;
+        const std::vector<fins::WallSlice> slices = fins::slice_walls(s.layers, diamond_walls(), plan, nullptr, nullptr, &rep, {});
+        CHECK(rep.windows == 1);
+        CHECK(layers_with_cuts(slices) > 0);
+    }
+    SECTION("under a 7 mm ledge: too low for a window under the rails")
+    {
+        const Synth          s    = synth(uniform(9., 0.2), low_ledge_section);
+        const fins::WallPlan none = fins::plan_walls(s.layers, auto_walls(), fins::overhang_offsets(s.layers, 30.), nullptr, nullptr, {});
+        const fins::WallPlan cut  = fins::plan_walls(s.layers, diamond_walls(), fins::overhang_offsets(s.layers, 30.), nullptr, nullptr, {});
+        REQUIRE(cut.report.walls_standing > 0);
+        CHECK(cut.report.windows == 0);
+        CHECK(layers_with_cuts(cut.slices) == 0);
+        // The same walls as with cutouts none.
+        REQUIRE(none.slices.size() == cut.slices.size());
+        for (size_t i = 0; i < none.slices.size(); ++i)
+            CHECK(area_mm2(none.slices[i].body) == area_mm2(cut.slices[i].body));
+    }
+}
+
+TEST_CASE("Fin wall cutouts: no window where a tine attaches", "[SupportMaterial][Fins][FinWalls]")
+{
+    const Synth          s    = synth(uniform(25., 0.2), tall_chamfer_section);
+    const fins::WallPlan none = fins::plan_walls(s.layers, auto_walls(), fins::overhang_offsets(s.layers, 50.), nullptr, nullptr, {});
+    const fins::WallPlan cut  = fins::plan_walls(s.layers, diamond_walls(), fins::overhang_offsets(s.layers, 50.), nullptr, nullptr, {});
+    REQUIRE(cut.report.level_regions == 0);
+    REQUIRE(cut.report.tines >= 4);
+    CHECK(cut.report.windows >= 1);
+    // The tines are the same ones, bead for bead.
+    CHECK(cut.report.tines == none.report.tines);
+    for (size_t i = 0; i < cut.slices.size(); ++i) {
+        REQUIRE(cut.slices[i].tines.size() == none.slices[i].tines.size());
+        for (size_t k = 0; k < cut.slices[i].tines.size(); ++k)
+            CHECK(cut.slices[i].tines[k] == none.slices[i].tines[k]);
+    }
+    // No cut within a post's length (2 mm) of a tine, on the layers within a rail (1.2 mm) of its own.
+    size_t tines_checked = 0;
+    for (size_t i = 0; i < cut.slices.size(); ++i) {
+        if (cut.slices[i].tine_areas.empty())
+            continue;
+        const ExPolygons around = offset_ex(cut.slices[i].tine_areas, scaled<float>(fins::CUTOUT_END_POST - 0.05));
+        for (size_t j = 0; j < cut.slices.size(); ++j) {
+            if (std::abs(s.layers[j].print_z - s.layers[i].print_z) > fins::CUTOUT_TIP_RAIL - 0.01 || cut.slices[j].cuts.empty())
+                continue;
+            INFO("tine layer " << i << ", cut layer " << j);
+            CHECK(area_mm2(intersection_ex(cut.slices[j].cuts, around)) < 1e-4);
+        }
+        ++tines_checked;
+    }
+    CHECK(tines_checked >= 2);
+}
+
+TEST_CASE("Fin wall cutouts: a live ledge prints less wall with diamonds, the support layers stay", "[SupportMaterial][Fins][FinWalls]")
+{
+    WallPrint a, b;
+    slice_part(a, Part::Ledge, {});
+    slice_part(b, Part::Ledge, { { "support_fin_wall_cutouts", "diamond" } });
+    const Signature sa = signature(a.po()), sb = signature(b.po());
+    // The same support layers, at the same heights.
+    REQUIRE(sa.z.size() == sb.z.size());
+    for (size_t i = 0; i < sa.z.size(); ++i)
+        CHECK(sa.z[i] == sb.z[i]);
+    CHECK(sb.length < sa.length);
+    CHECK(sb.area <= sa.area + 1e-6);
+    const std::shared_ptr<const fins::WallPlan> plan = b.po().fin_wall_plan();
+    REQUIRE(plan != nullptr);
+    CHECK(plan->report.windows > 0);
+    // The held areas are those of the solid walls.
+    const std::shared_ptr<const fins::WallPlan> plan_a = a.po().fin_wall_plan();
+    REQUIRE(plan_a != nullptr);
+    CHECK_THAT(plan->report.held_area, WithinRel(plan_a->report.held_area, 1e-4));
 }

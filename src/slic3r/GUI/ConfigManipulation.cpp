@@ -1132,6 +1132,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         // while either is on (depth, height, spacing and lean side are edge-fin settings only).
         toggle_field("support_fin_walls", true);
         toggle_line("support_fin_wall_spacing", walls_on);
+        // Cutouts: always shown, greyed while the walls are off.
+        toggle_field("support_fin_wall_cutouts", walls_on);
         for (auto el : {"support_fin_thickness", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows"})
             toggle_line(el, fins_on || walls_on);
     }
