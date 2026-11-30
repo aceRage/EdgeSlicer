@@ -975,11 +975,10 @@ endif ()
 target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
 if (WIN32)
-    # Expat is linked statically. Upstream expat headers (2.10.0, coming with the Orca #17290 pin)
-    # declare the API __declspec(dllimport) unless XML_STATIC is defined; the bundled 2.5.0 headers
-    # in today's deps do not need it. Defined ahead of the pin so every branch that has main builds
-    # against either deps prefix while the shared ones are rebuilt.
-    target_compile_definitions(libslic3r PUBLIC XML_STATIC)
+    # Orca #17290: expat is linked statically; upstream headers declare the API __declspec(dllimport)
+    # unless XML_STATIC is defined. Edge (Snapmaker #590): the pinned copy is built with 64-bit
+    # position counters (EXPAT_LARGE_SIZE), and the header has to agree with it.
+    target_compile_definitions(libslic3r PUBLIC XML_STATIC XML_LARGE_SIZE)
 endif()
 
 # Find the OCCT and related libraries
