@@ -3040,6 +3040,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_fillet_wall))
     ((ConfigOptionBool,               wipe_tower_wall_gap))
     ((ConfigOptionBool,               wipe_tower_stagger_toolchange_start))
+    // Edge: Type 2 prime tower material-category bands (tests/design_type2_tower_material_blocks.md).
+    ((ConfigOptionBool,               wipe_tower_material_blocks))
     // Tower interface options (GCode/WipeTowerInterface.hpp), each off by default.
     ((ConfigOptionBool,               wipe_tower_interface_temp))
     ((ConfigOptionBool,               wipe_tower_interface_run_in))
