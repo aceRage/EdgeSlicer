@@ -565,7 +565,11 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
     // Hide the real volume only when something is actually going to be drawn in its place; otherwise
     // put it back. Getting this wrong leaves an invisible model, so it is decided once, here, rather
     // than per branch below.
-    m_parent.toggle_model_objects_visibility(true);
+    m_parent.toggle_model_objects_visibility(
+        true,
+        m_c->selection_info()->model_object(),
+        m_c->selection_info()->get_active_instance()
+    );
     if (use_shaded || use_true_preview) {
         if (ModelVolume *mv = texture_volume())
             m_parent.toggle_model_objects_visibility(false, m_c->selection_info()->model_object(),
