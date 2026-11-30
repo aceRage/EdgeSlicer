@@ -1981,6 +1981,7 @@ private:
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;
+    void        append_brim_filament_extruders(std::vector<unsigned int> &extruders) const;
     void        update_shrinkage_compensation(size_t num_extruders);
 
     // Islands of objects and their supports extruded at the 1st layer.

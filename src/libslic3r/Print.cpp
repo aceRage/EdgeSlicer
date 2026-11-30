@@ -1458,6 +1458,8 @@ std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const
 {
     std::vector<unsigned int> extruders = this->object_extruders();
     append(extruders, this->support_material_extruders());
+    // Orca #17655: a chosen brim filament prints the brim even when nothing else on the plate uses it.
+    this->append_brim_filament_extruders(extruders);
 
     if (conside_custom_gcode)
         this->append_tool_change_extruders(extruders);
@@ -1480,6 +1482,17 @@ void Print::append_tool_change_extruders(std::vector<unsigned int> &extruders) c
             if (item.type == CustomGCode::Type::ToolChange && item.extruder <= int(num_filaments))
                 extruders.push_back((unsigned int)(item.extruder - 1));
         }
+    }
+}
+
+// Orca #17655: appends the 0-based chosen brim filament (brim_filament_id > 0) of every object that prints a brim.
+void Print::append_brim_filament_extruders(std::vector<unsigned int> &extruders) const
+{
+    const size_t num_physical = m_config.filament_diameter.size();
+    for (const PrintObject *object : m_objects) {
+        const int brim_filament = object->config().brim_filament_id.value;
+        if (brim_filament > 0 && size_t(brim_filament) <= num_physical && object->has_brim())
+            extruders.push_back(unsigned(brim_filament - 1));
     }
 }
 
@@ -3296,6 +3309,13 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
+    // Orca #17655: the brim filament is a physical tool. The GUI lists only physical filaments for the option;
+    // this guards loaded projects and the CLI against a mixed (virtual) slot.
+    for (const PrintObject *object : m_objects)
+        if (const int brim_filament = object->config().brim_filament_id.value;
+            brim_filament > 0 && m_mixed_filament_mgr.is_mixed(unsigned(brim_filament), m_config.filament_diameter.size()))
+            return { L("The brim filament cannot be a mixed filament."), object, "brim_filament_id" };
+
     if (StringObjectException err = validate_mixed_color_sublayer(*this, [&warn](std::string msg, std::string key) { warn(std::move(msg), std::move(key)); });
         !err.string.empty())
         return err;
@@ -4418,8 +4438,12 @@ double Print::skirt_first_layer_height() const
 
 Flow Print::brim_flow() const
 {
+    // Orca #17655: the first object's chosen brim filament, otherwise the first region's wall filament.
+    const int          chosen_brim_filament = m_objects.empty() ? 0 : m_objects.front()->config().brim_filament_id.value;
+    const unsigned int brim_filament        = chosen_brim_filament > 0 ? unsigned(chosen_brim_filament) :
+                                                                         unsigned(m_print_regions.front()->config().wall_filament.value);
     // Per-nozzle process P6: the first-layer width of the brim filament's nozzle (P5 deferred item).
-    ConfigOptionFloatOrPercent width = initial_layer_line_width_for_filament(m_config, unsigned(m_print_regions.front()->config().wall_filament.value));
+    ConfigOptionFloatOrPercent width = initial_layer_line_width_for_filament(m_config, brim_filament);
     if (width.value <= 0)
         width = m_print_regions.front()->config().inner_wall_line_width;
     if (width.value <= 0)
@@ -4434,7 +4458,7 @@ Flow Print::brim_flow() const
         frPerimeter,
         // Flow::new_from_config_width takes care of the percent to value substitution
 		width,
-        (float)nozzle_diameter_for_filament(m_config, unsigned(m_print_regions.front()->config().wall_filament.value)),
+        (float)nozzle_diameter_for_filament(m_config, brim_filament),
 		(float)this->skirt_first_layer_height());
 }
 
@@ -5101,8 +5125,12 @@ static bool chameleon_projection_extruder_from_view(const std::vector<Projection
 std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
     std::map<ObjectID, unsigned int> objectExtruderMap;
     for (const PrintObject* object : print.objects()) {
+        // Orca #17655: a chosen brim filament owns the object's brim (1-based, like the wall filaments below).
+        if (object->config().brim_filament_id.value > 0) {
+            objectExtruderMap.insert(std::make_pair(object->id(), (unsigned int)object->config().brim_filament_id.value));
+        }
         // BBS
-        if (object->object_first_layer_wall_extruders.empty()){
+        else if (object->object_first_layer_wall_extruders.empty()){
             unsigned int objectFirstLayerFirstExtruder = print.config().filament_diameter.size();
             auto firstLayerRegions = object->layers().front()->regions();
             if (!firstLayerRegions.empty()) {
@@ -7838,11 +7866,19 @@ void Print::_make_skirt()
             };
 
             const coord_t brim_contact_distance = coord_t(brim_flow().scaled_spacing() * 2.);
+            // Orca #17655: a brim with a chosen filament is only combined with brims chosen the same,
+            // so every combined brim still prints with one filament.
+            auto chosen_brim_filament = [this](const ObjectInstanceID& instance) {
+                const PrintObject* object = this->get_object(instance.object_id);
+                return object != nullptr ? object->config().brim_filament_id.value : 0;
+            };
             for (size_t i = 0; i < brim_instances.size(); ++i) {
                 const auto area_i = m_objectBrimAreasByInstance.find(brim_instances[i]);
                 if (area_i == m_objectBrimAreasByInstance.end())
                     continue;
                 for (size_t j = i + 1; j < brim_instances.size(); ++j) {
+                    if (chosen_brim_filament(brim_instances[i]) != chosen_brim_filament(brim_instances[j]))
+                        continue;
                     const auto area_j = m_objectBrimAreasByInstance.find(brim_instances[j]);
                     if (area_j != m_objectBrimAreasByInstance.end() &&
                         !intersection_ex(offset_ex(area_i->second, brim_contact_distance, jtRound, SCALED_RESOLUTION), area_j->second).empty())
@@ -8221,6 +8257,10 @@ ObjectTowerPlan Print::plan_object_towers() const
         append_model_object_extruders(*object.model_object(), filaments);
         if (object.has_support_material())
             append_support_extruders(object.config(), num_filaments, filaments);
+        // Orca #17655: the chosen brim filament changes tools on the object's first layer too.
+        if (const int brim_filament = object.config().brim_filament_id.value;
+            brim_filament > 0 && unsigned(brim_filament) <= num_physical && object.has_brim())
+            filaments.push_back(unsigned(brim_filament - 1));
         sort_remove_duplicates(filaments);
         m_mixed_filament_mgr.expand_0based_extruder_ids(filaments, num_physical);
         sort_remove_duplicates(filaments);

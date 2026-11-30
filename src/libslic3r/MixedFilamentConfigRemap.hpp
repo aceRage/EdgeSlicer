@@ -23,6 +23,8 @@ inline const std::vector<std::string> &mixed_filament_feature_keys()
         "ironing_filament",
         "support_filament",
         "support_interface_filament",
+        // Orca #17655: 0 (Default) is never remapped; a deleted brim filament erases the key.
+        "brim_filament_id",
     };
     return keys;
 }

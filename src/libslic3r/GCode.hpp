@@ -509,7 +509,10 @@ private:
         const PrintObject &object,
         size_t instance_id,
         bool first_layer,
-        bool shared_brims);
+        bool shared_brims,
+        // Orca #17655: the 0-based filament of the current pass. A brim with a chosen filament
+        // (brim_filament_id > 0) waits for that filament's pass.
+        unsigned int extruder_id);
 
     LayerResult process_layer(
         const Print                     &print,

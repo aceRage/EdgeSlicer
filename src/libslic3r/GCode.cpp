@@ -8136,9 +8136,14 @@ std::string GCode::generate_object_skirt_group(const Print &print,
 
 // shared_brims: emit only the brims shared by several instances (Combine brims, merged fallback),
 // otherwise only this instance's own brim.
-std::string GCode::generate_object_brim(const Print &print, const PrintObject &object, size_t instance_id, bool first_layer, bool shared_brims)
+std::string GCode::generate_object_brim(const Print &print, const PrintObject &object, size_t instance_id, bool first_layer, bool shared_brims,
+                                        unsigned int extruder_id)
 {
     if (!first_layer)
+        return {};
+    // Orca #17655: a chosen brim filament prints the brim only in its own pass (see process_layer()); other
+    // passes leave it pending. Combine brims only merges brims of the same choice, so a shared brim agrees.
+    if (const int brim_filament = object.config().brim_filament_id.value; brim_filament > 0 && unsigned(brim_filament - 1) != extruder_id)
         return {};
 
     auto emit_brim = [this](const ExtrusionEntityCollection& brim, const std::vector<ObjectInstanceID>& instances) {
@@ -10562,6 +10567,44 @@ LayerResult GCode::process_layer(const Print& print,
             }
         }
 
+        // Orca #17655: a chosen brim filament may print nothing else on its objects, so this pass may never
+        // visit them. Their brims go down at the start of the pass, before any object; an instance the pass
+        // does visit (`visited`) keeps its brim on the visit, inside the object's label (see the instance
+        // loop below). generate_object_brim() prints a brim once and only in its own filament's pass.
+        auto emit_chosen_filament_brims = [&](const std::vector<InstanceToPrint> *visited) {
+            std::string out;
+            if (!first_layer)
+                return out;
+            const Vec2d saved_origin = m_origin;
+            for (const LayerToPrint &ltp : layers) {
+                const PrintObject *object = ltp.original_object;
+                if (object == nullptr || object->config().brim_filament_id.value <= 0 ||
+                    unsigned(object->config().brim_filament_id.value - 1) != extruder_id)
+                    continue;
+                const size_t i_begin = single_object_instance_idx == size_t(-1) ? 0 : single_object_instance_idx;
+                const size_t i_end   = single_object_instance_idx == size_t(-1) ? object->instances().size() : single_object_instance_idx + 1;
+                for (size_t i = i_begin; i < i_end && i < object->instances().size(); ++i) {
+                    if (visited != nullptr &&
+                        std::any_of(visited->begin(), visited->end(), [object, i](const InstanceToPrint &itp) {
+                            return &itp.print_object == object && itp.instance_id == i;
+                        }))
+                        continue;
+                    // The brim takes this object's speed and flow, as on a visit.
+                    m_config.apply(print.default_region_config());
+                    m_config.apply(object->config(), true);
+                    m_layer                  = ltp.layer();
+                    m_object_layer_over_raft = false;
+                    out += generate_object_brim(print, *object, i, first_layer, true, extruder_id);
+                    out += generate_object_brim(print, *object, i, first_layer, false, extruder_id);
+                }
+            }
+            this->set_origin(saved_origin);
+            return out;
+        };
+        // A filament that prints nothing else on this layer visits no object: all its chosen brims go down now.
+        if (by_extruder.find(extruder_id) == by_extruder.end())
+            gcode += emit_chosen_filament_brims(nullptr);
+
         // Chameleon P2.1: print this extruder's matched support-interface AND matched
         // base partitions - interface_by_extruder (T1 storage) now holds BOTH roles (v2.1
         // Task 3: Print.cpp's chameleon_assign_support_interfaces calls
@@ -10733,6 +10776,8 @@ LayerResult GCode::process_layer(const Print& print,
         } else {
             instances_to_print = sort_print_object_instances(objects_by_extruder_it->second, layers, ordering, single_object_instance_idx);
         }
+        // Orca #17655: chosen brims of this filament on instances the pass will not visit.
+        gcode += emit_chosen_filament_brims(&instances_to_print);
 
         // We are almost ready to print. However, we must go through all the objects twice to print the the overridden extrusions first
         // (infill/perimeter wiping feature):
@@ -10765,7 +10810,7 @@ LayerResult GCode::process_layer(const Print& print,
                     gcode += generate_object_skirt_group(print, instance_to_print.print_object, instance_to_print.instance_id, layer_tools, layer, extruder_id);
                     // A brim shared by several instances belongs to none of them: it prints before the
                     // object's label, as upstream prints every brim, so skipping one copy keeps it.
-                    gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, true);
+                    gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, true, extruder_id);
                 }
 
                 if (this->config().gcode_label_objects) {
@@ -10807,7 +10852,7 @@ LayerResult GCode::process_layer(const Print& print,
                 // the object for skip object / EXCLUDE_OBJECT (upstream prints it before the label), and
                 // before the object's support.
                 if (emit_object_skirt_brim)
-                    gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, false);
+                    gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, false, extruder_id);
                 if (instance_to_print.object_by_extruder.support != nullptr) {
                     m_layer                  = layers[instance_to_print.layer_id].support_layer;
                     m_object_layer_over_raft = false;
