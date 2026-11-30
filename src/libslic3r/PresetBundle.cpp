@@ -2178,13 +2178,96 @@ void PresetBundle::load_installed_printers(AppConfig &config)
         preset.set_visible_from_appconfig(config);
 }
 
-std::string PresetBundle::get_filament_name_by_alias_for_slot(const std::string &alias, size_t filament_slot) const
+std::string PresetBundle::get_filament_name_by_alias_for_slot(const std::string &alias, size_t filament_slot,
+                                                              bool prefer_printer_specific) const
 {
     // filament_preset_fits_slot narrows nothing unless the machine really carries different nozzle sizes,
     // so on every other machine this is the plain alias lookup.
-    return filaments.get_preset_name_by_alias(alias, [this, filament_slot](const Preset &preset) {
+    auto fits = [this, filament_slot](const Preset &preset) {
         return filament_preset_fits_slot(preset, printers, unsigned(filament_slot + 1));
-    });
+    };
+    if (prefer_printer_specific) {
+        // The sidebar shows system filaments by alias, so "Panchroma CoPE @System" and "Panchroma CoPE @U1"
+        // share one row. On a system printer Orca's excluded_from already makes the generic one incompatible,
+        // but a user copy of the printer ("Snapmaker U1 (0.4 nozzle) - Copy") is compatible with both, and the
+        // generic one sorts first. Take the printer's own when there is one.
+        const std::string name = filaments.get_preset_name_by_alias(alias, [&fits](const Preset &preset) {
+            return fits(preset) && !is_generic_library_filament(preset);
+        });
+        if (const Preset *preset = filaments.find_preset(name, false); preset != nullptr && preset->alias == alias &&
+                                                                       !is_generic_library_filament(*preset) && fits(*preset))
+            return name;
+    }
+    return filaments.get_preset_name_by_alias(alias, fits);
+}
+
+bool PresetBundle::is_generic_library_filament(const Preset &preset)
+{
+    if (preset.type != Preset::TYPE_FILAMENT || !preset.is_system || preset.vendor == nullptr ||
+        preset.vendor->name != ORCA_FILAMENT_LIBRARY)
+        return false;
+    const auto *compatible_printers = preset.config.option<ConfigOptionStrings>("compatible_printers");
+    return compatible_printers == nullptr || compatible_printers->values.empty();
+}
+
+static std::string first_string_value(const Preset &preset, const char *key)
+{
+    if (const auto *opt = preset.config.option<ConfigOptionStrings>(key); opt != nullptr && !opt->values.empty())
+        return opt->values.front();
+    return {};
+}
+
+bool PresetBundle::generic_filament_matches(const Preset &generic, const Preset &specific)
+{
+    if (generic.alias.empty() || specific.alias.empty())
+        return false;
+    if (generic.alias == specific.alias)
+        return true;
+    // Polymaker renamed its Fiberon line with the fibre percentage ("Fiberon PA6-CF" -> "Fiberon PA6-CF20");
+    // the Orca library keeps the old name, the printer vendors ship the new one. A digits-only suffix plus
+    // the same vendor and type keeps "PolyLite PLA" apart from "PolyLite PLA Pro".
+    if (specific.alias.size() <= generic.alias.size() || !boost::starts_with(specific.alias, generic.alias))
+        return false;
+    for (size_t i = generic.alias.size(); i < specific.alias.size(); ++i)
+        if (!std::isdigit(static_cast<unsigned char>(specific.alias[i])))
+            return false;
+    const std::string vendor = first_string_value(generic, "filament_vendor");
+    const std::string type   = first_string_value(generic, "filament_type");
+    return !vendor.empty() && !type.empty() && vendor == first_string_value(specific, "filament_vendor") &&
+           type == first_string_value(specific, "filament_type");
+}
+
+std::set<std::string> PresetBundle::shadowed_generic_filaments(const std::vector<unsigned int> &filament_ids) const
+{
+    std::set<std::string> out;
+    // The printer's own system presets that are listed today (installed and compatible).
+    std::vector<const Preset *> specific;
+    for (const Preset &preset : filaments)
+        if (preset.is_system && preset.is_visible && preset.is_compatible && !is_generic_library_filament(preset))
+            specific.push_back(&preset);
+    if (specific.empty())
+        return out;
+    for (const Preset &generic : filaments) {
+        if (!generic.is_visible || !generic.is_compatible || !is_generic_library_filament(generic))
+            continue;
+        std::vector<const Preset *> matches;
+        for (const Preset *s : specific)
+            if (generic_filament_matches(generic, *s))
+                matches.push_back(s);
+        if (matches.empty())
+            continue;
+        bool every_slot = true;
+        for (unsigned int id : filament_ids) {
+            if (std::none_of(matches.begin(), matches.end(),
+                             [this, id](const Preset *s) { return filament_preset_fits_slot(*s, printers, id); })) {
+                every_slot = false;
+                break;
+            }
+        }
+        if (every_slot)
+            out.insert(generic.name);
+    }
+    return out;
 }
 
 const std::string& PresetBundle::get_preset_name_by_alias( const Preset::Type& preset_type, const std::string& alias) const
