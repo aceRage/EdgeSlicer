@@ -821,7 +821,8 @@ TEST_CASE("Material blocks (PR 2): the end-of-print unload rams into the last fi
     REQUIRE(t.wt->material_blocks_active());
     const std::vector<int>          category = { 100, 300 };
     const unsigned int              last     = orders.back().back();
-    const WipeTower2::MaterialBand &band     = band_of(t.wt->material_bands(), category[last]);
+    const std::vector<WipeTower2::MaterialBand> bands = t.wt->material_bands();
+    const WipeTower2::MaterialBand &band     = band_of(bands, category[last]);
     const Vec2f                     offset   = t.wt->get_rib_offset();
 
     // Print's drop variant: a copy of the tower, one layer up, ramming on the tower.
