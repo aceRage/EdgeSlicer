@@ -159,9 +159,10 @@ public:
 	std::vector<std::vector<MaterialBand>> material_bands_per_layer() const;
 	// Whether G-code export lays planned layer `idx` of this tower (see plan_layer_laid()); for tests.
 	bool material_blocks_layer_laid(size_t idx) const { return plan_layer_laid(idx); }
-	// D8, for tests: per planned layer, per tool change, the filament under the wipe's first row (-1: none), whether
-	// that row starts slowly (D5) and whether the change is a tower interface. Empty when no bands are active.
-	struct BlockSubstrate { int tool = -1; bool slow = false; bool is_interface = false; };
+	// D8, for tests: per planned layer, per tool change, the filament under the first row the wipe prints (-1: none),
+	// whether that row starts slowly (D5), whether the change is a tower interface, and the filaments under the
+	// staggered and the unstaggered first row. Empty when no bands are active.
+	struct BlockSubstrate { int tool = -1; bool slow = false; bool is_interface = false; int staggered = -1; int flat = -1; };
 	std::vector<std::vector<BlockSubstrate>> material_blocks_substrates() const;
 
 	// Copy that reseats m_layer_info / m_active_tool_change into this instance's m_plan.
@@ -495,11 +496,16 @@ private:
             float block_wipe_depth = 0.f;
             float block_ram_y      = 0.f;
             float block_wipe_y     = 0.f;
-            // Edge (material blocks, D8; set by plan_block_substrates()): the filament under the wipe's first row, as the
-            // last laid layer left that spot of the band (-1: nothing laid there yet), and whether that is another
-            // category, so the row starts slowly (D5).
-            int   block_substrate_tool = -1;
-            bool  block_slow_first_row = false;
+            // Edge (material blocks, D8; set by plan_block_substrates(), settled by plan_interfaces()): the filament under
+            // the wipe's first row, as the last laid layer left that spot of the band (-1: nothing laid there yet). The
+            // row is staggered (wipe_tower_stagger_toolchange_start) unless the change is an interface, so both are kept:
+            // the interface trigger reads the staggered row, the one a change that is no interface prints; an interface
+            // prints the unstaggered row. block_substrate_tool is the row the change prints, and block_slow_first_row
+            // whether that row lies on another category (D5).
+            int   block_substrate_staggered = -1;
+            int   block_substrate_flat      = -1;
+            int   block_substrate_tool      = -1;
+            bool  block_slow_first_row      = false;
             ToolChange(size_t old, size_t newtool, float depth=0.f, float ramming_depth=0.f, float fwl=0.f, float wv=0.f)
             : old_tool{old}, new_tool{newtool}, required_depth{depth}, ramming_depth{ramming_depth}, first_wipe_line{fwl}, wipe_volume{wv}, wipe_volume_total{wv} {}
 		};
@@ -646,6 +652,8 @@ private:
     float banded_first_wipe_row_y(const WipeTowerInfo::ToolChange &tc, bool first_layer) const;
     // The band of `tool`'s category.
     size_t block_band_of_tool(size_t tool) const;
+    // D5: whether tc's printed first row (block_substrate_tool) lies on another category than its own band's.
+    bool block_substrate_foreign(const WipeTowerInfo::ToolChange &tc) const;
     // Fill rules 1 and 2 (design 2.4) on a banded layer whose first change starts with `t0` loaded: per band, the index
     // of the change after whose wipe the band's own category fills its leftover, -1 while t0 is loaded at the start of
     // the layer, -2 when the shell filament fills it (rule 2).

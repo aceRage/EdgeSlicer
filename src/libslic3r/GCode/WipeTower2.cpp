@@ -3735,11 +3735,18 @@ void WipeTower2::plan_interfaces()
             // The tower's first layer is never an interface (Bambu Studio: "first layer never be contact").
             // Edge (material blocks, D8): on a banded layer the purge lands on its band, so the trigger compares the new
             // filament with what lies under its wipe there (plan_block_substrates()) instead of with the old filament.
-            size_t from = tc.old_tool;
-            if (m_blocks_active && layer_id <= m_block_last_layer && tc.block_substrate_tool >= 0)
-                from = size_t(tc.block_substrate_tool);
+            // The staggered row is the one a change that is no interface prints; an interface then prints unstaggered
+            // (stagger_offset_for()), and its slow first row follows the row it prints.
+            const bool banded = m_blocks_active && layer_id <= m_block_last_layer;
+            size_t     from   = tc.old_tool;
+            if (banded && tc.block_substrate_staggered >= 0)
+                from = size_t(tc.block_substrate_staggered);
             tc.is_interface = m_interface.any() && layer_id != m_first_layer_idx &&
                            TowerInterface::triggers(m_interface.trigger, m_filpar[from].kind, m_filpar[tc.new_tool].kind);
+            if (banded && tc.is_interface) {
+                tc.block_substrate_tool = tc.block_substrate_flat;
+                tc.block_slow_first_row = block_substrate_foreign(tc);
+            }
             tc.run_in    = tc.is_interface && m_interface.run_in && m_use_gap_wall && m_filpar[tc.new_tool].run_in_distance > EPSILON;
             for (size_t f : { tc.old_tool, tc.new_tool })
                 if (std::find(filaments.begin(), filaments.end(), (unsigned int) f) == filaments.end())
@@ -4223,6 +4230,13 @@ size_t WipeTower2::block_band_of_tool(size_t tool) const
     return size_t(it - m_block_categories.begin());
 }
 
+bool WipeTower2::block_substrate_foreign(const WipeTowerInfo::ToolChange &tc) const
+{
+    // The first layer is never slowed again (it is slow already) and is never an interface: plan_block_substrates() and
+    // plan_interfaces() leave it out before calling this.
+    return tc.block_substrate_tool >= 0 && m_filpar[size_t(tc.block_substrate_tool)].category != m_filpar[tc.new_tool].category;
+}
+
 std::vector<int> WipeTower2::band_fill_after(const std::vector<WipeTowerInfo::ToolChange> &changes, size_t t0) const
 {
     // Fill rule 1: a band's own category fills its leftover right after its last purge into it, or while loaded
@@ -4269,16 +4283,22 @@ void WipeTower2::plan_block_substrates()
         const std::vector<float> &ls         = m_block_local_start[li];
 
         // What each wipe's first row lands on: the layer below's filament at the row's centre.
-        for (WipeTowerInfo::ToolChange &tc : changes) {
+        for (size_t k = 0; k < changes.size(); ++k) {
+            WipeTowerInfo::ToolChange &tc = changes[k];
             const size_t b = block_band_of_tool(tc.new_tool);
             // Where the wipe starts, as get_all_wall_skip_points() puts its wall gap: one box whose old filament rams
             // wipes right after the ram rows, every other wipe starts its box with a whole row.
             const bool  rams = (m_semm && m_enable_filament_ramming) || m_filpar[tc.old_tool].multitool_ramming;
             const float o    = tc.block_split || !rams ? banded_first_wipe_row_y(tc, first_layer) - ls[b] - 0.5f * m_perimeter_width :
                                                          tc.block_ram_y + tc.ramming_depth - ls[b];
-            const int    under  = top[b][cell_of(li, b, o)];
-            tc.block_substrate_tool = under;
-            tc.block_slow_first_row = !first_layer && under >= 0 && m_filpar[size_t(under)].category != m_block_categories[b];
+            // With wipe_tower_stagger_toolchange_start the wipe hops this far up before its first row, unless the change
+            // is an interface. is_interface is still false here, so this is the stagger a change that is no interface
+            // gets; plan_interfaces() decides on that row and switches an interface to the unstaggered one.
+            const float stagger = stagger_offset_for(li, tc, k);
+            tc.block_substrate_flat      = top[b][cell_of(li, b, o)];
+            tc.block_substrate_staggered = top[b][cell_of(li, b, o + stagger)];
+            tc.block_substrate_tool      = tc.block_substrate_staggered;
+            tc.block_slow_first_row      = !first_layer && block_substrate_foreign(tc);
         }
 
         // What this layer leaves on top, band by band: the purges (a box's beads lie in [cursor, top] from the band's
@@ -4388,7 +4408,8 @@ std::vector<std::vector<WipeTower2::BlockSubstrate>> WipeTower2::material_blocks
     for (size_t li = 0; li <= m_block_last_layer && li < m_plan.size(); ++li) {
         std::vector<BlockSubstrate> layer;
         for (const WipeTowerInfo::ToolChange &tc : m_plan[li].tool_changes)
-            layer.push_back({ tc.block_substrate_tool, tc.block_slow_first_row, tc.is_interface });
+            layer.push_back({ tc.block_substrate_tool, tc.block_slow_first_row, tc.is_interface, tc.block_substrate_staggered,
+                              tc.block_substrate_flat });
         out.push_back(std::move(layer));
     }
     return out;

@@ -1356,9 +1356,10 @@ TEST_CASE("Material blocks (D8): every purge into a band topped by another mater
         CHECK(s[5][k].is_interface);
     }
     REQUIRE(s[6].size() == 2);
-    // 1 -> 2: PETG over layer 5's PETG; 2 -> 0: PLA over layer 5's PLA.
+    // 1 -> 2: PETG over layer 5's PETG fill. 2 -> 0 wipes after 1 -> 2's PLA ram rows; through the turn that is the far
+    // end of layer 5's PLA band, where the 0 -> 1 box laid tool 1's wipe.
     CHECK(s[6][0].tool == 2);
-    CHECK((s[6][1].tool == 0 || s[6][1].tool == 1));
+    CHECK(s[6][1].tool == 1);
     for (const WipeTower2::BlockSubstrate &c : s[6]) {
         CHECK_FALSE(c.slow);
         CHECK_FALSE(c.is_interface);
@@ -1413,14 +1414,59 @@ TEST_CASE("Material blocks (D8): one category, two types: the interface compares
             CHECK(s[li][0].tool == 0);
             CHECK(s[li][0].is_interface == (every || by_type));
         }
-        // 1 -> 2 / 1 -> 0: on PETG's own purge, and on PLA's band.
-        if (li % 2 == 0)
-            CHECK(s[li][1].tool == 2);
-        CHECK(s[li][1].is_interface == (every || (by_type && s[li][1].tool == 1 && li % 2 == 1)));
+        // Even 1 -> 2: PETG over the odd layer's PETG. Odd 1 -> 0: PLA after the PLA-CF ram rows, over the even layer's
+        // PLA-CF fill (a material change, the same family).
+        CHECK(s[li][1].tool == (li % 2 == 0 ? 2 : 1));
+        CHECK(s[li][1].is_interface == (every || (by_type && li % 2 == 1)));
     }
     CHECK(interface_changes(t) == interfaces);
-    if (every)
-        CHECK(interfaces == 2 * (s.size() - 1));
+    // Layers 1-7: every change; material change: the even 0 -> 1 (layers 2, 4, 6) and the odd 1 -> 0 (1, 3, 5, 7); family:
+    // none.
+    CHECK(interfaces == (every ? 2 * (s.size() - 1) : by_type ? 7 : 0));
+}
+
+TEST_CASE("Material blocks (D8): with staggered purge starts the trigger reads the staggered row", "[WipeTower2][Blocks]")
+{
+    // As above (PLA, PLA-CF, PETG; small 0 -> 1 purge) with wipe_tower_stagger_toolchange_start on, as the U1 ships. A
+    // change that is no interface prints its first row staggered, so the trigger compares with the filament there; an
+    // interface prints unstaggered, and its recorded substrate and slow row follow the unstaggered row.
+    std::vector<std::vector<unsigned int>> orders;
+    for (size_t li = 0; li < 10; ++li)
+        orders.push_back(li % 2 == 0 ? std::vector<unsigned int>{ 0, 1, 2 } : std::vector<unsigned int>{ 2, 1, 0 });
+    const std::vector<std::vector<float>> purge = { { 0.f, 10.f, 45.f }, { 45.f, 0.f, 45.f }, { 45.f, 45.f, 0.f } };
+    DynamicPrintConfig cfg = with_interface(toolchanger_config({ "PLA", "PLA-CF", "PETG" }, true));
+    cfg.set_deserialize_strict({ { "wipe_tower_stagger_toolchange_start", "1" } });
+    const Tower t = build(cfg, orders, -1, 45.f, &purge);
+    REQUIRE(t.wt->material_blocks_active());
+    require_purges_in_bands(t, { 100, 100, 300 });
+    const std::vector<std::string> types = { "PLA", "PLA-CF", "PETG" };
+    const auto s = t.wt->material_blocks_substrates();
+    REQUIRE(s.size() == orders.size());
+    size_t interfaces = 0, moved = 0;
+    for (size_t li = 1; li < s.size(); ++li)
+        for (size_t k = 0; k < s[li].size(); ++k) {
+            const WipeTower2::BlockSubstrate &c   = s[li][k];
+            const unsigned int                nt  = orders[li][k + 1];
+            CAPTURE(li, k, c.tool, c.staggered, c.flat, c.is_interface);
+            REQUIRE(c.staggered >= 0);
+            REQUIRE(c.flat >= 0);
+            // Every purge lands on its own category, staggered or not: never slow.
+            const bool petg = nt == 2, on_petg_staggered = c.staggered == 2, on_petg_flat = c.flat == 2;
+            CHECK(petg == on_petg_staggered);
+            CHECK(petg == on_petg_flat);
+            CHECK_FALSE(c.slow);
+            // The decision: a material change on the staggered row.
+            CHECK(c.is_interface == (types[size_t(c.staggered)] != types[nt]));
+            // The recorded row is the printed one.
+            CHECK(c.tool == (c.is_interface ? c.flat : c.staggered));
+            interfaces += c.is_interface ? 1 : 0;
+            moved += c.staggered != c.flat ? 1 : 0;
+        }
+    CHECK(interfaces > 0);
+    CHECK(interface_changes(t) == interfaces);
+    // How many changes the stagger moved onto another filament of the band (informational; depends on the purge sizes).
+    INFO("lookups moved by the stagger: " << moved);
+    CHECK(slow_rows(s) == 0);
 }
 
 TEST_CASE("Material blocks (D8): with no sparse layers the substrate is the last laid layer, through its turn",
@@ -1435,9 +1481,10 @@ TEST_CASE("Material blocks (D8): with no sparse layers the substrate is the last
     const Tower t = build(cfg, orders);
     REQUIRE(t.wt->material_blocks_active());
     const auto s = t.wt->material_blocks_substrates();
-    // Layer 4's PETG (1 -> 2) lands on layer 2's PLA fill of PETG's band: slow, interface.
+    // Layer 4's PETG (1 -> 2) lands on layer 2's fill of PETG's band, laid by the shell filament (tool 1, the new filament
+    // of layer 2's first change): slow, interface.
     REQUIRE(s[4].size() == 1);
-    CHECK((s[4][0].tool == 0 || s[4][0].tool == 1));
+    CHECK(s[4][0].tool == 1);
     CHECK(s[4][0].slow);
     CHECK(s[4][0].is_interface);
     // Layer 8's PETG (0 -> 2) lands on layer 5's PETG: neither (the every-layer tower's lands on layers 6-7's PLA).
