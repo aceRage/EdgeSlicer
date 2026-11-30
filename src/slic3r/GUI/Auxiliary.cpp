@@ -1177,19 +1177,19 @@ void DesignerPanel::update_info()
 {
     if (wxGetApp().plater()->model().design_info != nullptr) {
         wxString text = wxString::FromUTF8(wxGetApp().plater()->model().design_info->Designer);
-        m_input_designer->GetTextCtrl()->SetValue(text);
+        m_input_designer->GetTextCtrl()->ChangeValue(text);
     } else {
-        m_input_designer->GetTextCtrl()->SetValue(wxEmptyString);
+        m_input_designer->GetTextCtrl()->ChangeValue(wxEmptyString);
     }
 
     if (wxGetApp().plater()->model().model_info != nullptr) {
-        m_input_model_name->GetTextCtrl()->SetValue(wxString::FromUTF8(wxGetApp().plater()->model().model_info->model_name));
+        m_input_model_name->GetTextCtrl()->ChangeValue(wxString::FromUTF8(wxGetApp().plater()->model().model_info->model_name));
         m_input_description->ChangeValue(wxString::FromUTF8(wxGetApp().plater()->model().model_info->description));
         if (!m_combo_license->SetStringSelection(wxString::FromUTF8(wxGetApp().plater()->model().model_info->license))) {
             m_combo_license->SetSelection(0);
         }
     } else {
-        m_input_model_name->GetTextCtrl()->SetValue(wxEmptyString);
+        m_input_model_name->GetTextCtrl()->ChangeValue(wxEmptyString);
         m_input_description->ChangeValue(wxEmptyString);
         m_combo_license->SetSelection(0);
     }

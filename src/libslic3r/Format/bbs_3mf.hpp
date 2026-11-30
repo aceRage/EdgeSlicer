@@ -249,6 +249,14 @@ typedef std::function<void(int import_stage, int current, int total, bool& cance
 // "0.4 | 0.4" for a plate printed with 0.8 and 0.6 rack nozzles.
 std::string slice_info_nozzle_diameters(const PlateData &plate, const DynamicPrintConfig *config);
 
+// Model-level <metadata> text (Title, Description, Designer, Profile* ...) carries two entity
+// levels, as Bambu Studio and MakerWorld write it; EdgeSlicer 2.4.0.0 .. 2.4.9.8 wrote one (no
+// "edgeslicer_metadata_escape" marker). After the XML (outer) level is decoded, the inner level is
+// removed with bbs_3mf_metadata_inner_unescape unless bbs_3mf_metadata_single_level says the file
+// has only one. `application` is the file's raw Application metadata value.
+bool        bbs_3mf_metadata_single_level(const std::string &application, bool has_escape_marker);
+std::string bbs_3mf_metadata_inner_unescape(const std::string &text);
+
 typedef std::vector<PlateData*> PlateDataPtrs;
 
 typedef std::map<int, PlateData*> PlateDataMaps;
