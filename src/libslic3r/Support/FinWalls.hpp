@@ -59,8 +59,26 @@ static constexpr double OVERHANG_MIN_AREA      = 1.;
 // A layer's overhang band at least layer height / tan(this) wide counts as level, degrees.
 static constexpr double LEVEL_SLOPE_DEG        = 10.;
 // A sloped region whose overhang drifts less than this in plan per mm of height has no downhill direction
-// (a cone around a post): it gets level placement.
+// (a cone around a post): it gets level placement, unless it is curved (below).
 static constexpr double SLOPE_MIN_DRIFT        = 0.2;
+// Curved undersides (an inverted cone, a round ledge, an arc, a part tipped on its edge): a sloped region whose local
+// downhill direction spreads over more than CURVED_MIN_SPREAD_DEG (the narrowest arc of directions holding
+// CURVED_SPREAD_SHARE of the underside's edge) and opens out from the region (CURVED_MIN_DIVERGING of that edge rises
+// away from the region's centre) gets rows that follow the local downhill direction, seeded along its uphill rim.
+// A ridge or a dome (directions closing in) keeps the placement it had.
+static constexpr double CURVED_MIN_SPREAD_DEG  = 25.;
+static constexpr double CURVED_SPREAD_SHARE    = 0.9;
+static constexpr double CURVED_MIN_DIVERGING   = 0.8;
+// A rim edge faces uphill when its outward normal is within this of the local uphill direction, degrees.
+static constexpr double CURVED_RIM_MAX_DEG     = 45.;
+// A row cast downhill from the rim stops where the local uphill direction turns more than this from its own, degrees.
+static constexpr double CURVED_ROW_MAX_TURN_DEG = 60.;
+// Rows that converge stop where they come within half the spacing of a row kept before them; rows meeting head on
+// (a tipped part's two faces) only keep this much more than a wall apart, mm.
+static constexpr double CURVED_HEAD_ON_GAP     = 1.5;
+// A curved region's shadow is closed by this before its rows are placed (cracks where a thin band came out in specks),
+// and Full's fill rows there keep a wall and CURVED_HEAD_ON_GAP off its rows, mm.
+static constexpr double CURVED_SHADOW_CLOSING  = 1.;
 
 // Cutouts (support_fin_wall_cutouts, PR 4): diamond windows in each wall's own (s, z) plane, s along its centre
 // line. The rails, posts, webs and the 55 degree roof rule are Support Fins' (gittrahan/support-fins, MIT); the
@@ -122,6 +140,12 @@ struct OverhangRegion
     Vec2d      uphill = Vec2d::Zero();  // sloped: unit, the way the underside rises (away from the part)
     // Full: the ceiling of a hole or slot too narrow to pull a wall out of (WALL_SMALL_HOLE): no walls.
     bool       small_hole = false;
+    // Curved (CURVED_MIN_SPREAD_DEG): rows follow the local downhill direction. `level` and `uphill` keep what the
+    // region would be otherwise: the placement used when no curved row fits. The local direction: points on the
+    // part's edge under the underside (mm) and the unit way the underside rises there.
+    bool               curved = false;
+    std::vector<Vec2d> slope_at;
+    std::vector<Vec2d> slope_up;
 };
 
 // Two layers' overhangs belong to one region when they lie within the layer's offset (the strip between them)
@@ -152,6 +176,7 @@ struct WallReport
     bool   refused_raft     = false;
     size_t regions          = 0;
     size_t level_regions    = 0;
+    size_t curved_regions   = 0;  // regions whose rows follow the local downhill direction
     size_t rows             = 0;
     size_t rims             = 0;
     size_t blocked          = 0;  // walls removed by painted support blockers
