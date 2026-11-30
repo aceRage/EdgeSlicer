@@ -159,7 +159,7 @@ bool delete_plugin_root(const boost::filesystem::path& resolved_root, const std:
         return false;
     }
 
-    const auto removed_count = fs::remove_all(resolved_root, ec);
+    const auto removed_count = fs::remove_all(extended_path(resolved_root), ec);
     if (ec) {
         // TRN %1% is a folder path, %2% the system error message.
         error = GUI::format(_u8L("Failed to delete plugin folder %1%: %2%"), resolved_root.string(), ec.message());
@@ -167,6 +167,8 @@ bool delete_plugin_root(const boost::filesystem::path& resolved_root, const std:
     }
 
     if (removed_count == 0) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin deletion removed 0 files from " << resolved_root.string()
+                                   << "; the folder may already be absent or may not have been accessible.";
         return true;
     }
 
