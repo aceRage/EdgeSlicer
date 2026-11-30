@@ -538,10 +538,15 @@ enum SupportFinsMode {
     sfmOff, sfmAuto, sfmPainted
 };
 
-// Overhang fin walls (Support/FinWalls.hpp): off, or Auto (walls standing on the bed under the overhangs they
-// reach). Full (walls standing on the part too) is a later, backward-compatible extension of this enum.
+// Overhang fin walls (Support/FinWalls.hpp): off, Auto (walls standing on the bed under the overhangs they
+// reach) or Full (also walls standing on the part, short walls and fill rows under what Auto leaves bare).
 enum SupportFinWallsMode {
-    sfwOff, sfwAuto
+    sfwOff, sfwAuto, sfwFull
+};
+
+// Cutouts through the overhang fin walls (Support/FinWalls.hpp, PR 4): none, or diamond windows.
+enum SupportFinWallCutouts {
+    sfwcNone, sfwcDiamond
 };
 
 // Cross-section of the side stabilizer pillars: round, a filleted rectangle like a prime tower (stiffer),
@@ -1314,6 +1319,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(CurvedTopsPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(StabilizerMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FanDirection)
@@ -2086,6 +2092,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Overhang fin walls (Support/FinWalls.hpp)
     ((ConfigOptionEnum<SupportFinWallsMode>, support_fin_walls))
     ((ConfigOptionFloat,              support_fin_wall_spacing))
+    ((ConfigOptionEnum<SupportFinWallCutouts>, support_fin_wall_cutouts))
     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
     // ((ConfigOptionBool,               adaptive_layer_height))
     ((ConfigOptionFloat,              support_bottom_interface_spacing))

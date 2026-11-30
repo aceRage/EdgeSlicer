@@ -1058,11 +1058,17 @@ void PrintObject::generate_support_material()
         // Overhang fin walls (Support/FinWalls.hpp) are planned before the support generators, which read what
         // they hold as blockers (append_fin_wall_blockers). The plan is held only while this step runs, even when
         // it is canceled, so nothing outside it ever reads a stale one. Walls off: nothing is planned.
+        // The support fins' plan is held the same way: planned once on first use (the walls' obstacles, the
+        // displacement or the live fins) and shared by all three.
         struct FinWallPlanScope {
-            std::shared_ptr<const fins::WallPlan> &plan;
-            ~FinWallPlanScope() { plan.reset(); }
-        } fin_wall_plan_scope{ m_fin_wall_plan };
+            std::shared_ptr<const fins::WallPlan>      &plan;
+            std::shared_ptr<const fins::FinStepPlan>   &fins;
+            bool                                       &open;
+            ~FinWallPlanScope() { plan.reset(); fins.reset(); open = false; }
+        } fin_wall_plan_scope{ m_fin_wall_plan, m_fin_step_plan, m_fin_step_open };
         m_fin_wall_plan.reset();
+        m_fin_step_plan.reset();
+        m_fin_step_open = true;
         if (this->fin_walls_active()) {
             m_print->set_status(50, L("Planning fin walls"));
             m_fin_wall_plan = fins::plan_fin_walls(*this, [this]() { this->throw_if_canceled(); });
@@ -1117,8 +1123,19 @@ void PrintObject::generate_support_material()
         // from the fins' footprint by the fin gap, before the stabilizers, which keep out of the support.
         // Fins off: nothing is touched.
         // The overhang fin walls win their space the same way (walls off: the fins-only path, unchanged).
-        if ((this->has_fins() || this->fin_walls_active()) && !m_shared_object)
-            displace_supports_for_fins(*this, [this]() { this->throw_if_canceled(); });
+        if ((this->has_fins() || this->fin_walls_active()) && !m_shared_object) {
+            FinDisplaceReport dr;
+            displace_supports_for_fins(*this, [this]() { this->throw_if_canceled(); }, &dr);
+            // Tree branches the fin walls cut, leaving pieces with nothing under them (D13: the organic tree routes
+            // around the walls; the other tree styles are cut and counted).
+            if (dr.floating > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its fin walls cut through tree support branches, leaving %2% branch section(s) with "
+                                        "nothing under them (the lowest at a height of %3% mm). Use organic tree supports, which route "
+                                        "around the walls, or normal supports."),
+                                   this->model_object()->name, dr.floating, std::round(dr.floating_z * 10.) / 10.),
+                    PrintStateBase::SlicingFinWallsTreeCut);
+        }
 
         // Side stabilizers (Support/Stabilizers.hpp) ride on whatever support layers exist - the
         // generator's above, or none: they do not depend on Enable supports. With supports off the
@@ -1222,8 +1239,16 @@ void PrintObject::generate_support_material()
                     Slic3r::format(_u8L("Object %1%: fin walls can't stand on a raft, so none were generated. "
                                         "Set the raft layers to 0, or turn the fin walls off."), name),
                     PrintStateBase::SlicingFinsRefused);
-            // With supports off, what no wall holds prints over air.
-            if (! wr.refused_raft && ! this->has_support() && wr.bare_area >= 1.)
+            // With supports off, what no wall holds prints over air. Full stands walls on the part too, so what it leaves
+            // is out of reach (or a small hole).
+            if (! wr.refused_raft && ! this->has_support() && wr.bare_area >= 1. && m_config.support_fin_walls.value == sfwFull)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: fin walls (Full) could not reach %2% mm2 of its overhangs (the lowest at a height of "
+                                        "%3% mm; holes and slots under 6 mm get none), and supports are off, so those print over air. "
+                                        "Turn supports on to support the rest."),
+                                   name, std::round(wr.bare_area), std::round(wr.bare_z * 10.) / 10.),
+                    PrintStateBase::SlicingFinWallsBare);
+            else if (! wr.refused_raft && ! this->has_support() && wr.bare_area >= 1.)
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                     Slic3r::format(_u8L("Object %1%: fin walls standing on the build plate do not reach %2% mm2 of its overhangs (the lowest "
                                         "at a height of %3% mm), and supports are off, so those print over air. Turn supports on to "
@@ -1237,6 +1262,15 @@ void PrintObject::generate_support_material()
                                         "fins away from the walls, or turn one of them off."),
                                    name, wr.walls_lost, wr.tines_lost),
                     PrintStateBase::SlicingFinWallsLost);
+            if (! wr.painted_unreachable.empty()) {
+                const Vec3d &p = wr.painted_unreachable.front();
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% fin spot(s) painted under an overhang cannot get a fin wall standing on the build "
+                                        "plate under them (the first at a height of %3% mm). Paint them where the bed is below, or turn "
+                                        "supports on."),
+                                   name, wr.painted_unreachable.size(), std::round(p.z() * 10.) / 10.),
+                    PrintStateBase::SlicingFinWallsPaintUnreachable);
+            }
             if (m_print->config().print_sequence == PrintSequence::ByObject && wr.beyond_footprint > EPSILON)
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                     Slic3r::format(_u8L("Object %1%: its fin walls reach up to %2% mm beyond the object. Arrange and the print-by-object "
@@ -1953,6 +1987,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_fin_tine_base_rows"
             || opt_key == "support_fin_lean_side_only") {
             steps.emplace_back(posSupportMaterial);
+            // With fin walls the fins' footprint and these shared keys move the walls' held areas, which the
+            // over-support classifier reads at slice time.
+            if (this->has_fin_walls() && this->any_region_over_support())
+                steps.emplace_back(posSlice);
         } else if (
                opt_key == "support_fin_walls"
             || opt_key == "support_fin_wall_spacing") {
@@ -1961,6 +1999,10 @@ bool PrintObject::invalidate_state_by_config_options(
             // (slice_support_annotations): re-slice for it, as for Enable supports.
             if (this->any_region_over_support())
                 steps.emplace_back(posSlice);
+        } else if (opt_key == "support_fin_wall_cutouts") {
+            // Windows through the walls change only what they print: their footprint and held areas are those of
+            // the solid walls, so the slices and the support blockers stay.
+            steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "hollow_interior"
             || opt_key == "hollow_shell_thickness") {
@@ -2336,6 +2378,33 @@ std::shared_ptr<const fins::WallPlan> PrintObject::fin_wall_plan() const
     if (m_fin_wall_plan != nullptr)
         return m_fin_wall_plan;
     return fins::plan_fin_walls(*this, [this]() { const_cast<PrintObject *>(this)->throw_if_canceled(); });
+}
+
+std::shared_ptr<const fins::FinStepPlan> PrintObject::fin_step_plan(const std::function<void()> &throw_if_canceled) const
+{
+    if (! this->has_fins() || this->has_raft() || m_layers.size() < 2)
+        return nullptr;
+    if (m_fin_step_plan != nullptr)
+        return m_fin_step_plan;
+    std::shared_ptr<const fins::FinStepPlan> p = fins::make_fin_step_plan(*this, throw_if_canceled);
+    if (m_fin_step_open)
+        m_fin_step_plan = p;
+    return p;
+}
+
+void PrintObject::append_fin_wall_obstacles(std::vector<Polygons> &obstacles) const
+{
+    if (! this->fin_walls_active())
+        return;
+    const std::shared_ptr<const fins::WallPlan> plan = this->fin_wall_plan();
+    if (plan == nullptr || std::all_of(plan->footprint.begin(), plan->footprint.end(), [](const ExPolygons &f) { return f.empty(); }))
+        return;
+    const fins::WallSettings st = fins::wall_settings_of(*this);
+    if (obstacles.size() < plan->footprint.size())
+        obstacles.resize(plan->footprint.size());
+    for (size_t i = 0; i < plan->footprint.size(); ++i)
+        if (! plan->footprint[i].empty())
+            polygons_append(obstacles[i], offset(plan->footprint[i], scaled<float>(st.fin.gap + st.fin.line_width)));
 }
 
 void PrintObject::append_fin_wall_blockers(std::vector<Polygons> &blockers) const

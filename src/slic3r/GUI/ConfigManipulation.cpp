@@ -1118,9 +1118,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     }
     // Support fins: their own switch, supports on or off; the rest shows while they are on. Lean side only is
     // an Auto setting (painted fins stand where painted).
+    const SupportFinsMode fins_mode = config->has("support_fins") ? config->opt_enum<SupportFinsMode>("support_fins") : sfmOff;
+    const bool            fins_on   = fins_mode != sfmOff;
+    const bool            walls_on  = config->has("support_fin_walls") && config->opt_enum<SupportFinWallsMode>("support_fin_walls") != sfwOff;
     {
-        const SupportFinsMode fins_mode = config->has("support_fins") ? config->opt_enum<SupportFinsMode>("support_fins") : sfmOff;
-        const bool            fins_on   = fins_mode != sfmOff;
         toggle_field("support_fins", true);
         for (auto el : {"support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing", "support_fin_gap",
                         "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows", "support_fin_lean_side_only"})
@@ -1129,14 +1130,20 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
             toggle_field(el, fins_mode == sfmAuto);
         // Overhang fin walls: their own switch. They share the thickness, gap and tine settings, so those show
         // while either is on (depth, height, spacing and lean side are edge-fin settings only).
-        const bool walls_on = config->has("support_fin_walls") && config->opt_enum<SupportFinWallsMode>("support_fin_walls") != sfwOff;
         toggle_field("support_fin_walls", true);
         toggle_line("support_fin_wall_spacing", walls_on);
+        // Cutouts: always shown, greyed while the walls are off.
+        toggle_field("support_fin_wall_cutouts", walls_on);
         for (auto el : {"support_fin_thickness", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows"})
             toggle_line(el, fins_on || walls_on);
     }
-    toggle_field("support_threshold_angle", have_support_material && is_auto(support_type));
-    toggle_field("support_threshold_overlap", config->opt_int("support_threshold_angle") == 0 && have_support_material && is_auto(support_type));
+    // The threshold angle (and, at 0, the overlap) is what the fin walls call an overhang and what the stabilizers and
+    // fins are shown against, so it stays editable while any of them is on, with Enable supports off or a manual
+    // support type (owner 2026-11-28).
+    const bool threshold_for_addons = stab_on || fins_on || walls_on;
+    const bool threshold_on         = (have_support_material && is_auto(support_type)) || threshold_for_addons;
+    toggle_field("support_threshold_angle", threshold_on);
+    toggle_field("support_threshold_overlap", config->opt_int("support_threshold_angle") == 0 && threshold_on);
     //toggle_field("support_closing_radius", have_support_material && support_style == smsSnug);
 
     bool support_is_tree = config->opt_bool("enable_support") && is_tree(support_type);
