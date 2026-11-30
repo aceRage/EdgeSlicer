@@ -75,6 +75,9 @@ class Probe(orca.script.ScriptPluginCapabilityBase):
             "dock=" + attempt(lambda: orca.host.ui.create_dock_panel("<p>x</p>", dock="right")),
             "badDock=" + attempt(lambda: orca.host.ui.create_dock_panel("<p>x</p>", dock="sideways")),
             "plater=" + attempt(lambda: orca.host.plater().is_project_dirty()),
+            # Its own storage stays writable whichever plugin ran before (owner hand test
+            # 2026-11-29: a second live helper took the first one's folder grants away).
+            "store=" + attempt(lambda: open(os.path.join(orca.host.plugin.storage(), "probe.txt"), "w").write("x")),
             "pid=%d" % os.getpid(),
         ]
         return orca.ExecutionResult.success("|".join(parts))
@@ -205,7 +208,7 @@ TEST_CASE("UI bridge: a hosted plugin's UI calls reach EdgeSlicer's bridge", "[P
     manager.unload_plugin("UiBridge_A");
 }
 
-TEST_CASE("UI bridge: each plugin keeps its own helper", "[PluginUiBridge][PluginIpc][Python][spawn]")
+TEST_CASE("UI bridge: one helper at a time, owned by one plugin", "[PluginUiBridge][PluginIpc][Python][spawn]")
 {
     if (!plugin_ipc::helper_exists())
         SKIP("edge-plugin-host is not next to the test binary");
@@ -223,24 +226,30 @@ TEST_CASE("UI bridge: each plugin keeps its own helper", "[PluginUiBridge][Plugi
     REQUIRE(load_and_wait(manager, "UiBridge_A", error));
     REQUIRE(load_and_wait(manager, "UiBridge_B", error));
 
+    // One live helper (the Windows sandbox keeps one grant session per process): running B
+    // replaces A's helper, and A gets a fresh one (and a fresh import) on its next run.
     PluginHostClient::reset_spawn_count_for_testing();
     const std::string a1 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
     const std::string b1 = field(run_probe(manager, "UiBridge_B", "ProbeB").result.message, "pid");
     const std::string a2 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
-    const std::string b2 = field(run_probe(manager, "UiBridge_B", "ProbeB").result.message, "pid");
+    const std::string a3 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
     REQUIRE_FALSE(a1.empty());
     REQUIRE_FALSE(b1.empty());
     CHECK(a1 != b1);
-    CHECK(a1 == a2); // running B did not reset A's helper
-    CHECK(b1 == b2);
-    CHECK(PluginHostClient::spawn_count() == 0); // both helpers were started by the loads
+    CHECK(a2 != a1);
+    CHECK(a3 == a2); // the same plugin again: the same helper
+    for (const std::string& who : {std::string("UiBridge_A"), std::string("UiBridge_B")}) {
+        const std::string message = run_probe(manager, who, who == "UiBridge_A" ? "Probe" : "ProbeB").result.message;
+        INFO(message);
+        CHECK(field(message, "store") == "ok");
+    }
+    CHECK(PluginHostClient::spawn_count() == 4); // A, B, A again, B again
+    CHECK(PluginHostClient::instance().child_pid_for_testing() > 0);
 
-    // Unloading a plugin frees its helper; loading it again starts a new one.
+    // Unloading a plugin stops its helper.
     manager.unload_plugin("UiBridge_A");
     REQUIRE(load_and_wait(manager, "UiBridge_A", error));
-    const std::string a3 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
-    CHECK(a3 != a1);
-    CHECK(field(run_probe(manager, "UiBridge_B", "ProbeB").result.message, "pid") == b1);
+    CHECK(field(run_probe(manager, "UiBridge_A").result.message, "pid") != a3);
     manager.unload_plugin("UiBridge_A");
     manager.unload_plugin("UiBridge_B");
 }

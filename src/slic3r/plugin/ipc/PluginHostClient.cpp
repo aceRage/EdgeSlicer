@@ -45,8 +45,11 @@ std::atomic<int>           g_execute_timeout_ms{k_default_timeout_ms};
 std::atomic<int>           g_event_timeout_ms{k_event_timeout_ms};
 std::atomic<std::uint64_t> g_spawn_count{0};
 std::atomic<std::uint64_t> g_next_generation{1};
-// At most this many helpers at once (one per plugin).
-constexpr std::size_t      k_max_helpers = 4;
+// At most this many helpers at once. One: the Windows AppContainer setup keeps a single grant
+// session per EdgeSlicer process (PluginSandboxWin.cpp, g_win), so a second live helper replaces
+// the first one's folder grants and its plugin storage stops being writable (owner hand test
+// 2026-11-29). More than one needs per-helper sandbox state first.
+constexpr std::size_t      k_max_helpers = 1;
 std::atomic<bool>          g_logged_fallback{false};
 std::function<void()>      g_job_hook_for_testing;
 std::mutex                 g_job_hook_mutex;
@@ -157,10 +160,11 @@ struct PluginHostClient::Impl
     std::condition_variable          cv;
     std::deque<std::shared_ptr<Job>> queue;
     std::thread                      worker;
-    // One helper per plugin (2026-11-29, for the UI bridge): a plugin's windows and module state
-    // live in its own helper, so running another plugin no longer resets it. At most
-    // k_max_helpers run; the least recently used one without open windows goes first. Under
-    // io_mutex. `cur` is the helper of the job being run (idle_slot between jobs).
+    // Helpers by plugin (2026-11-29, for the UI bridge). Each helper belongs to one plugin. At
+    // most k_max_helpers run (one today, see there); the least recently used one without open
+    // windows goes first, and lifecycle events never evict a plugin that has windows open
+    // (select_slot_locked). Under io_mutex. `cur` is the helper of the job being run
+    // (idle_slot between jobs).
     struct Slot
     {
         SpawnedHost                     host;
@@ -201,10 +205,19 @@ struct PluginHostClient::Impl
 
     // The helper for plugin_key becomes `cur` (created empty when there is none). Evicts the
     // least recently used helper without open windows when k_max_helpers would be exceeded.
-    void select_slot_locked(const std::string& plugin_key)
+    // Background work (lifecycle events) never evicts a helper whose plugin has windows open:
+    // it returns false instead and the batch is dropped, so a listening plugin cannot close
+    // another plugin's panel. Work the person asked for (a run, a slice, a load) always gets
+    // its helper.
+    bool select_slot_locked(const std::string& plugin_key, bool background = false)
     {
         auto it = slots.find(plugin_key);
         if (it == slots.end()) {
+            if (background && slots.size() >= k_max_helpers) {
+                for (const auto& [key, slot] : slots)
+                    if (slot->host.valid() && PluginHostUi::hosted_window_count(key) > 0)
+                        return false;
+            }
             while (slots.size() >= k_max_helpers) {
                 auto victim = slots.end();
                 for (int pass = 0; pass < 2 && victim == slots.end(); ++pass) {
@@ -231,6 +244,7 @@ struct PluginHostClient::Impl
 #ifdef _WIN32
         live_process.store(cur->host.valid() ? cur->host.process : nullptr, std::memory_order_release);
 #endif
+        return true;
     }
 
     void reset_all_slots_locked()
@@ -777,7 +791,11 @@ struct PluginHostClient::Impl
         } catch (...) {}
 
         std::unique_lock<std::mutex> io(io_mutex);
-        select_slot_locked(job.plugin_key);
+        if (!select_slot_locked(job.plugin_key, /*background=*/true)) {
+            BOOST_LOG_TRIVIAL(info) << "plugin " << job.plugin_key << ": " << events.size()
+                                    << " lifecycle event(s) not delivered: another plugin's window is open in the plugin helper";
+            return;
+        }
         const SandboxSpec            spec       = make_sandbox_spec(job.plugin_key, std::string());
         const int                    timeout_ms = g_event_timeout_ms.load(std::memory_order_acquire);
         std::string                  error;
