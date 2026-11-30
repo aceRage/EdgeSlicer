@@ -14,6 +14,8 @@
 #include <slic3r/plugin/ipc/PluginHostProcess.hpp>
 
 #include <libslic3r/ClipperUtils.hpp>
+#include <libslic3r/GCode/PostProcessor.hpp>
+#include <libslic3r/LifecycleEvents.hpp>
 #include <libslic3r/Layer.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Print.hpp>
@@ -26,6 +28,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 using namespace Slic3r;
@@ -437,4 +440,88 @@ TEST_CASE("Layer API: a hosted plugin that raises fails the slice and changes no
     for (const Layer* layer : print.objects().front()->layers())
         CHECK(region_area_mm2(*layer) > 300.); // the cleared copy never reached the live layers
     manager.unload_plugin("Layers_Raise");
+}
+
+namespace {
+
+// A lifecycle listener that writes to its own storage, like plugon_samples/edge_event_logger.py.
+const char* const LISTENER_SOURCE = R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Layers Listener"
+# type = "script"
+# ///
+import os, orca
+
+class Listen(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "LayersListen"
+    def execute(self):
+        return orca.ExecutionResult.success("ok")
+    def on_lifecycle_event(self, event, ctx):
+        with open(os.path.join(orca.host.plugin.storage(), "events.log"), "a", encoding="utf-8") as f:
+            f.write(event.name + "\n")
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Listen)
+)PY";
+
+} // namespace
+
+// Owner hand test 2026-11-29: a geometry plugin also runs at psGCodePostProcess (Orca runs a
+// pipeline capability at every step), and with a listening plugin active its G-code staging in
+// its own storage failed ("failed to stage G-code in plugin host scratch"), as did the
+// listener's own log writes: a second live helper had taken the first one's folder grants.
+TEST_CASE("Layer API: posSlice, events and post-process of hosted plugins all keep their storage", "[PluginLayers][PluginIpc][Python]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-layers-mixed");
+    write_plugin(data_dir_guard, "Layers_Inset", INSET_SOURCE);
+    write_plugin(data_dir_guard, "Layers_Listener", LISTENER_SOURCE);
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_hosted(manager, "Layers_Inset", error));
+    REQUIRE(load_hosted(manager, "Layers_Listener", error));
+
+    for (int round = 0; round < 2; ++round) {
+        Print print;
+        Model model;
+        const DynamicPrintConfig config = pipeline_config("LayersInset", "Layers_Inset");
+        init_print_cube(print, model, config);
+        REQUIRE_NOTHROW(print.process());
+        CHECK(layer_area_mm2(*print.objects().front()->layers()[3]) == Approx(324.).margin(4.));
+
+        LifecycleEventContext ctx;
+        ctx.name = "cube";
+        fire_lifecycle_event(LifecycleEvent::SliceGeometryFinished, ctx);
+        REQUIRE(plugin_ipc::PluginHostClient::instance().wait_lifecycle_events_idle_for_testing(std::chrono::seconds(60)));
+
+        ScopedTemporaryDir gcode_dir("layers-mixed-gcode");
+        const fs::path     gcode = gcode_dir.path() / "cube.gcode";
+        {
+            std::ofstream out(gcode.string(), std::ios::binary);
+            out << "G1 X1\n";
+        }
+        DynamicPrintConfig pp = DynamicPrintConfig::full_print_config();
+        pp.apply(config);
+        std::string path   = gcode.string();
+        std::string output = gcode.string();
+        INFO("round " << round);
+        CHECK_NOTHROW(run_post_process_scripts(path, false, "File", output, pp));
+    }
+    std::ifstream log((fs::path(manager.get_storage_dir("Layers_Listener")) / "events.log").string());
+    const std::string events((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+    CHECK(events.find("SliceGeometryFinished") != std::string::npos);
+    manager.unload_plugin("Layers_Listener");
+    manager.unload_plugin("Layers_Inset");
 }
