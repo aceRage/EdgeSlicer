@@ -166,7 +166,24 @@ indexed_triangle_set fin_mesh(const std::vector<FinMeshLayer> &bands, const FinM
                 its.clear();
                 break;
             }
+        // A closed prism or nothing: an open one would stop the union of the whole mesh.
+        if (! its.indices.empty() && its_num_open_edges(its) != 0)
+            its.clear();
         return its;
+    };
+    // Every island of `shape` as a closed prism, all or nothing.
+    auto prisms_of = [&](const ExPolygons &shape, double z0, double z1, std::vector<indexed_triangle_set> &out) {
+        std::vector<indexed_triangle_set> got;
+        for (const ExPolygon &e : shape) {
+            if (std::abs(e.area()) < min_area)
+                continue;
+            indexed_triangle_set its = prism(ExPolygons{ e }, z0, z1);
+            if (its.indices.empty())
+                return false;
+            got.emplace_back(std::move(its));
+        }
+        out = std::move(got);
+        return ! out.empty();
     };
     auto build = [&](const ExPolygons &sections, double z0, double z1) {
         for (const ExPolygon &island : sections) {
@@ -175,15 +192,14 @@ indexed_triangle_set fin_mesh(const std::vector<FinMeshLayer> &bands, const FinM
             std::vector<indexed_triangle_set> pieces;
             if (indexed_triangle_set its = prism(ExPolygons{ island }, z0, z1); ! its.indices.empty())
                 pieces.emplace_back(std::move(its));
+            // Shrunk by a micrometre, which splits a contour and a hole that touch at a point; else healed (duplicate
+            // points and self-intersections removed).
+            else if (prisms_of(offset_ex(island, -scaled<float>(0.001)), z0, z1, pieces))
+                ++rep.healed;
             else {
-                // Healed (duplicate points and self-intersections removed), one island at a time.
                 ExPolygons healed{ island };
                 Emboss::heal_expolygons(healed);
-                for (const ExPolygon &h : healed)
-                    if (std::abs(h.area()) >= min_area)
-                        if (indexed_triangle_set its2 = prism(ExPolygons{ h }, z0, z1); ! its2.indices.empty())
-                            pieces.emplace_back(std::move(its2));
-                if (! pieces.empty())
+                if (prisms_of(healed, z0, z1, pieces))
                     ++rep.healed;
             }
             if (pieces.empty()) {
