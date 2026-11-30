@@ -7683,6 +7683,45 @@ void TabPrinter::build()
     m_printer_technology == ptSLA ? build_sla() : build_fff();
 }
 
+// EdgeSlicer Bed leveling tool (bed_leveling_tool): "Auto", then "Tool 1".."Tool N" for the edited printer's N tools.
+// The value is the entry's index: 0 = Auto, k = tool k. A value above N (the printer lost tools) shows no entry
+// selected; slicing then warns and levels with the first tool.
+struct DynamicToolList : DynamicList
+{
+    size_t tools = 1;
+
+    void set_tools(size_t count)
+    {
+        tools = std::max<size_t>(count, 1);
+        DynamicList::update();
+    }
+    void apply_on(Choice *c) override
+    {
+        auto cb = dynamic_cast<ComboBox *>(c->window);
+        if (cb == nullptr)
+            return;
+        const int n = cb->GetSelection();
+        cb->Clear();
+        cb->Append(_L("Auto"));
+        for (size_t i = 1; i <= tools; ++i)
+            cb->Append(wxString::Format(_L("Tool %d"), int(i)));
+        if (n >= 0 && n < int(cb->GetCount()))
+            cb->SetSelection(n);
+    }
+    wxString get_value(int index) override
+    {
+        wxString str;
+        str << std::max(index, 0);
+        return str;
+    }
+    int index_of(wxString value) override
+    {
+        long n = 0;
+        return (value.ToLong(&n) && n >= 0 && n <= long(tools)) ? int(n) : -1;
+    }
+};
+static DynamicToolList s_bed_leveling_tool_list;
+
 void TabPrinter::build_fff()
 {
     if (!m_pages.empty())
@@ -7692,6 +7731,8 @@ void TabPrinter::build_fff()
 
     auto   *nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(m_config->option("nozzle_diameter"));
     m_initial_extruders_count = m_extruders_count = nozzle_diameter->values.size();
+    s_bed_leveling_tool_list.tools = std::max<size_t>(m_extruders_count, 1);
+    Choice::register_dynamic_list("bed_leveling_tool", &s_bed_leveling_tool_list);
     // BBS
     //wxGetApp().obj_list()->update_objects_list_filament_column(m_initial_extruders_count);
 
@@ -7725,6 +7766,7 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("bbl_use_printhost");
         optgroup->append_single_option_line("enable_power_loss_recovery"); // Orca #11582
         optgroup->append_single_option_line("disable_m73");
+        optgroup->append_single_option_line("bed_leveling_tool");
         option = optgroup->get_option("thumbnails");
         option.opt.full_width = true;
         optgroup->append_single_option_line(option);
@@ -8052,6 +8094,8 @@ void TabPrinter::extruders_count_changed(size_t extruders_count)
      * of unregular pages of a Printer Settings
      */
     build_unregular_pages();
+    // EdgeSlicer Bed leveling tool: offer the printer's tools.
+    s_bed_leveling_tool_list.set_tools(m_extruders_count);
 
     if (is_count_changed) {
         on_value_change("extruders_count", extruders_count);
@@ -9164,6 +9208,9 @@ void TabPrinter::toggle_options()
         // "Unload filaments after print" is a Snapmaker tool-changer preference: the flag goes
         // to the printer with the print start, and only that firmware's PRINT_END acts on it.
         toggle_line("unload_filaments_at_end", is_snapmaker_toolchanger(*m_config));
+
+        // EdgeSlicer Bed leveling tool: only a printer with several tools has one to pick.
+        toggle_line("bed_leveling_tool", m_extruders_count > 1);
 
         // Orca #14685: the cooling filter and air filtration are alternative accessories on one duct;
         // show the one the printer profile declares (support_cooling_filter), like Bambu Studio.

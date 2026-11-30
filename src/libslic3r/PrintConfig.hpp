@@ -2633,6 +2633,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsOrPercents,      initial_layer_travel_speed))
     ((ConfigOptionBool,                bbl_calib_mark_logo))
     ((ConfigOptionBool,                disable_m73))
+    ((ConfigOptionInt,                 bed_leveling_tool)) // EdgeSlicer: 0 = Auto, N = tool N (start G-code placeholder bed_leveling_extruder)
 
     // Orca: mmu
     ((ConfigOptionFloat,               cooling_tube_retraction))
