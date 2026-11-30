@@ -18,6 +18,7 @@
 #include "EdgeGrid.hpp"
 #include "Geometry.hpp"
 #include "Geometry/ConvexHull.hpp"
+#include "GCode/BedLevelingTool.hpp"
 #include "GCode/PrintExtents.hpp"
 #include "GCode/Thumbnails.hpp"
 #include "ImageRowWalls.hpp"
@@ -4639,6 +4640,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                                      "levels with the first tool the print uses (Auto).")),
                                                  m_config.bed_leveling_tool.value, num_tools),
                                           PrintStateBase::SlicingBedLevelingTool);
+        // A printer whose start G-code was customised before the placeholder existed (a user copy of the U1) never
+        // reads the setting: leveling stays on the first tool. Say so, and how to fix it.
+        if (BedLevelingTool::setting_ignored(m_config.bed_leveling_tool.value, m_config.machine_start_gcode.value))
+            print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                          _(L("Bed leveling tool has no effect: this printer's start G-code is customised and does "
+                                              "not use the bed_leveling_extruder placeholder, so the bed is leveled with the first "
+                                              "tool. To fix it, pick the tool again in Printer settings and accept the update of the "
+                                              "start G-code, or reset the start G-code to the system preset's.")),
+                                          PrintStateBase::SlicingBedLevelingToolIgnored);
         this->placeholder_parser().set("bed_leveling_extruder", leveling_tool);
         this->placeholder_parser().set("bed_leveling_nozzle_temperature",
                                        bed_leveling_nozzle_temperature(unpack_filament_values(m_config, m_config.nozzle_temperature),
