@@ -1305,18 +1305,18 @@ TEST_CASE("Material blocks (D8): a purge on its own category is no interface, on
     REQUIRE(s[5].size() == 1);
     CHECK(s[5][0].tool == 0);
     CHECK(s[5][0].slow);
-    CHECK(s[5][0].interface);
+    CHECK(s[5][0].is_interface);
     // Layers 1, 6, 7: each purge lands on its own filament: neither.
     for (size_t li : { size_t(1), size_t(6), size_t(7) }) {
         CAPTURE(li);
         REQUIRE(s[li].size() == 1);
         CHECK(s[li][0].tool == int(orders[li].back()));
         CHECK_FALSE(s[li][0].slow);
-        CHECK_FALSE(s[li][0].interface);
+        CHECK_FALSE(s[li][0].is_interface);
     }
     // The first layer is never an interface and never "slow" on top of the first-layer speed.
     CHECK_FALSE(s[0][0].slow);
-    CHECK_FALSE(s[0][0].interface);
+    CHECK_FALSE(s[0][0].is_interface);
     CHECK(slow_rows(s) == 1);
     CHECK(interface_changes(on) == 1);
     // Without the bands every change but the first layer's is an interface (PLA <-> PETG), as on main.
@@ -1335,7 +1335,7 @@ TEST_CASE("Material blocks (D8): a purge on its own category is no interface, on
         for (size_t k = 0; k < s[li].size(); ++k) {
             CHECK(c[li][k].tool == s[li][k].tool);
             CHECK(c[li][k].slow == s[li][k].slow);
-            CHECK(c[li][k].interface == s[li][k].interface);
+            CHECK(c[li][k].is_interface == s[li][k].is_interface);
         }
 }
 
@@ -1353,7 +1353,7 @@ TEST_CASE("Material blocks (D8): every purge into a band topped by another mater
         CAPTURE(k);
         CHECK(s[5][k].tool == 2);
         CHECK(s[5][k].slow);
-        CHECK(s[5][k].interface);
+        CHECK(s[5][k].is_interface);
     }
     REQUIRE(s[6].size() == 2);
     // 1 -> 2: PETG over layer 5's PETG; 2 -> 0: PLA over layer 5's PLA.
@@ -1361,7 +1361,7 @@ TEST_CASE("Material blocks (D8): every purge into a band topped by another mater
     CHECK((s[6][1].tool == 0 || s[6][1].tool == 1));
     for (const WipeTower2::BlockSubstrate &c : s[6]) {
         CHECK_FALSE(c.slow);
-        CHECK_FALSE(c.interface);
+        CHECK_FALSE(c.is_interface);
     }
     CHECK(slow_rows(s) == 2);
     CHECK(interface_changes(t) == 2);
@@ -1402,21 +1402,21 @@ TEST_CASE("Material blocks (D8): one category, two types: the interface compares
             // Every purge lands on its own category: never slow.
             CHECK_FALSE(c.slow);
             REQUIRE(c.tool >= 0);
-            interfaces += c.interface ? 1 : 0;
+            interfaces += c.is_interface ? 1 : 0;
         }
         if (li % 2 == 1) {
             // 2 -> 1: PLA-CF wipes where the layer below's PLA-CF fill lies (the band's far end after the turn).
             CHECK(s[li][0].tool == 1);
-            CHECK(s[li][0].interface == every);
+            CHECK(s[li][0].is_interface == every);
         } else {
             // 0 -> 1: PLA-CF wipes after PLA's ram rows, over the layer below's last PLA purge.
             CHECK(s[li][0].tool == 0);
-            CHECK(s[li][0].interface == (every || by_type));
+            CHECK(s[li][0].is_interface == (every || by_type));
         }
         // 1 -> 2 / 1 -> 0: on PETG's own purge, and on PLA's band.
         if (li % 2 == 0)
             CHECK(s[li][1].tool == 2);
-        CHECK(s[li][1].interface == (every || (by_type && s[li][1].tool == 1 && li % 2 == 1)));
+        CHECK(s[li][1].is_interface == (every || (by_type && s[li][1].tool == 1 && li % 2 == 1)));
     }
     CHECK(interface_changes(t) == interfaces);
     if (every)
@@ -1439,12 +1439,12 @@ TEST_CASE("Material blocks (D8): with no sparse layers the substrate is the last
     REQUIRE(s[4].size() == 1);
     CHECK((s[4][0].tool == 0 || s[4][0].tool == 1));
     CHECK(s[4][0].slow);
-    CHECK(s[4][0].interface);
+    CHECK(s[4][0].is_interface);
     // Layer 8's PETG (0 -> 2) lands on layer 5's PETG: neither (the every-layer tower's lands on layers 6-7's PLA).
     REQUIRE(s[8].size() == 1);
     CHECK(s[8][0].tool == 2);
     CHECK_FALSE(s[8][0].slow);
-    CHECK_FALSE(s[8][0].interface);
+    CHECK_FALSE(s[8][0].is_interface);
     // Layers not laid have no changes; the slow rows in the G-code are the flagged ones.
     CHECK(slow_rows(s) == 1);
     const float laid_8 = first_wipe_feedrate(t, 8, 2), laid_4 = first_wipe_feedrate(t, 4, 2);
@@ -1466,7 +1466,7 @@ TEST_CASE("Material blocks (D8): sparse layer combination: a folded stretch is o
     REQUIRE(s[5].size() == 1);
     CHECK(s[5][0].tool == 0);
     CHECK(s[5][0].slow);
-    CHECK(s[5][0].interface);
+    CHECK(s[5][0].is_interface);
     CHECK(slow_rows(s) == 1);
     CHECK(interface_changes(t) == 1);
 }

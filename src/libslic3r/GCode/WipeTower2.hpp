@@ -161,7 +161,7 @@ public:
 	bool material_blocks_layer_laid(size_t idx) const { return plan_layer_laid(idx); }
 	// D8, for tests: per planned layer, per tool change, the filament under the wipe's first row (-1: none), whether
 	// that row starts slowly (D5) and whether the change is a tower interface. Empty when no bands are active.
-	struct BlockSubstrate { int tool = -1; bool slow = false; bool interface = false; };
+	struct BlockSubstrate { int tool = -1; bool slow = false; bool is_interface = false; };
 	std::vector<std::vector<BlockSubstrate>> material_blocks_substrates() const;
 
 	// Copy that reseats m_layer_info / m_active_tool_change into this instance's m_plan.
