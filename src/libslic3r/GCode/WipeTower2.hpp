@@ -144,8 +144,8 @@ public:
 	void set_suppress_ramming(bool v = true) { m_suppress_ramming = v; }
 
 	// Edge: Type 2 material-category bands (wipe_tower_material_blocks, design
-	// tests/design_type2_tower_material_blocks.md). Print turns it off for a per-object tower (PR 1 leaves those
-	// on today's plan). Call before generate().
+	// tests/design_type2_tower_material_blocks.md). The constructor reads it from the config; every tower (the plate's
+	// and each copy's own) then decides from its own plan. Call before generate().
 	void set_material_blocks(bool on) { m_material_blocks = on; }
 	// Whether generate() laid this tower out in bands (the key on, two or more categories, nothing that falls
 	// back to today's plan).
@@ -369,6 +369,9 @@ private:
     std::vector<bool>               m_block_layer_turned;          // per banded layer
     std::vector<bool>               m_block_foreign_below;         // per band: the layer below left another material on top
     bool                            m_slow_first_wipe_row = false; // D5: this wipe's first row lands on another material
+    // PR 2: the band the end-of-print unload (tool_change(-1)) rams into: the last filament's, -1 for none (the tower
+    // has layers above its last tool change, so the unload keeps today's place).
+    int                             m_block_final_band    = -1;
 
     bool   m_enable_arc_fitting           = false;
     std::map<float, Polylines> m_outer_wall; // for wipe tower out wall and brim
@@ -633,6 +636,14 @@ private:
     float banded_first_wipe_row_y(const WipeTowerInfo::ToolChange &tc, bool first_layer) const;
     // generate()'s per-layer step on a banded layer.
     void generate_banded_layer(std::vector<WipeTower::ToolChangeResult> &layer_result);
+    // PR 2: whether plan layer `idx` is laid at all: not folded into a later layer (sparse layer combination) and, with
+    // no sparse layers, the tower's first layer or one with a tool change.
+    bool plan_layer_laid(size_t idx) const;
+    // PR 2: the depth the old filament's ram rows take (plan_toolchange()'s arithmetic), 0 when it does not ram.
+    float ramming_depth_of(size_t tool, float layer_height) const;
+    // PR 2: whether the end-of-print unload rams `tool` (Print::_make_wipe_tower()'s need_final_purge && will_ram, as far
+    // as the tower knows it: the drop variant).
+    bool final_purge_rams(size_t tool) const;
 
     void copy_assign_from(const WipeTower2 &other);
     friend void reseat_wipe_tower2_iterators(WipeTower2 &dst, const WipeTower2 &src);

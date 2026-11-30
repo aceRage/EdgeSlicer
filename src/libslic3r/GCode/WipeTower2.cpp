@@ -1752,6 +1752,7 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_block_layer_turned                 = o.m_block_layer_turned;
     m_block_foreign_below                = o.m_block_foreign_below;
     m_slow_first_wipe_row                = o.m_slow_first_wipe_row;
+    m_block_final_band                   = o.m_block_final_band;
     reseat_wipe_tower2_iterators(*this, o);
 }
 
@@ -2018,6 +2019,15 @@ WipeTower::ToolChangeResult WipeTower2::emit_planned_tool_change(const WipeTower
     const bool split   = blocked && tool_change->block_split;
     if (blocked)
         m_depth_traversed = tool_change->block_ram_y;
+    if (m_blocks_active && tool_change == nullptr && m_block_final_band >= 0 && size_t(m_block_final_band) < m_block_start.size()) {
+        // Edge (material blocks, PR 2): the end-of-print unload rams into the last filament's band. Its layer is laid
+        // as the tower's last one is (generate() does not turn it again), so the band is where that layer lays it;
+        // plan_material_blocks() made the band deep enough for the ram.
+        const size_t band   = size_t(m_block_final_band);
+        const bool   turned = (m_plan.size() - 1) % 2 == 0;
+        m_depth_traversed   = turned ? m_block_total - m_block_start[band] - m_block_depth[band] : m_block_start[band];
+        m_y_shift           = 0.f;
+    }
 
     WipeTower::box_coordinates cleaning_box(Vec2f(m_perimeter_width / 2.f, m_perimeter_width / 2.f), m_wipe_tower_width - m_perimeter_width,
                                             (!is_no_tool_sentinel(tool) ? wipe_area + m_depth_traversed - 0.5f * m_perimeter_width :
@@ -2077,9 +2087,16 @@ WipeTower::ToolChangeResult WipeTower2::emit_planned_tool_change(const WipeTower
             // retracted, to its band, where it deretracts, loads and wipes. No unretracted old nozzle crosses
             // the tower. The wipe is on fresh rows, placed as a box without a ram (Orca #15035's whole-row
             // wipe; banded_first_wipe_row_y()), the perimeter width taken off again below.
-            m_depth_traversed = tool_change->block_wipe_y;
+            // PR 2: the wipe starts at the end of its first row, on the side the ram ended (the side
+            // get_all_wall_skip_points() cut the wall gap on), and runs the whole row: the rows were planned whole, so
+            // the purge gets all of them (a SEMM ram ends anywhere along its row; a wipe started there would lose the
+            // part of its first row behind it, or the whole row next to the edge).
+            m_depth_traversed  = tool_change->block_wipe_y;
+            const bool left    = predict_ramming_end_x(int(tool_change->old_tool), m_layer_info->height) < m_wipe_tower_width / 2.f;
+            const float row_x  = left ? cleaning_box.ld.x() + m_perimeter_width : cleaning_box.rd.x() - m_perimeter_width;
+            m_left_to_right    = left;
             writer.append("; CP TOOLCHANGE MATERIAL BAND\n")
-                .set_position(Vec2f(writer.x(), banded_first_wipe_row_y(*tool_change, is_first_layer()) + m_perimeter_width));
+                .set_position(Vec2f(row_x, banded_first_wipe_row_y(*tool_change, is_first_layer()) + m_perimeter_width));
             m_whole_row_wipe = true;
         }
         const bool at_interface = tool_change != nullptr && tool_change->is_interface;
@@ -3991,7 +4008,6 @@ bool WipeTower2::material_blocks_wanted() const
         return false;
     std::vector<int> categories;
     bool             local_z   = false;
-    size_t           last_tool = m_current_tool;
     for (const WipeTowerInfo &layer : m_plan) {
         if (!layer.local_z_tool_changes.empty() || layer.local_z_reserve_slot_count > 0)
             local_z = true;
@@ -4001,26 +4017,15 @@ bool WipeTower2::material_blocks_wanted() const
                 if (std::find(categories.begin(), categories.end(), category) == categories.end())
                     categories.push_back(category);
             }
-            last_tool = tc.new_tool;
         }
     }
     // One category: nothing to separate, today's tower.
     if (categories.size() < 2)
         return false;
-    // The v1 fallbacks (D6, D11): today's tower, logged.
-    const char *reason = nullptr;
-    if (local_z)
-        reason = "Local-Z / mixed colour sublayer tool changes";
-    else if (m_sparse_layers_skipped)
-        reason = "no sparse layers";
-    else if (m_sparse_layers_combined)
-        reason = "sparse layer combination";
-    else if (m_semm)
-        reason = "single extruder multi-material (final purge)";
-    else if (m_enable_filament_ramming && last_tool < m_filpar.size() && m_filpar[last_tool].multitool_ramming_config)
-        reason = "the final purge rams";
-    if (reason != nullptr) {
-        BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks not used: " << reason;
+    // The v1 fallback (D6): today's tower, logged. PR 2 bands the sparse layer modes, SEMM, the final purge and
+    // per-object towers.
+    if (local_z) {
+        BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks not used: Local-Z / mixed colour sublayer tool changes";
         return false;
     }
     BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks: " << categories.size() << " categories";
@@ -4067,7 +4072,26 @@ void WipeTower2::plan_material_blocks()
     for (size_t t = 0; t < m_filpar.size(); ++t)
         widest_wipe = std::max(widest_wipe, tool_line_width(t));
     const float guard = std::max(0.f, widest_wipe * m_extra_flow - 0.5f * m_perimeter_width);
+
+    // PR 2: the end-of-print unload rams the last filament into its band on one more layer (Print sets that layer up
+    // after generate()). A planner layer of its own makes that band at least as deep as the ram. Only when the tower
+    // ends with its last tool change: otherwise the unload keeps today's place (m_block_final_band = -1).
+    m_block_final_band = -1;
+    size_t last_tool   = m_filpar.size();
+    for (const WipeTowerInfo &layer : m_plan)
+        if (!layer.tool_changes.empty())
+            last_tool = layer.tool_changes.back().new_tool;
+    const bool final_band = m_block_last_layer + 1 == m_plan.size() && last_tool < m_filpar.size();
+    if (final_band && final_purge_rams(last_tool)) {
+        WipeTowerBands::Change change;
+        change.old_category = change.new_category = m_filpar[last_tool].category;
+        change.required_depth = change.ramming_depth = ramming_depth_of(last_tool, m_plan.back().height);
+        layers.emplace_back().changes.push_back(change);
+    }
+
     const WipeTowerBands::Plan plan = WipeTowerBands::plan(layers, [](size_t li) { return li % 2 == 0; }, guard);
+    if (final_band)
+        m_block_final_band = plan.band_of(m_filpar[last_tool].category);
 
     m_block_categories = plan.categories;
     m_block_start      = plan.start;
@@ -4134,9 +4158,14 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         fill_after[band_of_tool(t0)] = -1;
 
     // Rule 3 and today's soluble rule hold for every band; rule 2 fills solid under its own category's purge
-    // on the next layer.
-    const bool                      first_layer = is_first_layer();
-    const WipeTowerInfo            *next        = li + 1 < m_plan.size() ? &m_plan[li + 1] : nullptr;
+    // on the next layer. PR 2: the next layer the tower lays (no sparse layers leaves out the layers without a tool
+    // change, sparse layer combination the ones folded into a later layer), and the first layer as finish_layer()
+    // counts it (with no sparse layers, until the second tool change).
+    const bool first_layer = is_first_layer() || (m_num_tool_changes <= 1 && m_sparse_layers_skipped);
+    size_t     next_idx    = li + 1;
+    while (next_idx < m_plan.size() && !plan_layer_laid(next_idx))
+        ++next_idx;
+    const WipeTowerInfo *next = next_idx < m_plan.size() ? &m_plan[next_idx] : nullptr;
     const bool                      base_solid  = (next != nullptr && layer_has_soluble_toolchange(*next)) || (first_layer && m_adhesion);
     auto purged_next = [&](size_t band) {
         return next != nullptr && std::any_of(next->tool_changes.begin(), next->tool_changes.end(), [&](const WipeTowerInfo::ToolChange &tc) {
@@ -4196,13 +4225,48 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         layer_result[0].gap_entry     = gap_entry;
     }
 
-    // What the next layer's first rows in each band land on.
+    // What the next layer's first rows in each band land on. PR 2: a layer the tower does not lay leaves it as it was.
+    if (!plan_layer_laid(li))
+        return;
     const int shell_category = m_filpar[shell_tool].category;
     for (size_t b = 0; b < nb; ++b) {
         const WipeTower::box_coordinates box = band_fill_box(li, b);
         const bool filled = box.lu.y() - box.ld.y() > m_perimeter_width - WT_EPSILON;
         m_block_foreign_below[b] = filled && fill_after[b] == -2 && shell_category != m_block_categories[b];
     }
+}
+
+bool WipeTower2::plan_layer_laid(size_t idx) const
+{
+    if (idx >= m_plan.size() || m_plan[idx].combined_away)
+        return false;
+    // As WipeTowerIntegration::tool_change() leaves layers out (wipe_tower_layer_is_sparse(), never the plan's first).
+    return !m_sparse_layers_skipped || idx == 0 || !m_plan[idx].tool_changes.empty();
+}
+
+float WipeTower2::ramming_depth_of(size_t tool, float layer_height) const
+{
+    if (tool >= m_filpar.size() || !tool_ramming_enabled(tool))
+        return 0.f;
+    // plan_toolchange()'s ram rows.
+    const float ramming_lw     = tool_line_width(tool) * m_filpar[tool].ramming_line_width_multiplicator;
+    const float width          = m_wipe_tower_width - m_perimeter_width - 2 * ramming_lw;
+    const float ramming_volume = m_semm ? 0.25f * std::accumulate(m_filpar[tool].ramming_speed.begin(), m_filpar[tool].ramming_speed.end(), 0.f) :
+                                          m_filpar[tool].multitool_ramming_volume;
+    const float length         = volume_to_length(ramming_volume, ramming_lw, layer_height);
+    const float num_lines      = width > WT_EPSILON ? std::max(1.0f, std::ceil(length / width)) : 1.f;
+    return num_lines * ramming_lw * m_filpar[tool].ramming_step_multiplicator * m_extra_spacing_ramming;
+}
+
+bool WipeTower2::final_purge_rams(size_t tool) const
+{
+    if (tool >= m_filpar.size())
+        return false;
+    // Print::_make_wipe_tower(): a final purge on SEMM, or on a ramming printer whose last filament rams; it rams with
+    // the printer's ramming on (SEMM) or the filament's (toolchanger), as toolchange_Unload() does.
+    if (m_semm)
+        return m_enable_filament_ramming;
+    return m_enable_filament_ramming && m_filpar[tool].multitool_ramming_config && m_filpar[tool].multitool_ramming;
 }
 
 float WipeTower2::banded_first_wipe_row_y(const WipeTowerInfo::ToolChange &tc, bool first_layer) const

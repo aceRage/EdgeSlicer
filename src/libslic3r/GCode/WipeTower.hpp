@@ -86,6 +86,9 @@ public:
         float ramming_volume         = 0.f;
         float ramming_line_width     = 0.f;
         float extra_flow             = 1.f;
+        // Edge (material blocks PR 2, type2 only): the ram row pitch over the ramming width (a SEMM filament's
+        // filament_ramming_parameters step; 1 on a toolchanger).
+        float ramming_step           = 1.f;
     };
     // Depth of the Type1 purge stack at the given width (also the rectangle-wall depth): each
     // purge is whole lines at the block infill gap, one block per adhesiveness category sized by

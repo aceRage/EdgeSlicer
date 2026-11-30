@@ -1628,7 +1628,8 @@ float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &p
             const float rows  = std::floor(std::max(0.f, purge.prime_volume / line_area(pw) / flow) / row) + 1.f;
             const float purge_depth = rows * pw * flow * std::max(extra_spacing, 1.f);
             const float ram_depth   = purge.ramming_volume > EPSILON ?
-                                          std::max(1.f, std::ceil(purge.ramming_volume / line_area(ram_lw) / row)) * ram_lw * extra_spacing :
+                                          std::max(1.f, std::ceil(purge.ramming_volume / line_area(ram_lw) / row)) * ram_lw *
+                                                   (purge.ramming_step > 0.f ? purge.ramming_step : 1.f) * extra_spacing :
                                           0.f;
             bands[purge.category] += purge_depth + ram_depth;
             const float share = std::min(purge_depth, ram_depth);
