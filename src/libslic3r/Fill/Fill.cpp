@@ -1541,9 +1541,12 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 
                     // Orca: the smoothing factor only applies to the sparse infill patterns that
                     // implement it. The fills clamp and validate the value themselves.
-                    if (is_smoothable_infill_pattern(params.pattern, params.multiline, params.infill_strategy))
-                        params.smooth_factor = 0.01 * region_config.sparse_infill_smooth_factor.value;
+                    // EdgeSlicer: params is reused for every surface of the layer, so reset the factor, or a
+                    // smoothable sparse surface would hand it to the surfaces visited after it.
+                    params.smooth_factor = is_smoothable_infill_pattern(params.pattern, params.multiline, params.infill_strategy) ?
+                        0.01 * region_config.sparse_infill_smooth_factor.value : 0.;
                 } else {
+                    params.smooth_factor = 0.;
                     // Orca: optional absolute direction for the top / bottom surfaces (-1 keeps the solid infill direction).
                     const bool top_layer_direction_set    = surface.is_top() && region_config.top_layer_direction.value >= 0.;
                     const bool bottom_layer_direction_set = surface.is_bottom() && region_config.bottom_layer_direction.value >= 0.;

@@ -2080,7 +2080,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "lateral_lattice_angle_2"
             || opt_key == "infill_overhang_angle"
             || opt_key == "gyroid_optimized"
-            || opt_key == "sparse_infill_strategy"
             || opt_key == "infill_complete_top") {
             steps.emplace_back(posInfill);
         } else if (opt_key == "sparse_infill_pattern"
@@ -2088,6 +2087,8 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "adaptive_infill_interior_density"
                    || opt_key == "adaptive_infill_gradient"
                    || opt_key == "sparse_infill_smooth_factor"
+                   // EdgeSlicer: bridge_over_infill() anchors internal bridges on the sparse infill lines, which the strategy changes.
+                   || opt_key == "sparse_infill_strategy"
                    || opt_key == "symmetric_infill_y_axis"
                    || opt_key == "infill_shift_step"
                    || opt_key == "sparse_infill_rotate_template"

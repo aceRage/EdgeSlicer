@@ -2161,24 +2161,22 @@ static std::string infill_strategy_gcode(const std::string &pattern, int multili
     return out;
 }
 
-TEST_CASE("Sparse infill strategy Default prints the infill of before the setting", "[Fill][InfillStrategy][EdgeInfillStrategy][slow]")
+// Identity of Default with the G-code of before the setting is checked by the G-code gate, not here:
+// init_print starts from the full default config, so a missing key is the same as "default".
+TEST_CASE("Sparse infill strategy Crossing differs from Default only for the octree patterns with multiline", "[Fill][InfillStrategy][EdgeInfillStrategy][slow]")
 {
     const std::string pattern   = GENERATE("grid", "triangles", "tri-hexagon", "cubic", "quartercubic", "adaptivecubic", "supportcubic");
     const int         multiline = GENERATE(1, 2, 3);
     CAPTURE(pattern, multiline);
 
-    const std::string absent      = infill_strategy_gcode(pattern, multiline, nullptr);
     const std::string by_default  = infill_strategy_gcode(pattern, multiline, "default");
-    REQUIRE(!absent.empty());
-    CHECK(by_default == absent);
+    REQUIRE(!by_default.empty());
     const std::string crossing = infill_strategy_gcode(pattern, multiline, "crossing");
-    if (pattern == "adaptivecubic" || pattern == "supportcubic") {
-        if (multiline == 2)
-            CHECK(crossing != by_default);
-        else if (multiline == 1)
-            CHECK(crossing == by_default);
-    } else
+    if ((pattern == "adaptivecubic" || pattern == "supportcubic") && multiline > 1)
+        CHECK(crossing != by_default);
+    else
         CHECK(crossing == by_default);
+    CHECK(infill_strategy_gcode(pattern, multiline, "non_crossing") != by_default);
 }
 
 TEST_CASE("Sparse infill strategy Default is crossing and not smoothable", "[Fill][InfillStrategy][EdgeInfillStrategy]")
