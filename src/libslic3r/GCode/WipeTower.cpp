@@ -1628,7 +1628,8 @@ float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &p
             const float rows  = std::floor(std::max(0.f, purge.prime_volume / line_area(pw) / flow) / row) + 1.f;
             const float purge_depth = rows * pw * flow * std::max(extra_spacing, 1.f);
             const float ram_depth   = purge.ramming_volume > EPSILON ?
-                                          std::max(1.f, std::ceil(purge.ramming_volume / line_area(ram_lw) / row)) * ram_lw * extra_spacing :
+                                          std::max(1.f, std::ceil(purge.ramming_volume / line_area(ram_lw) / row)) * ram_lw *
+                                                   (purge.ramming_step > 0.f ? purge.ramming_step : 1.f) * extra_spacing :
                                           0.f;
             bands[purge.category] += purge_depth + ram_depth;
             const float share = std::min(purge_depth, ram_depth);
@@ -1643,9 +1644,13 @@ float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &p
         for (const PurgeEstimate &purge : purges)
             widest_flow = std::max(widest_flow, purge.extra_flow);
         const float guard = std::max(0.f, pw * widest_flow - 0.5f * pw);
-        float       depth = pw; // m_wipe_tower_depth is the band total plus one perimeter width
+        // PR 2 (#1271 review (b)): one purge row more per band, as a margin for what the estimate does not mirror
+        // (layers thinner than the first one and layer_height, a forced wall filament, mixed nozzles). Per-object
+        // towers are placed beside their copy from this number.
+        const float margin = pw * widest_flow * std::max(extra_spacing, 1.f);
+        float       depth  = pw; // m_wipe_tower_depth is the band total plus one perimeter width
         for (const auto &[category, band] : bands)
-            depth += band + guard;
+            depth += band + guard + margin;
         return depth;
     }
     const float ncpw       = nozzle_change_perimeter_width(nozzle_diameter);
