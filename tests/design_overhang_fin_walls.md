@@ -88,6 +88,14 @@ and the tests all run it the same way.
      the shadow's long axis wherever a point of the shadow is more than half the spacing from the rim.
    - Sloped region: **rows downhill**, at the same spacing. Each row ends near the part, so its uphill
      end takes tines.
+   - Curved sloped region (added after PR 4, owner 2026-11-30: an inverted cone got parallel walls): when the
+     local step direction (the outward normal of the part's edge under each band) spreads over more than 25
+     degrees and opens out from the region (a cone, a round ledge, an arc, a part tipped on its edge), rows
+     follow the local downhill direction instead: seeds along the uphill rim at the spacing, each row straight
+     downhill from its seed, stopped where the direction turns 60 degrees, and cut back half the spacing from
+     rows kept before it where rows converge (halving order, so the long rows spread evenly round the rim).
+     Ridges and domes (directions closing in, e.g. a bore's ceiling) and straight slopes keep the placement
+     above, unchanged.
    - Rows shorter than 3 mm are dropped. A wall's foot gets the fin foot (`FOOT_HEIGHT`,
      `FOOT_GROWTH`), clipped by the part.
 4. **Painted.** A fin spot painted on a downward face (paint state `SUPPORT_FIN`) asks for a wall under
