@@ -4,10 +4,18 @@
 # and 2.6.0 behind XML_GE, so neither may be left to the default.
 # Edge (Snapmaker #590): EXPAT_LARGE_SIZE keeps the 64-bit position counters a 3MF model
 # file over 2 GB needs; the bundled copy this replaces set XML_LARGE_SIZE itself.
+set(_expat_c_flags_line "")
+if (MSVC)
+    # Orca #17596: UTF-8 quotes in random_rand_s.c comments can swallow a preprocessor line
+    # when MSVC reads the source using the system's legacy code page.
+    set(_expat_c_flags_line "-DCMAKE_C_FLAGS:STRING=${CMAKE_C_FLAGS} /utf-8")
+endif ()
+
 Snapmaker_Orca_add_cmake_project(EXPAT
     URL https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.gz
     URL_HASH SHA256=5466a341f9c692ef7a958a6881311be597f8e1ce345984cf78414f54793dea4c
     CMAKE_ARGS
+        "${_expat_c_flags_line}"
         -DBUILD_SHARED_LIBS=OFF
         -DEXPAT_SHARED_LIBS=OFF
         -DEXPAT_DTD=ON
