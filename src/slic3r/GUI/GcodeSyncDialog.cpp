@@ -40,7 +40,8 @@ namespace GcodeSyncUi {
 
 namespace {
 
-// App config section: "<printer>|<key>" -> "keep:<hash>" (Keep mine) or "seen:<hash>" (notified),
+// App config section: "<printer>|<key>" -> "keep:<hash>" (Keep mine), "seen:<hash>" (notified) or
+// "auto:<hash>" (applied automatically and notified; read by PresetBundle::load_presets for keep),
 // where <hash> is GcodeSync::text_hash of the system text the field was compared with.
 const char *SECTION = "gcode_sync";
 
@@ -197,10 +198,13 @@ void notify_at_startup()
         const Preset *parent = preset ? bundle->printers.get_preset_parent(*preset) : nullptr;
         if (parent == nullptr || !parent->config.has(ev.key))
             continue;
+        // Its own marker: an earlier "update available" notice for the same text must not hide
+        // that the update has now been applied.
         const std::string &parent_text = parent->config.opt_string(ev.key);
-        if (was_seen(ev.printer, ev.key, parent_text))
+        const std::string  mark        = "auto:" + GcodeSync::text_hash(parent_text);
+        if (wxGetApp().app_config == nullptr || stored(ev.printer, ev.key) == mark)
             continue;
-        mark_seen(ev.printer, ev.key, parent_text);
+        wxGetApp().app_config->set(SECTION, config_key(ev.printer, ev.key), mark);
         if (std::find(auto_applied.begin(), auto_applied.end(), ev.printer) == auto_applied.end())
             auto_applied.push_back(ev.printer);
     }

@@ -439,6 +439,22 @@ TEST_CASE("G-code sync: user printers at load", "[GcodeSync]")
         CHECK(bundle.gcode_sync_events.size() == 2);
         CHECK(read_text(tree.user_file("Edited Copy")) == edited_file_before);
     }
+
+    SECTION("with the preference on, a field the user chose to keep is not merged") {
+        app_config.set("gcode_sync_auto_apply", "true");
+        app_config.set("gcode_sync", "Edited Copy|machine_start_gcode", "keep:" + text_hash(tree.current));
+        bundle.load_presets(app_config, ForwardCompatibilitySubstitutionRule::EnableSilent);
+        CHECK(printer_named(bundle, "Edited Copy").config.opt_string("machine_start_gcode") == tree.edited);
+        REQUIRE(bundle.gcode_sync_events.size() == 1);
+        CHECK(bundle.gcode_sync_events[0].printer == "Stale Copy");
+    }
+
+    SECTION("a keep for an older system text does not hold back a newer one") {
+        app_config.set("gcode_sync_auto_apply", "true");
+        app_config.set("gcode_sync", "Edited Copy|machine_start_gcode", "keep:" + text_hash(tree.old_text));
+        bundle.load_presets(app_config, ForwardCompatibilitySubstitutionRule::EnableSilent);
+        CHECK(printer_named(bundle, "Edited Copy").config.opt_string("machine_start_gcode") == tree.current + "M117 my line\n");
+    }
 }
 
 TEST_CASE("G-code sync: system printers and their G-code are never touched", "[GcodeSync]")

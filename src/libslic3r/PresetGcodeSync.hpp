@@ -21,6 +21,7 @@
 // the texts it adds (D10).
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -135,10 +136,15 @@ struct LoadEvent
     Kind        kind = Kind::Followed;
 };
 
+// "Keep mine" for (printer, key, parent's current text): such a field is never merged automatically.
+using KeptFn = std::function<bool(const std::string &printer, const std::string &key, const std::string &parent_text)>;
+
 // Run on the printer collection after the user presets are loaded: stale fields follow the
-// parent (D4); with auto_apply_clean, clean merges are applied too. In memory only: no file is
-// written. The edited copy of the selected preset is kept in step when it holds the same text.
-std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &history, bool auto_apply_clean);
+// parent (D4); with auto_apply_clean, clean merges are applied too, except fields the user chose
+// to keep (is_kept). In memory only: no file is written. The edited copy of the selected preset is
+// kept in step when it holds the same text.
+std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &history, bool auto_apply_clean,
+                                     const KeptFn &is_kept = KeptFn());
 
 } // namespace GcodeSync
 } // namespace Slic3r

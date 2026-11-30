@@ -193,6 +193,8 @@ public:
     // "gcode_sync_auto_apply", read by load_presets()), and what the last load changed in memory.
     const GcodeSync::History*         gcode_history               = nullptr;
     bool                              gcode_sync_auto_apply_clean = false;
+    // The app config's "gcode_sync" section ("<printer>|<key>" -> "keep:<hash>" ...), read by load_presets().
+    std::map<std::string, std::string> gcode_sync_marks;
     std::vector<GcodeSync::LoadEvent> gcode_sync_events;
     PresetsConfigSubstitutions load_user_presets(AppConfig &config, std::map<std::string, std::map<std::string, std::string>>& my_presets, ForwardCompatibilitySubstitutionRule rule);
     // What import_presets() left out besides the presets the user chose not to overwrite.

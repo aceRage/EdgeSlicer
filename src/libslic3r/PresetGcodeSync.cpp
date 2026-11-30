@@ -499,7 +499,7 @@ std::vector<FieldStatus> check_config(const DynamicPrintConfig &config, const Pr
     return out;
 }
 
-std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &history, bool auto_apply_clean)
+std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &history, bool auto_apply_clean, const KeptFn &is_kept)
 {
     std::vector<LoadEvent> events;
     Preset &edited = printers.get_edited_preset();
@@ -519,7 +519,8 @@ std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &
                 ev.kind   = LoadEvent::Kind::Followed;
                 BOOST_LOG_TRIVIAL(warning) << "G-code sync: " << preset.name << ": " << st.key
                                            << " is an earlier system text, unedited; it follows " << parent->name << " now";
-            } else if (auto_apply_clean && st.state == State::UpdateAvailable && st.clean) {
+            } else if (auto_apply_clean && st.state == State::UpdateAvailable && st.clean &&
+                       !(is_kept && is_kept(preset.name, st.key, st.parent_text))) {
                 new_value = st.merged;
                 ev.kind   = LoadEvent::Kind::AutoMerged;
                 BOOST_LOG_TRIVIAL(warning) << "G-code sync: " << preset.name << ": " << st.key << ": applied the " << st.edge_lines
