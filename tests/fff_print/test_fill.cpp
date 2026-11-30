@@ -23,6 +23,7 @@
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Geometry.hpp"
+#include "libslic3r/IntersectionPoints.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/SVG.hpp"
@@ -1918,6 +1919,9 @@ struct SparseInfillShape {
     size_t reversals { 0 };
     size_t path_count { 0 };
     double length { 0. };
+    // Orca #17645: digest of every point in the order it is printed. The counts above all survive the same
+    // extrusions being joined into different polylines, so only this tells two such fills apart.
+    uint64_t sequence { 14695981039346656037ull };
 };
 
 static SparseInfillShape sparse_infill_shape(const Print &print)
@@ -1930,6 +1934,9 @@ static SparseInfillShape sparse_infill_shape(const Print &print)
         const Points &pts = path.polyline.points;
         ++shape.path_count;
         shape.point_count += pts.size();
+        for (const Point &pt : pts)
+            for (const coord_t coordinate : { pt.x(), pt.y() })
+                shape.sequence = (shape.sequence ^ uint64_t(coordinate)) * 1099511628211ull;
         for (size_t i = 1; i < pts.size(); ++i)
             shape.length += (pts[i] - pts[i - 1]).cast<double>().norm();
         for (size_t i = 1; i + 1 < pts.size(); ++i) {
@@ -2027,31 +2034,173 @@ TEST_CASE("Cross hatch infill rounds its transition layers with the smooth facto
 
 // EdgeSlicer: upstream's "Trapezoidal grid infill rounds its corners only with more than one line"
 // needs the trapezoidal multiline form from #11435 (Clipper2 multiline infill), which we do not carry.
-// Here Grid is not smoothable at any line count, and the option must not change it.
-TEST_CASE("Grid infill is not smoothed without the trapezoidal multiline form", "[Fill][Smoothing]")
+// EdgeSlicer: the Default strategy keeps the crossing lines at every line count, so only Non-crossing rounds them.
+TEST_CASE("Trapezoidal infill rounds its corners only with the non-crossing strategy", "[Fill][Smoothing][InfillStrategy]")
 {
     CHECK_FALSE(is_smoothable_infill_pattern(ipGrid, 1));
     CHECK_FALSE(is_smoothable_infill_pattern(ipGrid, 2));
-    CHECK_FALSE(is_smoothable_infill_pattern(ipTriangles, 2));
-    CHECK_FALSE(is_smoothable_infill_pattern(ipStars, 2));
-    auto shape_for = [](int multiline, const std::string &smooth_factor) {
+    CHECK_FALSE(is_smoothable_infill_pattern(ipTriangles, 2, InfillStrategy::Crossing));
+    CHECK(is_smoothable_infill_pattern(ipStars, 1, InfillStrategy::NonCrossing));
+    CHECK(is_smoothable_infill_pattern(ipCubic, 2, InfillStrategy::NonCrossing));
+    CHECK_FALSE(is_smoothable_infill_pattern(ipAdaptiveCubic, 2, InfillStrategy::NonCrossing));
+
+    const std::string pattern = GENERATE("grid", "quartercubic");
+    const auto [multiline, strategy, non_crossing] = GENERATE(table<int, std::string, bool>({ { 2, "default", false },
+                                                                                              { 1, "default", false },
+                                                                                              { 1, "non_crossing", true },
+                                                                                              { 2, "non_crossing", true },
+                                                                                              { 2, "crossing", false } }));
+    CAPTURE(pattern, multiline, strategy);
+    auto shape_for = [&pattern, multiline = multiline, strategy = strategy](const std::string &smooth_factor) {
         Print print;
         Slic3r::Test::init_and_process_print({Slic3r::make_cube(20, 20, 20)}, print,
-                                            {{"sparse_infill_pattern", "grid"},
+                                            {{"sparse_infill_pattern", pattern},
                                              {"sparse_infill_density", "20%"},
                                              {"fill_multiline", multiline},
+                                             {"sparse_infill_strategy", strategy},
                                              {"sparse_infill_smooth_factor", smooth_factor},
                                              {"layer_height", 0.2}});
         return sparse_infill_shape(print);
     };
-    for (const int multiline : {1, 2}) {
-        CAPTURE(multiline);
-        const SparseInfillShape sharp  = shape_for(multiline, "0%");
-        const SparseInfillShape smooth = shape_for(multiline, "100%");
-        REQUIRE(sharp.point_count > 0);
-        CHECK(smooth.point_count == sharp.point_count);
-        CHECK(smooth.length == sharp.length);
+
+    const SparseInfillShape sharp  = shape_for("0%");
+    const SparseInfillShape smooth = shape_for("100%");
+    REQUIRE(sharp.point_count > 0);
+    if (non_crossing) {
+        CHECK(smooth.point_count > sharp.point_count);
+        CHECK(smooth.sharp_turns < sharp.sharp_turns);
+        CHECK(smooth.length < sharp.length);
+    } else {
+        // Crossing lines are straight, with no corner of their own.
+        CHECK(smooth.sequence == sharp.sequence);
     }
+}
+
+// Orca #17645. EdgeSlicer: Default crosses at every line count; only Non-crossing turns back.
+TEST_CASE("Sparse infill strategy makes the lines cross or turn back where they meet", "[Fill][InfillStrategy][slow]")
+{
+    const std::string pattern   = GENERATE("grid", "triangles", "tri-hexagon", "cubic", "quartercubic", "adaptivecubic", "supportcubic");
+    const int         multiline = GENERATE(1, 2);
+    const std::string strategy  = GENERATE("default", "crossing", "non_crossing");
+    CAPTURE(pattern, multiline, strategy);
+
+    Print print;
+    Slic3r::Test::init_and_process_print({Slic3r::make_cube(20, 20, 20)}, print,
+                                        {{"sparse_infill_pattern", pattern},
+                                         {"sparse_infill_density", "20%"},
+                                         {"fill_multiline", multiline},
+                                         {"sparse_infill_strategy", strategy},
+                                         // The bare pattern, without connections along the boundary.
+                                         {"infill_anchor", 0},
+                                         {"infill_anchor_max", 0},
+                                         {"layer_height", 0.3}});
+
+    size_t layers = 0, crossing_layers = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        Polylines printed;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                if (entity->role() == erInternalInfill)
+                    entity->collect_polylines(printed);
+        if (printed.empty())
+            continue;
+        ++layers;
+        if (!get_intersections(to_lines(printed)).empty())
+            ++crossing_layers;
+    }
+    REQUIRE(layers > 0);
+    if (strategy == "non_crossing")
+        CHECK(crossing_layers == 0);
+    else
+        CHECK(crossing_layers > 0);
+}
+
+TEST_CASE("Sparse infill strategy leaves the patterns without one unchanged", "[Fill][InfillStrategy]")
+{
+    const std::string pattern   = GENERATE("gyroid", "honeycomb");
+    const int         multiline = GENERATE(1, 2);
+    CAPTURE(pattern, multiline);
+    auto shape_for = [&pattern, multiline](const std::string &strategy) {
+        Print print;
+        Slic3r::Test::init_and_process_print({Slic3r::make_cube(20, 20, 20)}, print,
+                                            {{"sparse_infill_pattern", pattern},
+                                             {"sparse_infill_density", "20%"},
+                                             {"fill_multiline", multiline},
+                                             {"sparse_infill_strategy", strategy},
+                                             {"layer_height", 0.3}});
+        return sparse_infill_shape(print);
+    };
+
+    const SparseInfillShape reference = shape_for("default");
+    REQUIRE(reference.point_count > 0);
+    CHECK(shape_for("crossing").sequence == reference.sequence);
+    CHECK(shape_for("non_crossing").sequence == reference.sequence);
+}
+
+// EdgeSlicer: the Default strategy is EdgeSlicer's infill from before the setting existed, so a project without the
+// key and one with it on Default print the same G-code. Crossing prints the same as Default except on the octree
+// patterns with more than one line, where it takes upstream's parallel copies instead of our multiline walls.
+static std::string infill_strategy_gcode(const std::string &pattern, int multiline, const char *strategy)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"sparse_infill_pattern", pattern},
+                                   {"sparse_infill_density", "20%"},
+                                   {"fill_multiline", multiline},
+                                   {"layer_height", 0.3}});
+    if (strategy)
+        config.set_deserialize_strict({{"sparse_infill_strategy", strategy}});
+    else
+        config.erase("sparse_infill_strategy");
+    const std::string gcode = Slic3r::Test::slice({Slic3r::make_cube(20, 20, 20)}, config);
+    // Without the comments, which list the settings.
+    std::istringstream in(gcode);
+    std::string        out, line;
+    while (std::getline(in, line))
+        if (const std::string moves = line.substr(0, line.find(';')); !moves.empty())
+            out += moves + '\n';
+    return out;
+}
+
+TEST_CASE("Sparse infill strategy Default prints the infill of before the setting", "[Fill][InfillStrategy][EdgeInfillStrategy][slow]")
+{
+    const std::string pattern   = GENERATE("grid", "triangles", "tri-hexagon", "cubic", "quartercubic", "adaptivecubic", "supportcubic");
+    const int         multiline = GENERATE(1, 2, 3);
+    CAPTURE(pattern, multiline);
+
+    const std::string absent      = infill_strategy_gcode(pattern, multiline, nullptr);
+    const std::string by_default  = infill_strategy_gcode(pattern, multiline, "default");
+    REQUIRE(!absent.empty());
+    CHECK(by_default == absent);
+    const std::string crossing = infill_strategy_gcode(pattern, multiline, "crossing");
+    if (pattern == "adaptivecubic" || pattern == "supportcubic") {
+        if (multiline == 2)
+            CHECK(crossing != by_default);
+        else if (multiline == 1)
+            CHECK(crossing == by_default);
+    } else
+        CHECK(crossing == by_default);
+}
+
+TEST_CASE("Sparse infill strategy Default is crossing and not smoothable", "[Fill][InfillStrategy][EdgeInfillStrategy]")
+{
+    for (const InfillPattern pattern : { ipGrid, ipTriangles, ipStars, ipCubic, ipQuarterCubic, ipAdaptiveCubic, ipSupportCubic }) {
+        CAPTURE(int(pattern));
+        CHECK(has_infill_strategy(pattern));
+        for (const int multiline : { 1, 2, 3, 5 }) {
+            CAPTURE(multiline);
+            CHECK_FALSE(is_non_crossing_strategy(InfillStrategy::Default, multiline));
+            CHECK_FALSE(is_non_crossing_strategy(InfillStrategy::Crossing, multiline));
+            CHECK(is_non_crossing_strategy(InfillStrategy::NonCrossing, multiline));
+            CHECK_FALSE(is_smoothable_infill_pattern(pattern, multiline, InfillStrategy::Default));
+            CHECK_FALSE(is_smoothable_infill_pattern(pattern, multiline, InfillStrategy::Crossing));
+        }
+    }
+    CHECK_FALSE(has_infill_strategy(ipGyroid));
+    CHECK_FALSE(has_infill_strategy(ipHoneycomb));
+    CHECK_FALSE(has_infill_strategy(ipRectilinear));
+    // The setting defaults to Default.
+    const DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    CHECK(config.opt_enum<InfillStrategy>("sparse_infill_strategy") == InfillStrategy::Default);
 }
 
 TEST_CASE("3D honeycomb infill rounds its octahedral waves with the smooth factor", "[Fill][Smoothing]")
