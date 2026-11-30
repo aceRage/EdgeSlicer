@@ -6535,8 +6535,9 @@ void TabFilament::build()
         optgroup->append_single_option_line("filament_soluble");
         // BBS
         optgroup->append_single_option_line("filament_is_support");
-        // Orca #10780 (Bambu Studio Tab.cpp): developer mode only.
-        optgroup->append_single_option_line("filament_adhesiveness_category");
+        // Orca #10780 (Bambu Studio Tab.cpp). Edge D10 (Type 2 material blocks): Advanced mode, so users can merge
+        // or split the categories "Separate materials" bands by; same help page as that option.
+        optgroup->append_single_option_line("filament_adhesiveness_category", "multimaterial_settings_prime_tower");
         // Bambu Studio 02.09.01.70 Tab.cpp:4804: read by Process > Others > Reduce infill retraction = Auto.
         optgroup->append_single_option_line("filament_metal_stickiness");
         //optgroup->append_single_option_line("filament_colour");
