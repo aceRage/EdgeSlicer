@@ -119,6 +119,10 @@ DynamicPrintConfig machine_config(const Machine &m, std::initializer_list<Config
         { "gcode_comments", 0 },
         // These cases are about the Edge options; Bambu's own switch (on in the H2D presets) would take them over.
         { "enable_tower_interface_features", 0 },
+        // The U1 profile turns Type 2 material blocks on (#1270). Banded, this plate lays every purge on its own
+        // material, so no change is an interface (D8, test_wipe_tower2_blocks.cpp). These cases test the interface
+        // itself, on the old-filament trigger.
+        { "wipe_tower_material_blocks", 0 },
     });
     if (m.generic)
         cfg.set_deserialize_strict({ { "printer_model", "Generic" } });
