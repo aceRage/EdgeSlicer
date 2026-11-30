@@ -570,6 +570,11 @@ void AppConfig::set_defaults()
         set_bool("keep_printer_on_open", true);
     }
 
+    // Sidebar filament lists leave out an "@System" library filament the printer has its own preset of.
+    if (get("hide_generic_filament_dupes").empty()) {
+        set_bool("hide_generic_filament_dupes", true);
+    }
+
     if (get("prefer_last_print_profile").empty()) {
         set_bool("prefer_last_print_profile", true);
     }
