@@ -273,6 +273,7 @@ set(SLIC3R_GUI_SOURCES
     #GUI/Gizmos/GLGizmoText.hpp
     GUI/GLCanvas3D.cpp
     GUI/GLCanvas3D.hpp
+    GUI/RightUpSelect.hpp
     GUI/SequentialPrintClearance.hpp
     GUI/GLModel.cpp
     GUI/GLModel.hpp
@@ -831,6 +832,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Search.hpp
     GUI/Selection.cpp
     GUI/Selection.hpp
+    GUI/SelectedSingleInstance.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
     GUI/SelectMachinePop.cpp

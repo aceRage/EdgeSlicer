@@ -51,6 +51,7 @@ add_executable(${_TEST_NAME}_tests
     web_load_retry_tests.cpp
     webview2_args_tests.cpp
     webview2_userdata_tests.cpp
+    webview_pending_load_tests.cpp
     device_page_load_tests.cpp
     flutter_web_bundle_tests.cpp
     home_tab_tests.cpp
@@ -115,6 +116,7 @@ add_executable(${_TEST_NAME}_tests
     hms_actions_tests.cpp
     remote_error_actions_tests.cpp
     plate_focus_hide_tests.cpp
+    dialog_work_area_tests.cpp
     gizmo_volume_refs_tests.cpp
     camera_projection_type_tests.cpp
     plate_print_slots_tests.cpp
@@ -160,6 +162,8 @@ add_executable(${_TEST_NAME}_tests
     filament_commands_tests.cpp
     ams_dual_layout_tests.cpp
     gizmo_selection_object_tests.cpp
+    right_up_select_tests.cpp
+    selected_single_instance_tests.cpp
     emboss_picking_tests.cpp
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp
