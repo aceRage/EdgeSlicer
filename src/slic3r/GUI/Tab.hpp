@@ -40,6 +40,7 @@
 #include "ConfigManipulation.hpp"
 #include "OptionsGroup.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetGcodeSync.hpp"
 //BBS: GUI refactor
 #include "Notebook.hpp"
 #include "ParamsPanel.hpp"
@@ -901,6 +902,20 @@ private:
     wxSizer*            sound_create_widget(wxWindow* parent, bool end);
     void                update_sound_widgets();
     void                edit_sound(bool end);
+    // Under each Machine G-code field of a copied printer: how it compares with the system printer's
+    // G-code (tests/design_printer_gcode_sync.md), "Compare with system" and "Review update".
+    struct GcodeSyncLine
+    {
+        wxStaticText *status  = nullptr;
+        wxWindow     *compare = nullptr;
+        wxWindow     *review  = nullptr;
+    };
+    std::map<std::string, GcodeSyncLine> m_gcode_sync_lines; // G-code key -> its line
+    // G-code key -> (signature of the compared texts, the result), so a value change elsewhere does not re-run the diff.
+    std::map<std::string, std::pair<std::string, GcodeSync::FieldStatus>> m_gcode_sync_cache;
+    wxSizer*            gcode_sync_create_widget(wxWindow* parent, const std::string& key);
+    void                update_gcode_sync_widgets();
+    const GcodeSync::FieldStatus* gcode_sync_status(const std::string& key);
     // Per-nozzle process P5: under each extruder's Rack nozzle diameters, what is wrong with the text (or nothing).
     std::map<size_t, std::pair<wxWeakRef<wxTextCtrl>, wxWeakRef<wxStaticText>>> m_rack_controls; // extruder -> (text box, problem)
     void                update_rack_error(size_t extruder, const std::string& text);

@@ -98,6 +98,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/FillBedDialog.hpp
     GUI/HeightPatternDialog.cpp
     GUI/HeightPatternDialog.hpp
+    GUI/GcodeSyncDialog.cpp
+    GUI/GcodeSyncDialog.hpp
     GUI/StartupSoundDialog.cpp
     GUI/StartupSoundDialog.hpp
     GUI/GUI_ObjectHeightPattern.cpp

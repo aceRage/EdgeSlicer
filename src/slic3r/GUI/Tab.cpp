@@ -58,6 +58,7 @@
 #include "UnsavedChangesDialog.hpp"
 #include "SavePresetDialog.hpp"
 #include "EditGCodeDialog.hpp"
+#include "GcodeSyncDialog.hpp"
 #include "MsgDialog.hpp"
 #include "Notebook.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
@@ -7863,6 +7864,13 @@ void TabPrinter::build_fff()
     const int gcode_field_height = 15; // 150
     const int notes_field_height = 25; // 250
     page = add_options_page(L("Machine G-code"), "custom-gcode_gcode"); // ORCA: icon only visible on placeholders
+        // Under each field: how a copied printer's G-code compares with its system printer's.
+        auto add_gcode_sync_line = [this](ConfigOptionsGroupShp group, const std::string &key) {
+            Line line = Line{ "", "" };
+            line.full_width = 1;
+            line.widget = [this, key](wxWindow* parent) { return gcode_sync_create_widget(parent, key); };
+            group->append_line(line);
+        };
         optgroup = page->new_optgroup(L("File header G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
             validate_custom_gcode_cb(this, optgroup_title, opt_key, value);
@@ -7873,6 +7881,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = 8;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "file_start_gcode");
 
         optgroup = page->new_optgroup(L("Machine start G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7885,6 +7894,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "machine_start_gcode");
         {
             // Startup sound (tests/design_startup_sounds.md): a MIDI file -> the M1006 tune above.
             Line startup_sound_line = Line{ "", "" };
@@ -7904,6 +7914,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "machine_end_gcode");
         {
             // Ending sound: the same, for the M1006 tune in the end G-code above.
             Line ending_sound_line = Line{ "", "" };
@@ -7922,6 +7933,7 @@ void TabPrinter::build_fff()
         option.opt.is_code    = true;
         option.opt.height     = gcode_field_height; // 150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "printing_by_object_gcode");
 
 
         optgroup = page->new_optgroup(L("Before layer change G-code"),"param_gcode", 0);
@@ -7934,6 +7946,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "before_layer_change_gcode");
 
         optgroup = page->new_optgroup(L("Layer change G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7945,6 +7958,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "layer_change_gcode");
 
         optgroup = page->new_optgroup(L("Timelapse G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7956,6 +7970,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "time_lapse_gcode");
 
         optgroup = page->new_optgroup(L("Change filament G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7967,6 +7982,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "change_filament_gcode");
 
         optgroup = page->new_optgroup(L("Change extrusion role G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key &opt_key, const boost::any &value) {
@@ -7978,6 +7994,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "change_extrusion_role_gcode");
 
         optgroup = page->new_optgroup(L("Pause G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7988,6 +8005,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "machine_pause_gcode");
 
         optgroup = page->new_optgroup(L("Template Custom G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7998,6 +8016,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "template_custom_gcode");
 
     page = add_options_page(L("Notes"), "custom-gcode_note"); // ORCA: icon only visible on placeholders
         optgroup = page->new_optgroup(L("Notes"), "note", 0);
@@ -8801,6 +8820,7 @@ void TabPrinter::clear_pages()
     m_rate_note = nullptr;
     m_sound_btn[0] = m_sound_btn[1] = nullptr;
     m_sound_note[0] = m_sound_note[1] = nullptr;
+    m_gcode_sync_lines.clear();
 }
 
 static const char* sound_gcode_key(bool end) { return end ? "machine_end_gcode" : "machine_start_gcode"; }
@@ -8843,6 +8863,90 @@ void TabPrinter::update_sound_widgets()
             m_sound_note[i]->Show(show);
         if (wxWindow* parent = m_sound_btn[i]->GetParent())
             parent->Layout();
+    }
+}
+
+wxSizer* TabPrinter::gcode_sync_create_widget(wxWindow* parent, const std::string& key)
+{
+    const int em = em_unit(parent);
+    auto* hsizer = new wxBoxSizer(wxHORIZONTAL);
+    GcodeSyncLine line;
+    line.status = new wxStaticText(parent, wxID_ANY, wxEmptyString);
+    line.status->SetFont(wxGetApp().normal_font());
+    hsizer->Add(line.status, 1, wxALIGN_CENTER_VERTICAL | wxTOP | wxRIGHT, em / 2);
+
+    auto* compare = new Button(parent, _L("Compare with system") + dots);
+    compare->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    compare->SetToolTip(_L("Show this G-code side by side with the system printer's G-code"));
+    compare->Bind(wxEVT_BUTTON, [this, key](wxCommandEvent&) {
+        if (const GcodeSync::FieldStatus* st = gcode_sync_status(key))
+            GcodeSyncUi::compare_with_system(this, m_presets->get_edited_preset().name, *st);
+    });
+    hsizer->Add(compare, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxRIGHT, em / 2);
+    line.compare = compare;
+
+    auto* review = new Button(parent, _L("Review update") + dots);
+    review->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    review->SetToolTip(_L("Merge the system printer's newer G-code into yours, keep yours, or use the system G-code"));
+    review->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        const std::string name = m_presets->get_edited_preset().name;
+        // Not from inside the button's own event: review() may reload this page.
+        wxGetApp().CallAfter([name] { GcodeSyncUi::review(wxGetApp().mainframe, name); });
+    });
+    hsizer->Add(review, 0, wxALIGN_CENTER_VERTICAL | wxTOP, em / 2);
+    line.review = review;
+
+    m_gcode_sync_lines[key] = line;
+    update_gcode_sync_widgets();
+    return hsizer;
+}
+
+// The status of one field of the edited printer against its system parent, or nullptr when the
+// printer is not a copy of a system printer. Classified again only when one of the texts changed.
+const GcodeSync::FieldStatus* TabPrinter::gcode_sync_status(const std::string& key)
+{
+    if (m_config == nullptr || !m_config->has(key))
+        return nullptr;
+    const Preset& edited = m_presets->get_edited_preset();
+    const Preset* parent = edited.is_user() ? m_presets->get_preset_parent(edited) : nullptr;
+    if (parent == nullptr || !parent->is_system || !parent->config.has(key))
+        return nullptr;
+    const std::string& user_text   = m_config->opt_string(key);
+    const std::string& parent_text = parent->config.opt_string(key);
+    const std::string  signature   = parent->name + "|" + GcodeSync::text_hash(user_text) + "|" + GcodeSync::text_hash(parent_text) +
+                                    "|" + std::to_string(user_text.size()) + "|" + std::to_string(parent_text.size());
+    auto it = m_gcode_sync_cache.find(key);
+    if (it == m_gcode_sync_cache.end() || it->second.first != signature) {
+        const std::string vendor = parent->vendor ? parent->vendor->id : std::string();
+        GcodeSync::FieldStatus st = GcodeSync::classify(key, user_text, parent_text,
+                                                        GcodeSyncUi::history().texts(vendor, parent->name, key));
+        it = m_gcode_sync_cache.insert_or_assign(key, std::make_pair(signature, std::move(st))).first;
+    }
+    return &it->second.second;
+}
+
+void TabPrinter::update_gcode_sync_widgets()
+{
+    for (auto& [key, line] : m_gcode_sync_lines) {
+        if (line.status == nullptr || line.compare == nullptr || line.review == nullptr)
+            continue;
+        const GcodeSync::FieldStatus* st = gcode_sync_status(key);
+        const bool show         = st != nullptr;
+        const bool show_compare = show && st->state != GcodeSync::State::Follows;
+        const bool show_review  = show && st->state == GcodeSync::State::UpdateAvailable;
+        const wxString text     = show ? GcodeSyncUi::state_text(*st, GcodeSyncUi::is_kept(m_presets->get_edited_preset().name, *st))
+                                       : wxString();
+        bool changed = false;
+        if (line.status->GetLabel() != text) {
+            line.status->SetLabel(text);
+            changed = true;
+        }
+        changed |= line.status->Show(show);
+        changed |= line.compare->Show(show_compare);
+        changed |= line.review->Show(show_review);
+        if (changed)
+            if (wxWindow* parent = line.status->GetParent())
+                parent->Layout();
     }
 }
 
@@ -9174,6 +9278,7 @@ void TabPrinter::toggle_options()
     // Per-nozzle process P7: so do the project nozzle size pickers.
     update_project_nozzle_sizes();
     update_sound_widgets();
+    update_gcode_sync_widgets();
 
     //BBS: whether the preset is Bambu Lab printer
     bool is_BBL_printer = false;
