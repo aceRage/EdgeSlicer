@@ -230,9 +230,11 @@ add_executable(${_TEST_NAME}_tests
 	test_minimum_spanning_tree.cpp
 	test_gltf.cpp
 	test_obj_color_match.cpp
+	test_obj_decimal_comma.cpp
 	test_scale_to_volume.cpp
 	test_slice_compare.cpp
 	test_stl.cpp
+	test_support_activity.cpp
 	test_support_set.cpp
 	test_support_interlock.cpp
 	test_startup_sound.cpp

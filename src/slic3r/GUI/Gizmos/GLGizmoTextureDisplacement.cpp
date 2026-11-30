@@ -565,7 +565,11 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
     // Hide the real volume only when something is actually going to be drawn in its place; otherwise
     // put it back. Getting this wrong leaves an invisible model, so it is decided once, here, rather
     // than per branch below.
-    m_parent.toggle_model_objects_visibility(true);
+    m_parent.toggle_model_objects_visibility(
+        true,
+        m_c->selection_info()->model_object(),
+        m_c->selection_info()->get_active_instance()
+    );
     if (use_shaded || use_true_preview) {
         if (ModelVolume *mv = texture_volume())
             m_parent.toggle_model_objects_visibility(false, m_c->selection_info()->model_object(),
@@ -657,6 +661,16 @@ bool GLGizmoTextureDisplacement::on_mouse(const wxMouseEvent &mouse_event)
                     mouse_event.LeftUp() || mouse_event.RightUp()))
         m_paint_overlay_dirty = true;
     return handled;
+}
+
+bool GLGizmoTextureDisplacement::gizmo_event(SLAGizmoEventType action, const Vec2d &mouse_position, bool shift_down, bool alt_down, bool control_down)
+{
+    // No brush is shown in these modes, so Ctrl + wheel has nothing to resize: let the canvas zoom.
+    if ((m_seam_edit_mode || m_adjust_texture_mode) &&
+        (action == SLAGizmoEventType::MouseWheelUp || action == SLAGizmoEventType::MouseWheelDown))
+        return false;
+
+    return GLGizmoPainterBase::gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
 }
 
 bool GLGizmoTextureDisplacement::on_mouse_seam(const wxMouseEvent &mouse_event)

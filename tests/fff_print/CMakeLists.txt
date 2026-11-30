@@ -76,6 +76,7 @@ add_executable(${_TEST_NAME}_tests
 	test_spiral_vase_bottom.cpp
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
+	test_brim_filament.cpp
 	test_support_material.cpp
 	test_support_overhang_highlight.cpp
 	test_tree_support_fixes.cpp

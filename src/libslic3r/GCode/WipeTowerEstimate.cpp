@@ -17,6 +17,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <sstream>
 
 namespace Slic3r {
 
@@ -210,40 +211,68 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     }
 
     // Edge (Type 2 material blocks, wipe_tower_material_blocks): WipeTower2 bands the tower by adhesiveness category
-    // when the plate's filaments span two or more of them, except where PR 1 keeps today's plan (single extruder
-    // multi-material, no sparse layers, sparse layer combination, per-object towers, a final purge that rams). Each
-    // filament's prime volume and ram, by category. Not mirrored: Local-Z / mixed colour sublayer changes (they depend
-    // on the objects) and a final purge whose ramming depends on the plate's last filament: the estimate stays banded
-    // there, an overstatement, never an understatement.
+    // when the filaments (the plate's, or a copy's for its own tower) span two or more of them. Each filament's purge
+    // and ram, by category. Not mirrored: Local-Z / mixed colour sublayer changes (they depend on the objects; the
+    // tower is not banded there): the estimate stays banded, an overstatement, never an understatement. The end-of-print
+    // unload rams at most what the last filament rams at a tool change, which its band already holds.
     std::vector<WipeTower::PurgeEstimate> type2_bands;
-    const bool per_object_towers = opt_bool("prime_tower_per_object") &&
-                                   opt_enum("print_sequence", int(PrintSequence::ByLayer)) == int(PrintSequence::ByObject) &&
-                                   !opt_bool("spiral_mode");
-    if (!type1 && filaments_cnt > 1 && opt_bool("wipe_tower_material_blocks") && !opt_bool("single_extruder_multi_material") &&
-        !opt_bool("wipe_tower_no_sparse_layers") && !opt_bool("wipe_tower_sparse_layers_combination") && !per_object_towers) {
+    if (!type1 && filaments_cnt > 1 && opt_bool("wipe_tower_material_blocks")) {
+        const bool   semm         = opt_bool("single_extruder_multi_material");
+        const bool   printer_rams = opt_bool("enable_filament_ramming");
         const auto  *ramming_bits = dynamic_cast<const ConfigOptionBools *>(option_of(config, "filament_multitool_ramming"));
+        const auto  *ramming_pars = dynamic_cast<const ConfigOptionStrings *>(option_of(config, "filament_ramming_parameters"));
         const double ram_ratio    = opt_float("ramming_line_width_ratio");
         const double extra_flow   = opt_float("wipe_tower_extra_flow") / 100.;
+        // SEMM purges the flush matrix (Print::_make_wipe_tower()): at most the largest flush into the filament from
+        // another one of these filaments, times the multiplier, never less than its minimal purge.
+        std::vector<float> flush_into(filaments_cnt, float(prime_volume));
+        if (semm_flush) {
+            const auto *matrix_opt = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "flush_volumes_matrix"));
+            const auto *mult_opt   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "flush_multiplier"));
+            const auto *mult_f     = dynamic_cast<const ConfigOptionFloat *>(option_of(config, "flush_multiplier"));
+            const double scale     = mult_opt != nullptr && !mult_opt->values.empty() ? mult_opt->get_at(0) : mult_f != nullptr ? mult_f->value : 1.;
+            const std::vector<float> matrix = matrix_opt != nullptr ? WipeTower2::fold_flush_volumes_matrix(config, matrix_opt->values) :
+                                                                      std::vector<float>();
+            const size_t n = size_t(std::sqrt(double(matrix.size())) + EPSILON);
+            for (size_t j = 0; j < filaments_cnt; ++j) {
+                float most = 0.f;
+                for (size_t i = 0; i < filaments_cnt; ++i)
+                    if (i != j && filament_ids[i] < n && filament_ids[j] < n)
+                        most = std::max(most, float(matrix[filament_ids[i] * n + filament_ids[j]] * scale));
+                flush_into[j] = std::max(most, float(float_at("filament_minimal_purge_on_wipe_tower", filament_ids[j], 0.)));
+            }
+        }
         std::set<int> categories;
-        // WipeTower2 falls back when the final purge rams: certain when the printer rams and every filament does.
-        bool every_filament_rams = true;
         for (size_t i = 0; i < filaments_cnt; ++i) {
             const unsigned int                 id   = filament_ids[i];
             const TowerInterface::FilamentKind kind = TowerInterface::filament_kind(config, id);
             WipeTower::PurgeEstimate           purge;
-            purge.prime_volume       = float(prime_volume);
+            purge.prime_volume       = flush_into[i];
             purge.category           = WipeTower::adhesiveness_category(int_at("filament_adhesiveness_category", id, 0), kind.type, kind.is_support);
             purge.ramming_line_width = float(nozzle_diameter * 1.25 * (ram_ratio > 0. ? ram_ratio : 1.));
             purge.extra_flow         = float(extra_flow > EPSILON ? extra_flow : 1.);
-            const double ram_volume  = float_at("filament_multitool_ramming_volume", id, 0.);
-            const bool   rams        = ramming_bits != nullptr && !ramming_bits->values.empty() && ramming_bits->get_at(id) &&
-                                float_at("filament_multitool_ramming_flow", id, 0.) > 0. && ram_volume > 0.;
-            purge.ramming_volume     = rams ? float(ram_volume) : 0.f;
+            if (semm) {
+                // WipeTower2::set_extruder(): "<width %> <step %> <speed per 0.25 s>...", rammed with the printer's ramming on.
+                if (printer_rams && ramming_pars != nullptr && !ramming_pars->values.empty()) {
+                    std::istringstream stream(ramming_pars->get_at(id));
+                    float              width_pct = 100.f, step_pct = 100.f, speed = 0.f, sum = 0.f;
+                    stream >> width_pct >> step_pct;
+                    while (stream >> speed)
+                        sum += speed;
+                    purge.ramming_volume     = 0.25f * sum;
+                    purge.ramming_line_width = float(nozzle_diameter * 1.25 * width_pct / 100.);
+                    purge.ramming_step       = step_pct / 100.f;
+                }
+            } else {
+                const double ram_volume = float_at("filament_multitool_ramming_volume", id, 0.);
+                const bool   rams       = ramming_bits != nullptr && !ramming_bits->values.empty() && ramming_bits->get_at(id) &&
+                                  float_at("filament_multitool_ramming_flow", id, 0.) > 0. && ram_volume > 0.;
+                purge.ramming_volume    = rams ? float(ram_volume) : 0.f;
+            }
             type2_bands.push_back(purge);
             categories.insert(purge.category);
-            every_filament_rams = every_filament_rams && ramming_bits != nullptr && !ramming_bits->values.empty() && ramming_bits->get_at(id);
         }
-        if (categories.size() < 2 || (opt_bool("enable_filament_ramming") && every_filament_rams))
+        if (categories.size() < 2)
             type2_bands.clear();
     }
 
