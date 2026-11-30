@@ -128,6 +128,102 @@ static size_t uf_find(std::vector<size_t> &parent, size_t i)
     return i;
 }
 
+static Point to_point(const Vec2d &v) { return Point(scaled<coord_t>(v.x()), scaled<coord_t>(v.y())); }
+
+// Curved undersides: samples of the local downhill direction are taken this often along the part's edge, mm.
+static constexpr double SLOPE_SAMPLE = 1.;
+
+// The part's edge under one band of an overhang: points on the layer below's outline (every SLOPE_SAMPLE or less)
+// where the band hangs from it, with the way the underside rises there (the outline's outward normal) and the
+// length each point stands for.
+static void add_slope_samples(const ExPolygons &lower, const ExPolygon &band, std::vector<Vec2d> &at, std::vector<Vec2d> &up,
+                              std::vector<double> &weight)
+{
+    const ExPolygons grown = offset_ex(band, scaled<float>(0.1));
+    if (grown.empty())
+        return;
+    const BoundingBox        bb = get_extents(grown);
+    std::vector<BoundingBox> gbb;
+    for (const ExPolygon &g : grown)
+        gbb.push_back(get_extents(g.contour));
+    auto inside = [&](const Point &pt) {
+        for (size_t k = 0; k < grown.size(); ++k)
+            if (gbb[k].contains(pt) && grown[k].contains(pt))
+                return true;
+        return false;
+    };
+    auto walk = [&](const Polygon &poly, bool hole) {
+        if (poly.size() < 3)
+            return;
+        // The part on the left: a contour counter-clockwise, a hole clockwise.
+        const bool flip = poly.is_counter_clockwise() == hole;
+        for (size_t k = 0; k < poly.size(); ++k) {
+            const Vec2d  a   = unscaled(poly.points[k]), b = unscaled(poly.points[(k + 1) % poly.size()]);
+            const double len = (b - a).norm();
+            if (len < EPSILON)
+                continue;
+            const Vec2d  d = (b - a) / len;
+            const Vec2d  n = flip ? Vec2d(-d.y(), d.x()) : Vec2d(d.y(), -d.x());
+            const size_t m = std::max<size_t>(1, size_t(std::ceil(len / SLOPE_SAMPLE)));
+            for (size_t j = 0; j < m; ++j) {
+                const Vec2d p  = a + d * (len * (double(j) + 0.5) / double(m));
+                const Point pt = to_point(p);
+                if (! bb.contains(pt) || ! inside(pt))
+                    continue;
+                at.push_back(p);
+                up.push_back(n);
+                weight.push_back(len / double(m));
+            }
+        }
+    };
+    for (const ExPolygon &e : lower) {
+        if (! bb.overlap(get_extents(e.contour)))
+            continue;
+        walk(e.contour, false);
+        for (const Polygon &h : e.holes)
+            walk(h, true);
+    }
+}
+
+// Curved (FinWalls.hpp, CURVED_MIN_SPREAD_DEG): the samples' directions spread wider than CURVED_MIN_SPREAD_DEG and
+// most of them rise away from the region's centre.
+static bool slope_is_curved(const std::vector<Vec2d> &at, const std::vector<Vec2d> &up, const std::vector<double> &weight, const Vec2d &centre)
+{
+    const size_t n = at.size();
+    if (n < 3)
+        return false;
+    double total = 0., diverging = 0.;
+    for (size_t i = 0; i < n; ++i) {
+        total += weight[i];
+        if ((at[i] - centre).dot(up[i]) > 0.)
+            diverging += weight[i];
+    }
+    if (total <= EPSILON || diverging < CURVED_MIN_DIVERGING * total)
+        return false;
+    // The narrowest arc of directions that holds CURVED_SPREAD_SHARE of the edge.
+    std::vector<std::pair<double, double>> dirs(n);
+    for (size_t i = 0; i < n; ++i)
+        dirs[i] = { std::atan2(up[i].y(), up[i].x()), weight[i] };
+    std::sort(dirs.begin(), dirs.end());
+    auto angle = [&](size_t k) { return dirs[k % n].first + (k >= n ? 2. * PI : 0.); };
+    const double need = CURVED_SPREAD_SHARE * total;
+    double       best = 2. * PI, sum = 0.;
+    size_t       j    = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (j < i) {
+            j   = i;
+            sum = 0.;
+        }
+        while (sum < need - EPSILON && j < i + n)
+            sum += dirs[(j++) % n].second;
+        if (sum < need - EPSILON)
+            break;
+        best = std::min(best, angle(j - 1) - angle(i));
+        sum -= dirs[i].second;
+    }
+    return best > Geometry::deg2rad(CURVED_MIN_SPREAD_DEG);
+}
+
 std::vector<OverhangRegion> overhang_regions(const std::vector<FinLayer> &layers, const std::vector<ExPolygons> &overhangs,
                                              const std::vector<double> &offsets)
 {
@@ -233,6 +329,18 @@ std::vector<OverhangRegion> overhang_regions(const std::vector<FinLayer> &layers
                 r.level = true;
             else
                 r.uphill = drift.normalized();
+            // The local downhill direction, from the part's edge under each band: does it vary (curved)?
+            std::vector<double> weight;
+            for (const size_t k : g) {
+                const Piece &p = pieces[k];
+                if (p.layer > 0 && layers[p.layer - 1].islands != nullptr && ! layers[p.layer - 1].islands->empty())
+                    add_slope_samples(*layers[p.layer - 1].islands, *p.poly, r.slope_at, r.slope_up, weight);
+            }
+            r.curved = slope_is_curved(r.slope_at, r.slope_up, weight, c_mean);
+            if (! r.curved) {
+                r.slope_at = std::vector<Vec2d>();
+                r.slope_up = std::vector<Vec2d>();
+            }
         }
         out.push_back(std::move(r));
     }
@@ -280,8 +388,6 @@ static bool extent_along(const ExPolygons &expolys, const Vec2d &dir, double &lo
     return lo <= hi;
 }
 
-static Point to_point(const Vec2d &v) { return Point(scaled<coord_t>(v.x()), scaled<coord_t>(v.y())); }
-
 // Rows along `along` across `area` at most `spacing` apart, each in the middle of its share of `cover`'s
 // width across them; the pieces inside `area` at least WALL_MIN_LENGTH long.
 static Polylines rows_across(const ExPolygons &cover, const ExPolygons &area, const Vec2d &along, double spacing,
@@ -306,6 +412,196 @@ static Polylines rows_across(const ExPolygons &cover, const ExPolygons &area, co
             out.push_back(std::move(pl));
         }
     }
+    return out;
+}
+
+// Curved undersides: straight rows that follow the local downhill direction (r.slope_at / slope_up), inside `area`.
+// Seeds lie along the runs of `area`'s outline that face uphill (outward normal within CURVED_RIM_MAX_DEG of the local
+// uphill direction), at most `spacing` apart along the rim and each in the middle of its share, as rows_across spaces
+// rows. From each seed a row runs downhill, in the direction the underside rises at the seed, until it leaves `area`
+// or the local direction turns more than CURVED_ROW_MAX_TURN_DEG from its own. Where rows converge (towards a cone's
+// tip) each stops half the spacing short of a row kept before it, rows meeting head on a wall and CURVED_HEAD_ON_GAP
+// apart; the rows are kept in a halving order (seed 0, then the middle, then the quarters...), so the rows that reach
+// in are spread evenly round the rim. Rows end up `min_len` long or are dropped. Each row's first point is its downhill
+// end (it faces the part, for the tines), its last point is at the rim.
+static Polylines curved_rows(const OverhangRegion &r, const ExPolygons &area, const WallSettings &st, double min_len)
+{
+    Polylines out;
+    if (area.empty() || r.slope_at.empty())
+        return out;
+    // The local uphill direction: that of the nearest sample.
+    auto up_at = [&r](const Vec2d &p) {
+        size_t best   = 0;
+        double best_d = std::numeric_limits<double>::max();
+        for (size_t k = 0; k < r.slope_at.size(); ++k) {
+            const double d = (r.slope_at[k] - p).squaredNorm();
+            if (d < best_d) {
+                best_d = d;
+                best   = k;
+            }
+        }
+        return r.slope_up[best];
+    };
+    const double cos_rim  = std::cos(Geometry::deg2rad(CURVED_RIM_MAX_DEG));
+    const double cos_turn = std::cos(Geometry::deg2rad(CURVED_ROW_MAX_TURN_DEG));
+
+    // Seeds along the uphill runs of the outline.
+    std::vector<Vec2d> seeds;
+    auto outline = [&](const Polygon &poly, bool hole) {
+        if (poly.size() < 3)
+            return;
+        struct Step { Vec2d a, b; double len; bool up; };
+        std::vector<Step> steps;
+        // `area` on the left: a contour counter-clockwise, a hole clockwise.
+        const bool flip = poly.is_counter_clockwise() == hole;
+        for (size_t k = 0; k < poly.size(); ++k) {
+            const Vec2d  a   = unscaled(poly.points[k]), b = unscaled(poly.points[(k + 1) % poly.size()]);
+            const double len = (b - a).norm();
+            if (len < EPSILON)
+                continue;
+            const Vec2d  d = (b - a) / len;
+            const Vec2d  n = flip ? Vec2d(-d.y(), d.x()) : Vec2d(d.y(), -d.x());
+            const size_t m = std::max<size_t>(1, size_t(std::ceil(len / SLOPE_SAMPLE)));
+            for (size_t j = 0; j < m; ++j) {
+                const Vec2d p0 = a + d * (len * double(j) / double(m)), p1 = a + d * (len * double(j + 1) / double(m));
+                steps.push_back({ p0, p1, len / double(m), n.dot(up_at(0.5 * (p0 + p1))) > cos_rim });
+            }
+        }
+        if (steps.empty())
+            return;
+        // Start after a step that does not face uphill, so no run is cut in two; all round: one closed run.
+        size_t start = 0;
+        for (size_t k = 0; k < steps.size(); ++k)
+            if (! steps[k].up) {
+                start = k + 1;
+                break;
+            }
+        std::vector<const Step *> run;
+        auto finish = [&]() {
+            double len = 0.;
+            for (const Step *s : run)
+                len += s->len;
+            if (len > EPSILON) {
+                const size_t k = std::max<size_t>(1, size_t(std::ceil(len / st.spacing - EPSILON)));
+                size_t       at = 0;
+                double       done = 0.;
+                for (size_t j = 0; j < k; ++j) {
+                    const double target = len * (double(j) + 0.5) / double(k);
+                    while (at + 1 < run.size() && done + run[at]->len < target) {
+                        done += run[at]->len;
+                        ++at;
+                    }
+                    const Step  &s = *run[at];
+                    const double t = std::clamp((target - done) / s.len, 0., 1.);
+                    seeds.push_back(s.a + (s.b - s.a) * t);
+                }
+            }
+            run.clear();
+        };
+        for (size_t k = 0; k < steps.size(); ++k) {
+            const Step &s = steps[(start + k) % steps.size()];
+            if (s.up)
+                run.push_back(&s);
+            else if (! run.empty())
+                finish();
+        }
+        if (! run.empty())
+            finish();
+    };
+    for (const ExPolygon &e : area) {
+        outline(e.contour, false);
+        for (const Polygon &h : e.holes)
+            outline(h, true);
+    }
+    if (seeds.empty())
+        return out;
+
+    // Each seed's row, cast downhill.
+    const BoundingBox bb    = get_extents(area);
+    const double      reach = unscaled(bb.size().cast<double>().norm()) + 2.;
+    struct Row { Polyline pl; Vec2d up; };
+    std::vector<Row> rows;
+    for (const Vec2d &s : seeds) {
+        const Vec2d    up = up_at(s);
+        const Polyline line(to_point(s + up), to_point(s - up * reach));
+        const Polyline *pick = nullptr;
+        double          best = 1.;
+        const Polylines pieces = intersection_pl(Polylines{ line }, area);
+        for (const Polyline &pl : pieces) {
+            const double d = std::min((unscaled(pl.first_point()) - s).norm(), (unscaled(pl.last_point()) - s).norm());
+            if (d < best) {
+                best = d;
+                pick = &pl;
+            }
+        }
+        if (pick == nullptr)
+            continue;
+        Vec2d rim = unscaled(pick->first_point()), low = unscaled(pick->last_point());
+        if ((low - s).norm() < (rim - s).norm())
+            std::swap(rim, low);
+        const double len = (low - rim).norm();
+        if (len < min_len)
+            continue;
+        const Vec2d dir  = (low - rim) / len;
+        double      stop = len;
+        for (double t = 0.5; t < len; t += 0.5)
+            if (up_at(rim + dir * t).dot(up) < cos_turn) {
+                stop = t;
+                break;
+            }
+        if (stop < min_len)
+            continue;
+        rows.push_back({ Polyline(to_point(rim + dir * stop), to_point(rim)), up });
+    }
+
+    // Converging rows: kept in a halving order, each cut back from the rows kept before it.
+    std::vector<size_t> order(rows.size());
+    std::iota(order.begin(), order.end(), size_t(0));
+    size_t bits = 0;
+    while ((size_t(1) << bits) < rows.size())
+        ++bits;
+    auto reversed = [bits](size_t j) {
+        size_t v = 0;
+        for (size_t b = 0; b < bits; ++b)
+            if ((j >> b) & 1)
+                v |= size_t(1) << (bits - 1 - b);
+        return v;
+    };
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return reversed(a) < reversed(b); });
+    std::vector<bool> kept(rows.size(), false);
+    const double      head_on = st.fin.thickness + CURVED_HEAD_ON_GAP;
+    const double      tol     = scaled<double>(0.01);
+    for (const size_t j : order) {
+        Polyline pl = rows[j].pl;
+        Polygons keep_out;
+        for (size_t q = 0; q < rows.size(); ++q)
+            if (kept[q])
+                polygons_append(keep_out, offset(rows[q].pl, scaled<float>(rows[q].up.dot(rows[j].up) < -0.7 ? head_on : 0.5 * st.spacing)));
+        if (! keep_out.empty()) {
+            const Point     rim  = pl.last_point();
+            const Polylines left = diff_pl(Polylines{ pl }, union_(keep_out));
+            const Polyline *pick = nullptr;
+            for (const Polyline &piece : left)
+                if ((piece.first_point() - rim).cast<double>().norm() < tol || (piece.last_point() - rim).cast<double>().norm() < tol) {
+                    pick = &piece;
+                    break;
+                }
+            if (pick == nullptr)
+                continue;
+            Polyline cut = *pick;
+            if ((cut.first_point() - rim).cast<double>().norm() < tol)
+                cut.reverse();
+            // Straight: from its new downhill end to the rim.
+            pl = Polyline(cut.first_point(), rim);
+        }
+        if (unscaled(pl.length()) < min_len)
+            continue;
+        rows[j].pl = std::move(pl);
+        kept[j]    = true;
+    }
+    for (size_t j = 0; j < rows.size(); ++j)
+        if (kept[j])
+            out.push_back(std::move(rows[j].pl));
     return out;
 }
 
@@ -496,6 +792,17 @@ void place_walls(const std::vector<FinLayer> &layers, const WallSettings &st, co
             plan.walls.push_back(std::move(w));
             ++(rim ? plan.report.rims : plan.report.rows);
         };
+        // A curved underside: rows downhill along the local direction, their low ends at the part (tined). When none
+        // fits, the placement it would have had otherwise.
+        if (r.curved) {
+            Polylines curved = curved_rows(r, offset_ex(r.shadow, -scaled<float>(half)), st, min_len);
+            if (! curved.empty()) {
+                ++plan.report.curved_regions;
+                for (Polyline &pl : curved)
+                    add(std::move(pl), false, true);
+                continue;
+            }
+        }
         if (r.level) {
             ++plan.report.level_regions;
             // The rim: the free edge, half a wall in. Not where the underside hangs from the part below it.
@@ -1270,7 +1577,7 @@ fins::WallReport generate_fin_wall_supports(PrintObject &object, const std::func
     std::vector<fins::FinSlice> fin_slices = fins::to_fin_slices(std::move(slices));
     fins::emit_fin_slices(object, fin_slices);
 
-    BOOST_LOG_TRIVIAL(debug) << "Fin walls: " << report.regions << " overhang regions (" << report.level_regions << " level), " << report.rims
+    BOOST_LOG_TRIVIAL(debug) << "Fin walls: " << report.regions << " overhang regions (" << report.level_regions << " level, " << report.curved_regions << " curved), " << report.rims
                              << " rim pieces, " << report.rows << " rows, " << report.walls_standing << " standing, " << report.tines << " tines, "
                              << report.tines_skipped << " tines skipped, " << report.blocked << " blocked, held " << report.held_area << " mm2, bare "
                              << report.bare_area << " mm2, " << report.on_part << " on the part, " << report.fill_rows << " fill rows, "
