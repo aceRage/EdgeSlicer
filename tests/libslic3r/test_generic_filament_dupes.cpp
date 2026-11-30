@@ -80,7 +80,13 @@ void select_printer(PresetBundle &b, const std::string &printer, bool copy)
     for (const Preset &p : b.filaments)
         const_cast<Preset &>(p).is_visible = true;
     const std::string name = copy ? printer + " - Copy" : printer;
+    // The empty app config installs no printer model, and select_preset_by_name skips a hidden preset.
+    Preset *preset = b.printers.find_preset(name, false);
+    REQUIRE(preset != nullptr);
+    preset->is_visible = true;
     REQUIRE(b.printers.select_preset_by_name(name, true));
+    REQUIRE(b.printers.get_selected_preset().name == name);
+    REQUIRE(b.printers.get_selected_preset().is_system == !copy);
     REQUIRE(b.printers.get_selected_preset().is_system == !copy);
     b.update_compatible(PresetSelectCompatibleType::Never);
 }
@@ -151,8 +157,9 @@ TEST_CASE("Generic filament dupes: real U1, H2C and X1C profiles", "[FilamentDup
         // The one sidebar row "Panchroma CoPE" picks the printer's own preset; off, the old first-sorted one.
         CHECK(b.get_filament_name_by_alias_for_slot("Panchroma CoPE", 0) == "Panchroma CoPE @U1");
         CHECK(b.get_filament_name_by_alias_for_slot("Panchroma CoPE", 0, false) == "Panchroma CoPE @System");
-        // A generic with no printer counterpart stays.
-        CHECK(per_slot.count("Generic PLA @System") == 0);
+        // A generic with no printer counterpart stays; Generic PLA has the U1's own "Generic PLA".
+        REQUIRE(listed(b, "Generic PHA @System"));
+        CHECK(per_slot.count("Generic PHA @System") == 0);
     }
 
     SECTION("U1 system printer: the fibre-percentage renames are new, exact aliases were already incompatible") {
