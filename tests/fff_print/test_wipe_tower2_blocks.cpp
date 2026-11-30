@@ -1249,3 +1249,241 @@ TEST_CASE("Material blocks (PR 2): each per-object tower decides on its own plan
     CHECK(gcode_on.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
     CHECK(gcode_off.find("; CP TOOLCHANGE MATERIAL BAND") == std::string::npos);
 }
+
+// ---- D8: the slow first row and the tower interface read the band's substrate -------------------------------------
+
+namespace {
+
+size_t count_of(const std::string &text, const std::string &what)
+{
+    size_t n = 0;
+    for (size_t pos = text.find(what); pos != std::string::npos; pos = text.find(what, pos + what.size()))
+        ++n;
+    return n;
+}
+
+// "; tower interface" once per interface tool change (interface_before_wipe()).
+size_t interface_changes(const Tower &t) { return count_of(all_gcode(t), "; tower interface\n"); }
+
+DynamicPrintConfig with_interface(DynamicPrintConfig cfg, const char *trigger = "material_change")
+{
+    cfg.set_deserialize_strict({ { "wipe_tower_interface_extra_prime", "1" }, { "wipe_tower_interface_trigger", trigger },
+                                 { "initial_layer_speed", "20" }, { "sparse_infill_speed", "100" }, { "wipe_tower_max_purge_speed", "90" } });
+    return cfg;
+}
+
+size_t slow_rows(const std::vector<std::vector<WipeTower2::BlockSubstrate>> &s)
+{
+    size_t n = 0;
+    for (const auto &layer : s)
+        for (const WipeTower2::BlockSubstrate &c : layer)
+            n += c.slow ? 1 : 0;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("Material blocks (D8): a purge on its own category is no interface, one on another category's fill is",
+          "[WipeTower2][Blocks]")
+{
+    // PETG is absent on layers 2-4, where PLA fills PETG's band. Only layer 5's PETG purge lands on another material.
+    const std::vector<std::vector<unsigned int>> orders = { { 0, 1 }, { 1, 0 }, { 0 }, { 0 }, { 0 }, { 0, 1 }, { 1, 0 }, { 0, 1 } };
+    const bool semm = GENERATE(false, true);
+    CAPTURE(semm);
+    auto cfg = [semm](bool blocks) {
+        return with_interface(semm ? semm_config({ "PLA", "PETG" }, blocks) : toolchanger_config({ "PLA", "PETG" }, blocks));
+    };
+    const Tower on  = build(cfg(true), orders);
+    const Tower off = build(cfg(false), orders);
+    REQUIRE(on.wt->material_blocks_active());
+    REQUIRE_FALSE(off.wt->material_blocks_active());
+    require_purges_in_bands(on, { 100, 300 });
+
+    const auto s = on.wt->material_blocks_substrates();
+    REQUIRE(s.size() == orders.size());
+    // Layer 5: PLA -> PETG over layer 4's PLA fill: slow and an interface.
+    REQUIRE(s[5].size() == 1);
+    CHECK(s[5][0].tool == 0);
+    CHECK(s[5][0].slow);
+    CHECK(s[5][0].interface);
+    // Layers 1, 6, 7: each purge lands on its own filament: neither.
+    for (size_t li : { size_t(1), size_t(6), size_t(7) }) {
+        CAPTURE(li);
+        REQUIRE(s[li].size() == 1);
+        CHECK(s[li][0].tool == int(orders[li].back()));
+        CHECK_FALSE(s[li][0].slow);
+        CHECK_FALSE(s[li][0].interface);
+    }
+    // The first layer is never an interface and never "slow" on top of the first-layer speed.
+    CHECK_FALSE(s[0][0].slow);
+    CHECK_FALSE(s[0][0].interface);
+    CHECK(slow_rows(s) == 1);
+    CHECK(interface_changes(on) == 1);
+    // Without the bands every change but the first layer's is an interface (PLA <-> PETG), as on main.
+    CHECK(interface_changes(off) == 4);
+    // The G-code follows the flags: layer 5's PETG purge starts slower than layer 7's.
+    const float slow = first_wipe_feedrate(on, 5, 1), usual = first_wipe_feedrate(on, 7, 1);
+    CAPTURE(slow, usual);
+    REQUIRE(slow > 0.f);
+    CHECK(slow < usual);
+
+    // A copy of the tower carries the substrates (Print copies it for the final purge).
+    WipeTower2 copy(*on.wt);
+    const auto c = copy.material_blocks_substrates();
+    REQUIRE(c.size() == s.size());
+    for (size_t li = 0; li < s.size(); ++li)
+        for (size_t k = 0; k < s[li].size(); ++k) {
+            CHECK(c[li][k].tool == s[li][k].tool);
+            CHECK(c[li][k].slow == s[li][k].slow);
+            CHECK(c[li][k].interface == s[li][k].interface);
+        }
+}
+
+TEST_CASE("Material blocks (D8): every purge into a band topped by another material starts slowly", "[WipeTower2][Blocks]")
+{
+    // PLA (0), PLA (1), PETG (2). Layers 3-4 print PETG only, so PETG fills PLA's band. Layer 5 purges both PLA tools into
+    // that band: both land on PETG (before D8 only the first one started slowly). Layer 6's land on PLA.
+    const std::vector<std::vector<unsigned int>> orders = { { 0, 2 }, { 2, 0 }, { 0, 2 }, { 2 }, { 2 }, { 2, 0, 1 }, { 1, 2, 0 }, { 0, 2 } };
+    const Tower t = build(with_interface(toolchanger_config({ "PLA", "PLA", "PETG" }, true)), orders);
+    REQUIRE(t.wt->material_blocks_active());
+    require_purges_in_bands(t, { 100, 100, 300 });
+    const auto s = t.wt->material_blocks_substrates();
+    REQUIRE(s[5].size() == 2);
+    for (size_t k = 0; k < 2; ++k) {
+        CAPTURE(k);
+        CHECK(s[5][k].tool == 2);
+        CHECK(s[5][k].slow);
+        CHECK(s[5][k].interface);
+    }
+    REQUIRE(s[6].size() == 2);
+    // 1 -> 2: PETG over layer 5's PETG; 2 -> 0: PLA over layer 5's PLA.
+    CHECK(s[6][0].tool == 2);
+    CHECK((s[6][1].tool == 0 || s[6][1].tool == 1));
+    for (const WipeTower2::BlockSubstrate &c : s[6]) {
+        CHECK_FALSE(c.slow);
+        CHECK_FALSE(c.interface);
+    }
+    CHECK(slow_rows(s) == 2);
+    CHECK(interface_changes(t) == 2);
+    const float slow_0 = first_wipe_feedrate(t, 5, 0), slow_1 = first_wipe_feedrate(t, 5, 1), usual = first_wipe_feedrate(t, 6, 0);
+    CAPTURE(slow_0, slow_1, usual);
+    REQUIRE(slow_0 > 0.f);
+    REQUIRE(slow_1 > 0.f);
+    CHECK(slow_0 < usual);
+    CHECK(slow_1 < usual);
+    CHECK_THAT(slow_1, WithinAbs(slow_0, 1e-3f));
+    // Without the bands: every change between PLA and PETG after the first layer.
+    const Tower off = build(with_interface(toolchanger_config({ "PLA", "PLA", "PETG" }, false)), orders);
+    CHECK(interface_changes(off) == 6);
+}
+
+TEST_CASE("Material blocks (D8): one category, two types: the interface compares with the filament under the purge",
+          "[WipeTower2][Blocks]")
+{
+    // PLA (0), PLA-CF (1), PETG (2): PLA and PLA-CF share PLA's band. Even layers 0 -> 1 -> 2, odd layers 2 -> 1 -> 0. The
+    // 0 -> 1 purge is small, so on even layers PLA-CF (the last to purge there) fills most of PLA's band.
+    std::vector<std::vector<unsigned int>> orders;
+    for (size_t li = 0; li < 8; ++li)
+        orders.push_back(li % 2 == 0 ? std::vector<unsigned int>{ 0, 1, 2 } : std::vector<unsigned int>{ 2, 1, 0 });
+    const std::vector<std::vector<float>> purge = { { 0.f, 10.f, 45.f }, { 45.f, 0.f, 45.f }, { 45.f, 45.f, 0.f } };
+    const char *trigger = GENERATE("material_change", "material_family_change", "every_toolchange");
+    CAPTURE(trigger);
+    const Tower t = build(with_interface(toolchanger_config({ "PLA", "PLA-CF", "PETG" }, true), trigger), orders, -1, 45.f, &purge);
+    REQUIRE(t.wt->material_blocks_active());
+    REQUIRE(t.wt->material_bands().size() == 2);
+    require_purges_in_bands(t, { 100, 100, 300 });
+    const auto s = t.wt->material_blocks_substrates();
+    const bool every = std::string(trigger) == "every_toolchange", by_type = std::string(trigger) == "material_change";
+    size_t     interfaces = 0;
+    for (size_t li = 1; li < s.size(); ++li) {
+        CAPTURE(li);
+        REQUIRE(s[li].size() == 2);
+        for (const WipeTower2::BlockSubstrate &c : s[li]) {
+            // Every purge lands on its own category: never slow.
+            CHECK_FALSE(c.slow);
+            REQUIRE(c.tool >= 0);
+            interfaces += c.interface ? 1 : 0;
+        }
+        if (li % 2 == 1) {
+            // 2 -> 1: PLA-CF wipes where the layer below's PLA-CF fill lies (the band's far end after the turn).
+            CHECK(s[li][0].tool == 1);
+            CHECK(s[li][0].interface == every);
+        } else {
+            // 0 -> 1: PLA-CF wipes after PLA's ram rows, over the layer below's last PLA purge.
+            CHECK(s[li][0].tool == 0);
+            CHECK(s[li][0].interface == (every || by_type));
+        }
+        // 1 -> 2 / 1 -> 0: on PETG's own purge, and on PLA's band.
+        if (li % 2 == 0)
+            CHECK(s[li][1].tool == 2);
+        CHECK(s[li][1].interface == (every || (by_type && s[li][1].tool == 1 && li % 2 == 1)));
+    }
+    CHECK(interface_changes(t) == interfaces);
+    if (every)
+        CHECK(interfaces == 2 * (s.size() - 1));
+}
+
+TEST_CASE("Material blocks (D8): with no sparse layers the substrate is the last laid layer, through its turn",
+          "[WipeTower2][Blocks]")
+{
+    // PLA (0), PLA (1), PETG (2), as the PR 2 no-sparse case. Layers 3, 6 and 7 are not laid: layer 4 lands on layer 2 and
+    // layer 8 on layer 5, both of the same turn as the layer they land on.
+    const std::vector<std::vector<unsigned int>> orders = { { 0, 2 }, { 2, 0 }, { 0, 1 }, { 1 }, { 1, 2 },
+                                                            { 2, 0 }, { 0 },    { 0 },    { 0, 2 }, { 2, 0 } };
+    DynamicPrintConfig cfg = with_interface(toolchanger_config({ "PLA", "PLA", "PETG" }, true));
+    cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" } });
+    const Tower t = build(cfg, orders);
+    REQUIRE(t.wt->material_blocks_active());
+    const auto s = t.wt->material_blocks_substrates();
+    // Layer 4's PETG (1 -> 2) lands on layer 2's PLA fill of PETG's band: slow, interface.
+    REQUIRE(s[4].size() == 1);
+    CHECK((s[4][0].tool == 0 || s[4][0].tool == 1));
+    CHECK(s[4][0].slow);
+    CHECK(s[4][0].interface);
+    // Layer 8's PETG (0 -> 2) lands on layer 5's PETG: neither (the every-layer tower's lands on layers 6-7's PLA).
+    REQUIRE(s[8].size() == 1);
+    CHECK(s[8][0].tool == 2);
+    CHECK_FALSE(s[8][0].slow);
+    CHECK_FALSE(s[8][0].interface);
+    // Layers not laid have no changes; the slow rows in the G-code are the flagged ones.
+    CHECK(slow_rows(s) == 1);
+    const float laid_8 = first_wipe_feedrate(t, 8, 2), laid_4 = first_wipe_feedrate(t, 4, 2);
+    CAPTURE(laid_8, laid_4);
+    CHECK(laid_4 < laid_8);
+}
+
+TEST_CASE("Material blocks (D8): sparse layer combination: a folded stretch is one layer under the next purge",
+          "[WipeTower2][Blocks]")
+{
+    const std::vector<std::vector<unsigned int>> orders = { { 0, 1 }, { 1, 0 }, { 0 }, { 0 }, { 0 }, { 0, 1 }, { 1, 0 }, { 0, 1 } };
+    DynamicPrintConfig cfg = with_interface(toolchanger_config({ "PLA", "PETG" }, true));
+    cfg.set_key_value("wipe_tower_sparse_layers_combination", new ConfigOptionBool(true));
+    cfg.option<ConfigOptionFloats>("max_layer_height")->values = std::vector<double>(2, 0.8);
+    const Tower t = build(cfg, orders);
+    REQUIRE(t.wt->material_blocks_active());
+    const auto s = t.wt->material_blocks_substrates();
+    // Layer 5's PETG lands on the merged slab's PLA: slow and an interface; nothing else is.
+    REQUIRE(s[5].size() == 1);
+    CHECK(s[5][0].tool == 0);
+    CHECK(s[5][0].slow);
+    CHECK(s[5][0].interface);
+    CHECK(slow_rows(s) == 1);
+    CHECK(interface_changes(t) == 1);
+}
+
+TEST_CASE("Material blocks (D8): with the key off or one category the interface trigger reads the old filament",
+          "[WipeTower2][Blocks]")
+{
+    // PLA + PLA-CF: one category, never banded; PLA <-> PLA-CF is a material change on every layer but the first.
+    const Tower one = build(with_interface(toolchanger_config({ "PLA", "PLA-CF" }, true)), alternating(6));
+    REQUIRE_FALSE(one.wt->material_blocks_active());
+    CHECK(one.wt->material_blocks_substrates().empty());
+    CHECK(interface_changes(one) == 5);
+    const Tower off = build(with_interface(toolchanger_config({ "PLA", "PETG" }, false)), alternating(6));
+    CHECK(interface_changes(off) == 5);
+    // Banded, alternating every layer: every purge lands on its own filament.
+    const Tower on = build(with_interface(toolchanger_config({ "PLA", "PETG" }, true)), alternating(6));
+    REQUIRE(on.wt->material_blocks_active());
+    CHECK(interface_changes(on) == 0);
+    CHECK(slow_rows(on.wt->material_blocks_substrates()) == 0);
+}

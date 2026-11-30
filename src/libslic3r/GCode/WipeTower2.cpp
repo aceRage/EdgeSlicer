@@ -1750,7 +1750,6 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_block_local_start                  = o.m_block_local_start;
     m_block_used                         = o.m_block_used;
     m_block_layer_turned                 = o.m_block_layer_turned;
-    m_block_foreign_below                = o.m_block_foreign_below;
     m_slow_first_wipe_row                = o.m_slow_first_wipe_row;
     m_block_final_band                   = o.m_block_final_band;
     reseat_wipe_tower2_iterators(*this, o);
@@ -3734,8 +3733,13 @@ void WipeTower2::plan_interfaces()
     for (size_t layer_id = 0; layer_id < m_plan.size(); ++layer_id)
         for (WipeTowerInfo::ToolChange &tc : m_plan[layer_id].tool_changes) {
             // The tower's first layer is never an interface (Bambu Studio: "first layer never be contact").
+            // Edge (material blocks, D8): on a banded layer the purge lands on its band, so the trigger compares the new
+            // filament with what lies under its wipe there (plan_block_substrates()) instead of with the old filament.
+            size_t from = tc.old_tool;
+            if (m_blocks_active && layer_id <= m_block_last_layer && tc.block_substrate_tool >= 0)
+                from = size_t(tc.block_substrate_tool);
             tc.is_interface = m_interface.any() && layer_id != m_first_layer_idx &&
-                           TowerInterface::triggers(m_interface.trigger, m_filpar[tc.old_tool].kind, m_filpar[tc.new_tool].kind);
+                           TowerInterface::triggers(m_interface.trigger, m_filpar[from].kind, m_filpar[tc.new_tool].kind);
             tc.run_in    = tc.is_interface && m_interface.run_in && m_use_gap_wall && m_filpar[tc.new_tool].run_in_distance > EPSILON;
             for (size_t f : { tc.old_tool, tc.new_tool })
                 if (std::find(filaments.begin(), filaments.end(), (unsigned int) f) == filaments.end())
@@ -3911,6 +3915,9 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
     // Orca #15035: before any writer runs, so every layer (and the first layer's parks) gets the shift.
     set_rib_offset();
 
+    // Edge (material blocks, D8): after the last band plan, before the interfaces read it.
+    if (m_blocks_active)
+        plan_block_substrates();
     plan_interfaces();
     if (m_use_gap_wall)
         get_all_wall_skip_points();
@@ -4100,7 +4107,6 @@ void WipeTower2::plan_material_blocks()
     m_block_local_start.clear();
     m_block_used.clear();
     m_block_layer_turned.clear();
-    m_block_foreign_below.assign(plan.categories.size(), false);
     for (size_t li = 0; li <= m_block_last_layer; ++li) {
         const WipeTowerBands::LayerPlan &lp = plan.layers[li];
         m_block_local_start.push_back(lp.local_start);
@@ -4135,27 +4141,13 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
     const WipeTowerInfo &layer = *m_layer_info;
     const size_t         li    = size_t(m_layer_info - m_plan.begin());
     const size_t         nb    = m_block_categories.size();
-    if (m_block_foreign_below.size() != nb)
-        m_block_foreign_below.assign(nb, false);
-    auto band_of_tool = [this](size_t tool) {
-        const auto it = std::find(m_block_categories.begin(), m_block_categories.end(), m_filpar[tool].category);
-        // Every tool on a banded layer is in some change of the plan (the start tool is the first change's old one).
-        assert(it != m_block_categories.end());
-        return size_t(it - m_block_categories.begin());
-    };
+    auto band_of_tool = [this](size_t tool) { return block_band_of_tool(tool); };
 
     const std::vector<WipeTowerInfo::ToolChange> &changes = layer.tool_changes;
     const size_t t0         = changes.empty() ? m_current_tool : changes.front().old_tool;
     const int    idx        = first_toolchange_to_nonsoluble(changes);
-    const size_t shell_tool = idx == -1 ? t0 : changes[size_t(idx)].new_tool;
 
-    // Fill rule 1: a band's own category fills its leftover right after its last purge into it, or while loaded
-    // at the start of the layer when nothing purges into it. -2: rule 2, the shell filament fills it.
-    std::vector<int> fill_after(nb, -2);
-    for (size_t k = 0; k < changes.size(); ++k)
-        fill_after[band_of_tool(changes[k].new_tool)] = int(k);
-    if (fill_after[band_of_tool(t0)] == -2)
-        fill_after[band_of_tool(t0)] = -1;
+    const std::vector<int> fill_after = band_fill_after(changes, t0);
 
     // Rule 3 and today's soluble rule hold for every band; rule 2 fills solid under its own category's purge
     // on the next layer. PR 2: the next layer the tower lays (no sparse layers leaves out the layers without a tool
@@ -4197,12 +4189,9 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         have_pre = true;
     }
 
-    std::vector<bool> wiped(nb, false);
     for (size_t k = 0; k < changes.size(); ++k) {
-        const size_t wipe_band = band_of_tool(changes[k].new_tool);
-        // D5: the first row of the first purge into a band whose top below is another material goes slowly.
-        m_slow_first_wipe_row = !first_layer && m_block_foreign_below[wipe_band] && !wiped[wipe_band];
-        wiped[wipe_band]      = true;
+        // D5 / D8: the first row of a purge that lands on another material goes slowly (plan_block_substrates()).
+        m_slow_first_wipe_row           = !first_layer && changes[k].block_slow_first_row;
         WipeTower::ToolChangeResult tcr = emit_planned_tool_change(&changes[k]);
         m_slow_first_wipe_row           = false;
         const bool shell                = int(k) == idx;
@@ -4224,15 +4213,124 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         layer_result[0].has_gap_entry = has_gap_entry;
         layer_result[0].gap_entry     = gap_entry;
     }
+}
 
-    // What the next layer's first rows in each band land on. PR 2: a layer the tower does not lay leaves it as it was.
-    if (!plan_layer_laid(li))
-        return;
-    const int shell_category = m_filpar[shell_tool].category;
-    for (size_t b = 0; b < nb; ++b) {
-        const WipeTower::box_coordinates box = band_fill_box(li, b);
-        const bool filled = box.lu.y() - box.ld.y() > m_perimeter_width - WT_EPSILON;
-        m_block_foreign_below[b] = filled && fill_after[b] == -2 && shell_category != m_block_categories[b];
+size_t WipeTower2::block_band_of_tool(size_t tool) const
+{
+    const auto it = std::find(m_block_categories.begin(), m_block_categories.end(), m_filpar[tool].category);
+    // Every tool on a banded layer is in some change of the plan (the start tool is the first change's old one).
+    assert(it != m_block_categories.end());
+    return size_t(it - m_block_categories.begin());
+}
+
+std::vector<int> WipeTower2::band_fill_after(const std::vector<WipeTowerInfo::ToolChange> &changes, size_t t0) const
+{
+    // Fill rule 1: a band's own category fills its leftover right after its last purge into it, or while loaded
+    // at the start of the layer when nothing purges into it. -2: rule 2, the shell filament fills it.
+    std::vector<int> fill_after(m_block_categories.size(), -2);
+    for (size_t k = 0; k < changes.size(); ++k)
+        fill_after[block_band_of_tool(changes[k].new_tool)] = int(k);
+    if (fill_after[block_band_of_tool(t0)] == -2)
+        fill_after[block_band_of_tool(t0)] = -1;
+    return fill_after;
+}
+
+void WipeTower2::plan_block_substrates()
+{
+    const size_t nb = m_block_categories.size();
+    // Each band is kept as cells along its depth, in the unturned band frame: offset o from the band's start on a
+    // layer is d - o on a turned layer. A cell holds the filament the last laid layer put there, -1 before any.
+    constexpr float CELL = 0.05f;
+    std::vector<std::vector<int>> top(nb);
+    for (size_t b = 0; b < nb; ++b)
+        top[b].assign(size_t(std::ceil(m_block_depth[b] / CELL)) + 1, -1);
+    auto cell_of = [&](size_t li, size_t b, float o) {
+        const float t = m_block_layer_turned[li] ? m_block_depth[b] - o : o;
+        return size_t(std::clamp(int(std::floor(t / CELL)), 0, int(top[b].size()) - 1));
+    };
+
+    // The start tool, as generate() takes it.
+    size_t current = 0;
+    for (const WipeTowerInfo &layer : m_plan)
+        if (!layer.tool_changes.empty()) {
+            current = layer.tool_changes.front().old_tool;
+            break;
+        }
+
+    for (size_t li = 0; li <= m_block_last_layer && li < m_plan.size(); ++li) {
+        std::vector<WipeTowerInfo::ToolChange> &changes = m_plan[li].tool_changes;
+        const size_t t0 = changes.empty() ? current : changes.front().old_tool;
+        if (!changes.empty())
+            current = changes.back().new_tool;
+        // A layer the tower does not lay leaves the bands as they were (no sparse layers, sparse layer combination).
+        if (!plan_layer_laid(li))
+            continue;
+        const bool               first_layer = li == m_first_layer_idx;
+        const std::vector<float> &ls         = m_block_local_start[li];
+
+        // What each wipe's first row lands on: the layer below's filament at the row's centre.
+        for (WipeTowerInfo::ToolChange &tc : changes) {
+            const size_t b = block_band_of_tool(tc.new_tool);
+            // Where the wipe starts, as get_all_wall_skip_points() puts its wall gap: one box whose old filament rams
+            // wipes right after the ram rows, every other wipe starts its box with a whole row.
+            const bool  rams = (m_semm && m_enable_filament_ramming) || m_filpar[tc.old_tool].multitool_ramming;
+            const float o    = tc.block_split || !rams ? banded_first_wipe_row_y(tc, first_layer) - ls[b] - 0.5f * m_perimeter_width :
+                                                         tc.block_ram_y + tc.ramming_depth - ls[b];
+            const int    under  = top[b][cell_of(li, b, o)];
+            tc.block_substrate_tool = under;
+            tc.block_slow_first_row = !first_layer && under >= 0 && m_filpar[size_t(under)].category != m_block_categories[b];
+        }
+
+        // What this layer leaves on top, band by band: the purges (a box's beads lie in [cursor, top] from the band's
+        // start, plus half a perimeter width, as banded_first_wipe_row_y() and band_fill_box() lay them) and the fills.
+        std::vector<std::vector<int>> laid(nb);
+        for (size_t b = 0; b < nb; ++b)
+            laid[b].assign(top[b].size(), -1);
+        auto lay = [&](size_t b, float o0, float o1, int tool) {
+            if (o1 <= o0)
+                return;
+            const size_t c0 = cell_of(li, b, o0), c1 = cell_of(li, b, o1);
+            for (size_t c = std::min(c0, c1); c <= std::max(c0, c1); ++c)
+                laid[b][c] = tool;
+        };
+        for (const WipeTowerInfo::ToolChange &tc : changes) {
+            const size_t nbi = block_band_of_tool(tc.new_tool);
+            if (tc.block_split) {
+                const size_t ob = block_band_of_tool(tc.old_tool);
+                lay(ob, tc.block_ram_y - ls[ob], tc.block_ram_y - ls[ob] + tc.ramming_depth, int(tc.old_tool));
+                lay(nbi, tc.block_wipe_y - ls[nbi], tc.block_wipe_y - ls[nbi] + tc.block_wipe_depth, int(tc.new_tool));
+            } else {
+                // One box: the old filament's ram rows (same category), then the wipe.
+                const float o = tc.block_ram_y - ls[nbi];
+                lay(nbi, o + tc.ramming_depth, o + tc.required_depth, int(tc.new_tool));
+                lay(nbi, o, o + tc.ramming_depth, int(tc.old_tool));
+            }
+        }
+        const std::vector<int> fill_after = band_fill_after(changes, t0);
+        const int idx        = first_toolchange_to_nonsoluble(changes);
+        const size_t shell_tool = idx == -1 ? t0 : changes[size_t(idx)].new_tool;
+        for (size_t b = 0; b < nb; ++b) {
+            const WipeTower::box_coordinates box = band_fill_box(li, b);
+            if (box.lu.y() - box.ld.y() <= m_perimeter_width - WT_EPSILON)
+                continue;
+            const size_t tool = fill_after[b] >= 0 ? changes[size_t(fill_after[b])].new_tool : fill_after[b] == -1 ? t0 : shell_tool;
+            lay(b, box.ld.y() - ls[b] - 0.5f * m_perimeter_width, box.lu.y() - ls[b] - 0.5f * m_perimeter_width, int(tool));
+        }
+        // The thin seams between a band's boxes and its fill take their nearest neighbour; then this layer covers the band.
+        for (size_t b = 0; b < nb; ++b) {
+            const std::vector<int> &src = laid[b];
+            if (std::all_of(src.begin(), src.end(), [](int t) { return t < 0; }))
+                continue;
+            std::vector<int> l = src;
+            for (size_t c = 0; c < l.size(); ++c)
+                for (size_t r = 1; l[c] < 0 && r < l.size(); ++r) {
+                    if (c >= r && src[c - r] >= 0)
+                        l[c] = src[c - r];
+                    else if (c + r < src.size() && src[c + r] >= 0)
+                        l[c] = src[c + r];
+                }
+            top[b] = l;
+        }
     }
 }
 
@@ -4280,6 +4378,20 @@ float WipeTower2::banded_first_wipe_row_y(const WipeTowerInfo::ToolChange &tc, b
     // Orca #15035's whole-row first row (box bottom pw / 2 + cursor + one row less half the bead pair), half a
     // perimeter width higher.
     return 0.5f * m_perimeter_width + cursor + wipe_dy - 0.5f * (wipe_pw + wipe_line_width) + 0.5f * m_perimeter_width;
+}
+
+std::vector<std::vector<WipeTower2::BlockSubstrate>> WipeTower2::material_blocks_substrates() const
+{
+    std::vector<std::vector<BlockSubstrate>> out;
+    if (!m_blocks_active)
+        return out;
+    for (size_t li = 0; li <= m_block_last_layer && li < m_plan.size(); ++li) {
+        std::vector<BlockSubstrate> layer;
+        for (const WipeTowerInfo::ToolChange &tc : m_plan[li].tool_changes)
+            layer.push_back({ tc.block_substrate_tool, tc.block_slow_first_row, tc.is_interface });
+        out.push_back(std::move(layer));
+    }
+    return out;
 }
 
 std::vector<WipeTower2::MaterialBand> WipeTower2::material_bands() const
