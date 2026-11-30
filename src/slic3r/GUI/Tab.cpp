@@ -4093,6 +4093,8 @@ void TabPrint::build()
 
         optgroup->append_single_option_line("wipe_tower_bridging", "multimaterial_settings_prime_tower#maximal-bridging-distance");
         optgroup->append_single_option_line("wipe_tower_extra_spacing", "multimaterial_settings_prime_tower#wipe-tower-purge-lines-spacing");
+        // Edge: Type 2 material-category bands (ConfigManipulation shows it on WipeTower2 printers only).
+        optgroup->append_single_option_line("wipe_tower_material_blocks", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_extra_flow", "multimaterial_settings_prime_tower#extra-flow-for-purge");
         optgroup->append_single_option_line("wipe_tower_max_purge_speed", "multimaterial_settings_prime_tower#maximum-wipe-tower-print-speed");
         // Bambu Studio 2.9.1 (Tab.cpp:3415-3419).
