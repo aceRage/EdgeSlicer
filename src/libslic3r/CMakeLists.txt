@@ -462,6 +462,7 @@ set(lisbslic3r_sources
     GCode/ToolOrderUtils.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
+    GCode/WipeTowerBands.hpp
     GCode/WipeTower.cpp
     GCode/WipeTower.hpp
     GCode/WipeTowerEstimate.cpp
@@ -774,6 +775,7 @@ set(lisbslic3r_sources
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
     Support/TreeSupport.hpp
+    SupportActivity.hpp
     SupportSet.cpp
     SupportSet.hpp
     SurfaceCollection.cpp

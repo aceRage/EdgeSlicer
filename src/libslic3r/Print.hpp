@@ -647,6 +647,7 @@ public:
     static bool                 has_fins(const PrintObjectConfig &config)             { return config.support_fins.value != sfmOff; }
     static bool                 has_fin_walls(const PrintObjectConfig &config)        { return config.support_fin_walls.value != sfwOff; }
     // Support-role additions that print without Enable supports: side stabilizers, support fins and fin walls.
+    // SupportActivity.hpp mirrors this for the Plater's per-plate filament checks; add a new add-on there too.
     static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }

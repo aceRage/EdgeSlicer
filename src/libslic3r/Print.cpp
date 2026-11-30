@@ -1226,6 +1226,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_fillet_wall"
             || opt_key == "wipe_tower_wall_gap"
             || opt_key == "wipe_tower_stagger_toolchange_start"
+            || opt_key == "wipe_tower_material_blocks"
             || opt_key == "wipe_tower_interface_temp"
             || opt_key == "wipe_tower_interface_run_in"
             || opt_key == "wipe_tower_interface_extra_prime"
@@ -9144,6 +9145,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                               plate_tower ? data.tool_ordering.first_extruder() : copy_start_extruder);
         const std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> layers_to_print = tower_layers_to_print();
         size_t layers_to_print_idx = 0;
+        // Edge (Type 2 material blocks, PR 2): a copy's tower bands itself from its own plan, as the plate tower does
+        // (WipeTower2::material_blocks_wanted()); it has no final purge.
 
         // wipe_tower.set_retract();
         // wipe_tower.set_zhop();
