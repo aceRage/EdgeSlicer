@@ -232,6 +232,8 @@ public:
 
     // Whether two regions can be printed in a continues perimeter
     static bool             is_perimeter_compatible(const PrintRegion& a, const PrintRegion& b);
+    // Orca #17382: moves a strip of the regions supported next to a bridge of another region to the bridge to anchor on.
+    void                    anchor_bridges_in_neighbours();
     void                    make_perimeters();
     // Phony version of make_fills() without parameters for Perl integration only.
     void                    make_fills() { this->make_fills(nullptr, nullptr); }
@@ -434,6 +436,18 @@ public:
         for (const InterlockRoofPart &part : interlock_roof)
             out.insert(out.end(), part.areas.begin(), part.areas.end());
         return out;
+    }
+    // Edge (support fins win the space, Support/Fins.cpp): `fn` applied to every classic tree support area
+    // list - base, roof, the layer under the roof, floor, the roof gap and the interlock stripes.
+    template<class Fn> void for_each_tree_support_areas(Fn &&fn)
+    {
+        fn(base_areas);
+        fn(roof_areas);
+        fn(roof_1st_layer);
+        fn(floor_areas);
+        fn(roof_gap_areas);
+        for (InterlockRoofPart &part : interlock_roof)
+            fn(part.areas);
     }
 
 

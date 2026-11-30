@@ -46,7 +46,7 @@ static inline FlowRole opt_key_to_flow_role(const std::string &opt_key)
         return frPerimeter;
     else if (opt_key == "outer_wall_line_width")
         return frExternalPerimeter;
-    else if (opt_key == "sparse_infill_line_width")
+    else if (opt_key == "sparse_infill_line_width" || opt_key == "initial_layer_infill_line_width") // BBS 02.09.01.70 Flow.cpp:49-50
         return frInfill;
     else if (opt_key == "internal_solid_infill_line_width")
         return frSolidInfill;
@@ -191,7 +191,7 @@ Flow Flow::with_cross_section(float area_new) const
             return this->with_width(width_new);
         } else {
             // Create a rounded extrusion.
-            auto dmr = float(sqrt(area_new / M_PI));
+            auto dmr = float(2. * sqrt(area_new / M_PI));
             return Flow(dmr, dmr, m_spacing, m_nozzle_diameter, false);
         }
     } else

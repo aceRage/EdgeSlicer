@@ -3,6 +3,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_3mf.cpp
+	test_3mf_metadata.cpp
 	test_model_rotate_center.cpp
 	test_apply_transform.cpp
 	test_orient.cpp
@@ -16,6 +17,11 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_multi_diameter.cpp
 	test_bambu_flow_support.cpp
 	test_bambu_import_renames.cpp
+	test_bambu_parity_infill_retraction.cpp
+	test_bambu_parity_orca_package5.cpp
+	test_bambu_parity_overhang_overrides.cpp
+	test_bambu_ui_keys.cpp
+	test_settings_view.cpp
 	test_bambu_nil_override.cpp
 	test_untrusted_input.cpp
 	test_post_process_packed_gcode.cpp
@@ -38,6 +44,7 @@ add_executable(${_TEST_NAME}_tests
 	test_appconfig_trailing_newline.cpp
 	test_appconfig_auto_slice.cpp
 	test_appconfig_recent_projects.cpp
+	test_upload_name.cpp
 	test_device_info_json.cpp
 	test_memory_guard_policy.cpp
 	test_aabbindirect.cpp
@@ -92,8 +99,10 @@ add_executable(${_TEST_NAME}_tests
 	test_height_colour_pattern.cpp
 	test_height_pattern_input.cpp
 	test_cut_paint.cpp
+	test_paint_split.cpp
 	test_paint_transfer_cut.cpp
 	test_paint_transfer_boolean.cpp
+	test_repair_paint.cpp
 	test_cut_groove.cpp
 	test_cut.cpp
 	test_cut_mesh_caps.cpp
@@ -103,6 +112,8 @@ add_executable(${_TEST_NAME}_tests
 	test_custom_gcode.cpp
 	test_filament_delete.cpp
 	test_default_bed_type.cpp
+	test_cli_bed_type.cpp
+	test_memory_mode.cpp
 	test_u1c_pack.cpp
 	test_dual_nozzle_group.cpp
 	test_filament_inventory.cpp
@@ -155,6 +166,7 @@ add_executable(${_TEST_NAME}_tests
 	test_h2_preload_filaments.cpp
 	test_mixed_filament.cpp
 	test_mixed_filament_cli_gates.cpp
+	test_flush_matrix_reading.cpp
 	test_mixed_sublayer.cpp
 	test_cli_preset_slots.cpp
 	test_cli_amf_inch.cpp
@@ -192,6 +204,7 @@ add_executable(${_TEST_NAME}_tests
 	test_preset_renamed_parent.cpp
 	test_preset_extra_extruders.cpp
 	test_preset_detached_children.cpp
+	$<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_lifecycle_preset_saved.cpp>
 	test_u1_tag_filament_match.cpp
 	test_preset_user_load_prefetch.cpp
 	test_filament_remap.cpp
@@ -248,6 +261,7 @@ add_executable(${_TEST_NAME}_tests
     test_fine_detail.cpp
     test_thin_features.cpp
     test_bbl_h3c.cpp
+    test_bbl_p3c.cpp
     test_bs29_keys_import.cpp
     test_tower_interface.cpp
     test_wipe_path.cpp

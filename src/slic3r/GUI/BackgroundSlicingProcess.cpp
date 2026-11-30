@@ -17,6 +17,7 @@
 
 // Print now includes tbb, and tbb includes Windows. This breaks compilation of wxWidgets if included before wx.
 #include "libslic3r/CostOverrides.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Utils.hpp"
@@ -461,6 +462,8 @@ void BackgroundSlicingProcess::call_process(std::exception_ptr &ex) throw()
 {
 	try {
 		assert(m_print != nullptr);
+		// Low RAM mode: fewer threads slice at once, for this slice only (start() read the setting).
+		SlicingThreadCap slicing_thread_cap;
 		switch (m_print->technology()) {
 		case ptFFF: this->process_fff(); break;
 		case ptSLA: this->process_sla(); break;
@@ -558,6 +561,9 @@ bool BackgroundSlicingProcess::start()
 	if (! this->idle())
 		throw Slic3r::RuntimeError("Cannot start a background task, the worker thread is not idle.");
 	m_state = STATE_STARTED;
+	// Preferences > Slicing > Memory use while slicing, read on the UI thread for the slice about to run.
+	if (wxGetApp().app_config != nullptr)
+		set_memory_mode(memory_mode_from_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY)));
 	m_print->set_cancel_callback([this](){ this->stop_internal(); });
 	lck.unlock();
 	m_condition.notify_one();

@@ -42,6 +42,7 @@ namespace Slic3r {
 // Forward declarations.
 class GCode;
 struct WipeInwardSupport;
+struct WipeTowerData;
 
 namespace { struct Item; }
 struct PrintInstance;
@@ -106,10 +107,14 @@ public:
         const std::vector<std::vector<WipeTower::ToolChangeResult>> &local_z_tool_changes,
         const std::vector<std::vector<WipeTower::box_coordinates>>  &local_z_reserve_boxes,
         const WipeTower::ToolChangeResult                           &final_purge,
-        bool                                                         final_purge_drop = false) :
+        bool                                                         final_purge_drop = false,
+        // Per-object prime towers: the copy's tower position (front left corner, plate coordinates). Null: the plate
+        // tower's wipe_tower_x / wipe_tower_y.
+        const Vec2d                                                 *position = nullptr) :
         m_left(/*float(print_config.wipe_tower_x.value)*/ 0.f),
         m_right(float(/*print_config.wipe_tower_x.value +*/ print_config.prime_tower_width.value)),
-        m_wipe_tower_pos(float(print_config.wipe_tower_x.get_at(plate_idx)), float(print_config.wipe_tower_y.get_at(plate_idx))),
+        m_wipe_tower_pos(position != nullptr ? Vec2f(float(position->x()), float(position->y())) :
+                                               Vec2f(float(print_config.wipe_tower_x.get_at(plate_idx)), float(print_config.wipe_tower_y.get_at(plate_idx)))),
         m_wipe_tower_rotation(float(print_config.wipe_tower_rotation_angle)),
         m_extruder_offsets(print_config.extruder_offset.values),
         m_priming(priming),
@@ -289,6 +294,22 @@ std::string              format_nozzle_change_block(int  old_filament_id,
                                                     int  precool_temp,
                                                     int  physical_extruder);
 
+// Bambu Studio 02.09.01.70 height slowdown (GCode::slowDownByHeight, GCode.cpp:7513-7563). Free functions so
+// libslic3r_tests can reach them (tests/fff_print/test_height_slowdown.cpp).
+struct HeightSlowdown
+{
+    bool   active    = false;  // the limits apply to this path (and to the travel to its first point)
+    double max_speed = 1000.;  // mm/s: print speed, travel speed and travel_speed_z cap; also the (non-BBL) jerk cap
+    double max_acc   = 100000.; // mm/s^2: print and travel acceleration cap
+};
+// The roles Bambu Studio slows down: everything from walls to gap fill (Bambu tests "role > erNone && role <= erGapFill").
+// Skirt, brim, support, wipe tower and custom moves are never slowed down.
+bool height_slowdown_role(ExtrusionRole role);
+// Active from start_height up (strictly below it, or when start_height >= end_height, nothing is capped); the
+// limits go linearly from the start to the end values between the two heights and stay at the end values above.
+HeightSlowdown height_slowdown_limits(bool enabled, double start_height, double end_height, double start_speed, double end_speed,
+                                      double start_acc, double end_acc, double print_z);
+
 class GCode {
 
 public:
@@ -367,7 +388,7 @@ public:
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, ExtrusionRole role = erNone);
     // extra: Bambu Studio's extra_retract, filament pushed on top of the unretract (nothing when nothing is retracted).
-    std::string     unretract(double extra = 0.) { return m_writer.unlift() + m_writer.unretract(extra); }
+    std::string     unretract(double extra = 0., double speed = 0.) { return m_writer.unlift() + m_writer.unretract(extra, speed); }
     // Orca #15144: defer_temp_wait (wait_for_temp_on_wipe_tower) raises the new filament's target ahead
     // of the tool change and leaves the blocking wait to the wipe tower.
     std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, bool defer_temp_wait = false);
@@ -462,7 +483,12 @@ private:
     };
     void            _do_export(Print &print, GCodeOutputStream &file, ThumbnailsGeneratorCallback thumbnail_cb);
 
-    static std::vector<LayerToPrint>        		                   collect_layers_to_print(const PrintObject &object);
+    // An object's layers by print_z, its object and support layers paired. warn: report empty layers in between as a
+    // print warning (the "empty layer between" check). tower: a per-object prime tower of this copy, whose tower-only
+    // layers (WipeTowerData::virtual_support_layers) are merged in as support layers; none for the plate tower, which
+    // inserts its own into the first object's support layers.
+    static std::vector<LayerToPrint>        		                   collect_layers_to_print(const PrintObject &object, bool warn = true,
+                                                                                               const WipeTowerData *tower = nullptr);
     static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print);
 
     std::string generate_skirt(const Print &print,
@@ -791,6 +817,15 @@ private:
     bool                                      m_pa_reset_in_band { false };
 
     std::unique_ptr<WipeTowerIntegration> m_wipe_tower;
+    // Per-object prime towers: the plate asks for them (Print::object_towers_requested()). enable_prime_tower is then on
+    // for the whole plate (normalize_fdm_2 kept it), but only the blocks printing beside a tower have one.
+    bool                                  m_object_tower_plate { false };
+    // What enable_prime_tower means to the tool change code: a tower takes the changes. On a plate with per-object
+    // towers, only while a copy's tower is printing (m_wipe_tower set); otherwise the config value, as before.
+    bool                                  prime_tower_takes_changes() const
+    {
+        return m_object_tower_plate ? m_wipe_tower != nullptr : m_config.enable_prime_tower.value;
+    }
 
     std::unique_ptr<SmallAreaInfillFlowCompensator> m_small_area_infill_flow_compensator;
     
@@ -932,6 +967,13 @@ private:
     // keeps the initial layer acceleration). Defined after process_flow_value.
     double first_layer_travel_acceleration_override() const;
 
+    // Bambu Studio 02.09.01.70 GCode::slowDownByHeight: the limits for this path at the current layer's print_z,
+    // from the process variant of the current filament (Bambu's NOZZLE_CONFIG).
+    HeightSlowdown height_slowdown_for(const ExtrusionPath &path);
+    // Set by _extrude() around the travel to a slowed-down path's first point; travel_to() caps the travel
+    // acceleration (and, off Bambu Lab printers, the travel jerk) by it, as Bambu caps m_travel_accelerations.
+    HeightSlowdown m_height_slowdown_travel;
+
     // Snapmaker: flow variant — read a process-domain vector option
     template<typename VectorOption>
     auto process_flow_value(const VectorOption &opt) const -> decltype(opt.get_at(0))
@@ -975,6 +1017,8 @@ private:
     friend class WipeTowerIntegration;
     friend class PressureEqualizer;
     friend class Print;
+    // tests/fff_print/test_wipe_tower_data.cpp: collect_layers_to_print(object, warn, tower).
+    friend struct WipeTowerDataTestAccess;
     friend class SmallAreaInfillFlowCompensator;
 };
 

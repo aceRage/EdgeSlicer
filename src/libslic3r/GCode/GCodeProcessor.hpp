@@ -264,6 +264,14 @@ inline bool is_bbl_special_tool_command(int tool_number)
         std::vector<ObjectMass> support_masses;
         // Positions of ends of lines of the final G-code this->filename after TimeProcessor::post_process() finalizes the G-code.
         std::vector<size_t> lines_ends;
+        // Low RAM mode (tests/design_low_memory_slicing.md, T2): true while moves and lines_ends were dropped to save
+        // memory on a plate that is not shown. The rest of the result (statistics, warnings, conflicts) is kept, and
+        // Print::reload_gcode_moves() reads the two back from this->filename. Code that takes empty moves to mean
+        // "not sliced" must check has_slice_moves() instead.
+        bool moves_released{ false };
+        bool has_slice_moves() const { return !moves.empty() || moves_released; }
+        // Drops moves and lines_ends and sets moves_released, when there are moves to drop. True if it dropped them.
+        bool release_moves();
         Pointfs printable_area;
         //BBS: add bed exclude area
         Pointfs bed_exclude_area;
@@ -339,6 +347,7 @@ inline bool is_bbl_special_tool_command(int tool_number)
             body_masses = std::forward<Other>(other).body_masses;
             support_masses = std::forward<Other>(other).support_masses;
             lines_ends = std::forward<Other>(other).lines_ends;
+            moves_released = other.moves_released;
             printable_area = std::forward<Other>(other).printable_area;
             bed_exclude_area = std::forward<Other>(other).bed_exclude_area;
             toolpath_outside = std::forward<Other>(other).toolpath_outside;
@@ -1092,6 +1101,9 @@ inline bool is_bbl_special_tool_command(int tool_number)
         void finalize(bool post_process);
 
         float get_time(PrintEstimatedStatistics::ETimeMode mode) const;
+        // EDGE: the time without the estimate-only time (add_estimate_only_time, a Bambu firmware flush) and
+        // without the machine's prepare time: for what decides G-code, such as the layer cooling (Orca #17540).
+        float get_planning_time(PrintEstimatedStatistics::ETimeMode mode) const;
         float get_prepare_time(PrintEstimatedStatistics::ETimeMode mode) const;
         float get_first_layer_time(PrintEstimatedStatistics::ETimeMode mode) const;
         std::string get_time_dhm(PrintEstimatedStatistics::ETimeMode mode) const;

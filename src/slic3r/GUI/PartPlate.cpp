@@ -27,6 +27,7 @@
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/GCode/WipeTower2.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/MixedFilament.hpp"
@@ -1838,6 +1839,43 @@ std::vector<int> PartPlate::get_used_extruders()
 	return std::vector(used_extruders_set.begin(), used_extruders_set.end());
 }
 
+bool PartPlate::update_object_tower_previews()
+{
+    std::vector<ObjectTowerPreview> previews;
+    if (m_print != nullptr && m_model != nullptr && printer_technology == ptFFF && m_print->object_tower_mode()) {
+        const ObjectTowerPlan plan = m_print->plan_object_towers();
+        for (const ObjectTowerPlacement &t : plan.towers) {
+            if (t.instance == nullptr || t.instance->model_instance == nullptr)
+                continue;
+            ObjectTowerPreview p;
+            p.instance_id = t.instance->model_instance->id();
+            // The plater's instance of that copy (the Print's model is a copy of it, ids kept).
+            const ModelInstance *instance = nullptr;
+            for (const ModelObject *object : m_model->objects)
+                for (const ModelInstance *mi : object->instances)
+                    if (mi->id() == p.instance_id)
+                        instance = mi;
+            if (instance == nullptr)
+                continue;
+            p.instance_offset = instance->get_offset();
+            p.pos             = t.pos;
+            p.copy_center     = t.copy_center;
+            p.placed          = t.placed;
+            p.rejected        = t.offset_rejected;
+            p.requested_pos   = t.requested_pos;
+            p.width           = t.width;
+            p.depth           = t.depth;
+            p.height          = t.height;
+            p.brim_width      = t.brim_width;
+            previews.push_back(p);
+        }
+    }
+    if (previews == m_object_tower_previews)
+        return false;
+    m_object_tower_previews = std::move(previews);
+    return true;
+}
+
 WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintConfig &config, int plate_extruder_size, bool use_global_objects) const
 {
     // The CLI calls this too, so the plate's filaments are derived from the passed config:
@@ -2367,10 +2405,16 @@ void PartPlate::set_plate_name(const std::string& name)
     if (boost::equals(m_name, name))
         return;
 
+	EDGE_LIFECYCLE_ONLY(const std::string previous_name = m_name;)
 	m_name = name;
     sync_plate_name_to_print();
 
 	invalidate_plate_name_texture();
+
+    EDGE_LIFECYCLE_FIRE_IF(m_plater != nullptr && !m_plater->is_loading_project(), LifecycleEvent::PlateRenamed,
+        ctx.name          = name;
+        ctx.previous_name = previous_name;
+        ctx.index         = m_plate_index;);
 }
 
 //get the print's object, result and index
@@ -2861,6 +2905,9 @@ void PartPlate::set_vase_mode_related_object_config(int obj_id) {
 	// Side stabilizers are support-role layers a vase cannot carry (Print::validate rejects them).
 	if (global_config->has("stabilizer_supports"))
 		new_conf.set_key_value("stabilizer_supports", new ConfigOptionEnum<StabilizerMode>(smOff));
+	// So are support fins.
+	if (global_config->has("support_fins"))
+		new_conf.set_key_value("support_fins", new ConfigOptionEnum<SupportFinsMode>(sfmOff));
 	const auto applying_keys = global_config->diff(new_conf);
 
 	for (ModelObject* object : obj_ptrs) {
@@ -3320,6 +3367,44 @@ void PartPlate::update_slice_result_valid_state(bool valid)
     else {
         m_slice_percent = -1.0f;
     }
+}
+
+bool PartPlate::release_slice_data()
+{
+    if (!m_slice_result_valid || m_print == nullptr || m_gcode_result == nullptr || !m_print->finished())
+        return false;
+    // Only a result whose moves came from a G-code file on disk can be released: that file brings them back.
+    if (m_gcode_result->filename.empty() || !boost::filesystem::exists(m_gcode_result->filename))
+        return false;
+    const bool layers = m_print->release_slice_data();
+    const bool moves  = m_gcode_result->release_moves();
+    if (layers || moves)
+        BOOST_LOG_TRIVIAL(info) << "Low RAM mode: plate " << (m_plate_index + 1) << " released" << (layers ? " its layers" : "")
+                                << (layers && moves ? " and" : "") << (moves ? " its G-code moves" : "") << ", "
+                                << get_available_memory_description();
+    return layers || moves;
+}
+
+bool PartPlate::reload_released_moves()
+{
+    if (m_gcode_result == nullptr || !m_gcode_result->moves_released)
+        return true;
+    if (m_slice_result_valid && m_print != nullptr && m_print->finished()) {
+        wxBusyCursor busy;
+        if (m_print->reload_gcode_moves(m_gcode_result) && !m_gcode_result->moves.empty()) {
+            BOOST_LOG_TRIVIAL(info) << "Low RAM mode: plate " << (m_plate_index + 1) << " re-read " << m_gcode_result->moves.size()
+                                    << " moves from " << m_gcode_result->filename;
+            return true;
+        }
+    }
+    // The G-code file is gone (or the plate changed): the plate is unsliced now, and slicing it starts from scratch.
+    BOOST_LOG_TRIVIAL(warning) << "Low RAM mode: plate " << (m_plate_index + 1) << " cannot re-read its moves from "
+                               << m_gcode_result->filename << ", it needs slicing again";
+    m_gcode_result->moves_released = false;
+    if (m_print != nullptr && m_print->finished())
+        m_print->set_gcode_file_invalidated();
+    update_slice_result_valid_state(false);
+    return false;
 }
 
 //update current slice context into backgroud slicing process
@@ -4460,6 +4545,10 @@ int PartPlateList::create_plate(bool adjust_position)
 		wxGetApp().obj_list()->on_plate_added(plate);
 	}
 
+    EDGE_LIFECYCLE_FIRE_IF(m_plater != nullptr && m_intialized && !m_plater->is_loading_project(), LifecycleEvent::PlateCreated,
+        ctx.name  = plate->get_plate_name();
+        ctx.index = new_index;);
+
 	BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(":created a new plate %1%") % new_index;
 	return new_index;
 }
@@ -4566,6 +4655,7 @@ int PartPlateList::delete_plate(int index)
 	}
 
 	plate = m_plate_list[index];
+	EDGE_LIFECYCLE_ONLY(const std::string plate_name = plate->get_plate_name();)
 	if (index != plate->get_index())
 	{
 		BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(":plate %1%, has an invalid index %2%") % index % plate->get_index();
@@ -4652,6 +4742,10 @@ int PartPlateList::delete_plate(int index)
 	destroy_print(print_index);
 
 	delete plate;
+
+    EDGE_LIFECYCLE_FIRE_IF(m_plater != nullptr && m_intialized && !m_plater->is_loading_project(), LifecycleEvent::PlateDeleted,
+        ctx.name  = plate_name;
+        ctx.index = index;);
 
     // FIX: context of BackgroundSliceProcess and gcode preview need to be updated before ObjectList::reload_all_plates().
 #if 0
@@ -4793,6 +4887,11 @@ int PartPlateList::select_plate(int index)
         m_plater->set_bed_position(pos);
 		//wxQueueEvent(m_plater, new SimpleEvent(EVT_GLCANVAS_PLATE_SELECT));
 	}
+
+    EDGE_LIFECYCLE_FIRE_IF(old_plate_index != index && m_intialized && m_plater != nullptr && !m_plater->is_loading_project(),
+        LifecycleEvent::PlateSelected,
+        ctx.name  = m_plate_list[index]->get_plate_name();
+        ctx.index = index;);
 
 	return 0;
 }
@@ -5123,6 +5222,10 @@ int PartPlateList::notify_instance_update(int obj_id, int instance_id, bool is_n
 		const DynamicPrintConfig& global_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
 		const DynamicPrintConfig& stabilizer_src = config.has("stabilizer_supports") ? config : global_config;
 		if (stabilizer_src.has("stabilizer_supports") && stabilizer_src.opt_enum<StabilizerMode>("stabilizer_supports") != smOff)
+			return false;
+		// And its support fins.
+		const DynamicPrintConfig& fins_src = config.has("support_fins") ? config : global_config;
+		if (fins_src.has("support_fins") && fins_src.opt_enum<SupportFinsMode>("support_fins") != sfmOff)
 			return false;
 		if (config.has("wall_loops") && config.opt_int("wall_loops") == 1 &&
 			config.has("top_shell_layers") && config.opt_int("top_shell_layers") == 0 &&

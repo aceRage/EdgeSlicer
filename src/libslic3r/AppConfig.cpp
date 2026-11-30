@@ -127,6 +127,10 @@ void AppConfig::set_defaults()
             set_bool("background_processing", false);
 #endif
 
+        // Low RAM slicing mode (Preferences > Slicing): auto / normal / low, Auto = Low RAM at 8 GB of RAM or less.
+        if (get("memory_mode").empty())
+            set("memory_mode", "auto");
+
         // Orca #11407: auto slice after changes (Preferences > General), off by default.
         if (get("auto_slice_after_change").empty())
             set_bool("auto_slice_after_change", false);

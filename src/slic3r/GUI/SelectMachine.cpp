@@ -3,6 +3,7 @@
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/UploadName.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/ToolSlots.hpp"
 #include "libslic3r/Thread.hpp"
@@ -2728,11 +2729,12 @@ void SelectMachineDialog::on_send_print()
 
     m_print_job->on_success([this]() { finish_mode(); });
 
-    m_print_job->on_check_ip_address_fail([this]() {
-        wxCommandEvent* evt = new wxCommandEvent(EVT_CLEAR_IPADDRESS);
-        wxQueueEvent(this, evt);
+    // The job shows the error in the status bar, and its cancel button goes back to the prepare page,
+    // as for any other failed send. The IP dialog opens filled in with the stored IP and access code
+    // and changes them only when the user confirms new ones.
+    m_print_job->on_check_ip_address_fail([]() {
         wxGetApp().show_ip_address_enter_dialog();
-     });
+    });
 
     // update ota version
     NetworkAgent* agent = wxGetApp().getAgent();
@@ -3063,16 +3065,10 @@ void SelectMachineDialog::on_rename_enter()
     auto     m_valid_type = Valid;
     wxString info_line;
 
-    const char* unusable_symbols = "<>[]:/\\|?*\"";
-
+    // Characters the host cannot take are removed from the name, with no prompt.
+    if (!wxString(new_file_name).Trim().empty()) // an empty / blank name keeps its own prompt below
+        new_file_name = from_u8(Slic3r::sanitize_upload_filename(new_file_name.ToUTF8().data(), Slic3r::upload_name_rules::bambu()));
     const std::string unusable_suffix = PresetCollection::get_suffix_modified(); //"(modified)";
-    for (size_t i = 0; i < std::strlen(unusable_symbols); i++) {
-        if (new_file_name.find_first_of(unusable_symbols[i]) != std::string::npos) {
-            info_line = _L("Name is invalid;") + "\n" + _L("illegal characters:") + " " + unusable_symbols;
-            m_valid_type = NoValid;
-            break;
-        }
-    }
 
     if (m_valid_type == Valid && new_file_name.find(unusable_suffix) != std::string::npos) {
         info_line = _L("Name is invalid;") + "\n" + _L("illegal suffix:") + "\n\t" + from_u8(PresetCollection::get_suffix_modified());

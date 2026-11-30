@@ -3,7 +3,7 @@
 // Whether Shift+LeftDown on the 3D canvas should start a rectangle selection
 // while `current` is the active gizmo (a GLGizmosManager::EType value).
 //
-// Painter gizmos and Cut already consumed Shift for their own picking.
+// Painter gizmos (incl. PaintSplit) and Cut already consumed Shift for their own picking.
 // OrcaSlicer #17533 also excluded Measure and Assembly: Shift-drag there
 // started a rectangle that could close the gizmo on release. Edge has no
 // PaintedModifier, so that enumerator is omitted.
@@ -23,6 +23,7 @@ inline bool gizmo_allows_shift_rectangle_selection(typename GizmosManager::EType
     case GizmosManager::Cut:
     case GizmosManager::MmSegmentation:
     case GizmosManager::FuzzySkin:
+    case GizmosManager::PaintSplit:
     case GizmosManager::Measure:
     case GizmosManager::Assembly:
         return false;
