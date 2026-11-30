@@ -1688,7 +1688,8 @@ public:
 
     std::vector<unsigned int> object_extruders() const;
     std::vector<unsigned int> support_material_extruders() const;
-    std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
+    // include_brim_filaments: false leaves out a filament that only a chosen brim (brim_filament_id) uses.
+    std::vector<unsigned int> extruders(bool conside_custom_gcode = false, bool include_brim_filaments = true) const;
     // Mixed-layer-height band merge. True when the plate prints with more than one nozzle diameter, and from
     // then on the band merge is automatic: there is deliberately no config flag and no UI toggle (Lance's
     // decision), so this detection is the only gate. BambuStudio's version also checked its
@@ -1982,6 +1983,7 @@ private:
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;
+    void        append_brim_filament_extruders(std::vector<unsigned int> &extruders) const;
     void        update_shrinkage_compensation(size_t num_extruders);
 
     // Islands of objects and their supports extruded at the 1st layer.

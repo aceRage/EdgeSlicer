@@ -564,6 +564,7 @@ static void collect_filament_slots_from_config(
         "top_surface_filament",
         "bottom_surface_filament",
         "ironing_filament",
+        "brim_filament_id", // Orca #17655
         "wipe_tower_filament"
     };
     for (const char* key : feature_keys)
@@ -602,6 +603,7 @@ static void collect_filament_slots_from_model_config(
         "top_surface_filament",
         "bottom_surface_filament",
         "ironing_filament",
+        "brim_filament_id", // Orca #17655
         "wipe_tower_filament"
     };
     for (const char* key : feature_keys)
@@ -728,6 +730,11 @@ static void collect_used_filament_slots_on_plate(
         const int wipe_tower_slot = filament_feature_slot_from_config(full_cfg, "wipe_tower_filament", num_filaments);
         if (wipe_tower_slot >= 1)
             used_slots_0_based.insert(wipe_tower_slot - 1);
+
+        // Orca #17655: the brim filament picker
+        const int brim_slot = filament_feature_slot_from_config(full_cfg, "brim_filament_id", num_filaments);
+        if (brim_slot >= 1)
+            used_slots_0_based.insert(brim_slot - 1);
 
         if (support_filament_used_on_plate) {
             const int support_slot = filament_feature_slot_from_config(full_cfg, "support_filament", num_filaments);
@@ -2440,6 +2447,8 @@ Sidebar::Sidebar(Plater *parent)
     Choice::register_dynamic_list("bottom_surface_filament", &dynamic_filament_list_same_as_walls);
     // EdgeSlicer: index 0 is "Same as the ironed surface" (value 0).
     Choice::register_dynamic_list("ironing_filament", &dynamic_filament_list_same_as_ironed);
+    // Orca #17655: physical filaments only (this list holds no mixed slots); 0 is "Default".
+    Choice::register_dynamic_list("brim_filament_id", &dynamic_filament_list);
     Choice::register_dynamic_list("wipe_tower_filament", &dynamic_filament_list);
 
     p->scrolled = new wxPanel(this);
@@ -13365,7 +13374,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "printable_area", "bed_exclude_area", "extruder_printable_area", "extruder_printable_height", "bed_custom_texture", "bed_custom_model", "print_sequence",
         "extruder_clearance_radius", "extruder_clearance_max_radius", "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod",
 		"nozzle_height", "skirt_type", "skirt_loops", "skirt_speed","min_skirt_length", "skirt_distance", "skirt_start_angle",
-        "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "nozzle_diameter", "single_extruder_multi_material", "preferred_orientation",
+        "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "brim_filament_id", "nozzle_diameter", "single_extruder_multi_material", "preferred_orientation",
         "enable_prime_tower", "wipe_tower_x", "wipe_tower_y", "prime_tower_width", "prime_tower_brim_width", "prime_volume",
         "extruder_colour", "filament_colour", "material_colour", "printable_height", "printer_model", "printer_technology",
         // These values are necessary to construct SlicingParameters by the Canvas3D variable layer height editor.
@@ -29767,7 +29776,8 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         // Orca: update when *_filament changed
         else if (opt_key == "support_interface_filament" || opt_key == "support_filament" || opt_key == "wall_filament" ||
                  opt_key == "sparse_infill_filament" || opt_key == "solid_infill_filament" ||
-                 opt_key == "top_surface_filament" || opt_key == "bottom_surface_filament" || opt_key == "ironing_filament") {
+                 opt_key == "top_surface_filament" || opt_key == "bottom_surface_filament" || opt_key == "ironing_filament" ||
+                 opt_key == "brim_filament_id") {
             update_scheduled = true;
         }
         // Orca #16291: the center of mass markers weigh the parts by it.

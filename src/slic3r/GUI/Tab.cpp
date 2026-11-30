@@ -4155,6 +4155,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("bottom_surface_filament", "multimaterial_settings_filament_for_features#solid-infill");
         // EdgeSlicer: 0 = "Same as the ironed surface".
         optgroup->append_single_option_line("ironing_filament", "multimaterial_settings_filament_for_features#solid-infill");
+        // Orca #17655: the brim's own filament (0 = Default).
+        optgroup->append_single_option_line("brim_filament_id", "multimaterial_settings_filament_for_features#brim");
         optgroup->append_single_option_line("wipe_tower_filament", "multimaterial_settings_filament_for_features#wipe-tower");
 
         optgroup = page->new_optgroup(L("Ooze prevention"), L"param_ooze_prevention");

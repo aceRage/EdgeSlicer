@@ -4435,6 +4435,15 @@ void ModelInstance::get_arrange_polygon(void *ap, const Slic3r::DynamicPrintConf
         if (op1 && (extruder_id = op1->getInt()) > 0) ret.extrude_ids.push_back(extruder_id);
     }
 
+    // Orca #17655: a chosen brim filament prints the object's brim. Base option + getInt() for the enum, as above.
+    {
+        const ConfigOption *brim_type = object->config.has("brim_type") ? object->config.option("brim_type") : config_global.option("brim_type");
+        auto                brim_opt  = object->get_config_value<ConfigOptionInt>(config_global, "brim_filament_id");
+        int                 brim_id;
+        if (brim_type != nullptr && brim_type->getInt() != int(btNoBrim) && brim_opt && (brim_id = brim_opt->getInt()) > 0)
+            ret.extrude_ids.push_back(brim_id);
+    }
+
     if (ret.extrude_ids.empty()) //the default extruder
         ret.extrude_ids.push_back(1);
 }
