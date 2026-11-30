@@ -25,14 +25,18 @@ public:
     // `mode_label` names the object's stabilizer mode (Auto / Manual). `tip_diameter` and `sliced_gap`
     // are the object's resolved settings from the current slice. `by_object` warns that by-object
     // printing prints a separate object apart from the part; `part_allowed` is false when the object's
-    // copies differ in rotation or scale, which one shared part cannot follow.
+    // copies differ in rotation or scale, which one shared part cannot follow. `ribs` is the Rib column
+    // shape: the rib gap (`rib_gap`) is shown instead of the tips, and Part of this object is the default,
+    // since only there do the tines fuse.
     StabilizerBakeDialog(wxWindow       *parent,
                          const wxString &object_name,
                          const wxString &mode_label,
                          double          tip_diameter,
                          double          sliced_gap,
                          bool            by_object,
-                         bool            part_allowed);
+                         bool            part_allowed,
+                         bool            ribs    = false,
+                         double          rib_gap = 0.);
 
     // Valid once ShowModal() returned wxID_OK.
     const StabilizerBakeOptions &options() const { return m_options; }
@@ -47,6 +51,8 @@ private:
     StabilizerBakeOptions m_options;
     double                m_sliced_gap   = 0.;
     bool                  m_part_allowed = true;
+    bool                  m_ribs         = false;
+    double                m_rib_gap      = 0.;
 
     ::ComboBox *m_placement_choice = nullptr;
     ::Label    *m_gap_value        = nullptr;

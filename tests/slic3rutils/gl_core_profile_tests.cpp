@@ -786,6 +786,29 @@ TEST_CASE("OpenGL core profile: start-up, shaders, GLModel, plain VBO and dashed
             CHECK(viewer.get_layers_zs().size() == 2);
             CHECK(drain_gl_errors() == GL_NO_ERROR);
 
+            // Low RAM mode PR 3 (D6): loaded without travel, the viewer has fewer vertices and the same total,
+            // travel and layer times (load() adds the left-out travel time back).
+            {
+                const float              total_time   = viewer.get_estimated_time();
+                const float              travel_time  = viewer.get_travels_estimated_time();
+                const std::vector<float> layer_times  = viewer.get_layers_estimated_times();
+                const size_t             full_count   = viewer.get_vertices_count();
+                viewer.reset();
+                viewer.load(libvgcode::convert(result, { "#FF8000" }, {}, viewer, true));
+                CHECK(viewer.get_layers_zs().size() == 2);
+                CHECK(viewer.get_vertices_count() < full_count);
+                CHECK(travel_time > 0.f);
+                CHECK_THAT(viewer.get_estimated_time(), Catch::Matchers::WithinAbs(total_time, 1e-4));
+                CHECK_THAT(viewer.get_travels_estimated_time(), Catch::Matchers::WithinAbs(travel_time, 1e-4));
+                const std::vector<float> lean_layer_times = viewer.get_layers_estimated_times();
+                REQUIRE(lean_layer_times.size() == layer_times.size());
+                for (size_t l = 0; l < layer_times.size(); ++l) {
+                    INFO("layer " << l);
+                    CHECK_THAT(lean_layer_times[l], Catch::Matchers::WithinAbs(layer_times[l], 1e-4));
+                }
+                CHECK(drain_gl_errors() == GL_NO_ERROR);
+            }
+
             gl_test_trace("libvgcode: shutdown");
             viewer.shutdown();
             gl_test_trace("libvgcode: shut down");

@@ -17,7 +17,9 @@ StabilizerBakeDialog::StabilizerBakeDialog(wxWindow       *parent,
                                            double          tip_diameter,
                                            double          sliced_gap,
                                            bool            by_object,
-                                           bool            part_allowed)
+                                           bool            part_allowed,
+                                           bool            ribs,
+                                           double          rib_gap)
     : DPIDialog(parent ? parent : static_cast<wxWindow *>(wxGetApp().mainframe),
                 wxID_ANY,
                 _L("Bake stabilizers"),
@@ -26,6 +28,8 @@ StabilizerBakeDialog::StabilizerBakeDialog(wxWindow       *parent,
                 wxCAPTION | wxCLOSE_BOX)
     , m_sliced_gap(sliced_gap)
     , m_part_allowed(part_allowed)
+    , m_ribs(ribs)
+    , m_rib_gap(rib_gap)
 {
     // The same frame, fonts and widgets as SliceBakeDialog: white in light mode, mapped for dark mode
     // and the active theme by UpdateDlgDarkUI() at the end. Every text is a ::Label, never a bare
@@ -46,7 +50,11 @@ StabilizerBakeDialog::StabilizerBakeDialog(wxWindow       *parent,
     const wxSize input_size(FromDIP(220), -1);
 
     // ---- placement ----------------------------------------------------------------------------------
-    const wxString placement_tip =
+    const wxString placement_tip = ribs ?
+        _L("Separate object: a new object beside the part with its own settings (no supports, no brim, solid, in the "
+           "support filament). The rib tines stop at the part's outline and only touch it. It does not move with the part.\n\n"
+           "Part of this object: a new part that moves with the object and prints with its settings. Parts of one object "
+           "fuse where they touch, so the rib tines fuse into the part's wall, as the live ribs do.") :
         _L("Separate object: a new object over the part with its own settings (no supports, no brim, solid, in the "
            "support filament). The tips touch the part and snap off. It does not move with the part.\n\n"
            "Part of this object: a new part that moves with the object. Parts of one object fuse where they touch, "
@@ -54,22 +62,26 @@ StabilizerBakeDialog::StabilizerBakeDialog(wxWindow       *parent,
     auto placement_label = new ::Label(this, Label::Body_14, _L("Placement") + ":");
     placement_label->SetToolTip(placement_tip);
     m_placement_choice = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, input_size, 0, nullptr, wxCB_READONLY);
-    m_placement_choice->Append(_L("Separate object (recommended)"));
+    // Index 0 is always the separate object, index 1 the part (placement()).
+    m_placement_choice->Append(ribs ? _L("Separate object") : _L("Separate object (recommended)"));
     if (part_allowed)
-        m_placement_choice->Append(_L("Part of this object"));
-    m_placement_choice->SetSelection(0);
+        m_placement_choice->Append(ribs ? _L("Part of this object (recommended)") : _L("Part of this object"));
+    // Ribs: only as a part do the tines fuse.
+    m_placement_choice->SetSelection(ribs && part_allowed ? 1 : 0);
     m_placement_choice->SetToolTip(placement_tip);
     f_sizer->Add(placement_label, 0, wxEXPAND | wxALIGN_CENTER_VERTICAL);
     f_sizer->Add(m_placement_choice, 0, wxALIGN_CENTER_VERTICAL);
 
     // ---- the sliced settings, read only -------------------------------------------------------------
-    auto tip_label = new ::Label(this, Label::Body_14, _L("Tip diameter") + ":");
-    auto tip_value = new ::Label(this, Label::Body_14, stab_bake_mm(tip_diameter));
-    f_sizer->Add(tip_label, 0, wxEXPAND | wxALIGN_CENTER_VERTICAL);
-    f_sizer->Add(tip_value, 0, wxALIGN_CENTER_VERTICAL);
+    if (! ribs) {
+        auto tip_label = new ::Label(this, Label::Body_14, _L("Tip diameter") + ":");
+        auto tip_value = new ::Label(this, Label::Body_14, stab_bake_mm(tip_diameter));
+        f_sizer->Add(tip_label, 0, wxEXPAND | wxALIGN_CENTER_VERTICAL);
+        f_sizer->Add(tip_value, 0, wxALIGN_CENTER_VERTICAL);
+    }
 
-    auto gap_label = new ::Label(this, Label::Body_14, _L("Tip gap") + ":");
-    m_gap_value    = new ::Label(this, Label::Body_14, stab_bake_mm(sliced_gap));
+    auto gap_label = new ::Label(this, Label::Body_14, (ribs ? _L("Rib gap") : _L("Tip gap")) + ":");
+    m_gap_value    = new ::Label(this, Label::Body_14, stab_bake_mm(ribs ? rib_gap : sliced_gap));
     f_sizer->Add(gap_label, 0, wxEXPAND | wxALIGN_CENTER_VERTICAL);
     f_sizer->Add(m_gap_value, 0, wxALIGN_CENTER_VERTICAL);
 
@@ -84,7 +96,9 @@ StabilizerBakeDialog::StabilizerBakeDialog(wxWindow       *parent,
         return note;
     };
     add_note(_L("From the current slice; change them in the object's settings and re-slice."));
-    if (tip_diameter < STABILIZER_BAKE_MIN_TIP_DIAMETER - EPSILON)
+    if (ribs)
+        add_note(_L("Only as a part of this object do the rib tines fuse into the part. As a separate object they only touch it."));
+    else if (tip_diameter < STABILIZER_BAKE_MIN_TIP_DIAMETER - EPSILON)
         add_note(format_wxstr(_L("Other slicers can drop tips thinner than %1% mm as too thin to print."),
                               STABILIZER_BAKE_MIN_TIP_DIAMETER));
     if (! part_allowed)
@@ -141,9 +155,10 @@ void StabilizerBakeDialog::update_placement()
 {
     const StabilizerBakePlacement p   = placement();
     const double                  gap = stabilizer_bake_gap(p, m_sliced_gap);
-    // The gap the bake will use: the slice's, or the part's minimum.
-    m_gap_value->SetLabel(stab_bake_mm(gap));
-    m_gap_warning->Show(gap > m_sliced_gap + EPSILON);
+    // The gap the bake will use: the slice's, or the part's minimum. Ribs bake with their own gap as sliced
+    // (never under RIB_MIN_GAP, above the part's minimum), whatever the placement.
+    m_gap_value->SetLabel(stab_bake_mm(m_ribs ? m_rib_gap : gap));
+    m_gap_warning->Show(! m_ribs && gap > m_sliced_gap + EPSILON);
     Layout();
     if (GetSizer() != nullptr)
         GetSizer()->Fit(this);

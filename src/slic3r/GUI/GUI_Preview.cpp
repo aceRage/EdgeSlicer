@@ -696,6 +696,14 @@ void Preview::load_print_as_fff(bool keep_z_range, bool only_gcode)
             }
     }
 
+    // Low RAM mode: a plate left earlier released its moves (and layers); read the moves back from its G-code file,
+    // so it previews like a plate whose G-code came from a 3MF. If the file is gone, the plate turns unsliced.
+    if (wxGetApp().is_editor() && m_gcode_result != nullptr && m_gcode_result->moves_released) {
+        PartPlate *plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+        if (plate != nullptr && plate->get_slice_result() == m_gcode_result)
+            plate->reload_released_moves();
+    }
+
     //BBS: support preview gcode directly even if no slicing
     bool directly_preview = print->is_step_done(psGCodeExport) && !m_gcode_result->moves.empty();
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": directly_preview: %1%, gcode_result moves %2%, has_layers %3%") % directly_preview % m_gcode_result->moves.size() %has_layers;

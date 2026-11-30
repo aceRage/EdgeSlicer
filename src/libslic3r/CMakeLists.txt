@@ -95,8 +95,15 @@ set(lisbslic3r_sources
     BrimFilament.hpp
     PaintDepth.cpp
     PaintDepth.hpp
+    PaintSplit.cpp
+    PaintSplit.hpp
+    PaintSplitField.cpp
+    PaintSplitPreview.cpp
+    PaintSplitPreview.hpp
     PaintTransfer.cpp
     PaintTransfer.hpp
+    RepairPaint.cpp
+    RepairPaint.hpp
     PaintWire.cpp
     PaintWire.hpp
     ColorSplit.cpp
@@ -345,6 +352,7 @@ set(lisbslic3r_sources
     Format/AssembleList.hpp
     Format/bbs_3mf.cpp
     Format/bbs_3mf.hpp
+    Format/LazyFaceStrings.hpp
     Format/BambuExport.cpp
     Format/BambuExport.hpp
     Format/BambuKeyAliases.cpp
@@ -352,6 +360,8 @@ set(lisbslic3r_sources
     Format/BambuMultiDiameter.cpp
     Format/BambuMultiDiameter.hpp
     Format/BambuKnownKeys.cpp
+    Format/BambuUiKeys.cpp
+    Format/BambuUiKeys.hpp
     Format/GLTF.cpp
     Format/GLTF.hpp
     format.hpp
@@ -492,6 +502,7 @@ set(lisbslic3r_sources
     libslic3r.cpp
     libslic3r.h
     LifecycleEvents.hpp
+    LifecycleFire.hpp
     Line.cpp
     Line.hpp
     LocalesUtils.cpp
@@ -619,6 +630,8 @@ set(lisbslic3r_sources
     StartupProfile.hpp
     Preset.cpp
     Preset.hpp
+    SettingsView.cpp
+    SettingsView.hpp
     PresetFlowVariant.cpp
     PresetFlowVariant.hpp
     PrincipalComponents2D.cpp
@@ -634,6 +647,8 @@ set(lisbslic3r_sources
     PrintApply.cpp
     PrintBase.cpp
     MemoryGuardPolicy.hpp
+    MemoryMode.cpp
+    MemoryMode.hpp
     PrintBase.hpp
     SlicingStatusCollector.hpp
     PrintConfig.cpp
@@ -736,6 +751,16 @@ set(lisbslic3r_sources
     Support/SupportParameters.hpp
     Support/Stabilizers.cpp
     Support/Stabilizers.hpp
+    Support/SupportLayerAt.cpp
+    Support/SupportLayerAt.hpp
+    Support/Fins.cpp
+    Support/Fins.hpp
+    Support/FinWalls.cpp
+    Support/FinWalls.hpp
+    Support/FinBake.cpp
+    Support/FinBake.hpp
+    Support/FinMesh.cpp
+    Support/FinMesh.hpp
     Support/StabilizerMesh.cpp
     Support/StabilizerMesh.hpp
     Support/StabilizerBake.cpp
@@ -940,6 +965,12 @@ endif ()
 encoding_check(libslic3r)
 
 target_compile_definitions(libslic3r PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
+# Python plugins: the lifecycle-event fire sites in Print / GCode / Preset (LifecycleFire.hpp)
+# compile only with the flag. PRIVATE, so libslic3r's consumers are unchanged; libslic3r_gui
+# sets it PUBLIC for the GUI fire sites. OFF builds never see the definition.
+if (EDGE_PYTHON_PLUGINS)
+    target_compile_definitions(libslic3r PRIVATE EDGE_PYTHON_PLUGINS)
+endif ()
 # Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
 target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})

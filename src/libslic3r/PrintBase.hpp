@@ -4,6 +4,7 @@
 #include "libslic3r.h"
 #include "Utils.hpp"
 #include "MemoryGuardPolicy.hpp"
+#include "MemoryMode.hpp"
 #include <set>
 #include <vector>
 #include <string>
@@ -168,7 +169,33 @@ public:
         // (extruder_clearance_dist_to_rod) of an object printed after it. The same text as the validation warning,
         // raised again during export_gcode so the preview (which hides validation notices) and the CLI's result.json
         // show it. Appended, own id.
-        SlicingByObjectGantryReach
+        SlicingByObjectGantryReach,
+        // Per-object prime towers: a copy printed without its tower (over the cap of 2, no room beside it, or a feature
+        // that does not combine with them), or the printer does not build per-object towers yet. Raised in psWipeTower,
+        // so the preview and the CLI's result.json show it. Appended, own id.
+        SlicingObjectPrimeTower,
+        // Support fins (Support/Fins.hpp): refused for the object (a raft), painted fin spots no fin can reach, fins set to
+        // Painted with nothing painted, tines left out where other support prints, and the by-object clearance not seeing
+        // the fins. Raised in posSupportMaterial; appended, one id each.
+        SlicingFinsRefused,
+        SlicingFinsPaintUnreachable,
+        SlicingFinsPaintedUnpainted,
+        SlicingFinsTinesSkipped,
+        SlicingFinsByObjectFootprint,
+        // Rib stabilizers (stabilizer_column_shape Rib): refused for the object (a raft), ribs or tines left out, painted
+        // points a rib does not reach, and the by-object clearance not seeing the ribs. Raised in posSupportMaterial;
+        // appended, one id each.
+        SlicingRibsRefused,
+        SlicingRibsLost,
+        SlicingRibsPaintUnreachable,
+        SlicingRibsByObjectFootprint,
+        // Overhang fin walls (Support/FinWalls.hpp): overhang area no wall holds with supports off, and walls or tines left
+        // out where other support prints. Raised in posSupportMaterial; appended, one id each.
+        SlicingFinWallsBare,
+        SlicingFinWallsLost,
+        // Tree branch sections the fin walls' cut left floating, and painted downward fin spots no wall reaches.
+        SlicingFinWallsTreeCut,
+        SlicingFinWallsPaintUnreachable
     };
 
     typedef size_t TimeStamp;
@@ -692,7 +719,11 @@ protected:
         if (avail == 0)
             return;
 
-        static const size_t threshold = memory_guard_threshold_bytes(std::getenv(MEMORY_GUARD_FORCE_MB_ENV), MEM_GUARD_THRESHOLD);
+        // The env override (0 when unset) wins; otherwise 512 MB, or max(512 MB, min(10 % of RAM, 1 GiB)) in Low RAM mode.
+        static const size_t forced_threshold = memory_guard_threshold_bytes(std::getenv(MEMORY_GUARD_FORCE_MB_ENV), 0);
+        static const size_t total_ram        = Slic3r::total_physical_memory();
+        const size_t threshold = forced_threshold > 0 ? forced_threshold :
+            memory_guard_threshold_for_mode(low_memory_mode(), total_ram, MEM_GUARD_THRESHOLD);
         if (avail < threshold) {
             // Require sustained low memory (2 consecutive samples = 1 second)
             // to avoid false triggers from transient OS cache fluctuations.
@@ -809,6 +840,10 @@ protected:
     // cancel callback, which stops the background processing and so would wait for this very thread.
     bool            invalidate_step_from_worker(PrintStepEnum step)
         { std::scoped_lock<std::mutex> lock(this->state_mutex()); return m_state.invalidate(step, []() {}); }
+    // invalidate_steps() without the cancel callback, for a print nothing is processing (Low RAM release).
+    // The caller holds state_mutex().
+    bool            invalidate_steps_without_cancel(std::initializer_list<PrintStepEnum> il)
+        { return m_state.invalidate_multiple(il.begin(), il.end(), []() {}); }
 
 	bool            is_step_started_unguarded(PrintStepEnum step) const { return m_state.is_started_unguarded(step); }
 	bool            is_step_done_unguarded(PrintStepEnum step) const { return m_state.is_done_unguarded(step); }

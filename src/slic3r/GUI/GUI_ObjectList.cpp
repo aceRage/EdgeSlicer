@@ -19,10 +19,15 @@
 #include "libslic3r/PaintTransfer.hpp"
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/MeshRemesh.hpp"
+#include "libslic3r/RepairPaint.hpp"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "libslic3r/MeshRound.hpp"
 #include "libslic3r/SliceBake.hpp"
 #include "libslic3r/Support/StabilizerBake.hpp"
+#include "libslic3r/Support/FinBake.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Layer.hpp"
+#include <boost/format.hpp>
 #include "libslic3r/Print.hpp"
 #include "libslic3r/HeightPatternInput.hpp"
 #include "GLCanvas3D.hpp"
@@ -42,6 +47,8 @@
 #include "Jobs/SliceBakeJob.hpp"
 #include "Jobs/StabilizerBakeJob.hpp"
 #include "StabilizerBakeDialog.hpp"
+#include "Jobs/FinBakeJob.hpp"
+#include "FinBakeDialog.hpp"
 #include "Jobs/Worker.hpp"
 #include <wx/filedlg.h>
 #include "QuadRemeshDialog.hpp"
@@ -58,6 +65,7 @@
 
 #include "slic3r/Utils/FixModelByWin10.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include <algorithm>
@@ -1258,17 +1266,33 @@ void ObjectList::update_name_in_model(const wxDataViewItem& item) const
     if (m_objects_model->GetItemType(item) & itObject) {
         std::string name = m_objects_model->GetName(item).ToUTF8().data();
         if (obj->name != name) {
+            EDGE_LIFECYCLE_ONLY(const std::string previous_name = obj->name;)
             obj->name = name;
             // if object has just one volume, rename this volume too
             if (obj->volumes.size() == 1)
                 obj->volumes[0]->name = obj->name;
             Slic3r::save_object_mesh(*obj);
+            EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectRenamed,
+                ctx.name          = name;
+                ctx.previous_name = previous_name;
+                ctx.id            = std::to_string(obj->id().id);
+                ctx.index         = obj_idx;
+                ctx.source        = "object";);
         }
         return;
     }
 
     if (volume_id < 0) return;
+    EDGE_LIFECYCLE_ONLY(const std::string previous_name = obj->volumes[volume_id]->name;)
     obj->volumes[volume_id]->name = m_objects_model->GetName(item).ToUTF8().data();
+    // Orca returns early (and fires nothing) when the name did not change; EdgeSlicer keeps its
+    // assignment and only skips the event.
+    EDGE_LIFECYCLE_FIRE_IF(obj->volumes[volume_id]->name != previous_name, LifecycleEvent::ObjectRenamed,
+        ctx.name          = obj->volumes[volume_id]->name;
+        ctx.previous_name = previous_name;
+        ctx.id            = std::to_string(obj->volumes[volume_id]->id().id);
+        ctx.index         = volume_id;
+        ctx.source        = "volume";);
 }
 
 void ObjectList::update_name_in_list(int obj_idx, int vol_idx) const
@@ -2864,8 +2888,8 @@ bool ObjectList::del_subobject_from_object(const int obj_idx, const int idx, con
 
     // BBS: support partplage logic
     int n_plates = wxGetApp().plater()->get_partplate_list().get_plate_count();
-	if ((obj_idx >= 1000 && obj_idx < 1000 + n_plates) || idx<0)
-		// Cannot delete a wipe tower or volume with negative id
+	if ((obj_idx >= 1000 && obj_idx < 1000 + n_plates) || is_object_tower_volume_id(obj_idx) || idx<0)
+		// Cannot delete a wipe tower (the plate's or an object's) or volume with negative id
 		return false;
 
     ModelObject* object = (*m_objects)[obj_idx];
@@ -3864,8 +3888,12 @@ void ObjectList::delete_all_connectors_for_object(int obj_idx)
             obj->delete_connectors();
 
             if (obj->volumes.empty() || !obj->has_solid_mesh()) {
+                EDGE_LIFECYCLE_ONLY(const std::string deleted_obj_name = obj->name;)
                 model.delete_object(idx);
                 wxGetApp().plater()->get_partplate_list().notify_instance_removed(idx, -1);
+                EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectDeleted,
+                    ctx.name = deleted_obj_name;
+                    ctx.code = LifecycleEvtCode::Ok;);
                 m_objects_model->Delete(m_objects_model->GetItemById(idx));
                 continue;
             }
@@ -4434,6 +4462,10 @@ void ObjectList::add_object_to_list(size_t obj_idx, bool call_selection_changed,
     std::string warning_bitmap = get_warning_icon_name(model_object->mesh().stats());
     const auto item = m_objects_model->AddObject(model_object, warning_bitmap, model_object->is_cut());
     Expand(m_objects_model->GetParent(item));
+
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectAdded,
+        ctx.name = model_object->name;
+        ctx.code = LifecycleEvtCode::Ok;);
 
     if (!do_info_update)
         return;
@@ -6527,14 +6559,15 @@ void ObjectList::repair_by_remesh()
                                 << " -> " << rep.triangles_after << " triangles, flat bottom "
                                 << (rep.kept_bottom_flat ? "kept" : (rep.fell_back ? "declined: " + rep.note : "off"))
                                 << ", sharp vertices snapped " << rep.sharp_snapped;
-        // Edge (Airbrush P3, A4): re-bake the colour field on the remeshed part (positions kept).
-        const std::shared_ptr<const TriangleMesh>     old_mesh  = mv.mesh_ptr();
-        const TriangleSelector::TriangleSplittingData old_paint = mv.mmu_segmentation_facets.get_data();
+        // The painting (supports, seam, colour, fuzzy skin) is carried from the old surface to the
+        // remeshed one (positions kept), and an airbrush field is re-baked on it. The new surface
+        // can sit up to about a voxel off the old one, hence the tolerance.
+        const double voxel = o.voxel_size > 0. ? o.voxel_size : remesh_auto_voxel_size(mv.mesh().its);
+        const RepairPaint::Saved saved(mv);
         mv.set_mesh(std::move(its));
         mv.set_new_unique_id();
         mv.calculate_convex_hull();
-        if (mv.airbrush_field)
-            Airbrush::airbrush_after_mesh_replaced(mv, old_mesh->its, old_paint);
+        RepairPaint::restore(saved, mv, std::max(RepairPaint::auto_tolerance(mv.mesh().its), float(3. * voxel)));
         return true;
     };
 
@@ -6543,7 +6576,8 @@ void ObjectList::repair_by_remesh()
         ModelObject* mo = object(obj_idx);
         if (mo == nullptr)
             return;
-        plater->clear_before_change_mesh(obj_idx);
+        // No clear_before_change_mesh(): it would wipe the painting of every part of the object,
+        // and remesh_volume() carries it over to the new facets instead.
         bool any = false;
         for (size_t i = 0; i < mo->volumes.size(); ++i) {
             if (!vols.empty() && std::find(vols.begin(), vols.end(), int(i)) == vols.end())
@@ -6598,9 +6632,9 @@ void ObjectList::repair_by_remesh()
 //
 // Structurally this is repair_by_remesh's twin - same selection walk, same dialog
 // shape, same per-part loop - because it IS the same round trip with a different
-// filter in the middle. It clears painted data the same way, through
-// clear_before_change_mesh(), because the mesh is re-extracted from a lattice and
-// every index changes.
+// filter in the middle. It keeps the painting the same way too: the mesh is
+// re-extracted from a lattice and every index changes, so the painting is resampled
+// from the old surface onto the new facets (RepairPaint).
 void ObjectList::round_all_edges(bool close_gizmos)
 {
     if (!voxel_ops_available())
@@ -6683,13 +6717,14 @@ void ObjectList::round_all_edges(bool close_gizmos)
                                                ? std::string("kept (mirrored base, no slab)")
                                                : "kept (slab " + std::to_string(rep.bottom_margin_used) + " mm)")
                                         : (rep.fell_back ? "declined: " + rep.note : std::string("off")));
-        const std::shared_ptr<const TriangleMesh>     old_mesh  = mv.mesh_ptr();
-        const TriangleSelector::TriangleSplittingData old_paint = mv.mmu_segmentation_facets.get_data();
+        // The mesh is rebuilt from a lattice, so every facet index changes: the painting is
+        // resampled from the old surface onto the new facets. Edges move in by up to the radius.
+        const RepairPaint::Saved saved(mv);
         mv.set_mesh(std::move(its));
         mv.set_new_unique_id();
         mv.calculate_convex_hull();
-        if (mv.airbrush_field)
-            Airbrush::airbrush_after_mesh_replaced(mv, old_mesh->its, old_paint);
+        RepairPaint::restore(saved, mv,
+                             std::max(RepairPaint::auto_tolerance(mv.mesh().its), float(std::max(1.5 * rep.radius_used, 3. * rep.voxel_used))));
         return true;
     };
 
@@ -6698,9 +6733,7 @@ void ObjectList::round_all_edges(bool close_gizmos)
         ModelObject* mo = object(obj_idx);
         if (mo == nullptr)
             return;
-        // The mesh is rebuilt from a lattice, so every facet index changes and the
-        // painted data cannot follow. Same call Remesh makes, for the same reason.
-        plater->clear_before_change_mesh(obj_idx);
+        // No clear_before_change_mesh(): round_volume() carries the painting over.
         bool any = false;
         for (size_t i = 0; i < mo->volumes.size(); ++i) {
             if (!vols.empty() && std::find(vols.begin(), vols.end(), int(i)) == vols.end())
@@ -7025,7 +7058,8 @@ static bool stabilizers_baking_allowed(const PrintObject* po, const ModelObject*
     for (const char* key : { "stabilizer_supports", "stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter",
                              "stabilizer_tip_gap", "stabilizer_pillar_diameter", "stabilizer_max_island_width",
                              "stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_brace_max_unbraced", "stabilizer_brace_max_span", "stabilizer_column_shape", "stabilizer_column_width",
-                             "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern" }) {
+                             "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern",
+                             "stabilizer_rib_tine_spacing", "stabilizer_rib_grip_from" }) {
         const ConfigOption* now    = stabilizer_model_option(mo, key);
         const ConfigOption* sliced = po->config().option(key);
         if (now != nullptr && sliced != nullptr && !(*now == *sliced)) {
@@ -7086,8 +7120,10 @@ void ObjectList::bake_stabilizers()
     StabilizerBakeOptions options;
     {
         // The tip settings are shown, not chosen: the bake uses exactly those of the slice.
+        const bool ribs = po->config().stabilizer_column_shape.value == scsRib;
         StabilizerBakeDialog dlg(wxGetApp().mainframe, from_u8(name), mode_label, po->config().stabilizer_tip_diameter.value,
-                                 po->config().stabilizer_tip_gap.value, by_object, part_allowed);
+                                 po->config().stabilizer_tip_gap.value, by_object, part_allowed, ribs,
+                                 std::max(po->config().stabilizer_tip_gap.value, stabilizers::RIB_MIN_GAP));
         if (dlg.ShowModal() != wxID_OK)
             return;
         options = dlg.options();
@@ -7097,6 +7133,120 @@ void ObjectList::bake_stabilizers()
     if (!worker.is_idle())
         return;
     replace_job(worker, std::make_unique<StabilizerBakeJob>(plater, po, mo->id(), options, name));
+}
+
+// Support fins baked into real geometry - libslic3r/Support/FinBake.hpp does the work, FinBakeDialog
+// collects the options (with a preview of the planned fins) and FinBakeJob runs it off the UI thread.
+// The technique is Slant3D's designed-in supports, as specified by Support Fins (gittrahan/support-fins,
+// printfins.com, MIT); EdgeSlicer's own implementation.
+//
+// tests/design_support_fins.md (PR 2)
+
+// As for the stabilizers: the object's fin settings as they stand now against those of the slice, so a
+// bake right after another (source switched Off) or after a settings change is not offered.
+static bool fins_baking_allowed(const PrintObject* po, const ModelObject* mo, bool* stale = nullptr)
+{
+    if (stale != nullptr)
+        *stale = false;
+    if (po == nullptr || mo == nullptr || po->config().support_fins.value == sfmOff)
+        return false;
+    const ConfigOption* mode = stabilizer_model_option(mo, "support_fins");
+    if (mode == nullptr || mode->getInt() == int(sfmOff))
+        return false;
+    for (const char* key : { "support_fins", "support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing",
+                             "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows",
+                             "support_fin_lean_side_only" }) {
+        const ConfigOption* now    = stabilizer_model_option(mo, key);
+        const ConfigOption* sliced = po->config().option(key);
+        if (now != nullptr && sliced != nullptr && !(*now == *sliced)) {
+            if (stale != nullptr)
+                *stale = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ObjectList::can_bake_fins()
+{
+    ObjectList* list = wxGetApp().obj_list();
+    if (list == nullptr)
+        return false;
+    std::vector<int> obj_idxs, vol_idxs;
+    list->get_selection_indexes(obj_idxs, vol_idxs);
+    if (obj_idxs.size() != 1)
+        return false;
+    // The fins are planned from the layer outlines, so a slice is all it takes.
+    return fins_baking_allowed(baked_print_object_for(obj_idxs.front(), posSlice), list->object(obj_idxs.front()));
+}
+
+void ObjectList::bake_fins()
+{
+    if (!wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager().check_gizmos_closed_except(GLGizmosManager::Undefined))
+        return;
+
+    std::vector<int> obj_idxs, vol_idxs;
+    get_selection_indexes(obj_idxs, vol_idxs);
+    if (obj_idxs.size() != 1)
+        return;
+    const int obj_idx = obj_idxs.front();
+
+    const PrintObject* po = baked_print_object_for(obj_idx, posSlice);
+    ModelObject* mo = object(obj_idx);
+    bool stale = false;
+    if (!fins_baking_allowed(po, mo, &stale)) {
+        wxGetApp().notification_manager()->push_plater_warning_notification(stale ?
+            _u8L("The object's fin settings changed since the plate was sliced. Slice the plate again before baking the fins.") :
+            _u8L("Turn on the object's support fins (Auto or Painted) and slice the plate before baking them."));
+        return;
+    }
+
+    Plater* plater = wxGetApp().plater();
+    const std::string name = mo->name.empty() ? std::string("object") : mo->name;
+
+    // The preview: the fins planned from the slice now (cheap - no mesh), while nothing reslices it.
+    FinBakePreviewData preview;
+    {
+        const FinBakeResult planned = plan_fin_bake(*po, FinBakeOptions{});
+        if (!planned.error.empty()) {
+            wxGetApp().notification_manager()->push_plater_warning_notification(
+                (boost::format(_u8L("Could not bake the fins of \"%1%\": %2%.")) % name % planned.error).str());
+            return;
+        }
+        ExPolygons part, fins;
+        for (const Layer* layer : po->layers())
+            if (layer->print_z <= planned.fin_top + EPSILON)
+                expolygons_append(part, layer->lslices);
+        for (const fins::FinMeshLayer& band : planned.bands)
+            expolygons_append(fins, band.sections);
+        preview.part = union_ex(part);
+        preview.fins = union_ex(fins);
+        for (const fins::FinSlice& s : planned.slices)
+            preview.tines.insert(preview.tines.end(), s.tines.begin(), s.tines.end());
+        preview.fin_count  = planned.plan.fins.size();
+        preview.tine_count = planned.tines;
+        preview.fin_top    = planned.fin_top;
+    }
+
+    // One part is shared by every instance, so it can only follow instances that share the sliced one's
+    // rotation and scale - those are exactly the PrintObject's own instances.
+    const bool part_allowed = po->instances().size() == mo->instances.size();
+    const bool by_object    = po->print() != nullptr && po->print()->config().print_sequence.value == PrintSequence::ByObject;
+    const wxString mode_label = po->config().support_fins.value == sfmPainted ? _L("Painted") : _L("Auto");
+
+    FinBakeOptions options;
+    {
+        FinBakeDialog dlg(wxGetApp().mainframe, from_u8(name), mode_label, preview, po->config().support_fin_gap.value,
+                          po->config().layer_height.value, po->config().support_filament.value, by_object, part_allowed);
+        if (dlg.ShowModal() != wxID_OK)
+            return;
+        options = dlg.options();
+    }
+
+    Worker& worker = plater->get_ui_job_worker();
+    if (!worker.is_idle())
+        return;
+    replace_job(worker, std::make_unique<FinBakeJob>(plater, po, mo->id(), options, name));
 }
 
 void ObjectList::refresh_object_settings(int obj_idx)
@@ -7174,7 +7324,8 @@ void ObjectList::fix_through_netfabb()
             msg += "\n";
         }
 
-        plater->clear_before_change_mesh(obj_idx);
+        // No clear_before_change_mesh(): fix_model_by_win10_sdk_gui() carries each repaired part's
+        // painting over to its new facets, and the parts it does not touch keep theirs as they are.
         std::string res;
         if (!fix_model_by_win10_sdk_gui(*(object(obj_idx)), vol_idx, progress_dlg, msg, res))
             return false;
