@@ -149,25 +149,54 @@ indexed_triangle_set fin_mesh(const std::vector<FinMeshLayer> &bands, const FinM
     std::vector<indexed_triangle_set> prisms;
     const double                      min_area = sqr(scaled<double>(0.1));
 
+    // A prism of one island; empty when it cannot be triangulated. An island whose contour and a hole share a
+    // point (the fin walls' tines and tips meeting a wall at a corner) can come back from the triangulation with
+    // indices past its vertices, so the result is checked before it is used.
+    auto prism = [](const ExPolygons &shape, double z0, double z1) {
+        indexed_triangle_set its;
+        try {
+            its = Emboss::polygons2model(shape, FinPrismProjection(z0, z1));
+        } catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(warning) << "Fin mesh: an island at z " << z1 << " could not be triangulated: " << e.what();
+            its.clear();
+        }
+        const int nv = int(its.vertices.size());
+        for (const stl_triangle_vertex_indices &t : its.indices)
+            if (t.x() < 0 || t.y() < 0 || t.z() < 0 || t.x() >= nv || t.y() >= nv || t.z() >= nv) {
+                its.clear();
+                break;
+            }
+        return its;
+    };
     auto build = [&](const ExPolygons &sections, double z0, double z1) {
         for (const ExPolygon &island : sections) {
             if (std::abs(island.area()) < min_area)
                 continue;
-            indexed_triangle_set its;
-            try {
-                its = Emboss::polygons2model(ExPolygons{ island }, FinPrismProjection(z0, z1));
-            } catch (const std::exception &e) {
-                BOOST_LOG_TRIVIAL(warning) << "Fin mesh: an island at z " << z1 << " could not be triangulated: " << e.what();
+            std::vector<indexed_triangle_set> pieces;
+            if (indexed_triangle_set its = prism(ExPolygons{ island }, z0, z1); ! its.indices.empty())
+                pieces.emplace_back(std::move(its));
+            else {
+                // Healed (duplicate points and self-intersections removed), one island at a time.
+                ExPolygons healed{ island };
+                Emboss::heal_expolygons(healed);
+                for (const ExPolygon &h : healed)
+                    if (std::abs(h.area()) >= min_area)
+                        if (indexed_triangle_set its2 = prism(ExPolygons{ h }, z0, z1); ! its2.indices.empty())
+                            pieces.emplace_back(std::move(its2));
+                if (! pieces.empty())
+                    ++rep.healed;
             }
-            if (its.indices.empty()) {
+            if (pieces.empty()) {
                 ++rep.dropped;
                 continue;
             }
-            // Outward normals, whatever winding the triangulation chose.
-            if (its_volume(its) < 0.f)
-                its_flip_triangles(its);
-            prisms.emplace_back(std::move(its));
-            ++rep.prisms;
+            for (indexed_triangle_set &its : pieces) {
+                // Outward normals, whatever winding the triangulation chose.
+                if (its_volume(its) < 0.f)
+                    its_flip_triangles(its);
+                prisms.emplace_back(std::move(its));
+                ++rep.prisms;
+            }
         }
     };
 

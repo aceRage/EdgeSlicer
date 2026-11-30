@@ -52,6 +52,7 @@ struct FinMeshReport
     size_t bands     = 0;     // layers with a section
     size_t prisms    = 0;     // closed prisms built (runs of identical sections share one)
     size_t dropped   = 0;     // islands that could not be triangulated (left out)
+    size_t healed    = 0;     // islands triangulated only after healing (Emboss::heal_expolygons)
     size_t triangles = 0;
     bool   unioned   = false; // the Manifold union succeeded
     bool   closed    = false; // no open edges

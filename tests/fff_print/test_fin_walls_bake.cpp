@@ -218,6 +218,8 @@ void fwb_check_parity(const FwbCase &c)
 
     fins::FinMeshReport        mrep;
     const indexed_triangle_set mesh = fins::fin_mesh(res.bands, {}, &mrep);
+    WARN(c.name << ": mesh " << mrep.prisms << " prisms, " << mrep.healed << " healed, " << mrep.triangles << " triangles, "
+                << (mrep.unioned ? "unioned" : "not unioned"));
     CHECK(mrep.closed);
     CHECK(mrep.dropped == 0);
     CHECK(its_num_open_edges(mesh) == 0);
