@@ -3,6 +3,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_3mf.cpp
+	test_3mf_metadata.cpp
 	test_model_rotate_center.cpp
 	test_apply_transform.cpp
 	test_orient.cpp
@@ -203,6 +204,7 @@ add_executable(${_TEST_NAME}_tests
 	test_preset_renamed_parent.cpp
 	test_preset_extra_extruders.cpp
 	test_preset_detached_children.cpp
+	$<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_lifecycle_preset_saved.cpp>
 	test_u1_tag_filament_match.cpp
 	test_preset_user_load_prefetch.cpp
 	test_filament_remap.cpp

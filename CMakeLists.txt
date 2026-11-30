@@ -1197,6 +1197,10 @@ if (WIN32)
     install (PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION ".")
     if (EDGE_PYTHON_PLUGINS)
         install(DIRECTORY "${CMAKE_PREFIX_PATH}/libpython/" DESTINATION "python")
+        # EdgeSlicer.dll imports python3xx.dll at load time, so the DLL must also sit next to
+        # EdgeSlicer.exe (the build tree gets it from a post-build copy in src/CMakeLists.txt).
+        file(GLOB _edge_python_runtime_dlls "${CMAKE_PREFIX_PATH}/libpython/python3*.dll")
+        install(FILES ${_edge_python_runtime_dlls} DESTINATION ".")
         if (ORCA_BUNDLED_UV_EXECUTABLE)
             install(PROGRAMS "${ORCA_BUNDLED_UV_EXECUTABLE}" DESTINATION "./resources/tools/uv" RENAME "${ORCA_BUNDLED_UV_FILENAME}")
         endif ()

@@ -26,6 +26,8 @@
 
 #include "bbs_3mf.hpp"
 
+#include <cstdio>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <iomanip>
@@ -401,6 +403,80 @@ static void take_project_pricing(Slic3r::Model &model)
         items.erase(it);
     }
 }
+// Model-level text metadata (Title, Description, Designer, Profile*, MakerLab ... and every key
+// passed through metadata_items) carries TWO entity levels, as Bambu Studio and MakerWorld write
+// it: the value is escaped for & < > once (metadata_inner_escape) and the whole is then
+// xml_escape'd as element text. Reading undoes both: expat decodes the outer level and
+// metadata_inner_unescape the inner one. Bambu Studio and OrcaSlicer read files written this way
+// exactly (they decode &lt; &gt; &amp; a second time), so text like "M3 &lt;10 mm" survives any
+// number of saves in any of them.
+// EdgeSlicer 2.4.0.0 up to this change wrote ONE level (the inner escape was dropped to stop
+// "Chris's" growing), so a file from those builds, which lacks this marker, is decoded once.
+static constexpr const char* METADATA_ESCAPE_KEY = "edgeslicer_metadata_escape";
+static constexpr const char* METADATA_ESCAPE_VALUE = "2";
+
+static std::string metadata_inner_escape(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        default: out += c; break;
+        }
+    }
+    return out;
+}
+
+// Single pass, so it is the exact inverse of metadata_inner_escape. It also decodes &quot; and
+// &apos; / &#39;: Bambu Studio's inner level escapes quotes too, which left "&apos;" in the text
+// when read with xml_unescape alone. Our own inner level never produces a bare "&quot;".
+static std::string metadata_inner_unescape(const std::string &text)
+{
+    return Slic3r::bbs_3mf_metadata_inner_unescape(text);
+}
+
+std::string Slic3r::bbs_3mf_metadata_inner_unescape(const std::string &text)
+{
+    static const std::pair<const char *, char> entities[] = {
+        {"&lt;", '<'}, {"&gt;", '>'}, {"&amp;", '&'}, {"&quot;", '"'}, {"&apos;", '\''}, {"&#39;", '\''}};
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size();) {
+        bool matched = false;
+        if (text[i] == '&') {
+            for (const auto &e : entities) {
+                const size_t len = std::strlen(e.first);
+                if (text.compare(i, len, e.first) == 0) {
+                    out += e.second;
+                    i += len;
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if (!matched)
+            out += text[i++];
+    }
+    return out;
+}
+
+bool Slic3r::bbs_3mf_metadata_single_level(const std::string &application, bool has_escape_marker)
+{
+    // EdgeSlicer 2.4.0.0 .. 2.4.9.8 (and test builds from main up to this change) wrote one
+    // entity level and no marker. Everything else - Bambu Studio, MakerWorld, OrcaSlicer,
+    // older EdgeSlicer / Snapmaker Orca and this writer - is read with two.
+    const std::string ours = std::string(SLIC3R_APP_NAME) + "-";
+    if (has_escape_marker || !boost::starts_with(application, ours))
+        return false;
+    int major = 0, minor = 0;
+    if (std::sscanf(application.c_str() + ours.size(), "%d.%d", &major, &minor) != 2)
+        return false;
+    return major > 2 || (major == 2 && minor >= 4);
+}
+
 static constexpr const char* PAUSE_COUNT_ATTR = "pause_count";
 static constexpr const char* FIRST_LAYER_TIME_ATTR = "first_layer_time";
 static constexpr const char* SUPPORT_MATERIAL_ON_WIPE_TOWER_ATTR = "support_material_on_wipe_tower";
@@ -1388,6 +1464,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::string  m_Profile_description;
         std::string  m_profile_user_id;
         std::string  m_profile_user_name;
+        // Raw Application tag and whether the file carries METADATA_ESCAPE_KEY: together they say
+        // how many entity levels the model-level text metadata carries (decode_root_metadata).
+        std::string  m_metadata_application;
+        bool         m_metadata_escape_marker { false };
+
+        void decode_root_metadata();
 
         XML_Parser m_xml_parser;
         // Error code returned by the application side of the parser. In that case the expat may not reliably deliver the error state
@@ -1876,6 +1958,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return false;
         }
 
+        decode_root_metadata();
+
         if (!m_designer.empty()) {
             m_model->design_info                 = std::make_shared<ModelDesignInfo>();
             m_model->design_info->DesignerUserId = m_designer_user_id;
@@ -2185,6 +2269,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             add_error("Archive does not contain a valid model");
             return false;
         }
+
+        decode_root_metadata();
 
         if (!m_designer.empty()) {
             m_model->design_info = std::make_shared<ModelDesignInfo>();
@@ -5172,6 +5258,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         } else if (m_curr_metadata_name == BBL_APPLICATION_TAG) {
             // Generator application of the 3MF.
             // SLIC3R_APP_KEY - Snapmaker_VERSION
+            m_metadata_application = m_curr_characters;
             if (boost::starts_with(m_curr_characters, "BambuStudio-")) {
                 m_is_bbl_3mf = true;
                 m_is_bambu_studio_generator = true;
@@ -5200,65 +5287,95 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             check_painting_version(m_mm_painting_version, MM_PAINTING_VERSION,
                 _(L("The selected 3MF contains multi-material painted object using a newer version of Snapmaker_Orca and is not compatible.")));*/
         } else if (m_curr_metadata_name == BBL_MODEL_ID_TAG) {
-            m_model_id = xml_unescape(m_curr_characters);
+            m_model_id = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_MODEL_NAME_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found model name = " << m_curr_characters;
-            model_info.model_name = xml_unescape(m_curr_characters);
+            model_info.model_name = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_ORIGIN_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found model name = " << m_curr_characters;
-            model_info.origin = xml_unescape(m_curr_characters);
+            model_info.origin = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_DESIGNER_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found designer = " << m_curr_characters;
-            m_designer = xml_unescape(m_curr_characters);
+            m_designer = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_DESIGNER_USER_ID_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found designer_user_id = " << m_curr_characters;
-            m_designer_user_id = xml_unescape(m_curr_characters);
+            m_designer_user_id = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_DESIGNER_COVER_FILE_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found designer_cover = " << m_curr_characters;
-            model_info.cover_file = xml_unescape(m_curr_characters);
+            model_info.cover_file = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_DESCRIPTION_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found description = " << m_curr_characters;
-            model_info.description = xml_unescape(m_curr_characters);
+            model_info.description = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_LICENSE_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found license = " << m_curr_characters;
-            model_info.license = xml_unescape(m_curr_characters);
+            model_info.license = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_COPYRIGHT_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found CopyRight = " << m_curr_characters;
-            model_info.copyright = xml_unescape(m_curr_characters);
+            model_info.copyright = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_COPYRIGHT_NORMATIVE_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found Copyright = " << m_curr_characters;
-            model_info.copyright = xml_unescape(m_curr_characters);
+            model_info.copyright = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_REGION_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found region = " << m_curr_characters;
-            m_contry_code = xml_unescape(m_curr_characters);
+            m_contry_code = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_PROFILE_TITLE_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_title = " << m_curr_characters;
-            m_profile_title = xml_unescape(m_curr_characters);
+            m_profile_title = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_PROFILE_COVER_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_cover = " << m_curr_characters;
-            m_profile_cover = xml_unescape(m_curr_characters);
+            m_profile_cover = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_PROFILE_DESCRIPTION_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_description = " << m_curr_characters;
-            m_Profile_description = xml_unescape(m_curr_characters);
+            m_Profile_description = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_PROFILE_USER_ID_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_user_id = " << m_curr_characters;
-            m_profile_user_id = xml_unescape(m_curr_characters);
+            m_profile_user_id = m_curr_characters;
         }else if (m_curr_metadata_name == BBL_PROFILE_USER_NAME_TAG) {
             BOOST_LOG_TRIVIAL(trace) << "design_info, load_3mf found profile_user_name = " << m_curr_characters;
-            m_profile_user_name = xml_unescape(m_curr_characters);
+            m_profile_user_name = m_curr_characters;
         } else if (m_curr_metadata_name == BBL_CREATION_DATE_TAG) {
             ;
         } else if (m_curr_metadata_name == BBL_MODIFICATION_TAG) {
             ;
+        } else if (m_curr_metadata_name == METADATA_ESCAPE_KEY) {
+            // Only the writer's own marker: read here, never passed through (the writer adds it).
+            m_metadata_escape_marker = (m_curr_characters == METADATA_ESCAPE_VALUE);
+            return true;
         } else {
             ;
         }
+        // Values are kept as expat decoded them (one level). decode_root_metadata() removes the
+        // second level once the whole model file is read and the Application tag is known.
         if (!m_curr_metadata_name.empty()) {
-            BOOST_LOG_TRIVIAL(info) << "load_3mf found metadata key = " << m_curr_metadata_name << ", value = " << xml_unescape(m_curr_characters);
-            model_info.metadata_items[m_curr_metadata_name] = xml_unescape(m_curr_characters);
+            BOOST_LOG_TRIVIAL(info) << "load_3mf found metadata key = " << m_curr_metadata_name << ", value = " << m_curr_characters;
+            model_info.metadata_items[m_curr_metadata_name] = m_curr_characters;
         }
 
         return true;
+    }
+
+    void _BBS_3MF_Importer::decode_root_metadata()
+    {
+        if (bbs_3mf_metadata_single_level(m_metadata_application, m_metadata_escape_marker))
+            return;
+        auto decode = [](std::string &s) { s = metadata_inner_unescape(s); };
+        decode(m_model_id);
+        decode(m_contry_code);
+        decode(m_designer);
+        decode(m_designer_user_id);
+        decode(m_profile_title);
+        decode(m_profile_cover);
+        decode(m_Profile_description);
+        decode(m_profile_user_id);
+        decode(m_profile_user_name);
+        decode(model_info.model_name);
+        decode(model_info.origin);
+        decode(model_info.cover_file);
+        decode(model_info.description);
+        decode(model_info.license);
+        decode(model_info.copyright);
+        for (auto &item : model_info.metadata_items)
+            decode(item.second);
     }
 
     struct TextConfigurationSerialization
@@ -8444,17 +8561,40 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     metadata_item_map = model.model_info.get()->metadata_items;
                 }
 
-                // NOTE: values are stored raw here and escaped exactly once at write time
-                // (xml_escape in the store loop below). Escaping here too double-escapes
-                // entities on every load/save round trip (e.g. "Chris's" -> "&amp;apos;" -> ...).
+                // NOTE: values are stored raw here; the store loop below writes them with two
+                // entity levels (metadata_inner_escape, then xml_escape), as Bambu Studio and
+                // MakerWorld do, and the reader removes both (decode_root_metadata).
+
+                // DesignerUserId: only ever the value the loaded file carried (a MakerWorld
+                // designer's public id), and only while the designer is the one that came with it
+                // (Model::SetDesigner clears the id). Never this user's own account id (privacy).
+                std::string file_designer_user_id;
+                if (auto it = metadata_item_map.find(BBL_DESIGNER_USER_ID_TAG); it != metadata_item_map.end())
+                    file_designer_user_id = it->second;
+                if (model.design_info && user_id != file_designer_user_id)
+                    file_designer_user_id.clear();
+
                 metadata_item_map[BBL_MODEL_NAME_TAG]           = name;
                 metadata_item_map[BBL_ORIGIN_TAG]               = origin;
                 metadata_item_map[BBL_DESIGNER_TAG]             = user_name;
-                metadata_item_map[BBL_DESIGNER_USER_ID_TAG]     = ""; // Orca: PRIVACY: do not store BBL user id in 3mf
+                metadata_item_map[BBL_DESIGNER_USER_ID_TAG]     = file_designer_user_id;
                 metadata_item_map[BBL_DESIGNER_COVER_FILE_TAG]  = design_cover;
                 metadata_item_map[BBL_DESCRIPTION_TAG]          = description;
                 metadata_item_map[BBL_COPYRIGHT_NORMATIVE_TAG]  = copyright;
                 metadata_item_map[BBL_LICENSE_TAG]              = license;
+
+                // Profile (print plate set) text, written from profile_info as Bambu Studio does,
+                // so an edit there is not undone by the stale pass-through copy. Keys a file never
+                // had stay out while they are empty. ProfileUserId / ProfileUserName pass through.
+                if (model.profile_info) {
+                    auto put = [&metadata_item_map](const std::string &key, const std::string &value) {
+                        if (!value.empty() || metadata_item_map.count(key))
+                            metadata_item_map[key] = value;
+                    };
+                    put(BBL_PROFILE_TITLE_TAG, model.profile_info->ProfileTile);
+                    put(BBL_PROFILE_COVER_TAG, model.profile_info->ProfileCover);
+                    put(BBL_PROFILE_DESCRIPTION_TAG, model.profile_info->ProfileDescription);
+                }
 
                 /* save model info */
                 if (!model_id.empty()) {
@@ -8462,9 +8602,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     metadata_item_map[BBL_REGION_TAG]   = region_code;
                 }
 
-                // Orca: PRIVACY: do not store creation & modification date in 3mf
-                metadata_item_map[BBL_CREATION_DATE_TAG] = "";
-                metadata_item_map[BBL_MODIFICATION_TAG]  = "";
+                // Dates (owner 2026-11-30): a file's own CreationDate is kept as it was; a project
+                // that had none gets today's date. ModificationDate is the date of this save. Both
+                // are UTC dates only (YYYY-MM-DD), the form Bambu Studio writes.
+                const std::string today = Slic3r::Utils::utc_timestamp(Slic3r::Utils::get_current_time_utc()).substr(0, 10);
+                if (auto it = metadata_item_map.find(BBL_CREATION_DATE_TAG); it == metadata_item_map.end() || it->second.empty())
+                    metadata_item_map[BBL_CREATION_DATE_TAG] = today;
+                metadata_item_map[BBL_MODIFICATION_TAG] = today;
+                // The two-level marker only matters to our own reader of our own Application tag:
+                // Bambu exports and sliced-plate files say "BambuStudio-" and are read as two levels anyway.
+                if (!m_bambu_compat && !m_skip_model)
+                    metadata_item_map[METADATA_ESCAPE_KEY] = METADATA_ESCAPE_VALUE;
                 // Name the application that wrote the file. A project save is ours, so it says
                 // so: "EdgeSlicer-<version>". Bambu Studio's reader only takes a project's
                 // settings and embedded presets from a file whose tag starts with "BambuStudio-"
@@ -8514,7 +8662,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             for (auto item : metadata_item_map) {
                 BOOST_LOG_TRIVIAL(info) << "bbs_3mf: save key= " << item.first << ", value = " << item.second;
                 stream << " <" << METADATA_TAG << " name=\"" << item.first << "\">"
-                       << xml_escape(item.second) << "</" << METADATA_TAG << ">\n";
+                       << xml_escape(metadata_inner_escape(item.second)) << "</" << METADATA_TAG << ">\n";
             }
 
             stream << " <" << RESOURCES_TAG << ">\n";

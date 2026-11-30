@@ -179,15 +179,8 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
         r.claims     = std::move(claims);
         r.seconds    = psp_secs(t1);
         if (fine) {
-            char buf[256];
-            for (size_t k = 0; k < comps.size(); ++k) {
-                const PaintSplitClaimStats& s = r.claims[k]->stats;
-                std::snprintf(buf, sizeof(buf), "Region %d: %.1f s (field %.1f s, mesh %.1f s, smooth %.1f s), voxel %.2f mm, %.3f mm at the skin",
-                              comps[k] + 1, secs[k], s.setup_s + s.field_s, s.mesh_s, s.smooth_s, s.voxel, s.near_skin_voxel);
-                r.log.emplace_back(buf);
-            }
-            std::snprintf(buf, sizeof(buf), "Cut surfaces: %.1f s", psp_secs(t2));
-            r.log.emplace_back(buf);
+            r.region_seconds   = secs;
+            r.surfaces_seconds = psp_secs(t2);
         }
         BOOST_LOG_TRIVIAL(info) << "Paint split preview: " << (fine ? "fine" : "coarse") << " claims of " << comps.size() << " region(s) in "
                                 << r.seconds << " s";

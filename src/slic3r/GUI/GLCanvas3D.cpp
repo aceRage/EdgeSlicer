@@ -1,12 +1,14 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "GLCanvas3D.hpp"
+#include "RightUpSelect.hpp"
 #include "SequentialPrintClearance.hpp"
 #include "slic3r/Utils/ToolbarScaleLogic.hpp"
 
 #include <igl/unproject.h>
 
 #include "libslic3r/BuildVolume.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
@@ -48,6 +50,7 @@
 #include "Showcase/ShowcaseRenderer.hpp"
 
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
+#include "slic3r/GUI/Gizmos/GizmoRectangleSelection.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 #include "slic3r/Utils/MacDarkMode.hpp"
 
@@ -6553,13 +6556,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             const bool alt_shift_volume_click = evt.AltDown() && evt.ShiftDown() && !m_hover_volume_idxs.empty();
             if (evt.LeftDown() && evt.ShiftDown() && !alt_shift_volume_click && m_picking_enabled &&
                 m_layers_editing.state != LayersEditing::Editing) {
-                if (/*m_gizmos.get_current_type() != GLGizmosManager::SlaSupports
-                    &&*/ m_gizmos.get_current_type() != GLGizmosManager::FdmSupports
-                    && m_gizmos.get_current_type() != GLGizmosManager::Seam
-                    && m_gizmos.get_current_type() != GLGizmosManager::Cut
-                    && m_gizmos.get_current_type() != GLGizmosManager::MmSegmentation
-                    && m_gizmos.get_current_type() != GLGizmosManager::FuzzySkin
-                    && m_gizmos.get_current_type() != GLGizmosManager::PaintSplit) {
+                if (gizmo_allows_shift_rectangle_selection<GLGizmosManager>(m_gizmos.get_current_type())) {
                     m_rectangle_selection.start_dragging(m_mouse.position, evt.ShiftDown() ? GLSelectionRectangle::Select : GLSelectionRectangle::Deselect);
 
                     if (!has_mouse_capture())  // ORCA keep tracking mouse position while drag active and cursor not in window bounds
@@ -6904,7 +6901,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             // forces a frame render to ensure that m_hover_volume_idxs is updated even when the user right clicks while
             // the context menu is already shown
             render();
-            if (!m_hover_volume_idxs.empty()) {
+            // Orca: do not select the hovered volume when ending a camera pan/rotation
+            if (should_select_hovered_volume_on_right_up(m_mouse.ignore_right_up, m_hover_volume_idxs.empty())) {
                 // if right clicking on volume, propagate event through callback (shows context menu)
                 int volume_idx = get_first_hover_volume_idx();
                 if (!m_volumes.volumes[volume_idx]->is_wipe_tower // no context menu for the wipe tower
@@ -7267,6 +7265,11 @@ void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_mov
     //BBS: nofity object list to update
     wxGetApp().plater()->sidebar().obj_list()->update_plate_values_for_items();
 
+    EDGE_LIFECYCLE_FIRE_IF(object_moved, LifecycleEvent::ObjectTransformed,
+        ctx.code = LifecycleEvtCode::Ok;
+        ctx.msg  = "moved";
+        if (done.size() == 1)
+            ctx.name = m_model->objects[done.begin()->first]->name;);
     if (object_moved)
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_MOVED));
 
@@ -7427,6 +7430,11 @@ void GLCanvas3D::do_rotate(const std::string& snapshot_type)
     //BBS: nofity object list to update
     wxGetApp().plater()->sidebar().obj_list()->update_plate_values_for_items();
 
+    EDGE_LIFECYCLE_FIRE_IF(!done.empty(), LifecycleEvent::ObjectTransformed,
+        ctx.code = LifecycleEvtCode::Ok;
+        ctx.msg  = "rotated";
+        if (done.size() == 1)
+            ctx.name = m_model->objects[done.begin()->first]->name;);
     if (!done.empty())
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_ROTATED));
 
@@ -7527,6 +7535,11 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
     //BBS: notify object info update
     wxGetApp().plater()->show_object_info();
 
+    EDGE_LIFECYCLE_FIRE_IF(!done.empty(), LifecycleEvent::ObjectTransformed,
+        ctx.code = LifecycleEvtCode::Ok;
+        ctx.msg  = "scaled";
+        if (done.size() == 1)
+            ctx.name = m_model->objects[done.begin()->first]->name;);
     if (!done.empty())
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_SCALED));
 

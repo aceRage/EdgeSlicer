@@ -113,8 +113,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/StabilizerBakeDialog.hpp
     GUI/FinBakeDialog.cpp
     GUI/FinBakeDialog.hpp
-    GUI/ColorSplitDialog.cpp
-    GUI/ColorSplitDialog.hpp
     GUI/ImageFillDialog.cpp
     GUI/ImageFillDialog.hpp
     GUI/CodeEmbossDialog.cpp
@@ -228,6 +226,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoMeasure.cpp
     GUI/Gizmos/GLGizmoMeasure.hpp
     GUI/Gizmos/GizmoVolumeRefs.hpp
+    GUI/Gizmos/GizmoRectangleSelection.hpp
     GUI/Gizmos/GLGizmoMeshBoolean.cpp
     GUI/Gizmos/GLGizmoMeshBoolean.hpp
     GUI/Gizmos/GLGizmoMmuSegmentation.cpp
@@ -275,6 +274,7 @@ set(SLIC3R_GUI_SOURCES
     #GUI/Gizmos/GLGizmoText.hpp
     GUI/GLCanvas3D.cpp
     GUI/GLCanvas3D.hpp
+    GUI/RightUpSelect.hpp
     GUI/SequentialPrintClearance.hpp
     GUI/GLModel.cpp
     GUI/GLModel.hpp
@@ -389,8 +389,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/BoostThreadWorker.cpp
     GUI/Jobs/BoostThreadWorker.hpp
     GUI/Jobs/BusyCursorJob.hpp
-    GUI/Jobs/ColorSplitJob.cpp
-    GUI/Jobs/ColorSplitJob.hpp
     GUI/Jobs/SliceBakeJob.cpp
     GUI/Jobs/SliceBakeJob.hpp
     GUI/Jobs/StabilizerBakeJob.cpp
@@ -835,6 +833,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Search.hpp
     GUI/Selection.cpp
     GUI/Selection.hpp
+    GUI/SelectedSingleInstance.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
     GUI/SelectMachinePop.cpp
@@ -1290,6 +1289,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginTrust.hpp
         plugin/PluginPreferences.cpp
         plugin/PluginPreferences.hpp
+        plugin/HostedPluginImport.cpp
+        plugin/HostedPluginImport.hpp
         GUI/PluginPermissionValidation.cpp
         GUI/PluginPermissionValidation.hpp
         GUI/PluginsInspectorLogic.cpp
@@ -1411,6 +1412,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginManager.cpp
     plugin/PluginAuditManager.cpp
     plugin/PluginTrust.cpp
+    plugin/HostedPluginImport.cpp
     GUI/PluginPermissionValidation.cpp
     GUI/PluginsInspectorLogic.cpp
     GUI/PluginsInspectorDialog.cpp
@@ -1453,7 +1455,6 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/WipeTowerDialog.cpp                       # #define style leaks into neighbours
     GUI/QuadRemeshDialog.cpp                      # CFG_* constants also in RemeshDialog.cpp / FillBedDialog.cpp
     GUI/ScaleToVolumeDialog.cpp                   # CFG_SECTION / mm_str() also in FillBedDialog.cpp
-    GUI/ColorSplitDialog.cpp                      # mm_str() also in FillBedDialog.cpp
     GUI/filamentsync/PlaterPreview.cpp            # g_* style constants also in filamentsync/FilamentColorMapBox.cpp
     GUI/SelectMachine.cpp                         # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/filamentsync/SyncFilamentColorDialog.cpp  # g_* style constants also in FilamentColorMapBox.cpp

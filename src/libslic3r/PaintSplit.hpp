@@ -33,9 +33,6 @@ enum class PaintSplitError {
     EmptyPiece,    // no cut component carries the selection (the cutter misses the region)
     EmptyBody,     // the piece would take the whole part
     RepairFailed,  // the part has holes or slivers that the automatic repair could not close
-    CutCrossesRegion, // one edge's cut would take most of the selected region away (PaintSplitPieces::bad_loop)
-    CutterFailed,     // one edge's follow-paint cut surface could not be built (folds, crosses itself, too short)
-    EdgeNotSeparated, // one edge's cut sheet does not part the region from what lies across that edge
     VoxelFailed,      // the nearest-skin field could not be meshed (no OpenVDB in this build, or a broken claim)
 };
 const char* paint_split_error_message(PaintSplitError err);
@@ -102,6 +99,13 @@ struct PaintSplitRegionParams
     // Unselected islands inside a component (eyes inside a painted face) of at most this share of the
     // component's selected area are filled, i.e. join the selection (design D7: 10 %).
     double fill_holes_pct{ 10. };
+    // R4 "Select every colour" (design 8.4 G3): the mask carries the painted states themselves (see
+    // paint_split_every_colour_mask), and a component is a connected patch of ONE state, so patches of two colours
+    // that touch are two components (two pieces). Off: any selected state joins any other, as one region.
+    // With it, a patch under min_colour_area (mm squared, before the hole fill) is a speck and stays with the rest,
+    // and when the patches cover the whole part the biggest one is left as the body (the rest must keep something).
+    bool   by_colour{ false };
+    double min_colour_area{ 4. };
 };
 
 struct PaintSplitRegion
@@ -115,6 +119,9 @@ struct PaintSplitRegion
     std::vector<double>   area;          // per component, selected area after the hole fill
     std::vector<int>      holes_filled;  // per component
     std::vector<PaintSplitError> comp_error; // per component: None or NoBoundary (bands and several edges are cut, one cut per edge)
+    std::vector<int>      comp_state;    // per component: the mask state it was selected with (by_colour: the filament, 1-based)
+    int                   specks_dropped{ 0 };      // by_colour: patches left with the rest for their size
+    int                   body_state{ 0 };          // by_colour, every surface painted: the state of the patch kept as the body
     // The part was open: the region was taken on paint_split_repair()'s output, and the split repairs too.
     bool                  repaired{ false };
     PaintSplitRepairStats repair;
@@ -164,8 +171,6 @@ PaintSplitPlane paint_split_fit_plane(const PaintSplitRegion& region, int comp, 
 // the selected area (as above); with several it points across that loop, from the unselected skin to the
 // selected skin next to it (PaintSplitLoop::inward), so each cut of a band or around a hole faces the right way.
 PaintSplitPlane paint_split_fit_loop_plane(const PaintSplitRegion& region, int comp, int loop, const PaintSplitPlaneParams& params = {});
-// Every loop's plane of component `comp`, in loop order.
-std::vector<PaintSplitPlane> paint_split_fit_planes(const PaintSplitRegion& region, int comp, const PaintSplitPlaneParams& params = {});
 // The cut face a plane makes for one loop (the preview of the cut surface): the cross-section of the closed
 // `mesh` (same frame as the region) by the plane, keeping only the islands the loop runs round. Triangles
 // facing along the plane's normal; empty when the plane misses the part.
@@ -174,44 +179,6 @@ indexed_triangle_set paint_split_cap(const indexed_triangle_set& mesh, const Pai
 indexed_triangle_set paint_split_half_space(const PaintSplitPlane& plane, const BoundingBoxf3& bbox);
 // The closed slab |distance| <= kerf / 2 around the plane, over the same extent.
 indexed_triangle_set paint_split_slab(const PaintSplitPlane& plane, const BoundingBoxf3& bbox, double kerf);
-
-// ---------------------------------------------------------------------------------------------------------
-// Follow paint (design 3.3a / 4.3a; the default since the owner's hand test 2026-11-26): each boundary loop
-// becomes a closed draw-cut stroke, and the draw cut's band + flat core is the cut surface. The skin line is the
-// paint line; inside, the band runs Depth mm at Lip angle onto a flat core inside the loop's own footprint, and
-// only that surface is cut with (as a thin sheet), so the cut never reaches past the loop. Under a flat patch the
-// cut is a plug Depth deep instead.
-// ---------------------------------------------------------------------------------------------------------
-
-// The thickness of a follow-paint cut sheet, mm. The sheet's material goes to the rest of the part (the rest is
-// the part less the piece), so the piece's cut face sits this much short of the rest's: invisible in print.
-constexpr double PaintSplitSheetThickness = 0.02;
-
-struct PaintSplitFollowParams
-{
-    double depth{ 3. };        // mm the band travels in before the flat core (capped so it cannot fold)
-    double angle_deg{ 0. };    // the lip angle, -90..90 (0 = a flat shelf; see DrawCutParams::angle_deg)
-    double extension{ 2. };    // mm the skirt reaches out past the skin line
-    double smoothing{ 0.3 };   // 0..1 of the paint line before it becomes the stroke
-    bool   square_to_bed{ false }; // the core forced level (DrawCutDirection::AxisZ)
-};
-
-struct PaintSplitFollowCut
-{
-    PaintSplitError      error{ PaintSplitError::None };
-    indexed_triangle_set preview;  // band + skirt + core only: what the gizmo draws
-    indexed_triangle_set sheet;    // that surface as a closed sheet PaintSplitSheetThickness thick: what Apply cuts with
-    double               depth{ 0. };  // the depth actually used (lowered when the asked one folds)
-    bool                 separates{ false }; // the cut parts the part across the loop (false: a plug under a flat patch)
-    bool                 ignored{ false };   // a speck of an edge (under 3 mm round): no cut, no error
-    int                  stage{ 0 };          // where a failure happened (0 ok, 1 stroke, 2 self-crossing, 3 folds, 4 cutter): diagnostics
-};
-
-// `mesh` is the part in the region's frame (closed); `bbox` its bounding box. A wavy edge whose stroke crosses
-// itself is retried smoother and coarser. Plugs (a flat patch) go straight in by Depth, with Lip angle as their
-// wall's draft; elsewhere Lip angle is the band's slope.
-PaintSplitFollowCut paint_split_follow_cut(const indexed_triangle_set& mesh, const PaintSplitLoop& loop,
-                                           const PaintSplitFollowParams& params, const BoundingBoxf3& bbox);
 
 // ---------------------------------------------------------------------------------------------------------
 // Nearest skin (the owner's choice, 2026-11-26): the piece is the material nearer to the region's selected skin
@@ -385,8 +352,7 @@ struct PaintSplitPieces
     double                            piece_volume{ 0. }, body_volume{ 0. }, loose_volume{ 0. }, source_volume{ 0. };
     PaintSplitRejoin                  rejoin;
     std::vector<PaintSplitWarning>    warnings;
-    int                               bad_loop{ -1 }; // CutCrossesRegion / EmptyPiece: the loop (0-based) whose cut failed
-    int                               flipped_loops{ 0 }; // paint_split_assign_loops: cuts taken the other way round (the skin was unclear)
+    int                               bad_loop{ -1 }; // EmptyPiece: the loop (0-based) whose cut failed
     // paint_split_assign_nearest: per facet of piece / body / each loose part, 1 when it comes from the source mesh
     // (an untouched or seam-crossed skin facet), 0 on the cut face. Exact paint carry (E10) reads it.
     std::vector<uint8_t>              piece_from_source, body_from_source;
@@ -403,22 +369,6 @@ struct PaintSplitPieces
 PaintSplitPieces paint_split_assign(const indexed_triangle_set& mesh, const PaintSplitRegion& region, int comp,
                                     const indexed_triangle_set& cutter, bool piece_inside,
                                     const PaintSplitAssignParams& params = {});
-
-// A region with several loops (a band, a trim with holes; owner 2026-11-25): one cut per loop, `planes[i]`
-// for loop i (each pointing at the piece, paint_split_fit_planes). Cut by cut, the piece keeps the parts on
-// the region's side that carry the selection and the parts across other loops' cuts; it loses what lies across
-// this loop's own edge. The rest of the part (mesh less the piece) falls into connected pieces: the body is the
-// one body_hints picks, the others come back in `loose`. Refused with CutCrossesRegion (and bad_loop) when one
-// cut would take most of the selection away. No kerf, no attach rule: everything not in the piece is the rest.
-PaintSplitPieces paint_split_assign_loops(const indexed_triangle_set& mesh, const PaintSplitRegion& region, int comp,
-                                          const std::vector<PaintSplitPlane>& planes, const PaintSplitAssignParams& params = {});
-
-// Follow paint: one closed thin sheet per loop (PaintSplitFollowCut::sheet; an empty one is skipped). Each sheet
-// is cut out of the piece; the parts that still carry the selection stay. A sheet that leaves the skin across its
-// edge on the piece is refused (EdgeNotSeparated). Works for one loop too. The rest of the part (mesh less the
-// piece, sheets included) falls into connected pieces as above.
-PaintSplitPieces paint_split_assign_cutters(const indexed_triangle_set& mesh, const PaintSplitRegion& region, int comp,
-                                            const std::vector<indexed_triangle_set>& cutters, const PaintSplitAssignParams& params = {});
 
 // The nearest-skin split: piece = the part AND the claim (paint_split_nearest_claim), reduced to the components that
 // carry the selection; the rest of the part falls into connected pieces as above.
@@ -463,9 +413,8 @@ struct PaintSplitKeep
     int                     mask_volume_idx{ -1 };    // the model part of the source object the mask is on
     const PaintSplitRegion* region{ nullptr };        // the mask's region, ALREADY in the cut frame
     int                     component{ 0 };           // which region component becomes the piece
-    std::vector<PaintSplitPlane> planes;              // per loop of `component`, cut frame (Cut::perform_with_paint_split_planes)
-    std::vector<indexed_triangle_set> cutters;        // or Follow paint's closed cutters per loop (these win when set)
-    bool                    nearest_skin{ false };    // the nearest-skin split (wins over both)
+    std::vector<PaintSplitPlane> planes;              // the Plane style: ONE plane, cut frame (Cut::perform_with_paint_split_planes)
+    bool                    nearest_skin{ false };    // the nearest-skin split (wins over the plane)
     PaintSplitSkinParams    skin;
     PaintSplitAssignParams  assign;                   // kerf_solid, if any, also in the cut frame
     bool                    cut_only_painted_part{ false }; // D19 (c): other parts stay whole on the body
@@ -538,6 +487,12 @@ TriangleSelector::TriangleSplittingData paint_split_mask_combine(const TriangleM
 TriangleSelector::TriangleSplittingData paint_split_pick(const TriangleMesh& mesh, const TriangleSelector::TriangleSplittingData& paint,
                                                          const TriangleSelector::TriangleSplittingData& mask, int facet,
                                                          const Vec3f& hit, bool add, EnforcerBlockerType* picked = nullptr);
+
+// R4 "Select every colour": the painting `paint` less the state `base_state` (the part's own filament, which a patch
+// painted with it shares with the body; NONE keeps every painted state). With `one_state` every remaining state
+// becomes ENFORCER (the gizmo's mask); without it the states are kept, for paint_split_region() with by_colour.
+TriangleSelector::TriangleSplittingData paint_split_every_colour_mask(const TriangleMesh& mesh, const TriangleSelector::TriangleSplittingData& paint,
+                                                                      EnforcerBlockerType base_state, bool one_state);
 
 // The selected area of a one-state mask on `mesh` (mesh units squared).
 double paint_split_mask_area(const TriangleMesh& mesh, const TriangleSelector::TriangleSplittingData& mask);

@@ -39,6 +39,7 @@ add_executable(${_TEST_NAME}_tests
 	test_model.cpp
 	test_print.cpp
 	test_slicing_pipeline_hook.cpp
+	$<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_lifecycle_fire_sites.cpp>
 	test_custom_gcode_placeholders.cpp
 	test_exclude_object_tolerance.cpp
 	test_gcode_file_header.cpp
@@ -93,6 +94,7 @@ add_executable(${_TEST_NAME}_tests
 	test_extra_perimeters.cpp
 	test_seam_position.cpp
 	test_seam_overhang_outer.cpp
+	test_seam_placer.cpp
 	test_seam_part_joints.cpp
 	test_seam_autopaint.cpp
 	test_scarf_seam.cpp
