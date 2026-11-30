@@ -68,15 +68,19 @@ struct FinTineOptions
     bool   stop_at_part = false;
     // The walls' line width on the first layer, mm (the support's first-layer flow); 0 = the live line width.
     double first_layer_line_width = 0.;
+    // Fin wall tips (FinSlice::tips) at a width other than the live line's are rebuilt along their paths at
+    // `width`, kept out of this per object layer (the walls' part clearance and obstacles; may be null) and never
+    // wider than what the layer below stands on.
+    const std::vector<ExPolygons> *tip_keep_out = nullptr;
 };
 
 // The wall islands the live generator prints: an island too small or too thin for one line of
 // `line_width` is left out there (generate_fin_supports), so it is left out of the bake too.
 ExPolygons printable_fin_islands(const ExPolygons &islands, double line_width);
 
-// The sections a bake builds: each fin layer's printable walls and its tines, unioned, with the tines
-// rebuilt from their paths at `tines.width` (and trimmed at the part when `tines.stop_at_part`). One entry
-// per object layer.
+// The sections a bake builds: each fin layer's printable walls, its tines and its wall tips, unioned, with the
+// tines rebuilt from their paths at `tines.width` (and trimmed at the part when `tines.stop_at_part`) and the
+// tips widened along their paths to `tines.width` (see FinTineOptions::tip_keep_out). One entry per object layer.
 std::vector<FinMeshLayer> fin_mesh_layers(const std::vector<FinLayer> &layers, const std::vector<FinSlice> &slices,
                                           const FinSettings &settings, const FinTineOptions &tines = {});
 

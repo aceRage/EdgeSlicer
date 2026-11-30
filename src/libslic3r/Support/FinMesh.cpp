@@ -94,14 +94,38 @@ std::vector<FinMeshLayer> fin_mesh_layers(const std::vector<FinLayer> &layers, c
     const double live_w  = st.line_width;
     const double width   = tines.width > EPSILON ? tines.width : live_w;
     const bool   rebuild = std::abs(width - live_w) > EPSILON || tines.stop_at_part;
+    // Wall tips never reach the part (they keep the walls' clearance), so only another width rebuilds them.
+    const bool   wide_tips = std::abs(width - live_w) > EPSILON;
+    // Wide tips: what the layer below's walls and tips stand as, which a tip never grows past.
+    ExPolygons   below;
     for (size_t i = 0; i < layers.size() && i < slices.size(); ++i) {
         FinMeshLayer &band = out[i];
         band.bottom_z      = layers[i].print_z - layers[i].height;
         band.top_z         = layers[i].print_z;
         const FinSlice &s  = slices[i];
-        if (s.body.empty() && s.tines.empty())
+        if (s.body.empty() && s.tines.empty() && s.tips.empty() && s.tip_areas.empty()) {
+            below.clear();
             continue;
+        }
         ExPolygons all = printable_fin_islands(s.body, i == 0 && tines.first_layer_line_width > EPSILON ? tines.first_layer_line_width : live_w);
+        // The fin walls' one-bead tops: as the live beads, or widened along their (possibly bent) centre lines.
+        if (! wide_tips)
+            expolygons_append(all, s.tip_areas);
+        else {
+            ExPolygons stand = all;
+            if (! s.tips.empty() || ! s.tip_areas.empty()) {
+                ExPolygons t = s.tips.empty() ? ExPolygons() : union_ex(offset(s.tips, scaled<float>(0.5 * width)));
+                if (! t.empty() && tines.tip_keep_out != nullptr && i < tines.tip_keep_out->size() && ! (*tines.tip_keep_out)[i].empty())
+                    t = diff_ex(t, (*tines.tip_keep_out)[i]);
+                if (! t.empty())
+                    t = intersection_ex(t, below);
+                // Never less than the live bead.
+                expolygons_append(t, s.tip_areas);
+                expolygons_append(stand, t);
+                expolygons_append(all, std::move(t));
+            }
+            below = union_ex(stand);
+        }
         if (! rebuild)
             expolygons_append(all, s.tine_areas);
         else {

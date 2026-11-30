@@ -115,6 +115,7 @@ add_executable(${_TEST_NAME}_tests
 	test_support_fins.cpp
 	test_fin_bake.cpp
 	test_fin_walls.cpp
+	test_fin_walls_bake.cpp
 	test_stabilizer_ribs.cpp
 	test_fdm_hollowing.cpp
 	test_empty_first_layer_warning.cpp
