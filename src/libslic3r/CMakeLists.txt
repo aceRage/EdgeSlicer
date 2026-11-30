@@ -974,6 +974,13 @@ endif ()
 # Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
 target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
+if (WIN32)
+    # Expat is linked statically. Upstream expat headers (2.10.0, coming with the Orca #17290 pin)
+    # declare the API __declspec(dllimport) unless XML_STATIC is defined; the bundled 2.5.0 headers
+    # in today's deps do not need it. Defined ahead of the pin so every branch that has main builds
+    # against either deps prefix while the shared ones are rebuilt.
+    target_compile_definitions(libslic3r PUBLIC XML_STATIC)
+endif()
 
 # Find the OCCT and related libraries
 set(OpenCASCADE_DIR "${OCCT_PREFIX}/lib/cmake/occt")
