@@ -672,9 +672,7 @@ TEST_CASE("Banded U1 tower: the interface heats, runs in and primes where a purg
     // tower_changes() counts the tower's first layer with a change as its first layer; on this cube that is the plan's
     // second layer, whose PETG purge lands on the first layer's PLA and is an interface too.
     size_t all_interfaces = 0;
-    for (size_t at = gcode.find("; tower interface
-"); at != std::string::npos; at = gcode.find("; tower interface
-", at + 1))
+    for (size_t at = gcode.find("; tower interface\n"); at != std::string::npos; at = gcode.find("; tower interface\n", at + 1))
         ++all_interfaces;
     CHECK(all_interfaces >= interfaces);
     CHECK(run_ins == all_interfaces);
