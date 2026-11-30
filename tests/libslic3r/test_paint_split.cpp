@@ -3508,8 +3508,14 @@ TEST_CASE("Paint split determinism: a claim and its pieces do not depend on the 
     }
     CHECK(same_mesh(m1.body, m2.body));
     CHECK(m1.body_volume == m2.body_volume);
-    for (size_t i = 0; i < m1.loose.size(); ++i)
+    for (size_t i = 0; i < m1.loose.size(); ++i) {
+        CAPTURE(i, m1.loose[i].indices.size(), m2.loose[i].indices.size());
+        // (If only the order differs, the canonical forms agree.)
+        CAPTURE(pss_canonical(m1.loose[i], m1.loose_from_source[i]) == pss_canonical(m2.loose[i], m2.loose_from_source[i]));
         CHECK(same_mesh(m1.loose[i], m2.loose[i]));
+        CHECK(m1.loose_from_source[i] == m2.loose_from_source[i]);
+    }
+    CHECK(m1.loose_volume == m2.loose_volume);
 }
 
 TEST_CASE("Paint split determinism: R3's tie rule does not depend on the skin's facet order", "[PaintSplit]")
