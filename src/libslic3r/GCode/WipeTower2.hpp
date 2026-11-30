@@ -157,6 +157,8 @@ public:
 	// Per planned layer, each band's span as that layer lays it, mapped back through the layer's turn: the
 	// spans material_bands() gives, for every layer up to the last tool change. Empty when no bands are active.
 	std::vector<std::vector<MaterialBand>> material_bands_per_layer() const;
+	// Whether G-code export lays planned layer `idx` of this tower (see plan_layer_laid()); for tests.
+	bool material_blocks_layer_laid(size_t idx) const { return plan_layer_laid(idx); }
 
 	// Copy that reseats m_layer_info / m_active_tool_change into this instance's m_plan.
 	WipeTower2(const WipeTower2 &other);
@@ -637,7 +639,7 @@ private:
     // generate()'s per-layer step on a banded layer.
     void generate_banded_layer(std::vector<WipeTower::ToolChangeResult> &layer_result);
     // PR 2: whether plan layer `idx` is laid at all: not folded into a later layer (sparse layer combination) and, with
-    // no sparse layers, the tower's first layer or one with a tool change.
+    // no sparse layers, one with a tool change (the plan's first layer included).
     bool plan_layer_laid(size_t idx) const;
     // PR 2: the depth the old filament's ram rows take (plan_toolchange()'s arithmetic), 0 when it does not ram.
     float ramming_depth_of(size_t tool, float layer_height) const;

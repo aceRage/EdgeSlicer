@@ -4240,8 +4240,10 @@ bool WipeTower2::plan_layer_laid(size_t idx) const
 {
     if (idx >= m_plan.size() || m_plan[idx].combined_away)
         return false;
-    // As WipeTowerIntegration::tool_change() leaves layers out (wipe_tower_layer_is_sparse(), never the plan's first).
-    return !m_sparse_layers_skipped || idx == 0 || !m_plan[idx].tool_changes.empty();
+    // As G-code export leaves layers out with no sparse layers: GCode::process_layer() asks
+    // WipeTowerIntegration::is_empty_wipe_tower_gcode(), which skips every layer without a tool change, the plan's first
+    // one too (#1271 review (c)).
+    return !m_sparse_layers_skipped || !m_plan[idx].tool_changes.empty();
 }
 
 float WipeTower2::ramming_depth_of(size_t tool, float layer_height) const
