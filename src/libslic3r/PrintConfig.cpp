@@ -2261,7 +2261,8 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("object: brim uses each object's filament (default). nearest_wall: each brim "
                      "extrusion uses the filament of the nearest first-layer wall, so brims match "
                      "what they touch (multi-filament prints only). Applies to by-layer printing; "
-                     "by-object (sequential) prints use the object's filament.");
+                     "by-object (sequential) prints use the object's filament. "
+                     "An object with its own Brim filament in Filament for Features ignores this setting.");
     def->enum_keys_map = &ConfigOptionEnum<BrimFilamentSource>::get_enum_values();
     def->enum_values.emplace_back("object");
     def->enum_values.emplace_back("nearest_wall");
@@ -2276,7 +2277,8 @@ void PrintConfigDef::init_fff_params()
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
     def->label = L("Brim");
     def->category = L("Extruders");
-    def->tooltip = L("Filament to print the brim.\n\"Default\" prints it with the first filament that prints the object on the first layer.");
+    def->tooltip = L("Filament to print the brim.\n\"Default\" prints it with the first filament that prints the object on the first layer, "
+                     "or as the Brim filament setting in the Brim group says (Nearest wall). A filament chosen here wins over Nearest wall.");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));

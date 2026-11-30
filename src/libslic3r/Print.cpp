@@ -1454,12 +1454,13 @@ bool Print::append_support_extruders(const PrintObjectConfig &config, unsigned i
 }
 
 // returns 0-based indices of used extruders
-std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const
+std::vector<unsigned int> Print::extruders(bool conside_custom_gcode, bool include_brim_filaments) const
 {
     std::vector<unsigned int> extruders = this->object_extruders();
     append(extruders, this->support_material_extruders());
     // Orca #17655: a chosen brim filament prints the brim even when nothing else on the plate uses it.
-    this->append_brim_filament_extruders(extruders);
+    if (include_brim_filaments)
+        this->append_brim_filament_extruders(extruders);
 
     if (conside_custom_gcode)
         this->append_tool_change_extruders(extruders);
@@ -7283,7 +7284,9 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             // sequential (by-object) mode so both the union hook and the emission
             // block stay no-ops there and by-object prints keep the plain per-object
             // brim behavior (each object's brim prints in its own filament).
-            if (m_config.brim_filament_source == bfsNearestWall && this->extruders().size() > 1
+            // Edge: a filament loaded only for a chosen brim (brim_filament_id) does not make a plate
+            // multi-filament here, so the objects left on Default keep their brims exactly as before.
+            if (m_config.brim_filament_source == bfsNearestWall && this->extruders(false, false).size() > 1
                 && m_config.print_sequence != PrintSequence::ByObject) {
                 // Run-stable object key: objIDPair.first.id (the raw ObjectID) is NOT stable
                 // across process runs - confirmed empirically (Task 5 verification): two
@@ -7345,6 +7348,13 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 for (auto& brimEntry : m_brimMap) {
                     if (zero_sample_objects.count(brimEntry.first))
                         continue; // fallback: leave this object's brim on its own filament, untouched
+                    // Edge precedence (owner decision): a chosen brim filament (brim_filament_id > 0) wins over
+                    // Nearest wall. The object's whole brim stays in its per-instance brims and prints once, in
+                    // the chosen filament's pass (GCode::generate_object_brim). Its walls still vote above, so
+                    // the brims of its neighbours are partitioned exactly as before.
+                    if (const PrintObject *chosen = this->get_object(brimEntry.first);
+                        chosen != nullptr && chosen->config().brim_filament_id.value > 0)
+                        continue;
                     const auto obj_it = std::find_if(objPrintVec.begin(), objPrintVec.end(),
                         [&brimEntry](const std::pair<ObjectID, unsigned int>& pr) { return pr.first == brimEntry.first; });
                     if (obj_it == objPrintVec.end())
