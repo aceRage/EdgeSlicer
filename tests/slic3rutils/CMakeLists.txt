@@ -39,6 +39,7 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h5.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h7.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_mediums.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_import_helper.cpp>
     camera_module_tests.cpp
     plugin_load_diagnostics_tests.cpp
     device_model_code_tests.cpp
@@ -167,6 +168,7 @@ add_executable(${_TEST_NAME}_tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
     bambu_send_diagnosis_tests.cpp
+    birdseye_camera_tests.cpp
     ams_match_tests.cpp
     win_firewall_tests.cpp
     bambu_setup_notice_tests.cpp

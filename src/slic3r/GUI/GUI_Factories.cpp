@@ -33,6 +33,7 @@
 #include "libslic3r/SupportSet.hpp"
 #include "SupportGroupsDialog.hpp"
 #include <algorithm>
+#include <set>
 #include <iterator>
 #include "slic3r/Utils/FixModelByWin10.hpp"
 #include "ParamsPanel.hpp"
@@ -165,7 +166,14 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"stabilizer_supports","",29},{"stabilizer_ring_spacing","",30},{"stabilizer_points_per_ring","",31},
                     {"stabilizer_tip_diameter","",32},{"stabilizer_tip_gap","",32},{"stabilizer_pillar_diameter","",33},{"stabilizer_max_island_width","",34},
                     {"stabilizer_pillar_base_diameter","",35},{"stabilizer_bracing","",36},{"stabilizer_brace_max_unbraced","",37},{"stabilizer_brace_max_span","",38},{"stabilizer_column_shape","",39},{"stabilizer_column_width","",40},
-                    {"stabilizer_column_length","",41},{"stabilizer_column_min_height","",42},{"stabilizer_wall_loops","",43},{"stabilizer_infill_density","",44},{"stabilizer_infill_pattern","",45}
+                    {"stabilizer_column_length","",41},{"stabilizer_column_min_height","",42},{"stabilizer_wall_loops","",43},{"stabilizer_infill_density","",44},{"stabilizer_infill_pattern","",45},
+                    {"support_fins","",46},{"support_fin_thickness","",47},{"support_fin_depth","",48},{"support_fin_height","",49},{"support_fin_spacing","",50},{"support_fin_gap","",51},{"support_fin_tine_spacing","",52},{"support_fin_tine_depth","",53},{"support_fin_tine_base_rows","",54},{"support_fin_lean_side_only","",55},
+                    // Rib stabilizers: the tine comb (support fins PR 3), after the fins.
+                    {"stabilizer_rib_tine_spacing","",56},{"stabilizer_rib_grip_from","",57},
+                    // Per-object prime towers: the object's own tower on or off (design D13).
+                    {"object_prime_tower","",58},
+                    // Overhang fin walls (support fins phase 1).
+                    {"support_fin_walls","",59},{"support_fin_wall_spacing","",60},{"support_fin_wall_cutouts","",61}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}
@@ -189,7 +197,10 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::PART_CAT
     { L("Speed"), {{"outer_wall_speed", "",1},{"inner_wall_speed", "",2},{"sparse_infill_speed", "",3},{"top_surface_speed", "",4}, {"internal_solid_infill_speed", "",5},
                     {"enable_overhang_speed", "",6}, {"overhang_1_4_speed", "",7}, {"overhang_2_4_speed", "",8}, {"overhang_3_4_speed", "",9}, {"overhang_4_4_speed", "",10},
                     {"bridge_speed", "",11}, {"gap_infill_speed", "",12}, {"internal_bridge_speed", "", 13},
-                    {"min_layer_time_pause", "", 14}
+                    {"min_layer_time_pause", "", 14},
+                    // Bambu Studio 02.09.01.70 GUI_Factories.cpp:116-117.
+                    {"enable_height_slowdown", "", 15}, {"slowdown_start_height", "", 16}, {"slowdown_start_speed", "", 17}, {"slowdown_start_acc", "", 18},
+                    {"slowdown_end_height", "", 19}, {"slowdown_end_speed", "", 20}, {"slowdown_end_acc", "", 21}
                     }},
     // Ultra (support groups): the curated part-level support keys, so a part's settings node
     // renders them in the same table style as Quality/Strength/Speed. An OBJECT takes its
@@ -486,9 +497,15 @@ static const Selection& get_selection()
 
 //				  category ->		vector 			 ( option	;  label )
 typedef std::map< std::string, std::vector< std::pair<std::string, std::string> > > FullSettingsHierarchy;
-static void get_full_settings_hierarchy(FullSettingsHierarchy& settings_menu, const bool is_part)
+// `item_overrides`: base keys the item already carries; they stay listed in every view.
+static void get_full_settings_hierarchy(FullSettingsHierarchy& settings_menu, const bool is_part,
+                                        const std::set<std::string>* item_overrides = nullptr)
 {
     auto options = SettingsFactory::get_options(is_part);
+    // Settings views: the Bambu view offers only Bambu Studio's keys (plus existing overrides);
+    // Basic / Advanced are unchanged (SettingsView.hpp, add_settings_key_offered).
+    options = filter_add_settings_keys(wxGetApp().get_settings_view(), wxGetApp().preset_bundle->is_bbl_vendor(),
+                                       options, item_overrides);
 
     const int filaments_cnt = filaments_count();
 
@@ -514,8 +531,12 @@ static wxMenu* create_settings_popupmenu(wxMenu* parent_menu, const bool is_obje
 {
     wxMenu* menu = new wxMenu;
 
+    // Rebuilt on every right-click, so a view change shows at once.
+    std::set<std::string> item_overrides;
+    add_override_keys(obj_list()->get_item_config(item).get(), item_overrides);
+
     FullSettingsHierarchy categories;
-    get_full_settings_hierarchy(categories, !is_object_settings);
+    get_full_settings_hierarchy(categories, !is_object_settings, &item_overrides);
 
     auto get_selected_options_for_category = [categories, item](const wxString& category_name) {
         wxArrayString names;
@@ -2374,7 +2395,7 @@ void MenuFactory::create_object_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -2435,6 +2456,13 @@ void MenuFactory::create_extra_object_menu()
         _L("Turn this object's side stabilizers into real geometry, as a separate object or a part, so they print in any slicer"),
         [](wxCommandEvent&) { obj_list()->bake_stabilizers(); }, "", &m_object_menu,
         []() { return ObjectList::can_bake_stabilizers(); }, m_parent);
+    // Support fins as real geometry (a part of the object by default, so the tines fuse), so they print in
+    // other slicers too. Enabled once the object is sliced with its support fins on.
+    // tests/design_support_fins.md (PR 2)
+    append_menu_item(&m_object_menu, wxID_ANY, _L("Bake fins..."),
+        _L("Turn this object's support fins into real geometry, as a part of the object or a separate object, so they print in any slicer"),
+        [](wxCommandEvent&) { obj_list()->bake_fins(); }, "", &m_object_menu,
+        []() { return ObjectList::can_bake_fins(); }, m_parent);
     // Image Fill (Phase 2): on the object menu too - a single-part object never opens the part menu.
     append_menu_item_image_fill(&m_object_menu);
     // merge to single part
@@ -2456,7 +2484,7 @@ void MenuFactory::create_extra_object_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", &m_object_menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -2541,7 +2569,7 @@ void MenuFactory::create_part_menu()
     append_menu_item(menu, wxID_ANY, _L("Split"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "split_parts", nullptr,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(menu, wxID_ANY, _L("Split by painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(menu, wxID_ANY, _L("Split by painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "split_parts", nullptr,
         []() { return plater()->can_split_by_color(); }, m_parent);
     append_menu_item_image_fill(menu);
@@ -2621,7 +2649,7 @@ void MenuFactory::create_bbl_part_menu()
     append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
         [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", menu,
         []() { return plater()->can_split(false); }, m_parent);
-    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+    append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
         [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", menu,
         []() { return plater()->can_split_by_color(); }, m_parent);
 
@@ -3170,7 +3198,7 @@ wxMenu* MenuFactory::multi_selection_menu()
             append_menu_item(split_menu, wxID_ANY, _L("To parts"), _L("Split the selected object into multiple parts"),
                 [](wxCommandEvent&) { plater()->split_volume(); }, "menu_split_parts", menu,
                 []() { return plater()->can_split(false); }, m_parent);
-            append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Convert the part's colour painting into separate parts, one per filament"),
+            append_menu_item(split_menu, wxID_ANY, _L("By painted colour"), _L("Open Paint Split to split the painted colour patches off as separate parts"),
                 [](wxCommandEvent&) { plater()->split_by_color(); }, "menu_split_parts", menu,
                 []() { return plater()->can_split_by_color(); }, m_parent);
 

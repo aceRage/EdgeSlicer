@@ -11,6 +11,7 @@
 #include "MixedSublayerUi.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp" // kFullSpectrumSlotCount (recommended slot write-back)
 #include "libslic3r/Config.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/NozzleSync.hpp"
 #include "libslic3r/FilamentSyncMatch.hpp"
 #include "libslic3r/PlateBedTypes.hpp"
@@ -140,7 +141,6 @@
 #include "libslic3r/NozzleStripModel.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
-#include "libslic3r/ColorSplit.hpp"
 
 // For stl export
 #include "libslic3r/CSGMesh/ModelToCSGMesh.hpp"
@@ -178,7 +178,6 @@
 #include "Camera.hpp"
 #include "Mouse3DController.hpp"
 #include "Tab.hpp"
-#include "Jobs/ColorSplitJob.hpp"
 #include "Jobs/OrientJob.hpp"
 #include "Jobs/ArrangeJob.hpp"
 #include "Jobs/FillBedJob.hpp"
@@ -211,6 +210,7 @@
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginWarnings.hpp"
 #endif
+#include "libslic3r/LifecycleFire.hpp"
 #include "PresetComboBoxes.hpp"
 #include "FavoriteFilamentsUI.hpp"
 #include "MsgDialog.hpp"
@@ -240,6 +240,7 @@
 #endif // __APPLE__
 
 #include "Gizmos/GLGizmoMmuSegmentation.hpp"
+#include "Gizmos/GLGizmoPaintSplit.hpp"
 
 #include <libslic3r/CutUtils.hpp>
 #include <wx/glcanvas.h>    // Needs to be last because reasons :-/
@@ -254,6 +255,7 @@
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Platform.hpp"
 #include "libslic3r/Support/StabilizerBake.hpp"
+#include "libslic3r/Support/Fins.hpp"
 #include "nlohmann/json.hpp"
 
 #include "PhysicalPrinterDialog.hpp"
@@ -268,7 +270,6 @@
 #include "CreatePresetsDialog.hpp"
 #include "FileArchiveDialog.hpp"
 #include "StepMeshDialog.hpp"
-#include "ColorSplitDialog.hpp"
 #include "ImageFillDialog.hpp"
 #include <wx/filename.h>
 #include "ImageTraceDialog.hpp"
@@ -13041,7 +13042,9 @@ struct Plater::priv
 
     bool background_processing_enabled() const {
 #ifdef SUPPORT_BACKGROUND_PROCESSING
-        return this->get_config("background_processing") == "1";
+        // Low RAM (D5): never in Low RAM mode.
+        return this->get_config("background_processing") == "1" &&
+               !low_memory_mode_for_config_value(this->get_config(MEMORY_MODE_CONFIG_KEY));
 #else
         return false;
 #endif
@@ -16123,7 +16126,11 @@ void Plater::priv::remove(size_t obj_idx)
         view3D->enable_layers_editing(false);
 
     m_worker.cancel_all();
+    EDGE_LIFECYCLE_ONLY(const std::string obj_name = (obj_idx < model.objects.size()) ? model.objects[obj_idx]->name : std::to_string(obj_idx);)
     model.delete_object(obj_idx);
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectDeleted,
+        ctx.name = obj_name;
+        ctx.code = LifecycleEvtCode::Ok;);
     //BBS: notify partplate the instance removed
     partplate_list.notify_instance_removed(obj_idx, -1);
     update();
@@ -16159,7 +16166,11 @@ bool Plater::priv::delete_object_from_model(size_t obj_idx, bool refresh_immedia
     if (obj->is_cut())
         sidebar->obj_list()->invalidate_cut_info_for_object(obj_idx);
 
+    EDGE_LIFECYCLE_ONLY(const std::string obj_name = obj->name;)
     model.delete_object(obj_idx);
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectDeleted,
+        ctx.name = obj_name;
+        ctx.code = LifecycleEvtCode::Ok;);
     //BBS: notify partplate the instance removed
     partplate_list.notify_instance_removed(obj_idx, -1);
 
@@ -16208,6 +16219,10 @@ void Plater::priv::delete_all_objects_from_model()
 
 void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
 {
+    // As in Orca: the snapshot and load_current_presets() below can flip the aggregate dirty state
+    // back and forth before it settles; coalesce those into one ProjectDirtyChanged.
+    EDGE_LIFECYCLE_ONLY(ProjectDirtyStateManager::NotificationSuppressor dirty_notify_suppressor(dirty_state);)
+
     Plater::TakeSnapshot snapshot(q, "Reset Project", UndoRedo::SnapshotType::ProjectSeparator);
 
     // Stop the background slicing / G-code export first, before anything below touches what it is
@@ -16220,6 +16235,9 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     this->background_process.stop();
 
     clear_warnings();
+    EDGE_LIFECYCLE_FIRE_IF(!get_project_filename().empty() || !model.objects.empty(), LifecycleEvent::ProjectClosed,
+        ctx.name = into_u8(get_project_filename());
+        ctx.code = LifecycleEvtCode::Ok;);
     // EdgeSlicer: a new or loaded project asks the per-session setting questions afresh (the
     // remembered "No" answers to the support top Z distance offer).
     ConfigManipulation::clear_session_prompts();
@@ -16456,6 +16474,14 @@ void Plater::priv::schedule_background_process()
     this->view3D->get_canvas3d()->set_config(this->config);
 }
 
+// Low RAM mode PR 3: Preferences > Slicing > Memory use as it is now. Unlike low_ram_mode_from_config() it leaves
+// the process-wide state alone (a slice sets that when it starts).
+static bool low_ram_setting_now()
+{
+    return wxGetApp().app_config != nullptr &&
+           low_memory_mode_for_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY));
+}
+
 // Orca #11407 / #12153: re-slice by itself after a slicing setting changes, while the Preview tab is shown, after "auto_slice_change_delay_seconds"
 // (edits within the delay are grouped into one slice).
 void Plater::priv::schedule_auto_reslice_if_needed()
@@ -16463,6 +16489,14 @@ void Plater::priv::schedule_auto_reslice_if_needed()
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
         return;
+
+    // Low RAM (D5): no auto slicing, so a speculative slice never sits next to the plate's last result. The
+    // user's choice stays in the config and comes back in Normal.
+    if (low_ram_setting_now()) {
+        auto_reslice_pending = false;
+        auto_reslice_timer.Stop();
+        return;
+    }
 
     // Edge: a hidden hub instance slices only when asked.
     if (wxGetApp().is_hub_managed() && RemoteAccess::get().hidden())
@@ -16515,6 +16549,10 @@ void Plater::priv::trigger_auto_reslice_now()
 
     AppConfig* cfg = wxGetApp().app_config;
     if (cfg == nullptr || !cfg->get_bool("auto_slice_after_change"))
+        return;
+
+    // Low RAM (D5): Memory use may have changed to Low RAM while the delay ran.
+    if (low_ram_setting_now())
         return;
 
     if (wxGetApp().is_hub_managed() && RemoteAccess::get().hidden())
@@ -16796,6 +16834,13 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
     }
     Print::ApplyStatus invalidated = background_process.apply(this->model, wxGetApp().preset_bundle->full_config());
     notify_filament_compatibility_after_apply();
+
+    // Per-object prime towers (PR 5): re-plan the current plate's towers for the 3D view while nothing slices (the plan
+    // reads the Print's objects, which slicing writes to), and redraw the scene when they changed.
+    if (printer_technology == ptFFF && !background_process.running()) {
+        if (PartPlate *plate = this->partplate_list.get_curr_plate(); plate != nullptr && plate->update_object_tower_previews())
+            return_state |= UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE;
+    }
 
     if ((invalidated == Print::APPLY_STATUS_CHANGED) || (invalidated == Print::APPLY_STATUS_INVALIDATED))
         // BBS: add only gcode mode
@@ -19307,8 +19352,10 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     this->background_process.reset_export();
     // This bool stops showing export finished notification even when process_completed_with_error is false
     bool has_error = false;
+    EDGE_LIFECYCLE_ONLY(std::string lifecycle_error_msg;)
     if (evt.error()) {
         auto message = evt.format_error_message();
+        EDGE_LIFECYCLE_ONLY(lifecycle_error_msg = message.first;)
         if (evt.critical_error()) {
             if (q->m_tracking_popup_menu) {
                 // We don't want to pop-up a message box when tracking a pop-up menu.
@@ -19369,6 +19416,16 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         this->notification_manager->set_slicing_progress_canceled(_u8L("Slicing Canceled"));
         is_finished = true;
     }
+
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::SlicingJobComplete,
+        if (const PrintBase* print = this->background_process.current_print()) {
+            const Model& print_model = print->model();
+            ctx.id                   = std::to_string(print_model.id().id);
+            if (print_model.model_info)
+                ctx.name = print_model.model_info->model_name;
+        }
+        ctx.code = evt.cancelled() ? LifecycleEvtCode::Warn : (has_error ? LifecycleEvtCode::Error : LifecycleEvtCode::Ok);
+        ctx.msg  = evt.cancelled() ? "cancelled" : (has_error ? lifecycle_error_msg : std::string()););
 
     //BBS: set the current plater's slice result to valid
     // A failed export or upload keeps a complete FFF slice valid, so Print and Export can be run again.
@@ -21234,6 +21291,16 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
         this->undo_redo_stack().clear();
         ++project_generation;
     }
+    // Low RAM mode PR 3 (D7): the undo budget follows Memory use as it is now, min(5 % RAM, 256 MB) in Low RAM and the
+    // stack's own min(10 % RAM, 1 GiB) otherwise. Applied before the trim below, to both stacks.
+    {
+        const size_t undo_limit = undo_memory_limit_for_mode(low_ram_setting_now(), uint64_t(total_physical_memory()));
+        if (m_undo_redo_stack_main.get_memory_limit() != undo_limit) {
+            BOOST_LOG_TRIVIAL(info) << "Undo / Redo memory limit: " << Slic3r::format_memsize_MB(undo_limit);
+            m_undo_redo_stack_main.set_memory_limit(undo_limit);
+            m_undo_redo_stack_gizmos.set_memory_limit(undo_limit);
+        }
+    }
     this->undo_redo_stack().take_snapshot(snapshot_name, model, get_current_canvas3D()->get_canvas_type() == GLCanvas3D::CanvasAssembleView ? assemble_view->get_canvas3d()->get_selection() : view3D->get_canvas3d()->get_selection(), gizmos, partplate_list, snapshot_data);
     if (snapshot_type == UndoRedo::SnapshotType::LeavingGizmoWithAction) {
         // Filter all but the last UndoRedo::SnapshotType::GizmoAction in a row between the last UndoRedo::SnapshotType::EnteringGizmo and UndoRedo::SnapshotType::LeavingGizmoWithAction.
@@ -21762,12 +21829,20 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
     if (!silent)
         wxGetApp().mainframe->select_tab(MainFrame::tp3DEditor);
 
+    // Orca fires NewProject here, before reset() fires ProjectClosed for the project it replaces.
+    EDGE_LIFECYCLE_FIRE_IF(!silent, LifecycleEvent::NewProject,
+        ctx.code = LifecycleEvtCode::Ok;);
+
     // ORCA_STARTUP_PROFILE (startup round 2): the blank project post_init queues is ~0.7 s of the time
     // between the window showing and startup settling; these marks split it.
     Slic3r::StartupPhase profile("Plater::new_project");
     //get_partplate_list().reinit();
     //get_partplate_list().update_slice_context_to_current_plate(p->background_process);
     //p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
+    // As in Orca: the reset + preset reload + baseline reset below settles its dirty state only
+    // once it completes, so ProjectDirtyChanged is held back until the new project's snapshot.
+    EDGE_LIFECYCLE_ONLY(std::optional<ProjectDirtyStateManager::NotificationSuppressor> dirty_notify_suppressor;
+                        dirty_notify_suppressor.emplace(p->dirty_state);)
     reset(transfer_preset_changes, reload_presets);
     profile.mark("reset");
     reset_project_dirty_after_save();
@@ -21785,6 +21860,7 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
         p->set_project_name(project_name);
 
     Plater::TakeSnapshot snapshot(this, "New Project", UndoRedo::SnapshotType::ProjectSeparator);
+    EDGE_LIFECYCLE_ONLY(dirty_notify_suppressor.reset();)
     profile.mark("snapshot");
 
     Model m;
@@ -21929,6 +22005,10 @@ void Plater::load_project(wxString const& filename2,
         if (load_restore && originfile.IsEmpty()) {
         p->set_project_name(_L("Untitled"));
         }
+
+        EDGE_LIFECYCLE_FIRE(LifecycleEvent::ProjectOpened,
+            ctx.name = into_u8(load_restore ? originfile : filename);
+            ctx.code = LifecycleEvtCode::Ok;);
 
     } else {
         if (using_exported_file()) {
@@ -22249,6 +22329,9 @@ int Plater::save_project(bool saveAs)
         return wxID_CANCEL;
 
     //BBS export 3mf without gcode
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::ProjectBeforeSave,
+        ctx.name = into_u8(filename);
+        ctx.code = LifecycleEvtCode::Ok;);
     if (export_3mf(into_path(filename), SaveStrategy::SplitModel | SaveStrategy::ShareMesh | SaveStrategy::FullPathSources) < 0) {
         wxString save_failed = _L("Failed to save the project.\nPlease check whether the folder exists online or if other programs open the project file.");
         if (!p->last_export_error.empty())
@@ -22256,6 +22339,9 @@ int Plater::save_project(bool saveAs)
         MessageDialog(this, save_failed, _L("Save project"), wxOK | wxICON_WARNING).ShowModal();
         return wxID_CANCEL;
     }
+    EDGE_LIFECYCLE_FIRE(LifecycleEvent::ProjectAfterSave,
+        ctx.name = into_u8(filename);
+        ctx.code = LifecycleEvtCode::Ok;);
 
     Slic3r::remove_backup(model(), false);
 
@@ -23358,6 +23444,7 @@ void Plater::calib_max_vol_speed(const Calib_Params& params)
     filament_config->set_key_value("slow_down_layer_time", new ConfigOptionFloats{0.0});
     printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
     obj_cfg.set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    obj_cfg.set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     obj_cfg.set_key_value("wall_loops", new ConfigOptionInt(1));
     obj_cfg.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
     obj_cfg.set_key_value("top_shell_layers", new ConfigOptionInt(0));
@@ -23642,6 +23729,7 @@ void Plater::calib_VFA(const Calib_Params& params)
     printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
     filament_config->set_key_value("slow_down_layer_time", new ConfigOptionFloats { 0.0 });
     print_config->set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config->set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
@@ -23706,6 +23794,7 @@ void Plater::calib_input_shaping_freq(const Calib_Params& params)
     // Orca #11178: keep the filament's own pressure advance when it is on.
     calib_enable_pressure_advance_if_off(*filament_config, plater_calib_filament_volume_type());
     print_config->set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config->set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     // A 100% factor sends Klipper MINIMUM_CRUISE_RATIO=0 with every acceleration change, for the whole test.
     print_config->set_key_value("accel_to_decel_enable", new ConfigOptionBools { true });
     print_config->set_key_value("accel_to_decel_factor", new ConfigOptionPercents { 100 });
@@ -23770,6 +23859,7 @@ void Plater::calib_input_shaping_damp(const Calib_Params& params)
     // Orca #11178: keep the filament's own pressure advance when it is on.
     calib_enable_pressure_advance_if_off(*filament_config, plater_calib_filament_volume_type());
     print_config->set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config->set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     // A 100% factor sends Klipper MINIMUM_CRUISE_RATIO=0 with every acceleration change, for the whole test.
     print_config->set_key_value("accel_to_decel_enable", new ConfigOptionBools { true });
     print_config->set_key_value("accel_to_decel_factor", new ConfigOptionPercents { 100 });
@@ -23845,6 +23935,7 @@ void Plater::Calib_Cornering(const Calib_Params& params)
     // Orca #11178: keep the filament's own pressure advance when it is on.
     calib_enable_pressure_advance_if_off(*filament_config, plater_calib_filament_volume_type());
     print_config->set_key_value("enable_overhang_speed", new ConfigOptionBools { false });
+    print_config->set_key_value("enable_height_slowdown", new ConfigOptionBools { false }); // as Bambu Studio 02.09.01.70 calibrations
     print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("top_shell_layers", new ConfigOptionInt(0));
@@ -26127,6 +26218,24 @@ static void warn_live_stabilizers_dropped(NotificationManager *notifications, co
                list));
 }
 
+// Support fins are EdgeSlicer-only settings too: say which objects lose them in a Bambu Studio export.
+static void warn_live_fins_dropped(NotificationManager *notifications, const Model &model)
+{
+    const std::vector<std::string> names =
+        fins::objects_with_live_fins(model, wxGetApp().preset_bundle->prints.get_edited_preset().config);
+    if (names.empty() || notifications == nullptr)
+        return;
+    std::string list;
+    for (size_t i = 0; i < names.size() && i < 3; ++i)
+        list += (i == 0 ? "\"" : ", \"") + names[i] + "\"";
+    if (names.size() > 3)
+        list += " " + format(_u8L("and %1% more"), names.size() - 3);
+    notifications->push_plater_warning_notification(
+        format(_u8L("The support fins or fin walls of %1% are EdgeSlicer settings and were left out, so Bambu Studio will not print them. "
+                    "Right-click the object and choose \"Bake fins...\" to keep the fins as geometry, then export again."),
+               list));
+}
+
 void Plater::export_bambu_3mf()
 {
     wxString path = p->get_export_file(FT_3MF);
@@ -26144,6 +26253,7 @@ void Plater::export_bambu_3mf()
     p->notification_manager->push_notification(NotificationType::CustomNotification,
                                                NotificationManager::NotificationLevel::RegularNotificationLevel, into_u8(msg));
     warn_live_stabilizers_dropped(p->notification_manager.get(), p->model);
+    warn_live_fins_dropped(p->notification_manager.get(), p->model);
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -26249,6 +26359,7 @@ void Plater::export_and_open_in_bambu_studio()
     p->notification_manager->push_notification(NotificationType::CustomNotification,
                                                NotificationManager::NotificationLevel::RegularNotificationLevel, into_u8(msg));
     warn_live_stabilizers_dropped(p->notification_manager.get(), p->model);
+    warn_live_fins_dropped(p->notification_manager.get(), p->model);
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.
@@ -27200,37 +27311,14 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
         }
     }
 
-    // handle Design Info
-    bool has_design_info = false;
-    ModelDesignInfo designInfo;
-    if (p->model.design_info != nullptr) {
-        if (!p->model.design_info->Designer.empty()) {
-            BOOST_LOG_TRIVIAL(trace) << "design_info, found designer = " << p->model.design_info->Designer;
-            has_design_info = true;
-        }
-    }
-    if (!has_design_info) {
-        // add Designed Info
-        if (p->model.design_info == nullptr) {
-            // set designInfo before export and reset after export
-            if (wxGetApp().is_user_login()) {
-                p->model.design_info                 = std::make_shared<ModelDesignInfo>();
-                //p->model.design_info->Designer       = wxGetApp().getAgent()->get_user_nickanme();
-                p->model.design_info->Designer       = "";
-                p->model.design_info->DesignerUserId = wxGetApp().getAgent()->get_user_id();
-                BOOST_LOG_TRIVIAL(trace) << "design_info prepare, designer = "<< "";
-                BOOST_LOG_TRIVIAL(trace) << "design_info prepare, designer_user_id = " << p->model.design_info->DesignerUserId;
-            }
-        }
-    }
+    // Design Info: Bambu Studio stamps the logged-in account's user id into DesignerUserId here.
+    // EdgeSlicer never writes this user's own id (privacy); the writer keeps only the id a loaded
+    // MakerWorld file carried for its designer (bbs_3mf.cpp, owner 2026-11-30).
 
     bool store_result = Slic3r::store_bbs_3mf(store_params);
     p->last_export_error = store_result ? std::string() : store_params.error;
     if (!store_result)
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": exporting " << path_u8 << " failed: " << store_params.error;
-    // reset designed info
-    if (!has_design_info)
-        p->model.design_info = nullptr;
 
     if (store_result) {
         if (!(store_params.strategy & SaveStrategy::Silence)) {
@@ -30088,6 +30176,11 @@ void Plater::changed_object(ModelObject &object){
     GLCanvas3D* canvas = get_current_canvas3D();
     if (canvas)
         canvas->requires_check_outside_state();
+
+    EDGE_LIFECYCLE_FIRE_IF(!is_loading_project(), LifecycleEvent::ObjectChanged,
+        ctx.name   = object.name;
+        ctx.id     = std::to_string(object.id().id);
+        ctx.source = "geometry";);
 }
 
 void Plater::changed_object(int obj_idx)
@@ -30124,6 +30217,20 @@ void Plater::changed_objects(const std::vector<size_t>& object_idxs)
 
     // update print
     this->p->schedule_background_process();
+
+    EDGE_LIFECYCLE_ONLY(
+    if (!is_loading_project()) {
+        for (size_t obj_idx : object_idxs) {
+            if (obj_idx >= p->model.objects.size() || p->model.objects[obj_idx] == nullptr)
+                continue;
+            const ModelObject* changed = p->model.objects[obj_idx];
+            EDGE_LIFECYCLE_FIRE(LifecycleEvent::ObjectChanged,
+                ctx.name   = changed->name;
+                ctx.id     = std::to_string(changed->id().id);
+                ctx.index  = static_cast<int>(obj_idx);
+                ctx.source = "geometry";);
+        }
+    })
 }
 
 void Plater::schedule_background_process(bool schedule/* = true*/)
@@ -30270,126 +30377,44 @@ void Plater::apply_transformation(bool position, bool rotation, bool scale)
 void Plater::split_object()         { p->split_object(); }
 void Plater::split_volume()         { p->split_volume(); }
 
-// Ultra: "Split by painted colour" - turn the MMU paint on the selected object's parts into solid parts,
-// one per filament, in place. Spec: docs/superpowers/specs/2026-09-01-color-split-design.md (section 5).
+// "Split by painted colour" (Paint Split R4, design 8.4 G3 / D28): opens the Paint Split gizmo in Pick colour mode on
+// the selected object; "Select every colour" there selects every colour patch, and Apply splits them off. The old
+// modal dialog and its job are retired (the ColorSplit engine stays in libslic3r for one release).
 void Plater::split_by_color()
 {
-    const int obj_idx = get_selection().get_object_idx();
-    if (obj_idx < 0 || obj_idx >= int(model().objects.size()))
+    if (!can_split_by_color())
         return;
-    ModelObject &object = *model().objects[obj_idx];
-
-    // A painting gizmo owns the very paint this action is about to consume - and its own undo stack.
-    if (const GLCanvas3D *canvas = canvas3D()) {
-        const GLGizmosManager::EType gizmo = canvas->get_gizmos_manager().get_current_type();
-        if (gizmo == GLGizmosManager::FdmSupports || gizmo == GLGizmosManager::Seam ||
-            gizmo == GLGizmosManager::FuzzySkin || gizmo == GLGizmosManager::MmSegmentation) {
-            get_notification_manager()->push_plater_warning_notification(_u8L("Close the painting tool before splitting by colour."));
-            return;
+    const Selection &selection = get_selection();
+    const int        obj_idx   = selection.get_object_idx();
+    const int        inst_idx  = std::max(0, selection.get_instance_idx());
+    // A part's menu: Paint Split works on the whole instance, starting on that part.
+    int part = -1;
+    if (selection.is_single_volume_or_modifier()) {
+        const GLVolume *gv = selection.get_first_volume();
+        const ModelObject &mo = *model().objects[obj_idx];
+        if (gv != nullptr && gv->volume_idx() >= 0 && size_t(gv->volume_idx()) < mo.volumes.size()) {
+            int idx = -1;
+            for (int i = 0; i <= gv->volume_idx(); ++i)
+                if (mo.volumes[size_t(i)]->is_model_part())
+                    ++idx;
+            if (mo.volumes[size_t(gv->volume_idx())]->is_model_part())
+                part = idx;
         }
     }
-    Worker &worker = get_ui_job_worker();
-    if (! worker.is_idle()) {
-        get_notification_manager()->push_plater_warning_notification(_u8L("Another operation is still running; try splitting by colour again when it finishes."));
+    GLCanvas3D *canvas = get_view3D_canvas3D();
+    if (canvas == nullptr)
+        return;
+    if (!selection.is_single_full_instance()) {
+        canvas->get_selection().add_instance(unsigned(obj_idx), unsigned(inst_idx), true);
+        wxGetApp().obj_list()->update_selections();
+    }
+    GLGizmosManager &gizmos = canvas->get_gizmos_manager();
+    if (gizmos.get_current_type() != GLGizmosManager::PaintSplit && !gizmos.open_gizmo(GLGizmosManager::PaintSplit)) {
+        get_notification_manager()->push_plater_warning_notification(_u8L("Paint Split could not be opened. Close the open tool and select the object first."));
         return;
     }
-
-    // The config a part is really sliced with: the presets, then the object's overrides, then the volume's.
-    DynamicPrintConfig base = wxGetApp().preset_bundle->full_config();
-    base.apply(object.config.get(), true);
-
-    std::vector<ColorSplitJob::Target> targets;
-    ColorSplitDepths                   shown_depths;      // WORLD millimetres, for the dialog
-    std::vector<int>                   shown_filaments;
-    size_t                             triangle_count = 0;
-    try {
-        for (size_t vi = 0; vi < object.volumes.size(); ++ vi) {
-            ModelVolume *v = object.volumes[vi];
-            if (! v->is_model_part() || ! v->is_mm_painted())
-                continue;
-            DynamicPrintConfig cfg = base;
-            cfg.apply(v->config.get(), true);
-            const std::vector<int> filaments = v->get_extruders();   // painted states + the volume's own, 1-based
-
-            ColorSplitJob::Target t;
-            t.object_id       = object.id();
-            t.volume_id       = v->id();
-            t.paint_timestamp = v->mmu_segmentation_facets.timestamp();
-            t.name            = v->name.empty() ? object.name : v->name;
-            t.space           = color_split_space(object, *v);
-            // Spec 3.9: on the mesh-space path the world depths are divided by the transform's scale; on the
-            // world path the split already runs in world millimetres.
-            const ColorSplitDepths world_depths = color_split_depths(cfg, filaments);
-            t.depths          = t.space.world_path ? world_depths : scale_depths(world_depths, t.space.depth_scale);
-            // Ruling 23: mesh and paint are handed over in MESH space whichever path this is.
-            t.mesh            = v->mesh().its;
-            t.paint           = v->mmu_segmentation_facets.get_data();
-            t.mesh_vertices   = t.mesh.vertices.size();
-            t.mesh_indices    = t.mesh.indices.size();
-
-            // Ruling 27(3): the depths shown are the FIRST painted part's; the dialog says how many parts
-            // there are, and the per-target check below covers the ones it does not show.
-            if (targets.empty())
-                shown_depths = world_depths;
-            triangle_count += t.mesh.indices.size();
-            for (int f : filaments)
-                if (std::find(shown_filaments.begin(), shown_filaments.end(), f) == shown_filaments.end())
-                    shown_filaments.push_back(f);
-            targets.emplace_back(std::move(t));
-        }
-    } catch (const ColorSplitError &e) {
-        // Ruling 27(2): "there is nothing here to split" is a note, not a failure to dismiss.
-        if (e.kind == ColorSplitErrorKind::nothing_to_split)
-            get_notification_manager()->push_plater_warning_notification(e.what());
-        else
-            show_error(this, from_u8(e.what()));
-        return;
-    } catch (const std::exception &e) {
-        // color_split_space and color_split_depths also read the config and invert the transform; anything
-        // else they throw would otherwise unwind out through the menu handler.
-        show_error(this, from_u8(e.what()));
-        return;
-    }
-    if (targets.empty())
-        return;
-    std::sort(shown_filaments.begin(), shown_filaments.end());
-
-    // "Keep base-colour sparse infill" mirrors the 2D behaviour the object would have had without the split.
-    const ConfigOptionBool *paint_infill_override = base.option<ConfigOptionBool>("paint_infill_override");
-    ColorSplitDialog dlg(this, shown_depths, shown_filaments, triangle_count, targets.size(),
-                         paint_infill_override == nullptr || ! paint_infill_override->value);
-    if (dlg.ShowModal() != wxID_OK)
-        return;
-
-    ColorSplitParams params = dlg.params();
-    // Spec 3.1 (Ruling 28(2)): paint states above the printer's filament count have no filament to print
-    // with. The 2D path drops them (PrintApply.cpp:1885-1893) and they print in the body colour, whereas a
-    // part carrying such an extruder would be clamped back to filament 1 at slice time behind an object-list
-    // chip for a filament that does not exist. The count is taken exactly as Print::apply takes it
-    // (PrintApply.cpp:1379 and :1484) - physical extruders from filament_diameter plus the ENABLED mixed
-    // filaments - so the mixed VIRTUAL ids stay valid and only real overflow is dropped.
-    const ConfigOptionFloats *filament_diameter = base.option<ConfigOptionFloats>("filament_diameter");
-    const size_t num_extruders = filament_diameter == nullptr ? wxGetApp().preset_bundle->filament_presets.size()
-                                                              : filament_diameter->values.size();
-    params.max_state = int(fff_print().mixed_filament_manager().total_filaments(num_extruders));
-    // Ruling 27(3): "Unlimited depth" and the override cover EVERY target, so every target has to end up with
-    // a depth to cut with - the dialog only showed the first one's. t.depths.D is the world depth times the
-    // split space's (positive) scale, so testing it is the same test as testing the world depth.
-    if (! dlg.unlimited() && params.depth_override_mm <= 0.)
-        for (const ColorSplitJob::Target &t : targets)
-            if (t.depths.D <= 0.) {
-                get_notification_manager()->push_plater_warning_notification(GUI::format(
-                    _u8L("Part %1% has no paint depth configured; tick Unlimited depth or enter an override."), t.name));
-                return;
-            }
-    for (ColorSplitJob::Target &t : targets) {
-        // scale_params divides the dialog's world-millimetre override by the depth scale, since
-        // effective_depths applies it inside the split (ColorSplit.cpp:128, 252).
-        t.params           = t.space.world_path ? params : scale_params(params, t.space.depth_scale);
-        t.depths.unlimited = dlg.unlimited();
-    }
-    replace_job(worker, std::make_unique<ColorSplitJob>(this, std::move(targets),
-                                                        dlg.solid_interfaces(), dlg.keep_base_sparse_infill()));
+    if (auto *paint_split = dynamic_cast<GLGizmoPaintSplit *>(gizmos.get_gizmo(GLGizmosManager::PaintSplit)))
+        paint_split->start_pick_colour(part);
 }
 
 void Plater::optimize_rotation()
@@ -30607,11 +30632,20 @@ void Plater::apply_background_progress()
 }
 
 //BBS: select Plate
+// Preferences > Slicing > Memory use while slicing, as it is now (a slice reads it again when it starts).
+static bool low_ram_mode_from_config()
+{
+    if (wxGetApp().app_config != nullptr)
+        set_memory_mode(memory_mode_from_config_value(wxGetApp().app_config->get(MEMORY_MODE_CONFIG_KEY)));
+    return low_memory_mode();
+}
+
 int Plater::select_plate(int plate_index, bool need_slice)
 {
     int ret;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, need_slice %3% ")%__LINE__ %plate_index  %need_slice;
     take_snapshot("select partplate!");
+    PartPlate* const plate_left = p->partplate_list.get_curr_plate();
     ret = p->partplate_list.select_plate(plate_index);
     if (!ret) {
         if (is_view3D_shown())
@@ -30622,6 +30656,13 @@ int Plater::select_plate(int plate_index, bool need_slice)
     {
         //select successfully
         p->partplate_list.update_slice_context_to_current_plate(p->background_process);
+        // Low RAM mode (design_low_memory_slicing.md T1/T2/T10): the sliced plate left behind keeps only its G-code,
+        // so the memory follows the plate shown, not every plate sliced so far ("slice all" switches plates the same
+        // way). Nothing is processing it: the background process is idle and now points at the new plate, and no UI
+        // job is running (seam auto-paint reads a sliced plate's layers on the worker thread).
+        if (plate_left != nullptr && plate_left != p->partplate_list.get_curr_plate() && p->m_worker.is_idle() &&
+            low_ram_mode_from_config())
+            plate_left->release_slice_data();
         p->preview->update_gcode_result(p->partplate_list.get_current_slice_result());
         p->update_print_volume_state();
         // The nozzle strip shows the selected plate's filaments.
@@ -30646,7 +30687,8 @@ int Plater::select_plate(int plate_index, bool need_slice)
             if (is_preview_shown())
             {
                 if (need_slice) { //from preview's thumbnail
-                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || (gcode_result->moves.empty())){
+                    // A plate whose moves Low RAM mode released is still sliced: the preview re-reads them.
+                    if ((invalidated & PrintBase::APPLY_STATUS_INVALIDATED) || !gcode_result->has_slice_moves()){
                         if (invalidated & PrintBase::APPLY_STATUS_INVALIDATED)
                             part_plate->update_slice_result_valid_state(false);
                         p->process_completed_with_error = -1;

@@ -21,6 +21,7 @@
 
 #include <float.h>
 #include <assert.h>
+#include <mutex>
 #include <regex>
 #include <cctype>
 #include <cerrno>
@@ -740,6 +741,17 @@ void GCodeProcessor::UsedFilaments::process_caches(GCodeProcessor* processor)
     process_total_volume_cache(processor);
 }
 
+bool GCodeProcessorResult::release_moves()
+{
+    std::lock_guard<std::mutex> lock(result_mutex);
+    if (moves.empty())
+        return false;
+    clear_and_shrink(moves);
+    clear_and_shrink(lines_ends);
+    moves_released = true;
+    return true;
+}
+
 #if ENABLE_GCODE_VIEWER_STATISTICS
 void GCodeProcessorResult::reset() {
     //BBS: add mutex for protection of gcode result
@@ -778,6 +790,7 @@ void GCodeProcessorResult::reset() {
     // moves and lines_ends grow with the print: free them, as no reset result reuses the capacity.
     clear_and_shrink(moves);
     clear_and_shrink(lines_ends);
+    moves_released = false;
     plate_mass = {};
     object_masses.clear();
     body_masses.clear();
@@ -840,6 +853,15 @@ const std::vector<std::pair<GCodeProcessor::EProducer, std::string>> GCodeProces
 };
 
 unsigned int GCodeProcessor::s_result_id = 0;
+
+// Orca #17540: results can be reset on several threads at once, as the layer cooling resets its own processor
+// during an export.
+static unsigned int next_result_id(unsigned int &last_id)
+{
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    return ++ last_id;
+}
 
 bool GCodeProcessor::contains_reserved_tag(const std::string& gcode, std::string& found_tag)
 {
@@ -1459,7 +1481,7 @@ void GCodeProcessor::reset()
     m_used_filaments.reset();
 
     m_result.reset();
-    m_result.id = ++s_result_id;
+    m_result.id = next_result_id(s_result_id);
 
     m_last_default_color_id = 0;
 
@@ -1545,7 +1567,7 @@ void GCodeProcessor::process_file(const std::string& filename, std::function<voi
 
     // process gcode
     m_result.filename = filename;
-    m_result.id = ++s_result_id;
+    m_result.id = next_result_id(s_result_id);
     // 1st move must be a dummy move
     m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
     size_t parse_line_callback_cntr = 10000;
@@ -1573,7 +1595,7 @@ void GCodeProcessor::initialize(const std::string& filename)
 
     // process gcode
     m_result.filename = filename;
-    m_result.id = ++s_result_id;
+    m_result.id = next_result_id(s_result_id);
     // 1st move must be a dummy move
     m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
 }
@@ -1641,6 +1663,12 @@ void GCodeProcessor::finalize(bool post_process)
 
     if (post_process)
         run_post_process();
+}
+
+float GCodeProcessor::get_planning_time(PrintEstimatedStatistics::ETimeMode mode) const
+{
+    return (mode < PrintEstimatedStatistics::ETimeMode::Count) ?
+        float(m_time_processor.machines[static_cast<size_t>(mode)].planning_time) : 0.0f;
 }
 
 float GCodeProcessor::get_time(PrintEstimatedStatistics::ETimeMode mode) const

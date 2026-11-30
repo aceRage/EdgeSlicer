@@ -1,9 +1,11 @@
 // #include "libslic3r/GCodeSender.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include "SettingsViewSelector.hpp"
 #include "BambuSetupNoticeDialog.hpp"
 #include "MixedSublayerUi.hpp"
 #include "PresetHints.hpp"
+#include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
@@ -509,14 +511,9 @@ void Tab::create_preset_tab()
     m_top_sizer->Add(m_search_item, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ContentMargin()));
 
     if (dynamic_cast<TabPrint*>(this) == nullptr) {
-        m_static_title = new Label(m_top_panel, Label::Body_12, _L("Advance"));
-        m_static_title->Wrap( -1 );
-        // BBS: open this tab by select first
-        m_static_title->Bind(wxEVT_LEFT_UP, [this](auto& e) {
-            restore_last_select_item();
-        });
-        m_top_sizer->Add(m_static_title, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::IconSpacing()));
-        m_mode_view = new SwitchButton(m_top_panel, wxID_ABOUT);
+        // Settings views: Basic | Advanced | Bambu (dropdown when the row is narrow) replaced the "Advance" switch.
+        m_static_title = nullptr;
+        m_mode_view = new SettingsViewSelector(m_top_panel);
         m_top_sizer->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
         m_top_sizer->Add( m_mode_view, 0, wxALIGN_CENTER_VERTICAL);
     }
@@ -2032,6 +2029,9 @@ void Tab::update_changed_ui()
 
     update_custom_dirty();
 
+    // Bambu settings view: lines outside Bambu Studio's list that now differ from the system preset.
+    update_view_exceptions();
+
     decorate();
 
     wxTheApp->CallAfter([this]() {
@@ -2298,7 +2298,7 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
     // When all values are rolled, then we have to update whole tab in respect to the reverted values
     update();
     if (m_active_page)
-        m_active_page->update_visibility(m_mode, true);
+        m_active_page->update_visibility(view_filter(), true);
 
     // BBS: restore all pages in preset, update_dirty also update combobox
     update_dirty();
@@ -2375,9 +2375,72 @@ void Tab::update_mode()
     //if (m_mode_sizer)
     //    m_mode_sizer->SetMode(m_mode);
 
+    if (m_mode_view)
+        m_mode_view->update_from_app();
+    // A view change starts the "shown anyway" set afresh.
+    refresh_view_printer_flag();
+    m_view_exceptions = compute_view_exceptions();
+
     update_visibility();
 
     update_changed_tree_ui();
+}
+
+ViewFilter Tab::view_filter() const
+{
+    ViewFilter filter = view_filter_for_level(m_mode);
+    filter.view       = wxGetApp().get_settings_view();
+    if (filter.bambu()) {
+        filter.bbl_printer = m_view_bbl_printer;
+        filter.changed     = &m_view_exceptions;
+        filter.revealed    = &wxGetApp().settings_view_revealed();
+    }
+    return filter;
+}
+
+void Tab::refresh_view_printer_flag()
+{
+    m_view_bbl_printer = wxGetApp().get_settings_view() == SettingsView::Bambu && m_preset_bundle != nullptr &&
+                         m_preset_bundle->is_bbl_vendor();
+}
+
+std::set<std::string> Tab::compute_view_exceptions()
+{
+    std::set<std::string> keys;
+    if (wxGetApp().get_settings_view() != SettingsView::Bambu || m_presets == nullptr || m_config == nullptr)
+        return keys;
+    if (dynamic_cast<TabPrintModel*>(this) == nullptr && settings_view_reference(*m_presets) == nullptr) {
+        // No system preset to compare with (a root user preset, or an imported preset without "inherits"):
+        // the option defaults (design rule B).
+        keys = options_differing_from_defaults(*m_config);
+    } else {
+        // Rule A: exactly the options whose undo-to-system arrow is active (update_changed_ui: flow-variant
+        // and per-nozzle slots, the extruder count, a model tab's object overrides).
+        for (const auto& [key, status] : m_options_list)
+            if ((status & osSystemValue) == 0)
+                keys.insert(SettingsViewKeys::base_key(key));
+    }
+    add_view_exceptions(keys);
+    return keys;
+}
+
+void Tab::update_view_exceptions()
+{
+    if (wxGetApp().get_settings_view() != SettingsView::Bambu)
+        return;
+    const size_t before = m_view_exceptions.size();
+    for (const std::string& key : compute_view_exceptions())
+        m_view_exceptions.insert(key);
+    // A key newly outside the system preset appears at once; a key reset to the system value stays (sticky)
+    // until the page is rebuilt.
+    if (m_view_exceptions.size() != before && !m_view_refresh_pending) {
+        m_view_refresh_pending = true;
+        wxTheApp->CallAfter([this]() {
+            m_view_refresh_pending = false;
+            if (parent() != nullptr && m_completed)
+                update_visibility();
+        });
+    }
 }
 
 void Tab::update_visibility()
@@ -2385,7 +2448,7 @@ void Tab::update_visibility()
     Freeze(); // There is needed Freeze/Thaw to avoid a flashing after Show/Layout
 
     for (auto page : m_pages)
-        page->update_visibility(m_mode, page.get() == m_active_page);
+        page->update_visibility(view_filter(), page.get() == m_active_page);
     rebuild_page_tree();
 
     if (m_type == Preset::TYPE_SLA_PRINT)
@@ -2418,7 +2481,7 @@ void Tab::msw_rescale()
         bmp->msw_rescale();
 
     if (m_mode_view)
-        m_mode_view->Rescale();
+        m_mode_view->msw_rescale();
 
     if (m_detach_preset_btn)
         m_detach_preset_btn->msw_rescale();
@@ -3097,7 +3160,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 
     update();
     if(m_active_page)
-        m_active_page->update_visibility(m_mode, true);
+        m_active_page->update_visibility(view_filter(), true);
     m_page_view->GetParent()->Layout();
 
     if (refresh_mixed_filament_panel && wxGetApp().plater() != nullptr) {
@@ -3136,6 +3199,11 @@ void Tab::update_wiping_button_visibility() {
 void Tab::activate_option(const std::string& opt_key, const wxString& category)
 {
     wxString page_title = translate_category(category, m_type);
+
+    // Bambu settings view: search (and hints) find every Advanced option; jumping to one the view hides
+    // reveals that line in place, with the "Not in Bambu Studio" chip, instead of switching the view.
+    if (view_filter().bambu() && wxGetApp().settings_view_revealed().insert(SettingsViewKeys::base_key(opt_key)).second)
+        update_visibility();
 
     auto cur_item = m_tabctrl->GetFirstVisibleItem();
     if (cur_item < 0)
@@ -3479,6 +3547,8 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Line width"), L"param_line_width");
         optgroup->append_single_option_line("line_width","quality_settings_line_width");
         optgroup->append_single_option_line("initial_layer_line_width","quality_settings_line_width");
+        // Bambu Studio 02.09.01.70 Tab.cpp:3118, right under the initial layer line width.
+        optgroup->append_single_option_line("initial_layer_infill_line_width","quality_settings_line_width");
         optgroup->append_single_option_line("outer_wall_line_width","quality_settings_line_width");
         optgroup->append_single_option_line("inner_wall_line_width","quality_settings_line_width");
         optgroup->append_single_option_line("top_surface_line_width","quality_settings_line_width");
@@ -3761,6 +3831,15 @@ void TabPrint::build()
         optgroup->append_single_option_line("support_interface_speed", "speed_settings_other_layers_speed#support-interface");
         optgroup->append_single_option_line("small_support_perimeter_speed", "speed_settings_other_layers_speed#small-tree-support-perimeters");
         optgroup->append_single_option_line("small_support_perimeter_threshold", "speed_settings_other_layers_speed#small-tree-support-perimeters-threshold");
+        // Bambu Studio 02.09.01.70 Tab.cpp:3285-3291: Speed > Other layers speed (Bambu puts them after its
+        // overhang speed line, which has a group of its own here).
+        optgroup->append_single_option_line("enable_height_slowdown");
+        optgroup->append_single_option_line("slowdown_start_height");
+        optgroup->append_single_option_line("slowdown_start_speed");
+        optgroup->append_single_option_line("slowdown_start_acc");
+        optgroup->append_single_option_line("slowdown_end_height");
+        optgroup->append_single_option_line("slowdown_end_speed");
+        optgroup->append_single_option_line("slowdown_end_acc");
         optgroup = page->new_optgroup(L("Overhang speed"), L"param_overhang_speed", 15);
         optgroup->append_single_option_line("enable_overhang_speed", "speed_settings_overhang_speed#slow-down-for-overhang");
         optgroup->append_single_option_line("slowdown_for_curled_perimeters", "speed_settings_overhang_speed#slow-down-for-curled-perimeters");
@@ -3964,9 +4043,31 @@ void TabPrint::build()
         optgroup->append_single_option_line("stabilizer_column_width");
         optgroup->append_single_option_line("stabilizer_column_length");
         optgroup->append_single_option_line("stabilizer_column_min_height");
+        // Rib column shape: the tine comb (sway braces).
+        optgroup->append_single_option_line("stabilizer_rib_tine_spacing");
+        optgroup->append_single_option_line("stabilizer_rib_grip_from");
         optgroup->append_single_option_line("stabilizer_wall_loops");
         optgroup->append_single_option_line("stabilizer_infill_density");
         optgroup->append_single_option_line("stabilizer_infill_pattern");
+
+        // Support fins: breakaway walls with one-layer tines beside a part printed tilted onto an edge
+        // (libslic3r/Support/Fins.hpp).
+        optgroup = page->new_optgroup(L("Support fins"), L"param_support_tree");
+        optgroup->append_single_option_line("support_fins");
+        optgroup->append_single_option_line("support_fin_thickness");
+        optgroup->append_single_option_line("support_fin_depth");
+        optgroup->append_single_option_line("support_fin_height");
+        optgroup->append_single_option_line("support_fin_spacing");
+        optgroup->append_single_option_line("support_fin_gap");
+        optgroup->append_single_option_line("support_fin_tine_spacing");
+        optgroup->append_single_option_line("support_fin_tine_depth");
+        optgroup->append_single_option_line("support_fin_tine_base_rows");
+        optgroup->append_single_option_line("support_fin_lean_side_only");
+        // Overhang fin walls (libslic3r/Support/FinWalls.hpp): walls standing on the bed under overhangs, with the
+        // fins' thickness, gap and tines.
+        optgroup->append_single_option_line("support_fin_walls");
+        optgroup->append_single_option_line("support_fin_wall_spacing");
+        optgroup->append_single_option_line("support_fin_wall_cutouts");
 
     page = add_options_page(L("Multimaterial"), "custom-gcode_multi_material"); // ORCA: icon only visible on placeholders
         optgroup = page->new_optgroup(L("Prime tower"), L"param_tower");
@@ -3979,6 +4080,8 @@ void TabPrint::build()
                                              L("Sets the prime tower settings of this process to Bambu Studio's defaults for the "
                                                "selected printer. Lists every change before applying it. Filament settings are not changed.") };
             tower_defaults_line.widget = [this](wxWindow* parent) { return tower_defaults_create_widget(parent); };
+            // Owner 2026-11-25: not in Basic (widget-only rows otherwise show at every level).
+            tower_defaults_line.widget_mode = comAdvanced;
             optgroup->append_line(tower_defaults_line);
         }
         optgroup->append_single_option_line("prime_tower_width", "multimaterial_settings_prime_tower#width");
@@ -4035,6 +4138,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("single_extruder_multi_material_priming", "multimaterial_settings_prime_tower");
         // H2 preload: only shown for dual-extruder Bambu machines (see ConfigManipulation).
         optgroup->append_single_option_line("preload_all_filaments", "multimaterial_settings_prime_tower");
+        // Per-object prime towers (print by object; shown with the tower on).
+        optgroup->append_single_option_line("prime_tower_per_object", "multimaterial_settings_prime_tower");
+        // ... and an object's own opt-out (shown in the object settings only, see ConfigManipulation).
+        optgroup->append_single_option_line("object_prime_tower", "multimaterial_settings_prime_tower");
 
         optgroup = page->new_optgroup(L("Filament for Features"), L"param_filament_for_features");
         optgroup->append_single_option_line("wall_filament", "multimaterial_settings_filament_for_features#walls");
@@ -4158,7 +4265,7 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("fuzzy_skin_skip_overhangs", "others_settings_fuzzy_skin#skip-fuzzy-skin-on-overhangs");
 
         optgroup = page->new_optgroup(L("G-code output"), L"param_gcode");
-        optgroup->append_single_option_line("reduce_infill_retraction", "others_settings_g_code_output#reduce-infill-retraction");
+        optgroup->append_single_option_line("reduce_infill_retraction_mode", "others_settings_g_code_output#reduce-infill-retraction");
         optgroup->append_single_option_line("gcode_add_line_number", "others_settings_g_code_output#add-line-number");
         optgroup->append_single_option_line("gcode_comments", "others_settings_g_code_output#verbose-g-code");
         optgroup->append_single_option_line("gcode_label_objects", "others_settings_g_code_output#label-objects");
@@ -5056,7 +5163,7 @@ void TabPrint::on_tower_defaults()
     this->load_config(PrimeTowerDefaults::changes_to_apply(*m_config, defaults));
     // Rows the new values show or hide (the rib rows after Wall type = Rib), as on_value_change() does.
     if (m_active_page)
-        m_active_page->update_visibility(m_mode, true);
+        m_active_page->update_visibility(view_filter(), true);
 }
 
 wxSizer* TabPrint::fine_detail_note_create_widget(wxWindow* parent)
@@ -5466,6 +5573,8 @@ void TabPrintModel::build()
 void TabPrintModel::set_model_config(std::map<ObjectBase *, ModelConfig *> const & object_configs)
 {
     m_object_configs = object_configs;
+    // Another selection: its own overrides (update_changed_ui adds them back).
+    m_view_exceptions.clear();
     m_prints.get_selected_preset().config.apply(*m_parent_tab->m_config);
     update_model_config();
 }
@@ -5543,7 +5652,7 @@ void TabPrintModel::update_model_config()
     }
     toggle_options();
     if (m_active_page)
-        m_active_page->update_visibility(m_mode, true); // for taggle line
+        m_active_page->update_visibility(view_filter(), true); // for taggle line
     update_dirty();
     TabPrint::reload_config();
     //update();
@@ -5621,9 +5730,20 @@ void TabPrintModel::on_value_change(const std::string& opt_key, const boost::any
     // always add object config
     bool set   = true; // *m_config->option(k) != *m_prints.get_selected_preset().config.option(k) || inull != m_null_keys.end();
     if (m_back_to_sys) {
-        for (auto config : m_object_configs)
-            config.second->erase(k);
-        m_all_keys.erase(std::remove(m_all_keys.begin(), m_all_keys.end(), k), m_all_keys.end());
+        // Snapmaker #1173: resetting the shown flow type must keep the object's override while another flow
+        // type of the option still differs from the process.
+        const bool keep_override = m_flow_variant_view && m_flow_variant_view->is_option(k) &&
+            flow_variant_slots_differ(m_config->option(k, false), m_prints.get_selected_preset().config.option(k),
+                                      m_flow_variant_view->modes.size());
+        if (keep_override) {
+            for (auto config : m_object_configs)
+                config.second->apply_only(*m_config, {k});
+            m_all_keys = concat(m_all_keys, {k});
+        } else {
+            for (auto config : m_object_configs)
+                config.second->erase(k);
+            m_all_keys.erase(std::remove(m_all_keys.begin(), m_all_keys.end(), k), m_all_keys.end());
+        }
     } else if (set) {
         for (auto config : m_object_configs)
             config.second->apply_only(*m_config, {k});
@@ -5674,6 +5794,18 @@ void TabPrintModel::update_custom_dirty()
 {
     for (auto k : m_null_keys) m_options_list[k] = 0;
     for (auto k : m_all_keys) m_options_list[k] &= ~osSystemValue;
+}
+
+void TabPrintModel::add_view_exceptions(std::set<std::string>& keys)
+{
+    // What the object / part / layer range overrides is always shown on it (design 3.5), and so is what
+    // the process preset changed (the object shows those values too).
+    for (const std::string& k : m_all_keys)
+        keys.insert(SettingsViewKeys::base_key(k));
+    for (const std::string& k : m_null_keys)
+        keys.insert(SettingsViewKeys::base_key(k));
+    if (m_parent_tab != nullptr)
+        keys.insert(m_parent_tab->view_exceptions().begin(), m_parent_tab->view_exceptions().end());
 }
 
 //BBS: GUI refactor
@@ -6166,6 +6298,19 @@ PageShp TabFilament::add_filament_overrides_page()
                                      })
         append_single_option_line(opt_key);
 
+    // Bambu Studio 02.09.01.70 (Tab.cpp:4663-4673): Speed, the filament overhang overrides. Plain lines under one
+    // switch, as in Bambu: override_process_overhang_speed shows the rest (update_filament_overrides_page).
+    ConfigOptionsGroupShp speed_optgroup = page->new_optgroup(L("Speed"), L"param_speed");
+    for (const char *opt_key : { "override_process_overhang_speed",
+                                 "filament_enable_overhang_speed",
+                                 "filament_overhang_1_4_speed",
+                                 "filament_overhang_2_4_speed",
+                                 "filament_overhang_3_4_speed",
+                                 "filament_overhang_4_4_speed",
+                                 "filament_overhang_totally_speed",
+                                 "filament_bridge_speed" })
+        speed_optgroup->append_single_option_line(opt_key);
+
     // Orca #11194: filament ironing overrides. Unlike the retraction overrides above, these
     // fall back to the PROCESS preset (ironing_flow / ironing_spacing / ironing_inset /
     // ironing_speed), not the printer preset.
@@ -6226,6 +6371,26 @@ void TabFilament::update_filament_overrides_page(const DynamicPrintConfig* print
 {
     if (!m_active_page || m_active_page->title() != "Setting Overrides")
         return;
+
+    // Bambu Studio 02.09.01.70 (Tab.cpp:4764-4777): the overhang override rows follow its switch, the speed rows
+    // also the filament's own slowdown switch. Read at the flow variant on view, as the slice reads them.
+    {
+        const size_t flow_index = flow_variant_view_index();
+        auto bool_at = [this, flow_index](const char *opt_key, bool fallback) {
+            const auto *opt = m_config->option<ConfigOptionBoolsNullable>(opt_key);
+            if (opt == nullptr || opt->values.empty())
+                return fallback;
+            const size_t i = flow_index < opt->values.size() ? flow_index : 0;
+            return opt->is_nil(i) ? fallback : opt->values[i] != 0;
+        };
+        const bool overhang_override = bool_at("override_process_overhang_speed", false);
+        const bool overhang_slowdown = bool_at("filament_enable_overhang_speed", true);
+        toggle_line("filament_enable_overhang_speed", overhang_override);
+        toggle_line("filament_bridge_speed", overhang_override);
+        for (const char *opt_key : { "filament_overhang_1_4_speed", "filament_overhang_2_4_speed", "filament_overhang_3_4_speed",
+                                     "filament_overhang_4_4_speed", "filament_overhang_totally_speed" })
+            toggle_line(opt_key, overhang_override && overhang_slowdown);
+    }
 
     //BBS: GUI refactor
     if (m_overrides_options.size() <= 0)
@@ -6363,6 +6528,8 @@ void TabFilament::build()
         optgroup->append_single_option_line("filament_is_support");
         // Orca #10780 (Bambu Studio Tab.cpp): developer mode only.
         optgroup->append_single_option_line("filament_adhesiveness_category");
+        // Bambu Studio 02.09.01.70 Tab.cpp:4804: read by Process > Others > Reduce infill retraction = Auto.
+        optgroup->append_single_option_line("filament_metal_stickiness");
         //optgroup->append_single_option_line("filament_colour");
         optgroup->append_single_option_line("required_nozzle_HRC");
         optgroup->append_single_option_line("default_filament_colour");
@@ -6560,6 +6727,8 @@ void TabFilament::build()
         //BBS
         optgroup = page->new_optgroup(L("Volumetric speed limitation"), L"param_volumetric_speed");
         optgroup->append_single_option_line("filament_max_volumetric_speed");
+        // Orca #12688 / Bambu Studio: cap the flow at the fit of layer height and line width as well.
+        optgroup->append_single_option_line("filament_adaptive_volumetric_speed");
 
         // Per-nozzle process P4 (spec 09-07 "Phase 5"): values this filament takes on particular nozzles, e.g. a hotter
         // temperature and a higher volumetric speed on a 0.6. Resolved when the print is sliced
@@ -6615,12 +6784,44 @@ void TabFilament::build()
         optgroup->append_single_option_line("enable_overhang_bridge_fan");
         optgroup->append_single_option_line("overhang_fan_threshold");
         optgroup->append_single_option_line("overhang_fan_speed");
+        optgroup->append_single_option_line("pre_start_fan_time"); // Bambu Studio 02.09.01.70
         optgroup->append_single_option_line("internal_bridge_fan_speed"); // ORCA: Add support for separate internal bridge fan speed control
         optgroup->append_single_option_line("support_material_interface_fan_speed");
         optgroup->append_single_option_line("ironing_fan_speed"); // ORCA: Add support for ironing fan speed control
 
-        optgroup = page->new_optgroup(L("Auxiliary part cooling fan"), L"param_cooling_aux_fan");
-        optgroup->append_single_option_line("additional_cooling_fan_speed", "auxiliary-fan");
+        // Bambu Studio 02.09.01.70 (Tab.cpp): one group per auxiliary part cooling fan, each with its own early
+        // layers and ramp. Whether the optional (left) fan's group shows, and how both are titled, is decided per
+        // printer in toggle_options().
+        auto build_aux_fan_group = [page](const wxString &group_title, const std::string &initial_layers_key,
+                                          const std::string &initial_speed_key, const std::string &full_speed_layer_key,
+                                          const std::string &speed_key) {
+            auto aux_optgroup = page->new_optgroup(group_title, L"param_cooling_aux_fan");
+            Line aux_line = { L("Initial layer fan"), L("Set the auxiliary fan speed for the first few layers") };
+            aux_line.label_path = "auxiliary-fan";
+            aux_line.append_option(aux_optgroup->get_option(initial_layers_key));
+            aux_line.append_option(aux_optgroup->get_option(initial_speed_key));
+            aux_optgroup->append_line(aux_line);
+            aux_line = { L("Linear ramp up"), L("Auxiliary fan speed will linearly increase from the initial layer speed "
+                                                "to the target speed over the specified number of layers") };
+            aux_line.label_path = "auxiliary-fan";
+            {
+                auto opt_layer         = aux_optgroup->get_option(full_speed_layer_key);
+                opt_layer.opt.label    = L("At layer");
+                opt_layer.opt.sidetext = L("layers");
+                aux_line.append_option(opt_layer);
+                auto opt_speed      = aux_optgroup->get_option(speed_key);
+                opt_speed.opt.label = L("ramp up to");
+                aux_line.append_option(opt_speed);
+            }
+            aux_optgroup->append_line(aux_line);
+            return aux_optgroup;
+        };
+        m_aux_fan_standard_optgroup = build_aux_fan_group(L("Auxiliary part cooling fan"), "close_additional_fan_first_x_layers",
+                                                          "first_x_layer_fan_speed", "additional_fan_full_speed_layer",
+                                                          "additional_cooling_fan_speed");
+        m_aux_fan_optional_optgroup = build_aux_fan_group(L("Auxiliary part cooling fan (left)"), "close_optional_fan_first_x_layers",
+                                                          "first_x_layer_optional_fan_speed", "optional_fan_full_speed_layer",
+                                                          "optional_cooling_fan_speed");
 
         optgroup = page->new_optgroup(L("Exhaust fan"),L"param_cooling_exhaust");
 
@@ -7209,7 +7410,37 @@ void TabFilament::toggle_options()
       for (auto el : {"overhang_fan_speed", "overhang_fan_threshold", "internal_bridge_fan_speed"}) // ORCA: Add support for separate internal bridge fan speed control
             toggle_option(el, has_enable_overhang_bridge_fan);
 
-      toggle_option("additional_cooling_fan_speed", cfg.opt_bool("auxiliary_fan"));
+      // Bambu Studio 02.09.01.70: the pre-start time works with the overhang fan; EDGE: and only while the printer's own
+      // fan speed-up time (FanMover) is 0, which then moves the overhang fan commands instead.
+      const auto *fan_speedup_time = cfg.option<ConfigOptionFloat>("fan_speedup_time");
+      toggle_option("pre_start_fan_time", has_enable_overhang_bridge_fan && (fan_speedup_time == nullptr || fan_speedup_time->value == 0.));
+
+      const bool has_aux_fan = cfg.opt_bool("auxiliary_fan");
+      for (auto el : { "additional_cooling_fan_speed", "close_additional_fan_first_x_layers", "first_x_layer_fan_speed",
+                       "additional_fan_full_speed_layer" })
+          toggle_option(el, has_aux_fan);
+
+      // Bambu Studio 02.09.01.70 (Tab.cpp:5217-5245): only printers whose optional auxiliary fan is driven separately
+      // (the H3C) get its group. Left and right are labels only: the settings belong to the standard and the optional fan.
+      {
+          const std::vector<AuxFanSlot> slots = collect_aux_fan_slots(cfg);
+          const bool show_optional = has_aux_fan && slots.size() > 1 && slots.back().independent;
+          for (auto el : { "close_optional_fan_first_x_layers", "first_x_layer_optional_fan_speed", "optional_fan_full_speed_layer",
+                           "optional_cooling_fan_speed" })
+              toggle_line(el, show_optional);
+          FanDirection standard_side = fdRight;
+          if (const ConfigOption *side_opt = cfg.option("aux_fan_standard_side"))
+              standard_side = FanDirection(side_opt->getInt());
+          if (m_aux_fan_standard_optgroup && m_aux_fan_standard_optgroup->stb) {
+              wxString title = _L("Auxiliary part cooling fan");
+              if (show_optional)
+                  title = standard_side == fdLeft ? _L("Auxiliary part cooling fan (left)") : _L("Auxiliary part cooling fan (right)");
+              m_aux_fan_standard_optgroup->set_name(title);
+          }
+          if (show_optional && m_aux_fan_optional_optgroup && m_aux_fan_optional_optgroup->stb)
+              m_aux_fan_optional_optgroup->set_name(standard_side == fdLeft ? _L("Auxiliary part cooling fan (right)")
+                                                                            : _L("Auxiliary part cooling fan (left)"));
+      }
 
       // Orca #13228: the exhaust fan speeds apply only where their override is on.
       bool activate_air_filtration = m_config->opt_bool("activate_air_filtration", 0);
@@ -7250,6 +7481,16 @@ void TabFilament::toggle_options()
         const int variant_index = int(flow_variant_view_index());
         bool pa = m_config->opt_bool("enable_pressure_advance", variant_index);
         toggle_option("pressure_advance", pa);
+
+        // Orca #12688: the fit needs six usable coefficients, which only a calibrated profile carries. A line
+        // that is already on stays editable, so it can always be switched off.
+        {
+            const auto *adaptive = m_config->option<ConfigOptionBoolsNullable>("filament_adaptive_volumetric_speed");
+            const bool  adaptive_on = adaptive != nullptr && !adaptive->values.empty() && !adaptive->is_nil(size_t(variant_index)) &&
+                                      adaptive->get_at(size_t(variant_index));
+            toggle_option("filament_adaptive_volumetric_speed",
+                adaptive_on || parse_volumetric_speed_coefficients(m_config->opt_string("volumetric_speed_coefficients", (unsigned int) variant_index)).valid);
+        }
 
         // BBS: 控制床温选项的显示
         auto support_multi_bed_types = is_BBL_printer || cfg.opt_bool("support_multi_bed_types");
@@ -7606,6 +7847,7 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("auxiliary_fan", "auxiliary-fan");
         optgroup->append_single_option_line("support_chamber_temp_control", "chamber-temperature");
         optgroup->append_single_option_line("support_air_filtration", "air-filtration");
+        optgroup->append_single_option_line("cooling_filter_enabled");
 
         // Only a Snapmaker tool changer can do this; toggle_options() hides the whole line for
         // every other printer, so nobody is offered a switch their machine will ignore.
@@ -8957,6 +9199,12 @@ void TabPrinter::toggle_options()
         // "Unload filaments after print" is a Snapmaker tool-changer preference: the flag goes
         // to the printer with the print start, and only that firmware's PRINT_END acts on it.
         toggle_line("unload_filaments_at_end", is_snapmaker_toolchanger(*m_config));
+
+        // Orca #14685: the cooling filter and air filtration are alternative accessories on one duct;
+        // show the one the printer profile declares (support_cooling_filter), like Bambu Studio.
+        const bool cooling_filter_printer = m_config->opt_bool("support_cooling_filter");
+        toggle_line("support_air_filtration", !cooling_filter_printer);
+        toggle_line("cooling_filter_enabled", cooling_filter_printer);
     }
 
     if (m_active_page->title() == L("Multimaterial")) {
@@ -9177,6 +9425,9 @@ void Tab::reactive_preset_combo_box()
 void Tab::load_current_preset()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<<boost::format(": enter");
+    // Another preset: its own "shown anyway" lines (update_changed_ui adds them back); maybe another printer.
+    m_view_exceptions.clear();
+    refresh_view_printer_flag();
     // Per-nozzle process P8: a tool's profile shown after another preset was selected for it: the tool uses that one now,
     // and the plate-wide settings show the Plate's values again.
     if (m_type == Preset::TYPE_PRINT && m_preset_bundle != nullptr && m_preset_bundle->nozzle_tool_view() >= 0)
@@ -9846,6 +10097,18 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
                 plater->normalize_bed_types(false);
         }
 
+        EDGE_LIFECYCLE_FIRE(LifecycleEvent::PresetSelected,
+            ctx.name = preset_name;
+            ctx.code = LifecycleEvtCode::Ok;
+            switch (m_type) {
+            case Preset::TYPE_PRINT:        ctx.msg = "print"; break;
+            case Preset::TYPE_SLA_PRINT:    ctx.msg = "sla_print"; break;
+            case Preset::TYPE_FILAMENT:     ctx.msg = "filament"; break;
+            case Preset::TYPE_SLA_MATERIAL: ctx.msg = "sla_material"; break;
+            case Preset::TYPE_PRINTER:      ctx.msg = "printer"; break;
+            default: break;
+            });
+
         // Ultra: switching to a printer re-pulls that printer's newest Bambu Studio user presets.
         // Deferred so it runs after this switch settles. sync_bambu_user_presets only lists the Bambu
         // Studio folder here (no reads) and returns when nothing changed since the last clean sync;
@@ -10105,12 +10368,15 @@ void Tab::activate_selected_page(std::function<void()> throw_if_canceled)
     if (!m_active_page)
         return;
 
-    m_active_page->activate(m_mode, throw_if_canceled);
+    // The page is rebuilt: lines reset to the system value since the last build may go now.
+    refresh_view_printer_flag();
+    m_view_exceptions = compute_view_exceptions();
+    m_active_page->activate(view_filter(), throw_if_canceled);
     update_changed_ui();
     update_description_lines();
     if (m_active_page && !(m_active_page->title() == "Dependencies"))
         toggle_options();
-    m_active_page->update_visibility(m_mode, true); // for taggle line
+    m_active_page->update_visibility(view_filter(), true); // for taggle line
     update_flow_variant_view_visibility();
 }
 
@@ -11056,7 +11322,7 @@ void Page::reload_config()
         group->reload_config();
 }
 
-void Page::update_visibility(ConfigOptionMode mode, bool update_contolls_visibility)
+void Page::update_visibility(const ViewFilter& mode, bool update_contolls_visibility)
 {
     bool ret_val = false;
 #if HIDE_FIRST_SPLIT_LINE
@@ -11077,6 +11343,9 @@ void Page::update_visibility(ConfigOptionMode mode, bool update_contolls_visibil
 #endif
     }
 
+    if (update_contolls_visibility)
+        update_view_footer(mode);
+
     m_show = ret_val;
 #ifdef __WXMSW__
     if (!m_show) return;
@@ -11090,7 +11359,7 @@ void Page::update_visibility(ConfigOptionMode mode, bool update_contolls_visibil
 #endif
 }
 
-void Page::activate(ConfigOptionMode mode, std::function<void()> throw_if_canceled)
+void Page::activate(const ViewFilter& mode, std::function<void()> throw_if_canceled)
 {
 #if 0 // BBS: page title
     if (m_page_title == NULL) {
@@ -11119,6 +11388,7 @@ void Page::activate(ConfigOptionMode mode, std::function<void()> throw_if_cancel
         throw_if_canceled();
     }
 
+
 #ifdef __WXMSW__
     // BBS: fix field control position
     wxTheApp->CallAfter([this]() {
@@ -11128,6 +11398,82 @@ void Page::activate(ConfigOptionMode mode, std::function<void()> throw_if_cancel
         }
     });
 #endif
+}
+
+void Page::ensure_view_footer()
+{
+    // Bambu settings view footer: "N more EdgeSlicer settings on this page - Show all" (mockup
+    // tests/mockups/view_modes.html). Created the first time the active page is shown in the Bambu view,
+    // at the end of the page; nothing is created in Basic / Advanced.
+    if (m_view_footer || m_vsizer == nullptr)
+        return;
+    // Only while this page's groups are the ones in the (shared) page view: an inactive tab keeps its
+    // m_active_page pointer after its controls were cleared for another tab.
+    bool on_screen = false;
+    for (const auto& group : m_optgroups)
+        if (group->sizer != nullptr && m_vsizer->GetItem(group->sizer) != nullptr) {
+            on_screen = true;
+            break;
+        }
+    if (!on_screen)
+        return;
+    auto* footer = new wxPanel(m_parent, wxID_ANY);
+    footer->SetBackgroundColour(m_parent->GetBackgroundColour());
+    footer->SetName(_L("Settings hidden by the Bambu view"));
+    auto* sizer = new wxBoxSizer(wxHORIZONTAL);
+    auto* text  = new Label(footer, Label::Body_12, wxEmptyString);
+    text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
+    auto* show_all = new Button(footer, _L("Show all"));
+    show_all->SetBorderWidth(0);
+    show_all->SetFont(Label::Body_12);
+    show_all->SetPaddingSize(wxSize(footer->FromDIP(4), 0));
+    show_all->SetBackgroundColor(StateColor(std::pair(m_parent->GetBackgroundColour(), (int) StateColor::Normal)));
+    show_all->SetTextColor(StateColor(std::pair(StateColor::darkModeColorFor(wxColour("#009688")), (int) StateColor::Normal)));
+    show_all->SetCursor(wxCursor(wxCURSOR_HAND));
+    show_all->SetToolTip(_L("Switch the settings view to Advanced: every setting."));
+    show_all->Bind(wxEVT_BUTTON, [](wxCommandEvent&) {
+        wxGetApp().CallAfter([]() { wxGetApp().save_view_choice(ViewChoice::Advanced); });
+    });
+    sizer->Add(text, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->AddSpacer(footer->FromDIP(6));
+    sizer->Add(show_all, 0, wxALIGN_CENTER_VERTICAL);
+    footer->SetSizer(sizer);
+    m_vsizer->Add(footer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, footer->FromDIP(10));
+    m_view_footer      = footer;
+    m_view_footer_text = text;
+}
+
+void Page::update_view_footer(const ViewFilter& filter)
+{
+    if (filter.bambu())
+        ensure_view_footer();
+    if (!m_view_footer)
+        return;
+    // Lines this page shows in Advanced but the Bambu view hides (the per-printer toggles still apply).
+    int hidden = 0;
+    if (filter.bambu()) {
+        const ViewFilter advanced = view_filter_for_level(comAdvanced);
+        for (const auto& group : m_optgroups)
+            for (const Line& line : group->get_lines()) {
+                if (line.is_separator() || line.get_options().empty() || !line.toggle_visible)
+                    continue;
+                const std::vector<std::string> ids  = line_option_ids(line);
+                const ConfigOptionMode         mode = line_mode(line);
+                if (Slic3r::shown(line_show(advanced, ids, mode)) && !Slic3r::shown(line_show(filter, ids, mode)))
+                    ++hidden;
+            }
+    }
+    if (m_view_footer_text)
+        static_cast<wxStaticText*>(m_view_footer_text.get())
+            ->SetLabel(wxString::Format(_L_PLURAL("%d more EdgeSlicer setting on this page", "%d more EdgeSlicer settings on this page", hidden),
+                                        hidden));
+    const bool show = hidden > 0;
+    if (m_view_footer->IsShown() != show || show) {
+        m_view_footer->Show(show);
+        m_view_footer->Layout();
+        if (wxWindow* parent = m_view_footer->GetParent())
+            parent->Layout();
+    }
 }
 
 void Page::clear()

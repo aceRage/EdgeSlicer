@@ -111,8 +111,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SliceBakeDialog.hpp
     GUI/StabilizerBakeDialog.cpp
     GUI/StabilizerBakeDialog.hpp
-    GUI/ColorSplitDialog.cpp
-    GUI/ColorSplitDialog.hpp
+    GUI/FinBakeDialog.cpp
+    GUI/FinBakeDialog.hpp
     GUI/ImageFillDialog.cpp
     GUI/ImageFillDialog.hpp
     GUI/CodeEmbossDialog.cpp
@@ -253,6 +253,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoCadFillet.hpp
     GUI/Gizmos/GLGizmoSplitToFit.cpp
     GUI/Gizmos/GLGizmoSplitToFit.hpp
+    GUI/Gizmos/GLGizmoPaintSplit.cpp
+    GUI/Gizmos/GLGizmoPaintSplit.hpp
     GUI/Gizmos/GLGizmoSculpt.cpp
     GUI/Gizmos/GLGizmoSculpt.hpp
     GUI/Gizmos/GLGizmoSimplify.cpp
@@ -385,14 +387,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/BoostThreadWorker.cpp
     GUI/Jobs/BoostThreadWorker.hpp
     GUI/Jobs/BusyCursorJob.hpp
-    GUI/Jobs/ColorSplitJob.cpp
-    GUI/Jobs/ColorSplitJob.hpp
     GUI/Jobs/SliceBakeJob.cpp
     GUI/Jobs/SliceBakeJob.hpp
     GUI/Jobs/StabilizerBakeJob.cpp
     GUI/Jobs/StabilizerBakeJob.hpp
+    GUI/Jobs/FinBakeJob.cpp
+    GUI/Jobs/FinBakeJob.hpp
     GUI/Jobs/SplitToFitJob.cpp
     GUI/Jobs/SplitToFitJob.hpp
+    GUI/Jobs/PaintSplitJob.cpp
+    GUI/Jobs/PaintSplitJob.hpp
     GUI/Jobs/SeamAutoPaintJob.cpp
     GUI/Jobs/SeamAutoPaintJob.hpp
     GUI/Jobs/QuadRemeshJob.cpp
@@ -528,6 +532,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/ParamsDialog.cpp
     GUI/ParamsDialog.hpp
     GUI/ParamsPanel.cpp
+    GUI/SettingsViewSelector.cpp
+    GUI/SettingsViewSelector.hpp
     GUI/ParamsPanel.hpp
     GUI/PartPlate.cpp
     GUI/PartPlate.hpp
@@ -646,6 +652,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/DeviceControls.hpp
     GUI/BambuFans.hpp
     GUI/ChamberLights.hpp
+    GUI/BirdsEyeCamera.hpp
     GUI/FilamentCommands.hpp
     GUI/SnapmakerLan.hpp
     GUI/RemoteHub.cpp
@@ -1279,6 +1286,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginTrust.hpp
         plugin/PluginPreferences.cpp
         plugin/PluginPreferences.hpp
+        plugin/HostedPluginImport.cpp
+        plugin/HostedPluginImport.hpp
         GUI/PluginPermissionValidation.cpp
         GUI/PluginPermissionValidation.hpp
         GUI/PluginsInspectorLogic.cpp
@@ -1370,6 +1379,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash
     GUI/BindDialog.cpp                            # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
+    GUI/FileArchiveDialog.cpp                     # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/calib_dlg.cpp                             # file-local names clash
     GUI/CalibrationWizard.cpp                     # NA_STR also in CalibrationWizardCaliPage.cpp
     GUI/ConfigWizard.cpp                          # _MSW_DARK_MODE from a neighbour's GUI_App.hpp pulls a missing header
@@ -1399,6 +1409,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginManager.cpp
     plugin/PluginAuditManager.cpp
     plugin/PluginTrust.cpp
+    plugin/HostedPluginImport.cpp
     GUI/PluginPermissionValidation.cpp
     GUI/PluginsInspectorLogic.cpp
     GUI/PluginsInspectorDialog.cpp
@@ -1441,7 +1452,6 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/WipeTowerDialog.cpp                       # #define style leaks into neighbours
     GUI/QuadRemeshDialog.cpp                      # CFG_* constants also in RemeshDialog.cpp / FillBedDialog.cpp
     GUI/ScaleToVolumeDialog.cpp                   # CFG_SECTION / mm_str() also in FillBedDialog.cpp
-    GUI/ColorSplitDialog.cpp                      # mm_str() also in FillBedDialog.cpp
     GUI/filamentsync/PlaterPreview.cpp            # g_* style constants also in filamentsync/FilamentColorMapBox.cpp
     GUI/SelectMachine.cpp                         # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/filamentsync/SyncFilamentColorDialog.cpp  # g_* style constants also in FilamentColorMapBox.cpp

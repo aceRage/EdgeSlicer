@@ -169,7 +169,8 @@ public:
     std::string retract(bool before_wipe = false, double retract_length = 0);
     std::string retract_for_toolchange(bool before_wipe = false, double retract_length = 0);
     // Bambu Studio 2.9.1 unretract(extra_retract): `extra` mm more, only when something is unretracted.
-    std::string unretract(double extra = 0.);
+    // speed (mm/s): when > 0, the unretract runs at it instead of the current extruder's deretraction speed.
+    std::string unretract(double extra = 0., double speed = 0.);
     std::string lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
     std::string unlift();
     const Vec3d& get_position() const { return m_pos; }
@@ -208,6 +209,8 @@ public:
     std::string set_fan(unsigned int speed) const;
     //BBS: set additional fan speed for BBS machine only
     static std::string set_additional_fan(unsigned int speed);
+    // "M106 P<gcode_index>": AUX_FAN_STANDARD_GCODE_INDEX (2) or AUX_FAN_OPTIONAL_GCODE_INDEX (10).
+    static std::string set_additional_fan(int gcode_index, unsigned int speed);
     static std::string set_exhaust_fan(int speed,bool add_eol);
     //BBS
     void set_object_start_str(std::string start_string) { m_gcode_label_objects_start = start_string; }
