@@ -452,6 +452,8 @@ set(lisbslic3r_sources
     GCode/WipePathHelpers.hpp
     GCode/ThumbnailData.cpp
     GCode/ThumbnailData.hpp
+    GCode/BedLevelingTool.cpp
+    GCode/BedLevelingTool.hpp
     GCode/StartupSound.cpp
     GCode/StartupSound.hpp
     GCode/Thumbnails.cpp

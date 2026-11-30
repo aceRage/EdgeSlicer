@@ -985,6 +985,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "manual_filament_change",
         "enable_power_loss_recovery",
         "disable_m73",
+        "bed_leveling_tool", // EdgeSlicer: start G-code placeholder only
         "use_firmware_retraction",
         "enable_long_retraction_when_cut",
         "long_retractions_when_cut",

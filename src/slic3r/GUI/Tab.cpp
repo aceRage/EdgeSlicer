@@ -97,6 +97,7 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "FilamentNozzleValuesDialog.hpp"
 #include "CostsDialog.hpp"
 #include "StartupSoundDialog.hpp"
+#include "libslic3r/GCode/BedLevelingTool.hpp"
 #include "libslic3r/GCode/StartupSound.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "FlowTypeHelper.hpp"
@@ -2696,6 +2697,10 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     if (opt_key == "gcode_flavor" && m_type == Preset::TYPE_PRINTER) {
         if (auto printer_tab = dynamic_cast<TabPrinter*>(this))
             printer_tab->on_gcode_flavor_changed();
+    }
+    if (opt_key == "bed_leveling_tool" && m_type == Preset::TYPE_PRINTER) {
+        if (auto printer_tab = dynamic_cast<TabPrinter*>(this))
+            printer_tab->on_bed_leveling_tool_changed();
     }
 
     if (opt_key == "compatible_prints")
@@ -7722,6 +7727,45 @@ void TabPrinter::build()
     m_printer_technology == ptSLA ? build_sla() : build_fff();
 }
 
+// EdgeSlicer Bed leveling tool (bed_leveling_tool): "Auto", then "Tool 1".."Tool N" for the edited printer's N tools.
+// The value is the entry's index: 0 = Auto, k = tool k. A value above N (the printer lost tools) shows no entry
+// selected; slicing then warns and levels with the first tool.
+struct DynamicToolList : DynamicList
+{
+    size_t tools = 1;
+
+    void set_tools(size_t count)
+    {
+        tools = std::max<size_t>(count, 1);
+        DynamicList::update();
+    }
+    void apply_on(Choice *c) override
+    {
+        auto cb = dynamic_cast<ComboBox *>(c->window);
+        if (cb == nullptr)
+            return;
+        const int n = cb->GetSelection();
+        cb->Clear();
+        cb->Append(_L("Auto"));
+        for (size_t i = 1; i <= tools; ++i)
+            cb->Append(wxString::Format(_L("Tool %d"), int(i)));
+        if (n >= 0 && n < int(cb->GetCount()))
+            cb->SetSelection(n);
+    }
+    wxString get_value(int index) override
+    {
+        wxString str;
+        str << std::max(index, 0);
+        return str;
+    }
+    int index_of(wxString value) override
+    {
+        long n = 0;
+        return (value.ToLong(&n) && n >= 0 && n <= long(tools)) ? int(n) : -1;
+    }
+};
+static DynamicToolList s_bed_leveling_tool_list;
+
 void TabPrinter::build_fff()
 {
     if (!m_pages.empty())
@@ -7731,6 +7775,8 @@ void TabPrinter::build_fff()
 
     auto   *nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(m_config->option("nozzle_diameter"));
     m_initial_extruders_count = m_extruders_count = nozzle_diameter->values.size();
+    s_bed_leveling_tool_list.tools = std::max<size_t>(m_extruders_count, 1);
+    Choice::register_dynamic_list("bed_leveling_tool", &s_bed_leveling_tool_list);
     // BBS
     //wxGetApp().obj_list()->update_objects_list_filament_column(m_initial_extruders_count);
 
@@ -7764,6 +7810,7 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("bbl_use_printhost");
         optgroup->append_single_option_line("enable_power_loss_recovery"); // Orca #11582
         optgroup->append_single_option_line("disable_m73");
+        optgroup->append_single_option_line("bed_leveling_tool");
         option = optgroup->get_option("thumbnails");
         option.opt.full_width = true;
         optgroup->append_single_option_line(option);
@@ -8091,6 +8138,8 @@ void TabPrinter::extruders_count_changed(size_t extruders_count)
      * of unregular pages of a Printer Settings
      */
     build_unregular_pages();
+    // EdgeSlicer Bed leveling tool: offer the printer's tools.
+    s_bed_leveling_tool_list.set_tools(m_extruders_count);
 
     if (is_count_changed) {
         on_value_change("extruders_count", extruders_count);
@@ -9010,6 +9059,64 @@ void TabPrinter::update_input_shaper_menu(GCodeFlavor flavor)
     choice_field->set_value(static_cast<int>(desired), false);
 }
 
+void TabPrinter::on_bed_leveling_tool_changed()
+{
+    if (m_config == nullptr || !m_config->has("bed_leveling_tool") || !m_config->has("machine_start_gcode") ||
+        m_config->opt_int("bed_leveling_tool") == 0)
+        return;
+    const std::string start = m_config->opt_string("machine_start_gcode");
+    if (BedLevelingTool::start_gcode_uses_placeholder(start))
+        return;
+
+    wxWindow     *dlg_parent   = wxGetApp().plater() ? static_cast<wxWindow *>(wxGetApp().plater()) : this;
+    const Preset *parent       = m_presets->get_selected_preset_parent();
+    const std::string parent_start = (parent != nullptr && parent->config.has("machine_start_gcode")) ?
+                                         parent->config.opt_string("machine_start_gcode") : std::string();
+    if (parent == nullptr || !BedLevelingTool::start_gcode_uses_placeholder(parent_start)) {
+        MessageDialog dlg(dlg_parent,
+                          _L("This printer's start G-code does not use the bed_leveling_extruder placeholder, so Bed leveling "
+                             "tool has no effect: the bed is leveled with the first tool. The Snapmaker U1 profiles show how "
+                             "a start G-code uses it."),
+                          _L("Bed leveling tool"), wxOK | wxICON_INFORMATION);
+        dlg.ShowModal();
+        return;
+    }
+
+    // Nothing changes without the user's click; the edit goes to the unsaved preset like any other.
+    const wxString parent_name = from_u8(parent->name);
+    std::string    new_start;
+    if (std::optional<std::string> updated = BedLevelingTool::update_start_gcode_blocks(start, parent_start)) {
+        RichMessageDialog dlg(dlg_parent,
+                              format_wxstr(_L("This printer's start G-code is customised and does not use the bed leveling "
+                                              "tool yet, so the bed would still be leveled with the first tool.\n\n"
+                                              "EdgeSlicer can update only the bed leveling blocks (rough home, nozzle clean, "
+                                              "Z home, bed mesh and the switch back to the first tool) from \"%1%\" and keep "
+                                              "every other edit of yours."),
+                                           parent_name),
+                              _L("Bed leveling tool"), wxYES_NO | wxICON_QUESTION);
+        dlg.SetYesNoLabels(format_wxstr(_L("Update the bed leveling blocks from %1%"), parent_name), _L("Cancel"));
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+        new_start = std::move(*updated);
+    } else {
+        RichMessageDialog dlg(dlg_parent,
+                              format_wxstr(_L("This printer's start G-code is customised and does not use the bed leveling "
+                                              "tool, so the bed would still be leveled with the first tool. Its leveling "
+                                              "blocks differ from the stock ones, so EdgeSlicer cannot update them safely.\n\n"
+                                              "You can use the start G-code of \"%1%\" instead. This replaces your custom "
+                                              "start G-code: your edits to it are lost."),
+                                           parent_name),
+                              _L("Bed leveling tool"), wxYES_NO | wxICON_WARNING);
+        dlg.SetYesNoLabels(format_wxstr(_L("Use %1%'s start G-code"), parent_name), _L("Cancel"));
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+        new_start = parent_start;
+    }
+    DynamicPrintConfig new_conf = *m_config;
+    new_conf.set_key_value("machine_start_gcode", new ConfigOptionString(new_start));
+    load_config(new_conf);
+}
+
 void TabPrinter::on_gcode_flavor_changed()
 {
     auto* flavor_option = m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor");
@@ -9203,6 +9310,9 @@ void TabPrinter::toggle_options()
         // "Unload filaments after print" is a Snapmaker tool-changer preference: the flag goes
         // to the printer with the print start, and only that firmware's PRINT_END acts on it.
         toggle_line("unload_filaments_at_end", is_snapmaker_toolchanger(*m_config));
+
+        // EdgeSlicer Bed leveling tool: only a printer with several tools has one to pick.
+        toggle_line("bed_leveling_tool", m_extruders_count > 1);
 
         // Orca #14685: the cooling filter and air filtration are alternative accessories on one duct;
         // show the one the printer profile declares (support_cooling_filter), like Bambu Studio.
