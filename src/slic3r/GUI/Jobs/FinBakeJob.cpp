@@ -28,6 +28,7 @@ void FinBakeJob::process(Ctl &ctl)
     if (m_print_object == nullptr)
         return;
     ctl.update_status(0, _u8L("Baking the fins"));
+    m_support_on = m_print_object->config().enable_support.value;
     try {
         m_result = bake_fins(*m_print_object, m_options);
     } catch (const std::exception &e) {
@@ -101,8 +102,11 @@ void FinBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
     if (PartPlate *plate = plates.get_curr_plate())
         plate->update_slice_result_valid_state(false);
 
-    std::string summary = (boost::format(_u8L("Baked %1% fins with %2% tines of \"%3%\" into %4% triangles.")) % m_result.plan.fins.size()
-                           % m_result.tines % m_name % m_result.mesh_report.triangles).str();
+    std::string summary = m_result.walls_on ?
+        (boost::format(_u8L("Baked %1% fins and %2% fin walls with %3% tines of \"%4%\" into %5% triangles.")) % m_result.plan.fins.size()
+         % m_result.walls.size() % m_result.tines % m_name % m_result.mesh_report.triangles).str() :
+        (boost::format(_u8L("Baked %1% fins with %2% tines of \"%3%\" into %4% triangles.")) % m_result.plan.fins.size()
+         % m_result.tines % m_name % m_result.mesh_report.triangles).str();
     if (m_options.placement == FinBakePlacement::SeparateObject) {
         summary += " " + (boost::format(_u8L("They are the object \"%1%\": its tines only catch the part, and it does not follow moves "
                                              "of the part or arrange, so bake again after moving the part.")) % target->name).str();
@@ -110,7 +114,14 @@ void FinBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
             summary += " " + _u8L("Copies of the part with another rotation or scale got no fins; bake those separately.");
     } else
         summary += " " + _u8L("They are a part of the object, so their tines fuse into it.");
-    summary += " " + _u8L("The object's live fins are now off.");
+    if (m_result.walls_on) {
+        summary += " " + _u8L("The object's live fins and fin walls are now off.");
+        // The walls held the overhang from support; baked, they are geometry and support sees the overhang again.
+        if (m_support_on)
+            summary += " " + _u8L("Support is on for this object, so it will now also support the overhangs the baked walls hold: "
+                                  "turn it off for the object.");
+    } else
+        summary += " " + _u8L("The object's live fins are now off.");
     if (m_result.gap > m_result.sliced_gap + EPSILON)
         summary += " " + (boost::format(_u8L("The fin walls keep a %1% mm gap from the part (the slice used %2% mm).")) % m_result.gap
                           % m_result.sliced_gap).str();
@@ -118,6 +129,11 @@ void FinBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
         summary += " " + (boost::format(_u8L("%1% painted fin spot(s) could not be reached.")) % m_result.report.unreachable.size()).str();
     if (m_result.report.blocked > 0)
         summary += " " + (boost::format(_u8L("%1% fin(s) were left out by support blockers.")) % m_result.report.blocked).str();
+    if (m_result.wall_report.blocked > 0)
+        summary += " " + (boost::format(_u8L("%1% fin wall(s) were left out by support blockers.")) % m_result.wall_report.blocked).str();
+    if (! m_result.wall_report.painted_unreachable.empty())
+        summary += " " + (boost::format(_u8L("%1% fin spot(s) painted on a downward face could not be reached by a wall."))
+                          % m_result.wall_report.painted_unreachable.size()).str();
     if (! m_result.mesh_report.unioned)
         summary += " " + _u8L("The pieces could not be merged into one solid; they are kept as overlapping solids, which slicers merge.");
     wxGetApp().notification_manager()->push_notification(summary);

@@ -3672,13 +3672,26 @@ Sidebar::Sidebar(Plater *parent)
             const DynamicPrintConfig& cfg = pb->printers.get_edited_preset().config;
             return supports_mixed_nozzle_diameters(cfg) && has_mixed_nozzle_diameters(cfg);
         };
-        auto filament_choices = []() {
+        // Generic "@System" library filaments every slot also has as the printer's own preset: Apply All
+        // leaves them out by the same rule as the per-slot lists (PresetBundle::shadowed_generic_filaments).
+        auto apply_all_shadowed = []() {
+            std::set<std::string> out;
+            PresetBundle* pb = wxGetApp().preset_bundle;
+            if (pb == nullptr || !hide_generic_filament_dupes())
+                return out;
+            std::vector<unsigned int> ids;
+            for (size_t i = 0; i < pb->num_physical_filaments(); ++i)
+                ids.push_back(unsigned(i + 1));
+            return pb->shadowed_generic_filaments(ids);
+        };
+        auto filament_choices = [apply_all_shadowed]() {
             std::vector<NozzleSync::FilamentChoice> out;
             PresetBundle* pb = wxGetApp().preset_bundle;
             if (pb == nullptr)
                 return out;
+            const std::set<std::string> shadowed = apply_all_shadowed();
             for (const Preset& preset : pb->filaments) {
-                if (!preset.is_visible || !preset.is_compatible)
+                if (!preset.is_visible || !preset.is_compatible || shadowed.count(preset.name) != 0)
                     continue;
                 out.push_back({ preset.name, preset.alias.empty() ? preset.name : preset.alias,
                                 filament_preset_nozzle_diameter(preset, pb->printers) });
@@ -3688,7 +3701,7 @@ Sidebar::Sidebar(Plater *parent)
         // Favourite filaments on top, with stars (Orca #13946, extended). The list lives as long as the
         // handlers bound to the combo that hold it.
         auto all_list = std::make_shared<FavoriteFilamentsUI::FavoriteComboList>(all_combo);
-        auto populate_all_combo = [all_list, mixed_nozzles, filament_choices]() {
+        auto populate_all_combo = [all_list, mixed_nozzles, filament_choices, apply_all_shadowed]() {
             PresetBundle* pb = wxGetApp().preset_bundle;
             if (pb == nullptr)
                 return;
@@ -3700,8 +3713,9 @@ Sidebar::Sidebar(Plater *parent)
                 for (const std::string& family : NozzleSync::families(filament_choices()))
                     entries.push_back({ wxString::FromUTF8(family), family });
             } else {
+                const std::set<std::string> shadowed = apply_all_shadowed();
                 for (const Preset& preset : pb->filaments) {
-                    if (!preset.is_visible || !preset.is_compatible)
+                    if (!preset.is_visible || !preset.is_compatible || shadowed.count(preset.name) != 0)
                         continue;
                     entries.push_back({ wxString::FromUTF8(preset.name), FavoriteFilamentsUI::key_for(preset) });
                 }
@@ -18792,7 +18806,8 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
     // the nozzle variants: take the one cut for this slot's nozzle, not the first registered.
     if (preset_type == Preset::TYPE_FILAMENT)
         preset_name = wxGetApp().preset_bundle->get_filament_name_by_alias_for_slot(
-            Preset::remove_suffix_modified(combo->GetString(selection).ToUTF8().data()), size_t(idx));
+            Preset::remove_suffix_modified(combo->GetString(selection).ToUTF8().data()), size_t(idx),
+            hide_generic_filament_dupes());
 
     if (preset_type == Preset::TYPE_FILAMENT) {
         wxGetApp().preset_bundle->set_filament_preset(idx, preset_name);
