@@ -627,6 +627,8 @@ set(lisbslic3r_sources
     Polyline.hpp
     PresetBundle.cpp
     PresetBundle.hpp
+    PresetGcodeSync.cpp
+    PresetGcodeSync.hpp
     StartupProfile.cpp
     StartupProfile.hpp
     Preset.cpp

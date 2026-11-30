@@ -586,6 +586,8 @@ PresetsConfigSubstitutions PresetBundle::load_presets(AppConfig &config, Forward
         phase_start = now;
     }
 
+    gcode_sync_auto_apply_clean = config.get_bool("gcode_sync_auto_apply");
+
     // BBS load preset from user's folder, load system default if
     // BBS: change directories by design
     std::string dir_user_presets = config.get("preset_folder");
@@ -1125,6 +1127,11 @@ PresetsConfigSubstitutions PresetBundle::load_user_presets(std::string user, For
         std::string printer_selected_preset_name = printers.get_selected_preset().name;
         this->printers.load_presets(dir_user_presets, PRESET_PRINTER_NAME, substitutions, substitution_rule);
         profile.mark("machine load_presets");
+        // A copied printer's stored G-code that is an earlier system text follows its parent
+        // (tests/design_printer_gcode_sync.md). In memory only.
+        gcode_sync_events = GcodeSync::apply_on_load(this->printers, gcode_history ? *gcode_history : GcodeSync::History::app(),
+                                                     gcode_sync_auto_apply_clean);
+        profile.mark("machine gcode sync");
         printers.select_preset_by_name(printer_selected_preset_name, false);
         profile.mark("machine select_preset_by_name");
     } catch (const std::runtime_error &err) {

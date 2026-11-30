@@ -109,6 +109,7 @@ add_executable(${_TEST_NAME}_tests
 	test_cut_halves.cpp
 	test_config_include.cpp
 	test_foreign_preset_keys.cpp
+	test_printer_gcode_sync.cpp
 	test_custom_gcode.cpp
 	test_filament_delete.cpp
 	test_default_bed_type.cpp
