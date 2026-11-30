@@ -143,6 +143,7 @@ add_executable(${_TEST_NAME}_tests
 	test_adaptive_infill_field.cpp
 	test_elegoo_cc2_profiles.cpp
 	test_elegoo_cc2_toolchange.cpp
+	test_bed_leveling_tool.cpp
 	test_flexi_joint.cpp
 	test_pushfit.cpp
 	test_pushfit_cut.cpp
@@ -217,6 +218,7 @@ add_executable(${_TEST_NAME}_tests
 	test_preset_printer_clone_names.cpp
 	test_process_preset_export.cpp
 	test_preset_import_order.cpp
+	test_generic_filament_dupes.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp
 	test_project_preset_switch.cpp
@@ -228,9 +230,11 @@ add_executable(${_TEST_NAME}_tests
 	test_minimum_spanning_tree.cpp
 	test_gltf.cpp
 	test_obj_color_match.cpp
+	test_obj_decimal_comma.cpp
 	test_scale_to_volume.cpp
 	test_slice_compare.cpp
 	test_stl.cpp
+	test_support_activity.cpp
 	test_support_set.cpp
 	test_support_interlock.cpp
 	test_startup_sound.cpp

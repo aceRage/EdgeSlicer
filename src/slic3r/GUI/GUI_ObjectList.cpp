@@ -797,7 +797,7 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
 
         static const char *keys[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
-                                     "support_filament", "support_interface_filament"};
+                                     "support_filament", "support_interface_filament", "brim_filament_id"};
         for (auto key : keys)
             if (object->config.has(key) && object->config.opt_int(key) > filaments_count)
                 object->config.erase(key);
@@ -990,7 +990,7 @@ void ObjectList::update_filament_values_for_items_when_delete_filament(const siz
 
         static const char* keys[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament",
                                      "top_surface_filament", "bottom_surface_filament", "ironing_filament",
-                                     "support_filament", "support_interface_filament"};
+                                     "support_filament", "support_interface_filament", "brim_filament_id"};
         for (auto key : keys) {
             if (object->config.has(key)) {
                 if (object->config.opt_int(key) == filament_id + 1)
@@ -7148,14 +7148,19 @@ static bool fins_baking_allowed(const PrintObject* po, const ModelObject* mo, bo
 {
     if (stale != nullptr)
         *stale = false;
-    if (po == nullptr || mo == nullptr || po->config().support_fins.value == sfmOff)
+    if (po == nullptr || mo == nullptr)
         return false;
-    const ConfigOption* mode = stabilizer_model_option(mo, "support_fins");
-    if (mode == nullptr || mode->getInt() == int(sfmOff))
+    // The fins or the fin walls (fins walls PR 5), on in the slice and in the object's settings now.
+    auto live = [mo](const char* key, int sliced) {
+        const ConfigOption* mode = stabilizer_model_option(mo, key);
+        return sliced != 0 && mode != nullptr && mode->getInt() != 0;
+    };
+    if (!live("support_fins", int(po->config().support_fins.value)) && !live("support_fin_walls", int(po->config().support_fin_walls.value)))
         return false;
     for (const char* key : { "support_fins", "support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing",
                              "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows",
-                             "support_fin_lean_side_only" }) {
+                             "support_fin_lean_side_only", "support_fin_walls", "support_fin_wall_spacing", "support_fin_wall_cutouts",
+                             "support_threshold_angle" }) {
         const ConfigOption* now    = stabilizer_model_option(mo, key);
         const ConfigOption* sliced = po->config().option(key);
         if (now != nullptr && sliced != nullptr && !(*now == *sliced)) {
@@ -7197,16 +7202,17 @@ void ObjectList::bake_fins()
     if (!fins_baking_allowed(po, mo, &stale)) {
         wxGetApp().notification_manager()->push_plater_warning_notification(stale ?
             _u8L("The object's fin settings changed since the plate was sliced. Slice the plate again before baking the fins.") :
-            _u8L("Turn on the object's support fins (Auto or Painted) and slice the plate before baking them."));
+            _u8L("Turn on the object's support fins or fin walls and slice the plate before baking them."));
         return;
     }
 
     Plater* plater = wxGetApp().plater();
     const std::string name = mo->name.empty() ? std::string("object") : mo->name;
 
-    // The preview: the fins planned from the slice now (cheap - no mesh), while nothing reslices it.
+    // The preview: the fins and walls planned from the slice now (no mesh), while nothing reslices it.
     FinBakePreviewData preview;
     {
+        wxBusyCursor busy;
         const FinBakeResult planned = plan_fin_bake(*po, FinBakeOptions{});
         if (!planned.error.empty()) {
             wxGetApp().notification_manager()->push_plater_warning_notification(
@@ -7226,13 +7232,24 @@ void ObjectList::bake_fins()
         preview.fin_count  = planned.plan.fins.size();
         preview.tine_count = planned.tines;
         preview.fin_top    = planned.fin_top;
+        preview.wall_count      = planned.walls.size();
+        preview.wall_tine_count = planned.wall_tines;
+        preview.wall_windows    = planned.wall_report.windows;
+        preview.walls_on        = planned.walls_on;
     }
 
     // One part is shared by every instance, so it can only follow instances that share the sliced one's
     // rotation and scale - those are exactly the PrintObject's own instances.
     const bool part_allowed = po->instances().size() == mo->instances.size();
     const bool by_object    = po->print() != nullptr && po->print()->config().print_sequence.value == PrintSequence::ByObject;
-    const wxString mode_label = po->config().support_fins.value == sfmPainted ? _L("Painted") : _L("Auto");
+    // The modes baked: "Auto", "Painted", "walls Full", or both.
+    wxString mode_label;
+    if (po->config().support_fins.value != sfmOff)
+        mode_label = po->config().support_fins.value == sfmPainted ? _L("Painted") : _L("Auto");
+    if (po->config().support_fin_walls.value != sfwOff) {
+        const wxString walls = po->config().support_fin_walls.value == sfwFull ? _L("walls Full") : _L("walls Auto");
+        mode_label = mode_label.empty() ? walls : mode_label + ", " + walls;
+    }
 
     FinBakeOptions options;
     {

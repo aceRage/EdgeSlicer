@@ -1858,6 +1858,8 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     ((ConfigOptionFloat,               brim_object_gap))
     ((ConfigOptionFloat,               brim_flow_ratio))
+    // Orca #17655: 1-based physical filament of the brim, 0 = Default.
+    ((ConfigOptionInt,                 brim_filament_id))
     ((ConfigOptionBool,                brim_use_efc_outline))
     ((ConfigOptionEnum<BrimType>,      brim_type))
     ((ConfigOptionFloat,               brim_width))
@@ -2828,6 +2830,9 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     // BBS 2.9.2 P3C: idle-nozzle floor in C during pre-cooling (negative = no extra floor).
     ((ConfigOptionFloats,              min_temperature_when_ec))
+    // EdgeSlicer Bed leveling tool (printer key; here for the same C1009 reason): 0 = Auto, N = tool N, read by the
+    // start G-code through the bed_leveling_extruder placeholder.
+    ((ConfigOptionInt,                 bed_leveling_tool))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
@@ -3040,6 +3045,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_fillet_wall))
     ((ConfigOptionBool,               wipe_tower_wall_gap))
     ((ConfigOptionBool,               wipe_tower_stagger_toolchange_start))
+    // Edge: Type 2 prime tower material-category bands (tests/design_type2_tower_material_blocks.md).
+    ((ConfigOptionBool,               wipe_tower_material_blocks))
     // Tower interface options (GCode/WipeTowerInterface.hpp), each off by default.
     ((ConfigOptionBool,               wipe_tower_interface_temp))
     ((ConfigOptionBool,               wipe_tower_interface_run_in))

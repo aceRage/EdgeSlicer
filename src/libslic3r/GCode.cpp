@@ -18,6 +18,7 @@
 #include "EdgeGrid.hpp"
 #include "Geometry.hpp"
 #include "Geometry/ConvexHull.hpp"
+#include "GCode/BedLevelingTool.hpp"
 #include "GCode/PrintExtents.hpp"
 #include "GCode/Thumbnails.hpp"
 #include "ImageRowWalls.hpp"
@@ -414,6 +415,24 @@ static void set_cut_retraction_placeholders(PlaceholderParser& pp, const PrintCo
 {
     pp.set("retraction_distance_when_cut", config.retraction_distances_when_cut.get_at(idx));
     pp.set("long_retraction_when_cut", long_retraction_when_cut_active(config, idx));
+}
+
+int resolve_bed_leveling_extruder(int setting, int num_tools, int initial_tool, bool *out_of_range)
+{
+    const bool explicit_tool = setting >= 1 && setting <= num_tools;
+    if (out_of_range != nullptr)
+        *out_of_range = setting != 0 && !explicit_tool;
+    return explicit_tool ? setting - 1 : initial_tool;
+}
+
+int bed_leveling_nozzle_temperature(const std::vector<int> &nozzle_temperatures, int leveling_tool, int initial_tool)
+{
+    if (nozzle_temperatures.empty())
+        return 0;
+    const int count = int(nozzle_temperatures.size());
+    if (leveling_tool >= 0 && leveling_tool < count)
+        return nozzle_temperatures[size_t(leveling_tool)];
+    return nozzle_temperatures[(initial_tool >= 0 && initial_tool < count) ? size_t(initial_tool) : 0];
 }
 
 // BBS: publish the extruder-change long-retraction placeholders for one filament.
@@ -4608,6 +4627,32 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                              0;
             this->placeholder_parser().set("filament_multitool_ramming", new ConfigOptionBools(ram));
         }
+        // EdgeSlicer Bed leveling tool: the tool the start G-code homes Z and probes the bed with. Auto is exactly
+        // initial_extruder (a tool, after the output-tool mapping above), so a start G-code using these placeholders
+        // writes what it wrote before with Auto. An explicit tool is a physical tool and is not remapped.
+        const int num_tools     = int(m_config.nozzle_diameter.values.size());
+        const int initial_tool  = int(output_tool_of(initial_extruder_id));
+        bool      out_of_range  = false;
+        const int leveling_tool = resolve_bed_leveling_extruder(m_config.bed_leveling_tool.value, num_tools, initial_tool, &out_of_range);
+        if (out_of_range)
+            print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                          Slic3r::format(_(L("Bed leveling tool %1% is not on this printer (it has %2% tools): the start G-code "
+                                                     "levels with the first tool the print uses (Auto).")),
+                                                 m_config.bed_leveling_tool.value, num_tools),
+                                          PrintStateBase::SlicingBedLevelingTool);
+        // A printer whose start G-code was customised before the placeholder existed (a user copy of the U1) never
+        // reads the setting: leveling stays on the first tool. Say so, and how to fix it.
+        if (BedLevelingTool::setting_ignored(m_config.bed_leveling_tool.value, m_config.machine_start_gcode.value))
+            print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                          _(L("Bed leveling tool has no effect: this printer's start G-code is customised and does "
+                                              "not use the bed_leveling_extruder placeholder, so the bed is leveled with the first "
+                                              "tool. To fix it, pick the tool again in Printer settings and accept the update of the "
+                                              "start G-code, or reset the start G-code to the system preset's.")),
+                                          PrintStateBase::SlicingBedLevelingToolIgnored);
+        this->placeholder_parser().set("bed_leveling_extruder", leveling_tool);
+        this->placeholder_parser().set("bed_leveling_nozzle_temperature",
+                                       bed_leveling_nozzle_temperature(unpack_filament_values(m_config, m_config.nozzle_temperature),
+                                                                       leveling_tool, initial_tool));
     }
 
     this->placeholder_parser().set("retraction_distances_when_cut", new ConfigOptionFloats(m_config.retraction_distances_when_cut));
@@ -8136,9 +8181,14 @@ std::string GCode::generate_object_skirt_group(const Print &print,
 
 // shared_brims: emit only the brims shared by several instances (Combine brims, merged fallback),
 // otherwise only this instance's own brim.
-std::string GCode::generate_object_brim(const Print &print, const PrintObject &object, size_t instance_id, bool first_layer, bool shared_brims)
+std::string GCode::generate_object_brim(const Print &print, const PrintObject &object, size_t instance_id, bool first_layer, bool shared_brims,
+                                        unsigned int extruder_id)
 {
     if (!first_layer)
+        return {};
+    // Orca #17655: a chosen brim filament prints the brim only in its own pass (see process_layer()); other
+    // passes leave it pending. Combine brims only merges brims of the same choice, so a shared brim agrees.
+    if (const int brim_filament = object.config().brim_filament_id.value; brim_filament > 0 && unsigned(brim_filament - 1) != extruder_id)
         return {};
 
     auto emit_brim = [this](const ExtrusionEntityCollection& brim, const std::vector<ObjectInstanceID>& instances) {
@@ -10562,6 +10612,44 @@ LayerResult GCode::process_layer(const Print& print,
             }
         }
 
+        // Orca #17655: a chosen brim filament may print nothing else on its objects, so this pass may never
+        // visit them. Their brims go down at the start of the pass, before any object; an instance the pass
+        // does visit (`visited`) keeps its brim on the visit, inside the object's label (see the instance
+        // loop below). generate_object_brim() prints a brim once and only in its own filament's pass.
+        auto emit_chosen_filament_brims = [&](const std::vector<InstanceToPrint> *visited) {
+            std::string out;
+            if (!first_layer)
+                return out;
+            const Vec2d saved_origin = m_origin;
+            for (const LayerToPrint &ltp : layers) {
+                const PrintObject *object = ltp.original_object;
+                if (object == nullptr || object->config().brim_filament_id.value <= 0 ||
+                    unsigned(object->config().brim_filament_id.value - 1) != extruder_id)
+                    continue;
+                const size_t i_begin = single_object_instance_idx == size_t(-1) ? 0 : single_object_instance_idx;
+                const size_t i_end   = single_object_instance_idx == size_t(-1) ? object->instances().size() : single_object_instance_idx + 1;
+                for (size_t i = i_begin; i < i_end && i < object->instances().size(); ++i) {
+                    if (visited != nullptr &&
+                        std::any_of(visited->begin(), visited->end(), [object, i](const InstanceToPrint &itp) {
+                            return &itp.print_object == object && itp.instance_id == i;
+                        }))
+                        continue;
+                    // The brim takes this object's speed and flow, as on a visit.
+                    m_config.apply(print.default_region_config());
+                    m_config.apply(object->config(), true);
+                    m_layer                  = ltp.layer();
+                    m_object_layer_over_raft = false;
+                    out += generate_object_brim(print, *object, i, first_layer, true, extruder_id);
+                    out += generate_object_brim(print, *object, i, first_layer, false, extruder_id);
+                }
+            }
+            this->set_origin(saved_origin);
+            return out;
+        };
+        // A filament that prints nothing else on this layer visits no object: all its chosen brims go down now.
+        if (by_extruder.find(extruder_id) == by_extruder.end())
+            gcode += emit_chosen_filament_brims(nullptr);
+
         // Chameleon P2.1: print this extruder's matched support-interface AND matched
         // base partitions - interface_by_extruder (T1 storage) now holds BOTH roles (v2.1
         // Task 3: Print.cpp's chameleon_assign_support_interfaces calls
@@ -10733,6 +10821,8 @@ LayerResult GCode::process_layer(const Print& print,
         } else {
             instances_to_print = sort_print_object_instances(objects_by_extruder_it->second, layers, ordering, single_object_instance_idx);
         }
+        // Orca #17655: chosen brims of this filament on instances the pass will not visit.
+        gcode += emit_chosen_filament_brims(&instances_to_print);
 
         // We are almost ready to print. However, we must go through all the objects twice to print the the overridden extrusions first
         // (infill/perimeter wiping feature):
@@ -10765,7 +10855,7 @@ LayerResult GCode::process_layer(const Print& print,
                     gcode += generate_object_skirt_group(print, instance_to_print.print_object, instance_to_print.instance_id, layer_tools, layer, extruder_id);
                     // A brim shared by several instances belongs to none of them: it prints before the
                     // object's label, as upstream prints every brim, so skipping one copy keeps it.
-                    gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, true);
+                    gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, true, extruder_id);
                 }
 
                 if (this->config().gcode_label_objects) {
@@ -10807,7 +10897,7 @@ LayerResult GCode::process_layer(const Print& print,
                 // the object for skip object / EXCLUDE_OBJECT (upstream prints it before the label), and
                 // before the object's support.
                 if (emit_object_skirt_brim)
-                    gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, false);
+                    gcode += generate_object_brim(print, instance_to_print.print_object, instance_to_print.instance_id, first_layer, false, extruder_id);
                 if (instance_to_print.object_by_extruder.support != nullptr) {
                     m_layer                  = layers[instance_to_print.layer_id].support_layer;
                     m_object_layer_over_raft = false;

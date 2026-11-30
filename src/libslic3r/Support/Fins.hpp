@@ -169,6 +169,11 @@ struct FinSlice
     ExPolygons body;
     Polylines  tines;
     ExPolygons tine_areas;
+    // The bake only (FinBake.hpp): the fin walls' one-bead tops along their centre lines, kept apart from the tines
+    // because a tine is rebuilt from its first and last point and a tip follows a bent centre line. The live
+    // generator prints the tips with the tines (to_fin_slices) and leaves these empty.
+    Polylines  tips;
+    ExPolygons tip_areas;
 };
 
 // The plan's sections at the layers. Each fin layer stands on the one below (it never grows), keeps the

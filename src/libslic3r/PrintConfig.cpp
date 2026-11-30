@@ -2261,7 +2261,8 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("object: brim uses each object's filament (default). nearest_wall: each brim "
                      "extrusion uses the filament of the nearest first-layer wall, so brims match "
                      "what they touch (multi-filament prints only). Applies to by-layer printing; "
-                     "by-object (sequential) prints use the object's filament.");
+                     "by-object (sequential) prints use the object's filament. "
+                     "An object with its own Brim filament in Filament for Features ignores this setting.");
     def->enum_keys_map = &ConfigOptionEnum<BrimFilamentSource>::get_enum_values();
     def->enum_values.emplace_back("object");
     def->enum_values.emplace_back("nearest_wall");
@@ -2269,6 +2270,18 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back(L("Nearest wall"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<BrimFilamentSource>(bfsObject));
+
+    // Orca #17655: a filament of its own for the brim, per print or per object. 0 (Default) keeps the brim
+    // with the first filament that prints the object on the first layer.
+    def = this->add("brim_filament_id", coInt);
+    def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
+    def->label = L("Brim");
+    def->category = L("Extruders");
+    def->tooltip = L("Filament to print the brim.\n\"Default\" prints it with the first filament that prints the object on the first layer, "
+                     "or as the Brim filament setting in the Brim group says (Nearest wall). A filament chosen here wins over Nearest wall.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("brim_object_gap", coFloat);
     def->label = L("Brim-object gap");
@@ -3981,10 +3994,13 @@ void PrintConfigDef::init_fff_params()
     // every category into its own block, so PLA is never purged onto PETG, TPU or a support material.
     def = this->add("filament_adhesiveness_category", coInts);
     def->label = L("Adhesiveness category");
-    def->tooltip = L("Filament category. The prime tower of Bambu Lab printers purges filaments of different categories "
-                     "into separate blocks, so materials that do not bond are not purged onto each other.");
+    def->tooltip = L("Filament category. The prime tower of Bambu Lab printers, and the Type 2 prime tower with "
+                     "\"Separate materials\" on, purge filaments of different categories into separate blocks, so materials "
+                     "that do not bond are not purged onto each other. 0 takes the category from the filament type (PLA, "
+                     "PETG, TPU, ...); give two filaments the same value to purge them together, or different values to "
+                     "keep them apart.");
     def->min = 0;
-    def->mode = comDevelop;
+    def->mode = comAdvanced; // Edge D10 (Type 2 material blocks): was comDevelop
     def->set_default_value(new ConfigOptionInts{ 0 });
 
     // Bambu Studio 02.09.01.70 PrintConfig.cpp:3310-3327 (Filament > Basic information).
@@ -8217,6 +8233,20 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // EdgeSlicer: the tool a multi-tool printer's start G-code homes Z and probes the bed with. 0 = Auto (the first tool
+    // the print uses), N = tool N (one-based, like the filament selectors). The start G-code reads it through the
+    // bed_leveling_extruder placeholder; a value above the printer's tool count slices as Auto with a warning.
+    def = this->add("bed_leveling_tool", coInt);
+    def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
+    def->label = L("Bed leveling tool");
+    def->tooltip = L("For troubleshooting bed meshes on a multi-tool printer. Auto levels with the first tool the print uses. "
+                     "Pick a tool to have that nozzle cleaned, home Z and probe the bed instead; the print then switches to "
+                     "its first tool. Only takes effect when the printer's start G-code uses the bed_leveling_extruder "
+                     "placeholder (the Snapmaker U1 profiles do).");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("seam_position", coEnum);
     def->label = L("Seam position");
     def->category = L("Quality");
@@ -11100,6 +11130,20 @@ void PrintConfigDef::init_fff_params()
     def->min = 100.;
     def->max = 300.;
     def->set_default_value(new ConfigOptionPercent(100.));
+
+    // Edge (design tests/design_type2_tower_material_blocks.md, D1/D12): WipeTower2 only; the Type 1 tower
+    // always separates categories.
+    def = this->add("wipe_tower_material_blocks", coBool);
+    def->label = L("Separate materials");
+    def->tooltip = L("Purges filaments of different material categories (PLA, PETG, TPU, support, ...) into separate bands of "
+                     "the prime tower, so materials that do not bond are not purged onto each other. The category comes from "
+                     "the filament type, or from the filament's Adhesiveness category when one is set. Makes the tower deeper "
+                     "when the plate mixes categories; plates with one category are not changed. Not used with mixed "
+                     "colour sublayers: the tower is planned as without this option there. "
+                     "The tower's outer wall and brim are still printed by one filament per layer, which can change from "
+                     "layer to layer.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("wipe_tower_extra_flow", coPercent);
     def->label = L("Extra flow for purging");
@@ -15607,7 +15651,7 @@ OtherPresetsConfigDef::OtherPresetsConfigDef()
 static std::map<t_custom_gcode_key, t_config_option_keys> s_CustomGcodeSpecificPlaceholders{
     // Machine G-code
     {"file_start_gcode",            {}},
-    {"machine_start_gcode",         {}},
+    {"machine_start_gcode",         {"bed_leveling_extruder", "bed_leveling_nozzle_temperature"}},
     {"machine_end_gcode",           {"layer_num", "layer_z", "max_layer_z", "filament_extruder_id",
                                       "current_filament_id", "current_nozzle_id",
                                       "nozzle_diameter_at_nozzle_id", "nozzle_volume_types"}},
@@ -15685,6 +15729,13 @@ CustomGcodeSpecificConfigDef::CustomGcodeSpecificConfigDef()
                      "the index of the filament that is being unloaded. The index is zero-based (first filament has "
                      "index 0). Machine end G-code gets the value from the last filament end G-code at the end of the print.");
 
+    // EdgeSlicer: Bed leveling tool (printer setting bed_leveling_tool), start G-code only.
+    new_def("bed_leveling_extruder", coInt, "Bed leveling extruder",
+            "Zero-based index of the tool the start G-code should home Z and probe the bed with: the printer's Bed leveling "
+            "tool setting, or initial_extruder when it is Auto (or names a tool the printer does not have).");
+    new_def("bed_leveling_nozzle_temperature", coInt, "Bed leveling nozzle temperature",
+            "Nozzle temperature of the filament on the bed leveling tool. When the project has no filament for that tool, "
+            "the first tool's (initial_extruder's) nozzle temperature.");
     new_def("current_filament_id", coInt, "Current filament ID", "Index of the currently active filament. The index is zero-based (first filament has index 0).");
     new_def("current_nozzle_id", coInt, "Current nozzle ID", "Index of the currently active nozzle. The index is zero-based (first nozzle has index 0).");
     new_def("nozzle_diameter_at_nozzle_id", coFloats, "Nozzle diameters", "Nozzle diameters indexed by nozzle ID.");

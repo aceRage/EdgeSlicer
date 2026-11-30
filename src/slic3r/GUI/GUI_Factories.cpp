@@ -156,6 +156,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
 
                     }},
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"brim_object_gap", "",3},{"brim_flow_ratio", "",3},{"brim_use_efc_outline", "",3},
+                    {"brim_filament_id", "",3}, // Orca #17655: per-object brim filament
                     {"enable_support", "",4},{"support_type", "",5},{"support_threshold_angle", "",6}, {"support_threshold_overlap", "",6}, {"support_on_build_plate_only", "",7},
                     {"support_filament", "",8},{"support_interface_filament", "",9},{"support_interface_nozzle_temperature", "",9},{"support_expansion", "",24},{"support_style", "",25},
                     {"tree_support_brim_width", "",26}, {"tree_support_branch_angle", "",10},{"tree_support_branch_angle_organic","",10}, {"tree_support_wall_count", "",11},{"tree_support_branch_diameter_angle", "",11},//tree support
@@ -2460,7 +2461,7 @@ void MenuFactory::create_extra_object_menu()
     // other slicers too. Enabled once the object is sliced with its support fins on.
     // tests/design_support_fins.md (PR 2)
     append_menu_item(&m_object_menu, wxID_ANY, _L("Bake fins..."),
-        _L("Turn this object's support fins into real geometry, as a part of the object or a separate object, so they print in any slicer"),
+        _L("Turn this object's support fins and fin walls into real geometry, as a part of the object or a separate object, so they print in any slicer"),
         [](wxCommandEvent&) { obj_list()->bake_fins(); }, "", &m_object_menu,
         []() { return ObjectList::can_bake_fins(); }, m_parent);
     // Image Fill (Phase 2): on the object menu too - a single-part object never opens the part menu.

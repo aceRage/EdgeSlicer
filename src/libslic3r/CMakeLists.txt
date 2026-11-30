@@ -452,6 +452,8 @@ set(lisbslic3r_sources
     GCode/WipePathHelpers.hpp
     GCode/ThumbnailData.cpp
     GCode/ThumbnailData.hpp
+    GCode/BedLevelingTool.cpp
+    GCode/BedLevelingTool.hpp
     GCode/StartupSound.cpp
     GCode/StartupSound.hpp
     GCode/Thumbnails.cpp
@@ -462,6 +464,7 @@ set(lisbslic3r_sources
     GCode/ToolOrderUtils.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
+    GCode/WipeTowerBands.hpp
     GCode/WipeTower.cpp
     GCode/WipeTower.hpp
     GCode/WipeTowerEstimate.cpp
@@ -774,6 +777,7 @@ set(lisbslic3r_sources
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
     Support/TreeSupport.hpp
+    SupportActivity.hpp
     SupportSet.cpp
     SupportSet.hpp
     SurfaceCollection.cpp
@@ -974,6 +978,12 @@ endif ()
 # Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
 target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
+if (WIN32)
+    # Orca #17290: expat is linked statically; upstream headers declare the API __declspec(dllimport)
+    # unless XML_STATIC is defined. Edge (Snapmaker #590): the pinned copy is built with 64-bit
+    # position counters (EXPAT_LARGE_SIZE), and the header has to agree with it.
+    target_compile_definitions(libslic3r PUBLIC XML_STATIC XML_LARGE_SIZE)
+endif()
 
 # Find the OCCT and related libraries
 set(OpenCASCADE_DIR "${OCCT_PREFIX}/lib/cmake/occt")
