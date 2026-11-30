@@ -217,6 +217,7 @@ add_executable(${_TEST_NAME}_tests
 	test_preset_printer_clone_names.cpp
 	test_process_preset_export.cpp
 	test_preset_import_order.cpp
+	test_generic_filament_dupes.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp
 	test_project_preset_switch.cpp

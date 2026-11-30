@@ -1472,6 +1472,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         if (param == "allow_filament_temp_mixing" && wxGetApp().plater())
             wxGetApp().plater()->notify_filament_usage_changed();
 
+        if (param == "hide_generic_filament_dupes" && wxGetApp().plater())
+            wxGetApp().plater()->sidebar().update_all_preset_comboboxes(false);
+
         // OrcaSlicer #14705: apply the preview dimming change immediately to the loaded preview
         if (param == "preview_dim_previous_layers") {
             if (Plater* plater = wxGetApp().plater()) {
@@ -2758,6 +2761,9 @@ wxWindow* PreferencesDialog::create_page_slicing()
     add_row(sec, create_item_checkbox(_L("Remember last print action"), row(sec),
         _L("If enabled, EdgeSlicer will remember the last selected option in the print button's dropdown (for example Print, Print plate, Export plate sliced file, or Export G-code file) and restore it on the next startup and when the printer or preset changes, when the current printer still offers it."),
         50, "remember_print_action"));
+    add_row(sec, create_item_checkbox(_L("Hide generic filaments when the printer has its own"), row(sec),
+        _L("Leave a generic library filament (\"<name> @System\") out of the sidebar filament lists and Apply All when the printer has its own preset of the same filament installed, so the printer's tuned preset is the one you pick. The filament you have selected always stays in the list, and the Filament settings tab still lists every preset."),
+        50, "hide_generic_filament_dupes"));
     add_row(sec, create_item_checkbox(_L("Prefer Last Used Print Profile"), row(sec),
         _L("When a project's print profile is not available, pick the profile you last used at the same layer height instead of the first compatible one."), 50, "prefer_last_print_profile"));
     add_row(sec, create_item_checkbox(_L("Seamless System Filament Edits"), row(sec),
