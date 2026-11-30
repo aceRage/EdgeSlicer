@@ -57,6 +57,10 @@ Snapmaker_Orca_add_cmake_project(OpenCV
        -DWITH_VTK=OFF
        -DWITH_WEBP=OFF
        -DENABLE_PRECOMPILED_HEADERS=OFF
+       # Orca #17578: build only the baseline CPU code, without the per-CPU copies OpenCV picks from at
+       # runtime. The slicer's image work is too light to gain from them, and they make OpenCV slower to
+       # build and the app bigger.
+       -DCPU_DISPATCH=
        -DINSTALL_TESTS=OFF
        -DINSTALL_C_EXAMPLES=OFF
        -DINSTALL_PYTHON_EXAMPLES=OFF
