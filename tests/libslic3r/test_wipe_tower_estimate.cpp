@@ -242,6 +242,8 @@ TEST_CASE("A rib wall squares the tower and caps the rib width", "[WipeTowerEsti
     CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs((8. + 4.) / std::sqrt(2.) + body, 1e-5));
     config.set_key_value("wipe_tower_extra_rib_length", new ConfigOptionFloat(0.));
     config.set_key_value("prime_volume", new ConfigOptionFloat(5.));
+    // Orca #17953: the planner purges at least the minimal purge, so that goes too.
+    config.set_key_value("filament_minimal_purge_on_wipe_tower", new ConfigOptionFloats({0.}));
     // Body sqrt(5/0.2)=5 mm is under this tree's 20 mm floor, so the ribs stretch to the floor
     // and the 8 mm rib is capped at half the body.
     const float floor = WipeTower::get_limit_depth_by_height(5.f, true);
@@ -284,13 +286,33 @@ TEST_CASE("A Bambu Lab printer always gets the Type1 planner", "[WipeTowerEstima
     CHECK(resolve_wipe_tower_type(config) == WipeTowerType::Type2);
 }
 
-TEST_CASE("A dual nozzle purges every filament plus the filament change", "[WipeTowerEstimate]") {
+// Orca #17953: the Type2 planner purges the prime volume at each change; only Type1 rams the
+// filament change length, and it plans that per filament.
+TEST_CASE("A Type2 tower on two nozzles purges every filament and nothing for the filament change", "[WipeTowerEstimate][Orca17953]") {
     DynamicPrintConfig config = make_config();
     config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4}));
-    config.set_key_value("filament_change_length", new ConfigOptionFloats({10., 10.}));
     config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75}));
-    const double change_volume = 10. * PI * 1.75 * 1.75 / 4.;
-    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs((200. + change_volume) / 10., 1e-9));
+    // Two purges of 100 mm3: 200 / (0.2 * 50).
+    for (const double change_length : {0., 10.}) {
+        CAPTURE(change_length);
+        config.set_key_value("filament_change_length", new ConfigOptionFloats({change_length, change_length}));
+        CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(200. / 10., 1e-9));
+    }
+}
+
+// Orca #17953: WipeTower2 purges at least the filament's minimal purge at every change, so a prime
+// volume below it must not shrink the estimate.
+TEST_CASE("A Type2 tower is estimated with each filament's minimal purge", "[WipeTowerEstimate][Orca17953]") {
+    DynamicPrintConfig config = make_config();
+    config.set_key_value("prime_volume", new ConfigOptionFloat(10.));
+    config.set_key_value("filament_minimal_purge_on_wipe_tower", new ConfigOptionFloats({60., 60., 60.}));
+    const double with_minimal = estimate(config, 3, 0.2, 5.).depth;
+    config.set_key_value("prime_volume", new ConfigOptionFloat(60.));
+    config.set_key_value("filament_minimal_purge_on_wipe_tower", new ConfigOptionFloats({0., 0., 0.}));
+    CHECK_THAT(with_minimal, WithinAbs(estimate(config, 3, 0.2, 5.).depth, 1e-9));
+    // A minimal purge under the prime volume changes nothing.
+    config.set_key_value("filament_minimal_purge_on_wipe_tower", new ConfigOptionFloats({15., 15., 15.}));
+    CHECK_THAT(with_minimal, WithinAbs(estimate(config, 3, 0.2, 5.).depth, 1e-9));
 }
 
 TEST_CASE("The shipped defaults size the tower from the flush matrix", "[WipeTowerEstimate]") {

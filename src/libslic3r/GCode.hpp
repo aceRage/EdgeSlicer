@@ -294,6 +294,16 @@ std::string              format_nozzle_change_block(int  old_filament_id,
                                                     int  precool_temp,
                                                     int  physical_extruder);
 
+// EdgeSlicer Bed leveling tool: the start G-code placeholder bed_leveling_extruder (zero-based tool) from the printer
+// setting bed_leveling_tool (0 = Auto, N = tool N, one-based) on a printer with num_tools tools. Auto, and a setting
+// above num_tools (out_of_range set), give initial_tool unchanged. Free function so libslic3r_tests can reach it
+// (tests/libslic3r/test_bed_leveling_tool.cpp).
+int resolve_bed_leveling_extruder(int setting, int num_tools, int initial_tool, bool *out_of_range = nullptr);
+// The nozzle temperature for that tool from the per-filament list the start G-code indexes: the tool's own entry,
+// else (no filament for that tool) initial_tool's, read as the placeholder parser reads nozzle_temperature[initial_tool]
+// (an index past the list reads entry 0). 0 for an empty list.
+int bed_leveling_nozzle_temperature(const std::vector<int> &nozzle_temperatures, int leveling_tool, int initial_tool);
+
 // Bambu Studio 02.09.01.70 height slowdown (GCode::slowDownByHeight, GCode.cpp:7513-7563). Free functions so
 // libslic3r_tests can reach them (tests/fff_print/test_height_slowdown.cpp).
 struct HeightSlowdown
@@ -327,6 +337,9 @@ public:
         //m_volumetric_speed(0),
         m_last_pos_defined(false),
         m_last_extrusion_role(erNone),
+        // Orca #17949: the first travel comes before any fill, so this must start empty; it decides
+        // whether a lift enforced on top or bottom surfaces only applies.
+        m_last_notgapfill_extrusion_role(erNone),
         m_last_width(0.0f),
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
         m_last_mm3_per_mm(0.0),

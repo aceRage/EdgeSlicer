@@ -144,6 +144,7 @@ add_executable(${_TEST_NAME}_tests
 	test_adaptive_infill_field.cpp
 	test_elegoo_cc2_profiles.cpp
 	test_elegoo_cc2_toolchange.cpp
+	test_bed_leveling_tool.cpp
 	test_flexi_joint.cpp
 	test_pushfit.cpp
 	test_pushfit_cut.cpp

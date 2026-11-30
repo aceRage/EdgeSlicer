@@ -1184,6 +1184,52 @@ TEST_CASE("Z hop follows the lift settings of the filament printing", "[GCode][R
         CHECK(last < 0.2 + EPSILON);
 }
 
+// Orca #17949: with lifts enforced on top surfaces only, nothing lifts before a top surface is
+// printed. The role of the last fill decides it, and the first travel of the print comes before any
+// fill, so that role must start empty rather than hold whatever was in memory. (Upstream perturbs
+// glibc's new memory to make a missing initial value always show; on MSVC the test only guards the
+// behaviour.)
+TEST_CASE("A lift enforced on top surfaces only never lifts before the first top surface", "[GCode][Retraction][Orca17949]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"filament_retract_lift_enforce", "Top Only"},
+        {"z_hop",                         "0.6"},
+        {"retraction_length",             "1"},
+        {"layer_height",                  "0.2"},
+        {"initial_layer_print_height",    "0.2"},
+        {"skirt_loops",                   0},
+        {"brim_type",                     "no_brim"},
+        {"machine_start_gcode",           ""},
+    });
+
+    Print print;
+    Model model;
+    // Two objects, so the first layer travels between them with a retraction.
+    init_print({TestMesh::cube_20x20x20, TestMesh::cube_20x20x20}, print, model, config);
+    REQUIRE(model.objects.size() == 2);
+
+    double             layer_z = 0.;
+    size_t             first_layer_lifts = 0;
+    std::istringstream lines(Test::gcode(print));
+    std::string        line;
+    const std::regex   z_word(R"(\bZ([-0-9.]+))");
+    while (std::getline(lines, line)) {
+        if (line.rfind(";Z:", 0) == 0) {
+            layer_z = std::stod(line.substr(3));
+            continue;
+        }
+        if (layer_z <= 0. || layer_z > 0.2 + EPSILON || (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0))
+            continue;
+        const std::string move = line.substr(0, line.find(';'));
+        std::smatch       match;
+        if (std::regex_search(move, match, z_word) && std::stod(match[1]) > layer_z + 0.3)
+            ++ first_layer_lifts;
+    }
+    CHECK(layer_z > 0.2); // the print has more than the first layer
+    CHECK(first_layer_lifts == 0);
+}
+
 // Orca #16982: a travel shorter than retraction_minimum_travel still retracts after an outer wall
 // when retract_after_outer_wall is on (off by default in EdgeSlicer). Inner-outer-inner puts that short travel
 // between the outer wall and the next inner wall.

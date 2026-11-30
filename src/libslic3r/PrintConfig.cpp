@@ -8233,6 +8233,20 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // EdgeSlicer: the tool a multi-tool printer's start G-code homes Z and probes the bed with. 0 = Auto (the first tool
+    // the print uses), N = tool N (one-based, like the filament selectors). The start G-code reads it through the
+    // bed_leveling_extruder placeholder; a value above the printer's tool count slices as Auto with a warning.
+    def = this->add("bed_leveling_tool", coInt);
+    def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
+    def->label = L("Bed leveling tool");
+    def->tooltip = L("For troubleshooting bed meshes on a multi-tool printer. Auto levels with the first tool the print uses. "
+                     "Pick a tool to have that nozzle cleaned, home Z and probe the bed instead; the print then switches to "
+                     "its first tool. Only takes effect when the printer's start G-code uses the bed_leveling_extruder "
+                     "placeholder (the Snapmaker U1 profiles do).");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("seam_position", coEnum);
     def->label = L("Seam position");
     def->category = L("Quality");
@@ -15637,7 +15651,7 @@ OtherPresetsConfigDef::OtherPresetsConfigDef()
 static std::map<t_custom_gcode_key, t_config_option_keys> s_CustomGcodeSpecificPlaceholders{
     // Machine G-code
     {"file_start_gcode",            {}},
-    {"machine_start_gcode",         {}},
+    {"machine_start_gcode",         {"bed_leveling_extruder", "bed_leveling_nozzle_temperature"}},
     {"machine_end_gcode",           {"layer_num", "layer_z", "max_layer_z", "filament_extruder_id",
                                       "current_filament_id", "current_nozzle_id",
                                       "nozzle_diameter_at_nozzle_id", "nozzle_volume_types"}},
@@ -15715,6 +15729,13 @@ CustomGcodeSpecificConfigDef::CustomGcodeSpecificConfigDef()
                      "the index of the filament that is being unloaded. The index is zero-based (first filament has "
                      "index 0). Machine end G-code gets the value from the last filament end G-code at the end of the print.");
 
+    // EdgeSlicer: Bed leveling tool (printer setting bed_leveling_tool), start G-code only.
+    new_def("bed_leveling_extruder", coInt, "Bed leveling extruder",
+            "Zero-based index of the tool the start G-code should home Z and probe the bed with: the printer's Bed leveling "
+            "tool setting, or initial_extruder when it is Auto (or names a tool the printer does not have).");
+    new_def("bed_leveling_nozzle_temperature", coInt, "Bed leveling nozzle temperature",
+            "Nozzle temperature of the filament on the bed leveling tool. When the project has no filament for that tool, "
+            "the first tool's (initial_extruder's) nozzle temperature.");
     new_def("current_filament_id", coInt, "Current filament ID", "Index of the currently active filament. The index is zero-based (first filament has index 0).");
     new_def("current_nozzle_id", coInt, "Current nozzle ID", "Index of the currently active nozzle. The index is zero-based (first nozzle has index 0).");
     new_def("nozzle_diameter_at_nozzle_id", coFloats, "Nozzle diameters", "Nozzle diameters indexed by nozzle ID.");

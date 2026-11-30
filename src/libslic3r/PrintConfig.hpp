@@ -2830,6 +2830,9 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     // BBS 2.9.2 P3C: idle-nozzle floor in C during pre-cooling (negative = no extra floor).
     ((ConfigOptionFloats,              min_temperature_when_ec))
+    // EdgeSlicer Bed leveling tool (printer key; here for the same C1009 reason): 0 = Auto, N = tool N, read by the
+    // start G-code through the bed_leveling_extruder placeholder.
+    ((ConfigOptionInt,                 bed_leveling_tool))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro

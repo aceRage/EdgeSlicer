@@ -962,6 +962,8 @@ public:
     void		update_sla();
     void        update_pages(); // update m_pages according to printer technology
 	void        on_gcode_flavor_changed();
+	// EdgeSlicer Bed leveling tool: a tool was picked; offer to update a custom start G-code that cannot read it.
+	void        on_bed_leveling_tool_changed();
 	void		extruders_count_changed(size_t extruders_count);
 	PageShp		build_kinematics_page();
 	void		build_unregular_pages(bool from_initial_build = false);
