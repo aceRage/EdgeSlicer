@@ -54,7 +54,11 @@ wxString double_to_string(double const value, const int max_precision /*= 4*/)
     // If number is in scientific format, trailing zeroes belong to the exponent and cannot be removed.
     if (s.find_first_of("eE") == wxString::npos) {
         // The separator ToString() wrote, from the UI locale, which can differ from the C locale's.
-        const size_t posDecSep = s.find(wxNumberFormatter::GetDecimalSeparator());
+        // Edge: our wxWidgets 3.1 writes the number through the C library, so the text can carry the C
+        // locale's separator while GetDecimalSeparator() names another; look for that one second.
+        size_t posDecSep = s.find(wxNumberFormatter::GetDecimalSeparator());
+        if (posDecSep == wxString::npos)
+            posDecSep = s.find(is_decimal_separator_point() ? '.' : ',');
 	    // No decimal point => removing trailing zeroes irrelevant for integer number.
 	    if (posDecSep != wxString::npos) {
 		    // Find the last character to keep.
