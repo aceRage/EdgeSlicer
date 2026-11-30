@@ -75,9 +75,6 @@ class Probe(orca.script.ScriptPluginCapabilityBase):
             "dock=" + attempt(lambda: orca.host.ui.create_dock_panel("<p>x</p>", dock="right")),
             "badDock=" + attempt(lambda: orca.host.ui.create_dock_panel("<p>x</p>", dock="sideways")),
             "plater=" + attempt(lambda: orca.host.plater().is_project_dirty()),
-            # Its own storage stays writable whichever plugin ran before (owner hand test
-            # 2026-11-29: a second live helper took the first one's folder grants away).
-            "store=" + attempt(lambda: open(os.path.join(orca.host.plugin.storage(), "probe.txt"), "w").write("x")),
             "pid=%d" % os.getpid(),
         ]
         return orca.ExecutionResult.success("|".join(parts))
@@ -238,10 +235,10 @@ TEST_CASE("UI bridge: one helper at a time, owned by one plugin", "[PluginUiBrid
     CHECK(a1 != b1);
     CHECK(a2 != a1);
     CHECK(a3 == a2); // the same plugin again: the same helper
+    // (Storage writes after a switch: test_plugin_layer_api.cpp, the owner's flow.)
     for (const std::string& who : {std::string("UiBridge_A"), std::string("UiBridge_B")}) {
-        const std::string message = run_probe(manager, who, who == "UiBridge_A" ? "Probe" : "ProbeB").result.message;
-        INFO(message);
-        CHECK(field(message, "store") == "ok");
+        const ScriptCompletion done = run_probe(manager, who, who == "UiBridge_A" ? "Probe" : "ProbeB");
+        CHECK(done.error.empty());
     }
     CHECK(PluginHostClient::spawn_count() == 4); // A, B, A again, B again
     CHECK(PluginHostClient::instance().child_pid_for_testing() > 0);
