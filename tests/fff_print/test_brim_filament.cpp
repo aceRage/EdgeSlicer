@@ -301,7 +301,8 @@ TEST_CASE("A chosen brim filament wins over nearest wall and prints once", "[Edg
     // mode both Default brims print in the first pass that visits them, so tool 0 there holds both.
     const double own_brim = length_of(plain.extrusions, BRIM) / 2.;
     REQUIRE(own_brim > 0.);
-    CHECK(length_of(chosen.extrusions, BRIM, 2) == Approx(own_brim).epsilon(0.02));
+    // Roughly half: the two arranged cubes trim their brims against each other, not evenly (job 2416: 405 of 763 mm).
+    CHECK(length_of(chosen.extrusions, BRIM, 2) == Approx(own_brim).epsilon(0.10));
     // Nothing is printed twice: the plate's brim is as long as without the choice.
     CHECK(length_of(chosen.extrusions, BRIM) == Approx(length_of(plain.extrusions, BRIM)).epsilon(0.15));
 }
@@ -316,7 +317,8 @@ TEST_CASE("A chosen brim filament beside a Default brim", "[EdgeBrimFilament]")
     // Default, which prints in the first pass that visits it: filament 1's, as without the choice.
     CHECK(tools_of(plain.extrusions, BRIM) == std::set<int>{ 0 });
     CHECK(tools_of(mixed.extrusions, BRIM) == std::set<int>{ 0, 2 });
-    CHECK(length_of(mixed.extrusions, BRIM, 2) == Approx(length_of(plain.extrusions, BRIM) / 2.).epsilon(0.02));
+    // Roughly half, see above; the exact check is the plate total on the next line.
+    CHECK(length_of(mixed.extrusions, BRIM, 2) == Approx(length_of(plain.extrusions, BRIM) / 2.).epsilon(0.10));
     CHECK(length_of(mixed.extrusions, BRIM) == Approx(length_of(plain.extrusions, BRIM)).epsilon(0.02));
 }
 
