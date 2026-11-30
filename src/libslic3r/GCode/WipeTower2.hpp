@@ -159,7 +159,7 @@ public:
 	std::vector<std::vector<MaterialBand>> material_bands_per_layer() const;
 	// Whether G-code export lays planned layer `idx` of this tower (see plan_layer_laid()); for tests.
 	bool material_blocks_layer_laid(size_t idx) const { return plan_layer_laid(idx); }
-	// D8, for tests: per planned layer, per tool change, the filament under the first row the wipe prints (-1: none),
+	// D8, for tests: per planned layer, per tool change (the Local-Z ones first, D6), the filament under the first row the wipe prints (-1: none),
 	// whether that row starts slowly (D5), whether the change is a tower interface, and the filaments under the
 	// staggered and the unstaggered first row. Empty when no bands are active.
 	struct BlockSubstrate { int tool = -1; bool slow = false; bool is_interface = false; int staggered = -1; int flat = -1; };
@@ -370,7 +370,7 @@ private:
     std::vector<float>              m_block_start;                 // per band, unturned cursor frame
     std::vector<float>              m_block_depth;                 // per band
     float                           m_block_total         = 0.f;   // sum of the band depths (every banded layer's depth)
-    size_t                          m_block_last_layer    = 0;     // last m_plan index with a tool change
+    size_t                          m_block_last_layer    = 0;     // last m_plan index with a tool change (nominal or Local-Z)
     std::vector<std::vector<float>> m_block_local_start;           // per banded layer, per band (after the turn)
     std::vector<std::vector<float>> m_block_used;                  // per banded layer, per band
     std::vector<bool>               m_block_layer_turned;          // per banded layer
@@ -662,8 +662,13 @@ private:
     // laid layer left on top of each spot (in the unturned band frame, so laid layers of the same turn line up), and
     // sets every change's block_substrate_tool and block_slow_first_row. Runs before plan_interfaces(), which reads them.
     void plan_block_substrates();
-    // generate()'s per-layer step on a banded layer.
-    void generate_banded_layer(std::vector<WipeTower::ToolChangeResult> &layer_result);
+    // generate()'s per-layer step on a banded layer: the Local-Z changes' results (D6) go to local_z_layer_result.
+    void generate_banded_layer(std::vector<WipeTower::ToolChangeResult> &layer_result,
+                               std::vector<WipeTower::ToolChangeResult> &local_z_layer_result);
+    // D6: a banded layer's changes in the order the tower lays them: the Local-Z ones, then the nominal ones. Pointers
+    // into the layer, or a copy of the list.
+    static std::vector<WipeTowerInfo::ToolChange *> banded_changes(WipeTowerInfo &layer);
+    static std::vector<WipeTowerInfo::ToolChange>   banded_change_list(const WipeTowerInfo &layer);
     // PR 2: whether plan layer `idx` is laid at all: not folded into a later layer (sparse layer combination) and, with
     // no sparse layers, one with a tool change (the plan's first layer included).
     bool plan_layer_laid(size_t idx) const;

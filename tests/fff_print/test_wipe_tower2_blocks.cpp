@@ -1,4 +1,4 @@
-// Edge: Type 2 prime tower material-category bands (wipe_tower_material_blocks), PR 1 and PR 2.
+// Edge: Type 2 prime tower material-category bands (wipe_tower_material_blocks), PR 1, PR 2, D8 and D6 (Local-Z).
 // Design: tests/design_type2_tower_material_blocks.md. The tower is built directly (WipeTower2 with a planned
 // tool change sequence) so every layer and tool change is known; the slice cases at the end go through Print.
 
@@ -9,15 +9,20 @@
 #include "libslic3r/GCode/WipeTower2.hpp"
 #include "libslic3r/GCode/WipeTowerBands.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Utils.hpp"
 #include "test_data.hpp"
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -72,6 +77,7 @@ struct Tower
 {
     std::unique_ptr<WipeTower2>                           wt;
     std::vector<std::vector<WipeTower::ToolChangeResult>> layers;
+    std::vector<std::vector<WipeTower::ToolChangeResult>> local_z; // per layer, the Local-Z changes' results (D6)
     float                                                 height = 0.f;
 };
 
@@ -104,8 +110,41 @@ Tower build(const DynamicPrintConfig &dyn, const std::vector<std::vector<unsigne
             }
         t.height = z;
     }
-    std::vector<std::vector<WipeTower::ToolChangeResult>> local_z;
-    t.wt->generate(t.layers, local_z);
+    t.wt->generate(t.layers, t.local_z);
+    return t;
+}
+
+// D6: a mixed colour sublayer plan. lz[layer]: the filaments the layer's Local-Z passes load, in order (each one that is
+// not loaded yet is a Local-Z change of lz_purge), then orders[layer] as build() plans it.
+Tower build_with_local_z(const DynamicPrintConfig &dyn, const std::vector<std::vector<unsigned int>> &lz,
+                         const std::vector<std::vector<unsigned int>> &orders, float lz_purge = 45.f, float purge = 45.f)
+{
+    PrintConfig config;
+    config.apply(dyn, true);
+    PrintRegionConfig region;
+    region.apply(dyn, true);
+    const unsigned int start = !lz.front().empty() ? lz.front().front() : orders.front().front();
+    Tower t;
+    t.wt = std::make_unique<WipeTower2>(config, region, 0, Vec3d::Zero(), WipeTower2::extract_wipe_volumes(config), start);
+    for (size_t i = 0; i < config.filament_type.values.size(); ++i)
+        t.wt->set_extruder(i, config);
+    unsigned int current = start;
+    for (size_t li = 0; li < orders.size(); ++li) {
+        const float z = 0.2f * float(li + 1);
+        for (unsigned int tool : lz[li])
+            if (tool != current) {
+                t.wt->plan_local_z_toolchange(z, 0.2f, current, tool, lz_purge);
+                current = tool;
+            }
+        t.wt->plan_toolchange(z, 0.2f, current, current);
+        for (unsigned int tool : orders[li])
+            if (tool != current) {
+                t.wt->plan_toolchange(z, 0.2f, current, tool, purge);
+                current = tool;
+            }
+        t.height = z;
+    }
+    t.wt->generate(t.layers, t.local_z);
     return t;
 }
 
@@ -118,12 +157,29 @@ std::vector<std::vector<unsigned int>> alternating(size_t layers)
     return out;
 }
 
+// Every layer's Local-Z results (D6), then its nominal ones.
 std::string all_gcode(const Tower &t)
 {
     std::string out;
-    for (const auto &layer : t.layers)
-        for (const WipeTower::ToolChangeResult &tcr : layer)
+    for (size_t li = 0; li < t.layers.size(); ++li) {
+        if (li < t.local_z.size())
+            for (const WipeTower::ToolChangeResult &tcr : t.local_z[li])
+                out += tcr.gcode;
+        for (const WipeTower::ToolChangeResult &tcr : t.layers[li])
             out += tcr.gcode;
+    }
+    return out;
+}
+
+// A layer's results in print order: the Local-Z ones, then the nominal ones.
+std::vector<const WipeTower::ToolChangeResult *> layer_tcrs(const Tower &t, size_t li)
+{
+    std::vector<const WipeTower::ToolChangeResult *> out;
+    if (li < t.local_z.size())
+        for (const WipeTower::ToolChangeResult &tcr : t.local_z[li])
+            out.push_back(&tcr);
+    for (const WipeTower::ToolChangeResult &tcr : t.layers[li])
+        out.push_back(&tcr);
     return out;
 }
 
@@ -219,8 +275,8 @@ void require_purges_in_bands(const Tower &t, const std::vector<int> &category_of
     const Vec2f                                 offset = t.wt->get_rib_offset();
     size_t                                      checked = 0, fills = 0;
     for (size_t li = 0; li < t.layers.size(); ++li)
-        for (const WipeTower::ToolChangeResult &tcr : t.layers[li])
-            for (const Seg &s : extrusions(tcr)) {
+        for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, li))
+            for (const Seg &s : extrusions(*tcr)) {
                 const float ya = s.a.y() - offset.y(), yb = s.b.y() - offset.y();
                 if (s.section == "cooling") {
                     // SEMM cooling moves (nothing leaves the nozzle) run one ram step past the ram: they may cross into the
@@ -313,12 +369,30 @@ TEST_CASE("Material blocks: one category, or the key off, is today's tower", "[W
         REQUIRE_FALSE(off.wt->material_blocks_active());
         REQUIRE(all_gcode(off).find("MATERIAL BAND") == std::string::npos);
     }
-    SECTION("Local-Z tool changes fall back (D6)")
+    SECTION("Local-Z tool changes are banded (D6 follow-up); one category with them is today's tower")
     {
         const Tower off = build(toolchanger_config({ "PLA", "PETG" }, false), orders, 5);
         const Tower on  = build(toolchanger_config({ "PLA", "PETG" }, true), orders, 5);
-        REQUIRE_FALSE(on.wt->material_blocks_active());
-        REQUIRE(all_gcode(on) == all_gcode(off));
+        REQUIRE_FALSE(off.wt->material_blocks_active());
+        REQUIRE(all_gcode(off).find("MATERIAL BAND") == std::string::npos);
+        REQUIRE(on.wt->material_blocks_active());
+        REQUIRE(on.local_z[5].size() == 2);
+        require_purges_in_bands(on, { 100, 300 });
+        const Tower one_off = build(toolchanger_config({ "PLA", "PLA" }, false), orders, 5);
+        const Tower one_on  = build(toolchanger_config({ "PLA", "PLA" }, true), orders, 5);
+        REQUIRE_FALSE(one_on.wt->material_blocks_active());
+        REQUIRE(all_gcode(one_on) == all_gcode(one_off));
+    }
+    SECTION("Local-Z tool changes with no sparse layers keep today's tower")
+    {
+        DynamicPrintConfig on  = toolchanger_config({ "PLA", "PETG" }, true);
+        DynamicPrintConfig off = toolchanger_config({ "PLA", "PETG" }, false);
+        on.set_key_value("wipe_tower_no_sparse_layers", new ConfigOptionBool(true));
+        off.set_key_value("wipe_tower_no_sparse_layers", new ConfigOptionBool(true));
+        const Tower t_on  = build(on, orders, 5);
+        const Tower t_off = build(off, orders, 5);
+        REQUIRE_FALSE(t_on.wt->material_blocks_active());
+        REQUIRE(all_gcode(t_on) == all_gcode(t_off));
     }
     // PR 2: the modes PR 1 left on today's plan (D11) are banded now; with the key off they are today's tower, and with
     // one category the key changes nothing in them either.
@@ -1533,4 +1607,312 @@ TEST_CASE("Material blocks (D8): with the key off or one category the interface 
     REQUIRE(on.wt->material_blocks_active());
     CHECK(interface_changes(on) == 0);
     CHECK(slow_rows(on.wt->material_blocks_substrates()) == 0);
+}
+
+// ---- D6 follow-up: Local-Z / mixed colour sublayer tool changes are banded ----
+
+namespace {
+
+// Every fill row (a grid row along X, the band fills) inside a band is laid by a filament of that band's category: the
+// band is one material all the way up, when every category is loaded on every layer (fill rule 1).
+void require_fills_pure(const Tower &t, const std::vector<int> &category_of_tool)
+{
+    const std::vector<WipeTower2::MaterialBand> bands  = t.wt->material_bands();
+    const Vec2f                                 offset = t.wt->get_rib_offset();
+    size_t                                      rows   = 0;
+    for (size_t li = 0; li < t.layers.size(); ++li)
+        for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, li))
+            for (const Seg &s : extrusions(*tcr)) {
+                if (s.section != "grid" || std::abs(s.a.y() - s.b.y()) > 1e-3f || std::abs(s.a.x() - s.b.x()) < 5.f)
+                    continue;
+                const float y = s.a.y() - offset.y();
+                for (const WipeTower2::MaterialBand &band : bands)
+                    if (y > band.y_min + 0.1f && y < band.y_max - 0.1f) {
+                        CAPTURE(li, y, s.tool, band.category);
+                        REQUIRE(category_of_tool[s.tool] == band.category);
+                        ++rows;
+                    }
+            }
+    REQUIRE(rows > 0);
+}
+
+// Two filaments, n layers. lz: each layer's Local-Z passes; orders: its nominal ones (build_with_local_z()).
+struct LocalZPlan
+{
+    std::vector<std::vector<unsigned int>> lz, orders;
+    size_t                                 lz_changes_per_layer = 0;
+};
+
+// A Ratio row on two heads covering the layer: the two passes start with the loaded filament, one Local-Z change per
+// layer and no nominal one.
+LocalZPlan ratio_plan(size_t n)
+{
+    LocalZPlan   p;
+    unsigned int loaded = 0;
+    for (size_t li = 0; li < n; ++li) {
+        const unsigned int other = 1 - loaded;
+        p.lz.push_back({ loaded, other });
+        p.orders.push_back({ other });
+        loaded = other;
+    }
+    p.lz_changes_per_layer = 1;
+    return p;
+}
+
+// Local-Z passes there and back (A -> B -> A), then the layer's plain part in the other filament (a nominal A -> B).
+LocalZPlan ratio_then_nominal_plan(size_t n)
+{
+    LocalZPlan   p;
+    unsigned int loaded = 0;
+    for (size_t li = 0; li < n; ++li) {
+        const unsigned int other = 1 - loaded;
+        p.lz.push_back({ loaded, other, loaded });
+        p.orders.push_back({ loaded, other });
+        loaded = other;
+    }
+    p.lz_changes_per_layer = 2;
+    return p;
+}
+
+} // namespace
+
+TEST_CASE("Material blocks (D6): Local-Z changes purge and fill in their bands", "[WipeTower2][Blocks][LocalZ]")
+{
+    const char *wall = GENERATE("rectangle", "rib");
+    const bool  then_nominal = GENERATE(false, true);
+    CAPTURE(wall, then_nominal);
+    const LocalZPlan plan = then_nominal ? ratio_then_nominal_plan(10) : ratio_plan(10);
+
+    const Tower off = build_with_local_z(toolchanger_config({ "PLA", "PETG" }, false, wall), plan.lz, plan.orders);
+    REQUIRE_FALSE(off.wt->material_blocks_active());
+    REQUIRE(all_gcode(off).find("MATERIAL BAND") == std::string::npos);
+
+    const Tower t = build_with_local_z(toolchanger_config({ "PLA", "PETG" }, true, wall), plan.lz, plan.orders);
+    REQUIRE(t.wt->material_blocks_active());
+    REQUIRE(t.local_z.size() == t.layers.size());
+    // Every Local-Z change keeps its own result, in plan order, starting from the filament the previous one left (what
+    // WipeTowerIntegration::tool_change() matches it by); a fill merged in front keeps the start filament.
+    for (size_t li = 0; li < t.layers.size(); ++li) {
+        CAPTURE(li);
+        REQUIRE(t.local_z[li].size() == plan.lz_changes_per_layer);
+        for (size_t k = 0; k < t.local_z[li].size(); ++k) {
+            REQUIRE(t.local_z[li][k].initial_tool == int(plan.lz[li][k]));
+            REQUIRE(t.local_z[li][k].new_tool == int(plan.lz[li][k + 1]));
+        }
+        REQUIRE_FALSE(t.layers[li].empty());
+    }
+    // The splits (each filament rams a little) put the ram in the old band and the wipe in the new one, Local-Z or not.
+    REQUIRE(all_gcode(t).find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+    require_purges_in_bands(t, { 100, 300 });
+    require_bands_stable(t);
+    // Both filaments load on every layer, so every band is filled by its own material (rule 1) and every purge lands on
+    // its own material (D8: no slow first row).
+    require_fills_pure(t, { 100, 300 });
+    CHECK(slow_rows(t.wt->material_blocks_substrates()) == 0);
+    // The substrates list the Local-Z changes first.
+    const auto subs = t.wt->material_blocks_substrates();
+    REQUIRE(subs.size() == t.layers.size());
+    for (size_t li = 0; li < subs.size(); ++li)
+        REQUIRE(subs[li].size() == plan.lz_changes_per_layer + (then_nominal ? 1 : 0));
+}
+
+TEST_CASE("Material blocks (D6): a Local-Z purge on another material's fill starts slowly", "[WipeTower2][Blocks][LocalZ]")
+{
+    // PETG is absent on layers 2-4 (PLA fills its band there); layer 5 brings it back through a Local-Z pass.
+    const std::vector<std::vector<unsigned int>> lz     = { {}, {}, {}, {}, {}, { 0, 1, 0 }, {}, {} };
+    const std::vector<std::vector<unsigned int>> orders = { { 0, 1 }, { 1, 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0, 1 }, { 1, 0 } };
+    const Tower t = build_with_local_z(toolchanger_config({ "PLA", "PETG" }, true), lz, orders);
+    REQUIRE(t.wt->material_blocks_active());
+    const auto s = t.wt->material_blocks_substrates();
+    REQUIRE(s[5].size() == 2);
+    // Layer 5's Local-Z PETG purge lands on PLA's fill of the PETG band: slow. Its PLA purge lands on PLA.
+    CHECK(s[5][0].tool == 0);
+    CHECK(s[5][0].slow);
+    CHECK_FALSE(s[5][1].slow);
+    CHECK(slow_rows(s) == 1);
+    require_purges_in_bands(t, { 100, 300 });
+}
+
+namespace {
+
+// MixedFilamentManager's auto-generated pairs are a process-wide switch: off for a test, restored after it.
+struct BlocksAutoGenerateOff
+{
+    bool saved { MixedFilamentManager::auto_generate_enabled() };
+    BlocksAutoGenerateOff() { MixedFilamentManager::set_auto_generate_enabled(false); }
+    ~BlocksAutoGenerateOff() { MixedFilamentManager::set_auto_generate_enabled(saved); }
+};
+
+
+// The toolchanger above with a mixed colour sublayer row of filaments 1 and 2 (30 % of 2), as
+// test_mixed_sublayer_slice.cpp's tower case sets it up. The row's two heads are separate nozzles, so a Ratio layer's
+// pass changes are planned on the Type 2 tower as Local-Z tool changes. The row is filament types.size() + 1.
+DynamicPrintConfig sublayer_tower_config(const std::vector<std::string> &types, bool blocks)
+{
+    const size_t       n      = types.size();
+    DynamicPrintConfig config = toolchanger_config(types, blocks);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = std::vector<double>(n, 1.75);
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = std::vector<double>(n, 0.4);
+    config.option<ConfigOptionFloats>("min_layer_height")->values  = std::vector<double>(n, 0.04);
+    config.option<ConfigOptionFloats>("wipe_tower_x")->values      = { 15. };
+    config.option<ConfigOptionFloats>("wipe_tower_y")->values      = { 15. };
+    for (const char *key : { "line_width", "initial_layer_line_width", "outer_wall_line_width", "inner_wall_line_width",
+                             "top_surface_line_width", "sparse_infill_line_width", "internal_solid_infill_line_width" })
+        if (auto *opt = config.option<ConfigOptionFloatOrPercent>(key); opt != nullptr) {
+            opt->value   = 0.42;
+            opt->percent = false;
+        }
+    config.set_deserialize_strict({
+        { "use_relative_e_distances", "1" },
+        { "enable_mixed_color_sublayer", "1" },
+        { "dithering_local_z_mode", "0" },
+        { "wipe_tower_type", "type2" },
+        { "precise_z_height", "1" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+    });
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 30, config.option<ConfigOptionStrings>("filament_colour")->values);
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    return config;
+}
+
+// A 10 x 10 x 4 mm cube painted all over with the mixed row and, with plain_filament > 0, a plain 10 x 10 x 4 mm cube in
+// that filament next to it; sliced, returns the G-code.
+std::string slice_sublayer_cubes(Print &print, Model &model, const DynamicPrintConfig &config, int mixed_state, int plain_filament)
+{
+    ModelObject *object = model.add_object();
+    object->name        = "mixed_cube";
+    ModelVolume *v      = object->add_volume(TriangleMesh(its_make_cube(10., 10., 4.)));
+    v->config.set("extruder", 1);
+    TriangleSelector selector(v->mesh());
+    for (int f = 0; f < int(v->mesh().its.indices.size()); ++f)
+        selector.set_facet(f, EnforcerBlockerType(mixed_state));
+    REQUIRE(v->mmu_segmentation_facets.set(selector));
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    if (plain_filament > 0) {
+        ModelObject *plain = model.add_object();
+        plain->name        = "plain_cube";
+        plain->add_volume(TriangleMesh(its_make_cube(10., 10., 4.)));
+        plain->volumes.front()->config.set("extruder", plain_filament);
+        plain->add_instance()->set_offset(Vec3d(130., 100., 0.));
+        plain->ensure_on_bed();
+    }
+    // A second apply, as the wipe tower tests do: the first one can still see one filament and drop the tower.
+    print.apply(model, config);
+    print.apply(model, config);
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+    REQUIRE(print.has_wipe_tower());
+    return gcode;
+}
+
+// Every ram, load and wipe extrusion of the sliced tower (nominal and Local-Z results), by adhesiveness category: its Y
+// range in the tower frame, beads included.
+struct YRange
+{
+    float  lo = 1e9f, hi = -1e9f;
+    size_t n  = 0;
+};
+std::map<int, YRange> purge_y_ranges(const WipeTowerData &data, const std::vector<int> &category_of_tool)
+{
+    std::map<int, YRange> out;
+    auto add = [&](const std::vector<std::vector<WipeTower::ToolChangeResult>> &layers) {
+        for (const auto &layer : layers)
+            for (const WipeTower::ToolChangeResult &tcr : layer)
+                for (const Seg &s : extrusions(tcr))
+                    if ((s.section == "ram" || s.section == "wipe" || s.section == "load") && s.tool < category_of_tool.size()) {
+                        YRange &r = out[category_of_tool[s.tool]];
+                        r.lo      = std::min({ r.lo, s.a.y() - 0.5f * s.width, s.b.y() - 0.5f * s.width });
+                        r.hi      = std::max({ r.hi, s.a.y() + 0.5f * s.width, s.b.y() + 0.5f * s.width });
+                        ++r.n;
+                    }
+    };
+    add(data.tool_changes);
+    add(data.local_z_tool_changes);
+    return out;
+}
+
+bool ranges_apart(const YRange &a, const YRange &b) { return a.hi <= b.lo + 0.02f || b.hi <= a.lo + 0.02f; }
+
+size_t local_z_results(const WipeTowerData &data)
+{
+    size_t n = 0;
+    for (const auto &layer : data.local_z_tool_changes)
+        n += layer.size();
+    return n;
+}
+
+bool has_banded_local_z(const WipeTowerData &data)
+{
+    for (const auto &layer : data.local_z_tool_changes)
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            if (tcr.gcode.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos)
+                return true;
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Material blocks (D6): slicing mixed colour sublayer cubes", "[WipeTower2][Blocks][LocalZ][Slice]")
+{
+    const BlocksAutoGenerateOff auto_generate_off;
+
+    SECTION("A PLA + PETG row: the Local-Z purges are banded, each material in its own band")
+    {
+        // The GUI allows a row of two types (the CLI refuses it).
+        Print             print_on, print_off;
+        Model             model_on, model_off;
+        const std::string on  = slice_sublayer_cubes(print_on, model_on, sublayer_tower_config({ "PLA", "PETG" }, true), 3, 0);
+        const std::string off = slice_sublayer_cubes(print_off, model_off, sublayer_tower_config({ "PLA", "PETG" }, false), 3, 0);
+        const WipeTowerData &d_on = print_on.wipe_tower_data(), &d_off = print_off.wipe_tower_data();
+        REQUIRE(local_z_results(d_on) > 0);
+        REQUIRE(local_z_results(d_off) == local_z_results(d_on));
+        REQUIRE(on.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+        REQUIRE(off.find("; CP TOOLCHANGE MATERIAL BAND") == std::string::npos);
+        REQUIRE(has_banded_local_z(d_on));
+
+        // Every PLA purge and every PETG purge, beads included, on its own side of the tower: the bands do not meet.
+        // Without the key they share the tower.
+        std::map<int, YRange> r_on = purge_y_ranges(d_on, { 100, 300 }), r_off = purge_y_ranges(d_off, { 100, 300 });
+        REQUIRE(r_on[100].n > 0);
+        REQUIRE(r_on[300].n > 0);
+        CAPTURE(r_on[100].lo, r_on[100].hi, r_on[300].lo, r_on[300].hi, r_off[100].lo, r_off[100].hi, r_off[300].lo, r_off[300].hi);
+        CHECK(ranges_apart(r_on[100], r_on[300]));
+        CHECK_FALSE(ranges_apart(r_off[100], r_off[300]));
+
+        // The pre-slice footprint estimate still covers the banded tower here (one Local-Z change per layer).
+        const WipeTowerFootprint est =
+            estimate_wipe_tower_footprint(sublayer_tower_config({ "PLA", "PETG" }, true), WipeTowerType::Type2, { 0, 1 }, 0.2, 4.);
+        CAPTURE(d_on.depth, d_off.depth, est.depth);
+        CHECK(d_on.depth <= est.depth + 1e-3);
+    }
+    SECTION("A PLA + PLA row next to a PETG cube: Local-Z purges in the PLA band, PETG in its own")
+    {
+        Print             print_on, print_off;
+        Model             model_on, model_off;
+        const std::string on  = slice_sublayer_cubes(print_on, model_on, sublayer_tower_config({ "PLA", "PLA", "PETG" }, true), 4, 3);
+        const std::string off = slice_sublayer_cubes(print_off, model_off, sublayer_tower_config({ "PLA", "PLA", "PETG" }, false), 4, 3);
+        const WipeTowerData &d_on = print_on.wipe_tower_data(), &d_off = print_off.wipe_tower_data();
+        REQUIRE(local_z_results(d_on) > 0);
+        REQUIRE(local_z_results(d_off) == local_z_results(d_on));
+        REQUIRE(on.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+        std::map<int, YRange> r_on = purge_y_ranges(d_on, { 100, 100, 300 }), r_off = purge_y_ranges(d_off, { 100, 100, 300 });
+        REQUIRE(r_on[100].n > 0);
+        REQUIRE(r_on[300].n > 0);
+        CAPTURE(r_on[100].lo, r_on[100].hi, r_on[300].lo, r_on[300].hi, r_off[100].lo, r_off[100].hi, r_off[300].lo, r_off[300].hi);
+        CHECK(ranges_apart(r_on[100], r_on[300]));
+        CHECK_FALSE(ranges_apart(r_off[100], r_off[300]));
+    }
+    SECTION("A PLA + PLA row: the key changes nothing but its config line")
+    {
+        Print             print_on, print_off;
+        Model             model_on, model_off;
+        const std::string on  = slice_sublayer_cubes(print_on, model_on, sublayer_tower_config({ "PLA", "PLA" }, true), 3, 0);
+        const std::string off = slice_sublayer_cubes(print_off, model_off, sublayer_tower_config({ "PLA", "PLA" }, false), 3, 0);
+        REQUIRE(local_z_results(print_on.wipe_tower_data()) > 0);
+        REQUIRE(on.find("; wipe_tower_material_blocks = 1") != std::string::npos);
+        REQUIRE(without_config(on) == without_config(off));
+    }
 }
