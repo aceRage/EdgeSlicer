@@ -47,7 +47,8 @@ struct HelperImport
 };
 
 // Each Run reports where orca.host.ui got to: the error text of every call it tried.
-std::string ui_plugin_source(const std::string& name)
+// Capability names are unique across plugins: each fixture names its own.
+std::string ui_plugin_source(const std::string& name, const std::string& cap = "Probe")
 {
     return R"PY(# /// script
 # requires-python = ">=3.12"
@@ -67,7 +68,7 @@ def attempt(fn):
 
 class Probe(orca.script.ScriptPluginCapabilityBase):
     def get_name(self):
-        return "Probe"
+        return ")PY" + cap + R"PY("
     def execute(self):
         parts = [
             "window=" + attempt(lambda: orca.host.ui.create_window("<p>x</p>", title="t", on_message=lambda m: None)),
@@ -102,13 +103,13 @@ bool load_and_wait(PluginManager& manager, const std::string& plugin_key, std::s
     return manager.wait_for_plugin_load(plugin_key, std::chrono::seconds(150), error);
 }
 
-ScriptCompletion run_probe(PluginManager& manager, const std::string& plugin_key)
+ScriptCompletion run_probe(PluginManager& manager, const std::string& plugin_key, const std::string& cap = "Probe")
 {
     std::mutex              mutex;
     std::condition_variable cv;
     bool                    done = false;
     ScriptCompletion        completion;
-    auto launch = manager.launch_script_capability(plugin_key, "Probe", [&](const ScriptCompletion& c) {
+    auto launch = manager.launch_script_capability(plugin_key, cap, [&](const ScriptCompletion& c) {
         std::lock_guard<std::mutex> lock(mutex);
         completion = c;
         done       = true;
@@ -215,7 +216,7 @@ TEST_CASE("UI bridge: each plugin keeps its own helper", "[PluginUiBridge][Plugi
     HelperImport  helper_import;
     ScopedDataDir data_dir_guard("plugin-ui-slots");
     write_plugin(data_dir_guard, "UiBridge_A", ui_plugin_source("UiBridge A"));
-    write_plugin(data_dir_guard, "UiBridge_B", ui_plugin_source("UiBridge B"));
+    write_plugin(data_dir_guard, "UiBridge_B", ui_plugin_source("UiBridge B", "ProbeB"));
     PluginManager& manager = PluginManager::instance();
     manager.discover_plugins(/*async=*/false, /*clear=*/true);
     std::string error;
@@ -224,9 +225,9 @@ TEST_CASE("UI bridge: each plugin keeps its own helper", "[PluginUiBridge][Plugi
 
     PluginHostClient::reset_spawn_count_for_testing();
     const std::string a1 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
-    const std::string b1 = field(run_probe(manager, "UiBridge_B").result.message, "pid");
+    const std::string b1 = field(run_probe(manager, "UiBridge_B", "ProbeB").result.message, "pid");
     const std::string a2 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
-    const std::string b2 = field(run_probe(manager, "UiBridge_B").result.message, "pid");
+    const std::string b2 = field(run_probe(manager, "UiBridge_B", "ProbeB").result.message, "pid");
     REQUIRE_FALSE(a1.empty());
     REQUIRE_FALSE(b1.empty());
     CHECK(a1 != b1);
@@ -239,7 +240,7 @@ TEST_CASE("UI bridge: each plugin keeps its own helper", "[PluginUiBridge][Plugi
     REQUIRE(load_and_wait(manager, "UiBridge_A", error));
     const std::string a3 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
     CHECK(a3 != a1);
-    CHECK(field(run_probe(manager, "UiBridge_B").result.message, "pid") == b1);
+    CHECK(field(run_probe(manager, "UiBridge_B", "ProbeB").result.message, "pid") == b1);
     manager.unload_plugin("UiBridge_A");
     manager.unload_plugin("UiBridge_B");
 }
