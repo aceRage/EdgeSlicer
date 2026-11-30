@@ -184,7 +184,7 @@ public:
     wxTextCtrl*         m_input_description {nullptr};
     ComboBox*           m_combo_license {nullptr};
     bool Show(bool show) override;
-    void                init_license_list();
+    void                init_license_list(const std::string &stored = {});
     void                on_input_enter_designer(wxCommandEvent &evt);
     void                on_input_enter_model(wxCommandEvent &evt);
     void                on_input_enter_description(wxCommandEvent &evt);

@@ -15,17 +15,42 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace Slic3r {
 
+// Every undirected edge used by exactly two faces and no face repeating a vertex index: the topology is already
+// in the indices, and welding by position could only change it.
+static bool cs_closed_by_indices(const indexed_triangle_set &its)
+{
+    if (its.indices.empty()) return false;
+    std::unordered_map<uint64_t, int> use;
+    use.reserve(its.indices.size() * 2);
+    for (const Vec3i32 &t : its.indices) {
+        if (t[0] == t[1] || t[1] == t[2] || t[2] == t[0]) return false;
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t a = uint32_t(t[i]), b = uint32_t(t[(i + 1) % 3]);
+            ++use[a < b ? (uint64_t(a) << 32) | b : (uint64_t(b) << 32) | a];
+        }
+    }
+    for (const auto &[e, n] : use)
+        if (n != 2) return false;
+    return true;
+}
+
 ColorPatches extract_color_patches(const indexed_triangle_set &mesh_in, const TriangleSelector::TriangleSplittingData &paint)
 {
     // Weld exact duplicates so index adjacency (what TriangleSelector uses for T-joint resolution) sees the
     // real topology. its_merge_vertices keeps face order, so the paint's facet indexing stays valid.
+    // A mesh already closed by its indices is taken as it is. A piece an earlier Paint Split exported from Manifold
+    // is closed that way, but it keeps vertices Manifold held apart in doubles that round to one float; welding
+    // those pinches it into zero-area faces and edges used four times ("not watertight"), so an already-split body
+    // could not be split again. paint_split_repair() skips the weld for the same reason.
     indexed_triangle_set mesh = mesh_in;
-    its_merge_vertices(mesh);
+    if (!cs_closed_by_indices(mesh))
+        its_merge_vertices(mesh);
     if (its_num_open_edges(mesh) != 0)
         throw ColorSplitError("The part is not watertight; repair it before splitting by colour.");
 
