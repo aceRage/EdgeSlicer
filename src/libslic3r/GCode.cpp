@@ -3684,6 +3684,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     }
 #endif
 
+    log_memory_step("export: layers written (before the G-code processor)");
     BOOST_LOG_TRIVIAL(debug) << "Start processing gcode, " << log_memory_info();
     // Post-process the G-code to update time stamps.
 
@@ -3787,6 +3788,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         }
     }
 
+    log_memory_step("export: before GCodeProcessor::finalize");
     m_processor.finalize(true);
     // EdgeSlicer: check-only head clearance pass. Returns at once unless an object is Z contoured or
     // has curved tops on. On a curved-tops print a contact is an error: no G-code file is left behind.
@@ -3796,6 +3798,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         boost::nowide::remove(path_tmp.c_str());
         throw;
     }
+    log_memory_step("export: after GCodeProcessor::finalize");
     //    DoExport::update_print_estimated_times_stats(m_processor, print->m_print_statistics);
     DoExport::update_print_estimated_stats(m_processor, m_writer.extruders(), print->m_print_statistics, print->config());
     if (result != nullptr) {

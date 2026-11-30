@@ -491,6 +491,19 @@ static const t_config_enum_values s_keys_map_SupportFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
 
+static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
+    { "off",  sfwOff  },
+    { "auto", sfwAuto },
+    { "full", sfwFull }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallsMode)
+
+static const t_config_enum_values s_keys_map_SupportFinWallCutouts = {
+    { "none",    sfwcNone    },
+    { "diamond", sfwcDiamond }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinWallCutouts)
+
 // Bambu Studio 02.09.01.70 PrintConfig.cpp:929-942.
 static const t_config_enum_values s_keys_map_ReduceInfillRetractionMode = {
     { "Disabled", rirDisabled },
@@ -9942,6 +9955,62 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
+    // Overhang fin walls (Support/FinWalls.hpp). Credit: Support Fins (gittrahan/support-fins, printfins.com, MIT).
+    def = this->add("support_fin_walls", coEnum);
+    def->label = L("Fin walls under overhangs");
+    def->category = L("Support");
+    def->tooltip = L("Thin breakaway walls that stand on the build plate under an overhang, in rows across it and along "
+                     "its free edge, their tops one fin gap under its underside. Where a wall meets a sloped underside "
+                     "from the side it gets one-layer tines, like the support fins. The overhangs the walls hold get no "
+                     "other support; supports, when on, still cover the rest. Printed with the support filament, speed "
+                     "and line width; Enable supports does not need to be on. Not with a raft. The fin thickness, gap "
+                     "and tine settings apply to the walls too, and the gap under the overhang is rounded up to whole "
+                     "layers (0.28 mm at 0.28 mm layers).\n\n"
+                     "Off: no walls.\n"
+                     "Auto: walls standing on the build plate under the overhangs they can reach.\n"
+                     "Full: also walls standing on the part's own top surfaces (one fin gap above them, in whole "
+                     "layers), short walls under small overhangs and fill rows under whatever Auto left bare, so the "
+                     "part should need no other support. Holes and slots narrower than 6 mm get no walls, since a "
+                     "wall inside one cannot be pulled out.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportFinWallsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("full");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Full"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
+
+    def = this->add("support_fin_wall_spacing", coFloat);
+    def->label = L("Fin wall spacing");
+    def->category = L("Support");
+    def->tooltip = L("Largest distance between neighbouring fin walls under an overhang. The overhang bridges between them.");
+    def->sidetext = L("mm");
+    def->min = 3.;
+    def->max = 30.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10.));
+
+    // Cutouts through the fin walls (FinWalls.hpp). Credit: Support Fins (gittrahan/support-fins, printfins.com, MIT).
+    def = this->add("support_fin_wall_cutouts", coEnum);
+    def->label = L("Fin wall cutouts");
+    def->category = L("Support");
+    def->tooltip = L("Windows through the fin walls, to save filament and make the walls easier to break away.\n\n"
+                     "None: solid walls.\n"
+                     "Diamond: diamond windows 3 to 6 mm wide through walls with room for them. Each window's roof "
+                     "rises at 60 degrees, so it prints without bridging. Solid rails stay along the foot and under "
+                     "the top (1.2 mm each), 2 mm posts at the wall's ends and corners and 1.6 mm webs between the "
+                     "windows. Walls too short or too low for a 3 mm window stay solid, and no window is cut near a "
+                     "tine.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportFinWallCutouts>::get_enum_values();
+    def->enum_values.push_back("none");
+    def->enum_values.push_back("diamond");
+    def->enum_labels.push_back(L("None"));
+    def->enum_labels.push_back(L("Diamond"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportFinWallCutouts>(sfwcNone));
+
     // FDM hollowing: an even-thickness shell around an empty cavity (FDMHollowing.hpp).
     def = this->add("hollow_interior", coBool);
     def->label = L("Hollow interior");
@@ -14985,6 +15054,21 @@ CLIMiscConfigDef::CLIMiscConfigDef()
                      "(project) or the printer default.");
     def->cli_params = "textured_pei";
     def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("memory_mode", coString);
+    def->label = L("Memory mode");
+    def->tooltip = L("Memory use while slicing: auto, normal or low. Low RAM keeps less in memory and slices with fewer "
+                     "threads at once; the G-code is the same. Auto is Low RAM on PCs with 8 GB of RAM or less. Default: auto.");
+    def->cli_params = "low";
+    def->set_default_value(new ConfigOptionString("auto"));
+
+    def = this->add("max_slicing_threads", coInt);
+    def->label = L("Maximum slicing threads");
+    def->tooltip = L("Cap the number of threads that slice at once, whatever the memory mode (0: no cap). "
+                     "For testing that the thread count leaves the G-code alone.");
+    def->cli_params = "2";
+    def->min = 0;
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("allow_multicolor_oneplate", coBool);
     def->label = L("Allow multiple colors on one plate");

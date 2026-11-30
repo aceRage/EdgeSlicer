@@ -352,6 +352,7 @@ set(lisbslic3r_sources
     Format/AssembleList.hpp
     Format/bbs_3mf.cpp
     Format/bbs_3mf.hpp
+    Format/LazyFaceStrings.hpp
     Format/BambuExport.cpp
     Format/BambuExport.hpp
     Format/BambuKeyAliases.cpp
@@ -645,6 +646,8 @@ set(lisbslic3r_sources
     PrintApply.cpp
     PrintBase.cpp
     MemoryGuardPolicy.hpp
+    MemoryMode.cpp
+    MemoryMode.hpp
     PrintBase.hpp
     SlicingStatusCollector.hpp
     PrintConfig.cpp
@@ -751,6 +754,8 @@ set(lisbslic3r_sources
     Support/SupportLayerAt.hpp
     Support/Fins.cpp
     Support/Fins.hpp
+    Support/FinWalls.cpp
+    Support/FinWalls.hpp
     Support/FinBake.cpp
     Support/FinBake.hpp
     Support/FinMesh.cpp

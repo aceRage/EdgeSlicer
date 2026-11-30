@@ -45,6 +45,7 @@
 #include "../SLA/SupportPoint.hpp"
 
 #include <functional>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -289,13 +290,19 @@ struct Rib
     double top_z     = 0.;  // the flat top, mm (the stabilizer frame's slicing heights)
     double thickness = RIB_BASE_THICKNESS;
     bool   painted   = false;
+    // Where another island of the part stands further out on the centre line (below top_z), mm along it:
+    // the rib ends the gap short of it. Infinite when there is none.
+    double stop      = std::numeric_limits<double>::max();
+    // The painted spots the rib serves: their contact height (the stabilizer frame's slicing height) and
+    // position. A rib that breaks off below a spot's contact does not reach it.
+    std::vector<std::pair<double, Vec3d>> spots;
 
     Vec2d  perp() const { return Vec2d(-dir.y(), dir.x()); }
     Vec2d  at(double t) const { return origin + dir * t; }
     // The rib's depth beyond the gap at height z: rib_bed_depth at the bed down to RIB_TOP_DEPTH at top_z.
     double depth_at(double z) const;
     // Its outer end at height z, along the centre line.
-    double outer_at(double z) const { return edge + gap + depth_at(z); }
+    double outer_at(double z) const { return std::min(edge + gap + depth_at(z), stop - gap); }
 };
 
 // One object layer of ribs: the wall sections and the tines (one-bead paths, with their footprints).
@@ -352,6 +359,12 @@ struct PlanReport
     // Tines left out: the opening wider than a tine bridges, no part in front of the rib, or (live)
     // other support printing there.
     size_t rib_tines_skipped = 0;
+    // Live only: ribs refused for the object (a raft: they would stand on it, not on the bed), ribs left
+    // with nothing printed on the first layer once other support is kept out, and how far the ribs reach
+    // beyond the object's own footprint (its outline's bounding box), mm.
+    bool   ribs_refused_raft    = false;
+    size_t ribs_lost            = 0;
+    double rib_beyond_footprint = 0.;
 };
 
 // --- v2 pillar geometry (shared by the live slicer and the bake) ---
@@ -435,9 +448,13 @@ std::vector<size_t> rib_tine_layers(const std::vector<LayerOutline> &layers, con
 // The ribs' sections at the layers. Each layer of a rib stands on the one below grown by at most the
 // height between them (45 degrees), keeps the rib gap off the part on its layer and on the layers up to
 // the gap above, and on a tine layer gets a tine across the gap. `report` (may be null) gets
-// ribs_standing, rib_tines and rib_tines_skipped.
+// ribs_standing, ribs_lost, rib_tines and rib_tines_skipped, and the painted spots a rib breaks off below
+// as unreachable. `obstacles` (may be null; one entry per layer) is what other support prints there: it is
+// cut from the printed sections (the rib's shape above still stands on it) and a tine meeting it is
+// skipped.
 std::vector<RibSlice> slice_ribs(const std::vector<LayerOutline> &layers, const StabilizerSettings &settings, const Plan &plan,
-                                 PlanReport *report, const std::function<void()> &throw_if_canceled);
+                                 PlanReport *report, const std::function<void()> &throw_if_canceled,
+                                 const std::vector<ExPolygons> *obstacles = nullptr);
 
 // The struts' cross-sections at the layers, completed into a plan first (complete_plan), clipped by
 // the part's outline (grown by the tip gap): one entry per layer, the areas that print as stabilizer.

@@ -1075,3 +1075,37 @@ TEST_CASE("[RemoteEvents] a Klipper cancel is ended=cancelled until the next job
     d.poll(pr("printing", "next.gcode", "printing"), 5000);
     CHECK(ended_now(d, pr("printing", "next.gcode", "printing")).empty());
 }
+
+// ---- A2L "Studio / Suite is not compatible" advisory: on the Device page, never a push ----
+//
+// A2L firmware 01.01.06.00 raises HMS 0500050000010031 as a FATAL every few minutes while prints
+// still run. snapshot_bambu picks its push code through first_push_hms_code, so the advisory
+// gives the printer no error_code, while any other FATAL still does.
+
+namespace {
+// What snapshot_bambu does with the FATAL/SERIOUS HMS codes the printer holds.
+PrinterState from_hms(const std::vector<std::string>& codes)
+{
+    PrinterState p = pr("printing");
+    const std::string c = first_push_hms_code(codes);
+    if (!c.empty()) p = with_code(p, c);
+    p.error_is_hms = !c.empty();
+    return p;
+}
+} // namespace
+
+TEST_CASE("[RemoteEvents] the A2L compatibility advisory makes no push but another FATAL does", "[RemoteEvents]")
+{
+    const std::string advisory = "0500050000010031", other = "0701220000010025";
+    REQUIRE(is_push_suppressed_hms(advisory));
+    REQUIRE_FALSE(is_push_suppressed_hms(other));
+    REQUIRE(first_push_hms_code({ advisory }).empty());
+    REQUIRE(first_push_hms_code({ advisory, other }) == other);
+
+    Driver d;
+    REQUIRE(d.poll(pr("printing")).empty()); // seeding
+    // The advisory alone, raised again and again: no error event at all.
+    for (int i = 0; i < 4; ++i) REQUIRE(count_of(d.poll(from_hms({ advisory })), "error") == 0);
+    // A real FATAL sitting behind it still notifies.
+    REQUIRE(count_of(d.poll(from_hms({ advisory, other })), "error") == 1);
+}

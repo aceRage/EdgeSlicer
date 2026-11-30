@@ -628,6 +628,34 @@ TEST_CASE("Support fins: off leaves the support layers as they were", "[SupportF
     }
 }
 
+TEST_CASE("Support fins: what a support blocker volume takes is not reported as lost to stabilizers", "[SupportFins]")
+{
+    auto lost_warning = [](const PrintObject &po) {
+        bool warned = false;
+        for (const PrintStateBase::Warning &w : po.step_state_with_warnings(posSupportMaterial).warnings)
+            warned |= w.message_id == PrintStateBase::SlicingFinsTinesSkipped;
+        return warned;
+    };
+    SECTION("a blocker volume around the whole part: no fins, and no lost-fins warning")
+    {
+        FinPrint p;
+        slice_part(p, Part::TiltedCube, {}, [](ModelObject &o) {
+            TriangleMesh box = make_cube(100., 100., 100.);
+            box.translate(-50.f, -50.f, -50.f);
+            o.add_volume(std::move(box), ModelVolumeType::SUPPORT_BLOCKER);
+        });
+        CHECK(p.po().support_layers().empty());
+        CHECK(! lost_warning(p.po()));
+    }
+    SECTION("no blocker: the fins print, and nothing is lost")
+    {
+        FinPrint p;
+        slice_part(p, Part::TiltedCube, {});
+        CHECK(! p.po().support_layers().empty());
+        CHECK(! lost_warning(p.po()));
+    }
+}
+
 TEST_CASE("Support fins: painted fin spots", "[SupportFins]")
 {
     // The lean side's face of the plate (it leans towards -Y in the mesh frame: rotate_x tips its top to -Y).

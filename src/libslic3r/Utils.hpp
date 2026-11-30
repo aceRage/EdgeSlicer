@@ -90,6 +90,9 @@ extern std::string format_memsize_MB(size_t n);
 // The string is non-empty if the loglevel >= info (3) or ignore_loglevel==true.
 // Latter is used to get the memory info from SysInfoDialog.
 extern std::string log_memory_info(bool ignore_loglevel = false);
+// Debug-level log line "memory step [where] WorkingSet ...; PrivateBytes ...; Pagefile(peak) ..." (Windows: the
+// peak is the peak commit so far). Nothing below debug level. Marks step boundaries of a slice for memory traces.
+extern void log_memory_step(const char *where);
 extern void disable_multi_threading();
 // Returns the size of physical memory (RAM) in bytes.
 extern size_t total_physical_memory();

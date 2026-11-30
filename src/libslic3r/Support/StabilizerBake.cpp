@@ -65,6 +65,8 @@ StabilizerBakeResult bake_stabilizers(const PrintObject &object, const Stabilize
     }
 
     if (res.ribs()) {
+        // Live ribs are always solid: the stabilizer walls and infill (hidden in Rib mode) do not apply.
+        res.wall_loops = 0;
         // Ribs: the live sections, extruded layer by layer (see the header). The rib gap (at least
         // RIB_MIN_GAP) is above STABILIZER_BAKE_PART_MIN_GAP, so a part's ribs are the live ones too.
         const std::vector<stabilizers::LayerOutline> outlines = stabilizers::outlines_of(object);
@@ -111,6 +113,9 @@ StabilizerBakeResult bake_stabilizers(const PrintObject &object, const Stabilize
         // so the mesh moves by center_offset and every instance gets offset = shift - center_offset.
         // (The full shift, not shift_without_plate_offset(): ModelInstance offsets include the plate's
         // own position.)
+        // The rib tines are one source layer tall: slice the ribs at the source's own layers.
+        if (res.ribs())
+            res.layer_profile = bake_layer_height_profile(object, bake_mesh_top(res.mesh));
         const Vec2d c = unscaled(object.center_offset());
         for (Vec3f &v : res.mesh.vertices)
             v = Vec3f(v.x() + float(c.x()), v.y() + float(c.y()), v.z());
@@ -175,6 +180,8 @@ ModelObject *apply_stabilizer_bake(Model &model, ModelObject &source, const Stab
         // The tips sit on the source's layers, so slice the stabilizers at the same height.
         if (result.layer_height > 0.)
             obj->config.set_key_value("layer_height", new ConfigOptionFloat(result.layer_height));
+        if (! result.layer_profile.empty())
+            obj->layer_height_profile.set(result.layer_profile);
         if (result.instance_offsets.empty())
             obj->add_instance();
         for (const Vec3d &offset : result.instance_offsets) {

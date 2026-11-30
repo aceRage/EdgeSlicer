@@ -2,6 +2,7 @@
 // Fins (gittrahan/support-fins, printfins.com, MIT); this is an independent native implementation.
 
 #include "Fins.hpp"
+#include "FinWalls.hpp"
 
 #include "../ClipperUtils.hpp"
 #include "../ExtrusionEntityCollection.hpp"
@@ -15,6 +16,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -40,8 +42,12 @@ FinSettings FinSettings::from_config(const PrintObjectConfig &cfg, double suppor
     s.tine_depth     = std::clamp(cfg.support_fin_tine_depth.value, 0., 2.);
     s.tine_base_rows = cfg.support_fin_tine_base_rows.value;
     s.lean_side_only = cfg.support_fin_lean_side_only.value;
+    s.downward_to_walls = cfg.support_fin_walls.value != sfwOff;
     return s;
 }
+
+static std::atomic<size_t> s_fin_plans{ 0 };
+size_t fin_plan_count() { return s_fin_plans.load(); }
 
 FinSettings settings_of(const PrintObject &object)
 {
@@ -201,6 +207,7 @@ std::vector<size_t> tine_layers(const std::vector<FinLayer> &layers, const FinSe
 FinPlan plan_fins(const std::vector<FinLayer> &layers, const FinSettings &st, const std::vector<stabilizers::PaintedSpot> &painted,
                   FinReport *report)
 {
+    ++s_fin_plans;
     FinPlan   plan;
     FinReport rep;
     // The bed contact: the first layer with an outline (a part balanced on an edge may slice to nothing on
@@ -314,7 +321,12 @@ FinPlan plan_fins(const std::vector<FinLayer> &layers, const FinSettings &st, co
     for (const stabilizers::PaintedSpot &spot : painted) {
         const Vec2d  nxy(spot.normal.x(), spot.normal.y());
         const Vec2d  pos(spot.pos.x(), spot.pos.y());
-        // A flat top or bottom has no side to stand a fin beside.
+        // A flat top or bottom has no side to stand a fin beside. A downward one asks for a fin wall under it
+        // when the walls are on (D8): the walls plan it, so it is not the fins' to report.
+        if (st.downward_to_walls && is_downward_spot(spot) && spot.pos.z() <= part_top + EPSILON) {
+            ++rep.painted_to_walls;
+            continue;
+        }
         if (nxy.norm() < 0.3 || spot.pos.z() > part_top + EPSILON) {
             rep.unreachable.push_back(spot.pos);
             continue;
@@ -354,8 +366,8 @@ FinPlan plan_fins(const std::vector<FinLayer> &layers, const FinSettings &st, co
 // The tine of fin `f` on a layer: a single bead along the centre line from inside the fin wall, across
 // the opening, `tine_depth` into the part's section. False when the fin has no wall on its centre line
 // there, the part is not in front of it, or the opening is wider than a tine bridges.
-static bool make_tine(const Fin &f, const FinLayer &layer, const ExPolygons &section, const FinSettings &st, Polyline &path,
-                      ExPolygon &area)
+bool make_tine(const Fin &f, const FinLayer &layer, const ExPolygons &section, const FinSettings &st, Polyline &path,
+               ExPolygon &area)
 {
     if (layer.islands == nullptr || layer.islands->empty())
         return false;
@@ -381,9 +393,83 @@ static bool make_tine(const Fin &f, const FinLayer &layer, const ExPolygons &sec
     return true;
 }
 
+std::vector<ExPolygons> part_clearance(const std::vector<FinLayer> &layers, double gap, bool by_bottom)
+{
+    const size_t            n = layers.size();
+    std::vector<ExPolygons> clip(n);
+    for (size_t i = 0; i < n; ++i) {
+        ExPolygons part;
+        for (size_t j = i; j < n && (j <= i + 1 || (by_bottom ? layers[j].print_z - layers[j].height < layers[i].print_z + gap - EPSILON :
+                                                               layers[j].print_z <= layers[i].print_z + gap + EPSILON)); ++j)
+            if (layers[j].islands != nullptr)
+                expolygons_append(part, *layers[j].islands);
+        if (! part.empty())
+            clip[i] = offset_ex(union_ex(part), scaled<float>(gap));
+    }
+    return clip;
+}
+
+std::vector<ExPolygons> grown_obstacles(size_t n, const std::vector<ExPolygons> *obstacles, double line_width)
+{
+    const float             half_w = scaled<float>(0.5 * line_width);
+    std::vector<ExPolygons> keep_out(n);
+    if (obstacles != nullptr)
+        for (size_t i = 0; i < n && i < obstacles->size(); ++i)
+            if (! (*obstacles)[i].empty())
+                keep_out[i] = offset_ex((*obstacles)[i], half_w);
+    return keep_out;
+}
+
+void slice_band(const std::vector<FinLayer> &layers, const std::vector<ExPolygons> &clip, const std::vector<ExPolygons> &keep_out,
+                double line_width, const std::function<bool(size_t, ExPolygons &)> &band_at,
+                const std::function<void(ExPolygons &)> &on_bed, const std::function<void(size_t, ExPolygons &)> &on_layer,
+                const std::vector<ExPolygons> *standable)
+{
+    const size_t n        = layers.size();
+    const float  half_w   = scaled<float>(0.5 * line_width);
+    const double min_area = sqr(scaled<double>(0.3));
+    ExPolygons   prev;
+    for (size_t i = 0; i < n; ++i) {
+        ExPolygons b;
+        if (! band_at(i, b))
+            break;
+        ExPolygons sec = diff_ex(b, clip[i]);
+        if (! keep_out[i].empty())
+            sec = diff_ex(sec, keep_out[i]);
+        if (i == 0) {
+            if (on_bed)
+                on_bed(sec);
+        } else if (standable == nullptr)
+            // Each layer stands on the one below: a fin never grows, so it never hangs over anything.
+            sec = intersection_ex(sec, prev);
+        else {
+            // Or on the part's top a gap below (fin walls, Full).
+            ExPolygons base = prev;
+            if (i < standable->size() && ! (*standable)[i].empty()) {
+                expolygons_append(base, (*standable)[i]);
+                if (! prev.empty())
+                    base = union_ex(base);
+            }
+            sec = base.empty() ? ExPolygons() : intersection_ex(sec, base);
+        }
+        // No slivers thinner than half a line.
+        sec = offset2_ex(sec, -0.5f * half_w, 0.5f * half_w);
+        sec.erase(std::remove_if(sec.begin(), sec.end(), [min_area](const ExPolygon &e) { return e.area() < min_area; }), sec.end());
+        if (sec.empty()) {
+            if (standable == nullptr)
+                break;
+            prev.clear();
+            continue;
+        }
+        on_layer(i, sec);
+        prev = std::move(sec);
+    }
+}
+
 std::vector<FinSlice> slice_fins(const std::vector<FinLayer> &layers, const FinSettings &st, const FinPlan &plan,
                                  const std::vector<ExPolygons> *obstacles, const std::vector<ExPolygons> *blockers,
-                                 FinReport *report, const std::function<void()> &throw_if_canceled)
+                                 FinReport *report, const std::function<void()> &throw_if_canceled,
+                                 const std::vector<ExPolygons> *clip_in)
 {
     const size_t          n = layers.size();
     std::vector<FinSlice> out(n);
@@ -391,25 +477,14 @@ std::vector<FinSlice> slice_fins(const std::vector<FinLayer> &layers, const FinS
         return out;
 
     const double w          = st.line_width;
-    const float  half_w     = scaled<float>(0.5 * w);
-    const double min_area   = sqr(scaled<double>(0.3));
 
     // What a fin keeps the gap off: the part on its layer and on the layers up to the gap above (the next
-    // layer always, or an overhang would print straight onto the fin's top).
-    std::vector<ExPolygons> clip(n);
-    for (size_t i = 0; i < n; ++i) {
-        ExPolygons part;
-        for (size_t j = i; j < n && (j <= i + 1 || layers[j].print_z <= layers[i].print_z + st.gap + EPSILON); ++j)
-            if (layers[j].islands != nullptr)
-                expolygons_append(part, *layers[j].islands);
-        if (! part.empty())
-            clip[i] = offset_ex(union_ex(part), scaled<float>(st.gap));
-    }
-    std::vector<ExPolygons> keep_out(n);
-    if (obstacles != nullptr)
-        for (size_t i = 0; i < n && i < obstacles->size(); ++i)
-            if (! (*obstacles)[i].empty())
-                keep_out[i] = offset_ex((*obstacles)[i], half_w);
+    // layer always, or an overhang would print straight onto the fin's top). Computed once per step by the caller.
+    std::vector<ExPolygons>        clip_own;
+    if (clip_in == nullptr || clip_in->size() != n)
+        clip_own = part_clearance(layers, st.gap);
+    const std::vector<ExPolygons> &clip     = clip_in != nullptr && clip_in->size() == n ? *clip_in : clip_own;
+    const std::vector<ExPolygons> keep_out = grown_obstacles(n, obstacles, w);
     const std::set<size_t> tine_set(plan.tine_layers.begin(), plan.tine_layers.end());
 
     for (const Fin &f : plan.fins) {
@@ -433,35 +508,30 @@ std::vector<FinSlice> slice_fins(const std::vector<FinLayer> &layers, const FinS
             }
         }
 
-        ExPolygons prev;
         bool       reached = ! f.painted;
-        for (size_t i = 0; i < n; ++i) {
+        double     outer   = 0.;
+        auto band_at = [&](size_t i, ExPolygons &b) {
             const double z = layers[i].print_z;
             if (z > f.top_z + EPSILON)
-                break;
-            const double outer = f.outer_at(z);
+                return false;
+            outer = f.outer_at(z);
             if (outer <= 0.)
-                break;
-            ExPolygons sec = diff_ex(ExPolygons{ band(f, 0., outer, f.half_thickness_at(st, z)) }, clip[i]);
-            if (! keep_out[i].empty())
-                sec = diff_ex(sec, keep_out[i]);
-            if (i == 0) {
-                // Standing on the bed: only the piece that reaches the fin's outer end (not bits behind the
-                // part's contact).
-                sec.erase(std::remove_if(sec.begin(), sec.end(),
-                                         [&](const ExPolygon &e) {
-                                             double tmin, tmax;
-                                             return ! t_range(f, ExPolygons{ e }, tmin, tmax) || tmax < outer - w;
-                                         }),
-                          sec.end());
-            } else
-                // Each layer stands on the one below: a fin never grows, so it never hangs over anything.
-                sec = intersection_ex(sec, prev);
-            // No slivers thinner than half a line.
-            sec = offset2_ex(sec, -0.5f * half_w, 0.5f * half_w);
-            sec.erase(std::remove_if(sec.begin(), sec.end(), [min_area](const ExPolygon &e) { return e.area() < min_area; }), sec.end());
-            if (sec.empty())
-                break;
+                return false;
+            b = ExPolygons{ band(f, 0., outer, f.half_thickness_at(st, z)) };
+            return true;
+        };
+        auto on_bed = [&](ExPolygons &sec) {
+            // Standing on the bed: only the piece that reaches the fin's outer end (not bits behind the
+            // part's contact).
+            sec.erase(std::remove_if(sec.begin(), sec.end(),
+                                     [&](const ExPolygon &e) {
+                                         double tmin, tmax;
+                                         return ! t_range(f, ExPolygons{ e }, tmin, tmax) || tmax < outer - w;
+                                     }),
+                      sec.end());
+        };
+        auto on_layer = [&](size_t i, ExPolygons &sec) {
+            const double z = layers[i].print_z;
             if (i == 0 && report != nullptr)
                 ++report->fins_standing;
             if (f.painted && z >= f.need_z - 2. - EPSILON)
@@ -484,8 +554,8 @@ std::vector<FinSlice> slice_fins(const std::vector<FinLayer> &layers, const FinS
                 }
             }
             expolygons_append(out[i].body, sec);
-            prev = std::move(sec);
-        }
+        };
+        slice_band(layers, clip, keep_out, w, band_at, on_bed, on_layer);
         if (! reached && report != nullptr)
             report->unreachable.push_back(Vec3d(f.at(2.).x(), f.at(2.).y(), f.need_z));
     }
@@ -504,6 +574,11 @@ std::vector<stabilizers::PaintedSpot> painted_fin_spots(const PrintObject &objec
     return stabilizers::painted_spots(*object.model_object(), object.trafo_centered(), 0., EnforcerBlockerType::SUPPORT_FIN);
 }
 
+bool is_downward_spot(const stabilizers::PaintedSpot &spot)
+{
+    return Vec2d(spot.normal.x(), spot.normal.y()).norm() < 0.3 && spot.normal.z() < 0.;
+}
+
 void fin_blockers(const PrintObject &object, std::vector<ExPolygons> &volumes, std::vector<ExPolygons> &painted)
 {
     const size_t n = object.layers().size();
@@ -520,111 +595,61 @@ void fin_blockers(const PrintObject &object, std::vector<ExPolygons> &volumes, s
             painted[i] = union_ex(p[i]);
 }
 
-std::vector<ExPolygons> fin_footprints(const PrintObject &object, const std::function<void()> &throw_if_canceled)
+std::shared_ptr<const FinStepPlan> make_fin_step_plan(const PrintObject &object, const std::function<void()> &throw_if_canceled)
 {
-    std::vector<ExPolygons> out(object.layers().size());
     if (! object.has_fins() || object.layers().size() < 2 || object.has_raft())
-        return out;
-    const std::vector<FinLayer> layers = layers_of(object);
-    const FinSettings           st     = settings_of(object);
-    const FinPlan               plan   = plan_fins(layers, st, painted_fin_spots(object));
-    if (plan.fins.empty())
-        return out;
-    std::vector<ExPolygons> volumes, painted;
-    fin_blockers(object, volumes, painted);
-    std::vector<FinSlice> slices = slice_fins(layers, st, plan, &volumes, &painted, nullptr, throw_if_canceled);
-    for (size_t i = 0; i < slices.size() && i < out.size(); ++i) {
+        return nullptr;
+    auto p      = std::make_shared<FinStepPlan>();
+    p->layers   = layers_of(object);
+    p->settings = settings_of(object);
+    p->plan     = plan_fins(p->layers, p->settings, painted_fin_spots(object), &p->report);
+    fin_blockers(object, p->volumes, p->painted);
+    p->footprint.assign(p->layers.size(), ExPolygons());
+    if (p->plan.fins.empty())
+        return p;
+    p->clip = part_clearance(p->layers, p->settings.gap);
+    std::vector<FinSlice> slices = slice_fins(p->layers, p->settings, p->plan, &p->volumes, &p->painted, &p->free_report, throw_if_canceled, &p->clip);
+    for (size_t i = 0; i < slices.size() && i < p->footprint.size(); ++i) {
         if (slices[i].body.empty() && slices[i].tine_areas.empty())
             continue;
         ExPolygons f = std::move(slices[i].body);
         expolygons_append(f, slices[i].tine_areas);
-        out[i] = union_ex(f);
+        p->footprint[i] = union_ex(f);
     }
-    return out;
+    return p;
+}
+
+std::vector<ExPolygons> fin_footprints(const PrintObject &object, const std::function<void()> &throw_if_canceled)
+{
+    const std::shared_ptr<const FinStepPlan> p = object.fin_step_plan(throw_if_canceled);
+    return p == nullptr ? std::vector<ExPolygons>(object.layers().size()) : p->footprint;
 }
 
 std::vector<std::string> objects_with_live_fins(const Model &model, const DynamicPrintConfig &print_config)
 {
-    // support_fins is an enum whose 0 is Off.
+    // support_fins and support_fin_walls are enums whose 0 is Off.
     auto on       = [](const ConfigOption *opt) { return opt != nullptr && opt->getInt() != 0; };
-    auto resolved = [&print_config, &on](const ModelObject &obj) {
-        if (const ConfigOption *opt = obj.config.option("support_fins"); opt != nullptr)
+    auto resolved = [&print_config, &on](const ModelObject &obj, const char *key) {
+        if (const ConfigOption *opt = obj.config.option(key); opt != nullptr)
             return on(opt);
-        return on(print_config.option("support_fins"));
+        return on(print_config.option(key));
     };
     std::vector<std::string> out;
     for (const ModelObject *obj : model.objects)
-        if (obj != nullptr && resolved(*obj))
+        if (obj != nullptr && (resolved(*obj, "support_fins") || resolved(*obj, "support_fin_walls")))
             out.push_back(obj->name);
     return out;
 }
 
-} // namespace fins
-
-// --- live generation -----------------------------------------------------------------------------
-
-fins::FinReport generate_fin_supports(PrintObject &object, const std::function<void()> &throw_if_canceled)
+// The fins' (or fin walls') sections into the object's support layers at the object layers' heights, inserting
+// support layers where none exist: walls as solid concentric loops, tines as one-bead open paths.
+void emit_fin_slices(PrintObject &object, std::vector<FinSlice> &slices)
 {
-    fins::FinReport report;
-    if (! object.has_fins() || object.layers().size() < 2)
-        return report;
-    // On a raft the fins would stand on the raft, not on the bed, and their tines would no longer be
-    // where the planner put them: refuse rather than misplace them.
-    if (object.has_raft()) {
-        report.refused_raft = true;
-        return report;
-    }
-
-    const std::vector<fins::FinLayer> layers = fins::layers_of(object);
-    const fins::FinSettings           st     = fins::settings_of(object);
-    const std::vector<stabilizers::PaintedSpot> spots = fins::painted_fin_spots(object);
-    const fins::FinPlan plan = fins::plan_fins(layers, st, spots, &report);
-    if (plan.fins.empty())
-        return report;
-    throw_if_canceled();
-
-    const size_t n = layers.size();
-    // Keep out of: support blocker volumes, and every support layer whose Z range overlaps this object
-    // layer's, whatever its print_z. The support generators' support was cut back from the fins already
-    // (displace_supports_for_fins), so in practice that is the side stabilizers.
-    std::vector<ExPolygons> obstacles, blockers;
-    fins::fin_blockers(object, obstacles, blockers);
-    for (size_t i = 0; i < n; ++i) {
-        const Layer &layer = *object.layers()[i];
-        ExPolygons   o     = support_layer_util::support_coverage(object, layer.print_z - layer.height, layer.print_z);
-        if (o.empty())
-            continue;
-        expolygons_append(o, obstacles[i]);
-        obstacles[i] = union_ex(o);
-    }
-
-    std::vector<fins::FinSlice> slices = fins::slice_fins(layers, st, plan, &obstacles, &blockers, &report, throw_if_canceled);
-    // What the other support took: the plan sliced without it, so a fin or tine that disappears is never silent.
-    {
-        fins::FinReport free_report;
-        fins::slice_fins(layers, st, plan, nullptr, &blockers, &free_report, throw_if_canceled);
-        report.fins_lost  = free_report.fins_standing > report.fins_standing ? free_report.fins_standing - report.fins_standing : 0;
-        report.tines_lost = free_report.tines > report.tines ? free_report.tines - report.tines : 0;
-    }
-
-    // How far the fins reach beyond the object's own footprint.
-    {
-        BoundingBox part_bb, fin_bb;
-        for (const Layer *l : object.layers())
-            for (const ExPolygon &e : l->lslices)
-                part_bb.merge(get_extents(e.contour));
-        for (const fins::FinSlice &s : slices)
-            for (const ExPolygon &e : s.body)
-                fin_bb.merge(get_extents(e.contour));
-        if (part_bb.defined && fin_bb.defined)
-            report.beyond_footprint = unscaled(std::max<coord_t>({ coord_t(0), part_bb.min.x() - fin_bb.min.x(), part_bb.min.y() - fin_bb.min.y(),
-                                                                   fin_bb.max.x() - part_bb.max.x(), fin_bb.max.y() - part_bb.max.y() }));
-    }
-
+    const size_t n = std::min(slices.size(), object.layers().size());
     const double min_island_area = sqr(scaled<double>(0.2));
     bool         inserted        = false;
     for (size_t i = 0; i < n; ++i) {
-        fins::FinSlice &s = slices[i];
+        FinSlice &s = slices[i];
         if (s.body.empty() && s.tines.empty())
             continue;
         const Layer &layer = *object.layers()[i];
@@ -670,6 +695,75 @@ fins::FinReport generate_fin_supports(PrintObject &object, const std::function<v
     }
     if (inserted)
         support_layer_util::relink_support_layers(object);
+}
+
+} // namespace fins
+
+// --- live generation -----------------------------------------------------------------------------
+
+fins::FinReport generate_fin_supports(PrintObject &object, const std::function<void()> &throw_if_canceled)
+{
+    fins::FinReport report;
+    if (! object.has_fins() || object.layers().size() < 2)
+        return report;
+    // On a raft the fins would stand on the raft, not on the bed, and their tines would no longer be
+    // where the planner put them: refuse rather than misplace them.
+    if (object.has_raft()) {
+        report.refused_raft = true;
+        return report;
+    }
+
+    // One plan per support step, shared with the displacement and the fin walls.
+    const std::shared_ptr<const fins::FinStepPlan> step = object.fin_step_plan(throw_if_canceled);
+    if (step == nullptr)
+        return report;
+    report = step->report;
+    const std::vector<fins::FinLayer> &layers = step->layers;
+    const fins::FinSettings           &st     = step->settings;
+    const fins::FinPlan               &plan   = step->plan;
+    if (plan.fins.empty())
+        return report;
+    throw_if_canceled();
+
+    const size_t n = layers.size();
+    // Keep out of: support blocker volumes, and every support layer whose Z range overlaps this object
+    // layer's, whatever its print_z. The support generators' support was cut back from the fins already
+    // (displace_supports_for_fins), so in practice that is the side stabilizers.
+    std::vector<ExPolygons>        obstacles = step->volumes;
+    const std::vector<ExPolygons> &blockers  = step->painted;
+    for (size_t i = 0; i < n; ++i) {
+        const Layer &layer = *object.layers()[i];
+        ExPolygons   o     = support_layer_util::support_coverage(object, layer.print_z - layer.height, layer.print_z);
+        if (o.empty())
+            continue;
+        expolygons_append(o, obstacles[i]);
+        obstacles[i] = union_ex(o);
+    }
+
+    std::vector<fins::FinSlice> slices = fins::slice_fins(layers, st, plan, &obstacles, &blockers, &report, throw_if_canceled, &step->clip);
+    // What the other support took: the plan sliced without it (but with the blocker volumes, once per step), so a
+    // fin or tine that disappears is never silent.
+    {
+        const fins::FinReport &free_report = step->free_report;
+        report.fins_lost  = free_report.fins_standing > report.fins_standing ? free_report.fins_standing - report.fins_standing : 0;
+        report.tines_lost = free_report.tines > report.tines ? free_report.tines - report.tines : 0;
+    }
+
+    // How far the fins reach beyond the object's own footprint.
+    {
+        BoundingBox part_bb, fin_bb;
+        for (const Layer *l : object.layers())
+            for (const ExPolygon &e : l->lslices)
+                part_bb.merge(get_extents(e.contour));
+        for (const fins::FinSlice &s : slices)
+            for (const ExPolygon &e : s.body)
+                fin_bb.merge(get_extents(e.contour));
+        if (part_bb.defined && fin_bb.defined)
+            report.beyond_footprint = unscaled(std::max<coord_t>({ coord_t(0), part_bb.min.x() - fin_bb.min.x(), part_bb.min.y() - fin_bb.min.y(),
+                                                                   fin_bb.max.x() - part_bb.max.x(), fin_bb.max.y() - part_bb.max.y() }));
+    }
+
+    fins::emit_fin_slices(object, slices);
 
     BOOST_LOG_TRIVIAL(debug) << "Support fins: " << plan.fins.size() << " fins (" << report.auto_fins << " auto, " << report.painted_placed
                              << " painted), " << report.tines << " tines, " << report.tines_skipped << " tines skipped, "
@@ -738,19 +832,55 @@ void fin_cut_areas(ExPolygons &areas, const Polygons &mask, const BoundingBox &m
 
 } // namespace
 
-size_t displace_supports_for_fins(PrintObject &object, const std::function<void()> &throw_if_canceled)
+size_t displace_supports_for_fins(PrintObject &object, const std::function<void()> &throw_if_canceled, FinDisplaceReport *report)
 {
     size_t cut = 0;
-    if (! object.has_fins() || object.layers().size() < 2 || object.has_raft() || object.support_layers().empty())
+    if (report != nullptr)
+        *report = FinDisplaceReport();
+    if (! (object.has_fins() || object.fin_walls_active()) || object.layers().size() < 2 || object.has_raft() || object.support_layers().empty())
         return cut;
-    const std::vector<ExPolygons> foot = fins::fin_footprints(object, throw_if_canceled);
+    std::vector<ExPolygons> foot = fins::fin_footprints(object, throw_if_canceled);
+    // The overhang fin walls win their space the same way (FinWalls.hpp). Walls off: nothing is added.
+    const std::shared_ptr<const fins::WallPlan> walls = object.fin_walls_active() ? object.fin_wall_plan() : nullptr;
+    if (walls != nullptr)
+        for (size_t i = 0; i < foot.size() && i < walls->footprint.size(); ++i)
+            if (! walls->footprint[i].empty()) {
+                expolygons_append(foot[i], walls->footprint[i]);
+                foot[i] = union_ex(foot[i]);
+            }
     if (std::all_of(foot.begin(), foot.end(), [](const ExPolygons &f) { return f.empty(); }))
         return cut;
+    // The ceiling the walls hold is a support blocker, but the generators grow their contacts (margins, closing),
+    // so support next to a held area can still reach under it: cut it back there too, on the support layers from
+    // the ceiling down through its top gap and interface layers.
+    const PrintObjectConfig &ocfg       = object.config();
+    const double             held_depth = ocfg.support_top_z_distance.value +
+                                          double(ocfg.support_interface_top_layers.value + 2) * ocfg.layer_height.value;
     const fins::FinSettings st = fins::settings_of(object);
     // Cut back by the fin gap, plus a line: the support's extrusions end a gap and half a line off the
     // fins, and what remains of the support's islands stays out of the fins' own keep-out (half a line).
     const float  dist    = scaled<float>(st.gap + st.line_width);
     const double min_len = scaled<double>(st.line_width);
+
+    // With fin walls and tree support: count the branches the cut crosses, and the branch sections it leaves with
+    // nothing under them (a piece that stood on the layer below's support before the cut and does not after it).
+    // The organic generator routes around the walls (TreeModelVolumes), so this is the safety net.
+    const bool track = walls != nullptr && report != nullptr && is_tree(ocfg.support_type.value);
+    auto coverage_of = [](const SupportLayer &l) {
+        ExPolygons c = l.support_islands;
+        expolygons_append(c, l.tree_support_areas());
+        return c.size() > 1 ? union_ex(c) : c;
+    };
+    ExPolygons prev_pre, prev_post;
+    bool       prev_cut = false;
+    auto check_floating = [&](const ExPolygons &post, double z) {
+        for (const ExPolygon &e : post)
+            if (! intersection_ex(ExPolygons{ e }, prev_pre).empty() && intersection_ex(ExPolygons{ e }, prev_post).empty()) {
+                ++report->floating;
+                if (report->floating_z < 0.)
+                    report->floating_z = z;
+            }
+    };
 
     for (SupportLayer *sl : object.support_layers()) {
         throw_if_canceled();
@@ -764,9 +894,27 @@ size_t displace_supports_for_fins(PrintObject &object, const std::function<void(
                 continue;
             expolygons_append(f, foot[i]);
         }
-        if (f.empty())
+        ExPolygons held;
+        if (walls != nullptr)
+            for (size_t i = 0; i < walls->held.size() && i < object.layers().size(); ++i) {
+                const Layer &l = *object.layers()[i];
+                const double b = l.print_z - l.height;
+                if (! walls->held[i].empty() && top <= b + EPSILON && top >= b - held_depth - EPSILON)
+                    expolygons_append(held, walls->held[i]);
+            }
+        if (f.empty() && held.empty()) {
+            if (track && prev_cut)
+                check_floating(coverage_of(*sl), sl->print_z);
+            prev_cut = false;
             continue;
-        const Polygons    mask    = offset(union_ex(f), dist);
+        }
+        const size_t cut_before = cut;
+        ExPolygons   pre        = track ? coverage_of(*sl) : ExPolygons();
+        Polygons mask = f.empty() ? Polygons() : offset(union_ex(f), dist);
+        if (! held.empty()) {
+            polygons_append(mask, to_polygons(held));
+            mask = union_(mask);
+        }
         const BoundingBox mask_bb = get_extents(mask);
         fin_cut_entities(sl->support_fills.entities, mask, mask_bb, min_len, cut);
         for (auto &[extruder, coll] : sl->interface_by_extruder)
@@ -781,8 +929,22 @@ size_t displace_supports_for_fins(PrintObject &object, const std::function<void(
             for (const ExPolygon &e : sl->lslices)
                 sl->lslices_bboxes.emplace_back(get_extents(e.contour));
         }
+        if (track) {
+            ExPolygons post = coverage_of(*sl);
+            if (prev_cut)
+                check_floating(post, sl->print_z);
+            report->tree_cut += cut - cut_before;
+            prev_cut  = cut > cut_before;
+            prev_pre  = std::move(pre);
+            prev_post = std::move(post);
+        }
     }
-    BOOST_LOG_TRIVIAL(debug) << "Support fins: " << cut << " support extrusions cut back from the fins";
+    if (report != nullptr)
+        report->cut = cut;
+    BOOST_LOG_TRIVIAL(debug) << "Support fins: " << cut << " support extrusions cut back from the fins"
+                             << (report != nullptr && report->tree_cut > 0 ? ", " + std::to_string(report->tree_cut) + " on tree branches, " +
+                                                                                 std::to_string(report->floating) + " branch sections left floating" :
+                                                                             std::string());
     return cut;
 }
 
