@@ -72,7 +72,7 @@ struct Tower
 // orders[layer]: the filaments of the layer in print order, the first one being the one loaded at its start
 // (LayerTools::nominal_extruder_order). local_z_layer >= 0 plans a Local-Z change on that layer.
 Tower build(const DynamicPrintConfig &dyn, const std::vector<std::vector<unsigned int>> &orders, int local_z_layer = -1,
-            float purge = 45.f)
+            float purge = 45.f, bool force_off = false)
 {
     PrintConfig config;
     config.apply(dyn, true);
@@ -99,6 +99,8 @@ Tower build(const DynamicPrintConfig &dyn, const std::vector<std::vector<unsigne
         t.height = z;
     }
     std::vector<std::vector<WipeTower::ToolChangeResult>> local_z;
+    if (force_off)
+        t.wt->set_material_blocks(false); // what Print does for a per-object tower
     t.wt->generate(t.layers, local_z);
     return t;
 }
@@ -128,6 +130,8 @@ struct Seg
     size_t      tool;
     std::string section; // ram, wipe, grid (sparse or solid fill), other (wall, brim, inner fill perimeter)
     size_t      change;  // index of the tool change in the tcr this extrusion belongs to (0 before any change)
+    float       width;   // the bead width (;WIDTH)
+    float       feedrate;
 };
 
 std::vector<Seg> extrusions(const WipeTower::ToolChangeResult &tcr)
@@ -139,7 +143,10 @@ std::vector<Seg> extrusions(const WipeTower::ToolChangeResult &tcr)
     size_t             tool    = tcr.initial_tool;
     std::string        section = "other";
     size_t             change  = 0;
+    float              width   = 0.f, feedrate = 0.f;
     while (std::getline(in, line)) {
+        if (line.rfind(";WIDTH:", 0) == 0)
+            width = std::stof(line.substr(7));
         if (line.rfind("; CP TOOLCHANGE UNLOAD", 0) == 0)
             section = "ram";
         else if (line.rfind("; CP TOOLCHANGE WIPE", 0) == 0)
@@ -167,9 +174,11 @@ std::vector<Seg> extrusions(const WipeTower::ToolChangeResult &tcr)
                 next.y() = std::stof(w.substr(1));
             else if (w[0] == 'E')
                 e = std::stof(w.substr(1));
+            else if (w[0] == 'F')
+                feedrate = std::stof(w.substr(1));
         }
         if (e > 0.f && (next - pos).norm() > 1e-4f)
-            out.push_back({ pos, next, tool, section, change });
+            out.push_back({ pos, next, tool, section, change, width, feedrate });
         pos = next;
     }
     return out;
@@ -186,26 +195,43 @@ const WipeTower2::MaterialBand &band_of(const std::vector<WipeTower2::MaterialBa
 
 constexpr float TOL = 0.01f; // G-code coordinates are written to 3 decimals
 
-// Every ram and wipe extrusion lies in its tool's band: the ram in the old filament's, the wipe in the new one's.
+constexpr float BEAD_TOL = 0.02f; // coordinates and widths are written to 3 decimals
+
+// Every ram and wipe extrusion lies in its tool's band (the ram in the old filament's, the wipe in the new one's),
+// bead edges included: a row along X covers its centre +- width / 2 in Y, and adjacent bands only touch. Every other
+// row along X inside the bands (the band fills and their inner perimeters) keeps its beads inside the one band it is
+// in. The wall and the brim lie outside the band spans.
 void require_purges_in_bands(const Tower &t, const std::vector<int> &category_of_tool)
 {
     const std::vector<WipeTower2::MaterialBand> bands  = t.wt->material_bands();
     const Vec2f                                 offset = t.wt->get_rib_offset();
-    size_t                                      checked = 0;
+    size_t                                      checked = 0, fills = 0;
     for (size_t li = 0; li < t.layers.size(); ++li)
         for (const WipeTower::ToolChangeResult &tcr : t.layers[li])
             for (const Seg &s : extrusions(tcr)) {
-                if (s.section != "ram" && s.section != "wipe")
-                    continue;
-                const WipeTower2::MaterialBand &band = band_of(bands, category_of_tool[s.tool]);
-                CAPTURE(li, s.section, s.tool, s.a.y() - offset.y(), s.b.y() - offset.y(), band.y_min, band.y_max);
-                REQUIRE(s.a.y() - offset.y() >= band.y_min - TOL);
-                REQUIRE(s.a.y() - offset.y() <= band.y_max + TOL);
-                REQUIRE(s.b.y() - offset.y() >= band.y_min - TOL);
-                REQUIRE(s.b.y() - offset.y() <= band.y_max + TOL);
-                ++checked;
+                const float ya = s.a.y() - offset.y(), yb = s.b.y() - offset.y();
+                if (s.section == "ram" || s.section == "wipe") {
+                    const WipeTower2::MaterialBand &band = band_of(bands, category_of_tool[s.tool]);
+                    CAPTURE(li, s.section, s.tool, ya, yb, s.width, band.y_min, band.y_max);
+                    REQUIRE(std::min(ya, yb) >= band.y_min - TOL);
+                    REQUIRE(std::max(ya, yb) <= band.y_max + TOL);
+                    if (std::abs(ya - yb) < 1e-3f) {
+                        REQUIRE(ya - 0.5f * s.width >= band.y_min - BEAD_TOL);
+                        REQUIRE(ya + 0.5f * s.width <= band.y_max + BEAD_TOL);
+                    }
+                    ++checked;
+                } else if (std::abs(ya - yb) < 1e-3f) {
+                    for (const WipeTower2::MaterialBand &band : bands)
+                        if (ya > band.y_min + 1e-3f && ya < band.y_max - 1e-3f) {
+                            CAPTURE(li, s.section, s.tool, ya, s.width, band.y_min, band.y_max);
+                            REQUIRE(ya - 0.5f * s.width >= band.y_min - BEAD_TOL);
+                            REQUIRE(ya + 0.5f * s.width <= band.y_max + BEAD_TOL);
+                            ++fills;
+                        }
+                }
             }
     REQUIRE(checked > 0);
+    REQUIRE(fills > 0);
 }
 
 } // namespace
@@ -284,11 +310,35 @@ TEST_CASE("Material blocks: one category, or the key off, is today's tower", "[W
         REQUIRE_FALSE(on.wt->material_blocks_active());
         REQUIRE(all_gcode(on) == all_gcode(off));
     }
+    // The PR 1 fallbacks (D11): the same G-code as with the key off.
+    auto same_as_off = [&orders](const char *key, ConfigOption *value_on, ConfigOption *value_off) {
+        DynamicPrintConfig on  = toolchanger_config({ "PLA", "PETG" }, true);
+        DynamicPrintConfig off = toolchanger_config({ "PLA", "PETG" }, false);
+        on.set_key_value(key, value_on);
+        off.set_key_value(key, value_off);
+        const Tower t_on  = build(on, orders);
+        const Tower t_off = build(off, orders);
+        REQUIRE_FALSE(t_on.wt->material_blocks_active());
+        REQUIRE(all_gcode(t_on) == all_gcode(t_off));
+    };
     SECTION("No sparse layers falls back in PR 1 (D11)")
     {
-        DynamicPrintConfig cfg = toolchanger_config({ "PLA", "PETG" }, true);
-        cfg.set_key_value("wipe_tower_no_sparse_layers", new ConfigOptionBool(true));
-        REQUIRE_FALSE(build(cfg, orders).wt->material_blocks_active());
+        same_as_off("wipe_tower_no_sparse_layers", new ConfigOptionBool(true), new ConfigOptionBool(true));
+    }
+    SECTION("Sparse layer combination falls back in PR 1 (D11)")
+    {
+        same_as_off("wipe_tower_sparse_layers_combination", new ConfigOptionBool(true), new ConfigOptionBool(true));
+    }
+    SECTION("A final purge that rams falls back in PR 1 (D11)")
+    {
+        same_as_off("enable_filament_ramming", new ConfigOptionBool(true), new ConfigOptionBool(true));
+    }
+    SECTION("A per-object tower falls back in PR 1 (D11)")
+    {
+        const Tower on  = build(toolchanger_config({ "PLA", "PETG" }, true), orders, -1, 45.f, true);
+        const Tower off = build(toolchanger_config({ "PLA", "PETG" }, false), orders);
+        REQUIRE_FALSE(on.wt->material_blocks_active());
+        REQUIRE(all_gcode(on) == all_gcode(off));
     }
 }
 
@@ -330,7 +380,19 @@ TEST_CASE("Material blocks: a split change wipes on fresh rows, entering through
         for (const WipeTower::ToolChangeResult &tcr : t.layers[li]) {
             if (tcr.new_tool == tcr.initial_tool)
                 continue;
-            REQUIRE(tcr.gcode.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+            // Review (a): no move between the old filament's ram and the tool change (its retraction is there, in its
+            // own band); the positioning move after the change takes the new tool to its band.
+            const size_t band_mark = tcr.gcode.find("; CP TOOLCHANGE MATERIAL BAND");
+            const size_t change_at = tcr.gcode.find("[change_filament_gcode]");
+            REQUIRE(band_mark != std::string::npos);
+            REQUIRE(change_at != std::string::npos);
+            REQUIRE(band_mark < change_at);
+            REQUIRE(tcr.gcode.substr(band_mark, change_at - band_mark).find("\nG1") == std::string::npos);
+            const size_t back_at = tcr.gcode.find("\nG1 X", change_at);
+            REQUIRE(back_at != std::string::npos);
+            const size_t y_at = tcr.gcode.find(" Y", back_at + 1);
+            REQUIRE(y_at != std::string::npos);
+            const float back_y = std::stof(tcr.gcode.substr(y_at + 2)) - offset.y();
             const std::vector<Seg> segs  = extrusions(tcr);
             const Seg             *first = nullptr;
             for (const Seg &s : segs)
@@ -339,13 +401,16 @@ TEST_CASE("Material blocks: a split change wipes on fresh rows, entering through
                     break;
                 }
             REQUIRE(first != nullptr);
-            // The first wipe row is the band's first row (no first_wipe_line on the ram): its edge row, at the
-            // band start on unturned layers and the band end on turned ones (layer 0 is turned).
+            // The first wipe row is the band's first row (no first_wipe_line on the ram): its bead's edge on the
+            // band's edge, at the band start on unturned layers and the band end on turned ones (layer 0 is turned).
             const WipeTower2::MaterialBand &band  = band_of(bands, cat[tcr.new_tool]);
             const float                     y     = first->a.y() - offset.y();
             const bool                      is_turned = li % 2 == 0;
-            CAPTURE(li, y, band.y_min, band.y_max);
-            REQUIRE_THAT(y, WithinAbs(is_turned ? band.y_max : band.y_min, TOL));
+            const float                     half  = 0.5f * first->width;
+            CAPTURE(li, y, back_y, band.y_min, band.y_max);
+            REQUIRE_THAT(y, WithinAbs(is_turned ? band.y_max - half : band.y_min + half, TOL));
+            REQUIRE(back_y >= band.y_min - TOL);
+            REQUIRE(back_y <= band.y_max + TOL);
             // The wall gap is level with that first row (stagger off).
             REQUIRE(tcr.has_gap_entry);
             REQUIRE_THAT(tcr.gap_entry.y() - offset.y(), WithinAbs(y, TOL));
@@ -402,6 +467,58 @@ TEST_CASE("Material blocks: a band's leftover is filled by its own category, or 
                 if (in_band(s, pla))
                     REQUIRE(s.tool == 0);
             }
+}
+
+TEST_CASE("Material blocks: a stretch of layers without one material", "[WipeTower2][Blocks]")
+{
+    // Review (d): PETG is absent on layers 2-4. PLA fills PETG's band there (rule 2): sparse on 2 and 3, solid on 4
+    // under layer 5's PETG purge; layer 5's first PETG row lands on that PLA and starts slowly (D5).
+    const std::vector<std::vector<unsigned int>> orders = { { 0, 1 }, { 1, 0 }, { 0 }, { 0 }, { 0 }, { 0, 1 }, { 1, 0 }, { 0, 1 } };
+    DynamicPrintConfig cfg = toolchanger_config({ "PLA", "PETG" }, true);
+    cfg.set_deserialize_strict({ { "initial_layer_speed", "20" }, { "sparse_infill_speed", "100" }, { "wipe_tower_max_purge_speed", "90" } });
+    const Tower t = build(cfg, orders);
+    REQUIRE(t.wt->material_blocks_active());
+    require_purges_in_bands(t, { 100, 300 });
+    const std::vector<WipeTower2::MaterialBand> bands  = t.wt->material_bands();
+    const Vec2f                                 offset = t.wt->get_rib_offset();
+    const WipeTower2::MaterialBand             &petg   = band_of(bands, 300);
+    auto rows_in_petg = [&](size_t li, size_t &tool_other) {
+        size_t rows = 0;
+        for (const WipeTower::ToolChangeResult &tcr : t.layers[li])
+            for (const Seg &s : extrusions(tcr)) {
+                const float y = 0.5f * (s.a.y() + s.b.y()) - offset.y();
+                if (s.section != "grid" || y < petg.y_min + 0.1f || y > petg.y_max - 0.1f)
+                    continue;
+                if (s.tool != 0)
+                    ++tool_other;
+                if (std::abs(s.a.y() - s.b.y()) < 1e-3f && std::abs(s.a.x() - s.b.x()) > 5.f)
+                    ++rows;
+            }
+        return rows;
+    };
+    for (size_t li : { size_t(2), size_t(3), size_t(4) }) {
+        CAPTURE(li);
+        size_t     other = 0;
+        const auto rows  = rows_in_petg(li, other);
+        REQUIRE(other == 0);
+        if (li == 4)
+            REQUIRE(rows >= 3); // solid
+        else
+            REQUIRE(rows == 0); // sparse: vertical lines only
+    }
+
+    // The first wipe row's speed: slow on layer 5 (over PLA), as usual on layer 7 (over PETG's own purge).
+    auto first_petg_wipe_feedrate = [&](size_t li) {
+        for (const WipeTower::ToolChangeResult &tcr : t.layers[li])
+            for (const Seg &s : extrusions(tcr))
+                if (s.section == "wipe" && s.tool == 1)
+                    return s.feedrate;
+        return 0.f;
+    };
+    const float slow = first_petg_wipe_feedrate(5), usual = first_petg_wipe_feedrate(7);
+    CAPTURE(slow, usual);
+    REQUIRE(slow > 0.f);
+    REQUIRE(slow < usual);
 }
 
 TEST_CASE("Material blocks: four tools, two categories", "[WipeTower2][Blocks]")
@@ -474,14 +591,44 @@ TEST_CASE("Material blocks: the footprint estimate covers the generated tower", 
             CAPTURE(real.x(), real.y(), est.width, est.depth);
             REQUIRE(real.y() <= est.depth + 1e-3);
             REQUIRE(real.x() <= est.width + 1e-3);
-            // And not wildly above it (arrange clearance): within 2x.
-            REQUIRE(est.depth < 2. * real.y() + 20.);
+            // And close to it (review (c): arrange clearance): at most a quarter more on either side.
+            REQUIRE(est.depth <= 1.25 * real.y());
+            REQUIRE(est.width <= 1.25 * real.x());
             // The key off estimates today's tower.
             DynamicPrintConfig plain_cfg = cfg;
             plain_cfg.set_key_value("wipe_tower_material_blocks", new ConfigOptionBool(false));
             const WipeTowerFootprint plain = estimate_wipe_tower_footprint(plain_cfg, WipeTowerType::Type2, ids, 0.2, t.height);
             REQUIRE(est.depth >= plain.depth - 1e-6);
         }
+}
+
+TEST_CASE("Material blocks: the estimate is not banded where the tower falls back", "[WipeTower2][Blocks]")
+{
+    auto estimate = [](DynamicPrintConfig cfg, bool blocks) {
+        cfg.set_key_value("wipe_tower_material_blocks", new ConfigOptionBool(blocks));
+        cfg.set_key_value("prime_volume", new ConfigOptionFloat(90.));
+        return estimate_wipe_tower_footprint(cfg, WipeTowerType::Type2, { 0, 1 }, 0.2, 6.).depth;
+    };
+    const DynamicPrintConfig base = toolchanger_config({ "PLA", "PETG" }, true);
+    REQUIRE(estimate(base, true) > estimate(base, false) + 1.);
+    SECTION("per-object towers")
+    {
+        DynamicPrintConfig cfg = base;
+        cfg.set_deserialize_strict({ { "prime_tower_per_object", "1" }, { "print_sequence", "by object" } });
+        REQUIRE_THAT(estimate(cfg, true), WithinAbs(estimate(cfg, false), 1e-9));
+    }
+    SECTION("a final purge that rams")
+    {
+        DynamicPrintConfig cfg = base;
+        cfg.set_key_value("enable_filament_ramming", new ConfigOptionBool(true));
+        REQUIRE_THAT(estimate(cfg, true), WithinAbs(estimate(cfg, false), 1e-9));
+    }
+    SECTION("single extruder multi-material")
+    {
+        DynamicPrintConfig cfg = base;
+        cfg.set_key_value("single_extruder_multi_material", new ConfigOptionBool(true));
+        REQUIRE_THAT(estimate(cfg, true), WithinAbs(estimate(cfg, false), 1e-9));
+    }
 }
 
 TEST_CASE("Material blocks: a copy of a banded tower keeps its bands", "[WipeTower2][Blocks]")

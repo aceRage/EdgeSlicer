@@ -2071,18 +2071,15 @@ WipeTower::ToolChangeResult WipeTower2::emit_planned_tool_change(const WipeTower
                           (is_first_layer() ? m_filpar[m_current_tool].first_layer_temperature : m_filpar[m_current_tool].temperature),
                           new_tool_temp);
         if (split) {
-            // Edge (material blocks): over to the new filament's band before the tool change, so the new
-            // filament comes back (and deretracts, loads and wipes) on its own material. Its wipe starts on
-            // fresh rows, placed as a box without a ram (Orca #15035's whole-row wipe): the first row a line
-            // above the band cursor, the perimeter width taken off again below.
-            m_depth_traversed           = tool_change->block_wipe_y;
-            const float wipe_pw         = tool_line_width(tool);
-            const float wipe_dy         = (is_first_layer() ? m_extra_flow : m_extra_spacing_wipe) * wipe_pw;
-            const float wipe_line_width = wipe_pw * m_extra_flow;
+            // Edge (material blocks): the new filament comes back on its own band. The writer is only moved
+            // there (no G-code): the old tool's tool-change retraction happens where its ram ended, in its own
+            // band, and toolchange_Change()'s positioning move after the change takes the new tool, still
+            // retracted, to its band, where it deretracts, loads and wipes. No unretracted old nozzle crosses
+            // the tower. The wipe is on fresh rows, placed as a box without a ram (Orca #15035's whole-row
+            // wipe; banded_first_wipe_row_y()), the perimeter width taken off again below.
+            m_depth_traversed = tool_change->block_wipe_y;
             writer.append("; CP TOOLCHANGE MATERIAL BAND\n")
-                .travel(writer.x(),
-                        wipe_box.ld.y() + m_depth_traversed + wipe_dy - (wipe_pw + wipe_line_width) / 2.f + m_perimeter_width,
-                        m_travel_speed * 60.f);
+                .set_position(Vec2f(writer.x(), banded_first_wipe_row_y(*tool_change, is_first_layer()) + m_perimeter_width));
             m_whole_row_wipe = true;
         }
         const bool at_interface = tool_change != nullptr && tool_change->is_interface;
@@ -2525,8 +2522,13 @@ void WipeTower2::toolchange_Unload(WipeTowerWriter2&                 writer,
         // perimeter width is taken off again before the wipe (emit_planned_tool_change()).
         const float wipe_dy         = (is_first_layer() ? m_extra_flow : m_extra_spacing_wipe) * wipe_pw;
         const float wipe_line_width = wipe_pw * m_extra_flow;
-        writer.set_position(Vec2f(end_of_ramming.x(), cleaning_box.ld.y() + m_depth_traversed + wipe_dy -
-                                                          (wipe_pw + wipe_line_width) / 2.f + m_perimeter_width));
+        if (m_blocks_active && m_active_tool_change != nullptr)
+            // Edge (material blocks): banded boxes keep their beads inside [cursor + pw/2, top + pw/2].
+            writer.set_position(Vec2f(end_of_ramming.x(), banded_first_wipe_row_y(*m_active_tool_change, is_first_layer()) +
+                                                              m_perimeter_width));
+        else
+            writer.set_position(Vec2f(end_of_ramming.x(), cleaning_box.ld.y() + m_depth_traversed + wipe_dy -
+                                                              (wipe_pw + wipe_line_width) / 2.f + m_perimeter_width));
     } else
         writer.set_position(pos);
 
@@ -2733,8 +2735,9 @@ void WipeTower2::toolchange_Wipe(WipeTowerWriter2& writer, const WipeTower::box_
                                    m_first_layer_speed * 60.f :
                                    std::min(m_wipe_tower_max_purge_speed * 60.f, m_infill_speed * 60.f);
     float       wipe_speed   = 0.33f * target_speed;
-    // Edge (material blocks, D5): the first row on a band whose top is another material goes at the first-layer
-    // purge speed.
+    // Edge (material blocks, D5): the first row on a band whose top is another material starts as the first tower
+    // layer's first row does: a third of the first-layer speed (capped by this layer's target). The next rows ramp up
+    // as on any layer.
     if (m_slow_first_wipe_row)
         wipe_speed = 0.33f * std::min(target_speed, m_first_layer_speed * 60.f);
 
@@ -3683,7 +3686,8 @@ void WipeTower2::get_all_wall_skip_points()
             float y = process_depth + (do_ramming ? tc.ramming_depth : 0.f) + m_perimeter_width / 2.f;
             // Edge (material blocks): at the wipe start in its band (a split change enters at its wipe).
             if (m_blocks_active)
-                y = (tc.block_split ? tc.block_wipe_y : tc.block_ram_y + (do_ramming ? tc.ramming_depth : 0.f)) + m_perimeter_width / 2.f;
+                y = tc.block_split || !do_ramming ? banded_first_wipe_row_y(tc, layer_id == m_first_layer_idx) :
+                                                    tc.block_ram_y + tc.ramming_depth + m_perimeter_width / 2.f;
             y += stagger_offset_for(layer_id, tc, tc_idx);
             skip_points.emplace_back(x, y);
             process_depth += tc.required_depth;
@@ -4056,7 +4060,14 @@ void WipeTower2::plan_material_blocks()
 
     // generate() turns every layer by 180 degrees before laying it (m_internal_rotation starts at 0), so even
     // plan layers are printed turned.
-    const WipeTowerBands::Plan plan = WipeTowerBands::plan(layers, [](size_t li) { return li % 2 == 0; });
+    // The guard: a joined box's last wipe row can lie up to half a line past its box top (the wipe loop stops only
+    // once a row is past top - line / 2), so its bead edge reaches top + line. With every band one line less half a
+    // perimeter width deeper, that edge still ends where the next band's first bead starts (cursor + pw / 2).
+    float widest_wipe = m_perimeter_width;
+    for (size_t t = 0; t < m_filpar.size(); ++t)
+        widest_wipe = std::max(widest_wipe, tool_line_width(t));
+    const float guard = std::max(0.f, widest_wipe * m_extra_flow - 0.5f * m_perimeter_width);
+    const WipeTowerBands::Plan plan = WipeTowerBands::plan(layers, [](size_t li) { return li % 2 == 0; }, guard);
 
     m_block_categories = plan.categories;
     m_block_start      = plan.start;
@@ -4087,11 +4098,11 @@ WipeTower::box_coordinates WipeTower2::band_fill_box(size_t layer_idx, size_t ba
     const float ls = m_block_local_start[layer_idx][band];
     const float d  = m_block_depth[band];
     const float u  = m_block_used[layer_idx][band];
-    // As finish_layer() leaves one perimeter width above the tool changes. The band laid last on the layer ends
-    // at the wall, as today's sparse region does; any other stops half a line short of the next band's rows.
-    const bool  last_band = ls + d > m_block_total - WT_EPSILON;
-    const float y0        = ls + u + m_perimeter_width;
-    const float y1        = ls + d - (last_band ? 0.f : 0.5f * m_perimeter_width);
+    // As finish_layer() leaves one perimeter width above the tool changes. A banded box keeps its beads in
+    // [cursor + pw / 2, top + pw / 2] (banded_first_wipe_row_y()), so a fill whose top line is at the band end
+    // touches the next band's first bead (or, for the band laid last, the wall, as today's sparse region does).
+    const float y0 = ls + u + m_perimeter_width;
+    const float y1 = ls + d;
     return WipeTower::box_coordinates(Vec2f(m_perimeter_width, y0), m_wipe_tower_width - 2 * m_perimeter_width, y1 - y0);
 }
 
@@ -4104,6 +4115,8 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         m_block_foreign_below.assign(nb, false);
     auto band_of_tool = [this](size_t tool) {
         const auto it = std::find(m_block_categories.begin(), m_block_categories.end(), m_filpar[tool].category);
+        // Every tool on a banded layer is in some change of the plan (the start tool is the first change's old one).
+        assert(it != m_block_categories.end());
         return size_t(it - m_block_categories.begin());
     };
 
@@ -4190,6 +4203,17 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         const bool filled = box.lu.y() - box.ld.y() > m_perimeter_width - WT_EPSILON;
         m_block_foreign_below[b] = filled && fill_after[b] == -2 && shell_category != m_block_categories[b];
     }
+}
+
+float WipeTower2::banded_first_wipe_row_y(const WipeTowerInfo::ToolChange &tc, bool first_layer) const
+{
+    const float cursor          = tc.block_split ? tc.block_wipe_y : tc.block_ram_y;
+    const float wipe_pw         = tool_line_width(tc.new_tool);
+    const float wipe_dy         = (first_layer ? m_extra_flow : m_extra_spacing_wipe) * wipe_pw;
+    const float wipe_line_width = wipe_pw * m_extra_flow;
+    // Orca #15035's whole-row first row (box bottom pw / 2 + cursor + one row less half the bead pair), half a
+    // perimeter width higher.
+    return 0.5f * m_perimeter_width + cursor + wipe_dy - 0.5f * (wipe_pw + wipe_line_width) + 0.5f * m_perimeter_width;
 }
 
 std::vector<WipeTower2::MaterialBand> WipeTower2::material_bands() const

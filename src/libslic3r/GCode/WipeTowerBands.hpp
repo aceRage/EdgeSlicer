@@ -92,7 +92,10 @@ inline std::vector<int> categories_of(const std::vector<Layer> &layers)
 // maps a turned layer's local depth d to (total - d) in the cursor frame (it turns about the middle of the
 // tower depth, which is total + one perimeter width deep, and the boxes start half a perimeter width in), so a
 // band [s, s + depth] is laid at [total - s - depth, total - s] on such a layer.
-template<class TurnedFn> Plan plan(const std::vector<Layer> &layers, TurnedFn turned)
+//
+// guard: extra depth at the end of every band (in the direction its changes stack), so a last purge row that runs
+// a little past its box (the wipe loop may lay one row beyond the planned rows' centre) still stays in its band.
+template<class TurnedFn> Plan plan(const std::vector<Layer> &layers, TurnedFn turned, float guard = 0.f)
 {
     Plan p;
     p.categories = categories_of(layers);
@@ -116,6 +119,8 @@ template<class TurnedFn> Plan plan(const std::vector<Layer> &layers, TurnedFn tu
         for (size_t b = 0; b < nb; ++b)
             p.depth[b] = std::max(p.depth[b], use[b]);
     }
+    for (size_t b = 0; b < nb; ++b)
+        p.depth[b] += guard;
     p.start.assign(nb, 0.f);
     for (size_t b = 0; b < nb; ++b) {
         p.start[b] = p.total;

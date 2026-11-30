@@ -1612,6 +1612,13 @@ float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &p
         // extra flow) and the later one (spacing x extra flow); ram rows of at least one, at the ram width.
         auto line_area = [layer_height](float w) { return layer_height * (w - layer_height * float(1. - M_PI_4)); };
         std::map<int, float> bands;
+        // A category holding all filaments but one: that one is the layer's first filament (then the category's last
+        // filament on the layer does not ram) or its last (then the category's first does not purge), so the band never
+        // holds every purge and every ram at once.
+        std::map<int, size_t> filaments_of;
+        std::map<int, float>  smallest_share;
+        for (const PurgeEstimate &purge : purges)
+            ++filaments_of[purge.category];
         for (const PurgeEstimate &purge : purges) {
             const float ram_lw = purge.ramming_line_width > 0.f ? purge.ramming_line_width : pw;
             const float row    = width - pw - 2.f * ram_lw;
@@ -1619,14 +1626,26 @@ float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &p
                 return 0.f;
             const float flow  = purge.extra_flow > EPSILON ? purge.extra_flow : 1.f;
             const float rows  = std::floor(std::max(0.f, purge.prime_volume / line_area(pw) / flow) / row) + 1.f;
-            float       depth = rows * pw * flow * std::max(extra_spacing, 1.f);
-            if (purge.ramming_volume > EPSILON)
-                depth += std::max(1.f, std::ceil(purge.ramming_volume / line_area(ram_lw) / row)) * ram_lw * extra_spacing;
-            bands[purge.category] += depth;
+            const float purge_depth = rows * pw * flow * std::max(extra_spacing, 1.f);
+            const float ram_depth   = purge.ramming_volume > EPSILON ?
+                                          std::max(1.f, std::ceil(purge.ramming_volume / line_area(ram_lw) / row)) * ram_lw * extra_spacing :
+                                          0.f;
+            bands[purge.category] += purge_depth + ram_depth;
+            const float share = std::min(purge_depth, ram_depth);
+            auto        it    = smallest_share.find(purge.category);
+            smallest_share[purge.category] = it == smallest_share.end() ? share : std::min(it->second, share);
         }
-        float depth = pw; // m_wipe_tower_depth is the band total plus one perimeter width
+        for (auto &[category, band] : bands)
+            if (filaments_of[category] + 1 == purges.size())
+                band -= smallest_share[category];
+        // Each band also has WipeTower2::plan_material_blocks()'s guard: one purge line less half a perimeter width.
+        float widest_flow = 1.f;
+        for (const PurgeEstimate &purge : purges)
+            widest_flow = std::max(widest_flow, purge.extra_flow);
+        const float guard = std::max(0.f, pw * widest_flow - 0.5f * pw);
+        float       depth = pw; // m_wipe_tower_depth is the band total plus one perimeter width
         for (const auto &[category, band] : bands)
-            depth += band;
+            depth += band + guard;
         return depth;
     }
     const float ncpw       = nozzle_change_perimeter_width(nozzle_diameter);

@@ -627,6 +627,10 @@ private:
     // The fill of one region (finish_layer()'s inner perimeter and sparse or solid grid).
     void fill_region(WipeTowerWriter2 &writer, const WipeTower::box_coordinates &fill_box, float feedrate, bool first_layer,
                      bool solid_infill);
+    // Writer-local Y of the first wipe row of a banded change laid as whole rows (a split change's wipe, or a change
+    // whose old filament does not ram): the bead's lower edge half a perimeter width above the cursor, as a ram
+    // row's, so every banded box keeps its beads in [cursor + pw/2, top + pw/2] and the mirror keeps them in place.
+    float banded_first_wipe_row_y(const WipeTowerInfo::ToolChange &tc, bool first_layer) const;
     // generate()'s per-layer step on a banded layer.
     void generate_banded_layer(std::vector<WipeTower::ToolChangeResult> &layer_result);
 

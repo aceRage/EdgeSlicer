@@ -11113,7 +11113,9 @@ void PrintConfigDef::init_fff_params()
                      "the filament type, or from the filament's Adhesiveness category when one is set. Makes the tower deeper "
                      "when the plate mixes categories; plates with one category are not changed. Not used with no sparse "
                      "layers, sparse layer combination, per-object prime towers, mixed colour sublayers or a final purge "
-                     "that rams (single extruder multi-material printers): the tower is planned as without this option there.");
+                     "that rams (single extruder multi-material printers): the tower is planned as without this option there. "
+                     "The tower's outer wall and brim are still printed by one filament per layer, which can change from "
+                     "layer to layer.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 

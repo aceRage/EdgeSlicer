@@ -211,14 +211,22 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
 
     // Edge (Type 2 material blocks, wipe_tower_material_blocks): WipeTower2 bands the tower by adhesiveness category
     // when the plate's filaments span two or more of them, except where PR 1 keeps today's plan (single extruder
-    // multi-material, no sparse layers, sparse layer combination). Each filament's prime volume and ram, by category.
+    // multi-material, no sparse layers, sparse layer combination, per-object towers, a final purge that rams). Each
+    // filament's prime volume and ram, by category. Not mirrored: Local-Z / mixed colour sublayer changes (they depend
+    // on the objects) and a final purge whose ramming depends on the plate's last filament: the estimate stays banded
+    // there, an overstatement, never an understatement.
     std::vector<WipeTower::PurgeEstimate> type2_bands;
+    const bool per_object_towers = opt_bool("prime_tower_per_object") &&
+                                   opt_enum("print_sequence", int(PrintSequence::ByLayer)) == int(PrintSequence::ByObject) &&
+                                   !opt_bool("spiral_mode");
     if (!type1 && filaments_cnt > 1 && opt_bool("wipe_tower_material_blocks") && !opt_bool("single_extruder_multi_material") &&
-        !opt_bool("wipe_tower_no_sparse_layers") && !opt_bool("wipe_tower_sparse_layers_combination")) {
+        !opt_bool("wipe_tower_no_sparse_layers") && !opt_bool("wipe_tower_sparse_layers_combination") && !per_object_towers) {
         const auto  *ramming_bits = dynamic_cast<const ConfigOptionBools *>(option_of(config, "filament_multitool_ramming"));
         const double ram_ratio    = opt_float("ramming_line_width_ratio");
         const double extra_flow   = opt_float("wipe_tower_extra_flow") / 100.;
         std::set<int> categories;
+        // WipeTower2 falls back when the final purge rams: certain when the printer rams and every filament does.
+        bool every_filament_rams = true;
         for (size_t i = 0; i < filaments_cnt; ++i) {
             const unsigned int                 id   = filament_ids[i];
             const TowerInterface::FilamentKind kind = TowerInterface::filament_kind(config, id);
@@ -233,8 +241,9 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             purge.ramming_volume     = rams ? float(ram_volume) : 0.f;
             type2_bands.push_back(purge);
             categories.insert(purge.category);
+            every_filament_rams = every_filament_rams && ramming_bits != nullptr && !ramming_bits->values.empty() && ramming_bits->get_at(id);
         }
-        if (categories.size() < 2)
+        if (categories.size() < 2 || (opt_bool("enable_filament_ramming") && every_filament_rams))
             type2_bands.clear();
     }
 
