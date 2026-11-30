@@ -12672,6 +12672,8 @@ struct Plater::priv
     int m_cur_slice_plate;
     //BBS: m_slice_all in .gcode.3mf file case, set true when slice all
     bool m_slice_all_only_has_gcode{ false };
+    // Orca: the flow rate test sets no calibration mode on the print, as that would change its G-code
+    bool m_flowrate_calib{ false };
     // Plater::set_multipart_answer(): -1 asks, 0 separate objects, 1 one object with parts.
     int  m_multipart_answer{ -1 };
 
@@ -14342,6 +14344,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     
     // SoftFever: ugly fix so we can exist pa calib mode
     background_process.fff_print()->calib_mode() = CalibMode::Calib_None;
+    m_flowrate_calib = false;
 
 
     // BBS
@@ -23276,6 +23279,7 @@ void Plater::calib_flowrate(bool is_linear, int pass) {
     // Refresh object after scaling
     const std::vector<size_t> object_idx(boost::counting_iterator<size_t>(0), boost::counting_iterator<size_t>(model().objects.size()));
     changed_objects(object_idx);
+    p->m_flowrate_calib = true;
 
     // The test files place the tiles a few mm apart, which suits "By layer" only. Printed
     // "By object", each tile needs the extruder clearance (radius, rod and lid heights)
@@ -23290,6 +23294,8 @@ void Plater::calib_flowrate(bool is_linear, int pass) {
         });
     }
 }
+
+bool Plater::is_flowrate_calib() const { return p->m_flowrate_calib; }
 
 
 void Plater::calib_temp(const Calib_Params& params) {
