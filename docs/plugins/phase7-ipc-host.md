@@ -75,11 +75,12 @@ execute worker, so they cannot pop a permission dialog off the UI thread.
   helper's `load_ok` lists the capabilities (name, type, config HTML, default config); Edge
   checks it strictly (`parse_hosted_capabilities`) and builds proxies. A load-time
   `orca.request_permissions` is relayed to Edge as the `plugin.request_permissions` host call,
-  accepted only while Edge waits for that import. Since the UI bridge (2026-11-29) each plugin
-  has its own helper process (at most 4; the least recently used one without open windows is
-  stopped first, and unloading a plugin stops its helper), so another plugin's run no longer
-  resets it. A helper is still restarted when the plugin's grants change, after a crash, a
-  timeout or a protocol violation; its windows then close.
+  accepted only while Edge waits for that import. A helper belongs to one plugin and one helper
+  runs at a time: the Windows AppContainer setup keeps a single grant session per EdgeSlicer
+  process, so a second live helper would take the first one's folder grants away. A job for
+  another plugin replaces the helper (and closes the windows of the plugin it ran), except
+  lifecycle events: they are dropped rather than close another plugin's open window. Unloading
+  a plugin stops its helper. Module state between runs is not guaranteed.
 - **Lifecycle events** reach hosted plugins as `lifecycle_event` batches (acknowledged by
   `lifecycle_event_ok`). `load_ok` flags each capability whose Python class overrides
   `on_lifecycle_event`. `fire_lifecycle_event` only queues a plain-data snapshot per plugin
