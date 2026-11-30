@@ -163,6 +163,7 @@ add_executable(${_TEST_NAME}_tests
     ams_dual_layout_tests.cpp
     gizmo_selection_object_tests.cpp
     right_up_select_tests.cpp
+    selected_single_instance_tests.cpp
     emboss_picking_tests.cpp
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp
