@@ -2495,7 +2495,7 @@ void InputIpAddressDialog::on_text(wxCommandEvent &evt)
     }
 
     if (current_input_index == 1){
-        if (!str_name.IsEmpty() && str_sn.length() == 15) {
+        if (!str_name.IsEmpty() && (str_sn.length() == 15 || str_sn.length() == 18)) { // A2L serials have 18 characters
             enable_btn(m_button_ok, true);
         } else {
             enable_btn(m_button_ok, false);

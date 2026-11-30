@@ -1107,3 +1107,52 @@ TEST_CASE("resolve_allowed_plugin_root refuses a folder outside the allowed dirs
     REQUIRE_FALSE(resolve_allowed_plugin_root(outside, allowed, "outside the allowed plugin directories", resolved_out, err_out));
     CHECK_THAT(err_out, Catch::Matchers::Contains("outside the allowed plugin directories"));
 }
+
+TEST_CASE("a deep plugin root is authorized inside its directory and then deleted",
+          "[PluginInstall][PluginFsUtils][Regression]")
+{
+    // Orca #17703: delete_plugin_root reaches a plugin folder whose path passes MAX_PATH.
+    ScopedTemporaryDir dir("deep-plugin-root-delete");
+
+    const fs::path plugin_root = dir.path() / std::string(240, 'p');
+    REQUIRE(plugin_root.string().size() > 260);
+    fs::create_directories(to_extended_path(plugin_root / "demo_pkg"));
+
+    PluginDescriptor descriptor;
+    descriptor.plugin_root = plugin_root.string();
+
+    // The authorization check runs on the same deep root that removal will use.
+    fs::path    resolved_root;
+    std::string error;
+    REQUIRE(resolve_allowed_plugin_root(descriptor, {dir.path().string()}, "outside plugin root",
+                                        resolved_root, error));
+    CHECK(error.empty());
+
+    const bool deleted = delete_plugin_root(resolved_root, descriptor.plugin_root, error);
+    INFO("plugin delete error: " << error);
+    REQUIRE(deleted);
+    CHECK(error.empty());
+    CHECK_FALSE(fs::exists(to_extended_path(plugin_root)));
+}
+
+TEST_CASE("a plugin root outside the allowed directories is rejected before deletion",
+          "[PluginInstall][PluginFsUtils]")
+{
+    ScopedTemporaryDir allowed_dir("allowed-plugin-root");
+    ScopedTemporaryDir outside_dir("outside-plugin-root");
+
+    const fs::path outside_root = outside_dir.path() / "plugin";
+    fs::create_directories(outside_root);
+
+    PluginDescriptor descriptor;
+    descriptor.plugin_root = outside_root.string();
+
+    fs::path    resolved_root;
+    std::string error;
+    CHECK_FALSE(resolve_allowed_plugin_root(descriptor, {allowed_dir.path().string()}, "outside plugin root",
+                                            resolved_root, error));
+    CHECK(error == "outside plugin root");
+
+    // Rejection happens before removal, so the outside root is untouched.
+    CHECK(fs::is_directory(outside_root));
+}

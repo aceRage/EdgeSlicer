@@ -16,6 +16,7 @@ add_executable(${_TEST_NAME}_tests
     discord_presence_tests.cpp
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lifecycle.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_install.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_resource_texture_long_path.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_json_depth.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_ultranet_isolation.cpp>
@@ -134,6 +135,7 @@ add_executable(${_TEST_NAME}_tests
     test_flow_variant_edit.cpp
     change_opt_value_tests.cpp
     option_group_line_tests.cpp
+    test_field_number_text.cpp
     layer_range_edit_tests.cpp
     app_update_check_tests.cpp
     bambu_studio_launcher_tests.cpp
