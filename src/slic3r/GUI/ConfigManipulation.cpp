@@ -873,7 +873,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // gyroid_optimized only applies when the sparse infill pattern is gyroid without adaptive density;
     // hide the whole line otherwise.
     toggle_line("gyroid_optimized", have_infill && pattern == ipGyroid && !have_adaptive_infill);
-    toggle_line("sparse_infill_smooth_factor", is_smoothable_infill_pattern(pattern, config->opt_int("fill_multiline")));
+    // Orca: the strategy of the patterns whose lines cross.
+    toggle_line("sparse_infill_strategy", have_infill && has_infill_strategy(pattern));
+    toggle_line("sparse_infill_smooth_factor", is_smoothable_infill_pattern(pattern, config->opt_int("fill_multiline"),
+                                                                            config->opt_enum<InfillStrategy>("sparse_infill_strategy")));
 
     // If there is infill, enable/disable fill_multiline according to whether the pattern supports multiline infill.
     if (have_infill) {

@@ -212,6 +212,13 @@ static t_config_enum_values s_keys_map_InfillPattern {
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
 //Orca
+static t_config_enum_values s_keys_map_InfillStrategy{
+    { "default",      int(InfillStrategy::Default) },
+    { "crossing",     int(InfillStrategy::Crossing) },
+    { "non_crossing", int(InfillStrategy::NonCrossing) },
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillStrategy)
+
 static t_config_enum_values s_keys_map_AdaptiveInfillMode{
     { "disabled",       int(AdaptiveInfillMode::Disabled) },
     { "distance_warp",  int(AdaptiveInfillMode::DistanceWarp) },
@@ -4131,6 +4138,29 @@ void PrintConfigDef::init_fff_params()
     def->min = 1;
     def->max = 5; // Maximum number of lines for infill pattern
     def->set_default_value(new ConfigOptionInt(1));
+
+    // Orca #17645. EdgeSlicer: Default keeps EdgeSlicer's paths at every line count.
+    def             = this->add("sparse_infill_strategy", coEnum);
+    def->label      = L("Sparse infill strategy");
+    def->category   = L("Strength");
+    def->tooltip    = L("How the lines of the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic and "
+                        "Support Cubic patterns meet.\n"
+                        " - Default: EdgeSlicer's usual infill. The lines run straight across each other. With multiline "
+                        "infill, Adaptive Cubic and Support Cubic print copies of each line next to it and hook their "
+                        "ends onto the other lines, as with a single line.\n"
+                        " - Crossing: the lines run straight across each other. With multiline infill, each line is printed "
+                        "as copies side by side, and the copies of two lines overlap where they cross.\n"
+                        " - Non-crossing: the lines turn back where they meet instead of crossing, so the lines touch "
+                        "without overlapping and no filament is laid twice at the crossings.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillStrategy>::get_enum_values();
+    def->enum_values.push_back("default");
+    def->enum_values.push_back("crossing");
+    def->enum_values.push_back("non_crossing");
+    def->enum_labels.push_back(L("Default"));
+    def->enum_labels.push_back(L("Crossing"));
+    def->enum_labels.push_back(L("Non-crossing"));
+    def->mode       = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillStrategy>(InfillStrategy::Default));
 
     def             = this->add("adaptive_infill_mode", coEnum);
     def->label      = L("Adaptive density (experimental)");
