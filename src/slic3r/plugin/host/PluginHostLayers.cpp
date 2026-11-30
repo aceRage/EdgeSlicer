@@ -69,8 +69,12 @@ bool from_base64(const std::string& text, std::string& raw)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '+' || c == '/' || c == '='))
             return false;
     raw.resize(boost::beast::detail::base64::decoded_size(text.size()));
+    // decode() stops at the padding and does not count it as read.
+    std::size_t pad = 0;
+    while (pad < 2 && pad < text.size() && text[text.size() - 1 - pad] == '=')
+        ++pad;
     const auto r = boost::beast::detail::base64::decode(raw.data(), text.data(), text.size());
-    if (r.second != text.size())
+    if (r.second + pad != text.size())
         return false;
     raw.resize(r.first);
     return true;
