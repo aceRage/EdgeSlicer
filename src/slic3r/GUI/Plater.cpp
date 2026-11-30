@@ -582,7 +582,7 @@ static void collect_filament_slots_from_config(
 static void collect_filament_slots_from_model_config(
     const ModelConfig& config,
     int num_filaments, std::set<int>& used_slots_0_based,
-    bool collect_support_keys = true)
+    const SupportSlotScope& support_keys = SupportSlotScope{ true, true })
 {
     // Primary filament (extruder)
     if (config.has("extruder"))
@@ -592,7 +592,7 @@ static void collect_filament_slots_from_model_config(
             used_slots_0_based.insert(extruder_id - 1);
     }
 
-    collect_support_filament_slots_from_model_config(config, num_filaments, collect_support_keys, used_slots_0_based);
+    collect_support_filament_slots_from_model_config(config, num_filaments, support_keys, used_slots_0_based);
 
     // Feature filaments (support_* keys go through collect_support_filament_slots_from_model_config)
     static const std::vector<const char*> feature_keys = {
@@ -658,7 +658,7 @@ static void collect_filament_slots_from_layer_config_ranges(
             support_filament_used_on_plate = true;
         if (range_activity.uses_support_interface_filament())
             support_interface_used_on_plate = true;
-        collect_filament_slots_from_model_config(layer_range.second, num_filaments, used_slots_0_based, range_activity.active());
+        collect_filament_slots_from_model_config(layer_range.second, num_filaments, used_slots_0_based, support_slot_scope(range_activity));
     }
 }
 
@@ -703,8 +703,10 @@ static void collect_used_filament_slots_on_plate(
         // turns support on (the range inherits the object's filament). Collect
         // object and volume support keys if the object OR any of its ranges is
         // active, not only object_activity.active().
-        const bool collect_object_support_keys =
-            object_or_range_support_active(object_activity, model_object->layer_config_ranges);
+        // support_interface_filament only where the interface filament prints:
+        // add-ons alone (stabilizers, fins, fin walls) never use it.
+        const SupportSlotScope collect_object_support_keys =
+            object_or_range_support_scope(object_activity, model_object->layer_config_ranges);
         collect_filament_slots_from_model_config(model_object->config, num_filaments, used_slots_0_based, collect_object_support_keys);
         collect_filament_slots_from_layer_config_ranges(model_object->layer_config_ranges, num_filaments, used_slots_0_based,
             object_activity, support_filament_used_on_plate, support_interface_used_on_plate);

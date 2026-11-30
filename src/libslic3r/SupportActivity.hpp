@@ -3,6 +3,7 @@
 #include "PrintConfig.hpp"
 
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -92,33 +93,52 @@ inline SupportActivity effective_support_activity(const ModelConfig &config, con
     return out;
 }
 
-/// True when leftover object/volume support_filament keys must be collected:
-/// the object itself generates support, or any height range does. A range that
-/// turns support on still uses the object's support filament, not the global one.
-/// RangeMap entries must expose `.second` as a ModelConfig (layer_config_ranges).
+/// Which leftover support keys of one scope are read: support_filament when the
+/// scope prints the support filament, support_interface_filament only when it
+/// prints the interface filament (support / raft / enforcers, never add-ons alone).
+struct SupportSlotScope
+{
+    bool support_filament           = false;
+    bool support_interface_filament = false;
+};
+
+inline SupportSlotScope support_slot_scope(const SupportActivity &activity)
+{
+    return { activity.uses_support_filament(), activity.uses_support_interface_filament() };
+}
+
+/// The object's support-key scope, widened by its height ranges: a range that
+/// turns support on still uses the object's support filaments, not the global
+/// ones. RangeMap entries must expose `.second` as a ModelConfig (layer_config_ranges).
+template<typename RangeMap>
+inline SupportSlotScope object_or_range_support_scope(const SupportActivity &object_activity, const RangeMap &ranges)
+{
+    SupportSlotScope out = support_slot_scope(object_activity);
+    for (const auto &layer_range : ranges) {
+        const SupportSlotScope range = support_slot_scope(effective_support_activity(layer_range.second, object_activity));
+        out.support_filament           = out.support_filament || range.support_filament;
+        out.support_interface_filament = out.support_interface_filament || range.support_interface_filament;
+    }
+    return out;
+}
+
+/// True when the object or any of its height ranges prints the support filament.
 template<typename RangeMap>
 inline bool object_or_range_support_active(const SupportActivity &object_activity, const RangeMap &ranges)
 {
-    if (object_activity.active())
-        return true;
-    for (const auto &layer_range : ranges) {
-        if (effective_support_activity(layer_range.second, object_activity).active())
-            return true;
-    }
-    return false;
+    return object_or_range_support_scope(object_activity, ranges).support_filament;
 }
 
-/// Insert 0-based support_filament / support_interface_filament slots from one
-/// ModelConfig when collect_support_keys is true.
+/// Insert the 0-based support_filament / support_interface_filament slots of one
+/// ModelConfig that the scope reads.
 inline void collect_support_filament_slots_from_model_config(
-    const ModelConfig &config, int num_filaments, bool collect_support_keys, std::set<int> &used_slots_0_based)
+    const ModelConfig &config, int num_filaments, const SupportSlotScope &scope, std::set<int> &used_slots_0_based)
 {
-    if (!collect_support_keys)
-        return;
-    const char *keys[2] = { "support_filament", "support_interface_filament" };
-    for (int i = 0; i < 2; ++i) {
-        if (config.has(keys[i])) {
-            const int val = config.opt_int(keys[i]);
+    const std::pair<const char *, bool> keys[2] = { { "support_filament", scope.support_filament },
+                                                    { "support_interface_filament", scope.support_interface_filament } };
+    for (const auto &[key, collect] : keys) {
+        if (collect && config.has(key)) {
+            const int val = config.opt_int(key);
             if (val >= 1 && val <= num_filaments)
                 used_slots_0_based.insert(val - 1);
         }

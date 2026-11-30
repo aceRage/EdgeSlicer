@@ -181,7 +181,7 @@ TEST_CASE("Object support_filament override is collected when a height range tur
         CHECK_FALSE(object_or_range_support_active(object_activity, ranges));
         std::set<int> slots;
         collect_support_filament_slots_from_model_config(object, 4,
-            object_or_range_support_active(object_activity, ranges), slots);
+            object_or_range_support_scope(object_activity, ranges), slots);
         CHECK(slots.empty());
     }
 
@@ -193,7 +193,7 @@ TEST_CASE("Object support_filament override is collected when a height range tur
         CHECK(object_or_range_support_active(object_activity, ranges));
         std::set<int> slots;
         collect_support_filament_slots_from_model_config(object, 4,
-            object_or_range_support_active(object_activity, ranges), slots);
+            object_or_range_support_scope(object_activity, ranges), slots);
         REQUIRE(slots.size() == 1);
         CHECK(slots.count(1) == 1); // 1-based slot 2
     }
@@ -317,8 +317,11 @@ TEST_CASE("An object override turns a support add-on on over a plate with it off
         // The object's own support_filament override is collected.
         std::set<int> slots;
         const std::vector<std::pair<int, ModelConfig>> no_ranges;
-        collect_support_filament_slots_from_model_config(object, 4, object_or_range_support_active(a, no_ranges), slots);
+        collect_support_filament_slots_from_model_config(object, 4, object_or_range_support_scope(a, no_ranges), slots);
         CHECK(slots.count(2) == 1); // 1-based slot 3
+        // Add-ons never print the interface filament: its override is not collected.
+        CHECK(slots.count(3) == 0);
+        CHECK(slots.size() == 1);
     }
 }
 
@@ -341,7 +344,7 @@ TEST_CASE("An object override turns a support add-on off under a plate with it o
         // Its leftover support_filament override is inert.
         std::set<int> slots;
         const std::vector<std::pair<int, ModelConfig>> no_ranges;
-        collect_support_filament_slots_from_model_config(object, 4, object_or_range_support_active(a, no_ranges), slots);
+        collect_support_filament_slots_from_model_config(object, 4, object_or_range_support_scope(a, no_ranges), slots);
         CHECK(slots.empty());
     }
 }
@@ -422,4 +425,43 @@ TEST_CASE("SupportActivity matches PrintObject support predicates for every mode
                           (PrintObject::has_support_material(poc) || PrintObject::has_support_addons(poc)));
                     CHECK(a.uses_support_interface_filament() == PrintObject::has_support_material(poc));
                 }
+}
+
+TEST_CASE("Support interface override is collected only where the interface filament prints", "[SupportActivity]")
+{
+    ModelConfig object;
+    object.set_key_value("support_filament", new ConfigOptionInt(2));
+    object.set_key_value("support_interface_filament", new ConfigOptionInt(3));
+    const std::vector<std::pair<int, ModelConfig>> no_ranges;
+
+    SECTION("supports on: both overrides are collected") {
+        SupportActivity a;
+        a.enable_support = true;
+        std::set<int> slots;
+        collect_support_filament_slots_from_model_config(object, 4, object_or_range_support_scope(a, no_ranges), slots);
+        CHECK(slots == std::set<int>{ 1, 2 });
+    }
+
+    SECTION("fins only, a height range turns supports on: the range adds the interface override") {
+        SupportActivity a;
+        a.fins = sfmAuto;
+        ModelConfig range;
+        range.set_key_value("enable_support", new ConfigOptionBool(true));
+        std::vector<std::pair<int, ModelConfig>> ranges;
+        ranges.emplace_back(0, range);
+        const SupportSlotScope scope = object_or_range_support_scope(a, ranges);
+        CHECK(scope.support_filament);
+        CHECK(scope.support_interface_filament);
+        std::set<int> slots;
+        collect_support_filament_slots_from_model_config(object, 4, scope, slots);
+        CHECK(slots == std::set<int>{ 1, 2 });
+    }
+
+    SECTION("fin walls only: just the support filament override") {
+        SupportActivity a;
+        a.fin_walls = sfwAuto;
+        std::set<int> slots;
+        collect_support_filament_slots_from_model_config(object, 4, object_or_range_support_scope(a, no_ranges), slots);
+        CHECK(slots == std::set<int>{ 1 });
+    }
 }
