@@ -76,7 +76,7 @@ uint64_t mesh_hash(const indexed_triangle_set& its)
     return fnv_vec(h, its.indices);
 }
 
-uint64_t region_hash(const PaintSplitRegion& r)
+uint64_t compute_region_hash(const PaintSplitRegion& r)
 {
     uint64_t h = mesh_hash(r.surface);
     h          = fnv_vec(h, r.facet_comp);
@@ -560,7 +560,7 @@ struct PaintSplitWorkerClient::Impl
     // The part and the region, written once and loaded (design 1.2: kept between requests).
     bool ensure_loaded(const indexed_triangle_set& mesh, uint64_t ph, const PaintSplitRegion& region, std::string& why)
     {
-        const uint64_t rh = region_hash(region);
+        const uint64_t rh = compute_region_hash(region);
         if (loaded && ph == part_hash && rh == region_hash)
             return true;
         boost::system::error_code ec;
