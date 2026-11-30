@@ -233,8 +233,7 @@ impl Server {
                 let fault = if self.fault_on == "any" || self.fault_on == t { self.fault.clone() } else { Fault::None };
                 let (out, busy, dir, is_split) = (self.out.clone(), self.busy.clone(), self.dir.clone(), t == "split");
                 self.job = Some(std::thread::spawn(move || {
-                    run_request(&out, &dir, &loaded, &req, generation, is_split, fault);
-                    busy.store(false, Ordering::SeqCst);
+                    run_request(&out, &dir, &loaded, &req, generation, is_split, fault, &busy);
                 }));
             }
             "cancel" => {
@@ -275,7 +274,35 @@ pub fn serve<R: BufRead>(input: R, out: Out, dir: PathBuf) -> i32 {
     0
 }
 
-fn run_request(out: &Out, dir: &Path, loaded: &Loaded, req: &Value, generation: u64, is_split: bool, fault: Fault) {
+/// The answer is held back until `busy` is clear: the client sends its next request as soon as it reads the answer, and
+/// that request must not find the worker still busy.
+struct Held(Arc<Mutex<Vec<u8>>>);
+impl Write for Held {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().map_err(|_| std::io::Error::other("poisoned"))?.extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_request(real_out: &Out, dir: &Path, loaded: &Loaded, req: &Value, generation: u64, is_split: bool, fault: Fault, busy: &AtomicBool) {
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let answer: Out = Arc::new(Mutex::new(Box::new(Held(held.clone()))));
+    run_request_to(real_out, &answer, dir, loaded, req, generation, is_split, fault);
+    progress::set("idle", -1, 0.);
+    busy.store(false, Ordering::SeqCst);
+    let bytes: Vec<u8> = held.lock().map(|b| b.clone()).unwrap_or_default();
+    if let Ok(mut w) = real_out.lock() {
+        let _ = w.write_all(&bytes);
+        let _ = w.flush();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_request_to(beat: &Out, out: &Out, dir: &Path, loaded: &Loaded, req: &Value, generation: u64, is_split: bool, fault: Fault) {
     let done = AtomicBool::new(false);
     std::thread::scope(|sc| {
         if fault != Fault::Hang {
@@ -288,7 +315,7 @@ fn run_request(out: &Out, dir: &Path, loaded: &Loaded, req: &Value, generation: 
                     if ticks % 20 == 0 && !done.load(Ordering::SeqCst) {
                         let (stage, index, fraction) = progress::get();
                         send(
-                            out,
+                            beat,
                             json!({ "type": "progress", "generation": generation, "stage": stage, "index": index, "fraction": fraction }),
                         );
                     }
@@ -333,7 +360,6 @@ fn run_request(out: &Out, dir: &Path, loaded: &Loaded, req: &Value, generation: 
             }
         }
     });
-    progress::set("idle", -1, 0.);
 }
 
 /// Requests the worker cannot serve yet go back to the built-in engine (not a refusal: the C++ engine can do them).

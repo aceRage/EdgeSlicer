@@ -270,3 +270,27 @@ impl CloneRegion for Region {
         Region { surface: self.surface.clone(), facet_comp: self.facet_comp.clone(), area: self.area.clone() }
     }
 }
+
+#[test]
+fn next_request_right_after_the_answer_is_not_busy() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (part, region) = fixture();
+    let dir = session_dir("race");
+    let (mut s, buf) = server(&dir, "");
+    s.handle(&write_fixture(&dir, &part, &region).to_string());
+    for g in 20..23u64 {
+        // As the client does: the next request the moment the answer is read, without waiting for the worker.
+        s.handle(
+            &json!({ "type": "claims", "generation": g, "part_id": "p1", "comps": [0], "skin": skin(), "out": format!("c{g}") })
+                .to_string(),
+        );
+        let t0 = std::time::Instant::now();
+        while !buf.messages().iter().any(|m| m["generation"] == g && (m["type"] == "claims_result" || m["type"] == "error")) {
+            assert!(t0.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    assert!(!buf.messages().iter().any(|m| m["type"] == "error"), "{:?}", buf.messages());
+    wait_idle(&mut s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
