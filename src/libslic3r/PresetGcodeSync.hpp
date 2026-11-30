@@ -49,9 +49,21 @@ std::string text_hash(const std::string &text);
 // 2 * common lines / (lines of a + lines of b), on normalised texts; 1 for two empty texts.
 double line_similarity(const std::string &a, const std::string &b);
 
+// Where a line of a three-way merge result comes from.
+enum class Origin : unsigned char {
+    Base,           // unchanged on both sides
+    Ours,           // the user's change
+    Theirs,         // Edge's change
+    Both,           // the same change on both sides
+    ConflictMarker, // <<<<<<< / ======= / >>>>>>>
+    ConflictOurs,   // the user's side of a conflict
+    ConflictTheirs, // Edge's side of a conflict
+};
+
 struct Diff3Result
 {
     bool        clean     = true;
+    std::vector<Origin> origin;  // one per line of merged
     std::string merged;          // with git-style conflict markers when !clean; LF line ends, no final newline
     size_t      conflicts = 0;
     size_t      theirs_changed = 0; // lines changed between base and theirs (a changed line counts once)
@@ -61,6 +73,36 @@ struct Diff3Result
 // Line-based three-way merge (normalised inputs). Changes on one side apply; the same change on
 // both sides applies once; different changes to the same or adjacent lines conflict.
 Diff3Result diff3(const std::string &base, const std::string &ours, const std::string &theirs);
+
+// ------------------------------------------------------------------------------------------------
+// Side-by-side views: which lines to highlight, and how to scroll panes together.
+
+enum class Highlight : int { None = 0, Yours = 1, System = 2, Conflict = 3 };
+
+struct LineRange
+{
+    size_t    begin = 0; // first line, 0-based
+    size_t    end   = 0; // one past the last line
+    Highlight kind  = Highlight::None;
+    bool operator==(const LineRange &o) const { return begin == o.begin && end == o.end && kind == o.kind; }
+};
+
+struct DiffRanges
+{
+    std::vector<LineRange> a; // lines of a not in b (removed or changed), with a_kind
+    std::vector<LineRange> b; // lines of b not in a (added or changed), with b_kind
+};
+
+// The lines two normalised texts do not have in common (a longest common subsequence of lines).
+DiffRanges diff_ranges(const std::string &a, const std::string &b, Highlight a_kind, Highlight b_kind);
+
+// The merge result's lines by origin: the user's changes Yours, Edge's (and changes made on both
+// sides) System, conflict blocks with their markers Conflict.
+std::vector<LineRange> merged_ranges(const Diff3Result &r);
+
+// For each line of a, the line of b shown next to it: its match, or after a change the line
+// following the last match. Empty when a is empty; all 0 when b is empty.
+std::vector<size_t> line_map(const std::string &a, const std::string &b);
 
 // Shipped G-code texts per vendor, printer and key. Thread safe; vendors load on first use.
 class History

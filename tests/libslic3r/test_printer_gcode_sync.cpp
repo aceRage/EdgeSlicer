@@ -479,3 +479,45 @@ TEST_CASE("G-code sync: system printers and their G-code are never touched", "[G
     // A system preset checked against itself has nothing to report.
     CHECK(check_config(parent.config, parent, history).empty());
 }
+
+TEST_CASE("G-code sync: highlight ranges and scroll map for the compare view", "[GcodeSync]")
+{
+    using H = Highlight;
+
+    SECTION("lines two texts do not share") {
+        const DiffRanges r = diff_ranges("A\nB\nC\nD\nE", "A\nX\nC\nD\nE\nF\nG", H::Yours, H::System);
+        CHECK(r.a == std::vector<LineRange>{ { 1, 2, H::Yours } });
+        CHECK(r.b == (std::vector<LineRange>{ { 1, 2, H::System }, { 5, 7, H::System } }));
+        CHECK(diff_ranges("A\nB", "A\nB", H::Yours, H::System).a.empty());
+        CHECK(diff_ranges("", "A\nB", H::Yours, H::System).b == std::vector<LineRange>{ { 0, 2, H::System } });
+    }
+
+    SECTION("a clean merge: the user's lines and Edge's lines") {
+        const Diff3Result r = diff3("L1\nL2\nL3\nL4\nL5", "L1\nUSER\nL3\nL4\nL5", "L1\nL2\nL3\nL4\nEDGE\nEDGE2");
+        REQUIRE(r.clean);
+        REQUIRE(r.origin.size() == split_lines(r.merged).size());
+        CHECK(merged_ranges(r) == (std::vector<LineRange>{ { 1, 2, H::Yours }, { 4, 6, H::System } }));
+    }
+
+    SECTION("a conflict block, markers included") {
+        const Diff3Result r = diff3("L1\nL2\nL3", "L1\nUSER\nL3", "L1\nEDGE\nL3");
+        REQUIRE_FALSE(r.clean);
+        REQUIRE(r.origin.size() == split_lines(r.merged).size());
+        // L1, <<<<<<<, USER, =======, EDGE, >>>>>>>, L3
+        CHECK(merged_ranges(r) == std::vector<LineRange>{ { 1, 6, H::Conflict } });
+        CHECK(r.origin[2] == Origin::ConflictOurs);
+        CHECK(r.origin[4] == Origin::ConflictTheirs);
+    }
+
+    SECTION("the same change on both sides counts as Edge's") {
+        const Diff3Result r = diff3("A\nB", "A\nC", "A\nC");
+        CHECK(merged_ranges(r) == std::vector<LineRange>{ { 1, 2, H::System } });
+    }
+
+    SECTION("scrolling map: matched lines line up, changed lines follow the last match") {
+        CHECK(line_map("A\nB\nC\nD", "A\nX\nY\nZ\nC\nD") == std::vector<size_t>{ 0, 1, 4, 5 });
+        CHECK(line_map("A\nB\nC\nD\nE", "A\nE") == std::vector<size_t>{ 0, 1, 1, 1, 1 });
+        CHECK(line_map("A\nB", "") == std::vector<size_t>{ 0, 0 });
+        CHECK(line_map("", "A").empty());
+    }
+}

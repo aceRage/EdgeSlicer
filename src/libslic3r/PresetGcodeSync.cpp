@@ -231,8 +231,14 @@ Diff3Result diff3(const std::string &base_text, const std::string &ours_text, co
     res.theirs_changed = changed_lines(mb, b.size());
 
     std::vector<std::string> out;
-    auto append = [&out](const std::vector<std::string> &src, size_t from, size_t to) {
+    std::vector<Origin>     &origin = res.origin;
+    auto append = [&out, &origin](const std::vector<std::string> &src, size_t from, size_t to, Origin o) {
         out.insert(out.end(), src.begin() + from, src.begin() + to);
+        origin.insert(origin.end(), to - from, o);
+    };
+    auto marker = [&out, &origin](const char *line) {
+        out.emplace_back(line);
+        origin.push_back(Origin::ConflictMarker);
     };
     auto same = [](const Ids &x, size_t x0, size_t x1, const Ids &y, size_t y0, size_t y1) {
         return x1 - x0 == y1 - y0 && std::equal(x.begin() + x0, x.begin() + x1, y.begin() + y0);
@@ -242,6 +248,7 @@ Diff3Result diff3(const std::string &base_text, const std::string &ours_text, co
         if (io < o.size() && ma[io] == int(ia) && mb[io] == int(ib)) {
             // A stable line: unchanged on both sides.
             out.push_back(ol[io]);
+            origin.push_back(Origin::Base);
             ++io;
             ++ia;
             ++ib;
@@ -256,17 +263,19 @@ Diff3Result diff3(const std::string &base_text, const std::string &ours_text, co
         const bool   a_same = same(o, io, no, a, ia, na);
         const bool   b_same = same(o, io, no, b, ib, nb);
         if (a_same)
-            append(bl, ib, nb);
-        else if (b_same || same(a, ia, na, b, ib, nb))
-            append(al, ia, na);
+            append(bl, ib, nb, Origin::Theirs);
+        else if (b_same)
+            append(al, ia, na, Origin::Ours);
+        else if (same(a, ia, na, b, ib, nb))
+            append(al, ia, na, Origin::Both);
         else {
             res.clean = false;
             ++res.conflicts;
-            out.emplace_back("<<<<<<< yours");
-            append(al, ia, na);
-            out.emplace_back("=======");
-            append(bl, ib, nb);
-            out.emplace_back(">>>>>>> system");
+            marker("<<<<<<< yours");
+            append(al, ia, na, Origin::ConflictOurs);
+            marker("=======");
+            append(bl, ib, nb, Origin::ConflictTheirs);
+            marker(">>>>>>> system");
         }
         io = no;
         ia = na;
@@ -278,6 +287,77 @@ Diff3Result diff3(const std::string &base_text, const std::string &ours_text, co
         res.merged += out[i];
     }
     return res;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Side-by-side views
+
+static void push_line(std::vector<LineRange> &out, size_t line, Highlight kind)
+{
+    if (kind == Highlight::None)
+        return;
+    if (!out.empty() && out.back().end == line && out.back().kind == kind)
+        ++out.back().end;
+    else
+        out.push_back({line, line + 1, kind});
+}
+
+DiffRanges diff_ranges(const std::string &a, const std::string &b, Highlight a_kind, Highlight b_kind)
+{
+    Interner               in;
+    const Ids              ia = in(a), ib = in(b);
+    const std::vector<int> m  = lcs_match(ia, ib);
+    DiffRanges             out;
+    std::vector<bool>      b_matched(ib.size(), false);
+    for (size_t i = 0; i < m.size(); ++i) {
+        if (m[i] < 0)
+            push_line(out.a, i, a_kind);
+        else
+            b_matched[size_t(m[i])] = true;
+    }
+    for (size_t j = 0; j < ib.size(); ++j)
+        if (!b_matched[j])
+            push_line(out.b, j, b_kind);
+    return out;
+}
+
+std::vector<LineRange> merged_ranges(const Diff3Result &r)
+{
+    std::vector<LineRange> out;
+    for (size_t i = 0; i < r.origin.size(); ++i) {
+        Highlight kind = Highlight::None;
+        switch (r.origin[i]) {
+        case Origin::Base: break;
+        case Origin::Ours: kind = Highlight::Yours; break;
+        case Origin::Theirs:
+        case Origin::Both: kind = Highlight::System; break;
+        case Origin::ConflictMarker:
+        case Origin::ConflictOurs:
+        case Origin::ConflictTheirs: kind = Highlight::Conflict; break;
+        }
+        push_line(out, i, kind);
+    }
+    return out;
+}
+
+std::vector<size_t> line_map(const std::string &a, const std::string &b)
+{
+    Interner               in;
+    const Ids              ia = in(a), ib = in(b);
+    const std::vector<int> m  = lcs_match(ia, ib);
+    std::vector<size_t>    out(ia.size(), 0);
+    if (ib.empty())
+        return out;
+    long last_a = -1, last_b = -1;
+    for (size_t i = 0; i < m.size(); ++i) {
+        if (m[i] >= 0) {
+            last_a = long(i);
+            last_b = m[i];
+            out[i] = size_t(m[i]);
+        } else
+            out[i] = size_t(std::min<long>(last_b + (long(i) - last_a), long(ib.size()) - 1));
+    }
+    return out;
 }
 
 // ------------------------------------------------------------------------------------------------

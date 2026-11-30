@@ -9,7 +9,7 @@
 #include "NotificationManager.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
-#include "UnsavedChangesDialog.hpp"
+#include "GcodeCompareDialog.hpp"
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Preset.hpp"
@@ -252,11 +252,10 @@ void notify_at_startup()
         });
 }
 
-void compare_with_system(wxWindow * /*parent*/, const std::string &printer, const FieldStatus &st)
+void compare_with_system(wxWindow *parent, const std::string &printer, const FieldStatus &st)
 {
-    FullCompareDialog(field_label(st.key) + " - " + from_u8(printer), from_u8(st.user_text), from_u8(st.parent_text), _L("Yours"),
-                      _L("System G-code"))
-        .ShowModal();
+    GcodeCompareDialog::show_two_way(parent, field_label(st.key) + " - " + from_u8(printer), st.user_text, st.parent_text, _L("Yours"),
+                                     _L("System G-code"));
 }
 
 void review(wxWindow *parent, const std::string &printer)
@@ -395,15 +394,14 @@ GcodeSyncDialog::GcodeSyncDialog(wxWindow *parent, const std::string &printer, c
 
         auto *compare = new Button(scroll, _L("Compare") + dots);
         compare->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
-        const bool show_merged = st.state == State::UpdateAvailable && st.clean;
-        compare->SetToolTip(show_merged ? _L("Your G-code side by side with the result of the update")
-                                        : _L("Your G-code side by side with the system G-code"));
-        compare->Bind(wxEVT_BUTTON, [this, i, show_merged](wxCommandEvent &) {
+        const bool three_way = st.state == State::UpdateAvailable;
+        compare->SetToolTip(three_way ? _L("Your G-code, the result of the update (conflicts marked) and the system G-code side by side")
+                                      : _L("Your G-code side by side with the system G-code"));
+        compare->Bind(wxEVT_BUTTON, [this, i, three_way](wxCommandEvent &) {
             const FieldStatus &f = m_fields[i];
-            if (show_merged)
-                FullCompareDialog(GcodeSyncUi::field_label(f.key) + " - " + from_u8(m_printer), from_u8(f.user_text), from_u8(f.merged),
-                                  _L("Yours"), _L("After the update"))
-                    .ShowModal();
+            if (three_way)
+                GcodeCompareDialog::show_three_way(this, GcodeSyncUi::field_label(f.key) + " - " + from_u8(m_printer), f.base, f.user_text,
+                                                   f.parent_text);
             else
                 GcodeSyncUi::compare_with_system(this, m_printer, f);
         });
