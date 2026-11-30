@@ -667,8 +667,8 @@ static void collect_filament_slots_from_layer_config_ranges(
 /// the same definition of "used filament".
 /// Includes: plate config, per-object/volume configs, height-range modifier configs
 /// (layer_config_ranges), plus global feature defaults from the authoritative
-/// edited preset (wipe tower always; support only when support/raft/enforce/
-/// stabilizers are generated on the plate; wall / infill / surface defaults when
+/// edited preset (wipe tower always; support only when support/raft/enforce
+/// or a support add-on - stabilizers, fins, fin walls - is generated on the plate; wall / infill / surface defaults when
 /// any object uses extruder=0).
 /// The Plater working config is deliberately NOT consulted: it is polluted by
 /// object-scope edits (see filament_feature_slot_from_config).
