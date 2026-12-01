@@ -2642,7 +2642,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionStrings,             filament_start_gcode))
     ((ConfigOptionBool,                single_extruder_multi_material))
     ((ConfigOptionBool,                manual_filament_change))
-    ((ConfigOptionBool,                multiace_purge_from_flush_volumes))
     ((ConfigOptionBool,                single_extruder_multi_material_priming))
     ((ConfigOptionEnum<ToolChangeOrderingType>, toolchange_ordering))
     ((ConfigOptionString,              toolchange_cyclic_order))
@@ -2874,6 +2873,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     // EdgeSlicer Bed leveling tool (printer key; here for the same C1009 reason): 0 = Auto, N = tool N, read by the
     // start G-code through the bed_leveling_extruder placeholder.
     ((ConfigOptionInt,                 bed_leveling_tool))
+    // U1 multiACE: ACE_SET_PURGE flush lengths around tool changes (printer key; here for the same C1009 reason).
+    ((ConfigOptionBool,                multiace_purge_from_flush_volumes))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
