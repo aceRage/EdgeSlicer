@@ -342,8 +342,8 @@ TEST_CASE("Capability config host call: global store, the edited preset's overri
     REQUIRE(manager.get_plugin_capability(id, false));
     const json get{{"op", "get"}, {"name", id.name}, {"type", "slicing-pipeline"}};
 
-    // Nothing stored: an empty object, indexable.
-    CHECK(handle_capability_config_call("Config_Fixture", get).at("config") == json::object());
+    // First load seeds the plugin's get_default_config() as the global config.
+    CHECK(handle_capability_config_call("Config_Fixture", get).at("config") == json{{"height", 10}});
 
     // Global defaults (Home > Plugins > Config), stamped with the running version.
     REQUIRE(manager.get_config().store_capability_config(id, json{{"height", 8}}));
