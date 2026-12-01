@@ -20,13 +20,13 @@ EdgeSlicer is not tested or supported by the multiACE author. multiACE is separa
 
 ## Where to find it
 
-- **Printer list:** *Snapmaker U1 (0.4 nozzle) multiACE*, next to the other U1 profiles. If the U1 0.4 is already in your printer list, the multiACE profile appears with it; otherwise add the U1 with the 0.4 nozzle in the printer setup.
+- **Add/Remove printers:** the printer model *Snapmaker U1 multiACE* (Snapmaker, its own row next to the Snapmaker U1, 4 toolheads, 0.4 nozzle). Tick it to add the printer *Snapmaker U1 (0.4 nozzle) multiACE* to your printer list. It is a separate model, so the plain U1 profiles stay as they are.
 - The U1 0.4 processes and filaments work with it unchanged.
 
 ## How to use it
 
 1. **Install multiACE on the printer** by following its own instructions: [github.com/decay71/multiACE](https://github.com/decay71/multiACE). It needs root (SSH) access to the U1 and a supported firmware. EdgeSlicer does not install anything on the printer.
-2. **Pick the profile:** select *Snapmaker U1 (0.4 nozzle) multiACE* as the printer.
+2. **Pick the profile:** in *Add/Remove printers* tick *Snapmaker U1 multiACE*, then select *Snapmaker U1 (0.4 nozzle) multiACE* as the printer.
 3. **Add filaments:** add one filament per colour you want. With one changer that is up to 8 filaments (T0 - T7), with two up to 12, with four up to 20 (the profile numbers 20 tools; how many of them multiACE can serve in one print depends on its mode and wiring, see its own guide). Give each filament the colour and material of the spool you plan to use; multiACE matches them to the loaded spools.
 4. **Paint or assign** the filaments as on any multi-colour printer, then slice. The preview and the prime tower work as usual; tools T4 and up appear as ordinary tool changes.
 5. **Send the file:**

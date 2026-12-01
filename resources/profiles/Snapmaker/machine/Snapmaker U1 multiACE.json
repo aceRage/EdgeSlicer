@@ -1,0 +1,12 @@
+{
+  "type": "machine_model",
+  "machine_tech": "FFF",
+  "family": "Snapmaker",
+  "name": "Snapmaker U1 multiACE",
+  "url": "https://github.com/decay71/multiACE",
+  "model_id": "SM_U1_MULTIACE",
+  "bed_model": "Snapmaker U1_bed.stl",
+  "bed_texture": "Snapmaker U1_texture.svg",
+  "nozzle_diameter": "0.4",
+  "default_materials": "Generic PLA @U1 0.4 nozzle;"
+}

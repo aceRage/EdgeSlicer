@@ -133,8 +133,24 @@ TEST_CASE("U1 multiACE printer preset", "[U1MultiAce]")
     CHECK(mace->config.option<ConfigOptionFloats>("nozzle_diameter")->values.size() == 4);
     CHECK(virtual_tool_count(mace->config) == 20);
     CHECK(virtual_tool_count(stock->config) == 0);
-    CHECK(mace->config.opt_string("printer_model") == "Snapmaker U1");
+    // Its own printer model (its own row in Add/Remove printers), so ordinary U1 users never see it; the stock U1 0.4 stays
+    // on "Snapmaker U1".
+    CHECK(mace->config.opt_string("printer_model") == "Snapmaker U1 multiACE");
+    CHECK(stock->config.opt_string("printer_model") == "Snapmaker U1");
     CHECK(mace->config.opt_string("printer_variant") == "0.4");
+    REQUIRE(mace->vendor != nullptr);
+    const VendorProfile::PrinterModel *model = nullptr;
+    for (const VendorProfile::PrinterModel &m : mace->vendor->models)
+        if (m.name == "Snapmaker U1 multiACE" || m.id == "Snapmaker U1 multiACE")
+            model = &m;
+    REQUIRE(model != nullptr);
+    CHECK(model->model_id == "SM_U1_MULTIACE");
+    REQUIRE(model->variants.size() == 1);
+    CHECK(model->variants.front().name == "0.4");
+    // The U1 model keeps its own variants, and no U1 model preset is the multiACE one.
+    for (const Preset &printer : b.printers)
+        if (printer.is_system && printer.config.opt_string("printer_model") == "Snapmaker U1")
+            CHECK(virtual_tool_count(printer.config) == 0);
     // T4-T19 name the heads by multi mode (slot N of every changer feeds head N).
     const std::vector<int> &map = mace->config.option<ConfigOptionInts>("physical_extruder_map")->values;
     for (size_t tool = 0; tool < map.size(); ++tool)
