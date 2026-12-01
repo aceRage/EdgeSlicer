@@ -419,6 +419,8 @@ struct DirGrant
     std::wstring original_label;      // LABEL_SECURITY_INFORMATION SDDL; empty = no ML ACE
     bool         owner_inherit = false;
     std::wstring original_dacl; // DACL SDDL captured before the inheritable owner ACE
+    // The plugin's own storage folder: its entries keep the Low label at revoke (SandboxPath::own_storage).
+    bool         keep_low_children = false;
 };
 
 struct JournalSession
@@ -1040,6 +1042,7 @@ nlohmann::json grants_to_json(const std::vector<DirGrant>& grants)
             {"original_label", boost::nowide::narrow(g.original_label)},
             {"owner_inherit", g.owner_inherit},
             {"original_dacl", boost::nowide::narrow(g.original_dacl)},
+            {"keep_low_children", g.keep_low_children},
         });
     }
     return arr;
@@ -1071,6 +1074,7 @@ DirGrant grant_from_json(const nlohmann::json& item)
     grant.original_label = boost::nowide::widen(item.value("original_label", std::string()));
     grant.owner_inherit  = item.value("owner_inherit", false);
     grant.original_dacl  = boost::nowide::widen(item.value("original_dacl", std::string()));
+    grant.keep_low_children = item.value("keep_low_children", false);
     return grant;
 }
 
@@ -1449,6 +1453,110 @@ bool strip_low_labels_in_tree(const std::string& root, std::uint64_t granted_at)
     return ok;
 }
 
+// Low label on one entry of the plugin's own storage folder. Setting a mandatory label needs
+// WRITE_OWNER, which an owner does not get by default (only READ_CONTROL and WRITE_DAC): for an
+// entry this user owns, add an explicit WRITE_OWNER ACE for the user (handle-based, so nothing
+// propagates) and try again.
+bool give_entry_low_label(const std::string& path)
+{
+    if (path_has_low_integrity_label(path))
+        return true;
+    auto try_label = [&]() -> DWORD {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"S:(ML;;NW;;;LW)", SDDL_REVISION_1, &sd, nullptr) || sd == nullptr)
+            return ERROR_INVALID_PARAMETER;
+        BOOL  present = FALSE, defaulted = FALSE;
+        PACL  sacl = nullptr;
+        DWORD rc   = ERROR_INVALID_PARAMETER;
+        if (::GetSecurityDescriptorSacl(sd, &present, &sacl, &defaulted) && present && sacl != nullptr) {
+            const std::wstring wide = boost::nowide::widen(path);
+            HANDLE h = ::CreateFileW(wide.c_str(), READ_CONTROL | WRITE_OWNER, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (h == INVALID_HANDLE_VALUE) {
+                rc = ::GetLastError();
+            } else {
+                rc = ::SetSecurityInfo(h, SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, sacl);
+                ::CloseHandle(h);
+            }
+        }
+        ::LocalFree(sd);
+        return rc;
+    };
+    DWORD rc = try_label();
+    if (rc == ERROR_SUCCESS)
+        return true;
+    if (rc == ERROR_ACCESS_DENIED) {
+        std::vector<BYTE> user_buf;
+        PSID              user = nullptr;
+        if (token_user_sid(user_buf, user)) {
+            const std::wstring wide = boost::nowide::widen(path);
+            HANDLE h = ::CreateFileW(wide.c_str(), READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                     OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                PACL                 prev = nullptr;
+                PACL                 neu  = nullptr;
+                PSECURITY_DESCRIPTOR sd   = nullptr;
+                if (::GetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &prev, nullptr, &sd) == ERROR_SUCCESS) {
+                    EXPLICIT_ACCESSW ea{};
+                    ea.grfAccessPermissions = WRITE_OWNER;
+                    ea.grfAccessMode        = GRANT_ACCESS;
+                    ea.grfInheritance       = NO_INHERITANCE;
+                    ea.Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+                    ea.Trustee.TrusteeType  = TRUSTEE_IS_USER;
+                    ea.Trustee.ptstrName    = static_cast<LPWSTR>(user);
+                    if (::SetEntriesInAclW(1, &ea, prev, &neu) == ERROR_SUCCESS && neu != nullptr)
+                        (void) ::SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, neu, nullptr);
+                    if (neu)
+                        ::LocalFree(neu);
+                }
+                if (sd)
+                    ::LocalFree(sd);
+                ::CloseHandle(h);
+            }
+            rc = try_label();
+        }
+    }
+    if (rc != ERROR_SUCCESS) {
+        log_win32_failure("plugin storage Low-IL label", path, rc);
+        return false;
+    }
+    return true;
+}
+
+// Gives every entry already in the plugin's own storage folder the Low label, so the Low-IL
+// helper can write what an earlier session (whose revoke stripped the label before this change),
+// EdgeSlicer itself or an in-process run left there. Bounded walk; symlinks, junctions and the
+// ACL journal tree are skipped. Returns the number of entries that could not be labelled.
+int label_storage_tree_low(const std::string& root)
+{
+    namespace fs = boost::filesystem;
+    boost::system::error_code ec;
+    const fs::path            path(root);
+    if (root.empty() || !fs::is_directory(path, ec) || ec)
+        return 0;
+    constexpr int k_max_entries = 4096;
+    int           n             = 0;
+    int           failed        = 0;
+    for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+        if (++n >= k_max_entries) {
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer plugin storage Low-IL label stopped after " << k_max_entries << " entries in "
+                                       << root;
+            break;
+        }
+        const std::string  s     = it->path().string();
+        const DWORD        attrs = ::GetFileAttributesW(boost::nowide::widen(s).c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES)
+            continue;
+        if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || path_is_acl_journal_tree(s)) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (!give_entry_low_label(s))
+            ++failed;
+    }
+    return failed;
+}
+
 enum class GrantActionSource { Live, Journal };
 
 // Empty paths and the parent-only journal tree are never actionable. Every other
@@ -1482,7 +1590,11 @@ bool revoke_one_grant(PSID sid, const DirGrant& grant, GrantActionSource source,
     // Copy-replace creates a new file; stamp again after the strip so that file
     // has explicit owner ACEs before the parent DACL is restored.
     const std::uint64_t granted_at = session ? session->granted_at : g_win.granted_at;
-    if (grant.write && allow_copy_replace) {
+    if (grant.write && allow_copy_replace && grant.keep_low_children) {
+        // The plugin's own storage folder: its files stay Low (the next helper must be able to
+        // write them), only the owner ACEs are made explicit before the DACL is restored.
+        ensure_owner_aces_in_tree(grant.path, granted_at);
+    } else if (grant.write && allow_copy_replace) {
         ensure_owner_aces_in_tree(grant.path, granted_at);
         if (!strip_low_labels_in_tree(grant.path, granted_at))
             ok = false;
@@ -1835,7 +1947,7 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         return false;
     }
 
-    auto grant_or_fail = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low = false) {
+    auto grant_or_fail = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low = false, bool own_storage = false) {
         if (path.empty())
             return true;
         const DWORD perms = write ? k_acl_rw : k_acl_ro;
@@ -1871,6 +1983,7 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         grant.permissions = perms;
         grant.inheritance = k_acl_inherit;
         grant.write       = write;
+        grant.keep_low_children = write && own_storage;
         // Only restore a Low label this process added. A folder that was already Low stays Low.
         const bool already_low = apply_low && path_has_low_integrity_label(path);
         grant.low_label        = apply_low && !already_low;
@@ -1987,9 +2100,18 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
                 continue;
             }
         }
-        if (!grant_or_fail(extra.path, extra.write, extra.write && extra.low_label, extra.fail_closed_low)) {
+        if (!grant_or_fail(extra.path, extra.write, extra.write && extra.low_label, extra.fail_closed_low, extra.own_storage)) {
             clear_win_state();
             return false;
+        }
+        // The plugin's own storage: files left at Medium (by an earlier session's revoke, by
+        // EdgeSlicer, by an in-process run) are not writable to the Low-IL helper. Label them.
+        if (extra.write && extra.own_storage) {
+            const int failed = label_storage_tree_low(extra.path);
+            if (failed > 0) {
+                BOOST_LOG_TRIVIAL(warning) << "AppContainer: " << failed << " entr" << (failed == 1 ? "y" : "ies") << " in plugin storage "
+                                           << extra.path << " stay read-only to the plugin helper (no Low label)";
+            }
         }
     }
 

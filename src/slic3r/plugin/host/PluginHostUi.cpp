@@ -6,6 +6,7 @@
 #include "slic3r/plugin/PluginJsonPy.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
+#include "slic3r/plugin/ipc/PluginHostChild.hpp"
 #include "slic3r/plugin/ipc/PluginHostClient.hpp"
 #include "slic3r/plugin/ipc/PluginIpcProtocol.hpp"
 
@@ -261,6 +262,76 @@ private:
     std::unordered_map<std::string, std::vector<std::weak_ptr<GilSafeCallable>>> m_callbacks;
     int                                                                      m_next_id{1};
 };
+
+// UI work a hosted plugin asks for while EdgeSlicer waits for the helper to import it (on_load:
+// Spoolman Filaments opens its settings window there, owner hand test 2026-12-01). Orca allows
+// it; its window appears once the main loop runs again. Here the window id is reserved at once
+// (the handle is live), and the window itself, and any post/close/show/notification made for it
+// during the load, run in order once the load has finished (PluginHostUi::finish_hosted_load).
+class LoadDeferral
+{
+public:
+    static LoadDeferral& instance()
+    {
+        static LoadDeferral d;
+        return d;
+    }
+    void add(const std::string& plugin_key, int window_id, std::function<void()> fn)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        Pending& p = m_pending[plugin_key];
+        p.actions.push_back(std::move(fn));
+        if (window_id != 0)
+            p.windows.push_back(window_id);
+        ++m_counts[plugin_key].queued;
+    }
+    struct Pending
+    {
+        std::vector<std::function<void()>> actions;
+        std::vector<int>                   windows;
+    };
+    Pending take(const std::string& plugin_key)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        Pending    out;
+        const auto it = m_pending.find(plugin_key);
+        if (it != m_pending.end()) {
+            out = std::move(it->second);
+            m_pending.erase(it);
+        }
+        return out;
+    }
+    void count(const std::string& plugin_key, std::size_t flushed, std::size_t dropped)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        m_counts[plugin_key].flushed += flushed;
+        m_counts[plugin_key].dropped += dropped;
+    }
+    PluginHostUi::DeferredLoadCounts counts(const std::string& plugin_key)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        const auto                  it = m_counts.find(plugin_key);
+        return it == m_counts.end() ? PluginHostUi::DeferredLoadCounts{} : it->second;
+    }
+
+private:
+    std::mutex                                                        m_mtx;
+    std::unordered_map<std::string, Pending>                          m_pending;
+    std::unordered_map<std::string, PluginHostUi::DeferredLoadCounts> m_counts;
+};
+
+// Runs fn on the UI thread later (CallAfter), or, for a call made while the plugin is being
+// loaded, once that load has finished.
+void schedule_ui(const std::string& plugin_key, bool during_load, int window_id, std::function<void()> fn)
+{
+    if (during_load) {
+        LoadDeferral::instance().add(plugin_key, window_id, std::move(fn));
+        return;
+    }
+    if (wxTheApp == nullptr)
+        return;
+    GUI::wxGetApp().CallAfter(std::move(fn));
+}
 
 using plugin_host::app_closing;
 using plugin_host::run_on_ui_blocking;
@@ -654,14 +725,16 @@ int open_html_window(const std::string& plugin_key,
                      MessageHandler     on_submit,
                      std::function<void()> on_close,
                      WindowOptions      options,
-                     std::uint64_t      hosted_generation)
+                     std::uint64_t      hosted_generation,
+                     bool               defer_until_loaded = false)
 {
     const int new_id = UiRegistry::instance().reserve_id();
     UiRegistry::instance().bind(new_id, nullptr, plugin_key);
     if (options.hosted)
         UiRegistry::instance().bind_hosted(new_id, hosted_generation);
 
-    GUI::wxGetApp().CallAfter([new_id, plugin_key, html, title, w, h, modal, on_message = std::move(on_message),
+    schedule_ui(plugin_key, defer_until_loaded, new_id,
+                [new_id, plugin_key, html, title, w, h, modal, on_message = std::move(on_message),
                                on_submit = std::move(on_submit), on_close = std::move(on_close), options = std::move(options),
                                hosted_generation]() mutable {
         if (!UiRegistry::instance().is_open(new_id))
@@ -1150,9 +1223,13 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
 {
     const json&       args   = call.args;
     const std::string method = call.method;
-    if (wxTheApp == nullptr)
+    // During the plugin's import nothing is shown yet: windows, panels, their posts and
+    // notifications are queued and run once the load has finished (finish_hosted_load). The
+    // queue does not need the GUI; the load's end decides whether it runs.
+    const bool deferred = call.during_load;
+    if (!deferred && wxTheApp == nullptr)
         return deny("EdgeSlicer has no window to show this in (it runs without its GUI)");
-    if (app_closing())
+    if (wxTheApp != nullptr && app_closing())
         return deny("OrcaSlicer is closing");
 
     if (method == "host.ui.message") {
@@ -1190,24 +1267,36 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
                                              forward_to_helper(call.plugin_key, call.helper_generation, id_cell, plugin_ipc::k_ui_kind_message),
                                              dock_panel ? MessageHandler() :
                                                           forward_to_helper(call.plugin_key, call.helper_generation, id_cell, plugin_ipc::k_ui_kind_submit),
-                                             [close]() { close(json()); }, options, call.helper_generation);
+                                             [close]() { close(json()); }, options, call.helper_generation, deferred);
+        if (deferred)
+            BOOST_LOG_TRIVIAL(info) << "orca.host.ui: " << call.plugin_key << " asked for a " << (dock_panel ? "panel" : "window")
+                                    << " while loading; it opens once the load has finished (id " << *id_cell << ")";
         return ok_value({{"id", *id_cell}});
     }
     if (method == "host.ui.post") {
         const int id = arg_owned_id(call);
         json      data = args.contains("data") ? args["data"] : json();
         check_payload(data);
-        GUI::wxGetApp().CallAfter([id, data = std::move(data)]() {
-            PluginHtmlWindow::post_message(UiRegistry::instance().get_as<PluginHtmlWindow>(id), data);
+        schedule_ui(call.plugin_key, deferred, 0, [id, plugin_key = call.plugin_key, data = std::move(data)]() {
+            auto* window = UiRegistry::instance().get_as<PluginHtmlWindow>(id);
+            if (window == nullptr) {
+                // Closed (or never opened) before the message got there: say so instead of
+                // dropping it silently (3D Model Search stayed at "searching...", 2026-12-01).
+                BOOST_LOG_TRIVIAL(warning) << "orca.host.ui: window.post from " << plugin_key << " dropped: window " << id
+                                           << " is not open";
+                return;
+            }
+            PluginHtmlWindow::post_message(window, data);
         });
         return ok_value(json::object());
     }
     if (method == "host.ui.close" || method == "host.ui.show" || method == "host.ui.hide") {
         const int id = arg_owned_id(call);
         if (method == "host.ui.close")
-            GUI::wxGetApp().CallAfter([id]() { PluginHtmlWindow::request_close(UiRegistry::instance().get_as<PluginHtmlWindow>(id)); });
+            schedule_ui(call.plugin_key, deferred, 0,
+                        [id]() { PluginHtmlWindow::request_close(UiRegistry::instance().get_as<PluginHtmlWindow>(id)); });
         else
-            GUI::wxGetApp().CallAfter([id, show = method == "host.ui.show"]() {
+            schedule_ui(call.plugin_key, deferred, 0, [id, show = method == "host.ui.show"]() {
                 PluginHtmlWindow::show_panel(UiRegistry::instance().get_as<PluginHtmlWindow>(id), show);
             });
         return ok_value(json::object());
@@ -1216,6 +1305,8 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
         const int id = arg_int(args, "id", 0, (std::numeric_limits<int>::max)(), 0);
         return ok_value({{"open", UiRegistry::instance().owned_by(id, call.plugin_key) && UiRegistry::instance().is_open(id)}});
     }
+    if (deferred && (method == "host.ui.progress" || method == "host.plater.state"))
+        return deny(method + " is not available while the plugin is being loaded; call it from a script or a window callback");
     if (method == "host.ui.progress") {
         const std::string op = arg_string(args, "op", 32);
         if (op == "create") {
@@ -1258,14 +1349,25 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
                 return true;
             };
         }
-        run_on_ui_blocking([level, text, hypertext, callback = std::move(callback)]() mutable {
+        auto push = [level, text, hypertext, callback = std::move(callback)]() mutable {
             GUI::Plater* plater = GUI::wxGetApp().plater();
             if (plater == nullptr || plater->get_notification_manager() == nullptr)
                 throw std::runtime_error("Plater is not available");
             plater->get_notification_manager()->push_notification(GUI::NotificationType::CustomNotification,
                                                                   static_cast<GUI::NotificationManager::NotificationLevel>(level), text,
                                                                   hypertext, std::move(callback));
-        });
+        };
+        if (deferred) {
+            schedule_ui(call.plugin_key, true, 0, [push = std::move(push)]() mutable {
+                try {
+                    push();
+                } catch (const std::exception& ex) {
+                    BOOST_LOG_TRIVIAL(warning) << "orca.host.ui: notification after load not shown: " << ex.what();
+                }
+            });
+            return ok_value({{"id", id}});
+        }
+        run_on_ui_blocking(std::move(push));
         return ok_value({{"id", id}});
     }
     if (method == "host.plater.state") {
@@ -1309,8 +1411,6 @@ plugin_ipc::HostResult PluginHostUi::handle_bridge_call(const plugin_ipc::HostCa
 {
     if (!is_bridge_method(call.method))
         return deny("unknown host method: " + call.method);
-    if (call.during_load && call.method != "host.ui.message")
-        return deny("windows cannot be opened while the plugin is being loaded");
     try {
         return bridge_call(call);
     } catch (const std::invalid_argument& ex) {
@@ -1344,8 +1444,53 @@ void PluginHostUi::close_hosted_windows(const std::string& plugin_key, std::uint
 
 std::size_t PluginHostUi::hosted_window_count(const std::string& plugin_key) { return UiRegistry::instance().hosted_count(plugin_key); }
 
-std::pair<std::uint64_t, std::uint64_t> PluginHostUi::deliver_hosted_events(const std::string& plugin_key, const nlohmann::json& events)
+std::vector<int> PluginHostUi::finish_hosted_load(const std::string& plugin_key, bool loaded, bool open_windows)
 {
+    LoadDeferral::Pending pending = LoadDeferral::instance().take(plugin_key);
+    if (pending.actions.empty())
+        return {};
+    if (loaded && open_windows) {
+        const std::size_t n = pending.actions.size();
+        if (wxTheApp != nullptr) {
+            for (auto& fn : pending.actions)
+                GUI::wxGetApp().CallAfter(std::move(fn));
+        } else {
+            // No GUI (tests, a command-line run): nothing to show them in.
+            for (const int id : pending.windows)
+                UiRegistry::instance().remove(id);
+        }
+        LoadDeferral::instance().count(plugin_key, n, 0);
+        BOOST_LOG_TRIVIAL(info) << "orca.host.ui: " << plugin_key << " loaded; " << n << " queued UI action(s) run now";
+        return {};
+    }
+    // A failed load (its helper is reset, which closes the reserved ids) or a re-import of a
+    // plugin already loaded once (a new helper after a reset or an eviction): what on_load asked
+    // for is not shown again. The reserved windows are released; the caller tells the helper they
+    // closed, so the plugin's handles report closed.
+    for (const int id : pending.windows)
+        UiRegistry::instance().remove(id);
+    LoadDeferral::instance().count(plugin_key, 0, pending.actions.size());
+    BOOST_LOG_TRIVIAL(info) << "orca.host.ui: " << plugin_key << (loaded ? " re-imported" : " did not load") << "; "
+                            << pending.actions.size() << " UI action(s) from on_load not shown";
+    return loaded ? pending.windows : std::vector<int>{};
+}
+
+PluginHostUi::DeferredLoadCounts PluginHostUi::deferred_load_counts_for_testing(const std::string& plugin_key)
+{
+    return LoadDeferral::instance().counts(plugin_key);
+}
+
+std::pair<std::uint64_t, std::uint64_t> PluginHostUi::deliver_hosted_events(const std::string&    plugin_key,
+                                                                             const nlohmann::json& events,
+                                                                             std::string*          first_error)
+{
+    // A callback that raises is written to the helper log and its text goes back to EdgeSlicer
+    // (3D Model Search's on_message raised three times, 2026-12-01, and nothing said why).
+    auto note = [&](const std::string& what) {
+        plugin_ipc::child_diag("window callback of " + plugin_key + " raised: " + what);
+        if (first_error != nullptr && first_error->empty())
+            *first_error = what;
+    };
     std::uint64_t delivered = 0;
     std::uint64_t failed    = 0;
     if (!events.is_array())
@@ -1401,10 +1546,12 @@ std::pair<std::uint64_t, std::uint64_t> PluginHostUi::deliver_hosted_events(cons
             ++delivered;
         } catch (py::error_already_set& ex) {
             BOOST_LOG_TRIVIAL(error) << "orca.host.ui " << kind << " handler of " << plugin_key << " raised: " << ex.what();
+            note(kind + ": " + ex.what());
             PyErr_Clear();
             ++failed;
         } catch (const std::exception& ex) {
             BOOST_LOG_TRIVIAL(error) << "orca.host.ui " << kind << " handler of " << plugin_key << " failed: " << ex.what();
+            note(kind + ": " + ex.what());
             ++failed;
         }
     }

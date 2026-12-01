@@ -133,7 +133,7 @@ std::string field(const std::string& message, const std::string& key)
 
 } // namespace
 
-TEST_CASE("UI bridge: only the bridge methods are routed, and never while a plugin loads", "[PluginUiBridge]")
+TEST_CASE("UI bridge: only the bridge methods are routed, and queued while a plugin loads", "[PluginUiBridge]")
 {
     for (const char* m : {"host.ui.message", "host.ui.create_window", "host.ui.create_dock_panel", "host.ui.post", "host.ui.close",
                           "host.ui.show", "host.ui.hide", "host.ui.is_open", "host.ui.progress", "host.ui.notify", "host.plater.state"})
@@ -146,7 +146,9 @@ TEST_CASE("UI bridge: only the bridge methods are routed, and never while a plug
     call.method     = "host.ui.create_window";
     call.args       = json{{"html", "<p/>"}};
     call.during_load = true;
-    CHECK_FALSE(PluginHostUi::handle_bridge_call(call).ok);
+    // During a load a window is queued until the load ends (test_plugin_runtime_fixes.cpp).
+    CHECK(PluginHostUi::handle_bridge_call(call).ok);
+    CHECK(PluginHostUi::finish_hosted_load("Anything", false, false).empty());
 
     call.method = "host.ui.exec";
     call.during_load = false;

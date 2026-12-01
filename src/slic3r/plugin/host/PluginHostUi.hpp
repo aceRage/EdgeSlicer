@@ -12,6 +12,7 @@
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Slic3r {
 
@@ -79,9 +80,26 @@ public:
     static void        close_hosted_windows(const std::string& plugin_key, std::uint64_t generation);
     static std::size_t hosted_window_count(const std::string& plugin_key);
 
+    // Windows, panels, posts and notifications a hosted plugin asks for during its import
+    // (on_load) are queued; this ends the queue for plugin_key. loaded && open_windows: they run
+    // now (on the UI thread, in order). Otherwise (a failed load, or a re-import after a helper
+    // reset, where on_load's windows are not shown again) they are dropped; for a re-import the
+    // reserved window ids are returned so the caller can tell the helper they closed.
+    static std::vector<int> finish_hosted_load(const std::string& plugin_key, bool loaded, bool open_windows);
+    struct DeferredLoadCounts
+    {
+        std::size_t queued{0};
+        std::size_t flushed{0};
+        std::size_t dropped{0};
+    };
+    static DeferredLoadCounts deferred_load_counts_for_testing(const std::string& plugin_key);
+
     // Helper side: runs the plugin's callbacks for a ui_event batch, in order, as that plugin.
     // Returns {delivered, failed}.
-    static std::pair<std::uint64_t, std::uint64_t> deliver_hosted_events(const std::string& plugin_key, const nlohmann::json& events);
+    // The first callback error's text goes to *first_error (when given) and to the helper log.
+    static std::pair<std::uint64_t, std::uint64_t> deliver_hosted_events(const std::string&    plugin_key,
+                                                                         const nlohmann::json& events,
+                                                                         std::string*          first_error = nullptr);
 };
 
 } // namespace Slic3r

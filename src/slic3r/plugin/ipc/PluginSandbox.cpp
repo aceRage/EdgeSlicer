@@ -78,7 +78,12 @@ std::string strip_tree_wildcard(std::string path)
     return path;
 }
 
-void add_unique_path(std::vector<SandboxPath>& paths, std::string path, bool write, bool low_label = false, bool fail_closed_low = false)
+void add_unique_path(std::vector<SandboxPath>& paths,
+                     std::string               path,
+                     bool                      write,
+                     bool                      low_label       = false,
+                     bool                      fail_closed_low = false,
+                     bool                      own_storage     = false)
 {
     path = strip_tree_wildcard(std::move(path));
     if (path.empty())
@@ -88,10 +93,11 @@ void add_unique_path(std::vector<SandboxPath>& paths, std::string path, bool wri
             existing.write           = existing.write || write;
             existing.low_label       = existing.low_label || low_label;
             existing.fail_closed_low = existing.fail_closed_low || fail_closed_low;
+            existing.own_storage     = existing.own_storage || own_storage;
             return;
         }
     }
-    paths.push_back(SandboxPath{std::move(path), write, low_label, fail_closed_low});
+    paths.push_back(SandboxPath{std::move(path), write, low_label, fail_closed_low, own_storage});
 }
 
 bool path_exists(const std::string& path)
@@ -142,7 +148,11 @@ nlohmann::json sandbox_spec_to_json(const SandboxSpec& spec)
 {
     nlohmann::json extra = nlohmann::json::array();
     for (const SandboxPath& p : spec.extra_paths)
-        extra.push_back({{"path", p.path}, {"write", p.write}, {"low_label", p.low_label}, {"fail_closed_low", p.fail_closed_low}});
+        extra.push_back({{"path", p.path},
+                         {"write", p.write},
+                         {"low_label", p.low_label},
+                         {"fail_closed_low", p.fail_closed_low},
+                         {"own_storage", p.own_storage}});
     return {
         {"plugin_key", spec.plugin_key},       {"python_home", spec.python_home}, {"plugin_root", spec.plugin_root},
         {"write_root", spec.write_root},       {"data_dir", spec.data_dir},       {"extra_paths", std::move(extra)},
@@ -172,7 +182,7 @@ bool sandbox_spec_from_json(const nlohmann::json& json, SandboxSpec& spec, std::
             if (!item.is_object() || !item.contains("path") || !item["path"].is_string())
                 continue;
             add_unique_path(spec.extra_paths, item["path"].get<std::string>(), item.value("write", false), item.value("low_label", false),
-                            item.value("fail_closed_low", false));
+                            item.value("fail_closed_low", false), item.value("own_storage", false));
         }
     }
     return true;
@@ -221,7 +231,7 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
     for (size_t i = 0; i < a.extra_paths.size(); ++i) {
         if (a.extra_paths[i].path != b.extra_paths[i].path || a.extra_paths[i].write != b.extra_paths[i].write ||
             a.extra_paths[i].low_label != b.extra_paths[i].low_label ||
-            a.extra_paths[i].fail_closed_low != b.extra_paths[i].fail_closed_low)
+            a.extra_paths[i].fail_closed_low != b.extra_paths[i].fail_closed_low || a.extra_paths[i].own_storage != b.extra_paths[i].own_storage)
             return false;
     }
     return true;
@@ -466,7 +476,8 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
 
     if (!descriptor.plugin_key.empty()) {
         try {
-            add_unique_path(spec.extra_paths, PluginManager::instance().get_storage_dir(descriptor.plugin_key), true, true);
+            add_unique_path(spec.extra_paths, PluginManager::instance().get_storage_dir(descriptor.plugin_key), true, true, false,
+                            /*own_storage=*/true);
         } catch (...) {}
     }
 
@@ -544,7 +555,7 @@ void narrow_grants_around_secret_stores(SandboxSpec& spec)
         BOOST_LOG_TRIVIAL(info) << "Plugin sandbox: grant narrowed around EdgeSlicer secret stores: " << grant.path << " -> "
                                 << children.size() << " entries";
         for (SandboxPath& c : children)
-            add_unique_path(narrowed, c.path, c.write, c.low_label, c.fail_closed_low);
+            add_unique_path(narrowed, c.path, c.write, c.low_label, c.fail_closed_low, c.own_storage);
     }
     spec.extra_paths = std::move(narrowed);
     for (std::string* root : {&spec.plugin_root, &spec.write_root})

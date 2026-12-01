@@ -187,6 +187,14 @@ public:
     // <dir>/*), without prompting — a grant that is not already stored is denied.
     AuditDecision check_hosted_path_access(const boost::filesystem::path& candidate, bool is_write);
 
+    // Parent handler for the helper's audit decide RPC (rpc_audit_decide): an audited event of the
+    // current plugin (threading, network, a file outside the allowed roots) that its saved grants
+    // do not cover. Same rules and question as for an in-process plugin; a Yes is saved. With
+    // may_wait the question is answered before this returns; without (a slicing step, which the
+    // UI thread may wait on) it is posted and this call denied. `category` is an
+    // AuditEventCategory value. Never throws.
+    AuditDecision decide_hosted_event(const std::string& event_name, int category, const std::vector<std::string>& targets, bool may_wait);
+
     // Ask the user to grant the requested permissions. The request may originate on a plugin
     // load worker, so the implementation marshals the modal dialog to the wx main thread.
     // Targets already persisted for the plugin are not shown or asked for again. Returns true

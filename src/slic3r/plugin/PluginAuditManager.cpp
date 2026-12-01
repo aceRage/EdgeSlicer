@@ -846,7 +846,15 @@ PluginAuditManager& PluginAuditManager::instance()
 
 void PluginAuditManager::set_current_plugin(const std::string& plugin_key) { m_current_plugin_key = plugin_key; }
 
-std::string PluginAuditManager::current_plugin() const { return m_current_plugin_key; }
+std::string PluginAuditManager::current_plugin() const
+{
+    // In edge-plugin-host every thread belongs to the one plugin it hosts, including the ones the
+    // plugin starts itself (they have no ScopedPluginAuditContext): their host calls and audited
+    // events are the plugin's (3D Model Search posts its results from a worker thread).
+    if (m_current_plugin_key.empty() && plugin_ipc::in_child_process())
+        return plugin_ipc::helper_plugin_key();
+    return m_current_plugin_key;
+}
 
 void PluginAuditManager::clear_current_plugin() { m_current_plugin_key.clear(); }
 
@@ -2224,6 +2232,17 @@ int decide_audited_event(PluginAuditManager&             mgr,
     if (mgr.releasing_frames())
         return report_denied(mgr, event_name, {false, "audit permission required"});
 
+    // edge-plugin-host has no UI and cannot write the sidecar: EdgeSlicer asks and saves the grant
+    // (before, the helper always denied here, silently: 3D Model Search's worker thread never
+    // started, owner hand test 2026-12-01).
+    if (plugin_ipc::in_child_process()) {
+        const AuditDecision d = plugin_ipc::rpc_audit_decide(event_name, static_cast<int>(category), by_event ? std::vector<std::string>{}
+                                                                                                                : unresolved);
+        if (!d.allowed)
+            return report_denied(mgr, event_name, {false, d.reason.empty() ? std::string("audit permission required") : d.reason});
+        return 0;
+    }
+
     if (!request_permission(category, plugin_key, plugin_name, event_name, by_event, unresolved))
         return report_denied(mgr, event_name, {false, "audit permission required"});
 
@@ -2302,7 +2321,113 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
     return result;
 }
 
+// EdgeSlicer side of rpc_audit_decide: same grant rules as decide_audited_event. A missing grant
+// is asked for; with may_wait the question is answered before this returns (the helper waits),
+// otherwise (a slicing step: the UI thread may be waiting on it) it is posted and this call
+// denied, as in-process off the main thread.
+AuditDecision decide_hosted_event(PluginAuditManager&             mgr,
+                                  const std::string&              event_name,
+                                  AuditEventCategory              category,
+                                  const std::vector<std::string>& targets,
+                                  bool                            may_wait)
+{
+    const std::string plugin_key = mgr.current_plugin();
+    if (plugin_key.empty())
+        return {false, "no plugin context"};
+    for (const auto& target : targets)
+        if (is_fs_category(category) && mgr.is_denied_path(boost::filesystem::path(target)))
+            return {false, "denied path"};
+    if (is_fs_category(category) && !targets.empty()) {
+        const bool is_write = category != AuditEventCategory::FsRead;
+        const bool inside   = std::all_of(targets.begin(), targets.end(), [&](const std::string& target) {
+            return mgr.check_hosted_path_access(boost::filesystem::path(target), is_write).allowed;
+        });
+        if (inside)
+            return {true, ""};
+    }
+    PluginInstallState state;
+    if (!PluginManager::instance().get_install_state(plugin_key, state))
+        return {false, "the plugin's install state could not be read"};
+    if (state.permissions.full_access)
+        return {true, ""};
+    const std::string              plugin_name = state.plugin_name.empty() ? plugin_key : state.plugin_name;
+    const bool                     by_event    = targets.empty();
+    const std::vector<std::string> keys        = by_event ? std::vector<std::string>{event_grant_key(category, event_name)} : targets;
+    std::vector<std::string>*      list        = permission_list_for(category, by_event, state.permissions);
+    std::vector<std::string>       unresolved;
+    if (category == AuditEventCategory::Threading) {
+        if (!state.permissions.threading)
+            unresolved = keys;
+    } else {
+        for (const auto& key : keys) {
+            const bool granted_network = is_network_category(category) && (by_event ? has_any_network_permission(state.permissions) :
+                                                                                      has_network_permission(state.permissions, key));
+            if (!(list && has_permission(category, by_event, *list, key)) && !granted_network)
+                unresolved.push_back(key);
+        }
+    }
+    if (unresolved.empty())
+        return {true, ""};
+
+    BOOST_LOG_TRIVIAL(info) << "[AUDIT PROMPT] hosted plugin=" << plugin_key << " event=" << event_name
+                            << " category=" << audit_category_name(category) << " targets=" << unresolved.size();
+    if (s_permission_prompt_for_testing) {
+        if (!s_permission_prompt_for_testing(event_name, by_event ? std::vector<std::string>{} : unresolved))
+            return {false, "audit permission required"};
+        if (category == AuditEventCategory::Threading || list)
+            persist_grant(plugin_key, category, by_event, unresolved);
+        return {true, ""};
+    }
+    if (wxTheApp == nullptr || GUI::wxGetApp().is_closing())
+        return {false, "audit permission required"};
+    if (!may_wait || is_create_delete_category(category)) {
+        // Posted (or, for create/delete, only reported) like an in-process event off the main thread.
+        (void) request_permission(category, plugin_key, plugin_name, event_name, by_event, unresolved);
+        return {false, "EdgeSlicer is asking for permission; try again after answering"};
+    }
+    const std::vector<std::string> shown = by_event ? std::vector<std::string>{} : unresolved;
+    bool                           yes   = false;
+    if (wxIsMainThread()) {
+        yes = prompt_for_targets(category, plugin_name, event_name, shown);
+    } else {
+        auto answer = std::make_shared<std::promise<bool>>();
+        auto future = answer->get_future();
+        GUI::wxGetApp().CallAfter([answer, category, plugin_name, event_name, shown]() {
+            bool ok = false;
+            try {
+                if (wxTheApp != nullptr && !GUI::wxGetApp().is_closing())
+                    ok = prompt_for_targets(category, plugin_name, event_name, shown);
+            } catch (...) {}
+            answer->set_value(ok);
+        });
+        while (future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
+            if (wxTheApp == nullptr || GUI::wxGetApp().is_closing())
+                return {false, "EdgeSlicer is closing"};
+        }
+        yes = future.get();
+    }
+    if (!yes)
+        return {false, "audit permission required"};
+    if (category == AuditEventCategory::Threading || list)
+        persist_grant(plugin_key, category, by_event, unresolved);
+    return {true, ""};
+}
+
 } // namespace PluginAuditDetail
+
+AuditDecision PluginAuditManager::decide_hosted_event(const std::string&              event_name,
+                                                      int                             category,
+                                                      const std::vector<std::string>& targets,
+                                                      bool                            may_wait)
+{
+    if (category <= static_cast<int>(AuditEventCategory::None) || category > static_cast<int>(AuditEventCategory::Threading))
+        return {false, "unknown audit category"};
+    try {
+        return PluginAuditDetail::decide_hosted_event(*this, event_name, static_cast<AuditEventCategory>(category), targets, may_wait);
+    } catch (const std::exception& ex) {
+        return {false, std::string("audit check failed: ") + ex.what()};
+    }
+}
 
 bool PluginAuditManager::sidecar_covers_path(const boost::filesystem::path& path, bool is_write) const
 {

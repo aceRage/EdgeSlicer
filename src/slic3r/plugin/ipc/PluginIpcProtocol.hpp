@@ -156,6 +156,10 @@ inline constexpr const char* k_method_request_permissions = "plugin.request_perm
 inline constexpr std::size_t k_max_event_queue       = 64;
 inline constexpr std::size_t k_max_event_field_bytes = 4096;
 inline constexpr int         k_event_timeout_ms      = 10000; // per batch, then the helper is reset
+// The parent answers calls a helper's own threads make between jobs this often (idle worker).
+inline constexpr int k_idle_service_ms = 50;
+// Writing one small reply (host_result / audit_result) to a helper.
+inline constexpr int k_reply_write_timeout_ms = 200;
 
 // Plain-data copy of a LifecycleEventContext: no callables, no pointers. Strings are cut to
 // k_max_event_field_bytes, made valid UTF-8 and passed through redact_secrets().
@@ -194,6 +198,13 @@ std::vector<std::string> lifecycle_snapshot_paths(const LifecycleEventSnapshot& 
 bool in_child_process();
 void set_in_child_process();
 
+// Child-only: the plugin this helper hosts (one helper per plugin), set when it is first imported.
+// A thread the plugin started itself has no audit context of its own; in the helper it runs as
+// this plugin (PluginAuditManager::current_plugin), so its host calls and audited events are
+// the plugin's, as they are on the thread that started it.
+std::string helper_plugin_key();
+void        set_helper_plugin_key(const std::string& plugin_key);
+
 // Child-only: RPC a host method back to Edge. Throws std::runtime_error on denial or transport failure.
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args = nlohmann::json::object());
 
@@ -202,6 +213,12 @@ AuditDecision rpc_audit_check(const std::string& event_name,
                               const std::vector<std::string>& targets,
                               bool is_write,
                               const std::string& event_type);
+
+// Child-only: an audited event (threading, network, a read outside the allowed roots) that the
+// plugin's saved grants do not cover. The helper cannot ask the user; EdgeSlicer decides it with
+// the same rules and question as for an in-process plugin, saves a Yes, and answers.
+// `category` is an AuditEventCategory value. Denied on any transport failure.
+AuditDecision rpc_audit_decide(const std::string& event_name, int category, const std::vector<std::string>& targets);
 
 // Child-only (D3): a permission request a plugin made while the helper imported it. EdgeSlicer
 // asks the user (it owns the install-state sidecar and the UI) and answers. False on denial or
