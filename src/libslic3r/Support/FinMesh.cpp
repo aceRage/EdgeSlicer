@@ -94,14 +94,38 @@ std::vector<FinMeshLayer> fin_mesh_layers(const std::vector<FinLayer> &layers, c
     const double live_w  = st.line_width;
     const double width   = tines.width > EPSILON ? tines.width : live_w;
     const bool   rebuild = std::abs(width - live_w) > EPSILON || tines.stop_at_part;
+    // Wall tips never reach the part (they keep the walls' clearance), so only another width rebuilds them.
+    const bool   wide_tips = std::abs(width - live_w) > EPSILON;
+    // Wide tips: what the layer below's walls and tips stand as, which a tip never grows past.
+    ExPolygons   below;
     for (size_t i = 0; i < layers.size() && i < slices.size(); ++i) {
         FinMeshLayer &band = out[i];
         band.bottom_z      = layers[i].print_z - layers[i].height;
         band.top_z         = layers[i].print_z;
         const FinSlice &s  = slices[i];
-        if (s.body.empty() && s.tines.empty())
+        if (s.body.empty() && s.tines.empty() && s.tips.empty() && s.tip_areas.empty()) {
+            below.clear();
             continue;
+        }
         ExPolygons all = printable_fin_islands(s.body, i == 0 && tines.first_layer_line_width > EPSILON ? tines.first_layer_line_width : live_w);
+        // The fin walls' one-bead tops: as the live beads, or widened along their (possibly bent) centre lines.
+        if (! wide_tips)
+            expolygons_append(all, s.tip_areas);
+        else {
+            ExPolygons stand = all;
+            if (! s.tips.empty() || ! s.tip_areas.empty()) {
+                ExPolygons t = s.tips.empty() ? ExPolygons() : union_ex(offset(s.tips, scaled<float>(0.5 * width)));
+                if (! t.empty() && tines.tip_keep_out != nullptr && i < tines.tip_keep_out->size() && ! (*tines.tip_keep_out)[i].empty())
+                    t = diff_ex(t, (*tines.tip_keep_out)[i]);
+                if (! t.empty())
+                    t = intersection_ex(t, below);
+                // Never less than the live bead.
+                expolygons_append(t, s.tip_areas);
+                expolygons_append(stand, t);
+                expolygons_append(all, std::move(t));
+            }
+            below = union_ex(stand);
+        }
         if (! rebuild)
             expolygons_append(all, s.tine_areas);
         else {
@@ -125,25 +149,70 @@ indexed_triangle_set fin_mesh(const std::vector<FinMeshLayer> &bands, const FinM
     std::vector<indexed_triangle_set> prisms;
     const double                      min_area = sqr(scaled<double>(0.1));
 
+    // A prism of one island; empty when it cannot be triangulated. An island whose contour and a hole share a
+    // point (the fin walls' tines and tips meeting a wall at a corner) can come back from the triangulation with
+    // indices past its vertices, so the result is checked before it is used.
+    auto prism = [](const ExPolygons &shape, double z0, double z1) {
+        indexed_triangle_set its;
+        try {
+            its = Emboss::polygons2model(shape, FinPrismProjection(z0, z1));
+        } catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(warning) << "Fin mesh: an island at z " << z1 << " could not be triangulated: " << e.what();
+            its.clear();
+        }
+        const int nv = int(its.vertices.size());
+        for (const stl_triangle_vertex_indices &t : its.indices)
+            if (t.x() < 0 || t.y() < 0 || t.z() < 0 || t.x() >= nv || t.y() >= nv || t.z() >= nv) {
+                its.clear();
+                break;
+            }
+        // A closed prism or nothing: an open one would stop the union of the whole mesh.
+        if (! its.indices.empty() && its_num_open_edges(its) != 0)
+            its.clear();
+        return its;
+    };
+    // Every island of `shape` as a closed prism, all or nothing.
+    auto prisms_of = [&](const ExPolygons &shape, double z0, double z1, std::vector<indexed_triangle_set> &out) {
+        std::vector<indexed_triangle_set> got;
+        for (const ExPolygon &e : shape) {
+            if (std::abs(e.area()) < min_area)
+                continue;
+            indexed_triangle_set its = prism(ExPolygons{ e }, z0, z1);
+            if (its.indices.empty())
+                return false;
+            got.emplace_back(std::move(its));
+        }
+        out = std::move(got);
+        return ! out.empty();
+    };
     auto build = [&](const ExPolygons &sections, double z0, double z1) {
         for (const ExPolygon &island : sections) {
             if (std::abs(island.area()) < min_area)
                 continue;
-            indexed_triangle_set its;
-            try {
-                its = Emboss::polygons2model(ExPolygons{ island }, FinPrismProjection(z0, z1));
-            } catch (const std::exception &e) {
-                BOOST_LOG_TRIVIAL(warning) << "Fin mesh: an island at z " << z1 << " could not be triangulated: " << e.what();
+            std::vector<indexed_triangle_set> pieces;
+            if (indexed_triangle_set its = prism(ExPolygons{ island }, z0, z1); ! its.indices.empty())
+                pieces.emplace_back(std::move(its));
+            // Shrunk by a micrometre, which splits a contour and a hole that touch at a point; else healed (duplicate
+            // points and self-intersections removed).
+            else if (prisms_of(offset_ex(island, -scaled<float>(0.001)), z0, z1, pieces))
+                ++rep.healed;
+            else {
+                ExPolygons healed{ island };
+                Emboss::heal_expolygons(healed);
+                if (prisms_of(healed, z0, z1, pieces))
+                    ++rep.healed;
             }
-            if (its.indices.empty()) {
+            if (pieces.empty()) {
                 ++rep.dropped;
                 continue;
             }
-            // Outward normals, whatever winding the triangulation chose.
-            if (its_volume(its) < 0.f)
-                its_flip_triangles(its);
-            prisms.emplace_back(std::move(its));
-            ++rep.prisms;
+            for (indexed_triangle_set &its : pieces) {
+                // Outward normals, whatever winding the triangulation chose.
+                if (its_volume(its) < 0.f)
+                    its_flip_triangles(its);
+                prisms.emplace_back(std::move(its));
+                ++rep.prisms;
+            }
         }
     };
 

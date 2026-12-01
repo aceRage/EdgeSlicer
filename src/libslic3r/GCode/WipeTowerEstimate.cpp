@@ -17,6 +17,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <sstream>
 
 namespace Slic3r {
 
@@ -97,10 +98,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         return opt != nullptr ? opt->getInt() : fallback;
     };
     auto floats_of = [&config](const char *key) { return dynamic_cast<const ConfigOptionFloats *>(option_of(config, key)); };
-    auto max_of = [&floats_of](const char *key, double fallback) {
-        const auto *opt = floats_of(key);
-        return (opt != nullptr && !opt->values.empty()) ? *std::max_element(opt->values.begin(), opt->values.end()) : fallback;
-    };
+
     auto float_at = [&floats_of](const char *key, unsigned int id, double fallback) {
         const auto *opt = floats_of(key);
         return (opt != nullptr && !opt->values.empty()) ? opt->get_at(id) : fallback;
@@ -154,15 +152,14 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // planners give it the idle depth below and nothing more.
     const size_t purge_count = filaments_cnt > 1 ? (dual_nozzle ? filaments_cnt : filaments_cnt - 1) : 0;
 
-    // Type2 purges one volume per tool change. Type1 plans per filament below; here the volume
+    // Orca #17953: Type2 purges one volume per tool change, at least the filament's minimal purge
+    // (WipeTower2 takes the larger of the two), and nothing for the filament change length: only
+    // Type1 rams that, and Type1 sizes itself from the per-filament plan below, where the volume
     // only decides whether a tower exists.
-    double volume = prime_volume * double(purge_count);
-    if (dual_nozzle) {
-        // Dual-nozzle printers also purge the filament change length on the tower.
-        const double length   = max_of("filament_change_length", 0.);
-        const double diameter = max_of("filament_diameter", 1.75);
-        volume += length * PI * diameter * diameter / 4. * double(filaments_cnt / 2);
-    }
+    double purge_volume = prime_volume;
+    for (const unsigned int id : filament_ids)
+        purge_volume = std::max(purge_volume, float_at("filament_minimal_purge_on_wipe_tower", id, 0.));
+    double volume = purge_volume * double(purge_count);
     // Single-extruder multi-material purges the flush matrix instead of the prime volume.
     const bool semm_flush = opt_bool("purge_in_prime_tower") && opt_bool("single_extruder_multi_material");
     if (semm_flush)
@@ -209,6 +206,74 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         }
     }
 
+    // Edge (Type 2 material blocks, wipe_tower_material_blocks): WipeTower2 bands the tower by adhesiveness category
+    // when the filaments (the plate's, or a copy's for its own tower) span two or more of them. Each filament's purge
+    // and ram, by category. Not mirrored: Local-Z / mixed colour sublayer changes (they depend on the objects). The
+    // tower bands them too (D6) and they can purge a filament more than once per layer, so a band can then be deeper
+    // than this estimate, as the unbanded Type 2 estimate does not count them either; the sliced depth replaces the
+    // estimate (Print::_make_wipe_tower()). The end-of-print
+    // unload rams at most what the last filament rams at a tool change, which its band already holds.
+    std::vector<WipeTower::PurgeEstimate> type2_bands;
+    if (!type1 && filaments_cnt > 1 && opt_bool("wipe_tower_material_blocks")) {
+        const bool   semm         = opt_bool("single_extruder_multi_material");
+        const bool   printer_rams = opt_bool("enable_filament_ramming");
+        const auto  *ramming_bits = dynamic_cast<const ConfigOptionBools *>(option_of(config, "filament_multitool_ramming"));
+        const auto  *ramming_pars = dynamic_cast<const ConfigOptionStrings *>(option_of(config, "filament_ramming_parameters"));
+        const double ram_ratio    = opt_float("ramming_line_width_ratio");
+        const double extra_flow   = opt_float("wipe_tower_extra_flow") / 100.;
+        // SEMM purges the flush matrix (Print::_make_wipe_tower()): at most the largest flush into the filament from
+        // another one of these filaments, times the multiplier, never less than its minimal purge.
+        std::vector<float> flush_into(filaments_cnt, float(prime_volume));
+        if (semm_flush) {
+            const auto *matrix_opt = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "flush_volumes_matrix"));
+            const auto *mult_opt   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "flush_multiplier"));
+            const auto *mult_f     = dynamic_cast<const ConfigOptionFloat *>(option_of(config, "flush_multiplier"));
+            const double scale     = mult_opt != nullptr && !mult_opt->values.empty() ? mult_opt->get_at(0) : mult_f != nullptr ? mult_f->value : 1.;
+            const std::vector<float> matrix = matrix_opt != nullptr ? WipeTower2::fold_flush_volumes_matrix(config, matrix_opt->values) :
+                                                                      std::vector<float>();
+            const size_t n = size_t(std::sqrt(double(matrix.size())) + EPSILON);
+            for (size_t j = 0; j < filaments_cnt; ++j) {
+                float most = 0.f;
+                for (size_t i = 0; i < filaments_cnt; ++i)
+                    if (i != j && filament_ids[i] < n && filament_ids[j] < n)
+                        most = std::max(most, float(matrix[filament_ids[i] * n + filament_ids[j]] * scale));
+                flush_into[j] = std::max(most, float(float_at("filament_minimal_purge_on_wipe_tower", filament_ids[j], 0.)));
+            }
+        }
+        std::set<int> categories;
+        for (size_t i = 0; i < filaments_cnt; ++i) {
+            const unsigned int                 id   = filament_ids[i];
+            const TowerInterface::FilamentKind kind = TowerInterface::filament_kind(config, id);
+            WipeTower::PurgeEstimate           purge;
+            purge.prime_volume       = flush_into[i];
+            purge.category           = WipeTower::adhesiveness_category(int_at("filament_adhesiveness_category", id, 0), kind.type, kind.is_support);
+            purge.ramming_line_width = float(nozzle_diameter * 1.25 * (ram_ratio > 0. ? ram_ratio : 1.));
+            purge.extra_flow         = float(extra_flow > EPSILON ? extra_flow : 1.);
+            if (semm) {
+                // WipeTower2::set_extruder(): "<width %> <step %> <speed per 0.25 s>...", rammed with the printer's ramming on.
+                if (printer_rams && ramming_pars != nullptr && !ramming_pars->values.empty()) {
+                    std::istringstream stream(ramming_pars->get_at(id));
+                    float              width_pct = 100.f, step_pct = 100.f, speed = 0.f, sum = 0.f;
+                    stream >> width_pct >> step_pct;
+                    while (stream >> speed)
+                        sum += speed;
+                    purge.ramming_volume     = 0.25f * sum;
+                    purge.ramming_line_width = float(nozzle_diameter * 1.25 * width_pct / 100.);
+                    purge.ramming_step       = step_pct / 100.f;
+                }
+            } else {
+                const double ram_volume = float_at("filament_multitool_ramming_volume", id, 0.);
+                const bool   rams       = ramming_bits != nullptr && !ramming_bits->values.empty() && ramming_bits->get_at(id) &&
+                                  float_at("filament_multitool_ramming_flow", id, 0.) > 0. && ram_volume > 0.;
+                purge.ramming_volume    = rams ? float(ram_volume) : 0.f;
+            }
+            type2_bands.push_back(purge);
+            categories.insert(purge.category);
+        }
+        if (categories.size() < 2)
+            type2_bands.clear();
+    }
+
     // PR-C: on a mixed-diameter rack printer (H3C; the only one the merged tower runs on) the Type 1 tower keeps one block
     // per category and nozzle, each purge at its nozzle's tower width (Bambu Studio 2.9.1's per-diameter table: 0.4 mm lines
     // for a 0.2 nozzle, 0.8 mm for 0.4 / 0.6 / 0.8). The structure width follows the finest nozzle. Every nozzle purges its
@@ -251,7 +316,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         // Both planners square the tower to the purge area and extend the ribs, not the body,
         // below the stability minimum.
         double side;
-        if (!purges.empty())
+        if (!type2_bands.empty())
+            side = WipeTower::estimate_rib_tower_bbox_side(type2_bands, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing),
+                                                           float(rib_width), float(extra_rib_length), float(max_object_height), 0.f, true);
+        else if (!purges.empty())
             side = WipeTower::estimate_rib_tower_bbox_side(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), float(rib_width), float(extra_rib_length), float(max_object_height), tower_line_width);
         else {
             // Type2 squares the tower from its purge volume; Type1 with no purge list (a lone
@@ -267,6 +335,9 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             // plan_tower_new stretches a short purge stack to the stability minimum behind its
             // leading perimeter width.
             depth = purges.empty() ? idle_depth : std::max(min_depth + perimeter_width, double(WipeTower::estimate_tower_blocks_depth(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), tower_line_width, float(max_object_height))));
+        } else if (!type2_bands.empty()) {
+            depth = std::max(min_depth, double(WipeTower::estimate_tower_blocks_depth(type2_bands, float(width), float(layer_height),
+                                                                                      float(nozzle_diameter), float(extra_spacing), 0.f, -1.f, true)));
         } else {
             depth = volume / (layer_height * width);
             // The flush volumes already hold the spacing between wipes.

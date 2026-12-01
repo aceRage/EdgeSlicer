@@ -29,12 +29,23 @@
 // support blockers in the way, as the live fins do; the blockers (volumes and paint) still remove the
 // fins they touch.
 //
-// Either way the source object's live support_fins is switched off, so the fins are not printed twice.
+// The overhang fin walls (FinWalls.hpp, tests/design_overhang_fin_walls.md PR 5) bake with the fins: the walls are
+// planned as the live support step plans them (plan_walls, with the support blockers, the fin spots painted on
+// downward faces and the edge fins' footprint in their way) and their sections - bodies with the diamond windows,
+// the one-bead tips and the end tines - join the fins' in the same per-layer sections and the same mesh. Other
+// fin-family features (the gussets, design_anchor_tips_gussets.md G-2) join the same way
+// (append_fin_bake_slices) and count their own pieces in FinBakeResult.
+// Baked walls are model geometry with a gap under the ceiling: every slicer, this one included once the live
+// walls are off, sees the ceiling as an overhang and supports it unless support is off for the object.
+//
+// Either way the source object's live support_fins and support_fin_walls are switched off (those that were on),
+// so nothing is printed twice.
 // The geometry is planned from the sliced object, so the plate must be sliced first; nothing links the
 // bake to its source afterwards. Its tines are one layer tall at the layer heights the object was sliced
 // with, so the baked fins must be sliced at those heights.
 
 #include "FinMesh.hpp"
+#include "FinWalls.hpp"
 #include "Fins.hpp"
 
 #include "../TriangleMesh.hpp"
@@ -91,9 +102,18 @@ struct FinBakeResult
     std::vector<fins::FinMeshLayer> bands;
     fins::FinReport               report;
     fins::FinMeshReport           mesh_report;
-    // Tines that made it into the mesh.
+    // Which live features the slice had on: what the bake built from, and what apply_fin_bake switches off.
+    bool                          fins_on          = false;
+    bool                          walls_on         = false;
+    // The overhang fin walls: their plan (placement and report) and their own sections per object layer. `slices`
+    // and `bands` hold the fins and the walls together.
+    std::vector<fins::FinWall>    walls;
+    fins::WallReport              wall_report;
+    std::vector<fins::WallSlice>  wall_slices;
+    // Tines that made it into the mesh, fins and walls together; of those, the walls' end tines.
     size_t                        tines            = 0;
-    double                        fin_top          = 0.;  // the tallest fin, mm
+    size_t                        wall_tines       = 0;
+    double                        fin_top          = 0.;  // the tallest fin or wall, mm
     // The settings baked with.
     double                        gap              = 0.;
     double                        sliced_gap       = 0.;
@@ -111,16 +131,22 @@ struct FinBakeResult
     std::string                   error;
 };
 
-// Plans and slices the fins of a sliced PrintObject (its layers built; posSlice is enough), without
+// Plans and slices the fins and fin walls of a sliced PrintObject (its layers built; posSlice is enough), without
 // building the mesh: what the dialog's preview shows. Safe off the UI thread while nothing reslices the
 // object.
 FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &options);
+
+// Another feature's sections added to a bake's, layer by layer: bodies unioned, tines and tips appended.
+void append_fin_bake_slices(std::vector<fins::FinSlice> &into, std::vector<fins::FinSlice> &&from);
+// The fin walls' sections as the bake's FinSlice: bodies (windows cut), end tines, and the tips kept as tips.
+std::vector<fins::FinSlice> wall_bake_slices(const std::vector<fins::WallSlice> &walls);
 
 // plan_fin_bake plus the mesh, in the frame the placement needs.
 FinBakeResult bake_fins(const PrintObject &object, const FinBakeOptions &options);
 
 // Puts a bake into `model`: a new part of `source` (PartOfObject) or a new object after `source`'s
-// (SeparateObject), and switches `source`'s live fins off. Returns `source` for a part or the new object;
+// (SeparateObject), and switches `source`'s live fins and fin walls off (each that the slice had on), all in this
+// one call, so one undo snapshot taken before it takes back everything. Returns `source` for a part or the new object;
 // null when the result has no mesh.
 ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResult &result, const FinBakeOptions &options);
 

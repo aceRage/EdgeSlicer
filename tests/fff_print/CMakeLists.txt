@@ -76,6 +76,7 @@ add_executable(${_TEST_NAME}_tests
 	test_spiral_vase_bottom.cpp
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
+	test_brim_filament.cpp
 	test_support_material.cpp
 	test_support_overhang_highlight.cpp
 	test_tree_support_fixes.cpp
@@ -94,6 +95,7 @@ add_executable(${_TEST_NAME}_tests
 	test_extra_perimeters.cpp
 	test_seam_position.cpp
 	test_seam_overhang_outer.cpp
+	test_seam_placer.cpp
 	test_seam_part_joints.cpp
 	test_seam_autopaint.cpp
 	test_scarf_seam.cpp
@@ -114,6 +116,7 @@ add_executable(${_TEST_NAME}_tests
 	test_support_fins.cpp
 	test_fin_bake.cpp
 	test_fin_walls.cpp
+	test_fin_walls_bake.cpp
 	test_stabilizer_ribs.cpp
 	test_fdm_hollowing.cpp
 	test_empty_first_layer_warning.cpp
@@ -121,6 +124,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bridge_controls.cpp
 	test_bridge_anchor.cpp
 	test_first_filament_toolchange.cpp
+	test_bed_leveling_tool_gcode.cpp
 	test_ironing_overrides.cpp
 	test_bed_temperature.cpp
 	test_chamber_temperature.cpp
@@ -128,6 +132,7 @@ add_executable(${_TEST_NAME}_tests
 	test_trianglemesh.cpp
 	test_wipe.cpp
 	test_wipe_tower.cpp
+	test_wipe_tower2_blocks.cpp
 	test_region_print_order.cpp
 	test_adaptive_pa.cpp
 	test_tool_ordering.cpp

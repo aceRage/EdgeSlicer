@@ -2,10 +2,17 @@
 
 #include <slic3r/plugin/PluginFsUtils.hpp>
 
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/nowide/fstream.hpp>
+
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <random>
 #include <limits>
 #include <set>
 #include <utility>
@@ -200,7 +207,8 @@ bool validate_child_message(const nlohmann::json& msg, std::string& error)
             return check_id(msg, true, error) && check_status(msg, error) &&
                    check_string(msg, "message", false, k_max_message_bytes, error) &&
                    check_string(msg, "data", false, k_max_data_bytes, error) && check_bool(msg, "cancelled", error) &&
-                   check_string(msg, "gcode", false, k_max_payload_bytes, error) && check_geometry(msg, error);
+                   check_string(msg, "gcode", false, k_max_payload_bytes, error) && check_bool(msg, k_field_gcode_file, error) &&
+                   check_geometry(msg, error);
         }
         if (type == k_type_error) {
             return check_id(msg, false, error) && check_string(msg, "message", false, k_max_message_bytes, error) &&
@@ -826,6 +834,73 @@ bool lifecycle_event_from_json(const nlohmann::json& value, LifecycleEventSnapsh
         error = std::string("malformed lifecycle event: ") + ex.what();
         return false;
     }
+}
+
+std::string make_gcode_staging_name(std::uint64_t request_id)
+{
+    static std::atomic<std::uint64_t> counter{0};
+    std::random_device                rd;
+    const std::uint64_t r = ((static_cast<std::uint64_t>(rd()) << 32) ^ static_cast<std::uint64_t>(rd())) ^
+                            (counter.fetch_add(1, std::memory_order_relaxed) * 0x9E3779B97F4A7C15ull);
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(r));
+    return "post_process-" + std::to_string(request_id) + "-" + hex + ".gcode";
+}
+
+bool is_gcode_staging_name(const std::string& name)
+{
+    static const std::string prefix = "post_process-";
+    static const std::string suffix = ".gcode";
+    if (name.size() <= prefix.size() + suffix.size() || name.size() > 128)
+        return false;
+    if (name.compare(0, prefix.size(), prefix) != 0 || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+        return false;
+    for (size_t i = prefix.size(); i < name.size() - suffix.size(); ++i) {
+        const char c = name[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-'))
+            return false;
+    }
+    return true;
+}
+
+bool stream_copy_regular_file(const std::string& from, const std::string& to, std::string& error)
+{
+    namespace fs = boost::filesystem;
+    boost::system::error_code ec;
+    const fs::file_status     st = fs::symlink_status(fs::path(from), ec);
+    if (ec || !fs::is_regular_file(st)) {
+        error = (!ec && fs::exists(st)) ? "the G-code file is not a regular file" : "the G-code file is missing";
+        return false;
+    }
+    boost::nowide::ifstream in(from, std::ios::binary);
+    if (!in) {
+        error = "failed to open the G-code file for reading";
+        return false;
+    }
+    boost::nowide::ofstream out(to, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        error = "failed to open the G-code file for writing";
+        return false;
+    }
+    std::vector<char> buffer(1024 * 1024);
+    while (in) {
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const std::streamsize n = in.gcount();
+        if (n > 0 && !out.write(buffer.data(), n)) {
+            error = "failed to write the G-code file (disk full?)";
+            return false;
+        }
+    }
+    if (in.bad()) {
+        error = "failed to read the G-code file";
+        return false;
+    }
+    out.close();
+    if (out.fail()) {
+        error = "failed to write the G-code file (disk full?)";
+        return false;
+    }
+    return true;
 }
 
 bool in_child_process() { return g_in_child_process; }

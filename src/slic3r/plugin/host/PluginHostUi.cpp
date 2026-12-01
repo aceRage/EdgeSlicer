@@ -50,6 +50,7 @@
 #include <wx/sizer.h>
 #include <wx/string.h>
 #include <wx/thread.h>
+#include <wx/timer.h>
 #include <wx/webview.h>
 #include <wx/window.h>
 
@@ -329,9 +330,16 @@ constexpr const char* ORCA_BRIDGE_JS = R"JS(
   if (window.top !== window.self) return;
   if (window.orca) return;
   var handlers = [];
+  function channel() {
+    // window.wx is installed asynchronously (WebView2: an alias of window.chrome.webview); a page
+    // that posts at load may run before it, so fall back to the runtime's own channel.
+    if (window.wx && window.wx.postMessage) return window.wx;
+    if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) return window.chrome.webview;
+    return null;
+  }
   function send(kind, data) {
     try {
-      window.wx.postMessage(JSON.stringify({
+      channel().postMessage(JSON.stringify({
         channel: 'orca', kind: kind, data: (data === undefined ? null : data)
       }));
     } catch (e) { }
@@ -429,18 +437,24 @@ public:
         m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &PluginHtmlWindow::on_script_message, this);
         if (m_options.hosted) {
             m_browser->Bind(wxEVT_WEBVIEW_NAVIGATING, &PluginHtmlWindow::on_navigating, this);
-            m_browser->Bind(wxEVT_WEBVIEW_NAVIGATED, [this](wxWebViewEvent& evt) {
-                m_page_loaded = true;
-                evt.Skip();
-            });
             m_browser->Bind(wxEVT_WEBVIEW_NEWWINDOW, [](wxWebViewEvent& evt) {
                 BOOST_LOG_TRIVIAL(info) << "orca.host.ui: a hosted plugin page asked for a new window; refused";
                 evt.Veto();
             });
         }
+        m_browser->Bind(wxEVT_WEBVIEW_ERROR, [](wxWebViewEvent& evt) {
+            BOOST_LOG_TRIVIAL(warning) << "orca.host.ui: the plugin page failed to load: " << evt.GetString().ToUTF8().data();
+            evt.Skip();
+        });
         Bind(wxEVT_CLOSE_WINDOW, &PluginHtmlWindow::on_close_window, this);
 
-        m_browser->SetPage(wxString::FromUTF8(page_prefix(m_options.hosted) + html), wxString("about:blank"));
+        // The page goes in once the web view's backend exists: wxWebViewEdge creates WebView2
+        // asynchronously and drops a SetPage() made before that, which left the window blank.
+        m_page = page_prefix(m_options.hosted) + html;
+        m_page_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { issue_page_when_ready(); });
+        issue_page_when_ready();
+        if (!m_gate.page_issued)
+            m_page_timer.Start(k_page_poll_ms);
         if (!m_options.dock.empty())
             place_docked(size);
     }
@@ -514,11 +528,29 @@ private:
         SetPosition(pos);
     }
 
+    void issue_page_when_ready()
+    {
+        if (m_gate.page_issued || m_browser == nullptr)
+            return;
+        const bool ready = m_browser->GetNativeBackend() != nullptr;
+        // About 10 s without a backend: set the page anyway (and say so) rather than wait forever.
+        const bool give_up = !ready && ++m_page_polls > k_page_max_polls;
+        if (!m_gate.should_issue(ready) && !give_up)
+            return;
+        m_page_timer.Stop();
+        m_gate.mark_issued();
+        if (give_up)
+            BOOST_LOG_TRIVIAL(warning) << "orca.host.ui: the web view backend did not start; setting the plugin page anyway";
+        m_browser->SetPage(wxString::FromUTF8(m_page), wxString("about:blank"));
+        m_page.clear();
+        m_page.shrink_to_fit();
+    }
+
     void on_navigating(wxWebViewEvent& evt)
     {
-        // The page set with SetPage loads once; after that the page stays where it is.
+        // A hosted page loads about:blank and its own page once; after that it stays where it is.
         const std::string url = evt.GetURL().ToStdString(wxConvUTF8);
-        if (!m_page_loaded || url == "about:blank") {
+        if (m_gate.allow_hosted_navigation(url)) {
             evt.Skip();
             return;
         }
@@ -602,7 +634,12 @@ private:
     WindowOptions         m_options;
     bool                  m_open{true};
     bool                  m_close_fired{false};
-    bool                  m_page_loaded{false};
+    static constexpr int  k_page_poll_ms{25};
+    static constexpr int  k_page_max_polls{400};
+    PluginPageGate        m_gate;
+    std::string           m_page;
+    wxTimer               m_page_timer;
+    int                   m_page_polls{0};
 };
 
 // Creates the window on the UI thread (later, CallAfter: a page message must never create a

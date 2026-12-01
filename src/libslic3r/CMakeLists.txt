@@ -97,9 +97,14 @@ set(lisbslic3r_sources
     PaintDepth.hpp
     PaintSplit.cpp
     PaintSplit.hpp
+    PaintSplitEngine.cpp
+    PaintSplitEngine.hpp
     PaintSplitField.cpp
+    PaintSplitInternal.hpp
     PaintSplitPreview.cpp
     PaintSplitPreview.hpp
+    PaintSplitWorkerClient.cpp
+    PaintSplitWorkerClient.hpp
     PaintTransfer.cpp
     PaintTransfer.hpp
     RepairPaint.cpp
@@ -452,6 +457,10 @@ set(lisbslic3r_sources
     GCode/WipePathHelpers.hpp
     GCode/ThumbnailData.cpp
     GCode/ThumbnailData.hpp
+    GCode/BedLevelingTool.cpp
+    GCode/BedLevelingTool.hpp
+    GCode/RequiredPlaceholders.cpp
+    GCode/RequiredPlaceholders.hpp
     GCode/StartupSound.cpp
     GCode/StartupSound.hpp
     GCode/Thumbnails.cpp
@@ -462,6 +471,7 @@ set(lisbslic3r_sources
     GCode/ToolOrderUtils.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
+    GCode/WipeTowerBands.hpp
     GCode/WipeTower.cpp
     GCode/WipeTower.hpp
     GCode/WipeTowerEstimate.cpp
@@ -626,6 +636,8 @@ set(lisbslic3r_sources
     Polyline.hpp
     PresetBundle.cpp
     PresetBundle.hpp
+    PresetGcodeSync.cpp
+    PresetGcodeSync.hpp
     StartupProfile.cpp
     StartupProfile.hpp
     Preset.cpp
@@ -774,6 +786,7 @@ set(lisbslic3r_sources
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
     Support/TreeSupport.hpp
+    SupportActivity.hpp
     SupportSet.cpp
     SupportSet.hpp
     SurfaceCollection.cpp
@@ -913,6 +926,7 @@ slic3r_unity_build(libslic3r SKIP
     FlushVolCalc.cpp                # calls RGB2HSV() from libslic3r_gui; alone it is dropped by the linker in libslic3r_tests
     Showcase/ShowcaseVideo.cpp      # file-local vector helpers (V3, v_add, PI) with common names
     Showcase/ShowcaseEncoder.cpp    # boost::process pulls in <windows.h>; png.h setjmp
+    PaintSplitWorkerClient.cpp      # boost::process and <windows.h> (the Job Object)
     Showcase/ShowcasePath.cpp       # file-local helpers (lower, edit_distance, pv_*) with common names
     Showcase/ShowcaseRenderCli.cpp  # file-local helpers (cli_lower, parse_number) with common names
     Showcase/ShowcaseHdr.cpp        # file-local hdr_* helpers and a TBB include; kept out of the unity batches
@@ -974,6 +988,12 @@ endif ()
 # Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
 target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
+if (WIN32)
+    # Orca #17290: expat is linked statically; upstream headers declare the API __declspec(dllimport)
+    # unless XML_STATIC is defined. Edge (Snapmaker #590): the pinned copy is built with 64-bit
+    # position counters (EXPAT_LARGE_SIZE), and the header has to agree with it.
+    target_compile_definitions(libslic3r PUBLIC XML_STATIC XML_LARGE_SIZE)
+endif()
 
 # Find the OCCT and related libraries
 set(OpenCASCADE_DIR "${OCCT_PREFIX}/lib/cmake/occt")

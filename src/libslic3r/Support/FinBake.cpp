@@ -14,6 +14,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace Slic3r {
 
@@ -76,8 +77,10 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
         return res;
     }
     const fins::FinSettings st = fins::settings_of(object);
-    if (! st.painted_fins()) {
-        res.error = "support fins are off for this object";
+    res.fins_on  = st.painted_fins();
+    res.walls_on = PrintObject::has_fin_walls(cfg);
+    if (! res.fins_on && ! res.walls_on) {
+        res.error = "support fins and fin walls are off for this object";
         return res;
     }
 
@@ -94,24 +97,105 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
     res.support_filament = cfg.support_filament.value;
 
     const std::vector<fins::FinLayer> layers = fins::layers_of(object);
-    res.plan = fins::plan_fins(layers, st, fins::painted_fin_spots(object), &res.report);
-    if (res.plan.fins.empty()) {
-        res.error = res.report.painted_without_paint ? "no fin spots are painted on this object" : "no fin fits this object with its settings";
-        return res;
-    }
-
-    // What the live fins plan with too (fins win the space from other support, Fins.hpp): support
-    // blocker volumes in the way, and painted blockers remove the fins they touch.
-    const size_t            n = layers.size();
+    const size_t                      n      = layers.size();
+    const bool                        regap  = std::abs(mesh_st.gap - st.gap) > EPSILON;
+    // What the live fins and walls plan with too (they win the space from other support, Fins.hpp): support
+    // blocker volumes in the way, and painted blockers remove the fins and walls they touch.
     std::vector<ExPolygons> obstacles, blockers;
     fins::fin_blockers(object, obstacles, blockers);
-    // The planner's counts (lean, painted spots) stay; the slicer adds its own.
-    res.slices = fins::slice_fins(layers, mesh_st, res.plan, &obstacles, &blockers, &res.report, {});
+
+    if (res.fins_on) {
+        res.plan = fins::plan_fins(layers, st, fins::painted_fin_spots(object), &res.report);
+        // The planner's counts (lean, painted spots) stay; the slicer adds its own.
+        if (! res.plan.fins.empty())
+            res.slices = fins::slice_fins(layers, mesh_st, res.plan, &obstacles, &blockers, &res.report, {});
+    }
+    if (res.slices.size() != n)
+        res.slices.assign(n, fins::FinSlice());
+
+    // The walls, as the support step plans them (plan_fin_walls, called here directly so a shared object bakes too).
+    std::vector<ExPolygons> wall_clip, wall_obstacles;
+    if (res.walls_on) {
+        const fins::WallSettings wst = fins::wall_settings_of(object);
+        // The edge fins' footprint as the support step sees it: the fins sliced at the slice's gap with the blockers.
+        auto footprint_of = [n](const std::vector<fins::FinSlice> &slices) {
+            std::vector<ExPolygons> out(n);
+            for (size_t i = 0; i < n && i < slices.size(); ++i)
+                if (! slices[i].body.empty() || ! slices[i].tine_areas.empty()) {
+                    ExPolygons f = slices[i].body;
+                    expolygons_append(f, slices[i].tine_areas);
+                    out[i] = union_ex(f);
+                }
+            return out;
+        };
+        std::vector<ExPolygons> fin_foot;
+        if (! res.plan.fins.empty())
+            fin_foot = footprint_of(regap ? fins::slice_fins(layers, st, res.plan, &obstacles, &blockers, nullptr, {}) : res.slices);
+        // Fin spots painted on downward faces ask for walls (D8).
+        std::vector<stabilizers::PaintedSpot> spots = fins::painted_fin_spots(object);
+        spots.erase(std::remove_if(spots.begin(), spots.end(), [](const stabilizers::PaintedSpot &s) { return ! fins::is_downward_spot(s); }),
+                    spots.end());
+        fins::WallPlan wp = fins::plan_walls(layers, wst, fins::overhang_offsets(object), &obstacles, &blockers, {}, &spots,
+                                             fin_foot.empty() ? nullptr : &fin_foot);
+        res.wall_report = wp.report;
+        // Keep out of: the blocker volumes and the baked fins.
+        wall_obstacles = obstacles;
+        wall_obstacles.resize(n);
+        if (! res.plan.fins.empty()) {
+            const std::vector<ExPolygons> baked_foot = regap ? footprint_of(res.slices) : std::move(fin_foot);
+            for (size_t i = 0; i < n; ++i)
+                if (! baked_foot[i].empty()) {
+                    expolygons_append(wall_obstacles[i], baked_foot[i]);
+                    wall_obstacles[i] = union_ex(wall_obstacles[i]);
+                }
+        }
+        if (regap && ! wp.walls.empty()) {
+            // A part's gap: the same walls, sliced again with it (planned with the slice's, as the fins).
+            fins::WallSettings mwst = wst;
+            mwst.fin.gap            = mesh_st.gap;
+            wp.clip                 = fins::part_clearance(layers, mwst.fin.gap, true);
+            if (mwst.mode == sfwFull)
+                wp.standable = fins::part_tops(layers, mwst.fin.gap);
+            fins::WallReport r = wp.report;
+            r.walls_standing = r.tines = r.tines_skipped = r.blocked = r.on_part = r.windows = r.cut_walls = 0;
+            wp.slices = fins::slice_walls(layers, mwst, wp, &wall_obstacles, &blockers, &r, {}, &wp.clip);
+            // The painted spots out of reach are the plan's.
+            r.painted_unreachable = wp.report.painted_unreachable;
+            res.wall_report       = r;
+        }
+        res.walls       = std::move(wp.walls);
+        res.wall_slices = std::move(wp.slices);
+        wall_clip       = std::move(wp.clip);
+        append_fin_bake_slices(res.slices, wall_bake_slices(res.wall_slices));
+        for (const fins::WallSlice &s : res.wall_slices)
+            res.wall_tines += s.tines.size();
+    }
+
+    if (res.plan.fins.empty() && res.walls.empty()) {
+        if (! res.walls_on)
+            res.error = res.report.painted_without_paint ? "no fin spots are painted on this object" : "no fin fits this object with its settings";
+        else if (! res.fins_on)
+            res.error = "no fin wall fits this object's overhangs with its settings";
+        else
+            res.error = "no fin or fin wall fits this object with its settings";
+        return res;
+    }
 
     fins::FinTineOptions tines;
     tines.width        = res.tine_width;
     tines.stop_at_part = options.placement == FinBakePlacement::SeparateObject;
     tines.first_layer_line_width = res.first_layer_line_width;
+    // Wide wall tips keep the walls' clearance off the part and out of their obstacles, as the walls do.
+    std::vector<ExPolygons> tip_keep_out;
+    if (! res.walls.empty() && std::abs(res.tine_width - st.line_width) > EPSILON && wall_clip.size() == n) {
+        tip_keep_out = fins::grown_obstacles(n, &wall_obstacles, st.line_width);
+        for (size_t i = 0; i < n; ++i)
+            if (! wall_clip[i].empty()) {
+                expolygons_append(tip_keep_out[i], wall_clip[i]);
+                tip_keep_out[i] = union_ex(tip_keep_out[i]);
+            }
+        tines.tip_keep_out = &tip_keep_out;
+    }
     res.bands          = fins::fin_mesh_layers(layers, res.slices, mesh_st, tines);
     for (size_t i = 0; i < n; ++i) {
         if (! res.slices[i].tines.empty())
@@ -120,8 +204,47 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
             res.fin_top = std::max(res.fin_top, res.bands[i].top_z);
     }
     if (res.fin_top <= 0.)
-        res.error = "every fin was removed (support blockers, or no room beside the part)";
+        res.error = res.walls.empty() ? "every fin was removed (support blockers, or no room beside the part)" :
+                                        "every fin and fin wall was removed (support blockers, or no room beside or under the part)";
     return res;
+}
+
+void append_fin_bake_slices(std::vector<fins::FinSlice> &into, std::vector<fins::FinSlice> &&from)
+{
+    if (into.size() < from.size())
+        into.resize(from.size());
+    for (size_t i = 0; i < from.size(); ++i) {
+        fins::FinSlice &a = into[i];
+        fins::FinSlice &b = from[i];
+        if (! b.body.empty()) {
+            if (a.body.empty())
+                a.body = std::move(b.body);
+            else {
+                expolygons_append(a.body, std::move(b.body));
+                a.body = union_ex(a.body);
+            }
+        }
+        polylines_append(a.tines, std::move(b.tines));
+        expolygons_append(a.tine_areas, std::move(b.tine_areas));
+        polylines_append(a.tips, std::move(b.tips));
+        expolygons_append(a.tip_areas, std::move(b.tip_areas));
+    }
+}
+
+std::vector<fins::FinSlice> wall_bake_slices(const std::vector<fins::WallSlice> &walls)
+{
+    // Not to_fin_slices: that prints the tips as tines, which the bake would rebuild as straight chords.
+    std::vector<fins::FinSlice> out(walls.size());
+    for (size_t i = 0; i < walls.size(); ++i) {
+        const fins::WallSlice &s = walls[i];
+        fins::FinSlice        &f = out[i];
+        f.body       = s.body;
+        f.tines      = s.tines;
+        f.tine_areas = s.tine_areas;
+        f.tips       = s.tips;
+        f.tip_areas  = s.tip_areas;
+    }
+    return out;
 }
 
 FinBakeResult bake_fins(const PrintObject &object, const FinBakeOptions &options)
@@ -152,7 +275,8 @@ FinBakeResult bake_fins(const PrintObject &object, const FinBakeOptions &options
         // The source object's own coordinates: undo trafo_centered() (instance rotation, scale and Z).
         its_transform(res.mesh, object.trafo_centered().inverse(), true);
 
-    BOOST_LOG_TRIVIAL(info) << "Fin bake: " << res.plan.fins.size() << " fins, " << res.tines << " tines, "
+    BOOST_LOG_TRIVIAL(info) << "Fin bake: " << res.plan.fins.size() << " fins, " << res.walls.size() << " fin walls ("
+                            << res.wall_report.windows << " windows), " << res.tines << " tines (" << res.wall_tines << " on walls), "
                             << res.mesh_report.prisms << " prisms, " << res.mesh_report.triangles << " triangles, "
                             << (res.mesh_report.unioned ? "unioned" : "overlapping prisms") << ", "
                             << (res.mesh_report.closed ? "closed" : "NOT closed") << ", gap " << res.gap << " mm, tine width "
@@ -185,8 +309,9 @@ ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResu
         obj->config.set_key_value("extruder", new ConfigOptionInt(extruder));
         obj->config.set_key_value("enable_support", new ConfigOptionBool(false));
         obj->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btNoBrim));
-        // Never fins on the fins, nor stabilizers.
+        // Never fins or fin walls on the fins, nor stabilizers.
         obj->config.set_key_value("support_fins", new ConfigOptionEnum<SupportFinsMode>(sfmOff));
+        obj->config.set_key_value("support_fin_walls", new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
         obj->config.set_key_value("stabilizer_supports", new ConfigOptionEnum<StabilizerMode>(smOff));
         // The tines are one layer of the source: slice the fins at the same height.
         if (result.layer_height > 0.)
@@ -215,9 +340,12 @@ ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResu
         target = &source;
     }
 
-    // Not twice: the source would print its live fins beside the baked ones. Only the switch goes; the
-    // other fin settings stay for a later bake.
-    source.config.set_key_value("support_fins", new ConfigOptionEnum<SupportFinsMode>(sfmOff));
+    // Not twice: the source would print its live fins and walls beside the baked ones. Only the switches the
+    // slice had on go; the other fin settings stay for a later bake.
+    if (result.fins_on)
+        source.config.set_key_value("support_fins", new ConfigOptionEnum<SupportFinsMode>(sfmOff));
+    if (result.walls_on)
+        source.config.set_key_value("support_fin_walls", new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
     return target;
 }
 

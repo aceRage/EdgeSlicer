@@ -15,6 +15,36 @@
 
 namespace Slic3r {
 
+// When a plugin page goes into its web view, and where a hosted page may navigate. wx-free so it
+// can be tested.
+//
+// WebView2 is created asynchronously and wxWebViewEdge drops a SetPage() made before its backend
+// exists, so a window that set its page in the constructor stayed blank white (owner hand test
+// 2026-11-30, the "Dock Panel Demo" panel). The page is issued once the backend is ready.
+//
+// A hosted page may load nothing but about:blank and its own page (the one data: navigation
+// SetPage starts, or about:blank where the runtime reports it so); every later navigation is
+// refused.
+struct PluginPageGate
+{
+    bool page_issued{false};
+    bool page_started{false};
+
+    bool should_issue(bool backend_ready) const { return !page_issued && backend_ready; }
+    void mark_issued() { page_issued = true; }
+
+    bool allow_hosted_navigation(const std::string& url)
+    {
+        if (url.empty() || url == "about:blank")
+            return true;
+        if (page_issued && !page_started && url.rfind("data:", 0) == 0) {
+            page_started = true;
+            return true;
+        }
+        return false;
+    }
+};
+
 // Binds the `orca.host.ui` submodule: native message boxes, progress dialogs,
 // HTML windows, and plater notifications. All calls run on the main/UI thread
 // (marshaled from the plugin worker thread) and the host owns every window.

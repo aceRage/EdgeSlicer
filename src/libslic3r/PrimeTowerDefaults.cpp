@@ -68,6 +68,8 @@ const std::vector<std::string>& excluded_tower_keys()
         "prime_tower_per_object",
         // ... and its per-object opt-out (an object setting).
         "object_prime_tower",
+        // Type 2 material bands: WipeTower2 only (a Bambu Lab tower always separates categories).
+        "wipe_tower_material_blocks",
     };
     return keys;
 }

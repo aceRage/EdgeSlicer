@@ -69,6 +69,22 @@ inline constexpr const char* k_kind_post_process = "post_process";
 // snapshot ("geometry"), the result the plugin's edits ("geometry"), see host/PluginHostLayers.hpp.
 inline constexpr const char* k_kind_layer_geometry = "layer_geometry";
 
+// Post-process G-code travels as a file, never inside an IPC message: a real print's G-code is far
+// bigger than k_max_payload_bytes (owner hand test 2026-11-30). EdgeSlicer copies it into the
+// plugin's storage folder (already a read-write grant of the sandbox) under a fresh name, sends
+// only that bare name in k_field_gcode_file, the helper runs the plugin on the file in place and
+// answers k_field_gcode_file = true, and EdgeSlicer copies the file back and removes it. No path
+// ever crosses the channel; the helper joins the name to its own storage folder.
+inline constexpr const char* k_field_gcode_file = "gcode_file";
+// Fresh staging name for one request: post_process-<request id>-<random hex>.gcode.
+std::string make_gcode_staging_name(std::uint64_t request_id);
+// True for a name make_gcode_staging_name() can produce (no separators, no "..", fixed shape).
+bool is_gcode_staging_name(const std::string& name);
+// Streams `from` into `to` in fixed-size chunks, with no size limit. `to` is created or truncated
+// in place, so an existing file keeps its own ACL and integrity label. `from` must be a regular
+// file (a link or a missing file fails).
+bool stream_copy_regular_file(const std::string& from, const std::string& to, std::string& error);
+
 struct DecodeError
 {
     std::string message;

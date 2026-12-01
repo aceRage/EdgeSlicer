@@ -58,6 +58,7 @@
 #include "UnsavedChangesDialog.hpp"
 #include "SavePresetDialog.hpp"
 #include "EditGCodeDialog.hpp"
+#include "GcodeSyncDialog.hpp"
 #include "MsgDialog.hpp"
 #include "Notebook.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
@@ -97,6 +98,8 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "FilamentNozzleValuesDialog.hpp"
 #include "CostsDialog.hpp"
 #include "StartupSoundDialog.hpp"
+#include "libslic3r/GCode/BedLevelingTool.hpp"
+#include "libslic3r/GCode/RequiredPlaceholders.hpp"
 #include "libslic3r/GCode/StartupSound.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "FlowTypeHelper.hpp"
@@ -2697,6 +2700,10 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         if (auto printer_tab = dynamic_cast<TabPrinter*>(this))
             printer_tab->on_gcode_flavor_changed();
     }
+    if (opt_key == "bed_leveling_tool" && m_type == Preset::TYPE_PRINTER) {
+        if (auto printer_tab = dynamic_cast<TabPrinter*>(this))
+            printer_tab->on_bed_leveling_tool_changed();
+    }
 
     if (opt_key == "compatible_prints")
         this->compatible_widget_reload(m_compatible_prints);
@@ -2761,18 +2768,25 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     if(opt_key == "purge_in_prime_tower" || opt_key == "wipe_tower_type")
         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
 
-    // The Type 1 tower purges only the prime volume itself; the flush volume reaches the nozzle
-    // through the change-filament G-code's {flush_length} placeholders. Say so when this printer's
-    // template has none, since colours would then bleed. Informational only: the choice stands.
-    if (m_type == Preset::TYPE_PRINTER && opt_key == "wipe_tower_type" && m_config->has("wipe_tower_type") &&
-        m_config->opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type1 &&
-        m_config->has("change_filament_gcode") &&
-        m_config->opt_string("change_filament_gcode").find("flush_length") == std::string::npos) {
-        MessageDialog(wxGetApp().plater(),
-                      _L("Type 1 purges through the printer's change filament G-code (flush_length). "
-                         "This printer's change filament G-code does not use it, so only the prime volume is purged "
-                         "and colours may bleed. Type 2 is recommended unless you add the flush to that G-code."),
-                      _L("Wipe tower type"), wxICON_WARNING | wxOK).ShowModal();
+    // A setting that only works through a placeholder in the machine G-code (GCode/RequiredPlaceholders.hpp), e.g.
+    // the Type 1 tower, whose flush reaches the nozzle through the change filament G-code's {flush_length}. Say so
+    // when this printer's G-code lacks it. Informational only: the choice stands. The bed leveling tool row has its
+    // own prompt (on_bed_leveling_tool_changed), which can also update the start G-code.
+    if (m_type == Preset::TYPE_PRINTER) {
+        for (const RequiredPlaceholders::Rule &rule : RequiredPlaceholders::rules()) {
+            if (rule.own_prompt || opt_key != rule.setting || !RequiredPlaceholders::is_missing(rule, *m_config, true))
+                continue;
+            const ConfigOptionDef *setting_def = print_config_def.get(rule.setting);
+            const ConfigOptionDef *gcode_def   = print_config_def.get(rule.gcode_key);
+            MessageDialog(wxGetApp().plater(),
+                          format_wxstr(_L("%1%: this printer's %2% does not use the %3% placeholder, so %4%."),
+                                       _(setting_def->label), _(gcode_def->label), rule.placeholder, _(rule.effect)) +
+                              "\n\n" +
+                              _L("Add the placeholder to that G-code, or compare it with the system printer's in Machine G-code "
+                                 "(Compare with system, and Review update when one is offered)."),
+                          _(setting_def->label), wxICON_WARNING | wxOK)
+                .ShowModal();
+        }
     }
 
     if (m_type == Preset::TYPE_PRINT && opt_key == "dithering_local_z_mode") {
@@ -3756,6 +3770,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("sparse_infill_density", "strength_settings_infill#sparse-infill-density");
         optgroup->append_single_option_line("fill_multiline", "strength_settings_infill#fill-multiline");
         optgroup->append_single_option_line("sparse_infill_pattern", "strength_settings_infill#sparse-infill-pattern");
+        optgroup->append_single_option_line("sparse_infill_strategy", "strength_settings_infill#strategy");
         optgroup->append_single_option_line("adaptive_infill_mode", "strength_settings_patterns#adaptive-density");
         optgroup->append_single_option_line("adaptive_infill_interior_density", "strength_settings_patterns#interior-density");
         optgroup->append_single_option_line("adaptive_infill_gradient", "strength_settings_patterns#adaptive-gradient");
@@ -4093,6 +4108,8 @@ void TabPrint::build()
 
         optgroup->append_single_option_line("wipe_tower_bridging", "multimaterial_settings_prime_tower#maximal-bridging-distance");
         optgroup->append_single_option_line("wipe_tower_extra_spacing", "multimaterial_settings_prime_tower#wipe-tower-purge-lines-spacing");
+        // Edge: Type 2 material-category bands (ConfigManipulation shows it on WipeTower2 printers only).
+        optgroup->append_single_option_line("wipe_tower_material_blocks", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_extra_flow", "multimaterial_settings_prime_tower#extra-flow-for-purge");
         optgroup->append_single_option_line("wipe_tower_max_purge_speed", "multimaterial_settings_prime_tower#maximum-wipe-tower-print-speed");
         // Bambu Studio 2.9.1 (Tab.cpp:3415-3419).
@@ -4153,6 +4170,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("bottom_surface_filament", "multimaterial_settings_filament_for_features#solid-infill");
         // EdgeSlicer: 0 = "Same as the ironed surface".
         optgroup->append_single_option_line("ironing_filament", "multimaterial_settings_filament_for_features#solid-infill");
+        // Orca #17655: the brim's own filament (0 = Default).
+        optgroup->append_single_option_line("brim_filament_id", "multimaterial_settings_filament_for_features#brim");
         optgroup->append_single_option_line("wipe_tower_filament", "multimaterial_settings_filament_for_features#wipe-tower");
 
         optgroup = page->new_optgroup(L("Ooze prevention"), L"param_ooze_prevention");
@@ -5398,7 +5417,27 @@ void TabPrint::update()
         if (m_type != Preset::TYPE_MODEL && !wxGetApp().plater()->inside_snapshot_capture())
             wxGetApp().obj_list()->update_and_show_object_settings_item();
 
-        wxGetApp().mainframe->on_config_changed(m_config);
+        // For object-scope tabs (TYPE_MODEL: object / part / layer-range),
+        // m_config is an aggregated "global + object overrides" view (see
+        // TabPrintModel::update_model_config). Forwarding it through
+        // on_config_changed would write object-level values (e.g. one
+        // object's support_filament) into the Plater working config, where
+        // every consumer that expects global values gets polluted - most
+        // visibly the per-plate pre-slice gates, which then block unrelated
+        // plates. Forward the global print tab's config instead: a pure
+        // object edit yields an empty diff (nothing is written), while the
+        // change-notification tail of Plater::on_config_change
+        // (background-process scheduling, dirty title, filament usage
+        // notification) still runs, so object edits keep invalidating the
+        // slice via ModelConfig::touch().
+        if (m_type == Preset::TYPE_MODEL) {
+            Tab* global_print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
+            if (global_print_tab != nullptr)
+                wxGetApp().mainframe->on_config_changed(global_print_tab->get_config());
+        }
+        else {
+            wxGetApp().mainframe->on_config_changed(m_config);
+        }
     }
 }
 
@@ -5659,7 +5698,22 @@ void TabPrintModel::reset_model_config()
         notify_changed(config.first);
     }
     update_model_config();
-    wxGetApp().mainframe->on_config_changed(m_config);
+    // m_config is the aggregated "global + object overrides" view; for the
+    // object-scope tabs forwarding it would push object-level values into
+    // the Plater working config (see TabPrint::update). Forward the global
+    // print tab's config so only global values propagate. The plate tab
+    // (TYPE_PLATE) keeps forwarding its own aggregated config: its overrides
+    // (bed type, print sequence) are plate-scope state that the plater
+    // consumes intentionally. TabPrintPlate::reset_model_config overrides
+    // this method and already forwards m_config.
+    if (m_type == Preset::TYPE_MODEL) {
+        Tab* global_print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
+        if (global_print_tab != nullptr)
+            wxGetApp().mainframe->on_config_changed(global_print_tab->get_config());
+    }
+    else {
+        wxGetApp().mainframe->on_config_changed(m_config);
+    }
 }
 
 bool TabPrintModel::has_key(std::string const& key)
@@ -6491,8 +6545,9 @@ void TabFilament::build()
         optgroup->append_single_option_line("filament_soluble");
         // BBS
         optgroup->append_single_option_line("filament_is_support");
-        // Orca #10780 (Bambu Studio Tab.cpp): developer mode only.
-        optgroup->append_single_option_line("filament_adhesiveness_category");
+        // Orca #10780 (Bambu Studio Tab.cpp). Edge D10 (Type 2 material blocks): Advanced mode, so users can merge
+        // or split the categories "Separate materials" bands by; same help page as that option.
+        optgroup->append_single_option_line("filament_adhesiveness_category", "multimaterial_settings_prime_tower");
         // Bambu Studio 02.09.01.70 Tab.cpp:4804: read by Process > Others > Reduce infill retraction = Auto.
         optgroup->append_single_option_line("filament_metal_stickiness");
         //optgroup->append_single_option_line("filament_colour");
@@ -7683,6 +7738,45 @@ void TabPrinter::build()
     m_printer_technology == ptSLA ? build_sla() : build_fff();
 }
 
+// EdgeSlicer Bed leveling tool (bed_leveling_tool): "Auto", then "Tool 1".."Tool N" for the edited printer's N tools.
+// The value is the entry's index: 0 = Auto, k = tool k. A value above N (the printer lost tools) shows no entry
+// selected; slicing then warns and levels with the first tool.
+struct DynamicToolList : DynamicList
+{
+    size_t tools = 1;
+
+    void set_tools(size_t count)
+    {
+        tools = std::max<size_t>(count, 1);
+        DynamicList::update();
+    }
+    void apply_on(Choice *c) override
+    {
+        auto cb = dynamic_cast<ComboBox *>(c->window);
+        if (cb == nullptr)
+            return;
+        const int n = cb->GetSelection();
+        cb->Clear();
+        cb->Append(_L("Auto"));
+        for (size_t i = 1; i <= tools; ++i)
+            cb->Append(wxString::Format(_L("Tool %d"), int(i)));
+        if (n >= 0 && n < int(cb->GetCount()))
+            cb->SetSelection(n);
+    }
+    wxString get_value(int index) override
+    {
+        wxString str;
+        str << std::max(index, 0);
+        return str;
+    }
+    int index_of(wxString value) override
+    {
+        long n = 0;
+        return (value.ToLong(&n) && n >= 0 && n <= long(tools)) ? int(n) : -1;
+    }
+};
+static DynamicToolList s_bed_leveling_tool_list;
+
 void TabPrinter::build_fff()
 {
     if (!m_pages.empty())
@@ -7692,6 +7786,8 @@ void TabPrinter::build_fff()
 
     auto   *nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(m_config->option("nozzle_diameter"));
     m_initial_extruders_count = m_extruders_count = nozzle_diameter->values.size();
+    s_bed_leveling_tool_list.tools = std::max<size_t>(m_extruders_count, 1);
+    Choice::register_dynamic_list("bed_leveling_tool", &s_bed_leveling_tool_list);
     // BBS
     //wxGetApp().obj_list()->update_objects_list_filament_column(m_initial_extruders_count);
 
@@ -7725,6 +7821,7 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("bbl_use_printhost");
         optgroup->append_single_option_line("enable_power_loss_recovery"); // Orca #11582
         optgroup->append_single_option_line("disable_m73");
+        optgroup->append_single_option_line("bed_leveling_tool");
         option = optgroup->get_option("thumbnails");
         option.opt.full_width = true;
         optgroup->append_single_option_line(option);
@@ -7824,6 +7921,13 @@ void TabPrinter::build_fff()
     const int gcode_field_height = 15; // 150
     const int notes_field_height = 25; // 250
     page = add_options_page(L("Machine G-code"), "custom-gcode_gcode"); // ORCA: icon only visible on placeholders
+        // Under each field: how a copied printer's G-code compares with its system printer's.
+        auto add_gcode_sync_line = [this](ConfigOptionsGroupShp group, const std::string &key) {
+            Line line = Line{ "", "" };
+            line.full_width = 1;
+            line.widget = [this, key](wxWindow* parent) { return gcode_sync_create_widget(parent, key); };
+            group->append_line(line);
+        };
         optgroup = page->new_optgroup(L("File header G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
             validate_custom_gcode_cb(this, optgroup_title, opt_key, value);
@@ -7834,6 +7938,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = 8;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "file_start_gcode");
 
         optgroup = page->new_optgroup(L("Machine start G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7846,6 +7951,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "machine_start_gcode");
         {
             // Startup sound (tests/design_startup_sounds.md): a MIDI file -> the M1006 tune above.
             Line startup_sound_line = Line{ "", "" };
@@ -7865,6 +7971,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "machine_end_gcode");
         {
             // Ending sound: the same, for the M1006 tune in the end G-code above.
             Line ending_sound_line = Line{ "", "" };
@@ -7883,6 +7990,7 @@ void TabPrinter::build_fff()
         option.opt.is_code    = true;
         option.opt.height     = gcode_field_height; // 150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "printing_by_object_gcode");
 
 
         optgroup = page->new_optgroup(L("Before layer change G-code"),"param_gcode", 0);
@@ -7895,6 +8003,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "before_layer_change_gcode");
 
         optgroup = page->new_optgroup(L("Layer change G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7906,6 +8015,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "layer_change_gcode");
 
         optgroup = page->new_optgroup(L("Timelapse G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7917,6 +8027,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "time_lapse_gcode");
 
         optgroup = page->new_optgroup(L("Change filament G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7928,6 +8039,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "change_filament_gcode");
 
         optgroup = page->new_optgroup(L("Change extrusion role G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key &opt_key, const boost::any &value) {
@@ -7939,6 +8051,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "change_extrusion_role_gcode");
 
         optgroup = page->new_optgroup(L("Pause G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7949,6 +8062,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "machine_pause_gcode");
 
         optgroup = page->new_optgroup(L("Template Custom G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -7959,6 +8073,7 @@ void TabPrinter::build_fff()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;//150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "template_custom_gcode");
 
     page = add_options_page(L("Notes"), "custom-gcode_note"); // ORCA: icon only visible on placeholders
         optgroup = page->new_optgroup(L("Notes"), "note", 0);
@@ -8052,6 +8167,8 @@ void TabPrinter::extruders_count_changed(size_t extruders_count)
      * of unregular pages of a Printer Settings
      */
     build_unregular_pages();
+    // EdgeSlicer Bed leveling tool: offer the printer's tools.
+    s_bed_leveling_tool_list.set_tools(m_extruders_count);
 
     if (is_count_changed) {
         on_value_change("extruders_count", extruders_count);
@@ -8762,6 +8879,7 @@ void TabPrinter::clear_pages()
     m_rate_note = nullptr;
     m_sound_btn[0] = m_sound_btn[1] = nullptr;
     m_sound_note[0] = m_sound_note[1] = nullptr;
+    m_gcode_sync_lines.clear();
 }
 
 static const char* sound_gcode_key(bool end) { return end ? "machine_end_gcode" : "machine_start_gcode"; }
@@ -8771,14 +8889,17 @@ wxSizer* TabPrinter::sound_create_widget(wxWindow* parent, bool end)
     const int em = em_unit(parent);
     auto* hsizer = new wxBoxSizer(wxHORIZONTAL);
     auto* btn = new Button(parent, (end ? _L("Ending sound") : _L("Startup sound")) + dots);
-    btn->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    btn->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
     btn->SetToolTip(end ? _L("Make the tune this printer plays when a print finishes from a MIDI file")
                         : _L("Make the tune this printer plays at the start of a print from a MIDI file"));
     btn->Bind(wxEVT_BUTTON, [this, end](wxCommandEvent&) { edit_sound(end); });
     hsizer->Add(btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxTOP, em / 2);
     m_sound_btn[end] = btn;
-    m_sound_note[end] = new wxStaticText(parent, wxID_ANY,
-        _L("Replaces the M1006 tune (from \"M1006 S1\" to \"M1006 W\") in the G-code above."));
+    const wxString sound_note = _L("Replaces the M1006 tune (from \"M1006 S1\" to \"M1006 W\") in the G-code above.");
+    // Ellipsized, with the full text as tooltip: the line never widens the page.
+    m_sound_note[end] = new wxStaticText(parent, wxID_ANY, sound_note, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_sound_note[end]->SetToolTip(sound_note);
+    m_sound_note[end]->SetMinSize(wxSize(em * 4, -1)); // may shrink below its text width
     m_sound_note[end]->SetFont(wxGetApp().normal_font());
     hsizer->Add(m_sound_note[end], 1, wxALIGN_CENTER_VERTICAL | wxTOP, em / 2);
     update_sound_widgets();
@@ -8804,6 +8925,98 @@ void TabPrinter::update_sound_widgets()
             m_sound_note[i]->Show(show);
         if (wxWindow* parent = m_sound_btn[i]->GetParent())
             parent->Layout();
+    }
+}
+
+wxSizer* TabPrinter::gcode_sync_create_widget(wxWindow* parent, const std::string& key)
+{
+    const int em = em_unit(parent);
+    auto* hsizer = new wxBoxSizer(wxHORIZONTAL);
+    GcodeSyncLine line;
+    // Buttons first, then the short status (as "Startup sound..." and its note), so the buttons are
+    // in view at the default panel width.
+    auto* compare = new Button(parent, _L("Compare with system") + dots);
+    compare->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
+    compare->SetToolTip(_L("Show this G-code side by side with the system printer's G-code"));
+    compare->Bind(wxEVT_BUTTON, [this, key](wxCommandEvent&) {
+        if (const GcodeSync::FieldStatus* st = gcode_sync_status(key))
+            GcodeSyncUi::compare_with_system(this, m_presets->get_edited_preset().name, *st);
+    });
+    hsizer->Add(compare, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxRIGHT, em / 2);
+    line.compare = compare;
+
+    auto* review = new Button(parent, _L("Review update") + dots);
+    review->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
+    review->SetToolTip(_L("Merge the system printer's newer G-code into yours, keep yours, or use the system G-code"));
+    review->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        const std::string name = m_presets->get_edited_preset().name;
+        // Not from inside the button's own event: review() may reload this page.
+        wxGetApp().CallAfter([name] { GcodeSyncUi::review(wxGetApp().mainframe, name); });
+    });
+    hsizer->Add(review, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxRIGHT, em / 2);
+    line.review = review;
+
+    // Ellipsized rather than widening the page: never a horizontal scroll bar.
+    line.status = new wxStaticText(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    line.status->SetFont(wxGetApp().normal_font());
+    line.status->SetMinSize(wxSize(em * 4, -1)); // may shrink below its text width
+    hsizer->Add(line.status, 1, wxALIGN_CENTER_VERTICAL | wxTOP, em / 2);
+
+    m_gcode_sync_lines[key] = line;
+    update_gcode_sync_widgets();
+    return hsizer;
+}
+
+// The status of one field of the edited printer against its system parent, or nullptr when the
+// printer is not a copy of a system printer. Classified again only when one of the texts changed.
+const GcodeSync::FieldStatus* TabPrinter::gcode_sync_status(const std::string& key)
+{
+    if (m_config == nullptr || !m_config->has(key))
+        return nullptr;
+    const Preset& edited = m_presets->get_edited_preset();
+    const Preset* parent = edited.is_user() ? m_presets->get_preset_parent(edited) : nullptr;
+    if (parent == nullptr || !parent->is_system || !parent->config.has(key))
+        return nullptr;
+    const std::string& user_text   = m_config->opt_string(key);
+    const std::string& parent_text = parent->config.opt_string(key);
+    // The base recorded in the printer's .info when it was saved (PR 2), if any.
+    const auto         base_it     = edited.gcode_bases.find(key);
+    const std::string  base_hash   = base_it == edited.gcode_bases.end() ? std::string() : base_it->second;
+    const std::string  signature   = parent->name + "|" + GcodeSync::text_hash(user_text) + "|" + GcodeSync::text_hash(parent_text) +
+                                    "|" + std::to_string(user_text.size()) + "|" + std::to_string(parent_text.size()) + "|" + base_hash;
+    auto it = m_gcode_sync_cache.find(key);
+    if (it == m_gcode_sync_cache.end() || it->second.first != signature) {
+        const std::string vendor = parent->vendor ? parent->vendor->id : std::string();
+        GcodeSync::FieldStatus st = GcodeSync::classify(key, user_text, parent_text,
+                                                        GcodeSyncUi::history().texts(vendor, parent->name, key), base_hash);
+        it = m_gcode_sync_cache.insert_or_assign(key, std::make_pair(signature, std::move(st))).first;
+    }
+    return &it->second.second;
+}
+
+void TabPrinter::update_gcode_sync_widgets()
+{
+    for (auto& [key, line] : m_gcode_sync_lines) {
+        if (line.status == nullptr || line.compare == nullptr || line.review == nullptr)
+            continue;
+        const GcodeSync::FieldStatus* st = gcode_sync_status(key);
+        const bool show         = st != nullptr;
+        const bool show_compare = show && st->state != GcodeSync::State::Follows;
+        const bool show_review  = show && st->state == GcodeSync::State::UpdateAvailable;
+        const wxString text     = show ? GcodeSyncUi::state_text(*st, GcodeSyncUi::is_kept(m_presets->get_edited_preset().name, *st))
+                                       : wxString();
+        bool changed = false;
+        if (line.status->GetLabel() != text) {
+            line.status->SetLabel(text);
+            line.status->SetToolTip(text);
+            changed = true;
+        }
+        changed |= line.status->Show(show);
+        changed |= line.compare->Show(show_compare);
+        changed |= line.review->Show(show_review);
+        if (changed)
+            if (wxWindow* parent = line.status->GetParent())
+                parent->Layout();
     }
 }
 
@@ -8971,6 +9184,64 @@ void TabPrinter::update_input_shaper_menu(GCodeFlavor flavor)
     choice_field->set_value(static_cast<int>(desired), false);
 }
 
+void TabPrinter::on_bed_leveling_tool_changed()
+{
+    if (m_config == nullptr || !m_config->has("bed_leveling_tool") || !m_config->has("machine_start_gcode") ||
+        m_config->opt_int("bed_leveling_tool") == 0)
+        return;
+    const std::string start = m_config->opt_string("machine_start_gcode");
+    if (BedLevelingTool::start_gcode_uses_placeholder(start))
+        return;
+
+    wxWindow     *dlg_parent   = wxGetApp().plater() ? static_cast<wxWindow *>(wxGetApp().plater()) : this;
+    const Preset *parent       = m_presets->get_selected_preset_parent();
+    const std::string parent_start = (parent != nullptr && parent->config.has("machine_start_gcode")) ?
+                                         parent->config.opt_string("machine_start_gcode") : std::string();
+    if (parent == nullptr || !BedLevelingTool::start_gcode_uses_placeholder(parent_start)) {
+        MessageDialog dlg(dlg_parent,
+                          _L("This printer's start G-code does not use the bed_leveling_extruder placeholder, so Bed leveling "
+                             "tool has no effect: the bed is leveled with the first tool. The Snapmaker U1 profiles show how "
+                             "a start G-code uses it."),
+                          _L("Bed leveling tool"), wxOK | wxICON_INFORMATION);
+        dlg.ShowModal();
+        return;
+    }
+
+    // Nothing changes without the user's click; the edit goes to the unsaved preset like any other.
+    const wxString parent_name = from_u8(parent->name);
+    std::string    new_start;
+    if (std::optional<std::string> updated = BedLevelingTool::update_start_gcode_blocks(start, parent_start)) {
+        RichMessageDialog dlg(dlg_parent,
+                              format_wxstr(_L("This printer's start G-code is customised and does not use the bed leveling "
+                                              "tool yet, so the bed would still be leveled with the first tool.\n\n"
+                                              "EdgeSlicer can update only the bed leveling blocks (rough home, nozzle clean, "
+                                              "Z home, bed mesh and the switch back to the first tool) from \"%1%\" and keep "
+                                              "every other edit of yours."),
+                                           parent_name),
+                              _L("Bed leveling tool"), wxYES_NO | wxICON_QUESTION);
+        dlg.SetYesNoLabels(format_wxstr(_L("Update the bed leveling blocks from %1%"), parent_name), _L("Cancel"));
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+        new_start = std::move(*updated);
+    } else {
+        RichMessageDialog dlg(dlg_parent,
+                              format_wxstr(_L("This printer's start G-code is customised and does not use the bed leveling "
+                                              "tool, so the bed would still be leveled with the first tool. Its leveling "
+                                              "blocks differ from the stock ones, so EdgeSlicer cannot update them safely.\n\n"
+                                              "You can use the start G-code of \"%1%\" instead. This replaces your custom "
+                                              "start G-code: your edits to it are lost."),
+                                           parent_name),
+                              _L("Bed leveling tool"), wxYES_NO | wxICON_WARNING);
+        dlg.SetYesNoLabels(format_wxstr(_L("Use %1%'s start G-code"), parent_name), _L("Cancel"));
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+        new_start = parent_start;
+    }
+    DynamicPrintConfig new_conf = *m_config;
+    new_conf.set_key_value("machine_start_gcode", new ConfigOptionString(new_start));
+    load_config(new_conf);
+}
+
 void TabPrinter::on_gcode_flavor_changed()
 {
     auto* flavor_option = m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor");
@@ -9135,6 +9406,7 @@ void TabPrinter::toggle_options()
     // Per-nozzle process P7: so do the project nozzle size pickers.
     update_project_nozzle_sizes();
     update_sound_widgets();
+    update_gcode_sync_widgets();
 
     //BBS: whether the preset is Bambu Lab printer
     bool is_BBL_printer = false;
@@ -9164,6 +9436,9 @@ void TabPrinter::toggle_options()
         // "Unload filaments after print" is a Snapmaker tool-changer preference: the flag goes
         // to the printer with the print start, and only that firmware's PRINT_END acts on it.
         toggle_line("unload_filaments_at_end", is_snapmaker_toolchanger(*m_config));
+
+        // EdgeSlicer Bed leveling tool: only a printer with several tools has one to pick.
+        toggle_line("bed_leveling_tool", m_extruders_count > 1);
 
         // Orca #14685: the cooling filter and air filtration are alternative accessories on one duct;
         // show the one the printer profile declares (support_cooling_filter), like Bambu Studio.

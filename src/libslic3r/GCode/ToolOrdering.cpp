@@ -1155,6 +1155,13 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     sort_remove_duplicates(firstLayerExtruders);
     const_cast<PrintObject&>(object).object_first_layer_wall_extruders = firstLayerExtruders;
 
+    // Orca #17655: a chosen brim filament prints the brim on the object's first layer, even when it prints
+    // nothing else there (1-based, like the rest of this collection phase). Print::validate() rejects a mixed slot.
+    if (const int brim_filament = object.config().brim_filament_id.value;
+        brim_filament > 0 && size_t(brim_filament) <= object.print()->config().filament_diameter.size() &&
+        object.has_brim() && !object.layers().empty())
+        this->tools_for_layer(object.layers().front()->print_z).extruders.push_back(unsigned(brim_filament));
+
     for (auto& layer : m_layer_tools) {
         if (layer.preserve_extruder_order)
             remove_duplicates_preserve_order(layer.extruders);
