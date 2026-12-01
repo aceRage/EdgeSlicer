@@ -3242,9 +3242,10 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
 {
     Preset curr_preset = _curr_preset ? *_curr_preset : m_edited_preset;
     // Printer G-code sync (PR 2): the preset the edit started from, as saved, and its recorded G-code bases.
+    // PR 3: filament G-code too.
     std::optional<DynamicPrintConfig> gcode_source_config;
     const GcodeSync::BaseHashes       gcode_source_bases = curr_preset.gcode_bases;
-    if (m_type == Preset::TYPE_PRINTER) {
+    if (m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_FILAMENT) {
         auto src = this->find_preset_internal(curr_preset.name);
         if (src != m_presets.end() && src->name == curr_preset.name)
             gcode_source_config = src->config;
@@ -3291,6 +3292,14 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
                     old_file_after_detach = preset.file;
                     preset.file           = new_file;
                 }
+            }
+        } else if (!preset.inherits().empty() && !preset.is_project_embedded && !preset.file.empty()) {
+            // Printer G-code sync (PR 3): a detached preset linked to a system preset again ("inherits" set
+            // as an edit) leaves base/, the reverse of the detach above.
+            const std::string new_file = this->path_for_preset(preset);
+            if (new_file != preset.file && fs::path(preset.file).parent_path().filename() == "base") {
+                old_file_after_detach = preset.file;
+                preset.file           = new_file;
             }
         }
         //BBS: add lock logic for sync preset in background
@@ -3386,7 +3395,8 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
     }
     // Printer G-code sync (PR 2): record which shipped text each edited machine G-code field is based on (.info), so
     // a later update merges from that exact text instead of the closest one. Only for copies of a system printer.
-    if (m_type == Preset::TYPE_PRINTER) {
+    // PR 3: and of a system filament (filament G-code).
+    if (m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_FILAMENT) {
         Preset &saved_preset = this->get_selected_preset();
         if (parent_preset != nullptr && parent_preset->is_system && !detach)
             saved_preset.gcode_bases = GcodeSync::bases_on_save(saved_preset.config, *parent_preset,

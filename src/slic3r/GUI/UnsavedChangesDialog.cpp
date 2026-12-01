@@ -1753,7 +1753,8 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
                 if (!o) o = new_config.option(pure_key);
                 if (!o) o = old_config.option(opt_key);
                 if (!o) o = new_config.option(opt_key);
-                if (!o || o->type() == coString || o->type() == coStrings)
+                // Printer G-code sync PR 3: "Link to <system printer>" changes only "inherits"; list it so the change is not invisible.
+                if (!o || ((o->type() == coString || o->type() == coStrings) && opt_key != "inherits"))
                     continue;
                 const ConfigOptionDef *def = print_config_def.get(pure_key);
                 if (!def && old_config.def())
