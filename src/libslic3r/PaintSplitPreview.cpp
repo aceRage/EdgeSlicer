@@ -150,17 +150,10 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
         const auto           t1   = PspClock::now();
         PaintSplitSkinParams base = fine ? in.skin : paint_split_coarse_params(in.skin);
         base.cancel               = cancel.get();
-        std::vector<std::shared_ptr<const PaintSplitClaim>> claims(comps.size());
-        std::vector<double>                                 secs(comps.size(), 0.);
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, comps.size(), 1), [&](const tbb::blocked_range<size_t>& rg) {
-            for (size_t k = rg.begin(); k < rg.end(); ++k) {
-                const auto t = PspClock::now();
-                // The fine claim's key must be Apply's: the cancel pointer is not part of it.
-                claims[k] = std::make_shared<const PaintSplitClaim>(
-                    paint_split_nearest_cutter(*part, *region, comps[k], paint_split_pass_params(base, comps, k)));
-                secs[k]   = psp_secs(t);
-            }
-        });
+        std::vector<double>                                 secs;
+        // The fine claim's key must be Apply's: the cancel pointer is not part of it.
+        std::vector<std::shared_ptr<const PaintSplitClaim>> claims =
+            in.engine ? in.engine->claims(*part, *region, comps, base, &secs) : paint_split_builtin_claims(*part, *region, comps, base, &secs);
         if (cancel->load())
             return;
         std::vector<const PaintSplitClaim*> raw;
@@ -178,12 +171,13 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
         r.comps      = comps;
         r.claims     = std::move(claims);
         r.seconds    = psp_secs(t1);
+        r.engine     = in.engine ? in.engine->last_engine() : std::string("built-in");
         if (fine) {
             r.region_seconds   = secs;
             r.surfaces_seconds = psp_secs(t2);
         }
         BOOST_LOG_TRIVIAL(info) << "Paint split preview: " << (fine ? "fine" : "coarse") << " claims of " << comps.size() << " region(s) in "
-                                << r.seconds << " s";
+                                << r.seconds << " s (engine: " << r.engine << ")";
         store(std::move(r), *cancel);
     }
 }

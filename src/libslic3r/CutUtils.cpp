@@ -5,6 +5,7 @@
 #include "Geometry.hpp"
 #include "libslic3r.h"
 #include "Model.hpp"
+#include "PaintSplitEngine.hpp"
 #include "FlexiJoint.hpp"
 #include "PushFit.hpp"
 #include "TacJoint.hpp"
@@ -2554,7 +2555,14 @@ const ModelObjectPtrs& Cut::perform_paint_split_one_pass(const PaintSplitKeep& k
     // The masked part first: a refusal must leave nothing cloned.
     const ModelVolume*    mask_volume = mo->volumes[size_t(keep.mask_volume_idx)];
     const TriangleMesh    mask_mesh   = mesh_in_cut_frame(mask_volume);
-    PaintSplitMultiPieces pieces      = paint_split_assign_nearest_multi(mask_mesh.its, *keep.region, keep.components, keep.skin, keep.claims);
+    PaintSplitMultiPieces pieces;
+    if (keep.engine) {
+        PaintSplitEngineControl ctl;
+        ctl.canceled = keep.engine_canceled;
+        ctl.progress = keep.engine_progress;
+        pieces       = keep.engine->split(mask_mesh.its, *keep.region, keep.components, keep.skin, keep.claims, ctl);
+    } else
+        pieces = paint_split_assign_nearest_multi(mask_mesh.its, *keep.region, keep.components, keep.skin, keep.claims);
     if (!pieces.ok()) {
         rep.bad_index = pieces.bad_index;
         return refuse(pieces.error);

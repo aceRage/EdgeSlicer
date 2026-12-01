@@ -90,10 +90,20 @@ void PaintSplitJob::process(Ctl &ctl)
         keep.components.push_back(p.component);
         keep.claims.push_back(p.claim);
     }
+    // Rust worker P1: the worker stops when the job is canceled (the built-in engine only checks after the cut).
+    keep.engine = m_plan.engine;
+    if (keep.engine) {
+        keep.engine_canceled = [&ctl]() { return ctl.was_canceled(); };
+        keep.engine_progress = [&ctl, &status](const std::string &, double fraction) {
+            ctl.update_status(std::clamp(int(fraction * 100.), 0, 99), status);
+        };
+    }
     const auto             t_start = std::chrono::steady_clock::now();
     Cut                    cut(source, m_plan.instance, Transform3d::Identity(), attrs);
     PaintSplitReport       rep;
     const ModelObjectPtrs &res = cut.perform_with_paint_split_planes(keep, &rep);
+    if (m_plan.engine)
+        BOOST_LOG_TRIVIAL(info) << "Paint split: engine " << m_plan.engine->last_engine();
     if (ctl.was_canceled())
         return;
     if (rep.error != PaintSplitError::None || res.empty()) {
@@ -114,6 +124,8 @@ void PaintSplitJob::process(Ctl &ctl)
                             << rep.times.smooth << " s, cut " << rep.times.cut << " s, wrapper " << rep.times.wrapper << " s, paint "
                             << rep.times.paint << " s (" << (rep.exact_paint ? "exact" : "remap") << "); " << rep.claims_reused
                             << " claim(s) from Show cut";
+    if (m_plan.engine)
+        m_log.push_back(GUI::format(_u8L("Engine: %1%"), m_plan.engine->last_engine()));
     m_returned += rep.returned_components;
     for (PaintSplitWarning w : rep.warnings)
         if (std::find(m_warnings.begin(), m_warnings.end(), w) == m_warnings.end())
