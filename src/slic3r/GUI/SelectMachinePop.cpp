@@ -1,6 +1,7 @@
 #include "SelectMachinePop.hpp"
 #include "PopupRowIcons.hpp"
 #include "PopupDeviceSort.hpp"
+#include "DeviceModelCode.hpp"
 #include "I18N.hpp"
 #include "FirewallCheckDialog.hpp"
 #include "BambuSetupNoticeDialog.hpp"
@@ -50,6 +51,19 @@ wxDEFINE_EVENT(EVT_CLEAR_IPADDRESS, wxCommandEvent);
 #define MACHINE_LIST_REFRESH_INTERVAL 2000
 
 #define WRAP_GAP FromDIP(2)
+
+namespace {
+// The model line of a picker row: the printer definition's display name without the maker prefix
+// ("H2S", "X1 Carbon", "A1 mini"). A sub-series code (O1C2-V2) is already resolved to its parent's
+// printer_type; if not, the code without its revision is tried. Unknown -> "" (nothing drawn).
+std::string device_model_label(MachineObject *mobj)
+{
+    if (!mobj || mobj->printer_type.empty()) return std::string();
+    std::string name = DeviceManager::get_printer_display_name(mobj->printer_type);
+    if (name.empty()) name = DeviceManager::get_printer_display_name(strip_model_revision(mobj->printer_type));
+    return short_model_name(name);
+}
+} // namespace
 
 MachineObjectPanel::MachineObjectPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style, const wxString &name)
 {
@@ -168,6 +182,10 @@ void MachineObjectPanel::doRender(wxDC &dc)
     auto        sizet        = dc.GetTextExtent(dev_name);
     auto        text_end     = 0;
 
+    // Second line: the printer's model, smaller and muted (empty when unknown or switched off).
+    wxString model_line;
+    if (m_show_model && m_info) model_line = from_u8(device_model_label(m_info));
+
     if (m_show_edit) {
         text_end = size.x - m_unbind_img.GetBmpSize().x - 30;
     }
@@ -187,7 +205,30 @@ void MachineObjectPanel::doRender(wxDC &dc)
         }
     }
 
-    dc.DrawText(finally_name, wxPoint(left, (size.y - sizet.y) / 2));
+    int name_y = (size.y - sizet.y) / 2;
+    if (!model_line.empty()) {
+        dc.SetFont(Label::Body_10);
+        const int mh = dc.GetTextExtent("Ag").y;
+        const int gap = FromDIP(1);
+        const int top = (size.y - sizet.y - mh - gap) / 2;
+        name_y        = top;
+        wxString shown = model_line;
+        const int avail = text_end - left - FromDIP(4);
+        if (dc.GetTextExtent(shown).x > avail) {
+            const int limit = avail - dc.GetTextExtent("...").x;
+            wxString  cut;
+            for (size_t i = 1; i <= model_line.length(); i++) {
+                if (dc.GetTextExtent(model_line.substr(0, i)).x > limit) break;
+                cut = model_line.substr(0, i);
+            }
+            shown = cut + "...";
+        }
+        dc.SetTextForeground(StateColor::darkModeColorFor(SELECT_MACHINE_GREY600));
+        dc.DrawText(shown, wxPoint(left, top + sizet.y + gap));
+        dc.SetFont(Label::Body_13);
+        dc.SetTextForeground(StateColor::darkModeColorFor(SELECT_MACHINE_GREY900));
+    }
+    dc.DrawText(finally_name, wxPoint(left, name_y));
 
 
     // The pencil and log-out icons are always drawn; hovering adds the highlight frame.
@@ -211,6 +252,27 @@ void MachineObjectPanel::doRender(wxDC &dc)
         }
     }
 
+}
+
+void MachineObjectPanel::set_show_model(bool show)
+{
+    if (m_show_model == show && GetMinSize().y > 0) return;
+    m_show_model = show;
+    // Row height: the normal 35 DIP, or what name + model lines need (fonts follow the system scale).
+    int h = FromDIP(35);
+    if (show) {
+        wxClientDC dc(this);
+        dc.SetFont(Label::Body_13);
+        const int nh = dc.GetTextExtent("Ag").y;
+        dc.SetFont(Label::Body_10);
+        const int mh = dc.GetTextExtent("Ag").y;
+        h = std::max(h, nh + mh + FromDIP(1) + FromDIP(8));
+    }
+    const wxSize sz(SELECT_MACHINE_ITEM_SIZE.x, h);
+    SetMinSize(sz);
+    SetMaxSize(sz);
+    SetSize(sz);
+    Refresh();
 }
 
 void MachineObjectPanel::update_machine_info(MachineObject *info, bool is_my_devices)
@@ -341,7 +403,9 @@ SelectMachinePopup::SelectMachinePopup(wxWindow *parent)
     auto own_title        = create_title_panel(_L("My Device"), true);
     m_sizer_my_devices    = new wxBoxSizer(wxVERTICAL);
     update_sort_link();
-    auto other_title      = create_title_panel(_L("Other Device"));
+    m_show_model          = picker_show_model_from_string(wxGetApp().app_config->get("printer_picker_show_model"));
+    auto other_title      = create_title_panel(_L("Other Device"), false, true);
+    update_model_link();
     m_sizer_other_devices = new wxBoxSizer(wxVERTICAL);
 
 
@@ -459,7 +523,7 @@ bool SelectMachinePopup::Show(bool show) {
     return PopupWindow::Show(show);
 }
 
-wxWindow *SelectMachinePopup::create_title_panel(wxString text, bool with_sort)
+wxWindow *SelectMachinePopup::create_title_panel(wxString text, bool with_sort, bool with_model_toggle)
 {
     auto m_panel_title_own = new wxWindow(m_scrolledWindow, wxID_ANY, wxDefaultPosition, SELECT_MACHINE_ITEM_SIZE, wxTAB_TRAVERSAL);
     m_panel_title_own->SetBackgroundColour(*wxWHITE);
@@ -491,6 +555,20 @@ wxWindow *SelectMachinePopup::create_title_panel(wxString text, bool with_sort)
         m_sizer_title_own->Add(m_sort_link, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
 #ifndef __APPLE__
         m_sort_link->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent &) { cycle_sort(); });
+#endif
+    }
+
+    if (with_model_toggle) {
+        m_model_link = new wxStaticText(m_panel_title_own, wxID_ANY, wxEmptyString);
+        wxFont f = m_model_link->GetFont();
+        f.SetUnderlined(true);
+        m_model_link->SetFont(f);
+        m_model_link->SetForegroundColour(StateColor::darkModeColorFor("#009789"));
+        m_model_link->SetCursor(wxCURSOR_HAND);
+        m_model_link->SetToolTip(_L("Show or hide each printer's model under its name, in both lists."));
+        m_sizer_title_own->Add(m_model_link, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
+#ifndef __APPLE__
+        m_model_link->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent &) { toggle_show_model(); });
 #endif
     }
 
@@ -536,6 +614,26 @@ void SelectMachinePopup::update_sort_link()
     else if (m_sort_mode == DeviceSortMode::Model) name = _L("Model, Name");
     m_sort_link->SetLabel(wxString::Format("%s: %s", _L("Sort"), name));
     if (wxWindow *p = m_sort_link->GetParent()) p->Layout();
+}
+
+void SelectMachinePopup::update_model_link()
+{
+    if (!m_model_link) return;
+    m_model_link->SetLabel(wxString::Format("%s: %s", _L("Model"), m_show_model ? _L("On") : _L("Off")));
+    if (wxWindow *p = m_model_link->GetParent()) p->Layout();
+}
+
+void SelectMachinePopup::toggle_show_model()
+{
+    m_show_model = !m_show_model;
+    wxGetApp().app_config->set("printer_picker_show_model", m_show_model ? "true" : "false");
+    update_model_link();
+    update_user_devices();
+    update_other_devices();
+    if (m_scrolledWindow) {
+        m_scrolledWindow->Layout();
+        m_scrolledWindow->FitInside();
+    }
 }
 
 void SelectMachinePopup::cycle_sort()
@@ -604,6 +702,7 @@ void SelectMachinePopup::update_other_devices()
 #endif
         i++;
 
+        op->set_show_model(m_show_model);
         op->update_machine_info(mobj);
 
         if (entry == SsdpConnectType::OtherEntry::Lan) {
@@ -750,6 +849,7 @@ void SelectMachinePopup::update_user_devices()
             m_sizer_my_devices->Add(op, 0, wxEXPAND, 0);
         }
         i++;
+        op->set_show_model(m_show_model);
         op->update_machine_info(mobj, true);
         //set in lan
         if (mobj->is_lan_mode_printer()) {
@@ -1029,6 +1129,16 @@ void SelectMachinePopup::OnLeftUp(wxMouseEvent &event)
             if (mouse_pos.x > o_rect.x && mouse_pos.y > o_rect.y && mouse_pos.x < (o_rect.x + m_sort_link->GetSize().x) &&
                 mouse_pos.y < (o_rect.y + m_sort_link->GetSize().y)) {
                 cycle_sort();
+                return;
+            }
+        }
+
+        //Show model toggle
+        if (m_model_link != nullptr) {
+            auto m_rect = m_model_link->ClientToScreen(wxPoint(0, 0));
+            if (mouse_pos.x > m_rect.x && mouse_pos.y > m_rect.y && mouse_pos.x < (m_rect.x + m_model_link->GetSize().x) &&
+                mouse_pos.y < (m_rect.y + m_model_link->GetSize().y)) {
+                toggle_show_model();
                 return;
             }
         }
