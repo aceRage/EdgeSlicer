@@ -4149,7 +4149,20 @@ void WipeTower2::plan_material_blocks()
     // ordered by last use so they drop out from the back; a stabilisation cone keeps the prism (its centre would jump at
     // every drop and the cone wall would overhang).
     const bool shrink = m_block_shrink && m_wall_type != int(WipeTowerWallType::wtwCone);
-    const WipeTowerBands::Plan plan = WipeTowerBands::plan(layers, [](size_t li) { return li % 2 == 0; }, guard, shrink);
+    auto       turned = [](size_t li) { return li % 2 == 0; };
+    WipeTowerBands::Plan plan = WipeTowerBands::plan(layers, turned, guard, shrink);
+    if (shrink && m_wall_type == int(WipeTowerWallType::wtwRib)) {
+        // Owner decision F1 (#1288 review): a rib tower narrows no further than its rib floor. The rib diagonals cross at
+        // the middle of the whole tower; a laid box that ends below the point where their inner edges meet would leave a
+        // hole between the box and the ribs (generate_rib_polygon()'s union) and an open back edge. So every layer stays
+        // at least that deep plus one perimeter width: the bands starting below it stay laid (filled as the prism's unused
+        // bands are), the bands above it still drop out.
+        const float depth = plan.total + m_perimeter_width, width = m_wipe_tower_width;
+        const float rib_w = std::min(m_rib_width, std::min(depth, width) / 2.f); // as generate() clamps it
+        const float floor = width > EPSILON ? 0.5f * depth - 0.5f * rib_w * std::sqrt(width * width + depth * depth) / width : 0.f;
+        if (floor > 0.f)
+            plan = WipeTowerBands::plan(layers, turned, guard, shrink, floor);
+    }
     if (final_band)
         m_block_final_band = plan.band_of(m_filpar[last_tool].category);
 
@@ -4158,7 +4171,8 @@ void WipeTower2::plan_material_blocks()
     m_block_depth      = plan.depth;
     m_block_total      = plan.total;
     // The prism (cone wall) lays every band up to the last tool change.
-    m_block_last_use   = shrink ? plan.last_use : std::vector<size_t>(plan.categories.size(), m_block_last_layer);
+    // (The rib floor keeps the bands under it laid to the last layer too: plan.last_laid.)
+    m_block_last_use   = shrink ? plan.last_laid : std::vector<size_t>(plan.categories.size(), m_block_last_layer);
     m_block_local_start.clear();
     m_block_used.clear();
     m_block_layer_turned.clear();
@@ -4208,6 +4222,10 @@ std::optional<float> WipeTower2::block_layer_y_shift(size_t layer_idx, float dep
     // banded layer's footprint [0, top + pw] instead of the whole tower. The writer maps local y to y + shift unturned and
     // to (total + pw) - y - shift turned (even layers).
     const float top = m_block_layer_depth.back();
+    if (is_rib_wall())
+        // F1: a rib tower's box keeps its back edge at the narrowed top's, above the ribs' inner crossing (the rib floor),
+        // so the rib union has no hole (a box centred on a narrowed top could end below that crossing).
+        return layer_idx % 2 == 0 ? m_block_total - top : top - depth;
     return layer_idx % 2 == 0 ? m_block_total - 0.5f * (depth + top) : 0.5f * (top - depth);
 }
 
@@ -4734,12 +4752,8 @@ Polygon WipeTower2::generate_rib_polygon(const WipeTower::box_coordinates& wt_bo
     poly.points.push_back(Point::new_scale(wt_box.lu));
 
     Polygons p_1_2 = union_({poly_1, poly_2, poly});
-    // Edge (material blocks, D3 follow-up): a shrunk banded layer's box is off the tower centre, so when it is shallower
-    // than about half the tower the ribs cross outside it and the union also holds the hole between them and the box.
-    // The wall is the outer contour.
-    if (p_1_2.size() > 1 && block_shrunk())
-        return *std::max_element(p_1_2.begin(), p_1_2.end(),
-                                 [](const Polygon &a, const Polygon &b) { return std::abs(a.area()) < std::abs(b.area()); });
+    // Edge (material blocks, D3 follow-up): a shrunk banded layer's box is off the tower centre, but never shallower than
+    // the rib floor (plan_material_blocks()), so the ribs' inner edges still meet inside it and the union has no hole.
     // Polygon            res_poly = p_1_2.front();
     // for (auto &p : res_poly.points) res.push_back(unscale(p).cast<float>());
     /*if (p_1_2.front().points.size() != 16)

@@ -2133,6 +2133,16 @@ TEST_CASE("Material blocks (D3 shrink): the planner orders bands by last use and
     REQUIRE(ps.categories == p.categories);
     REQUIRE(ps.last_use == p.last_use);
 
+    // A floor (the rib wall's): PETG's band starts at 5, below a 6 mm floor, so it stays laid to the top; at a 5 mm floor
+    // it starts on it and drops as before.
+    const WipeTowerBands::Plan floored = plan(layers, turned, 0.f, true, 6.f);
+    REQUIRE(floored.last_use == p.last_use);
+    REQUIRE(floored.last_laid == std::vector<size_t>{ 3, 3 });
+    REQUIRE(floored.layers[3].live == std::vector<bool>{ true, true });
+    REQUIRE_THAT(floored.layers[3].depth, WithinAbs(9.5f, 1e-6f));
+    REQUIRE_THAT(floored.layers[3].shift, WithinAbs(0.f, 1e-6f));
+    REQUIRE(plan(layers, turned, 0.f, true, 5.f).last_laid == std::vector<size_t>{ 3, 2 });
+
     // Every category used on the last layer: nothing shrinks and the plan is the prism's, bit for bit.
     std::vector<WipeTowerBands::Layer> even(4);
     for (size_t li = 0; li < 4; ++li)
@@ -2563,59 +2573,74 @@ TEST_CASE("Material blocks (D3 shrink): three categories, two drops", "[WipeTowe
     }
 }
 
-TEST_CASE("Material blocks (D3 shrink): a rib tower narrowed below half its depth (review F1)", "[WipeTower2][Blocks][Shrink]")
+TEST_CASE("Material blocks (D3 shrink): a rib tower narrows no further than its rib floor (review F1)", "[WipeTower2][Blocks][Shrink]")
 {
-    // PLA 0 and 1 purge little into each other (10 mm3), PETG and TPU purge a lot (250 mm3) and end early: above layer 6
-    // only PLA's shallow band is laid, far below half the tower, so the rib diagonals cross outside the box and the rib
-    // union has a hole (generate_rib_polygon()'s outer-contour branch). This pins what the wall does there today.
+    // PLA 0 and 1 purge little into each other (10 mm3), PETG and TPU purge a lot (250 mm3) and end early (PETG first).
+    // Bands: PLA (shallow), TPU, PETG. PLA's band alone would end far below the point where the rib diagonals' inner edges
+    // meet; a box ending there leaves a hole in the rib union and an open back edge. Owner decision F1: the rib tower stops
+    // narrowing at that floor. TPU's band starts below it, so it stays laid (sparse PLA fill) to the top; PETG's still drops.
     const auto orders = tools_ending(16, { 16, 16, 4, 7 });
     std::vector<std::vector<float>> purges(4, std::vector<float>(4, 0.f));
     for (size_t i = 0; i < 4; ++i)
         for (size_t j = 0; j < 4; ++j)
             purges[i][j] = i == j ? 0.f : j < 2 ? 10.f : 250.f;
-    const Tower t = build(toolchanger_config({ "PLA", "PLA", "PETG", "TPU" }, true, "rib"), orders, -1, 0.f, &purges);
+    const std::vector<std::string> types = { "PLA", "PLA", "PETG", "TPU" };
+    const std::vector<int>         cat   = { 100, 100, 300, 600 };
+    const Tower t = build(toolchanger_config(types, true, "rib"), orders, -1, 0.f, &purges);
     REQUIRE(t.wt->material_blocks_active());
-    require_purges_in_bands(t, { 100, 100, 300, 600 });
+    require_purges_in_bands(t, cat);
     require_bands_stable(t);
     require_layers_nested(t);
 
-    const auto   per_layer = t.wt->material_bands_per_layer();
-    const size_t top       = per_layer.size() - 1;
-    REQUIRE(per_layer[top].size() == 1);
     const std::vector<WipeTower2::MaterialBand> bands = t.wt->material_bands();
-    const float pw     = 2.f * bands.front().y_min;
-    const float depth  = t.wt->get_depth();
-    const float width  = t.wt->width();
-    const float edge   = per_layer[top].front().y_max + 0.5f * pw; // the narrowed box's back wall line
-    CAPTURE(depth, width, edge, pw);
-    // The live box (edge = T + pw) is well below half the tower.
-    REQUIRE(edge < 0.35f * depth);
+    REQUIRE(bands.size() == 3);
+    REQUIRE(bands[0].category == 100);
+    REQUIRE(bands[1].category == 600);
+    REQUIRE(bands[2].category == 300);
+    const float pw    = 2.f * bands.front().y_min;
+    const float depth = t.wt->get_depth();
+    const float width = t.wt->width();
+    const float rib_w = std::min(8.f, std::min(depth, width) / 2.f); // wipe_tower_rib_width's default, as generate() clamps it
+    // Where the inner edges of the two lower rib legs meet (the diagonals of the whole tower, rib_w wide).
+    const float inner = 0.5f * depth - 0.5f * rib_w * std::sqrt(width * width + depth * depth) / width;
+    CAPTURE(depth, width, pw, rib_w, inner, bands[0].y_max);
+    // Unclamped, PLA's band alone would end below that point.
+    REQUIRE(bands[0].y_max + 0.5f * pw < inner);
 
-    // On every narrowed layer: the wall along the box's back edge between the rib legs (x in the middle third), and the
-    // wall drawn behind the box (the rib legs' outlines), in mm of extrusion.
-    const Vec2f offset = t.wt->get_rib_offset();
-    for (size_t li = last_layer_with(orders, 3) + 1; li < t.layers.size(); ++li) {
-        float back_edge_middle = 0.f, behind = 0.f;
+    const auto   per_layer = t.wt->material_bands_per_layer();
+    const size_t last_tpu  = last_layer_with(orders, 3), last_petg = last_layer_with(orders, 2);
+    REQUIRE(last_petg < last_tpu);
+    for (size_t li = last_tpu + 1; li < per_layer.size(); ++li) {
+        CAPTURE(li);
+        // PLA and (laid past its last use) TPU; PETG dropped.
+        REQUIRE(per_layer[li].size() == 2);
+        // The laid box's back wall line (T + pw) is at least one perimeter width past the inner crossing: no hole.
+        const float edge = per_layer[li].back().y_max + 0.5f * pw;
+        REQUIRE(edge >= inner + pw - TOL);
+        // Still narrower than the whole tower.
+        REQUIRE(edge < depth - 1.f);
+    }
+    // TPU's band above TPU's last use holds no purge, only fill: nothing but PLA.
+    const Vec2f                     offset = t.wt->get_rib_offset();
+    const WipeTower2::MaterialBand &tpu    = band_of(bands, 600);
+    size_t                          fill   = 0;
+    for (size_t li = last_tpu + 1; li < t.layers.size(); ++li)
         for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, li))
             for (const Seg &s : extrusions(*tcr)) {
-                if (s.section != "other")
+                const float y = 0.5f * (s.a.y() + s.b.y()) - offset.y();
+                if (y <= tpu.y_min + 0.1f || y >= tpu.y_max - 0.1f || s.section == "other")
                     continue;
-                const Vec2f a = s.a - offset, b = s.b - offset;
-                if (std::abs(a.y() - edge) < 0.1f && std::abs(b.y() - edge) < 0.1f) {
-                    const float lo = std::max(std::min(a.x(), b.x()), width / 3.f), hi = std::min(std::max(a.x(), b.x()), 2.f * width / 3.f);
-                    back_edge_middle += std::max(0.f, hi - lo);
-                }
-                if (a.y() > edge + pw || b.y() > edge + pw)
-                    behind += (b - a).norm();
+                CAPTURE(li, s.section, s.tool, y);
+                REQUIRE(s.section == "grid");
+                REQUIRE(cat[s.tool] == 100);
+                ++fill;
             }
-        CAPTURE(li, back_edge_middle, behind);
-        // The legs are drawn behind the box (the full diagonals, as on the plain tower).
-        CHECK(behind > 0.f);
-        if (li == t.layers.size() - 1)
-            WARN("rib F1 shape at layer " << li << ": tower depth " << depth << " width " << width << ", live box back edge y "
-                                          << edge << ", wall along the back edge in the middle third " << back_edge_middle
-                                          << " mm (of " << width / 3.f << "), wall behind the box " << behind << " mm");
-    }
+    REQUIRE(fill > 0);
+
+    // The rectangle wall has no floor: the same plan narrows to PLA's band alone.
+    const Tower rect = build(toolchanger_config(types, true, "rectangle"), orders, -1, 0.f, &purges);
+    REQUIRE(rect.wt->material_bands_per_layer().back().size() == 1);
+    require_layers_nested(rect);
 }
 
 TEST_CASE("Material blocks (D3 shrink): the SEMM unload of a shrunk tower with layers above its last change (review F5)",

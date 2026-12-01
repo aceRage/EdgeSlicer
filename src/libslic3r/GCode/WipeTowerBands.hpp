@@ -73,6 +73,9 @@ struct Plan
     std::vector<float>     start;      // per band: start in the unturned frame
     std::vector<float>     depth;      // per band
     std::vector<size_t>    last_use;   // per band: the last (not sizing-only) layer with the category as old or new filament
+    // per band: the last layer that lays it. Its last use, or the last layer when the band starts below the plan's floor
+    // (min_depth: a band under the floor stays laid, filled like the prism's unused bands). Without shrinking: the last layer.
+    std::vector<size_t>    last_laid;
     float                  total = 0.f;
     std::vector<LayerPlan> layers;
 
@@ -111,7 +114,11 @@ inline std::vector<int> categories_of(const std::vector<Layer> &layers)
 //
 // guard: extra depth at the end of every band (in the direction its changes stack), so a last purge row that runs
 // a little past its box (the wipe loop may lay one row beyond the planned rows' centre) still stays in its band.
-template<class TurnedFn> Plan plan(const std::vector<Layer> &layers, TurnedFn turned, float guard = 0.f, bool shrink = false)
+//
+// min_depth (with shrinking): no layer is laid shallower than this. Bands starting below it are laid up to the last layer
+// even after their last use (the rib wall's floor, WipeTower2::plan_material_blocks()).
+template<class TurnedFn>
+Plan plan(const std::vector<Layer> &layers, TurnedFn turned, float guard = 0.f, bool shrink = false, float min_depth = 0.f)
 {
     Plan p;
     p.categories = categories_of(layers);
@@ -145,9 +152,9 @@ template<class TurnedFn> Plan plan(const std::vector<Layer> &layers, TurnedFn tu
         }
         p.last_use = std::move(last);
     }
-    // A band is live on a layer at or below its last use; everywhere without shrinking, and on a sizing-only layer.
+    // A band is laid on a layer at or below its last laid layer; everywhere without shrinking, and on a sizing-only layer.
     auto live_on = [&p, shrink, &layers](size_t band, size_t li) {
-        return !shrink || layers[li].sizing_only || li <= p.last_use[band];
+        return !shrink || layers[li].sizing_only || li <= p.last_laid[band];
     };
 
     p.depth.assign(nb, 0.f);
@@ -175,6 +182,16 @@ template<class TurnedFn> Plan plan(const std::vector<Layer> &layers, TurnedFn tu
         p.start[b] = p.total;
         p.total += p.depth[b];
     }
+    // The last layer that lays something (a sizing-only layer is laid in its frame).
+    size_t last_layer = 0;
+    for (size_t li = 0; li < layers.size(); ++li)
+        if (!layers[li].sizing_only)
+            last_layer = li;
+    p.last_laid.assign(nb, last_layer);
+    if (shrink)
+        for (size_t b = 0; b < nb; ++b)
+            if (!(p.start[b] < min_depth))
+                p.last_laid[b] = p.last_use[b];
 
     p.layers.reserve(layers.size());
     for (size_t li = 0; li < layers.size(); ++li) {
