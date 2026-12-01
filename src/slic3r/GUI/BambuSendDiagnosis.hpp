@@ -43,6 +43,31 @@ BambuStorageIssue bambu_storage_issue(int sdcard_state, bool allow_abnormal);
 // True when bambu_storage_issue() is None: the value PrintJob/SendJob::has_sdcard carries.
 bool bambu_storage_usable_for_lan(int sdcard_state, bool allow_abnormal);
 
+// ---- Printing over LAN from the printer's internal storage (eMMC) ----
+//
+// A printer that reports print.fun2 bit 0 (MachineObject::is_support_print_with_emmc) can print from
+// its internal storage. LAN sends store the job on internal storage only for the H2 series and the
+// P2S; other models upload to the USB drive / card, and the printer refuses that upload when nothing
+// is inserted ("553 Could not create file": a P3C with no USB drive, 2026-11-30). The send dialog uses
+// the same rule, so it shows the "insert a card" message instead of letting the upload fail.
+
+// "O1D", "O1C", "O1C2", "O1E", "O1S" (H2 series) and "N7" (P2S), with any "-V<n>" revision suffix.
+bool bambu_internal_storage_model(const std::string& model_code);
+
+// Whether a LAN print to a printer with no usable card goes to its internal storage (and so needs no
+// card): the printer reports the capability and is one of the models above.
+bool bambu_lan_internal_storage_print(const std::string& model_code, bool reports_emmc_print);
+
+// ---- Upload refused for lack of storage ----
+//
+// The printer's FTP server answers STOR with "553 Could not create file" when there is no storage to
+// write to (no USB drive or card) or the storage is full; the send reports it as "upload failed:
+// STOR rejected: 553 Could not create file". True for any refused STOR or "could not create file".
+bool bambu_upload_error_is_storage(const std::string& detail);
+
+// "Printer storage unavailable: insert a USB drive or check free space."
+std::string bambu_storage_unavailable_message(bool translate = true);
+
 // "no_ip", "low_version", "no_sdcard", "no_password", or "" for None - the params.comments values.
 const char* bambu_lan_skip_tag(BambuLanSkip skip);
 
@@ -89,6 +114,7 @@ enum class BambuLanFailure {
     Connect,      // could not reach the printer (MQTT 8883 / FTPS 990)
     AccessCode,   // the printer rejected the access code
     Upload,       // the FTPS upload failed
+    Storage,      // the printer refused to store the file: no USB drive / card, or it is full
     Publish,      // the file arrived but the print command did not take
     Refused,      // the printer refused the command (LAN Only Mode + Developer Mode)
     FileTooLarge,
