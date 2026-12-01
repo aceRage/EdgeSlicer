@@ -43,6 +43,8 @@ public:
     static void          set_execute_timeout_for_testing(int timeout_ms);
     static void          set_allow_env_overrides_for_testing(bool allow);
     static void          reset_spawn_count_for_testing();
+    // Tests: treat this plugin as having a window open (no GUI in tests); "" clears it.
+    static void          set_windowed_plugin_for_testing(const std::string& plugin_key);
     // Runs at the start of every worker job; a test throws from it to check containment (H2).
     static void          set_job_hook_for_testing(std::function<void()> hook);
     // D3 tests: rewrites every message read from the helper before validation (a hostile helper).
@@ -94,6 +96,21 @@ public:
     // Waits until no lifecycle batch is queued or being sent. False on timeout.
     bool                     wait_lifecycle_events_idle_for_testing(std::chrono::milliseconds timeout);
     static void              set_event_timeout_for_testing(int timeout_ms);
+
+    // UI bridge (protocol 3): an event from one of a hosted plugin's windows, for the helper that
+    // opened it (`generation`, HostCall::helper_generation of the call that made the window).
+    // kind: k_ui_kind_message / _submit / _close / _click. Fire-and-forget like lifecycle events:
+    // returns at once on any thread, never throws. At most k_max_ui_event_queue wait per plugin
+    // (the oldest page message goes first). Never starts a helper: events for a helper that is
+    // gone are dropped and its windows closed.
+    struct UiEvent
+    {
+        std::uint64_t  generation{0};
+        int            window{0};
+        std::string    kind;
+        nlohmann::json data;
+    };
+    void post_ui_event(const std::string& plugin_key, UiEvent event);
 
     // Cancels the in-flight request for plugin_key. Bound to that request id so a
     // later job with the same key is not cancelled.

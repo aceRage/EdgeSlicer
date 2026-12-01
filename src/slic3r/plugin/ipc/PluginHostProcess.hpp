@@ -95,6 +95,13 @@ void kill_host_pid(std::int64_t pid);
 void kill_host_handle(void* process);
 #endif
 void close_host(SpawnedHost& host);
+// close_host for a parked helper: Windows keeps one AppContainer grant session per process, and
+// a parked helper's grants were already handed to another helper, so its close must not revoke
+// the live session. Same as close_host elsewhere.
+void close_host_keep_grants(SpawnedHost& host);
+// Gives a running (parked) helper its folder grants back, as spawn_host applied them for `spec`;
+// whichever helper's grants were live loses them. Windows only; true elsewhere.
+bool regrant_host_sandbox(const SandboxSpec& spec, std::string& error);
 
 // Drain the child's captured stderr (POSIX spawn redirects fd 2 to a pipe). Empty on Windows.
 std::string drain_host_stderr(SpawnedHost& host);

@@ -13,6 +13,7 @@
 #include <slic3r/plugin/HostedPluginImport.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
+#include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp>
 
 #include <boost/filesystem/operations.hpp>
@@ -31,6 +32,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <set>
 #include <unordered_set>
 #include <wx/app.h>
 #include <wx/thread.h>
@@ -42,8 +44,20 @@ std::atomic<bool>          g_force_in_process{false};
 std::atomic<int>           g_execute_timeout_ms{k_default_timeout_ms};
 std::atomic<int>           g_event_timeout_ms{k_event_timeout_ms};
 std::atomic<std::uint64_t> g_spawn_count{0};
+std::atomic<std::uint64_t> g_next_generation{1};
+// Helpers without open windows: at most this many at once. The Windows AppContainer setup keeps a
+// single grant session per EdgeSlicer process (PluginSandboxWin.cpp, g_win): only one helper's
+// folder grants are live at a time (Impl::granted), and the helper being used gets its grants
+// back when it is selected (select_slot_locked).
+constexpr std::size_t      k_max_helpers = 1;
+// Helpers whose plugin has a window or panel open are parked instead of stopped when another
+// plugin needs a helper (a slice with a pipeline plugin used to close the Dock Panel Demo panel,
+// owner hand test 2026-12-01). At most this many; past that the least recently used one stops.
+constexpr std::size_t      k_max_parked_helpers = 3;
 std::atomic<bool>          g_logged_fallback{false};
 std::function<void()>      g_job_hook_for_testing;
+std::mutex                 g_windowed_for_testing_mutex;
+std::string                g_windowed_for_testing;
 std::mutex                 g_job_hook_mutex;
 // Test seam (D3): rewrites every message read from the helper before it is validated, to play a
 // hostile or broken helper against the real parent code.
@@ -94,7 +108,8 @@ using HostedLoadOutcome = std::pair<std::vector<HostedCapabilityInfo>, std::stri
 struct Job
 {
     // Events: send the plugin's queued lifecycle events (Impl::event_queues) as one batch.
-    enum class Kind { Script, PostProcess, Unload, Load, Events };
+    // UiEvents: send the plugin's queued window events (Impl::ui_queues) to the helper that made the windows.
+    enum class Kind { Script, PostProcess, Unload, Load, Events, UiEvents };
     Kind                                                                   kind{Kind::Script};
     std::string                                                            plugin_key;
     std::string                                                            capability_name;
@@ -151,10 +166,29 @@ struct PluginHostClient::Impl
     std::condition_variable          cv;
     std::deque<std::shared_ptr<Job>> queue;
     std::thread                      worker;
-    SpawnedHost                      host;
-    std::string                      data_dir;
-    std::string                      resources_dir;
-    std::unordered_set<std::string>  loaded;
+    // Helpers by plugin (2026-11-29, for the UI bridge). Each helper belongs to one plugin. At
+    // most k_max_helpers run without open windows (one today, see there; least recently used
+    // goes first); helpers with windows are parked (up to k_max_parked_helpers) and get their
+    // grants back when selected; lifecycle events never start a helper while a plugin has
+    // windows open (select_slot_locked). Under io_mutex. `cur` is the helper of the job being run
+    // (idle_slot between jobs).
+    struct Slot
+    {
+        SpawnedHost                     host;
+        std::string                     data_dir;
+        std::string                     resources_dir;
+        std::unordered_set<std::string> loaded;
+        SandboxSpec                     sandbox_spec;
+        std::uint64_t                   generation{0}; // 0 = no helper; a new number per spawn
+        std::string                     plugin_key;
+        std::chrono::steady_clock::time_point last_used{};
+    };
+    std::unordered_map<std::string, std::unique_ptr<Slot>> slots;
+    Slot                                                   idle_slot;
+    Slot*                                                  cur{&idle_slot};
+    // The helper whose OS folder grants are live (Windows keeps one grant session per process);
+    // nullptr when none. A live helper other than this one is parked.
+    Slot*                                                  granted{nullptr};
     std::unordered_set<std::string>  active;
     std::atomic<bool>                stopping{false};
     std::atomic<bool>                cancel_requested{false};
@@ -167,8 +201,116 @@ struct PluginHostClient::Impl
     std::uint64_t              cancel_request_id{0};
     std::uint64_t              running_request_id{0};
     std::atomic<std::uint64_t> next_id{1};
-    SandboxSpec                sandbox_spec;
     SandboxReport              sandbox_report;
+
+    // UI events for a hosted plugin's windows (page messages, submit, close, notification
+    // clicks), under state_mutex. Delivered only to the helper that created the window
+    // (`generation`); never to a later one, which has no Python object for it.
+    struct PendingUi
+    {
+        std::deque<PluginHostClient::UiEvent> events;
+        bool                                  drain_queued{false};
+    };
+    std::unordered_map<std::string, PendingUi> ui_queues;
+
+    // The helper for plugin_key becomes `cur` (created empty when there is none). Evicts the
+    // least recently used helper without open windows when k_max_helpers would be exceeded.
+    // Background work (lifecycle events) never evicts a helper whose plugin has windows open:
+    // it returns false instead and the batch is dropped, so a listening plugin cannot close
+    // another plugin's panel. Work the person asked for (a run, a slice, a load) always gets
+    // its helper.
+    // A helper whose plugin has a window or panel open is parked (kept alive, grants handed
+    // on) rather than stopped, so a slice with a pipeline plugin no longer closes another
+    // plugin's panel (owner hand test 2026-12-01).
+    bool slot_has_windows(const std::string& key, const Slot& slot) const
+    {
+        if (!slot.host.valid())
+            return false;
+        {
+            std::lock_guard<std::mutex> lock(g_windowed_for_testing_mutex);
+            if (!g_windowed_for_testing.empty() && g_windowed_for_testing == key)
+                return true;
+        }
+        return PluginHostUi::hosted_window_count(key) > 0;
+    }
+
+    bool select_slot_locked(const std::string& plugin_key, bool background = false, bool evict = true)
+    {
+        auto it = slots.find(plugin_key);
+        if (it == slots.end() && background && slots.size() >= k_max_helpers) {
+            for (const auto& [key, slot] : slots)
+                if (slot_has_windows(key, *slot))
+                    return false;
+        }
+        // The other helpers, least recently used first: those without windows go while the
+        // target plus them would exceed k_max_helpers, those with windows (parked) only past
+        // k_max_parked_helpers.
+        const bool target_windowed = it != slots.end() && slot_has_windows(it->first, *it->second);
+        for (int pass = 0; evict && pass < 2; ++pass) {
+            for (;;) {
+                std::size_t plain = target_windowed ? 0 : 1, windowed = target_windowed ? 1 : 0;
+                for (const auto& [key, slot] : slots) {
+                    if (key == plugin_key)
+                        continue;
+                    if (slot_has_windows(key, *slot))
+                        ++windowed;
+                    else
+                        ++plain;
+                }
+                if (pass == 0 ? plain <= k_max_helpers : windowed <= k_max_parked_helpers)
+                    break;
+                auto victim = slots.end();
+                for (auto s = slots.begin(); s != slots.end(); ++s) {
+                    if (s->first == plugin_key || slot_has_windows(s->first, *s->second) != (pass == 1))
+                        continue;
+                    if (victim == slots.end() || s->second->last_used < victim->second->last_used)
+                        victim = s;
+                }
+                if (victim == slots.end())
+                    break;
+                cur = victim->second.get();
+                reset_child_locked();
+                slots.erase(victim);
+            }
+        }
+        it = slots.find(plugin_key);
+        if (it == slots.end()) {
+            auto slot        = std::make_unique<Slot>();
+            slot->plugin_key = plugin_key;
+            it               = slots.emplace(plugin_key, std::move(slot)).first;
+        }
+        cur            = it->second.get();
+        cur->last_used = std::chrono::steady_clock::now();
+        // A parked helper (still running, its grants handed to another helper since) gets its
+        // folder grants back before it does anything.
+        if (cur->host.valid() && granted != cur) {
+            granted = nullptr;
+            std::string why;
+            if (regrant_host_sandbox(cur->sandbox_spec, why)) {
+                granted = cur;
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << plugin_key << " could not get its sandbox grants back (" << why
+                                           << "); it is restarted";
+                reset_child_locked();
+            }
+        }
+        live_pid.store(cur->host.valid() ? cur->host.pid : 0, std::memory_order_release);
+#ifdef _WIN32
+        live_process.store(cur->host.valid() ? cur->host.process : nullptr, std::memory_order_release);
+#endif
+        return true;
+    }
+
+    void reset_all_slots_locked()
+    {
+        for (auto& [key, slot] : slots) {
+            cur = slot.get();
+            reset_child_locked();
+        }
+        slots.clear();
+        cur = &idle_slot;
+        reset_child_locked();
+    }
 
     // Lifecycle events, under state_mutex. One bounded FIFO per plugin; at most one Events job per
     // plugin waits in `queue` (drain_queued). events_outstanding counts Events jobs queued or
@@ -229,7 +371,7 @@ struct PluginHostClient::Impl
 
     void fail_job(Job& job, const std::string& error, bool cancelled)
     {
-        if (job.kind == Job::Kind::Unload || job.kind == Job::Kind::Events || job.finished)
+        if (job.kind == Job::Kind::Unload || job.kind == Job::Kind::Events || job.kind == Job::Kind::UiEvents || job.finished)
             return;
         job.finished = true;
         {
@@ -259,7 +401,7 @@ struct PluginHostClient::Impl
     // like a transport failure, and every caller then kills and resets the helper.
     bool read_child(nlohmann::json& msg, int timeout_ms, std::string& error)
     {
-        if (!host.channel.read_json(msg, timeout_ms, error))
+        if (!cur->host.channel.read_json(msg, timeout_ms, error))
             return false;
         {
             std::function<void(nlohmann::json&)> filter;
@@ -312,9 +454,9 @@ struct PluginHostClient::Impl
         }
         const std::string current_data = Slic3r::data_dir();
         const std::string current_res  = Slic3r::resources_dir();
-        if (host.valid() && (current_data != data_dir || current_res != resources_dir || !sandbox_specs_equal(sandbox_spec, spec)))
+        if (cur->host.valid() && (current_data != cur->data_dir || current_res != cur->resources_dir || !sandbox_specs_equal(cur->sandbox_spec, spec)))
             reset_child_locked();
-        if (host.valid())
+        if (cur->host.valid())
             return true;
 
         // H4: fail closed. A missing or unsigned helper stops the run here with a clear message
@@ -338,31 +480,36 @@ struct PluginHostClient::Impl
         }
 #endif
 
-        if (!spawn_host(host, spec, error)) {
+        // A spawn replaces whichever helper's grants were live (that helper, if still running,
+        // is parked from now on).
+        granted = nullptr;
+        if (!spawn_host(cur->host, spec, error)) {
             error = "The plugin helper (edge-plugin-host) could not start, so the plugin did not run: " + error;
             return false;
         }
+        granted = cur;
         g_spawn_count.fetch_add(1, std::memory_order_relaxed);
-        live_pid.store(host.pid, std::memory_order_release);
+        cur->generation = g_next_generation.fetch_add(1, std::memory_order_relaxed);
+        live_pid.store(cur->host.pid, std::memory_order_release);
 #ifdef _WIN32
-        live_process.store(host.process, std::memory_order_release);
+        live_process.store(cur->host.process, std::memory_order_release);
 #endif
-        data_dir      = current_data;
-        resources_dir = current_res;
-        sandbox_spec  = spec;
+        cur->data_dir      = current_data;
+        cur->resources_dir = current_res;
+        cur->sandbox_spec  = spec;
 
         nlohmann::json hello = {
-            {"type", k_type_hello},           {"protocol_version", k_protocol_version}, {"data_dir", data_dir},
-            {"resources_dir", resources_dir}, {"sandbox", sandbox_spec_to_json(spec)},
+            {"type", k_type_hello},           {"protocol_version", k_protocol_version}, {"data_dir", cur->data_dir},
+            {"resources_dir", cur->resources_dir}, {"sandbox", sandbox_spec_to_json(spec)},
         };
-        if (!host.channel.write_json(hello, k_handshake_timeout_ms, error)) {
-            enrich_host_error(host, error);
+        if (!cur->host.channel.write_json(hello, k_handshake_timeout_ms, error)) {
+            enrich_host_error(cur->host, error);
             reset_child_locked();
             return false;
         }
         nlohmann::json reply;
         if (!read_child(reply, k_handshake_timeout_ms, error)) {
-            enrich_host_error(host, error);
+            enrich_host_error(cur->host, error);
             reset_child_locked();
             return false;
         }
@@ -382,7 +529,7 @@ struct PluginHostClient::Impl
         // M8: do not take the child's word for it.
         {
             std::string unconfirmed;
-            if (!verify_child_sandbox(host, sandbox_report, unconfirmed)) {
+            if (!verify_child_sandbox(cur->host, sandbox_report, unconfirmed)) {
                 BOOST_LOG_TRIVIAL(error) << "plugin host sandbox not confirmed by EdgeSlicer: " << unconfirmed;
                 sandbox_report.applied = false;
                 sandbox_report.kind    = k_sandbox_kind_none;
@@ -411,11 +558,27 @@ struct PluginHostClient::Impl
 #ifdef _WIN32
         live_process.store(nullptr, std::memory_order_release);
 #endif
-        if (host.valid()) {
-            kill_host(host);
-            close_host(host);
+        if (cur->host.valid()) {
+            kill_host(cur->host);
+            // A parked helper's grants were already handed on: leave the live session alone.
+            if (granted == cur)
+                close_host(cur->host);
+            else
+                close_host_keep_grants(cur->host);
         }
-        loaded.clear();
+        if (granted == cur)
+            granted = nullptr;
+        cur->loaded.clear();
+        // The windows this helper opened have no Python object any more: close them (on the UI
+        // thread; their on_close cannot run). Their queued UI events are dropped at send time.
+        if (cur->generation != 0 && !cur->plugin_key.empty()) {
+            const std::size_t open = PluginHostUi::hosted_window_count(cur->plugin_key);
+            if (open > 0)
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << cur->plugin_key << " stopped; its " << open
+                                           << " window(s) close with it";
+            PluginHostUi::close_hosted_windows(cur->plugin_key, cur->generation);
+        }
+        cur->generation = 0;
     }
 
     // Imports plugin_key in the helper (once per helper process). With `capabilities`, the import
@@ -424,7 +587,7 @@ struct PluginHostClient::Impl
     // the plugin's load-time permission request and audit checks while EdgeSlicer waits.
     bool load_plugin_locked(const std::string& plugin_key, std::string& error, std::vector<HostedCapabilityInfo>* capabilities = nullptr)
     {
-        if (capabilities == nullptr && loaded.count(plugin_key))
+        if (capabilities == nullptr && cur->loaded.count(plugin_key))
             return true;
         nlohmann::json msg = {
             {"type", k_type_load},
@@ -433,7 +596,7 @@ struct PluginHostClient::Impl
         attach_plugin_identity(msg, plugin_key);
         const std::uint64_t id         = msg["id"].get<std::uint64_t>();
         const int           timeout_ms = g_execute_timeout_ms.load();
-        if (!host.channel.write_json(msg, timeout_ms, error)) {
+        if (!cur->host.channel.write_json(msg, timeout_ms, error)) {
             reset_child_locked();
             return false;
         }
@@ -454,7 +617,7 @@ struct PluginHostClient::Impl
                 return false;
             }
         }
-        loaded.insert(plugin_key);
+        cur->loaded.insert(plugin_key);
         return true;
     }
 
@@ -470,8 +633,8 @@ struct PluginHostClient::Impl
     {
         if (child_error_reply != nullptr)
             *child_error_reply = false;
-        const auto deadline = timeout_ms < 0 ? (std::chrono::steady_clock::time_point::max)() :
-                                               std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        auto deadline = timeout_ms < 0 ? (std::chrono::steady_clock::time_point::max)() :
+                                         std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
         for (;;) {
             {
                 std::lock_guard<std::mutex> lock(state_mutex);
@@ -523,7 +686,13 @@ struct PluginHostClient::Impl
                 call.method            = msg.value("method", std::string());
                 call.args              = msg.value("args", nlohmann::json::object());
                 call.during_load       = during_load;
-                const HostResult hr    = handle_host_call(call);
+                call.helper_generation = cur->generation;
+                // A host call can wait on the person (a message box, a modal window): that time
+                // is not the plugin's, so the deadline moves by it.
+                const auto       call_started = std::chrono::steady_clock::now();
+                const HostResult hr           = handle_host_call(call);
+                if (timeout_ms >= 0)
+                    deadline += std::chrono::steady_clock::now() - call_started;
                 nlohmann::json   reply = {
                     {"type", k_type_host_result},
                     {"id", msg.value("id", static_cast<std::uint64_t>(0))},
@@ -533,7 +702,7 @@ struct PluginHostClient::Impl
                     reply["value"] = hr.value;
                 else
                     reply["error"] = hr.error;
-                if (!host.channel.write_json(reply, wait_ms, error))
+                if (!cur->host.channel.write_json(reply, wait_ms, error))
                     return false;
                 continue;
             }
@@ -572,7 +741,7 @@ struct PluginHostClient::Impl
                     {"ok", allowed},
                     {"reason", reason},
                 };
-                if (!host.channel.write_json(reply, wait_ms, error))
+                if (!cur->host.channel.write_json(reply, wait_ms, error))
                     return false;
                 continue;
             }
@@ -600,8 +769,29 @@ struct PluginHostClient::Impl
     void run_unload(Job& job)
     {
         std::unique_lock<std::mutex> io(io_mutex);
-        loaded.erase(job.plugin_key);
-        if (!host.valid())
+        // Only the plugin's own helper: an unload never starts (or evicts) one.
+        const auto existing = slots.find(job.plugin_key);
+        if (existing == slots.end())
+            return;
+        select_slot_locked(job.plugin_key, /*background=*/false, /*evict=*/false);
+        cur->loaded.erase(job.plugin_key);
+        struct DropSlot
+        {
+            Impl&       impl;
+            std::string key;
+            ~DropSlot()
+            {
+                // The helper held this plugin only: free it.
+                const auto it = impl.slots.find(key);
+                if (it == impl.slots.end())
+                    return;
+                impl.cur = it->second.get();
+                impl.reset_child_locked();
+                impl.slots.erase(it);
+                impl.cur = &impl.idle_slot;
+            }
+        } drop{*this, job.plugin_key};
+        if (!cur->host.valid())
             return;
         std::string    error;
         nlohmann::json msg = {
@@ -610,7 +800,7 @@ struct PluginHostClient::Impl
             {"plugin_key", job.plugin_key},
         };
         const std::uint64_t id = msg["id"].get<std::uint64_t>();
-        if (!host.channel.write_json(msg, 5000, error)) {
+        if (!cur->host.channel.write_json(msg, 5000, error)) {
             reset_child_locked();
             return;
         }
@@ -670,6 +860,11 @@ struct PluginHostClient::Impl
         } catch (...) {}
 
         std::unique_lock<std::mutex> io(io_mutex);
+        if (!select_slot_locked(job.plugin_key, /*background=*/true)) {
+            BOOST_LOG_TRIVIAL(info) << "plugin " << job.plugin_key << ": " << events.size()
+                                    << " lifecycle event(s) not delivered: another plugin's window is open in the plugin helper";
+            return;
+        }
         const SandboxSpec            spec       = make_sandbox_spec(job.plugin_key, std::string());
         const int                    timeout_ms = g_event_timeout_ms.load(std::memory_order_acquire);
         std::string                  error;
@@ -689,7 +884,7 @@ struct PluginHostClient::Impl
             };
             attach_plugin_identity(msg, job.plugin_key);
             const std::uint64_t id = msg["id"].get<std::uint64_t>();
-            if (!host.channel.write_json(msg, timeout_ms, error)) {
+            if (!cur->host.channel.write_json(msg, timeout_ms, error)) {
                 reset_child_locked();
                 continue;
             }
@@ -703,13 +898,82 @@ struct PluginHostClient::Impl
                 return;
             }
             if (!child_error) {
-                enrich_host_error(host, error);
+                enrich_host_error(cur->host, error);
                 reset_child_locked();
             }
             break;
         }
         BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << events.size()
                                    << " lifecycle event(s) not delivered: " << error;
+    }
+
+    // Sends plugin_key's queued window events to the helper that opened those windows, in order.
+    // Never starts a helper: a window whose helper is gone (reset, evicted, crashed) has no
+    // Python object left, so its events are dropped and the window is closed. A bad reply or a
+    // hung callback (k_event_timeout_ms, the time a callback spends waiting on the person in a
+    // host call not counted) resets that plugin's helper.
+    void run_ui_events(Job& job)
+    {
+        std::deque<PluginHostClient::UiEvent> batch;
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            const auto                  it = ui_queues.find(job.plugin_key);
+            if (it == ui_queues.end())
+                return;
+            batch.swap(it->second.events);
+            it->second.drain_queued = false;
+        }
+        if (batch.empty() || stopping.load(std::memory_order_acquire))
+            return;
+
+        ScopedPluginAuditContext     audit(job.plugin_key, std::string());
+        std::unique_lock<std::mutex> io(io_mutex);
+        const auto                   existing   = slots.find(job.plugin_key);
+        const std::uint64_t          generation = existing == slots.end() || !existing->second->host.valid() ? 0 : existing->second->generation;
+        nlohmann::json               events     = nlohmann::json::array();
+        std::set<std::uint64_t>      stale;
+        for (const PluginHostClient::UiEvent& e : batch) {
+            if (generation != 0 && e.generation == generation)
+                events.push_back({{"window", e.window}, {"kind", e.kind}, {"data", e.data}});
+            else
+                stale.insert(e.generation);
+        }
+        for (const std::uint64_t g : stale)
+            PluginHostUi::close_hosted_windows(job.plugin_key, g);
+        if (events.empty())
+            return;
+        select_slot_locked(job.plugin_key);
+        try {
+            PluginAuditManager::instance().add_scoped_allowed_root(
+                boost::filesystem::path(PluginManager::instance().get_storage_dir(job.plugin_key)));
+        } catch (...) {}
+
+        const int      timeout_ms = g_event_timeout_ms.load(std::memory_order_acquire);
+        std::string    error;
+        nlohmann::json msg        = {
+            {"type", k_type_ui_event},
+            {"id", next_id.fetch_add(1, std::memory_order_relaxed)},
+            {"plugin_key", job.plugin_key},
+            {"events", std::move(events)},
+        };
+        const std::uint64_t id = msg["id"].get<std::uint64_t>();
+        if (!cur->host.channel.write_json(msg, timeout_ms, error)) {
+            reset_child_locked();
+        } else {
+            nlohmann::json reply;
+            bool           child_error = false;
+            if (pump_until_result(job.plugin_key, std::string(), id, timeout_ms, reply, error, k_type_ui_event_ok, false, &child_error)) {
+                const auto failed = reply.value("failed", static_cast<std::uint64_t>(0));
+                if (failed > 0)
+                    BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << failed << " window callback(s) raised";
+                return;
+            }
+            if (!child_error) {
+                enrich_host_error(cur->host, error);
+                reset_child_locked();
+            }
+        }
+        BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": window events not delivered: " << error;
     }
 
     void run_job(Job& job)
@@ -720,6 +984,10 @@ struct PluginHostClient::Impl
         }
         if (job.kind == Job::Kind::Events) {
             run_events(job);
+            return;
+        }
+        if (job.kind == Job::Kind::UiEvents) {
+            run_ui_events(job);
             return;
         }
         std::string error;
@@ -738,6 +1006,7 @@ struct PluginHostClient::Impl
         // plugin only: set its audit context before anything is sent.
         ScopedPluginAuditContext     audit(job.plugin_key, job.capability_name);
         std::unique_lock<std::mutex> io(io_mutex);
+        select_slot_locked(job.plugin_key);
         const SandboxSpec            spec = make_sandbox_spec(job.plugin_key, job.write_root);
         if (job.kind == Job::Kind::Load) {
             std::vector<HostedCapabilityInfo> capabilities;
@@ -840,7 +1109,7 @@ struct PluginHostClient::Impl
             }
         }
 
-        if (!host.channel.write_json(job.msg, job.timeout_ms, error)) {
+        if (!cur->host.channel.write_json(job.msg, job.timeout_ms, error)) {
             reset_child_locked();
             io.unlock();
             fail_job(job, error, false);
@@ -855,10 +1124,10 @@ struct PluginHostClient::Impl
             cancelled = is_cancelled_locked(job.request_id);
         }
         if (!ok) {
-            if (host_exceeded_job_memory_limit(host))
+            if (host_exceeded_job_memory_limit(cur->host))
                 error = "plugin host exceeded the 1 GiB job memory limit";
             else
-                enrich_host_error(host, error);
+                enrich_host_error(cur->host, error);
             reset_child_locked();
             if (cancelled &&
                 (error == "closed pipe" || error.find("timed out") != std::string::npos || error.find("cancelled") != std::string::npos))
@@ -931,7 +1200,7 @@ struct PluginHostClient::Impl
                 queue.pop_front();
                 // An event batch is never a cancel target (cancel() binds to a script or
                 // post-process request id).
-                if (job && job->kind != Job::Kind::Unload && job->kind != Job::Kind::Events) {
+                if (job && job->kind != Job::Kind::Unload && job->kind != Job::Kind::Events && job->kind != Job::Kind::UiEvents) {
                     running_plugin_key = job->plugin_key;
                     running_request_id = job->request_id;
                 }
@@ -983,6 +1252,12 @@ struct PluginHostClient::Impl
         try {
             fail_job(job, "plugin host error: " + failure, false);
         } catch (...) {}
+        if (job.kind == Job::Kind::UiEvents) {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            const auto                  it = ui_queues.find(job.plugin_key);
+            if (it != ui_queues.end())
+                it->second.drain_queued = false;
+        }
         if (job.kind == Job::Kind::Events) {
             // The next post queues a fresh drain for whatever is still waiting.
             std::lock_guard<std::mutex> lock(state_mutex);
@@ -1023,6 +1298,12 @@ void PluginHostClient::set_execute_timeout_for_testing(int timeout_ms)
 void PluginHostClient::set_allow_env_overrides_for_testing(bool allow) { set_allow_helper_env_overrides_for_testing(allow); }
 
 void PluginHostClient::reset_spawn_count_for_testing() { g_spawn_count.store(0, std::memory_order_release); }
+
+void PluginHostClient::set_windowed_plugin_for_testing(const std::string& plugin_key)
+{
+    std::lock_guard<std::mutex> lock(g_windowed_for_testing_mutex);
+    g_windowed_for_testing = plugin_key;
+}
 
 void PluginHostClient::set_job_hook_for_testing(std::function<void()> hook)
 {
@@ -1191,6 +1472,41 @@ bool PluginHostClient::load_in_helper(const std::string& plugin_key, std::vector
     } catch (const std::exception& ex) {
         error = ex.what();
         return false;
+    }
+}
+
+void PluginHostClient::post_ui_event(const std::string& plugin_key, UiEvent event)
+{
+    try {
+        if (plugin_key.empty())
+            return;
+        Impl&                       i = impl();
+        std::lock_guard<std::mutex> lock(i.state_mutex);
+        if (i.stopping.load(std::memory_order_acquire))
+            return;
+        Impl::PendingUi& pending = i.ui_queues[plugin_key];
+        // A page that floods messages loses the oldest ones; a close or submit is never dropped
+        // for a message.
+        while (pending.events.size() >= k_max_ui_event_queue) {
+            auto victim = std::find_if(pending.events.begin(), pending.events.end(),
+                                       [](const UiEvent& e) { return e.kind == k_ui_kind_message; });
+            if (victim == pending.events.end())
+                victim = pending.events.begin();
+            pending.events.erase(victim);
+        }
+        pending.events.push_back(std::move(event));
+        if (pending.drain_queued)
+            return;
+        auto job        = std::make_shared<Job>();
+        job->kind       = Job::Kind::UiEvents;
+        job->plugin_key = plugin_key;
+        job->request_id = 0; // never a cancel target
+        pending.drain_queued = true;
+        i.queue.push_back(std::move(job));
+        i.ensure_worker_locked();
+        i.cv.notify_one();
+    } catch (...) {
+        // A window event must never reach the UI thread as an exception.
     }
 }
 
@@ -1461,6 +1777,7 @@ void PluginHostClient::shutdown()
         std::lock_guard<std::mutex> lock(m_impl->state_mutex);
         leftover.swap(m_impl->queue);
         m_impl->event_queues.clear();
+        m_impl->ui_queues.clear();
         m_impl->active.clear();
         m_impl->running_plugin_key.clear();
         m_impl->running_request_id = 0;
@@ -1470,14 +1787,14 @@ void PluginHostClient::shutdown()
     }
     {
         std::lock_guard<std::mutex> io(m_impl->io_mutex);
-        if (m_impl->host.valid()) {
+        for (auto& [key, slot] : m_impl->slots) {
+            if (!slot->host.valid())
+                continue;
             std::string    error;
             nlohmann::json msg = {{"type", k_type_shutdown}};
-            (void) m_impl->host.channel.write_json(msg, 200, error);
-            m_impl->reset_child_locked();
-        } else {
-            m_impl->loaded.clear();
+            (void) slot->host.channel.write_json(msg, 200, error);
         }
+        m_impl->reset_all_slots_locked();
     }
     for (auto& job : leftover) {
         m_impl->fail_job(*job, "plugin host is shutting down", false);

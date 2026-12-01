@@ -252,12 +252,13 @@ TEST_CASE("Plugin host API exposes the UI module and guards it before Orca app i
         CHECK(error.matches(PyExc_ValueError));
     }
 
+    // UI bridge (2026-11-29): the dock panel exists now; without a GUI it fails like create_window.
     try {
         ui.attr("create_dock_panel")("<p>panel</p>");
         FAIL("orca.host.ui.create_dock_panel unexpectedly succeeded");
     } catch (const py::error_already_set& error) {
         CHECK(error.matches(PyExc_RuntimeError));
-        CHECK(std::string(error.what()).find("not available in this Edge build") != std::string::npos);
+        CHECK(std::string(error.what()).find("OrcaSlicer application is not initialized") != std::string::npos);
     }
 }
 

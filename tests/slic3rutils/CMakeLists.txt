@@ -43,6 +43,7 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_mediums.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_import_helper.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_send_events.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_ui_bridge.cpp>
     camera_module_tests.cpp
     plugin_load_diagnostics_tests.cpp
     device_model_code_tests.cpp

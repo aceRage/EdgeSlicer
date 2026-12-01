@@ -1,0 +1,372 @@
+// UI bridge (2026-11-29): a plugin in edge-plugin-host reaches orca.host.ui and host.plater through
+// host calls that EdgeSlicer checks and performs. These cases run without a GUI (no wxApp), so they
+// check the routing, the refusals and the per-plugin helpers; the windows themselves are the
+// owner's hand test. Only fixture plugins written here run.
+
+#include <catch2/catch.hpp>
+
+#include "plugin_test_utils.hpp"
+
+#include <slic3r/plugin/HostedPluginImport.hpp>
+#include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/host/PluginHostUi.hpp>
+#include <slic3r/plugin/ipc/PluginHostClient.hpp>
+#include <slic3r/plugin/ipc/PluginHostProcess.hpp>
+#include <slic3r/plugin/ipc/PluginHostRpc.hpp>
+#include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
+
+#include <boost/filesystem.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <fstream>
+#include <mutex>
+#include <string>
+
+using namespace Slic3r;
+namespace fs = boost::filesystem;
+using json   = nlohmann::json;
+using plugin_ipc::PluginHostClient;
+
+namespace {
+
+struct ScopedPluginManager
+{
+    ScopedDataDir python_data_dir{"plugin-ui-python"};
+    bool          initialized = false;
+
+    ScopedPluginManager() { initialized = PluginManager::instance().initialize(); }
+    ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
+};
+
+struct HelperImport
+{
+    HelperImport() { plugin_import::set_in_process_import_for_testing(false); }
+    ~HelperImport() { plugin_import::set_in_process_import_for_testing(true); }
+};
+
+// Each Run reports where orca.host.ui got to: the error text of every call it tried.
+// Capability names are unique across plugins: each fixture names its own.
+std::string ui_plugin_source(const std::string& name, const std::string& cap = "Probe")
+{
+    return R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = ")PY" + name + R"PY("
+# type = "script"
+# ///
+import os, orca
+
+def attempt(fn):
+    try:
+        fn()
+        return "ok"
+    except Exception as e:
+        return str(e)
+
+class Probe(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return ")PY" + cap + R"PY("
+    def execute(self):
+        parts = [
+            "window=" + attempt(lambda: orca.host.ui.create_window("<p>x</p>", title="t", on_message=lambda m: None)),
+            "dock=" + attempt(lambda: orca.host.ui.create_dock_panel("<p>x</p>", dock="right")),
+            "badDock=" + attempt(lambda: orca.host.ui.create_dock_panel("<p>x</p>", dock="sideways")),
+            "plater=" + attempt(lambda: orca.host.plater().is_project_dirty()),
+            "pid=%d" % os.getpid(),
+        ]
+        return orca.ExecutionResult.success("|".join(parts))
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Probe)
+)PY";
+}
+
+fs::path write_plugin(const ScopedDataDir& data_dir_guard, const std::string& stem, const std::string& source)
+{
+    const fs::path plugin_dir = data_dir_guard.plugins_dir() / stem;
+    fs::create_directories(plugin_dir);
+    std::ofstream out((plugin_dir / (stem + ".py")).string(), std::ios::binary);
+    out << source;
+    return plugin_dir;
+}
+
+bool load_and_wait(PluginManager& manager, const std::string& plugin_key, std::string& error)
+{
+    if (!approve_plugin_for_test(plugin_key, error))
+        return false;
+    manager.load_plugin(plugin_key, /*skip_deps=*/true);
+    return manager.wait_for_plugin_load(plugin_key, std::chrono::seconds(150), error);
+}
+
+ScriptCompletion run_probe(PluginManager& manager, const std::string& plugin_key, const std::string& cap = "Probe")
+{
+    std::mutex              mutex;
+    std::condition_variable cv;
+    bool                    done = false;
+    ScriptCompletion        completion;
+    auto launch = manager.launch_script_capability(plugin_key, cap, [&](const ScriptCompletion& c) {
+        std::lock_guard<std::mutex> lock(mutex);
+        completion = c;
+        done       = true;
+        cv.notify_all();
+    });
+    REQUIRE(launch.launched_async);
+    std::unique_lock<std::mutex> lock(mutex);
+    REQUIRE(cv.wait_for(lock, std::chrono::seconds(90), [&] { return done; }));
+    return completion;
+}
+
+std::string field(const std::string& message, const std::string& key)
+{
+    const std::string tag = key + "=";
+    const auto        at  = message.find(tag);
+    if (at == std::string::npos)
+        return std::string();
+    const auto end = message.find('|', at);
+    return message.substr(at + tag.size(), end == std::string::npos ? std::string::npos : end - at - tag.size());
+}
+
+} // namespace
+
+TEST_CASE("UI bridge: only the bridge methods are routed, and never while a plugin loads", "[PluginUiBridge]")
+{
+    for (const char* m : {"host.ui.message", "host.ui.create_window", "host.ui.create_dock_panel", "host.ui.post", "host.ui.close",
+                          "host.ui.show", "host.ui.hide", "host.ui.is_open", "host.ui.progress", "host.ui.notify", "host.plater.state"})
+        CHECK(PluginHostUi::is_bridge_method(m));
+    for (const char* m : {"host.ui", "host.ui.exec", "host.plater.export_3mf_copy", "host.preset_bundle", "", "host.ui.message "})
+        CHECK_FALSE(PluginHostUi::is_bridge_method(m));
+
+    plugin_ipc::HostCall call;
+    call.plugin_key = "Anything";
+    call.method     = "host.ui.create_window";
+    call.args       = json{{"html", "<p/>"}};
+    call.during_load = true;
+    CHECK_FALSE(PluginHostUi::handle_bridge_call(call).ok);
+
+    call.method = "host.ui.exec";
+    call.during_load = false;
+    CHECK_FALSE(PluginHostUi::handle_bridge_call(call).ok);
+
+    // No GUI in the test process: a clean refusal, never a throw.
+    call.method = "host.ui.create_window";
+    const plugin_ipc::HostResult r = PluginHostUi::handle_bridge_call(call);
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(r.error.empty());
+    CHECK(PluginHostUi::hosted_window_count("Anything") == 0);
+}
+
+TEST_CASE("UI bridge: a window event for a helper that is gone is dropped without a GUI or a helper", "[PluginUiBridge]")
+{
+    PluginHostClient::UiEvent e;
+    e.generation = 987654;
+    e.window     = 42;
+    e.kind       = plugin_ipc::k_ui_kind_message;
+    e.data       = json{{"command", "refresh"}};
+    for (int i = 0; i < 300; ++i) // more than the queue holds
+        PluginHostClient::instance().post_ui_event("UiBridge_Nobody", e);
+    e.kind = plugin_ipc::k_ui_kind_close;
+    PluginHostClient::instance().post_ui_event("UiBridge_Nobody", e);
+    PluginHostClient::instance().post_ui_event("", e); // ignored
+    SUCCEED();
+}
+
+TEST_CASE("UI bridge: a hosted plugin's UI calls reach EdgeSlicer's bridge", "[PluginUiBridge][PluginIpc][Python]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-ui-bridge");
+    write_plugin(data_dir_guard, "UiBridge_A", ui_plugin_source("UiBridge A"));
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "UiBridge_A", error));
+
+    const ScriptCompletion probe = run_probe(manager, "UiBridge_A");
+    INFO(probe.error);
+    INFO(probe.result.message);
+    REQUIRE(probe.error.empty());
+    // The helper has no wx application of its own: the calls went to EdgeSlicer, which has no
+    // window to show them in during a test (its refusal text, not the helper's).
+    CHECK(field(probe.result.message, "window").find("no window") != std::string::npos);
+    CHECK(field(probe.result.message, "dock").find("no window") != std::string::npos);
+    // A bad argument never leaves the helper.
+    CHECK(field(probe.result.message, "badDock").find("dock must be") != std::string::npos);
+    CHECK(field(probe.result.message, "plater").find("no window") != std::string::npos);
+    manager.unload_plugin("UiBridge_A");
+}
+
+TEST_CASE("UI bridge: one helper at a time, owned by one plugin", "[PluginUiBridge][PluginIpc][Python][spawn]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-ui-slots");
+    write_plugin(data_dir_guard, "UiBridge_A", ui_plugin_source("UiBridge A"));
+    write_plugin(data_dir_guard, "UiBridge_B", ui_plugin_source("UiBridge B", "ProbeB"));
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "UiBridge_A", error));
+    REQUIRE(load_and_wait(manager, "UiBridge_B", error));
+
+    // One live helper (the Windows sandbox keeps one grant session per process): running B
+    // replaces A's helper, and A gets a fresh one (and a fresh import) on its next run.
+    PluginHostClient::reset_spawn_count_for_testing();
+    const std::string a1 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
+    const std::string b1 = field(run_probe(manager, "UiBridge_B", "ProbeB").result.message, "pid");
+    const std::string a2 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
+    const std::string a3 = field(run_probe(manager, "UiBridge_A").result.message, "pid");
+    REQUIRE_FALSE(a1.empty());
+    REQUIRE_FALSE(b1.empty());
+    CHECK(a1 != b1);
+    CHECK(a2 != a1);
+    CHECK(a3 == a2); // the same plugin again: the same helper
+    // (Storage writes after a switch: test_plugin_layer_api.cpp, the owner's flow.)
+    for (const std::string& who : {std::string("UiBridge_A"), std::string("UiBridge_B")}) {
+        const ScriptCompletion done = run_probe(manager, who, who == "UiBridge_A" ? "Probe" : "ProbeB");
+        CHECK(done.error.empty());
+    }
+    CHECK(PluginHostClient::spawn_count() == 4); // A, B, A again, B again
+    CHECK(PluginHostClient::instance().child_pid_for_testing() > 0);
+
+    // Unloading a plugin stops its helper.
+    manager.unload_plugin("UiBridge_A");
+    REQUIRE(load_and_wait(manager, "UiBridge_A", error));
+    CHECK(field(run_probe(manager, "UiBridge_A").result.message, "pid") != a3);
+    manager.unload_plugin("UiBridge_A");
+    manager.unload_plugin("UiBridge_B");
+}
+
+TEST_CASE("UI bridge: a plugin page waits for the web view backend, then loads once", "[PluginUiBridge]")
+{
+    // Owner hand test 2026-11-30: the Dock Panel Demo panel stayed blank white because the page was
+    // set before WebView2 existed (wxWebViewEdge drops that SetPage).
+    PluginPageGate gate;
+    CHECK_FALSE(gate.should_issue(false));
+    CHECK(gate.should_issue(true));
+    gate.mark_issued();
+    CHECK_FALSE(gate.should_issue(true)); // once only
+
+    // Before the page: only the initial blank document.
+    PluginPageGate early;
+    CHECK(early.allow_hosted_navigation("about:blank"));
+    CHECK_FALSE(early.allow_hosted_navigation("data:text/html;base64,PGgxPg=="));
+    CHECK_FALSE(early.allow_hosted_navigation("https://example.com/"));
+
+    // The initial about:blank may finish after the page was issued; it must not lock the page out.
+    CHECK(gate.allow_hosted_navigation("about:blank"));
+    CHECK(gate.allow_hosted_navigation("data:text/html;charset=utf-8;base64,PGgxPg=="));
+    // After the page: nowhere else, not even a second data: page.
+    CHECK_FALSE(gate.allow_hosted_navigation("data:text/html;base64,PHNjcmlwdD4="));
+    CHECK_FALSE(gate.allow_hosted_navigation("https://example.com/"));
+    CHECK_FALSE(gate.allow_hosted_navigation("file:///C:/Windows/win.ini"));
+    CHECK(gate.allow_hosted_navigation("about:blank"));
+}
+
+namespace {
+// Counts its runs in module state and tries one write to its own storage folder.
+std::string parked_plugin_source(const std::string& name, const std::string& cap)
+{
+    return R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = ")PY" + name + R"PY("
+# type = "script"
+# ///
+import os, orca
+
+RUNS = 0
+
+def try_write():
+    try:
+        with open(os.path.join(orca.host.plugin.storage(), "parked.txt"), "a", encoding="utf-8") as f:
+            f.write("x")
+        return "ok"
+    except Exception as e:
+        return type(e).__name__
+
+class Probe(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return ")PY" + cap + R"PY("
+    def execute(self):
+        global RUNS
+        RUNS += 1
+        return orca.ExecutionResult.success("pid=%d|runs=%d|write=%s" % (os.getpid(), RUNS, try_write()))
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Probe)
+)PY";
+}
+
+struct ScopedWindowedPlugin
+{
+    explicit ScopedWindowedPlugin(const std::string& key) { PluginHostClient::set_windowed_plugin_for_testing(key); }
+    ~ScopedWindowedPlugin() { PluginHostClient::set_windowed_plugin_for_testing(std::string()); }
+};
+} // namespace
+
+TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when another plugin runs",
+          "[PluginUiBridge][PluginIpc][Python][spawn]")
+{
+    // Owner hand test 2026-12-01: slicing with a pipeline plugin closed the Dock Panel Demo panel,
+    // because the slice's plugin took the only helper and the panel's helper was stopped.
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-ui-parked");
+    write_plugin(data_dir_guard, "UiParked_A", parked_plugin_source("UiParked A", "ParkProbeA"));
+    write_plugin(data_dir_guard, "UiParked_B", parked_plugin_source("UiParked B", "ParkProbeB"));
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "UiParked_A", error));
+    REQUIRE(load_and_wait(manager, "UiParked_B", error));
+
+    PluginHostClient::reset_spawn_count_for_testing();
+    {
+        ScopedWindowedPlugin windowed("UiParked_A");
+        const std::string a1 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
+        const std::string b1 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+        const std::string a2 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
+        const std::string b2 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+        REQUIRE_FALSE(field(a1, "pid").empty());
+        CHECK(field(a1, "pid") != field(b1, "pid"));
+        // A kept its helper and its Python state across B's run...
+        CHECK(field(a2, "pid") == field(a1, "pid"));
+        CHECK(field(a1, "runs") == "1");
+        CHECK(field(a2, "runs") == "2");
+        // ...and got its folder grants back: a storage write behaves as before B ran.
+        CHECK(field(a2, "write") == field(a1, "write"));
+        CHECK(field(b2, "pid") == field(b1, "pid"));
+        CHECK(field(b2, "write") == field(b1, "write"));
+        CHECK(PluginHostClient::spawn_count() == 2);
+    }
+    // Without the window, the next switch stops A's helper again (one plain helper at a time).
+    const std::string b3 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+    const std::string a3 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
+    CHECK(field(a3, "runs") == "1");
+    CHECK(field(b3, "runs") == "3");
+    manager.unload_plugin("UiParked_A");
+    manager.unload_plugin("UiParked_B");
+}

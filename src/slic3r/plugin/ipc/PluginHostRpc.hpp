@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -20,6 +21,9 @@ struct HostCall
     // D3: set while EdgeSlicer waits for the helper to import this plugin. Only then may the
     // helper forward the plugin's permission request (plugin.request_permissions).
     bool           during_load = false;
+    // Which helper process asked (a new number per spawn). Windows a hosted plugin opens are
+    // tagged with it, so their events never reach a later helper.
+    std::uint64_t  helper_generation = 0;
 };
 
 struct HostResult

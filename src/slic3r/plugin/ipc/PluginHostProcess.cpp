@@ -415,6 +415,17 @@ bool helper_exists()
 
 bool helper_signature_policy_allows(bool app_signed, bool helper_signed) { return !app_signed || helper_signed; }
 
+bool regrant_host_sandbox(const SandboxSpec& spec, std::string& error)
+{
+    if (sandbox_env_disable_requested() || sandbox_env_force_unavailable())
+        return true;
+    // The same grants spawn_host applied for this spec (helper folder, helper log folder).
+    SpawnedHost scratch;
+    SandboxSpec granted = spec;
+    prepare_spawn_spec(scratch, granted);
+    return prepare_parent_sandbox(granted, error);
+}
+
 #ifdef _WIN32
 namespace {
 // Authenticode check of one file (no UI, no network revocation fetch).
@@ -748,7 +759,16 @@ void kill_host_pid(std::int64_t pid)
     }
 }
 
-void close_host(SpawnedHost& host)
+namespace {
+void close_host_impl(SpawnedHost& host, bool release_grants);
+}
+
+void close_host(SpawnedHost& host) { close_host_impl(host, true); }
+
+void close_host_keep_grants(SpawnedHost& host) { close_host_impl(host, false); }
+
+namespace {
+void close_host_impl(SpawnedHost& host, bool release_grants)
 {
     host.channel.close();
     if (host.process) {
@@ -774,8 +794,10 @@ void close_host(SpawnedHost& host)
         host.job = nullptr;
     }
     host.pid = 0;
-    close_parent_sandbox();
+    if (release_grants)
+        close_parent_sandbox();
 }
+} // namespace
 
 #else
 
@@ -1115,6 +1137,9 @@ void close_host(SpawnedHost& host)
     }
     close_fd(host.stderr_read_fd);
 }
+
+// The sandbox is applied inside the child here; the parent holds no grant session.
+void close_host_keep_grants(SpawnedHost& host) { close_host(host); }
 
 #endif
 

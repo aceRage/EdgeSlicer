@@ -185,6 +185,9 @@ std::shared_ptr<PresetBundle> snapshot_preset_bundle()
 struct PlaterHandle
 {};
 
+// In edge-plugin-host: the plater's state, asked from EdgeSlicer (UI bridge).
+nlohmann::json hosted_plater_state() { return plugin_ipc::call_host("host.plater.state"); }
+
 void export_3mf_copy(PlaterHandle&, const std::string&)
 {
     throw edge_plugin_api_unavailable("orca.host.Plater.export_3mf_copy");
@@ -214,6 +217,24 @@ nlohmann::json host_bindings::snapshot_model_json()
         const BoundingBoxf3 bb = object->bounding_box_exact();
         obj["bbox_min"]        = nlohmann::json::array({bb.min.x(), bb.min.y(), bb.min.z()});
         obj["bbox_max"]        = nlohmann::json::array({bb.max.x(), bb.max.y(), bb.max.z()});
+        // UI bridge: the parts (name, size in object coordinates) and the copies (offset,
+        // printable), so a hosted plugin counts and names them as in-process. Meshes stay here.
+        obj["volumes"] = nlohmann::json::array();
+        for (const ModelVolume* volume : object->volumes) {
+            if (volume == nullptr || obj["volumes"].size() >= 1024)
+                continue;
+            const BoundingBoxf3 vb = volume->mesh().bounding_box();
+            obj["volumes"].push_back({{"name", volume->name},
+                                      {"min", nlohmann::json::array({vb.min.x(), vb.min.y(), vb.min.z()})},
+                                      {"max", nlohmann::json::array({vb.max.x(), vb.max.y(), vb.max.z()})}});
+        }
+        obj["instances"] = nlohmann::json::array();
+        for (const ModelInstance* instance : object->instances) {
+            if (instance == nullptr || obj["instances"].size() >= 1024)
+                continue;
+            const Vec3d o = instance->get_offset();
+            obj["instances"].push_back({{"offset", nlohmann::json::array({o.x(), o.y(), o.z()})}, {"printable", instance->printable}});
+        }
         out["objects"].push_back(std::move(obj));
     }
     if (!model->objects.empty()) {
@@ -245,17 +266,30 @@ nlohmann::json host_bindings::snapshot_app_info_json()
 void host_bindings::register_app(py::module_& host)
 {
     py::class_<PlaterHandle>(host, "Plater")
-        .def("model", [](const PlaterHandle&) { return snapshot_model(); })
+        .def("model", [](const PlaterHandle&) -> std::unique_ptr<Model> {
+            if (plugin_ipc::in_child_process())
+                return plugin_ipc::model_from_snapshot_json(plugin_ipc::call_host("host.model"));
+            return snapshot_model();
+        })
         .def("is_project_dirty", [](const PlaterHandle&) {
+            if (plugin_ipc::in_child_process())
+                return hosted_plater_state().value("project_dirty", false);
             return plugin_host::run_on_ui_blocking([] { return current_plater()->is_project_dirty(); });
         })
         .def("is_presets_dirty", [](const PlaterHandle&) {
+            if (plugin_ipc::in_child_process())
+                return hosted_plater_state().value("presets_dirty", false);
             return plugin_host::run_on_ui_blocking([] { return current_plater()->is_presets_dirty(); });
         })
         .def("inside_snapshot_capture", [](const PlaterHandle&) {
+            if (plugin_ipc::in_child_process())
+                return hosted_plater_state().value("inside_snapshot_capture", false);
             return plugin_host::run_on_ui_blocking([] { return current_plater()->inside_snapshot_capture(); });
         })
         .def("project_path", [](const PlaterHandle&) {
+            // In the helper: empty unless the plugin's grants cover the project's folder.
+            if (plugin_ipc::in_child_process())
+                return hosted_plater_state().value("project_path", std::string());
             return plugin_host::run_on_ui_blocking([] {
                 return GUI::into_u8(current_plater()->get_project_filename(".3mf"));
             });
@@ -264,6 +298,10 @@ void host_bindings::register_app(py::module_& host)
              "Not available in this Edge build (needs the 3D view thumbnail path).");
 
     host.def("plater", [] {
+        if (plugin_ipc::in_child_process()) {
+            (void) hosted_plater_state(); // raises when EdgeSlicer has no plater
+            return PlaterHandle{};
+        }
         if (wxTheApp == nullptr)
             throw std::runtime_error("OrcaSlicer application is not initialized");
         plugin_host::run_on_ui_blocking([] { (void) current_plater(); });
