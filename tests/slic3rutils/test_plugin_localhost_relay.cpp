@@ -740,6 +740,14 @@ def from_thread():
     t.join(30)
     return out[0] if out else "no result"
 
+LATE = ["none yet"]
+
+def late_call():
+    # Runs after execute() returned: EdgeSlicer is not waiting on the helper then.
+    import time
+    time.sleep(2)
+    LATE[0] = attempt(via_urllib)
+
 def raw_relay():
     import _edge_localhost
     return _edge_localhost.request("GET", BASE + "/echo", [], None, 5, True)[0]
@@ -757,7 +765,9 @@ class Probe(orca.script.ScriptPluginCapabilityBase):
             "thread=" + attempt(from_thread),
             "raw=" + attempt(raw_relay),
             "other=" + attempt(lambda: urllib.request.urlopen("http://127.0.0.1:1/", timeout=5).status),
+            "late=" + LATE[0],
         ]
+        threading.Thread(target=late_call, daemon=True).start()
         return orca.ExecutionResult.success("|".join(parts))
 
 @orca.plugin
@@ -874,13 +884,24 @@ TEST_CASE("Localhost relay: a hosted plugin reaches a local server through EdgeS
             WARN("requests is not installed for the test interpreter: the requests path is unverified here");
         else
             CHECK(requests_result == "ok:200/True");
-        // Threads the plugin starts are not relayed (documented limit), with a clear error.
-        CHECK(field(msg, "thread").find("ConnectionRefusedError:") == 0);
-        CHECK(field(msg, "thread").find("threads the plugin started") != std::string::npos);
+        // A thread the plugin starts and waits for inside its run is relayed.
+        CHECK(field(msg, "thread") == "ok:ok:200/True/text/plain");
         // Port 1: granted (host-wide grant) but nothing listens there.
         CHECK(field(msg, "other").find("ok:") != 0);
         if (test_os_sandbox_will_apply())
             CHECK(field(msg, "direct").find("ok:") != 0);
+    }
+    // 3. A background thread calling between runs (EdgeSlicer is not reading the channel then) is
+    //    refused with a clear error instead of crossing the helper's main loop.
+    std::this_thread::sleep_for(std::chrono::seconds(4));
+    {
+        const ScriptCompletion probe = run_relay_probe(manager, key);
+        INFO(probe.result.message);
+        REQUIRE(probe.error.empty());
+        const std::string late = field(probe.result.message, "late");
+        CHECK(late.find("ConnectionRefusedError:") == 0);
+        CHECK(late.find("not from a background thread") != std::string::npos);
+        CHECK(field(probe.result.message, "urllib") == "ok:200/True/text/plain"); // the channel is still in step
     }
     manager.unload_plugin(key);
 }

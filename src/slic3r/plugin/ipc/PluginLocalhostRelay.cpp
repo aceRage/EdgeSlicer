@@ -98,6 +98,24 @@ std::string canonical_ip(std::string host)
     const auto zone = host.find('%');
     if (zone != std::string::npos)
         host.erase(zone);
+    if (host.find(':') == std::string::npos) {
+        // Dotted quad only: some resolvers read "127.1" or "0x7f.1" as addresses.
+        int parts = 0, digits = 0;
+        for (char c : host) {
+            if (c == '.') {
+                if (digits == 0)
+                    return {};
+                ++parts;
+                digits = 0;
+            } else if (c >= '0' && c <= '9' && digits < 3) {
+                ++digits;
+            } else {
+                return {};
+            }
+        }
+        if (parts != 3 || digits == 0)
+            return {};
+    }
     boost::system::error_code ec;
     const auto                address = boost::asio::ip::make_address(host, ec);
     if (ec)
@@ -279,10 +297,9 @@ bool b64_decode(const std::string& text, std::string& out)
     namespace b64 = boost::beast::detail::base64;
     out.assign(b64::decoded_size(text.size()), '\0');
     const auto r = b64::decode(out.data(), text.data(), text.size());
-    if (r.second != text.size())
-        return false;
     out.resize(r.first);
-    return true;
+    // Strict: the text must be exactly the encoding of what was decoded (no junk, right padding).
+    return b64_encode(out) == text;
 }
 
 // Header text crosses the IPC as Latin-1 code points in UTF-8 JSON strings (what Python's

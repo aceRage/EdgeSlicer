@@ -72,6 +72,32 @@ std::string b64_decode(const std::string& text)
 
 using Headers = std::vector<std::pair<std::string, std::string>>;
 
+const char* const k_idle_message = "localhost relay: EdgeSlicer relays requests to this computer only while it waits on the plugin "
+                                   "(a run, an event, a page message), not from a background thread between those";
+
+// Stages a large body, sends the request, returns EdgeSlicer's reply. No Python here (GIL released).
+nlohmann::json exchange(nlohmann::json args, const std::string& data, bool has_body, int timeout_ms)
+{
+    if (has_body && data.size() > RelayLimits{}.inline_body_bytes) {
+        // Large body: EdgeSlicer creates a file in the plugin's storage folder, we fill it.
+        const nlohmann::json staged = call_host(k_method_localhost_stage, nlohmann::json::object());
+        const std::string    path   = staged.value("path", std::string());
+        if (path.empty())
+            throw std::runtime_error("cannot stage the request body");
+        boost::nowide::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out)
+            throw std::runtime_error("cannot stage the request body");
+        out.write(data.data(), std::streamsize(data.size()));
+        out.close();
+        if (!out)
+            throw std::runtime_error("cannot stage the request body");
+        args["body_file"] = staged.value("name", std::string());
+    } else if (has_body) {
+        args["body_b64"] = b64_encode(data);
+    }
+    return call_host(k_method_localhost_http, args, timeout_ms + 15000);
+}
+
 std::tuple<int, std::string, Headers, py::bytes> relay_request(const std::string& method,
                                                                const std::string& url,
                                                                const Headers&     headers,
@@ -81,12 +107,8 @@ std::tuple<int, std::string, Headers, py::bytes> relay_request(const std::string
 {
     if (!in_child_process())
         raise_os_error(PyExc_ConnectionRefusedError, "localhost relay: only available in the plugin helper");
-    // The host channel answers only the thread EdgeSlicer is waiting on: a thread the plugin
-    // started has no request context, and its call would cross the main loop's reads.
     if (PluginAuditManager::instance().current_plugin().empty())
-        raise_os_error(PyExc_ConnectionRefusedError,
-                       "localhost relay: EdgeSlicer relays requests to this computer only from the plugin's own calls "
-                       "(run, events, page messages), not from threads the plugin started");
+        raise_os_error(PyExc_ConnectionRefusedError, k_idle_message);
 
     std::string data;
     bool        has_body = false;
@@ -105,24 +127,32 @@ std::tuple<int, std::string, Headers, py::bytes> relay_request(const std::string
         hs.push_back(nlohmann::json::array({h.first, h.second}));
     nlohmann::json args = {{"method", method}, {"url", url}, {"headers", std::move(hs)}, {"timeout_ms", timeout_ms}, {"verify", verify}};
 
+    std::string    failure;
+    bool           idle = false;
+    nlohmann::json reply;
+    {
+        // EdgeSlicer reads the host channel only while it waits on this helper (a run, an event, a
+        // page message). A plugin thread between those would cross the main loop's reads, so it
+        // is refused; the check and the calls hold the channel lock together.
+        py::gil_scoped_release no_gil;
+        bool                   active = false;
+        auto                   lock   = lock_child_request(active);
+        if (!active)
+            idle = true;
+        else
+            try {
+                reply = exchange(args, data, has_body, timeout_ms);
+            } catch (const std::exception& ex) {
+                failure = ex.what();
+                if (failure.empty())
+                    failure = "relay failed";
+            }
+    }
+    if (idle)
+        raise_os_error(PyExc_ConnectionRefusedError, k_idle_message);
+    if (!failure.empty())
+        raise_relay_error(failure);
     try {
-        if (has_body && data.size() > RelayLimits{}.inline_body_bytes) {
-            // Large body: EdgeSlicer creates a file in the plugin's storage folder, we fill it.
-            const nlohmann::json staged = call_host(k_method_localhost_stage, nlohmann::json::object());
-            const std::string    path   = staged.value("path", std::string());
-            boost::nowide::ofstream out(path, std::ios::binary | std::ios::trunc);
-            if (path.empty() || !out)
-                raise_os_error(PyExc_ConnectionError, "localhost relay: cannot stage the request body");
-            out.write(data.data(), std::streamsize(data.size()));
-            out.close();
-            if (!out)
-                raise_os_error(PyExc_ConnectionError, "localhost relay: cannot stage the request body");
-            args["body_file"] = staged.value("name", std::string());
-        } else if (has_body) {
-            args["body_b64"] = b64_encode(data);
-        }
-        nlohmann::json reply = call_host(k_method_localhost_http, args, timeout_ms + 15000);
-
         std::string response;
         if (reply.contains("body_file") && reply["body_file"].is_string()) {
             const std::string       path = reply["body_file"].get<std::string>();
