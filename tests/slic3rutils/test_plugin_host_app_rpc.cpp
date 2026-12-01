@@ -349,7 +349,7 @@ TEST_CASE("Host app snapshots: local paths pass through the plugin's filter", "[
     CHECK(snap["objects"][0]["name"] == "A");
 }
 
-TEST_CASE("Host app RPC: read calls are checked and answered on the Edge side", "[PluginHostAppRpc][PluginIpc][Python][rpc]")
+TEST_CASE("Host app RPC: read calls are checked and answered on the Edge side", "[PluginHostAppRpc][PluginIpc][Python][rpc][slow]")
 {
     ScopedPluginManager plugin_system;
     if (!plugin_system.initialized)
