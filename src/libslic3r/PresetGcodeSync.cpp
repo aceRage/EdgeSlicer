@@ -499,7 +499,7 @@ History &History::app()
 // Classification
 
 FieldStatus classify(const std::string &key, const std::string &user_text, const std::string &parent_text,
-                     const std::vector<std::string> &history)
+                     const std::vector<std::string> &history, const std::string &base_hash)
 {
     FieldStatus st;
     st.key         = key;
@@ -527,15 +527,25 @@ FieldStatus classify(const std::string &key, const std::string &user_text, const
     const Ids          iu   = in(u);
     double             best = -1.;
     const std::string *base = nullptr;
-    for (const std::string *c : candidates) {
-        const Ids    ic    = in(*c);
-        const double bound = ratio(common_bound(iu, ic), iu.size(), ic.size());
-        if (bound < best || bound < CUSTOM_THRESHOLD)
-            continue;
-        const double sim = ratio(lcs_length(iu, ic), iu.size(), ic.size());
-        if (sim >= best) {
-            best = sim;
-            base = c;
+    // The base recorded when the copy was saved, when the parent shipped it.
+    if (!base_hash.empty())
+        for (const std::string *c : candidates)
+            if (text_hash(*c) == base_hash) {
+                base = c;
+                best = line_similarity(u, *c);
+                break;
+            }
+    if (base == nullptr) {
+        for (const std::string *c : candidates) {
+            const Ids    ic    = in(*c);
+            const double bound = ratio(common_bound(iu, ic), iu.size(), ic.size());
+            if (bound < best || bound < CUSTOM_THRESHOLD)
+                continue;
+            const double sim = ratio(lcs_length(iu, ic), iu.size(), ic.size());
+            if (sim >= best) {
+                best = sim;
+                base = c;
+            }
         }
     }
     if (base == nullptr || best < CUSTOM_THRESHOLD) {
@@ -569,7 +579,16 @@ FieldStatus classify(const std::string &key, const std::string &user_text, const
     return st;
 }
 
-std::vector<FieldStatus> check_config(const DynamicPrintConfig &config, const Preset &parent, const History &history)
+static std::string base_of(const BaseHashes *bases, const std::string &key)
+{
+    if (bases == nullptr)
+        return std::string();
+    auto it = bases->find(key);
+    return it == bases->end() ? std::string() : it->second;
+}
+
+std::vector<FieldStatus> check_config(const DynamicPrintConfig &config, const Preset &parent, const History &history,
+                                      const BaseHashes *bases)
 {
     std::vector<FieldStatus> out;
     if (!parent.is_system)
@@ -580,10 +599,57 @@ std::vector<FieldStatus> check_config(const DynamicPrintConfig &config, const Pr
         const auto *par  = parent.config.option<ConfigOptionString>(key);
         if (user == nullptr || par == nullptr || user->value == par->value)
             continue;
-        FieldStatus st = classify(key, user->value, par->value, history.texts(vendor, parent.name, key));
+        FieldStatus st = classify(key, user->value, par->value, history.texts(vendor, parent.name, key), base_of(bases, key));
         if (st.state != State::Follows)
             out.emplace_back(std::move(st));
     }
+    return out;
+}
+
+BaseHashes bases_on_save(const DynamicPrintConfig &config, const Preset &parent, const History &history,
+                         const BaseHashes &source_bases, const DynamicPrintConfig *source_config)
+{
+    BaseHashes out;
+    if (!parent.is_system)
+        return out;
+    const std::string vendor = parent.vendor ? parent.vendor->id : std::string();
+    for (const std::string &key : machine_gcode_keys()) {
+        const auto *user = config.option<ConfigOptionString>(key);
+        const auto *par  = parent.config.option<ConfigOptionString>(key);
+        if (user == nullptr || par == nullptr)
+            continue;
+        const std::string u = normalise(user->value);
+        const std::string p = normalise(par->value);
+        if (u == p)
+            continue; // not stored: follows the parent
+        const auto *src = source_config ? source_config->option<ConfigOptionString>(key) : nullptr;
+        if (src != nullptr && normalise(src->value) == p) {
+            // The field becomes an override now: the edit started from the parent's current text.
+            if (line_similarity(u, p) >= CUSTOM_THRESHOLD)
+                out[key] = text_hash(p);
+            continue;
+        }
+        const std::string old_hash = base_of(&source_bases, key);
+        const FieldStatus st       = classify(key, user->value, par->value, history.texts(vendor, parent.name, key), old_hash);
+        if (st.state == State::UpToDate)
+            out[key] = text_hash(p);
+        else if (st.state == State::UpdateAvailable && !old_hash.empty())
+            out[key] = text_hash(st.base); // the recorded base, or the closest text when the history lost it
+    }
+    return out;
+}
+
+std::vector<FieldStatus> check_loaded_project(const PresetCollection &printers, const History &history)
+{
+    std::vector<FieldStatus> out;
+    const Preset &selected = printers.get_selected_preset();
+    const Preset *parent   = selected.is_system ? &selected : printers.get_preset_parent(selected);
+    if (parent == nullptr || !parent->is_system)
+        return out;
+    const BaseHashes *bases = selected.is_user() ? &selected.gcode_bases : nullptr;
+    for (FieldStatus &st : check_config(printers.get_edited_preset().config, *parent, history, bases))
+        if (st.state == State::Stale || st.state == State::UpdateAvailable)
+            out.emplace_back(std::move(st));
     return out;
 }
 
@@ -597,7 +663,7 @@ std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &
         const Preset *parent = printers.get_preset_parent(preset);
         if (parent == nullptr || !parent->is_system)
             continue;
-        for (const FieldStatus &st : check_config(preset.config, *parent, history)) {
+        for (const FieldStatus &st : check_config(preset.config, *parent, history, &preset.gcode_bases)) {
             std::string new_value;
             LoadEvent   ev;
             ev.printer = preset.name;

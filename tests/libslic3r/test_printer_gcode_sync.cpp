@@ -1,6 +1,7 @@
 // Copied printers keep receiving the machine G-code updates Edge ships (PresetGcodeSync, PR 1 of
 // tests/design_printer_gcode_sync.md): normalisation, line similarity, the line diff3, the field
-// classification, the shipped history files, and the silent follow at user-preset load.
+// classification, the shipped history files, and the silent follow at user-preset load. PR 2: the
+// required-placeholder table, the base hash in a printer's .info, and the 3MF project check.
 //
 // Fixtures (tests/data/gcode_sync):
 //   u1_copy_start_gcode.txt   the owner's "Snapmaker U1 (0.4 nozzle) - Copy" start G-code: the
@@ -12,7 +13,10 @@
 
 #include <catch2/catch.hpp>
 
+#include <algorithm>
 #include <fstream>
+#include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -20,6 +24,12 @@
 #include <boost/filesystem.hpp>
 
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/GCode/RequiredPlaceholders.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/PrintBase.hpp"
+#include "libslic3r/Semver.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PresetGcodeSync.hpp"
@@ -523,5 +533,380 @@ TEST_CASE("G-code sync: highlight ranges and scroll map for the compare view", "
         CHECK(line_map("A\nB\nC\nD\nE", "A\nE") == std::vector<size_t>{ 0, 1, 1, 1, 1 });
         CHECK(line_map("A\nB", "") == std::vector<size_t>{ 0, 0 });
         CHECK(line_map("", "A").empty());
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// PR 2
+
+TEST_CASE("G-code sync: required placeholders table", "[GcodeSync][RequiredPlaceholders]")
+{
+    using namespace RequiredPlaceholders;
+    auto config = [](std::initializer_list<ConfigBase::SetDeserializeItem> items) {
+        DynamicPrintConfig c = DynamicPrintConfig::full_print_config();
+        c.set_deserialize_strict(items);
+        return c;
+    };
+    auto names = [](const std::vector<const Rule *> &rules) {
+        std::vector<std::string> out;
+        for (const Rule *r : rules)
+            out.emplace_back(r->placeholder);
+        return out;
+    };
+
+    SECTION("every row names real settings and a machine G-code field, with its own warning id") {
+        std::set<int> ids;
+        for (const Rule &r : rules()) {
+            INFO(r.setting);
+            CHECK(print_config_def.get(r.setting) != nullptr);
+            CHECK(print_config_def.get(r.gcode_key) != nullptr);
+            CHECK(std::find(machine_gcode_keys().begin(), machine_gcode_keys().end(), r.gcode_key) != machine_gcode_keys().end());
+            CHECK(ids.insert(r.warning_id).second);
+            CHECK(rule_for_warning_id(r.warning_id) == &r);
+        }
+        CHECK(rules().size() == 2);
+        CHECK(rule_for_warning_id(int(PrintStateBase::SlicingDefaultNotification)) == nullptr);
+        CHECK(rule_for_warning_id(int(PrintStateBase::SlicingBedLevelingTool)) == nullptr);
+    }
+    SECTION("defaults ask for nothing") {
+        CHECK(missing(config({ { "machine_start_gcode", "G28" }, { "change_filament_gcode", "T[next_extruder]" } }), true).empty());
+    }
+    SECTION("bed leveling tool: a tool picked needs bed_leveling_extruder in the start G-code") {
+        const auto miss = missing(config({ { "bed_leveling_tool", "2" }, { "machine_start_gcode", "G28\nT{initial_extruder}" } }), false);
+        REQUIRE(miss.size() == 1);
+        CHECK(std::string(miss[0]->placeholder) == "bed_leveling_extruder");
+        CHECK(std::string(miss[0]->gcode_key) == "machine_start_gcode");
+        CHECK(miss[0]->warning_id == int(PrintStateBase::SlicingBedLevelingToolIgnored));
+        CHECK(miss[0]->own_prompt);
+        CHECK(missing(config({ { "bed_leveling_tool", "2" }, { "machine_start_gcode", "T{bed_leveling_extruder}" } }), false).empty());
+        CHECK(missing(config({ { "bed_leveling_tool", "0" }, { "machine_start_gcode", "G28" } }), false).empty());
+    }
+    SECTION("wipe tower Type 1 needs flush_length in the change filament G-code, only with a tower") {
+        const DynamicPrintConfig without = config({ { "wipe_tower_type", "type1" }, { "change_filament_gcode", "T[next_extruder]" } });
+        CHECK(names(missing(without, true)) == std::vector<std::string>{ "flush_length" });
+        CHECK(missing(without, false).empty());
+        CHECK(missing(config({ { "wipe_tower_type", "type1" }, { "change_filament_gcode", "G1 E{flush_length_1}\nT[next_extruder]" } }), true)
+                  .empty());
+        CHECK(missing(config({ { "wipe_tower_type", "type2" }, { "change_filament_gcode", "T[next_extruder]" } }), true).empty());
+        const Rule *r = rule_for_warning_id(int(PrintStateBase::SlicingTowerType1NoFlushLength));
+        REQUIRE(r != nullptr);
+        CHECK_FALSE(r->own_prompt);
+    }
+    SECTION("both rows at once: one entry each") {
+        CHECK(names(missing(config({ { "bed_leveling_tool", "1" }, { "machine_start_gcode", "G28" }, { "wipe_tower_type", "type1" },
+                                     { "change_filament_gcode", "T[next_extruder]" } }),
+                            true)) == std::vector<std::string>{ "bed_leveling_extruder", "flush_length" });
+    }
+    SECTION("a config without the setting or the field misses nothing") {
+        DynamicPrintConfig c;
+        c.set_key_value("machine_start_gcode", new ConfigOptionString("G28"));
+        CHECK(missing(c, true).empty());
+    }
+}
+
+TEST_CASE("G-code sync: a recorded base is the merge base", "[GcodeSync]")
+{
+    // W -> X changed line 2, X -> Y changed line 8. The user's copy was made from X and put line 2 back
+    // as W had it, plus a line: closest to W, but based on X.
+    auto text = [](const char *l2, const char *l8) {
+        std::string out;
+        for (int i = 0; i < 12; ++i)
+            out += "G1 X" + std::to_string(i) + (i == 2 ? l2 : i == 8 ? l8 : "") + "\n";
+        return out;
+    };
+    const std::string w = text(" ; w", ""), x = text(" ; x", ""), y = text(" ; x", " ; y");
+    const std::vector<std::string> history = { normalise(w), normalise(x), normalise(y) };
+    const std::string user = w + "M117 mine\n";
+
+    SECTION("without a hash the closest text (W) is the base: Edge's line 2 comes back") {
+        const FieldStatus st = classify("machine_start_gcode", user, y, history);
+        REQUIRE(st.state == State::UpdateAvailable);
+        CHECK(st.base == normalise(w));
+        CHECK(st.merged == y + "M117 mine\n");
+    }
+    SECTION("with X recorded, the user's line 2 stays and only line 8 is merged") {
+        const FieldStatus st = classify("machine_start_gcode", user, y, history, text_hash(x));
+        REQUIRE(st.state == State::UpdateAvailable);
+        REQUIRE(st.clean);
+        CHECK(st.base == normalise(x));
+        CHECK(st.merged == text(" ; w", " ; y") + "M117 mine\n");
+    }
+    SECTION("the current text recorded: up to date") {
+        CHECK(classify("machine_start_gcode", y + "M117 mine\n", y, history, text_hash(y)).state == State::UpToDate);
+    }
+    SECTION("a hash the history does not hold falls back to the closest text") {
+        const FieldStatus st = classify("machine_start_gcode", user, y, history, "0123456789abcdef");
+        REQUIRE(st.state == State::UpdateAvailable);
+        CHECK(st.base == normalise(w));
+    }
+    SECTION("a recorded base the text no longer resembles: custom") {
+        CHECK(classify("machine_start_gcode", "M117 custom\nG28\n", y, history, text_hash(x)).state == State::Custom);
+    }
+}
+
+namespace {
+
+fs::path info_file(const fs::path &json) { return fs::path(json).replace_extension(".info"); }
+
+std::string info_line(const std::string &key, const std::string &hash) { return "gcode_base_" + key + " = " + hash; }
+
+// Save the edited printer preset as `name`, the way Tab::save_preset does.
+void save_printer(PresetBundle &bundle, const std::string &name, const std::string &start_gcode)
+{
+    bundle.printers.get_edited_preset().config.set_key_value("machine_start_gcode", new ConfigOptionString(start_gcode));
+    bundle.printers.save_current_preset(name);
+}
+
+} // namespace
+
+TEST_CASE("G-code sync: the base hash in a printer's .info", "[GcodeSync]")
+{
+    ScratchDir   scratch;
+    SyncTree     tree(scratch.root);
+    DataDirGuard dd(tree.datadir);
+    History      history;
+    history.add_search_dir((tree.datadir / PRESET_SYSTEM_DIR / "gcode_history").string());
+    AppConfig app_config;
+    const std::string key = "machine_start_gcode";
+
+    auto load = [&](PresetBundle &bundle) {
+        bundle.gcode_history = &history;
+        bundle.load_presets(app_config, ForwardCompatibilitySubstitutionRule::EnableSilent);
+    };
+    auto status = [&](const PresetBundle &bundle, const std::string &name) {
+        const Preset &p      = printer_named(bundle, name);
+        const auto    fields = check_config(p.config, printer_named(bundle, PRINTER), history, &p.gcode_bases);
+        REQUIRE(fields.size() == 1);
+        return fields[0];
+    };
+
+    SECTION("a field edited from the system printer records the system text it started from") {
+        {
+            PresetBundle bundle;
+            load(bundle);
+            REQUIRE(bundle.printers.select_preset_by_name(PRINTER, true));
+            save_printer(bundle, "New Copy", tree.current + "M117 my line\n");
+            CHECK(printer_named(bundle, "New Copy").gcode_bases.at(key) == text_hash(tree.current));
+            // The end G-code was not edited: not stored, no entry.
+            CHECK(printer_named(bundle, "New Copy").gcode_bases.count("machine_end_gcode") == 0);
+        }
+        const std::string info = read_text(info_file(tree.user_file("New Copy")));
+        CHECK(info.find(info_line(key, text_hash(tree.current))) != std::string::npos);
+        CHECK(info.find("updated_time") != std::string::npos); // the usual lines are still there
+
+        PresetBundle again;
+        load(again);
+        CHECK(printer_named(again, "New Copy").gcode_bases.at(key) == text_hash(tree.current));
+        CHECK(status(again, "New Copy").state == State::UpToDate);
+    }
+    SECTION("a copy from before PR 2 (no hash, an old-style .info) keeps its update, and saving it records no guess") {
+        write_text(info_file(tree.user_file("Edited Copy")), "sync_info = \nuser_id = \nsetting_id = \nbase_id = \nupdated_time = 1700000000\n");
+        {
+            PresetBundle bundle;
+            load(bundle);
+            CHECK(printer_named(bundle, "Edited Copy").gcode_bases.empty());
+            CHECK(status(bundle, "Edited Copy").state == State::UpdateAvailable);
+            REQUIRE(bundle.printers.select_preset_by_name("Edited Copy", true));
+            save_printer(bundle, "Edited Copy", tree.edited + "M117 second line\n");
+        }
+        CHECK(read_text(info_file(tree.user_file("Edited Copy"))).find("gcode_base_") == std::string::npos);
+        PresetBundle again;
+        load(again);
+        CHECK(status(again, "Edited Copy").state == State::UpdateAvailable);
+    }
+    SECTION("a recorded base stays until the update is in the text, then moves to the current text") {
+        write_text(info_file(tree.user_file("Edited Copy")),
+                   "sync_info = \nuser_id = \nsetting_id = \nbase_id = \nupdated_time = 1700000000\n" + info_line(key, text_hash(tree.old_text)) + "\n");
+        std::string merged;
+        {
+            PresetBundle bundle;
+            load(bundle);
+            CHECK(printer_named(bundle, "Edited Copy").gcode_bases.at(key) == text_hash(tree.old_text));
+            const FieldStatus st = status(bundle, "Edited Copy");
+            REQUIRE(st.state == State::UpdateAvailable);
+            REQUIRE(st.clean);
+            merged = st.merged;
+            // Another edit, update not applied: the base stays.
+            REQUIRE(bundle.printers.select_preset_by_name("Edited Copy", true));
+            save_printer(bundle, "Edited Copy", tree.edited + "M117 second line\n");
+            CHECK(printer_named(bundle, "Edited Copy").gcode_bases.at(key) == text_hash(tree.old_text));
+        }
+        CHECK(read_text(info_file(tree.user_file("Edited Copy"))).find(info_line(key, text_hash(tree.old_text))) != std::string::npos);
+        {
+            // Review update > Apply, then Save.
+            PresetBundle bundle;
+            load(bundle);
+            REQUIRE(bundle.printers.select_preset_by_name("Edited Copy", true));
+            save_printer(bundle, "Edited Copy", merged);
+            CHECK(printer_named(bundle, "Edited Copy").gcode_bases.at(key) == text_hash(tree.current));
+        }
+        PresetBundle again;
+        load(again);
+        CHECK(status(again, "Edited Copy").state == State::UpToDate);
+    }
+    SECTION("reset to the system text: the key and its base are dropped") {
+        write_text(info_file(tree.user_file("Edited Copy")),
+                   "updated_time = 1700000000\n" + info_line(key, text_hash(tree.old_text)) + "\n");
+        PresetBundle bundle;
+        load(bundle);
+        REQUIRE(bundle.printers.select_preset_by_name("Edited Copy", true));
+        save_printer(bundle, "Edited Copy", printer_named(bundle, PRINTER).config.opt_string(key));
+        CHECK(printer_named(bundle, "Edited Copy").gcode_bases.empty());
+        CHECK(read_text(info_file(tree.user_file("Edited Copy"))).find("gcode_base_") == std::string::npos);
+        CHECK(read_text(tree.user_file("Edited Copy")).find(key) == std::string::npos);
+    }
+    SECTION("a custom text records nothing") {
+        PresetBundle bundle;
+        load(bundle);
+        REQUIRE(bundle.printers.select_preset_by_name(PRINTER, true));
+        save_printer(bundle, "Custom New", "M117 nothing alike\nG28\n");
+        CHECK(printer_named(bundle, "Custom New").gcode_bases.empty());
+    }
+}
+
+namespace {
+
+const std::string X1C      = "Bambu Lab X1 Carbon 0.4 nozzle";
+const std::string X1C_PROC = "0.20mm Standard @BBL X1C";
+const std::string X1C_PLA  = "Bambu PLA Basic @BBL X1C";
+
+// A bundle with the shipped BBL system presets (no user presets), the data dir in `datadir`.
+std::unique_ptr<PresetBundle> bbl_bundle(const fs::path &datadir)
+{
+    DataDirGuard      dd(datadir);
+    const std::string profiles = (source_resources() / "profiles").string();
+    static std::unique_ptr<PresetBundle> library; // the filament library, loaded once
+    if (!library) {
+        library = std::make_unique<PresetBundle>();
+        library->load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                               ForwardCompatibilitySubstitutionRule::EnableSilent);
+    }
+    auto bundle = std::make_unique<PresetBundle>();
+    bundle->load_vendor_configs_from_json(profiles, "BBL", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                          library.get());
+    return bundle;
+}
+
+void select_x1c(PresetBundle &bundle)
+{
+    REQUIRE(bundle.printers.select_preset_by_name(X1C, true));
+    bundle.update_compatible(PresetSelectCompatibleType::Always);
+    REQUIRE(bundle.prints.select_preset_by_name(X1C_PROC, true));
+    REQUIRE(bundle.filaments.select_preset_by_name(X1C_PLA, true));
+    bundle.set_num_filaments(1, std::vector<std::string>{ "#E01919" });
+    bundle.filament_presets = { X1C_PLA };
+    bundle.update_compatible(PresetSelectCompatibleType::Never);
+}
+
+// Plater::export_3mf of a cube with the bundle's settings.
+void store_project(PresetBundle &bundle, const std::string &path)
+{
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "cube";
+    object->add_volume(make_cube(20., 20., 20.))->name = "cube";
+    object->add_instance()->set_offset({ 100., 100., 0. });
+    object->ensure_on_bed();
+    PlateData *plate   = new PlateData();
+    plate->plate_index = 0;
+    plate->objects_and_instances.emplace_back(0, 0);
+    DynamicPrintConfig cfg = bundle.full_config_secure();
+    StoreParams        sp;
+    sp.path            = path.c_str();
+    sp.model           = &model;
+    sp.config          = &cfg;
+    sp.plate_data_list = { plate };
+    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    const bool ok      = store_bbs_3mf(sp);
+    release_PlateData_list(sp.plate_data_list);
+    REQUIRE(ok);
+}
+
+// Plater::priv::load_files for a project's config.
+void open_project(PresetBundle &bundle, const std::string &path)
+{
+    Model                     model;
+    DynamicPrintConfig        loaded;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::EnableSilent };
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     project_presets;
+    bool                      is_bbl_3mf = false;
+    Semver                    file_version;
+    const LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::AddDefaultInstances | LoadStrategy::Silence;
+    REQUIRE(load_bbs_3mf(path.c_str(), &loaded, &ctxt, &model, &plates, &project_presets, &is_bbl_3mf, &file_version, nullptr, strategy));
+    release_PlateData_list(plates);
+    for (Preset *p : project_presets)
+        delete p;
+    DynamicPrintConfig config;
+    config.apply(static_cast<const ConfigBase &>(FullPrintConfig::defaults()));
+    config += std::move(loaded);
+    Preset::normalize(config);
+    bundle.load_config_model(path, std::move(config), file_version);
+}
+
+} // namespace
+
+TEST_CASE("G-code sync: a 3MF project's printer G-code against the shipped texts", "[GcodeSync][3MF]")
+{
+    ScratchDir scratch;
+    fs::create_directories(scratch.root / "dd");
+    History history;
+    history.add_search_dir((source_resources() / "gcode_history").string());
+    const std::string key = "machine_start_gcode";
+    const std::vector<std::string> shipped = history.texts("BBL", X1C, key);
+    REQUIRE(shipped.size() >= 2);
+    const std::string old_text = shipped.front();
+
+    // Session 1 stores a project whose X1C start G-code is `start` (an edit of the system printer), session 2 opens it.
+    auto round_trip = [&](const std::string &start) {
+        const std::string path = (scratch.root / "project.3mf").string();
+        {
+            auto bundle = bbl_bundle(scratch.root / "dd");
+            select_x1c(*bundle);
+            REQUIRE(normalise(bundle->printers.get_selected_preset().config.opt_string(key)) != normalise(old_text));
+            bundle->printers.get_edited_preset().config.set_key_value(key, new ConfigOptionString(start));
+            bundle->printers.update_dirty();
+            store_project(*bundle, path);
+        }
+        auto bundle = bbl_bundle(scratch.root / "dd");
+        select_x1c(*bundle);
+        open_project(*bundle, path);
+        REQUIRE(bundle->printers.get_selected_preset().name == X1C);
+        CHECK(normalise(bundle->printers.get_edited_preset().config.opt_string(key)) == normalise(start));
+        const auto fields = check_loaded_project(bundle->printers, history);
+        // Warning only: the project's G-code is as it was.
+        CHECK(normalise(bundle->printers.get_edited_preset().config.opt_string(key)) == normalise(start));
+        return fields;
+    };
+
+    SECTION("an earlier system text") {
+        const auto fields = round_trip(old_text + "\n");
+        REQUIRE(fields.size() == 1);
+        CHECK(fields[0].key == key);
+        CHECK(fields[0].state == State::Stale);
+    }
+    SECTION("an edit of an earlier system text") {
+        const auto fields = round_trip(old_text + "\nM117 mine\n");
+        REQUIRE(fields.size() == 1);
+        CHECK(fields[0].state == State::UpdateAvailable);
+        CHECK(fields[0].base == old_text);
+    }
+    SECTION("an edit of the current text: nothing to say") {
+        auto bundle = bbl_bundle(scratch.root / "dd");
+        const std::string current = bundle->printers.find_preset(X1C, false)->config.opt_string(key);
+        CHECK(round_trip(current + "M117 mine\n").empty());
+    }
+    SECTION("an old text the project does not list as changed follows the system printer: nothing to say") {
+        auto bundle = bbl_bundle(scratch.root / "dd");
+        select_x1c(*bundle);
+        DynamicPrintConfig config = bundle->full_config_secure(); // nothing changed: the printer lists no G-code key
+        config.set_key_value(key, new ConfigOptionString(old_text));
+        Preset::normalize(config);
+        auto opened = bbl_bundle(scratch.root / "dd");
+        select_x1c(*opened);
+        opened->load_config_model((scratch.root / "old.3mf").string(), std::move(config));
+        CHECK(normalise(opened->printers.get_edited_preset().config.opt_string(key)) ==
+              normalise(opened->printers.find_preset(X1C, false)->config.opt_string(key)));
+        CHECK(check_loaded_project(opened->printers, history).empty());
     }
 }

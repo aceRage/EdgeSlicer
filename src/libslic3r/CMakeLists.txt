@@ -459,6 +459,8 @@ set(lisbslic3r_sources
     GCode/ThumbnailData.hpp
     GCode/BedLevelingTool.cpp
     GCode/BedLevelingTool.hpp
+    GCode/RequiredPlaceholders.cpp
+    GCode/RequiredPlaceholders.hpp
     GCode/StartupSound.cpp
     GCode/StartupSound.hpp
     GCode/Thumbnails.cpp

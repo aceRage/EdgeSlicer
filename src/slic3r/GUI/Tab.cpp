@@ -99,6 +99,7 @@ static const char* const TOWER_DEFAULTS_ROW_LABEL = L("Bambu defaults");
 #include "CostsDialog.hpp"
 #include "StartupSoundDialog.hpp"
 #include "libslic3r/GCode/BedLevelingTool.hpp"
+#include "libslic3r/GCode/RequiredPlaceholders.hpp"
 #include "libslic3r/GCode/StartupSound.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
 #include "FlowTypeHelper.hpp"
@@ -2767,18 +2768,25 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     if(opt_key == "purge_in_prime_tower" || opt_key == "wipe_tower_type")
         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
 
-    // The Type 1 tower purges only the prime volume itself; the flush volume reaches the nozzle
-    // through the change-filament G-code's {flush_length} placeholders. Say so when this printer's
-    // template has none, since colours would then bleed. Informational only: the choice stands.
-    if (m_type == Preset::TYPE_PRINTER && opt_key == "wipe_tower_type" && m_config->has("wipe_tower_type") &&
-        m_config->opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type1 &&
-        m_config->has("change_filament_gcode") &&
-        m_config->opt_string("change_filament_gcode").find("flush_length") == std::string::npos) {
-        MessageDialog(wxGetApp().plater(),
-                      _L("Type 1 purges through the printer's change filament G-code (flush_length). "
-                         "This printer's change filament G-code does not use it, so only the prime volume is purged "
-                         "and colours may bleed. Type 2 is recommended unless you add the flush to that G-code."),
-                      _L("Wipe tower type"), wxICON_WARNING | wxOK).ShowModal();
+    // A setting that only works through a placeholder in the machine G-code (GCode/RequiredPlaceholders.hpp), e.g.
+    // the Type 1 tower, whose flush reaches the nozzle through the change filament G-code's {flush_length}. Say so
+    // when this printer's G-code lacks it. Informational only: the choice stands. The bed leveling tool row has its
+    // own prompt (on_bed_leveling_tool_changed), which can also update the start G-code.
+    if (m_type == Preset::TYPE_PRINTER) {
+        for (const RequiredPlaceholders::Rule &rule : RequiredPlaceholders::rules()) {
+            if (rule.own_prompt || opt_key != rule.setting || !RequiredPlaceholders::is_missing(rule, *m_config, true))
+                continue;
+            const ConfigOptionDef *setting_def = print_config_def.get(rule.setting);
+            const ConfigOptionDef *gcode_def   = print_config_def.get(rule.gcode_key);
+            MessageDialog(wxGetApp().plater(),
+                          format_wxstr(_L("%1%: this printer's %2% does not use the %3% placeholder, so %4%."),
+                                       _(setting_def->label), _(gcode_def->label), rule.placeholder, _(rule.effect)) +
+                              "\n\n" +
+                              _L("Add the placeholder to that G-code, or compare it with the system printer's in Machine G-code "
+                                 "(Compare with system, and Review update when one is offered)."),
+                          _(setting_def->label), wxICON_WARNING | wxOK)
+                .ShowModal();
+        }
     }
 
     if (m_type == Preset::TYPE_PRINT && opt_key == "dithering_local_z_mode") {
@@ -8970,13 +8978,16 @@ const GcodeSync::FieldStatus* TabPrinter::gcode_sync_status(const std::string& k
         return nullptr;
     const std::string& user_text   = m_config->opt_string(key);
     const std::string& parent_text = parent->config.opt_string(key);
+    // The base recorded in the printer's .info when it was saved (PR 2), if any.
+    const auto         base_it     = edited.gcode_bases.find(key);
+    const std::string  base_hash   = base_it == edited.gcode_bases.end() ? std::string() : base_it->second;
     const std::string  signature   = parent->name + "|" + GcodeSync::text_hash(user_text) + "|" + GcodeSync::text_hash(parent_text) +
-                                    "|" + std::to_string(user_text.size()) + "|" + std::to_string(parent_text.size());
+                                    "|" + std::to_string(user_text.size()) + "|" + std::to_string(parent_text.size()) + "|" + base_hash;
     auto it = m_gcode_sync_cache.find(key);
     if (it == m_gcode_sync_cache.end() || it->second.first != signature) {
         const std::string vendor = parent->vendor ? parent->vendor->id : std::string();
         GcodeSync::FieldStatus st = GcodeSync::classify(key, user_text, parent_text,
-                                                        GcodeSyncUi::history().texts(vendor, parent->name, key));
+                                                        GcodeSyncUi::history().texts(vendor, parent->name, key), base_hash);
         it = m_gcode_sync_cache.insert_or_assign(key, std::make_pair(signature, std::move(st))).first;
     }
     return &it->second.second;

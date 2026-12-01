@@ -241,3 +241,42 @@ TEST_CASE("Bed leveling tool past the printer's tools: Auto", "[BedLevelingTool]
     CHECK(over.find("bed leveling tool -> first print tool") == std::string::npos);
     CHECK(over == autov);
 }
+
+namespace {
+
+// The messages of the slicing warnings with this id after a slice of a 20 mm cube.
+std::vector<std::string> slicing_warnings(const DynamicPrintConfig &config, PrintStateBase::SlicingNotificationType id)
+{
+    Print print;
+    Model model;
+    Slic3r::Test::init_print({ TriangleMesh(make_cube(20., 20., 20.)) }, print, model, config);
+    Slic3r::Test::gcode(print);
+    std::vector<std::string> out;
+    for (const PrintStateBase::Warning &w : print.step_state_with_warnings(psGCodeExport).warnings)
+        if (w.message_id == int(id))
+            out.push_back(w.message);
+    return out;
+}
+
+} // namespace
+
+// Printer G-code sync PR 2: the required-placeholder table (GCode/RequiredPlaceholders.hpp) raises #1273's warning.
+TEST_CASE("Bed leveling tool on a start G-code without the placeholder: one slicing warning", "[BedLevelingTool][GCode]")
+{
+    const std::string templ = read_u1_start_gcode();
+    REQUIRE(templ.find("bed_leveling_extruder") != std::string::npos);
+    const std::string old_start = main_start_gcode(templ);
+
+    // A tool picked, start G-code without the placeholder: one warning naming the placeholder and where to compare.
+    const std::vector<std::string> w = slicing_warnings(u1_config(old_start, 2, 2), PrintStateBase::SlicingBedLevelingToolIgnored);
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].find("bed_leveling_extruder") != std::string::npos);
+    CHECK(w[0].find("Machine G-code") != std::string::npos);
+    CHECK(w[0].find("Compare with system") != std::string::npos);
+
+    // The stock U1 start G-code reads the placeholder; Auto asks for nothing.
+    CHECK(slicing_warnings(u1_config(templ, 2, 2), PrintStateBase::SlicingBedLevelingToolIgnored).empty());
+    CHECK(slicing_warnings(u1_config(old_start, 2, 0), PrintStateBase::SlicingBedLevelingToolIgnored).empty());
+    // No tower in these prints: the Type 1 row never fires.
+    CHECK(slicing_warnings(u1_config(old_start, 2, 2), PrintStateBase::SlicingTowerType1NoFlushLength).empty());
+}

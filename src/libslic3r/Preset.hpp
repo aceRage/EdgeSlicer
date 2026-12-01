@@ -82,6 +82,8 @@ static constexpr const char* GENERIC_PREFIX = "Generic ";
 
 namespace Slic3r {
 
+namespace GcodeSync { class History; }
+
 class AppConfig;
 class PresetBundle;
 
@@ -286,6 +288,9 @@ public:
     std::string         custom_defined;  // enum: "1", "0", ""
     std::string         description;     // 
     long long           updated_time{0};    //last updated time
+    // Printer G-code sync (PresetGcodeSync.hpp, PR 2): machine G-code key -> text_hash of the shipped text its stored
+    // (edited) value was based on. Kept in the .info as "gcode_base_<key> = <hash>"; an older Edge drops the lines.
+    std::map<std::string, std::string> gcode_bases;
     std::map<std::string, std::string> key_values;
 
     static std::string  get_type_string(Preset::Type type);
@@ -659,6 +664,9 @@ public:
     //BBS: add project embedded preset logic
     void            save_current_preset(const std::string &new_name, bool detach = false, bool save_to_project = false, Preset* _curr_preset = nullptr, const Preset* _current_printer = nullptr,
                                         ProjectPresetPrinters project_printers = ProjectPresetPrinters::Keep);
+    // Printer G-code sync: the shipped-text history save_current_preset() reads to record a printer's G-code bases
+    // (nullptr: GcodeSync::History::app()). PresetBundle::load_user_presets() passes its own.
+    const GcodeSync::History *gcode_history = nullptr;
     // Ultra: set the printers a project preset is listed for (see ProjectPresetPrinters). No-op for
     // printer presets and for presets that are not project presets.
     void            set_project_preset_printers(Preset &preset, ProjectPresetPrinters project_printers);

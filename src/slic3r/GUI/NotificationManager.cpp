@@ -9,6 +9,9 @@
 #include "GUI_ObjectList.hpp"
 #include "ParamsPanel.hpp"
 #include "MainFrame.hpp"
+#include "ParamsDialog.hpp"
+#include "Tab.hpp"
+#include "libslic3r/GCode/RequiredPlaceholders.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "format.hpp"
@@ -1965,6 +1968,28 @@ void NotificationManager::push_slicing_warning_notification(const std::string& t
 	}
     auto link = callback ? _u8L("Jump to") : "";
     if (obj) link += std::string(" [") + obj->name + "]";
+	// A setting whose placeholder the printer's G-code lacks (GCode/RequiredPlaceholders.hpp): open that G-code field
+	// in Printer settings, where Compare with system and Review update are.
+	if (!obj) {
+		if (const RequiredPlaceholders::Rule *rule = RequiredPlaceholders::rule_for_warning_id(warning_msg_id)) {
+			callback = [key = std::string(rule->gcode_key)](wxEvtHandler *) {
+				wxGetApp().CallAfter([key] {
+					Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
+					if (tab == nullptr)
+						return;
+					if (tab->GetParent() == wxGetApp().params_panel())
+						wxGetApp().mainframe->select_tab(MainFrame::tp3DEditor);
+					else {
+						wxGetApp().params_dialog()->Popup();
+						tab->OnActivate();
+					}
+					tab->activate_option(key, wxEmptyString);
+				});
+				return false;
+			};
+			link = _u8L("Machine G-code");
+		}
+	}
 	NotificationData data { NotificationType::SlicingWarning, level, 0,  _u8L("Warning:") + "\n" + text, link, callback };
 
 	data.sub_msg_id = warning_msg_id;

@@ -165,12 +165,38 @@ struct FieldStatus
 };
 
 // One field: the user's value against the parent's current value and the parent's history.
+// base_hash (PR 2): text_hash of the shipped text the user's edit was based on, recorded in the
+// preset's .info when it was saved. When the parent's history (or its current text) holds that text,
+// it is the merge base instead of the closest text; otherwise, and when it is empty, the closest
+// text is (copies saved by an older Edge have no hash).
 FieldStatus classify(const std::string &key, const std::string &user_text, const std::string &parent_text,
-                     const std::vector<std::string> &history);
+                     const std::vector<std::string> &history, const std::string &base_hash = std::string());
+
+// G-code key -> text_hash of its base (Preset::gcode_bases, the .info lines "gcode_base_<key>").
+using BaseHashes = std::map<std::string, std::string>;
 
 // Every machine G-code field of a printer config against its system parent. Empty when the parent
-// is not a system preset. Fields that follow the parent are left out.
-std::vector<FieldStatus> check_config(const DynamicPrintConfig &config, const Preset &parent, const History &history);
+// is not a system preset. Fields that follow the parent are left out. bases: the preset's recorded
+// bases, if any.
+std::vector<FieldStatus> check_config(const DynamicPrintConfig &config, const Preset &parent, const History &history,
+                                      const BaseHashes *bases = nullptr);
+
+// The bases to record when a printer preset is saved (PR 2), for every stored machine G-code field:
+//   - not stored before (source_config, the config the edit started from, held the parent's current
+//     text): the parent's current text, unless the new text is custom (below the threshold);
+//   - stored before with a recorded base: kept, or moved to the parent's current text once the field
+//     holds Edge's update (UpToDate); dropped when the field became custom;
+//   - stored before without one (older copies): the parent's current text when the field is UpToDate,
+//     otherwise nothing (the closest-text search stays the fallback, never frozen into a guess).
+// Fields that equal the parent's text are not stored, so they get no entry.
+BaseHashes bases_on_save(const DynamicPrintConfig &config, const Preset &parent, const History &history,
+                         const BaseHashes &source_bases, const DynamicPrintConfig *source_config);
+
+// A 3MF project just loaded (D7, warning only): the selected printer's machine G-code fields, as the
+// project set them, that are an earlier system text (Stale) or an edit of one with an update
+// (UpdateAvailable), against the system printer: the selected preset when it is a system one, else
+// its system parent. Nothing is changed.
+std::vector<FieldStatus> check_loaded_project(const PresetCollection &printers, const History &history);
 
 // What load_printers() changed in memory.
 struct LoadEvent
