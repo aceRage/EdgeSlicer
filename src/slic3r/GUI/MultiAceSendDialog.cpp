@@ -16,6 +16,11 @@
 namespace Slic3r {
 namespace GUI {
 
+namespace {
+// The notes' width (DIP).
+constexpr int TEXT_WIDTH = 540;
+} // namespace
+
 MultiAceSendDialog::MultiAceSendDialog(wxWindow* parent, const std::vector<std::string>& addresses, const std::string& file_name,
                                        bool all_plates)
     : MsgDialog(parent, _L("Send to multiACE"),
@@ -23,7 +28,9 @@ MultiAceSendDialog::MultiAceSendDialog(wxWindow* parent, const std::vector<std::
                    "and plans the swaps in its preflight; nothing prints until you start it there."),
                 0)
 {
-    const int wrap = CONTENT_WIDTH * wxGetApp().em_unit();
+    // A normal dialog width. MsgDialog's CONTENT_WIDTH is 242 em (about 2400 px), so wrapping at it never wrapped and
+    // the notes stretched the dialog across the screen (owner, 2026-12-01).
+    const int wrap = FromDIP(TEXT_WIDTH);
 
     auto* label_address = new wxStaticText(this, wxID_ANY, _L("Printer address"));
     wxArrayString choices;
@@ -40,9 +47,7 @@ MultiAceSendDialog::MultiAceSendDialog(wxWindow* parent, const std::vector<std::
     m_name->OSXDisableAllSmartSubstitutions();
 #endif
 
-    auto* one_slot = new wxStaticText(this, wxID_ANY,
-                                      _L("multiACE keeps one file waiting at a time: the newest upload replaces any file that is "
-                                         "still waiting. If you close the preflight without printing, send the plate again."));
+    auto* one_slot = new wxStaticText(this, wxID_ANY, _L("Only one file waits at a time; a new upload replaces it."));
     one_slot->Wrap(wrap);
 
     content_sizer->Add(label_address);
@@ -51,13 +56,11 @@ MultiAceSendDialog::MultiAceSendDialog(wxWindow* parent, const std::vector<std::
     content_sizer->Add(m_name, 0, wxEXPAND | wxBOTTOM, VERT_SPACING);
     content_sizer->Add(one_slot, 0, wxBOTTOM, VERT_SPACING);
     if (all_plates) {
-        auto* plates = new wxStaticText(this, wxID_ANY, _L("Only the current plate is sent: the inbox takes one file."));
+        auto* plates = new wxStaticText(this, wxID_ANY, _L("Only the current plate is sent."));
         plates->Wrap(wrap);
         content_sizer->Add(plates, 0, wxBOTTOM, VERT_SPACING);
     }
-    auto* snapmaker = new wxStaticText(this, wxID_ANY,
-                                       _L("The Snapmaker print dialog sends to the printer without multiACE's preflight. It maps "
-                                          "filaments to the four toolheads only, so use it for plates with tools T0 - T3."));
+    auto* snapmaker = new wxStaticText(this, wxID_ANY, _L("Snapmaker print dialog: no multiACE preflight, tools T0-T3 only."));
     snapmaker->Wrap(wrap);
     content_sizer->Add(snapmaker, 0, wxBOTTOM, VERT_SPACING);
 
@@ -69,6 +72,8 @@ MultiAceSendDialog::MultiAceSendDialog(wxWindow* parent, const std::vector<std::
     });
     add_button(ID_SNAPMAKER_DIALOG, false, _L("Snapmaker print dialog"));
     add_button(wxID_CANCEL, false, _L("Cancel"));
+    // The fields take the text width, so the dialog is as wide as the wrapped notes.
+    m_address->SetMinSize(wxSize(wrap, -1));
     finalize();
 }
 

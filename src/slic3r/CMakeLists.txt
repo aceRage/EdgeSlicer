@@ -1224,6 +1224,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/LayerlingServer.hpp
     GUI/PresetManagerDialog.cpp
     GUI/PresetManagerDialog.hpp
+    GUI/MultiAceSyncDialog.cpp
+    GUI/MultiAceSyncDialog.hpp
+    Utils/MultiAceLoadout.cpp
+    Utils/MultiAceLoadout.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)

@@ -263,8 +263,10 @@
 #include "../Utils/PrintHostDevices.hpp"
 #include "PrintHostDevicesDialog.hpp"
 #include "MultiAceSendDialog.hpp"
+#include "MultiAceSyncDialog.hpp"
 #include "SnapmakerLan.hpp"
 #include "../Utils/MultiAceSend.hpp"
+#include "../Utils/MultiAceLoadout.hpp"
 #include "PrinterWebView.hpp"
 #include "PrintHostDialogs.hpp"
 #include "PlateSettingsDialog.hpp"
@@ -2398,8 +2400,37 @@ static wxString nozzle_type_key_to_label(const std::string& key)
 // AMS sync, which works over the Bambu network and in LAN mode alike.  An
 // Elegoo Centauri Carbon 1 on Elegoo Link reads its CANVAS into the same dialog
 // the Snapmaker path uses (Sidebar::show_canvas_sync_dialog).  Every other
-// vendor has nothing to sync from, so the button is hidden.
-enum class FilamentSyncTarget { None, BambuAms, SnapmakerDialog, ElegooCanvas, CrealityCFS };
+// vendor has nothing to sync from, so the button is hidden.  A U1 multiACE preset (virtual tools T4 and up) reads
+// the spools loaded on multiACE instead (Sidebar::show_multiace_sync_dialog, docs/wiki/U1-multiACE.md).
+enum class FilamentSyncTarget { None, BambuAms, SnapmakerDialog, ElegooCanvas, CrealityCFS, MultiAce };
+
+// Where multiACE is, best first: the address used last time, the U1 the Device tab is connected to, the U1s on the LAN
+// list, this model's print-host devices, the preset's own print_host. The caller passes them through
+// MultiAce::address_candidates (bare hosts only - a print_host's :7125 is Moonraker's port, multiACE is on the web
+// port - and cloud brokers dropped). Shared by Send to multiACE and Read from multiACE.
+static std::vector<std::string> multiace_address_sources(const std::vector<PrintHostDevices::Device>& model_devices,
+                                                         const DynamicPrintConfig* printer_config)
+{
+    std::vector<std::string> sources;
+    AppConfig*               app_cfg = wxGetApp().app_config;
+    if (app_cfg != nullptr) {
+        sources.push_back(app_cfg->get("multiace", "host"));
+        for (const DeviceInfo& d : app_cfg->get_devices())
+            if (d.connected && (d.model_name.empty() || PrintHostDevices::is_snapmaker_u1_model(d.model_name)))
+                sources.push_back(d.ip);
+    }
+    try {
+        for (const SnapmakerLan::Device& d : SnapmakerLan::devices())
+            if (PrintHostDevices::is_snapmaker_u1_model(d.model))
+                sources.push_back(d.ip);
+    } catch (...) {}
+    for (const PrintHostDevices::Device& d : model_devices)
+        sources.push_back(d.address);
+    if (printer_config != nullptr)
+        if (const auto* own_host = printer_config->option<ConfigOptionString>("print_host"))
+            sources.push_back(own_host->value);
+    return sources;
+}
 
 // A Creality K1/K2/SPARKX preset (CrealityPrintModel::preset_model_may_have_cfs). The saved-device
 // scan below only runs for these, so another vendor's preset never offers a CFS sync.
@@ -2416,6 +2447,9 @@ static FilamentSyncTarget filament_sync_target_for_current_preset()
         return FilamentSyncTarget::None;
     const DynamicPrintConfig &cfg = pb->printers.get_edited_preset().config;
     const ConfigOptionString *model = cfg.option<ConfigOptionString>("printer_model");
+    // Before the Snapmaker rule: the multiACE model's name is "Snapmaker U1 multiACE".
+    if (has_virtual_tools(cfg))
+        return FilamentSyncTarget::MultiAce;
     if (model && boost::icontains(model->value, "Snapmaker"))
         return FilamentSyncTarget::SnapmakerDialog;
     if (pb->is_bbl_vendor())
@@ -3661,6 +3695,8 @@ Sidebar::Sidebar(Plater *parent)
             show_canvas_sync_dialog();
         else if (target == FilamentSyncTarget::CrealityCFS)
             show_cfs_sync_dialog();
+        else if (target == FilamentSyncTarget::MultiAce)
+            show_multiace_sync_dialog();
         else
             show_sync_filament_dialog();
     });
@@ -11279,6 +11315,10 @@ void Sidebar::update_filament_sync_button()
         p->m_bpButton_sync_filament->SetToolTip(_L("Sync filaments from CFS"));
         sizer->Show(p->m_bpButton_sync_filament);
         break;
+    case FilamentSyncTarget::MultiAce:
+        p->m_bpButton_sync_filament->SetToolTip(_L("Read from multiACE: fill the filaments from the spools loaded on the printer"));
+        sizer->Show(p->m_bpButton_sync_filament);
+        break;
     default:
         sizer->Hide(p->m_bpButton_sync_filament);
         break;
@@ -11578,6 +11618,104 @@ void Sidebar::show_cfs_sync_dialog()
     apply_machine_filament_sync(machineFilamentList);
 }
 
+// U1 multiACE (docs/wiki/U1-multiACE.md, step 3): the spools loaded on multiACE into the project's filaments, by tool
+// number (T0 - T3 the heads, T4 + 4 * MMU + slot the changer slots). Only GET requests reach the printer, and only
+// from the dialog; multiACE keeps the spool assignment. No colour-matching dialog: the tool numbers already say which
+// filament each spool is, and the dialog's table is the preview. Rows the person leaves unticked keep their filament.
+void Sidebar::show_multiace_sync_dialog()
+{
+    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
+    if (!preset_bundle || !wxGetApp().plater())
+        return;
+
+    const Preset&                         printer = preset_bundle->printers.get_edited_preset();
+    std::vector<PrintHostDevices::Device> devices;
+    try {
+        devices = PrintHostDevices::devices(PrintHostDevices::model_key_for(printer));
+    } catch (...) {}
+    const std::vector<std::string> addresses = MultiAce::address_candidates(multiace_address_sources(devices, &printer.config));
+
+    // The presets a slot can get, as resolve_filament_preset() lists them.
+    std::vector<Preset*>                      presets;
+    std::vector<FilamentSyncMatch::Candidate> candidates;
+    std::vector<std::string>                  labels;
+    for (Preset& preset : preset_bundle->filaments) {
+        if (preset.is_default || preset.is_project_embedded)
+            continue;
+        FilamentSyncMatch::Candidate c;
+        c.name          = preset.name;
+        c.vendor        = preset.config.opt_string("filament_vendor", 0u);
+        c.type          = preset.config.opt_string("filament_type", 0u);
+        c.colour        = preset.config.opt_string("default_filament_colour", 0u);
+        c.is_system     = preset.is_system;
+        c.is_compatible = preset.is_compatible;
+        c.is_base       = preset_bundle->filaments.get_preset_base(preset) == &preset;
+        presets.push_back(&preset);
+        candidates.push_back(std::move(c));
+        labels.push_back(preset.label(false));
+    }
+
+    MultiAceSyncDialog dlg(this, addresses, candidates, labels);
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+    wxGetApp().app_config->set("multiace", "host", dlg.address());
+
+    const size_t              current    = p->combos_filament.size();
+    const bool                may_shrink = wxGetApp().plater()->model().objects.empty();
+    const MultiAce::ApplyPlan plan       = MultiAce::plan_apply(dlg.loadout(), dlg.take(), current, may_shrink, candidates);
+    if (plan.changes.empty())
+        return;
+    // Mixed filaments are numbered after the physical ones: a new count would move them onto other filaments.
+    if (plan.filament_count != current && preset_bundle->mixed_filaments.enabled_count() > 0) {
+        MessageDialog(this, _L("This project has mixed filaments, so Read from multiACE cannot change the number of filaments. Tick only "
+                               "tools the project already has, or remove the mixed filaments, then read again."),
+                      _L("Read from multiACE"), wxOK | wxICON_WARNING)
+            .ShowModal();
+        return;
+    }
+
+    if (plan.filament_count != current) {
+        const wxColour new_col = Plater::get_next_color_for_filament();
+        preset_bundle->set_num_filaments(plan.filament_count, into_u8(new_col.GetAsString(wxC2S_HTML_SYNTAX)));
+    }
+
+    ConfigOptionStrings* co  = preset_bundle->project_config.option<ConfigOptionStrings>("filament_colour");
+    ConfigOptionStrings* mco = preset_bundle->project_config.option<ConfigOptionStrings>("filament_multi_colors");
+    ConfigOptionInts*    cmo = preset_bundle->project_config.option<ConfigOptionInts>("filament_colour_mode");
+    const std::vector<std::string> old_multi_colors = mco ? mco->values : std::vector<std::string>{};
+
+    std::string         slot0_preset;
+    std::vector<size_t> flush_slots;
+    for (size_t i = current; i < plan.filament_count; ++i)
+        flush_slots.push_back(i);
+    for (const MultiAce::FilamentChange& c : plan.changes) {
+        if (c.index >= plan.filament_count)
+            continue;
+        if (c.preset >= 0 && size_t(c.preset) < presets.size()) {
+            preset_bundle->set_filament_preset(c.index, presets[size_t(c.preset)]->name);
+            if (c.index == 0)
+                slot0_preset = presets[size_t(c.preset)]->name;
+        }
+        if (!c.colour.empty()) {
+            const std::string   colour = boost::to_upper_copy(c.colour);
+            const FilamentColor fc     = FilamentColor::FromColors({ colour }, FilamentColorMode::Segment);
+            if (co && c.index < co->values.size())
+                co->values[c.index] = colour;
+            if (mco && c.index < mco->values.size())
+                mco->values[c.index] = fc.ToMultiColorsString();
+            if (cmo && c.index < cmo->values.size())
+                cmo->values[c.index] = FilamentColorModeToConfig(fc.NormalizedMode());
+        }
+        if (std::find(flush_slots.begin(), flush_slots.end(), c.index) == flush_slots.end())
+            flush_slots.push_back(c.index);
+    }
+    reset_colour_split_where_colours_changed(preset_bundle->project_config, old_multi_colors);
+    BOOST_LOG_TRIVIAL(info) << "multiACE read: " << plan.changes.size() << " tools filled, " << plan.filament_count << " filaments";
+
+    finish_filament_sync(plan.filament_count, slot0_preset, flush_slots,
+                         (boost::format(_u8L("Filled %1% filaments from the spools loaded on multiACE.")) % plan.changes.size()).str());
+}
+
 // The part of the sync both sources share: the colour-matching dialog, then the project's
 // filaments, presets and colours from what it settled on. `canvas_generic`: a "Generic" filament
 // takes the Generic preset of its type (CANVAS).
@@ -11722,53 +11860,66 @@ void Sidebar::apply_machine_filament_sync(std::vector<FilamentData>& machineFila
                 opt->value = preset_bundle->mixed_filaments.serialize_custom_entries();
         }
 
-        const size_t num_filaments = effective_size;
-        wxGetApp().plater()->on_filaments_change(num_filaments);
-
-        // Snapmaker #1052: single-filament projects slice from the edited filament
-        // preset, which set_filament_preset() above does not switch. Deferred via
-        // CallAfter: running the switch and the config propagation inline inside
-        // the sync dialog's event context froze the UI.
-        const bool switch_edited_preset = num_filaments == 1 && !slot0_matched_preset.empty() &&
-            preset_bundle->filaments.get_edited_preset().name != slot0_matched_preset;
-        {
-            const std::string preset_to_select = slot0_matched_preset;
-            wxGetApp().CallAfter([switch_edited_preset, preset_to_select]() {
-                // Re-fetch: a captured Plater* could dangle across GUI recreation.
-                Plater* plater = wxGetApp().plater();
-                if (plater == nullptr)
-                    return;
-                if (switch_edited_preset) {
-                    // Edge's normal filament-select path (Plater::priv::on_select_preset):
-                    // Tab::select_preset then on_config_change, so the Tab and the plater
-                    // config both pick up the synced preset.
-                    Tab* filament_tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT);
-                    if (filament_tab != nullptr)
-                        filament_tab->select_preset(preset_to_select);
-                }
-                PresetBundle* bundle = wxGetApp().preset_bundle;
-                if (bundle != nullptr)
-                    plater->on_config_change(bundle->full_config());
-            });
-        }
-
-        wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
-        preset_bundle->export_selections(*wxGetApp().app_config);
-
-        for (auto* combo : p->combos_filament) {
-            if (combo)
-                combo->update();
-        }
-
-        for (size_t i = 0; i < effective_size; ++i) {
-            auto_calc_flushing_volumes(i);
-        }
-
-        wxGetApp().plater()->get_notification_manager()->push_notification(
-            NotificationType::CustomNotification,
-            NotificationManager::NotificationLevel::RegularNotificationLevel,
-            _u8L("Filament types and colors have been successfully synced from the printer."));
+        std::vector<size_t> flush_slots;
+        for (size_t i = 0; i < effective_size; ++i)
+            flush_slots.push_back(i);
+        finish_filament_sync(effective_size, slot0_matched_preset, flush_slots,
+                             _u8L("Filament types and colors have been successfully synced from the printer."));
     }
+}
+
+// The end both filament syncs share, once the presets and colours are set: the plater, tabs and combos pick up the new
+// filaments, `flush_slots` get their flushing volumes recalculated, and `notice` is shown.
+void Sidebar::finish_filament_sync(size_t num_filaments, const std::string& slot0_matched_preset, const std::vector<size_t>& flush_slots,
+                                   const std::string& notice)
+{
+    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
+    if (!preset_bundle || !wxGetApp().plater())
+        return;
+    wxGetApp().plater()->on_filaments_change(num_filaments);
+
+    // Snapmaker #1052: single-filament projects slice from the edited filament
+    // preset, which set_filament_preset() above does not switch. Deferred via
+    // CallAfter: running the switch and the config propagation inline inside
+    // the sync dialog's event context froze the UI.
+    const bool switch_edited_preset = num_filaments == 1 && !slot0_matched_preset.empty() &&
+        preset_bundle->filaments.get_edited_preset().name != slot0_matched_preset;
+    {
+        const std::string preset_to_select = slot0_matched_preset;
+        wxGetApp().CallAfter([switch_edited_preset, preset_to_select]() {
+            // Re-fetch: a captured Plater* could dangle across GUI recreation.
+            Plater* plater = wxGetApp().plater();
+            if (plater == nullptr)
+                return;
+            if (switch_edited_preset) {
+                // Edge's normal filament-select path (Plater::priv::on_select_preset):
+                // Tab::select_preset then on_config_change, so the Tab and the plater
+                // config both pick up the synced preset.
+                Tab* filament_tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT);
+                if (filament_tab != nullptr)
+                    filament_tab->select_preset(preset_to_select);
+            }
+            PresetBundle* bundle = wxGetApp().preset_bundle;
+            if (bundle != nullptr)
+                plater->on_config_change(bundle->full_config());
+        });
+    }
+
+    wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
+    preset_bundle->export_selections(*wxGetApp().app_config);
+
+    for (auto* combo : p->combos_filament) {
+        if (combo)
+            combo->update();
+    }
+
+    for (size_t i : flush_slots)
+        auto_calc_flushing_volumes(int(i));
+
+    wxGetApp().plater()->get_notification_manager()->push_notification(
+        NotificationType::CustomNotification,
+        NotificationManager::NotificationLevel::RegularNotificationLevel,
+        notice);
 }
 
 void Sidebar::show_SEMM_buttons(bool bshow)
@@ -28093,23 +28244,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
     // dialog (plates on T0 - T3, or a printer without multiACE) and continues below as before. No other preset gets here.
     if (virtual_tools) {
         AppConfig* app_cfg = wxGetApp().app_config;
-        // Where multiACE is, best first: the address used last time, the U1 the Device tab is connected to, the U1s on
-        // the LAN list, this model's print-host devices, the preset's own print_host. Bare hosts only (a print_host's
-        // :7125 is Moonraker's port, multiACE is on the web port), cloud brokers dropped.
-        std::vector<std::string> sources;
-        sources.push_back(app_cfg->get("multiace", "host"));
-        for (const DeviceInfo& d : app_cfg->get_devices())
-            if (d.connected && (d.model_name.empty() || PrintHostDevices::is_snapmaker_u1_model(d.model_name)))
-                sources.push_back(d.ip);
-        try {
-            for (const SnapmakerLan::Device& d : SnapmakerLan::devices())
-                if (PrintHostDevices::is_snapmaker_u1_model(d.model))
-                    sources.push_back(d.ip);
-        } catch (...) {}
-        for (const PrintHostDevices::Device& d : ph_devices)
-            sources.push_back(d.address);
-        if (const auto* own_host = physical_printer_config->option<ConfigOptionString>("print_host"))
-            sources.push_back(own_host->value);
+        const std::vector<std::string> sources = multiace_address_sources(ph_devices, physical_printer_config);
 
         // The file name, as the other sends make it, but always G-code: multiACE reads the G-code, never a 3mf.
         const bool caller_use_3mf = use_3mf;
