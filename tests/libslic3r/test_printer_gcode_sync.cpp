@@ -1328,9 +1328,13 @@ TEST_CASE("G-code sync PR 3: sweep of shipped printers as if detached", "[GcodeS
     ScratchDir        scratch;
     DataDirGuard      dd(scratch.root);
     const std::string profiles = (source_resources() / "profiles").string();
+    PresetBundle      library;
+    library.load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                          ForwardCompatibilitySubstitutionRule::EnableSilent);
     for (const char *vendor : {"BBL", "Snapmaker"}) {
         PresetBundle bundle;
-        bundle.load_vendor_configs_from_json(profiles, vendor, PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent);
+        bundle.load_vendor_configs_from_json(profiles, vendor, PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                             &library);
         size_t total = 0, self_best = 0, self_tied = 0, wrong = 0, none = 0, ties = 0;
         for (const Preset &printer : bundle.printers) {
             if (!printer.is_system || printer.is_default)
