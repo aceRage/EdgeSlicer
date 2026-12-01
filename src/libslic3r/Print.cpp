@@ -3323,6 +3323,25 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         !err.string.empty())
         return err;
 
+    // Orca #17645: wide crossing walls overlap over a large area at every crossing.
+    // EdgeSlicer: only an explicit Crossing warns, as upstream. Default prints the same crossing walls on Grid,
+    // Triangles, Tri-hexagon, Cubic and Quarter Cubic and does not warn.
+    for (const PrintObject *object : m_objects)
+        for (const PrintRegion &region : object->all_regions()) {
+            const PrintRegionConfig &cfg = region.config();
+            if (cfg.sparse_infill_strategy.value == InfillStrategy::Crossing && cfg.fill_multiline.value > 3 &&
+                has_infill_strategy(cfg.sparse_infill_pattern.value) && cfg.sparse_infill_density.value > 0. &&
+                cfg.sparse_infill_density.value < 100.) {
+                // TRN %1% is the object name.
+                warn(Slic3r::format(_u8L("The sparse infill of the object %1% uses the Crossing strategy with more than 3 lines. "
+                                         "Its lines overlap over a large area at every crossing, which can over-extrude there "
+                                         "and make the nozzle scrape the infill. Use the Non-crossing strategy or fewer lines."),
+                                    object->model_object()->name),
+                     "sparse_infill_strategy", object);
+                break;
+            }
+        }
+
     // A height range (or a height colour pattern band) naming a filament the project does not have
     // is not printed with that filament (object_extruders() drops it). The slice is unchanged; the user is told.
     {
