@@ -672,7 +672,7 @@ std::vector<std::string> uv_install_args(const std::string& python_executable,
 {
     return {"pip",           "install",          "--no-config",       "--python",
             python_executable, "--no-python-downloads", "--target",   target_dir,
-            "--only-binary", ":all:",            "--no-build",        "--require-hashes",
+            "--only-binary", ":all:",            "--require-hashes",
             "--index-url",   "https://pypi.org/simple", "-r",          requirements_file};
 }
 
@@ -682,7 +682,7 @@ std::vector<std::string> uv_compile_args(const std::string& python_executable,
 {
     return {"pip",           "compile",          "--no-config",       "--python",
             python_executable, "--no-python-downloads", "--only-binary", ":all:",
-            "--no-build",    "--generate-hashes", "--no-header",      "--no-annotate",
+            "--generate-hashes", "--no-header",      "--no-annotate",
             "--index-url",   "https://pypi.org/simple", "--quiet",     "-o",
             output_file,     requirements_file};
 }

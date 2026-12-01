@@ -6,9 +6,12 @@
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginDependencyLock.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
+#include <slic3r/plugin/PluginLoader.hpp>
+#include <slic3r/plugin/PythonInterpreter.hpp>
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -274,4 +277,64 @@ TEST_CASE("Dependency lock: with no way to ask, an unpinned list is refused as b
     CHECK(error.find("must be pinned to one exact version") != std::string::npos);
     CHECK(resolves == 0);
     plugin_deps::set_resolver_for_testing({});
+}
+
+TEST_CASE("Dependency lock: uv argument lists hold no flags uv refuses together", "[PluginDeps]")
+{
+    // Owner hand test 2026-12-01: "--only-binary cannot be used with --no-build" (uv exit 2).
+    const std::vector<std::vector<std::string>> lists = {
+        plugin_loader::uv_install_args("/opt/python", "/tmp/target", "/tmp/req.txt"),
+        plugin_loader::uv_compile_args("/opt/python", "/tmp/req.in", "/tmp/req.txt"),
+    };
+    const std::vector<std::pair<std::string, std::string>> exclusive = {
+        {"--only-binary", "--no-build"},
+        {"--only-binary", "--no-binary"},
+        {"--require-hashes", "--no-require-hashes"},
+        {"--generate-hashes", "--no-generate-hashes"},
+    };
+    for (const auto& args : lists) {
+        auto has = [&args](const std::string& a) { return std::find(args.begin(), args.end(), a) != args.end(); };
+        for (const auto& [a, b] : exclusive) {
+            INFO(args[1] << ": " << a << " / " << b);
+            CHECK_FALSE((has(a) && has(b)));
+        }
+        auto after = [&args](const char* a) {
+            const auto it = std::find(args.begin(), args.end(), a);
+            return (it == args.end() || it + 1 == args.end()) ? std::string() : *(it + 1);
+        };
+        CHECK(after("--only-binary") == ":all:");
+        CHECK(after("--index-url") == "https://pypi.org/simple");
+        CHECK(has("--no-config"));
+        CHECK(has("--no-python-downloads"));
+    }
+    CHECK(std::find(lists[1].begin(), lists[1].end(), "--generate-hashes") != lists[1].end());
+}
+
+TEST_CASE("Dependency lock: the bundled uv accepts the install and compile command lines (offline)", "[PluginDeps][slow]")
+{
+    // A real uv run on an empty requirements file: argument errors show up here without any
+    // network (--offline) and without installing anything.
+    const std::string uv     = PythonInterpreter::bundled_uv_path();
+    const std::string python = PythonInterpreter::bundled_python_executable();
+    if (uv.empty() || python.empty())
+        SKIP("bundled uv or Python not found next to the test binary");
+
+    ScopedTemporaryDir dir("plugin-deps-uv-args");
+    const fs::path     in  = dir.path() / "requirements.in";
+    const fs::path     out = dir.path() / "requirements.txt";
+    write_all(in, "");
+
+    std::vector<std::string> compile = plugin_loader::uv_compile_args(python, in.string(), out.string());
+    compile.push_back("--offline");
+    std::string error;
+    CHECK(plugin_loader::run_uv(compile, dir.path(), "uv pip compile", error));
+    INFO(error);
+    CHECK(error.empty());
+
+    std::vector<std::string> install = plugin_loader::uv_install_args(python, (dir.path() / "target").string(), in.string());
+    install.push_back("--offline");
+    std::string install_error;
+    CHECK(plugin_loader::run_uv(install, dir.path(), "uv pip install", install_error));
+    INFO(install_error);
+    CHECK(install_error.empty());
 }
