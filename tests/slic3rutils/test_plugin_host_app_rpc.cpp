@@ -82,6 +82,27 @@ void fill_model(Model& model)
     second->printable = false;
 }
 
+// A loaded bundle (Elegoo system presets on the Orca filament library), as in the app: a bare
+// PresetBundle() cannot build full_config().
+struct TestBundle
+{
+    PresetBundle library;
+    PresetBundle bundle;
+
+    TestBundle()
+    {
+        const std::string profiles = (fs::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles").string();
+        library.load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                              ForwardCompatibilitySubstitutionRule::EnableSilent);
+        bundle.load_vendor_configs_from_json(profiles, "Elegoo", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                             &library);
+        REQUIRE(bundle.printers.select_preset_by_name("Elegoo Centauri Carbon 0.4 nozzle", true));
+        REQUIRE(bundle.prints.select_preset_by_name("0.12mm Fine @Elegoo CC 0.4 nozzle", true));
+        REQUIRE(bundle.filaments.select_preset_by_name("Elegoo PLA @ECC", true));
+        bundle.filament_presets = {"Elegoo PLA @ECC", "Elegoo PLA @ECC"};
+    }
+};
+
 void add_secrets(PresetBundle& bundle)
 {
     bundle.printers.get_edited_preset().config.set_key_value("printhost_apikey", new ConfigOptionString("SECRET-KEY"));
@@ -276,7 +297,9 @@ TEST_CASE("Host app snapshots: a part's mesh crosses intact, and only while it e
 
 TEST_CASE("Host app snapshots: presets without credentials, other presets on demand", "[PluginHostAppRpc]")
 {
-    PresetBundle bundle;
+    ScopedDataDir data_dir_guard("plugin-app-bundle");
+    TestBundle    loaded;
+    PresetBundle& bundle = loaded.bundle;
     add_secrets(bundle);
 
     CHECK(host_snapshot::is_secret_config_key("printhost_apikey"));
@@ -341,7 +364,8 @@ TEST_CASE("Host app RPC: read calls are checked and answered on the Edge side", 
 
     Model model;
     fill_model(model);
-    PresetBundle bundle;
+    TestBundle    loaded;
+    PresetBundle& bundle = loaded.bundle;
     add_secrets(bundle);
 
     plugin_ipc::HostCall call;
@@ -426,7 +450,8 @@ TEST_CASE("Host app RPC: a hosted plugin reads the model and presets as in-proce
 
     Model model;
     fill_model(model);
-    PresetBundle bundle;
+    TestBundle    loaded;
+    PresetBundle& bundle = loaded.bundle;
     add_secrets(bundle);
     LiveSeams seams(&model, &bundle);
 
