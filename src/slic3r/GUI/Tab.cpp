@@ -8421,6 +8421,8 @@ if (is_marlin_flavor)
             });
         };
         optgroup->append_single_option_line("manual_filament_change", "semm#manual-filament-change");
+        // U1 multiACE (docs/wiki/U1-multiACE.md): shown for a printer with virtual tools only.
+        optgroup->append_single_option_line("multiace_purge_from_flush_volumes");
 
         optgroup = page->new_optgroup(L("Wipe tower"), "param_tower");
         optgroup->append_single_option_line("wipe_tower_type", "semm#wipe-tower-type");
@@ -9564,6 +9566,7 @@ void TabPrinter::toggle_options()
         }
         toggle_option("extruders_count", !bSEMM);
         toggle_option("manual_filament_change", bSEMM);
+        toggle_line("multiace_purge_from_flush_volumes", has_virtual_tools(*m_config));
         toggle_option("purge_in_prime_tower", bSEMM && supports_wipe_tower_2);
 
         // Orca #13703: "Tool change on wipe tower" only makes sense for multi-extruder (multi-toolhead) printers

@@ -104,6 +104,30 @@ TEST_CASE("multiACE addresses: bare hosts, cloud brokers and duplicates dropped,
     CHECK(address_candidates(sources) == expected);
 }
 
+TEST_CASE("multiACE addresses: the typed address keeps its web port", "[MultiAce]")
+{
+    // The remembered [multiace] host comes first: a port the person typed (the fake server in tools/multiace_fake) stays,
+    // so Send, Read and the Device tab reach the same server next time. Other sources stay bare hosts.
+    CHECK(address_candidates({ "127.0.0.1:8765", "192.168.1.50:7125" }, 1) ==
+          std::vector<std::string>{ "127.0.0.1:8765", "192.168.1.50" });
+    CHECK(address_candidates({ "127.0.0.1:8765" }, 0) == std::vector<std::string>{ "127.0.0.1" });
+    CHECK(address_candidates({ "http://127.0.0.1:8765/multiace/" }, 1) == std::vector<std::string>{ "127.0.0.1:8765" });
+    CHECK(address_candidates({ "https://u1.local" }, 1) == std::vector<std::string>{ "https://u1.local" });
+    CHECK(address_candidates({ "[::1]:8765" }, 1) == std::vector<std::string>{ "[::1]:8765" });
+    CHECK(address_candidates({ "192.168.1.50" }, 1) == std::vector<std::string>{ "192.168.1.50" });
+    // Moonraker's port is never multiACE's.
+    CHECK(address_candidates({ "192.168.1.50:7125" }, 1) == std::vector<std::string>{ "192.168.1.50" });
+    // Typed and listed printer: both kept when the ports differ, one when they are the same.
+    CHECK(address_candidates({ "192.168.1.50:8080", "192.168.1.50" }, 1) ==
+          std::vector<std::string>{ "192.168.1.50:8080", "192.168.1.50" });
+    CHECK(address_candidates({ "192.168.1.50", "192.168.1.50:7125" }, 1) == std::vector<std::string>{ "192.168.1.50" });
+    // An empty or cloud entry is still dropped.
+    CHECK(address_candidates({ "", "192.168.1.51" }, 1) == std::vector<std::string>{ "192.168.1.51" });
+    CHECK(address_candidates({ "a1pr8yczi3n0se.iot.us-west-1.amazonaws.com:8883" }, 1).empty());
+    // The address the list gives back is one origin_of() reads with its port.
+    CHECK(origin_of("127.0.0.1:8765") == "http://127.0.0.1:8765");
+}
+
 // -------------------------------------------------------------- file name ----
 
 TEST_CASE("multiACE file name: a G-code name, no folder, never empty", "[MultiAce]")

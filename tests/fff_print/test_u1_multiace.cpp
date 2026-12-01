@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/GCode.hpp"
+#include "libslic3r/GCode/MultiAcePurge.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
@@ -11,7 +12,12 @@
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -243,4 +249,183 @@ TEST_CASE("U1 multiACE: guards", "[U1MultiAce]")
         slice(cfg, 8, &error);
         CHECK(error.find("same nozzle size") != std::string::npos);
     }
+}
+
+// ---- U1 multiACE: flush lengths to multiACE (ACE_SET_PURGE, GCode/MultiAcePurge.hpp) ----
+
+TEST_CASE("U1 multiACE purge: length from volume", "[U1MultiAce][MultiAcePurge]")
+{
+    using namespace MultiAcePurge;
+    const double area = 0.25 * PI * 1.75 * 1.75; // 2.405 mm2
+    CHECK(length_mm(100. * area, 1.75) == 100);
+    CHECK(length_mm(0.4 * area, 1.75) == 1); // never 0 for a real flush: LENGTH=0 is multiACE's stock 80 mm
+    CHECK(length_mm(0., 1.75) == 0);
+    CHECK(length_mm(-5., 1.75) == 0);
+    CHECK(length_mm(100., 0.) == 0);
+    CHECK(length_mm(1000., 1.75) == MAX_LENGTH_MM); // 416 mm clamped to multiACE's 200
+    CHECK(length_mm(100. * 0.25 * PI * 2.85 * 2.85, 2.85) == 100);
+    CHECK(set_length_line(57) == "ACE_SET_PURGE LENGTH=57\n");
+    CHECK(reset_line() == "ACE_SET_PURGE RESET=1\n");
+}
+
+TEST_CASE("U1 multiACE purge: the pair is the head's last tool", "[U1MultiAce][MultiAcePurge]")
+{
+    using namespace MultiAcePurge;
+    PrintConfig cfg;
+    cfg.nozzle_diameter.values       = { 0.4, 0.4, 0.4, 0.4 };
+    cfg.physical_extruder_map.values = { 0, 1, 2, 3, 0, 1, 2, 3 };
+    cfg.filament_diameter.values     = std::vector<double>(8, 1.75);
+    cfg.flush_multiplier.value       = 1.;
+    const double area = 0.25 * PI * 1.75 * 1.75;
+    // Volume (from, to) = (10 + 8 * from + to) mm of filament, so the length names its pair.
+    cfg.flush_volumes_matrix.values.assign(64, 0.);
+    for (int from = 0; from < 8; ++from)
+        for (int to = 0; to < 8; ++to)
+            if (from != to)
+                cfg.flush_volumes_matrix.values[size_t(from * 8 + to)] = (10. + 8. * from + to) * area;
+
+    cfg.multiace_purge_from_flush_volumes.value = false;
+    CHECK_FALSE(enabled(cfg));
+    cfg.multiace_purge_from_flush_volumes.value = true;
+    CHECK(enabled(cfg));
+
+    Tracker t;
+    CHECK(t.before_toolchange(cfg, 0).empty()); // head 0's first tool: nothing known to flush
+    CHECK(t.before_toolchange(cfg, 1).empty()); // head 1's first tool
+    CHECK(t.before_toolchange(cfg, 4) == set_length_line(10 + 8 * 0 + 4)); // head 0: T0 -> T4
+    CHECK(t.before_toolchange(cfg, 1).empty()); // head 1 still holds T1: no swap
+    CHECK(t.before_toolchange(cfg, 5) == set_length_line(10 + 8 * 1 + 5)); // head 1: T1 -> T5, not T4 -> T5
+    CHECK(t.before_toolchange(cfg, 0) == set_length_line(10 + 8 * 4 + 0)); // head 0: T4 -> T0
+    CHECK(t.held(0) == 0);
+    CHECK(t.held(1) == 5);
+    CHECK(t.held(2) == -1);
+    CHECK(t.before_toolchange(cfg, 8).empty()); // past the tool list
+    CHECK(t.before_toolchange(cfg, -1).empty());
+
+    SECTION("multiplier and clamp")
+    {
+        cfg.flush_multiplier.value = 20.;
+        CHECK(t.before_toolchange(cfg, 4) == set_length_line(MAX_LENGTH_MM)); // T0 -> T4: 14 mm x 20 = 280 mm, clamped
+    }
+    SECTION("zero volume: no stamp, multiACE's own length")
+    {
+        cfg.flush_volumes_matrix.values[size_t(0 * 8 + 4)] = 0.;
+        CHECK(t.before_toolchange(cfg, 4).empty());
+    }
+    SECTION("a 4 x 4 matrix with eight tools takes its largest volume")
+    {
+        cfg.flush_volumes_matrix.values = { 0, 20 * area, 30 * area, 40 * area, 50 * area, 0, 60 * area, 70 * area,
+                                            0, 0, 0, 0, 0, 0, 0, 0 };
+        CHECK(t.before_toolchange(cfg, 4) == set_length_line(70)); // T0 -> T4 is past the matrix
+        CHECK(t.before_toolchange(cfg, 0) == set_length_line(70));
+    }
+    SECTION("no virtual tools: off")
+    {
+        cfg.physical_extruder_map.values = { 0, 1, 2, 3 };
+        CHECK_FALSE(enabled(cfg));
+    }
+}
+
+namespace {
+
+// Walk the G-code: every bare "T<n>" line is a tool change; an ACE_SET_PURGE LENGTH since the previous one belongs to it
+// and must be followed by a reset before the next tool change. Checks each length against the pair (the tool its head
+// printed last -> n) and returns the number of stamps.
+size_t check_purge_stamps(const std::string &gcode, const std::vector<int> &head_of_tool, double area,
+                          const std::function<double(int, int)> &volume)
+{
+    std::map<int, int> held;
+    int                pending = -1; // the length written since the last T
+    bool               need_reset = false;
+    size_t             stamps = 0;
+    std::istringstream in(gcode);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.rfind("ACE_SET_PURGE LENGTH=", 0) == 0) {
+            CHECK_FALSE(need_reset);
+            CHECK(pending < 0);
+            pending = std::stoi(line.substr(21));
+            ++stamps;
+        } else if (line == "ACE_SET_PURGE RESET=1") {
+            CHECK(need_reset);
+            need_reset = false;
+        } else if (line.size() >= 2 && line[0] == 'T' && line.find_first_not_of("0123456789", 1) == std::string::npos) {
+            CHECK_FALSE(need_reset);
+            const int tool = std::stoi(line.substr(1));
+            REQUIRE(size_t(tool) < head_of_tool.size());
+            const int head = head_of_tool[size_t(tool)];
+            auto      it   = held.find(head);
+            const int from = it == held.end() ? -1 : it->second;
+            INFO("T" << tool << " on head " << head << " after T" << from);
+            if (from >= 0 && from != tool) {
+                const int expected = int(std::clamp(std::round(volume(from, tool) / area), 1., 200.));
+                CHECK(pending == expected);
+            } else
+                CHECK(pending < 0);
+            need_reset = pending >= 0;
+            pending    = -1;
+            held[head] = tool;
+        }
+    }
+    CHECK_FALSE(need_reset);
+    CHECK(pending < 0);
+    return stamps;
+}
+
+} // namespace
+
+TEST_CASE("U1 multiACE purge: sliced G-code", "[U1MultiAce][MultiAcePurge]")
+{
+    DynamicPrintConfig cfg  = plate_config(PRINTER_MACE, 8);
+    const double       area = 0.25 * PI * std::pow(cfg.option<ConfigOptionFloats>("filament_diameter")->get_at(0), 2);
+    auto               volume = [area](int from, int to) { return (10. + 8. * from + to) * area; };
+    std::vector<double> matrix(64, 0.);
+    for (int from = 0; from < 8; ++from)
+        for (int to = 0; to < 8; ++to)
+            if (from != to)
+                matrix[size_t(from * 8 + to)] = volume(from, to);
+    cfg.option<ConfigOptionFloats>("flush_volumes_matrix")->values = matrix;
+    cfg.set_deserialize_strict({ { "flush_multiplier", "1" } });
+    const std::vector<int> head_of_tool = cfg.option<ConfigOptionInts>("physical_extruder_map")->values;
+
+    SECTION("off by default: no ACE_SET_PURGE")
+    {
+        CHECK_FALSE(cfg.opt_bool("multiace_purge_from_flush_volumes"));
+        const std::string gcode = slice(cfg, 8);
+        CHECK(count_of(gcode, "\nT5\n") > 0);
+        CHECK(count_of(gcode, "ACE_SET_PURGE") == 0);
+    }
+    SECTION("on, with a prime tower")
+    {
+        cfg.set_deserialize_strict({ { "multiace_purge_from_flush_volumes", "1" } });
+        const std::string gcode  = slice(cfg, 8);
+        const size_t      stamps = check_purge_stamps(gcode, head_of_tool, area, volume);
+        CHECK(stamps > 0);
+        CHECK(count_of(gcode, "ACE_SET_PURGE RESET=1") == stamps);
+        CHECK(count_of(gcode, "ACE_SET_PURGE MATRIX") == 0); // never touches the printer's own setting
+    }
+    SECTION("on, without a prime tower")
+    {
+        cfg.set_deserialize_strict({ { "multiace_purge_from_flush_volumes", "1" }, { "enable_prime_tower", "0" } });
+        const std::string gcode  = slice(cfg, 8);
+        const size_t      stamps = check_purge_stamps(gcode, head_of_tool, area, volume);
+        CHECK(stamps > 0);
+        CHECK(count_of(gcode, "ACE_SET_PURGE RESET=1") == stamps);
+    }
+    SECTION("four filaments: no head swaps, no stamps")
+    {
+        DynamicPrintConfig four = plate_config(PRINTER_MACE, 4);
+        four.set_deserialize_strict({ { "multiace_purge_from_flush_volumes", "1" } });
+        CHECK(count_of(slice(four, 4), "ACE_SET_PURGE") == 0);
+    }
+}
+
+TEST_CASE("U1 multiACE purge: the stock U1 ignores the option", "[U1MultiAce][MultiAcePurge]")
+{
+    DynamicPrintConfig cfg = plate_config(PRINTER_STOCK, 8);
+    cfg.set_deserialize_strict({ { "multiace_purge_from_flush_volumes", "1" } });
+    const std::string gcode = slice(cfg, 8);
+    CHECK(count_of(gcode, "\nT7\n") > 0);
+    CHECK(count_of(gcode, "ACE_SET_PURGE") == 0);
 }
