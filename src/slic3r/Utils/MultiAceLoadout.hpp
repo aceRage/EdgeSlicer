@@ -100,13 +100,14 @@ struct Loadout
         double      humidity { -1. };  // -1 not reported
         double      temperature { -1. };
         std::string dryer;             // the dryer's state as the printer words it, may be empty
+        std::string name;              // unit_name, the person's name for it on the printer, may be empty
     };
     struct Head
     {
         int  ace { -1 };          // head mode: head_ctx.head_ace (head -> unit), -1 none
         bool feeder { false };    // head mode: fed by the side feeder
         bool manual { false };    // multi mode: fed by hand
-        int  loaded_ace { -1 };   // /api/state toolheads[]: what the head holds now, -1 not reported
+        int  loaded_ace { -1 };   // what the head holds now (head_source / toolheads[]), -1 not reported
         int  loaded_slot { -1 };
     };
     std::vector<Unit> units; // always ACE_COUNT

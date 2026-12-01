@@ -278,3 +278,57 @@ TEST_CASE("multiACE: the preflight opens after a send unless switched off", "[Mu
     CHECK_FALSE(open_preflight_after_send("0"));
     CHECK_FALSE(open_preflight_after_send("false"));
 }
+
+TEST_CASE("multiACE device: engine status names (head_source, dryer_status, unit_name)", "[MultiAce]")
+{
+    FakePrinter p;
+    p.route(livedata_url(ORIGIN), 200, R"({"live_slots": [{"ace": 0, "slot": 2, "material": "PLA", "color": "#112233"}],
+        "head_ctx": {"mode": "multi", "connected_aces": [0]}})");
+    p.route(state_url(ORIGIN), 200, R"({
+        "head_source": {"0": null, "1": {"ace_index": 0, "slot": 2, "type": "PLA"}, "2": {"ace_index": 7, "slot": 0}},
+        "aces": [{"idx": 0, "connected": true, "unit_name": "Left shelf", "humidity": null, "temp": 41,
+                  "dryer_status": {"status": "drying"}, "slots": [{"index": 2, "status": "ready", "material": "PLA"}]}]})");
+    const DeviceRead d = read_device(ORIGIN, p.transport());
+    REQUIRE(d.read.outcome == ReadOutcome::Ok);
+    const DeviceView v = make_view(d.read.loadout);
+    REQUIRE(v.units.size() == 1);
+    CHECK(v.units[0].name == "Left shelf");
+    CHECK(v.units[0].dryer == "drying");
+    CHECK(v.units[0].humidity < 0); // null: not reported
+    CHECK(v.units[0].temperature == Approx(41));
+    CHECK(v.units[0].slots[2].status == "ready");
+    CHECK(v.heads[0].loaded_ace == -1);
+    CHECK(v.heads[1].loaded_ace == 0);
+    CHECK(v.heads[1].loaded_slot == 2);
+    CHECK(v.heads[2].loaded_ace == -1); // unit 7 does not exist: ignored
+
+    SECTION("an idle dryer shows nothing")
+    {
+        FakePrinter q;
+        q.route(livedata_url(ORIGIN), 200, R"({"live_slots": [], "head_ctx": {"mode": "multi"}})");
+        q.route(state_url(ORIGIN), 200, R"({"aces": [{"idx": 0, "dryer": "off", "slots": []}]})");
+        const DeviceView w = make_view(read_device(ORIGIN, q.transport()).read.loadout);
+        REQUIRE(w.units.size() == 1);
+        CHECK(w.units[0].dryer.empty());
+    }
+}
+
+TEST_CASE("multiACE device: the tab redraws only when something it shows changed", "[MultiAce]")
+{
+    FakePrinter p;
+    p.route(livedata_url(ORIGIN), 200, LIVEDATA_MULTI);
+    p.route(state_url(ORIGIN), 200, STATE_MULTI);
+    const DeviceRead a = read_device(ORIGIN, p.transport());
+    const DeviceRead b = read_device(ORIGIN, p.transport());
+    const DeviceView va = make_view(a.read.loadout);
+    DeviceView       vb = make_view(b.read.loadout);
+    CHECK(view_signature(va, a.inbox) == view_signature(vb, b.inbox));
+
+    InboxStatus waiting;
+    waiting.kind = InboxStatus::Kind::Waiting;
+    waiting.name = "a.gcode";
+    CHECK(view_signature(va, a.inbox) != view_signature(va, waiting));
+
+    vb.units[0].slots[0].colour = "#000000";
+    CHECK(view_signature(va, a.inbox) != view_signature(vb, b.inbox));
+}

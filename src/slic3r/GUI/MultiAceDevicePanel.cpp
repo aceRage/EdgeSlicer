@@ -59,6 +59,8 @@ wxString mode_text(const std::string& mode)
     return mode.empty() ? _L("mode not reported") : from_u8(mode);
 }
 
+wxColour page_colour() { return wxGetApp().get_window_default_clr(); }
+wxColour text_colour() { return wxGetApp().get_label_clr_default(); }
 wxColour card_colour() { return wxGetApp().dark_mode() ? wxColour(0x2b, 0x2b, 0x30) : wxColour(0xf4, 0xf4, 0xf6); }
 wxColour frame_colour() { return wxGetApp().dark_mode() ? wxColour(0x6a, 0x6a, 0x70) : wxColour(0xaa, 0xaa, 0xaa); }
 wxColour empty_colour() { return wxGetApp().dark_mode() ? wxColour(0x45, 0x45, 0x4a) : wxColour(0xeb, 0xeb, 0xeb); }
@@ -80,9 +82,15 @@ wxStaticText* make_text(wxWindow* parent, const wxString& text, const wxFont& fo
 {
     auto* t = new wxStaticText(parent, wxID_ANY, text);
     t->SetFont(font);
-    if (dim)
-        t->SetForegroundColour(dim_text());
+    t->SetForegroundColour(dim ? dim_text() : text_colour());
     return t;
+}
+
+void apply_preflight_colours(wxWindow* panel, wxStaticText* title, wxStaticText* placeholder)
+{
+    panel->SetBackgroundColour(page_colour());
+    title->SetForegroundColour(text_colour());
+    placeholder->SetForegroundColour(text_colour());
 }
 
 } // namespace
@@ -100,7 +108,9 @@ MultiAceDevicePanel::MultiAceDevicePanel(wxWindow* parent, std::function<void(co
     auto* title  = new wxStaticText(this, wxID_ANY, "multiACE");
     title->SetFont(::Label::Head_14);
     header->Add(title, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
-    header->Add(new wxStaticText(this, wxID_ANY, _L("Printer address")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+    auto* address_label = new wxStaticText(this, wxID_ANY, _L("Printer address"));
+    header->Add(address_label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+    m_labels = { title, address_label };
     m_address = new wxComboBox(this, wxID_ANY, wxString(), wxDefaultPosition, wxSize(FromDIP(180), -1), wxArrayString(),
                                wxCB_DROPDOWN | wxTE_PROCESS_ENTER);
     m_address->SetToolTip(_L("The printer's IP address or host name, as in http://<printer>/multiace/. Only read requests are "
@@ -133,7 +143,7 @@ MultiAceDevicePanel::MultiAceDevicePanel(wxWindow* parent, std::function<void(co
 
     m_btn_refresh->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { refresh(false); });
     m_btn_preflight->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        on_address_changed();
+        on_address_changed(true);
         if (m_origin.empty()) {
             set_status(_L("Enter the printer's address first."));
             return;
@@ -141,16 +151,28 @@ MultiAceDevicePanel::MultiAceDevicePanel(wxWindow* parent, std::function<void(co
         if (m_open_preflight)
             m_open_preflight(m_origin);
     });
-    m_address->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { on_address_changed(); });
-    m_address->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { on_address_changed(); });
+    // The person's own choice of address is remembered; the one filled in from the candidates is not.
+    m_address->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { on_address_changed(true); });
+    m_address->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { on_address_changed(true); });
     m_address->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) {
         e.Skip();
-        on_address_changed();
+        on_address_changed(true);
     });
 
     m_timer.SetOwner(this);
     Bind(wxEVT_TIMER, [this](wxTimerEvent&) { refresh(false); }, m_timer.GetId());
+    apply_colours();
     set_status(_L("Not read yet."));
+}
+
+void MultiAceDevicePanel::apply_colours()
+{
+    SetBackgroundColour(page_colour());
+    m_body->SetBackgroundColour(page_colour());
+    for (wxStaticText* t : m_labels)
+        t->SetForegroundColour(text_colour());
+    m_status->SetForegroundColour(text_colour());
+    wxGetApp().UpdateDarkUI(m_address);
 }
 
 MultiAceDevicePanel::~MultiAceDevicePanel()
@@ -169,12 +191,12 @@ void MultiAceDevicePanel::set_addresses(const std::vector<std::string>& addresse
         m_address->SetValue(current); // what the person had (or typed) stays
     else if (!addresses.empty())
         m_address->SetValue(from_u8(addresses.front()));
-    on_address_changed();
+    on_address_changed(false);
 }
 
 std::string MultiAceDevicePanel::origin() const { return m_origin; }
 
-void MultiAceDevicePanel::on_address_changed()
+void MultiAceDevicePanel::on_address_changed(bool remember)
 {
     std::string typed = into_u8(m_address->GetValue());
     boost::trim(typed);
@@ -187,9 +209,10 @@ void MultiAceDevicePanel::on_address_changed()
     m_last_started_ms = 0;
     m_have_view       = false;
     m_inbox           = InboxStatus();
+    m_signature.clear();
     m_btn_refresh->Enable(true);
     rebuild();
-    if (!typed.empty() && !m_origin.empty())
+    if (remember && !typed.empty() && !m_origin.empty())
         if (AppConfig* cfg = wxGetApp().app_config)
             cfg->set("multiace", "host", typed); // the same address Send to multiACE and Read from multiACE start with
     set_status(m_origin.empty() ? _L("Enter the printer's address (IP or host name) to read multiACE.") : _L("Not read yet."));
@@ -252,8 +275,9 @@ void MultiAceDevicePanel::on_result(int generation, const DeviceRead& result)
         return;
     m_busy = false;
     m_btn_refresh->Enable(true);
-    const ReadResult& r = result.read;
-    m_inbox             = result.inbox;
+    const ReadResult& r        = result.read;
+    const bool        had_view = m_have_view;
+    m_inbox                    = result.inbox;
     const wxString where = from_u8(m_origin);
     switch (r.outcome) {
     case ReadOutcome::Ok:
@@ -284,7 +308,12 @@ void MultiAceDevicePanel::on_result(int generation, const DeviceRead& result)
         set_status(format_wxstr(_L("multiACE at %1% gave an answer EdgeSlicer could not read (HTTP %2%)."), where, r.status));
         break;
     }
-    rebuild();
+    // The 10 s refresh redraws the cards only when something on them changed (no flicker, the scroll position stays).
+    const std::string signature = m_have_view ? view_signature(m_view, m_inbox) : "none:" + std::to_string(int(m_inbox.kind));
+    if (signature != m_signature || had_view != m_have_view) {
+        m_signature = signature;
+        rebuild();
+    }
 }
 
 void MultiAceDevicePanel::set_status(const wxString& text)
@@ -312,7 +341,7 @@ void MultiAceDevicePanel::rebuild()
     }
     m_inbox_text->SetLabel(inbox);
     m_inbox_text->Show(!inbox.IsEmpty());
-    m_inbox_text->SetForegroundColour(m_inbox.kind == InboxStatus::Kind::Waiting ? wxColour(0x00, 0x96, 0x88) : GetForegroundColour());
+    m_inbox_text->SetForegroundColour(m_inbox.kind == InboxStatus::Kind::Waiting ? wxColour(0x00, 0x96, 0x88) : text_colour());
     m_btn_preflight->SetStyle(m_inbox.kind == InboxStatus::Kind::Waiting ? ButtonStyle::Confirm : ButtonStyle::Regular, ButtonType::Window);
 
     m_body->Freeze();
@@ -381,7 +410,10 @@ void MultiAceDevicePanel::rebuild()
             card->SetBackgroundColour(card_colour());
             auto* cs   = new wxBoxSizer(wxVERTICAL);
             auto* head = new wxBoxSizer(wxHORIZONTAL);
-            head->Add(make_text(card, format_wxstr(_L("Unit %1%"), display_index(u.ace, base)), ::Label::Head_12), 0,
+            wxString unit_title = format_wxstr(_L("Unit %1%"), display_index(u.ace, base));
+            if (!u.name.empty())
+                unit_title += " (" + from_u8(u.name) + ")";
+            head->Add(make_text(card, unit_title, ::Label::Head_12), 0,
                       wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
             wxString state = u.connected == 1 ? _L("connected") : u.connected == 0 ? _L("not connected") : wxString();
             if (u.humidity >= 0)
@@ -442,6 +474,7 @@ void MultiAceDevicePanel::sys_color_changed()
 {
     m_btn_refresh->Rescale();
     m_btn_preflight->Rescale();
+    apply_colours();
     rebuild(); // the cards take the theme's colours
     Refresh();
 }
@@ -473,6 +506,7 @@ MultiAcePreflightPanel::MultiAcePreflightPanel(wxWindow* parent) : wxPanel(paren
                                         "the print once you confirm it."));
     top->Add(m_placeholder, 0, wxEXPAND | wxALL, FromDIP(16));
     SetSizer(top);
+    apply_preflight_colours(this, m_title, m_placeholder);
     m_btn_reload->Enable(false);
     m_btn_browser->Enable(false);
 
@@ -528,6 +562,7 @@ void MultiAcePreflightPanel::on_new_window(wxWebViewEvent& evt)
 
 void MultiAcePreflightPanel::sys_color_changed()
 {
+    apply_preflight_colours(this, m_title, m_placeholder);
     m_btn_reload->Rescale();
     m_btn_browser->Rescale();
     Refresh();

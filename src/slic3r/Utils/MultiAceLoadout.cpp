@@ -223,15 +223,33 @@ double number_of(const json& j, const char* key, double fallback)
     return v != nullptr && v->is_number() ? v->get<double>() : fallback;
 }
 
-// A unit's dryer as the printer words it: a string, a {state|status} record, or a running flag. Empty when off or not
-// reported.
+// What head `head` holds now, from a record naming ace_index (or ace) and slot. Anything else is left alone.
+void take_head_source(Loadout& out, int head, const json& e)
+{
+    Loadout::Head* info = head_info(out, head);
+    if (info == nullptr || !e.is_object())
+        return;
+    const int a  = int_of_any(e, { "ace_index", "ace" }, -1);
+    const int sl = int_of_any(e, { "slot", "slot_index" }, -1);
+    if (tool_for_slot(a, sl) >= 0) {
+        info->loaded_ace  = a;
+        info->loaded_slot = sl;
+    }
+}
+
+// A unit's dryer as the printer words it: "dryer" (LOADOUT_API) or "dryer_status" (the engine's status object), a
+// string, a {state|status} record, or a running flag. Empty when off or not reported.
 std::string dryer_of(const json& unit)
 {
-    const json* d = member(unit, "dryer");
+    const char* key = member(unit, "dryer") != nullptr ? "dryer" : "dryer_status";
+    const json* d   = member(unit, key);
     if (d == nullptr)
         return {};
-    if (d->is_string())
-        return text_of(unit, "dryer");
+    if (d->is_string()) {
+        const std::string t = text_of(unit, key);
+        const std::string l = boost::to_lower_copy(t);
+        return (l == "off" || l == "idle" || l == "stop" || l == "stopped") ? std::string() : t;
+    }
     if (d->is_boolean())
         return d->get<bool>() ? std::string("on") : std::string();
     if (d->is_object()) {
@@ -431,6 +449,7 @@ bool parse_loadout(const std::string& livedata_body, const std::string& state_bo
                     unit.humidity    = number_of(*a, "humidity", -1.);
                     unit.temperature = number_of(*a, "temp", -1.);
                     unit.dryer       = dryer_of(*a);
+                    unit.name        = text_of(*a, "unit_name");
                     const bool  unit_off =
                         (conn != nullptr && conn->is_boolean() && !conn->get<bool>()) ||
                         (out.connected_known && std::find(out.connected_aces.begin(), out.connected_aces.end(), ace) == out.connected_aces.end());
@@ -479,6 +498,10 @@ bool parse_loadout(const std::string& livedata_body, const std::string& state_bo
                     }
                 }
             }
+            // What each head holds, as the engine's status object words it: head_source {"0": {ace_index, slot} | null}.
+            if (const json* hs = member(st, "head_source"))
+                for (const auto& [head, e] : indexed_items(*hs))
+                    take_head_source(out, head, *e);
             // Side-feeder heads as the dashboard lists them.
             if (const json* heads = member(st, "toolheads")) {
                 for (const auto& [pos, h] : indexed_items(*heads)) {
@@ -489,15 +512,11 @@ bool parse_loadout(const std::string& livedata_body, const std::string& state_bo
                     const int   head   = int_of_any(*h, { "idx", "index", "head" }, pos);
                     if (own)
                         take_head(out.tools, *h, head);
-                    // What the head holds now, when the dashboard says (Device tab only).
-                    if (Loadout::Head* info = head_info(out, head)) {
-                        const int a  = int_of_any(*h, { "ace", "loaded_ace", "source_ace" }, -1);
-                        const int sl = int_of_any(*h, { "slot", "loaded_slot", "source_slot" }, -1);
-                        if (tool_for_slot(a, sl) >= 0) {
-                            info->loaded_ace  = a;
-                            info->loaded_slot = sl;
-                        }
-                    }
+                    // What the head holds now (Device tab only). LOADOUT_API lists toolheads[] without naming its
+                    // keys: read the engine status object's names (head_source: ace_index, slot) and the plain ones.
+                    take_head_source(out, head, *h);
+                    if (const json* src = member(*h, "source"); src != nullptr && src->is_object())
+                        take_head_source(out, head, *src);
                 }
             }
         }

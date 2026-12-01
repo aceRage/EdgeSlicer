@@ -53,7 +53,9 @@ public:
     void msw_rescale();
 
 private:
-    void on_address_changed();
+    // `remember`: the person chose the address (it becomes [multiace] host), not the candidate list.
+    void on_address_changed(bool remember);
+    void apply_colours();
     void on_result(int generation, const MultiAce::DeviceRead& result);
     void rebuild();
     void set_status(const wxString& text);
@@ -69,6 +71,8 @@ private:
     MultiAce::DeviceView                    m_view;
     MultiAce::InboxStatus                   m_inbox;
     wxTimer                                 m_timer;
+    std::string                             m_signature; // what the cards were last drawn from (view_signature)
+    std::vector<wxStaticText*>              m_labels;    // header labels that follow the theme
 
     wxComboBox*       m_address { nullptr };
     wxStaticText*     m_status { nullptr };

@@ -1,6 +1,7 @@
 #include "MultiAceDevice.hpp"
 
 #include <algorithm>
+#include <sstream>
 
 namespace Slic3r {
 namespace MultiAce {
@@ -37,6 +38,23 @@ DeviceRead read_device(const std::string& origin, const Transport& transport, co
     return d;
 }
 
+std::string view_signature(const DeviceView& v, const InboxStatus& inbox)
+{
+    std::ostringstream o;
+    o << v.mode << '|' << v.version << '|' << v.display_index_base << '|' << int(inbox.kind) << ':' << inbox.name;
+    for (const UnitCard& u : v.units) {
+        o << "|U" << u.ace << ',' << u.connected << ',' << u.protocol << ',' << int(u.humidity + 0.5) << ',' << u.dryer << ','
+          << u.name;
+        for (const SlotCell& c : u.slots)
+            o << ";S" << c.slot << ',' << int(c.state) << ',' << int(c.source) << ',' << c.material << ',' << c.colour << ','
+              << c.brand << ',' << c.subtype << ',' << c.status;
+    }
+    for (const HeadRow& h : v.heads)
+        o << "|H" << h.head << ',' << int(h.feed) << ',' << h.ace << ',' << h.nozzle << ',' << h.material << ',' << h.colour << ','
+          << h.loaded_ace << ',' << h.loaded_slot;
+    return o.str();
+}
+
 int display_index(int index, int display_index_base) { return index + std::clamp(display_index_base, 0, 1); }
 
 bool open_preflight_after_send(const std::string& setting) { return setting != "0" && setting != "false"; }
@@ -69,6 +87,7 @@ DeviceView make_view(const Loadout& loadout)
             card.humidity    = info->humidity;
             card.temperature = info->temperature;
             card.dryer       = info->dryer;
+            card.name        = info->name;
         }
         bool any_slot = false;
         for (int s = 0; s < SLOTS_PER_ACE; ++s) {

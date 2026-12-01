@@ -77,6 +77,7 @@ struct UnitCard
     double                humidity { -1. }; // %, -1 not reported (only ACE 2 units report it)
     double                temperature { -1. };
     std::string           dryer;
+    std::string           name; // the person's name for the unit on the printer, may be empty
     std::vector<SlotCell> slots; // always SLOTS_PER_ACE, slot 0 first
 };
 
@@ -112,6 +113,10 @@ struct DeviceView
 // The tab's content from a loadout. A unit gets a card when the printer lists it (state or connected_aces) or reports
 // any of its slots; a printer that lists none at all gets no cards.
 DeviceView make_view(const Loadout& loadout);
+
+// A text that changes whenever anything the tab draws changes (the view and the inbox): the tab redraws only then, so
+// the 10 s refresh does not rebuild an unchanged tab.
+std::string view_signature(const DeviceView& view, const InboxStatus& inbox);
 
 // What the person reads for a 0-based index ("1" for 0 with a display base of 1).
 int display_index(int index, int display_index_base);
