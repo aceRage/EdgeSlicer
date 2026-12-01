@@ -44,6 +44,7 @@ private:
     void reveal(const std::string& key);
     void run(const std::string& key);
     void clear_unsandboxed(const std::string& key);
+    void set_lan_access(const std::string& key, bool allowed);
     void stub(const std::string& text);
 
     struct RunState

@@ -433,8 +433,9 @@ struct JournalSession
 struct WinState
 {
     PSID                         sid     = nullptr;
-    PSID                         cap_sid = nullptr;
-    SID_AND_ATTRIBUTES           cap_attr{};
+    // Network capability SIDs (internetClient, privateNetworkClientServer), LocalFree'd on release.
+    std::vector<PSID>               cap_sids;
+    std::vector<SID_AND_ATTRIBUTES> cap_attrs;
     SECURITY_CAPABILITIES        caps{};
     LPPROC_THREAD_ATTRIBUTE_LIST attr_list = nullptr;
     SECURITY_ATTRIBUTES          pipe_sa{};
@@ -1528,10 +1529,11 @@ void release_win_handles()
         ::FreeSid(g_win.sid);
         g_win.sid = nullptr;
     }
-    if (g_win.cap_sid) {
-        ::LocalFree(g_win.cap_sid);
-        g_win.cap_sid = nullptr;
-    }
+    for (PSID cap : g_win.cap_sids)
+        if (cap)
+            ::LocalFree(cap);
+    g_win.cap_sids.clear();
+    g_win.cap_attrs.clear();
     if (g_win.pipe_acl) {
         ::LocalFree(g_win.pipe_acl);
         g_win.pipe_acl = nullptr;
@@ -1986,26 +1988,40 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         }
     }
 
+    // One capability SID per network grant: internetClient for a network grant, and
+    // privateNetworkClientServer only when the user allowed this plugin on the local network.
     SID_AND_ATTRIBUTES* cap_ptr = nullptr;
     DWORD               cap_n   = 0;
-    if (spec.allow_network && p_DeriveCaps) {
+    for (const std::string& cap_name : sandbox_network_capability_names(spec)) {
+        if (!p_DeriveCaps)
+            break;
+        const std::wstring wide(cap_name.begin(), cap_name.end());
         PSID* group_sids = nullptr;
         DWORD group_n    = 0;
         PSID* cap_sids   = nullptr;
         DWORD cap_count  = 0;
-        if (p_DeriveCaps(L"internetClient", &group_sids, &group_n, &cap_sids, &cap_count) && cap_count > 0) {
-            g_win.cap_sid             = cap_sids[0];
-            g_win.cap_attr.Sid        = cap_sids[0];
-            g_win.cap_attr.Attributes = SE_GROUP_ENABLED;
-            cap_ptr                   = &g_win.cap_attr;
-            cap_n                     = 1;
+        if (p_DeriveCaps(wide.c_str(), &group_sids, &group_n, &cap_sids, &cap_count) && cap_count > 0) {
+            g_win.cap_sids.push_back(cap_sids[0]);
             for (DWORD i = 1; i < cap_count; ++i)
                 ::LocalFree(cap_sids[i]);
             ::LocalFree(cap_sids);
             for (DWORD i = 0; i < group_n; ++i)
                 ::LocalFree(group_sids[i]);
             ::LocalFree(group_sids);
+        } else if (cap_name == "privateNetworkClientServer") {
+            // Never hand out less than the user chose silently: log it (the helper still starts).
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer: could not derive the " << cap_name << " capability SID";
         }
+    }
+    for (PSID cap : g_win.cap_sids) {
+        SID_AND_ATTRIBUTES attr{};
+        attr.Sid        = cap;
+        attr.Attributes = SE_GROUP_ENABLED;
+        g_win.cap_attrs.push_back(attr);
+    }
+    if (!g_win.cap_attrs.empty()) {
+        cap_ptr = g_win.cap_attrs.data();
+        cap_n   = DWORD(g_win.cap_attrs.size());
     }
 
     g_win.caps.AppContainerSid = sid;
@@ -2144,6 +2160,42 @@ std::vector<std::string> win_granted_paths_for_testing()
     for (const DirGrant& g : g_win.grants)
         out.push_back(g.path);
     return out;
+}
+
+bool win_process_has_capability_for_testing(void* process, const std::string& capability_name)
+{
+    resolve_apis();
+    if (process == nullptr || !p_DeriveCaps)
+        return false;
+    const std::wstring wide(capability_name.begin(), capability_name.end());
+    PSID* group_sids = nullptr;
+    DWORD group_n    = 0;
+    PSID* cap_sids   = nullptr;
+    DWORD cap_count  = 0;
+    if (!p_DeriveCaps(wide.c_str(), &group_sids, &group_n, &cap_sids, &cap_count) || cap_count == 0)
+        return false;
+    bool   found = false;
+    HANDLE token = nullptr;
+    if (::OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &token)) {
+        DWORD size = 0;
+        ::GetTokenInformation(token, TokenCapabilities, nullptr, 0, &size);
+        if (size > 0) {
+            std::vector<unsigned char> buffer(size);
+            if (::GetTokenInformation(token, TokenCapabilities, buffer.data(), size, &size)) {
+                const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+                for (DWORD i = 0; i < groups->GroupCount && !found; ++i)
+                    found = ::EqualSid(groups->Groups[i].Sid, cap_sids[0]) != FALSE;
+            }
+        }
+        ::CloseHandle(token);
+    }
+    for (DWORD i = 0; i < cap_count; ++i)
+        ::LocalFree(cap_sids[i]);
+    ::LocalFree(cap_sids);
+    for (DWORD i = 0; i < group_n; ++i)
+        ::LocalFree(group_sids[i]);
+    ::LocalFree(group_sids);
+    return found;
 }
 
 std::wstring win_current_package_sid_string_for_testing() { return sid_to_string(g_win.sid); }

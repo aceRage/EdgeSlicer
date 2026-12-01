@@ -44,6 +44,9 @@ struct PluginView
     bool in_process_pipeline{false};
     // Phase 8: the user chose "Run anyway" when the OS sandbox could not be applied.
     bool running_unsandboxed{false};
+    // Owner 2026-12-01: the user's local-network decision for this plugin version: "allowed",
+    // "denied", or "" (not asked yet: default deny).
+    std::string lan_access;
     // Phase 3: Home > Plugins Run. Empty, "running", "success", or "failure".
     std::string run_state;
     std::string run_message;

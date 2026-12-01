@@ -39,12 +39,25 @@ struct UnsandboxedOverride
     std::string sha256;
 };
 
+// Owner 2026-12-01: a plugin may talk to devices on the local network only when the user allowed
+// it. One decision per plugin, bound to the plugin version it was made for: an update asks again.
+// Kept in trust.json (the helper cannot read it), never on the plugin's own sidecar.
+struct LanDecision
+{
+    std::string plugin_key;
+    std::string version;
+    bool        allowed{false};
+};
+
+enum class LanAccess { Unknown, Allowed, Denied };
+
 struct TrustStore
 {
     std::vector<Publisher>           shipped_publishers;
     std::vector<Publisher>           user_publishers;
     std::vector<Pin>                 pins;
     std::vector<UnsandboxedOverride> unsandboxed;
+    std::vector<LanDecision>         lan;
     bool                             user_file_corrupt{false};
 };
 
@@ -137,6 +150,14 @@ bool is_unsandboxed(const std::string& plugin_key, const std::string& sha256);
 bool is_unsandboxed(const std::string& plugin_key); // hashes the installed tree; false if missing
 bool allow_unsandboxed(const std::string& plugin_key, const std::string& sha256, std::string& error);
 bool clear_unsandboxed(const std::string& plugin_key, std::string& error);
+
+// Local-network access (Windows: the helper also gets privateNetworkClientServer). Unknown when
+// no decision exists for this exact version (never asked, or the plugin was updated since), and
+// on a corrupt trust.json (fail closed: never Allowed). Default deny.
+LanAccess lan_access(const std::string& plugin_key, const std::string& version);
+bool      set_lan_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
+// Forget the decision: the next first use asks again.
+bool      clear_lan_access(const std::string& plugin_key, std::string& error);
 
 bool is_hash_pinned(const TrustStore& store, const std::string& plugin_key, const std::string& sha256);
 bool plugin_key_has_different_pin(const TrustStore& store, const std::string& plugin_key, const std::string& sha256);

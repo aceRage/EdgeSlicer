@@ -128,6 +128,9 @@ public:
     // later job with the same key is not cancelled.
     void cancel(const std::string& plugin_key);
     void unload(const std::string& plugin_key);
+    // Stops the plugin's helper (live or parked) after any request it is running, so the next use
+    // starts a new one with the current grants. Used when a grant is taken back (local network).
+    void drop_helper(const std::string& plugin_key);
     bool has_active_run(const std::string& plugin_key) const;
 
     // SIGKILL / TerminateProcess the child. The next execute respawns.

@@ -449,11 +449,29 @@ struct PluginHostClient::Impl
         return ok;
     }
 
-    bool ensure_started_locked(std::unique_lock<std::mutex>& io, const SandboxSpec& spec, std::string& error, bool allow_prompt = true)
+    bool ensure_started_locked(std::unique_lock<std::mutex>& io, const SandboxSpec& requested_spec, std::string& error, bool allow_prompt = true)
     {
         if (stopping.load(std::memory_order_acquire)) {
             error = "plugin host is shutting down";
             return false;
+        }
+        // Local network (owner 2026-12-01): a plugin whose network grants name a local-network
+        // host is asked about once per version, at its first use, before its helper starts.
+        // Background work never asks; without a stored Allow the helper gets no LAN capability.
+        SandboxSpec spec = requested_spec;
+        if (!spec.allow_lan && spec.lan_wanted && allow_prompt && !spec.plugin_key.empty() &&
+            plugin_trust::lan_access(spec.plugin_key, spec.plugin_version) == plugin_trust::LanAccess::Unknown) {
+            io.unlock();
+            std::string lan_error;
+            const bool  lan_allowed = request_lan_access(spec.plugin_key, spec.plugin_version, lan_error);
+            io.lock();
+            if (!lan_error.empty())
+                BOOST_LOG_TRIVIAL(info) << "plugin " << spec.plugin_key << ": " << lan_error;
+            if (stopping.load(std::memory_order_acquire)) {
+                error = "plugin host is shutting down";
+                return false;
+            }
+            spec.allow_lan = lan_allowed;
         }
         const std::string current_data = Slic3r::data_dir();
         const std::string current_res  = Slic3r::resources_dir();
@@ -1731,6 +1749,24 @@ void PluginHostClient::unload(const std::string& plugin_key)
         i.ensure_worker_locked();
         i.cv.notify_one();
     }
+}
+
+void PluginHostClient::drop_helper(const std::string& plugin_key)
+{
+    if (plugin_key.empty())
+        return;
+    Impl& i         = impl();
+    auto  job       = std::make_shared<Job>();
+    job->kind       = Job::Kind::Unload;
+    job->plugin_key = plugin_key;
+    std::lock_guard<std::mutex> lock(i.state_mutex);
+    if (i.stopping.load(std::memory_order_acquire))
+        return;
+    // Unlike unload(), also while a run is active: the queue runs this after it, and the plugin's
+    // next request imports it again in a fresh helper.
+    i.queue.push_back(job);
+    i.ensure_worker_locked();
+    i.cv.notify_one();
 }
 
 void PluginHostClient::cancel(const std::string& plugin_key)

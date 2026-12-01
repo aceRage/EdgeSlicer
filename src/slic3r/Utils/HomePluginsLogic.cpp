@@ -39,6 +39,7 @@ json plugin_card(const PluginView& view)
     card["trust"]               = view.trust; // Phase 5: host fills Signed / Approved locally / Untrusted
     card["in_process_pipeline"] = view.in_process_pipeline;
     card["running_unsandboxed"] = view.running_unsandboxed;
+    card["lan_access"]          = (view.lan_access == "allowed" || view.lan_access == "denied") ? view.lan_access : "";
     card["can_run"]             = false;
     card["run_state"]   = (view.run_state == "running" || view.run_state == "success" || view.run_state == "failure") ? view.run_state : "";
     card["run_message"] = sanitize_run_message(view.run_message);
