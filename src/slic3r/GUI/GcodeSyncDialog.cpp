@@ -153,7 +153,7 @@ std::vector<FieldStatus> printer_fields(const std::string &printer)
     if (parent == nullptr || !parent->is_system)
         return {};
     const Preset &edited = printers.get_edited_preset();
-    return GcodeSync::check_config(edited.name == printer ? edited.config : preset->config, *parent, history());
+    return GcodeSync::check_config(edited.name == printer ? edited.config : preset->config, *parent, history(), &preset->gcode_bases);
 }
 
 std::vector<std::pair<std::string, std::vector<FieldStatus>>> scan_all()
@@ -252,6 +252,59 @@ void notify_at_startup()
                     printer = to_review[size_t(pick.GetSelection())];
                 }
                 review(wxGetApp().mainframe, printer);
+            });
+            return true;
+        });
+}
+
+void notify_loaded_project()
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr || wxGetApp().plater() == nullptr)
+        return;
+    std::vector<FieldStatus> fields  = GcodeSync::check_loaded_project(bundle->printers, history());
+    const std::string        printer = bundle->printers.get_selected_preset().name;
+    fields.erase(std::remove_if(fields.begin(), fields.end(), [&printer](const FieldStatus &st) { return is_kept(printer, st); }),
+                 fields.end());
+    BOOST_LOG_TRIVIAL(info) << "G-code sync: project loaded on " << printer << ", " << fields.size()
+                            << " machine G-code fields behind the system printer";
+    if (fields.empty())
+        return;
+
+    wxString list;
+    for (const FieldStatus &st : fields) {
+        if (!list.empty())
+            list += ", ";
+        list += field_label(st.key) + " (" +
+                (st.state == State::Stale ? _L("an earlier system text") : _L("edited, the system text changed since")) + ")";
+    }
+    const std::string text = into_u8(
+        format_wxstr(_L("This project's printer G-code is older than the G-code EdgeSlicer ships for %1%: %2%. The project keeps "
+                        "its own G-code; compare it, or use Printer settings > Machine G-code to update it."),
+                     from_u8(printer), list));
+    wxGetApp().plater()->get_notification_manager()->push_notification(
+        NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel, text, _u8L("Compare"),
+        [fields, printer](wxEvtHandler *) {
+            // Not from inside the notification's own render/click pass. The texts are the ones the project had.
+            wxGetApp().CallAfter([fields, printer] {
+                size_t pick = 0;
+                if (fields.size() > 1) {
+                    wxArrayString names;
+                    for (const FieldStatus &st : fields)
+                        names.Add(field_label(st.key));
+                    wxSingleChoiceDialog dlg(wxGetApp().mainframe, _L("Which G-code do you want to compare?"), _L("Project G-code"),
+                                             names);
+                    if (dlg.ShowModal() != wxID_OK)
+                        return;
+                    pick = size_t(dlg.GetSelection());
+                }
+                const FieldStatus &st    = fields[pick];
+                const wxString     title = field_label(st.key) + " - " + from_u8(printer);
+                if (st.state == State::UpdateAvailable)
+                    GcodeCompareDialog::show_three_way(wxGetApp().mainframe, title, st.base, st.user_text, st.parent_text);
+                else
+                    GcodeCompareDialog::show_two_way(wxGetApp().mainframe, title, st.user_text, st.parent_text, _L("Project"),
+                                                     _L("System G-code"));
             });
             return true;
         });

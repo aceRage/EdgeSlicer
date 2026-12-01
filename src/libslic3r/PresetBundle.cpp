@@ -1132,6 +1132,7 @@ PresetsConfigSubstitutions PresetBundle::load_user_presets(std::string user, For
         profile.mark("machine load_presets");
         // A copied printer's stored G-code that is an earlier system text follows its parent
         // (tests/design_printer_gcode_sync.md). In memory only.
+        this->printers.gcode_history = gcode_history; // the same history when a printer is saved
         gcode_sync_events = GcodeSync::apply_on_load(
             this->printers, gcode_history ? *gcode_history : GcodeSync::History::app(), gcode_sync_auto_apply_clean,
             [this](const std::string &printer, const std::string &key, const std::string &parent_text) {

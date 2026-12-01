@@ -178,6 +178,7 @@
 #include "Camera.hpp"
 #include "Mouse3DController.hpp"
 #include "Tab.hpp"
+#include "GcodeSyncDialog.hpp"
 #include "Jobs/OrientJob.hpp"
 #include "Jobs/ArrangeJob.hpp"
 #include "Jobs/FillBedJob.hpp"
@@ -15069,6 +15070,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             preset_bundle->load_config_model(filename.string(), std::move(config), file_version);
                             if (config_loaded_out != nullptr)
                                 *config_loaded_out = true;
+                            // Printer G-code sync (PR 2, D7): the project's machine G-code is an earlier system text or
+                            // an edit of one with an update. Warning only; not on a project-strip switch.
+                            if (!q->is_project_swap_loading())
+                                GcodeSyncUi::notify_loaded_project();
 
                             ConfigOption* bed_type_opt = preset_bundle->project_config.option("curr_bed_type");
                             if (bed_type_opt != nullptr) {

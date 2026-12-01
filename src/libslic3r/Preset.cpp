@@ -4,6 +4,8 @@
 #include "Exception.hpp"
 #include "LifecycleFire.hpp"
 #include "Preset.hpp"
+#include "PresetGcodeSync.hpp"
+#include <optional>
 #include "StartupProfile.hpp"
 #include "BambuFlowSupport.hpp"
 #include "ToolSlots.hpp"
@@ -710,6 +712,9 @@ Preset::Type Preset::get_type_from_string(std::string type_str)
 }
 
 
+// The .info key of a recorded G-code base (Preset::gcode_bases): "gcode_base_<key>".
+static const char *const GCODE_BASE_INFO_PREFIX = "gcode_base_";
+
 void Preset::load_info(const std::string& file)
 {
     try {
@@ -736,6 +741,12 @@ void Preset::load_info(const std::string& file)
             else if (v.first.compare("updated_time") == 0) {
                 std::string time = v.second.get_value<std::string>();
                 this->updated_time = std::atoll(time.c_str());
+            }
+            // Printer G-code sync: the shipped text each edited machine G-code field was based on.
+            else if (v.first.rfind(GCODE_BASE_INFO_PREFIX, 0) == 0 && v.first.size() > strlen(GCODE_BASE_INFO_PREFIX)) {
+                std::string hash = v.second.get_value<std::string>();
+                if (!hash.empty())
+                    this->gcode_bases[v.first.substr(strlen(GCODE_BASE_INFO_PREFIX))] = hash;
             }
         }
     }
@@ -773,6 +784,8 @@ void Preset::save_info(std::string file)
     c << "setting_id" << " = " << this->setting_id << std::endl;
     c << "base_id" << " = " << this->base_id << std::endl;
     c << "updated_time" << " = " << std::to_string(this->updated_time) << std::endl;
+    for (const auto &[key, hash] : this->gcode_bases)
+        c << GCODE_BASE_INFO_PREFIX << key << " = " << hash << std::endl;
 
     InstanceLock instance_lock(user_presets_lock_path());
     std::string  err;
@@ -3228,6 +3241,14 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
                                            ProjectPresetPrinters project_printers)
 {
     Preset curr_preset = _curr_preset ? *_curr_preset : m_edited_preset;
+    // Printer G-code sync (PR 2): the preset the edit started from, as saved, and its recorded G-code bases.
+    std::optional<DynamicPrintConfig> gcode_source_config;
+    const GcodeSync::BaseHashes       gcode_source_bases = curr_preset.gcode_bases;
+    if (m_type == Preset::TYPE_PRINTER) {
+        auto src = this->find_preset_internal(curr_preset.name);
+        if (src != m_presets.end() && src->name == curr_preset.name)
+            gcode_source_config = src->config;
+    }
     //BBS: add lock logic for sync preset in background
     std::string final_inherits;
     // Detaching an existing preset moves its file from the user folder into base/; the old copy is
@@ -3362,6 +3383,19 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
             this->get_selected_preset().base_id = parent_preset->setting_id;
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " base_id: " << parent_preset->setting_id;
         }
+    }
+    // Printer G-code sync (PR 2): record which shipped text each edited machine G-code field is based on (.info), so
+    // a later update merges from that exact text instead of the closest one. Only for copies of a system printer.
+    if (m_type == Preset::TYPE_PRINTER) {
+        Preset &saved_preset = this->get_selected_preset();
+        if (parent_preset != nullptr && parent_preset->is_system && !detach)
+            saved_preset.gcode_bases = GcodeSync::bases_on_save(saved_preset.config, *parent_preset,
+                                                                gcode_history ? *gcode_history : GcodeSync::History::app(),
+                                                                gcode_source_bases,
+                                                                gcode_source_config ? &*gcode_source_config : nullptr);
+        else
+            saved_preset.gcode_bases.clear();
+        m_edited_preset.gcode_bases = saved_preset.gcode_bases;
     }
     bool saved = false;
     if (parent_preset)
