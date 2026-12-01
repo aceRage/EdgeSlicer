@@ -241,7 +241,7 @@ std::string colour_of(const std::string& text_in)
 
 std::vector<ToolSlot> empty_tools()
 {
-    std::vector<ToolSlot> tools(size_t(TOOL_COUNT));
+    std::vector<ToolSlot> tools(static_cast<size_t>(TOOL_COUNT));
     for (int t = 0; t < TOOL_COUNT; ++t) {
         ToolSlot& r = tools[size_t(t)];
         r.tool      = t;
