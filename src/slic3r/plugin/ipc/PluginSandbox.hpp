@@ -221,7 +221,8 @@ bool win_build_pipe_security_descriptor(void* container_sid, void** out_sd, std:
 std::vector<std::string> win_granted_paths_for_testing();
 // True when the process (a HANDLE) runs with the named AppContainer capability (e.g.
 // "privateNetworkClientServer") in its token. Tests check the helper's grants with it.
-bool                     win_process_has_capability_for_testing(void* process, const std::string& capability_name);
+bool                     win_process_has_capability_for_testing(void* process, const std::string& capability_name,
+                                                                std::string* why = nullptr);
 std::wstring             win_current_package_sid_string_for_testing();
 // Last package SID from prepare. Survives close_parent_sandbox (current is cleared).
 std::wstring             win_last_package_sid_string_for_testing();

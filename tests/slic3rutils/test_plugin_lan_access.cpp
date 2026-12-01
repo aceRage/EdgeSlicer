@@ -250,8 +250,14 @@ TEST_CASE("LAN: a spawned helper's token has privateNetworkClientServer only whe
             const bool  spawned_ok = plugin_ipc::spawn_host(spawned.host, spec, error);
             INFO("spawn error: " << error);
             REQUIRE(spawned_ok);
-            CHECK(plugin_ipc::win_process_has_capability_for_testing(spawned.host.process, "internetClient"));
-            CHECK(plugin_ipc::win_process_has_capability_for_testing(spawned.host.process, "privateNetworkClientServer") == lan);
+            std::string why_internet, why_lan;
+            const bool  internet = plugin_ipc::win_process_has_capability_for_testing(spawned.host.process, "internetClient", &why_internet);
+            const bool  private_net =
+                plugin_ipc::win_process_has_capability_for_testing(spawned.host.process, "privateNetworkClientServer", &why_lan);
+            INFO("internetClient: " << why_internet);
+            INFO("privateNetworkClientServer: " << why_lan);
+            CHECK(internet);
+            CHECK(private_net == lan);
         }
     }
 }

@@ -2162,29 +2162,48 @@ std::vector<std::string> win_granted_paths_for_testing()
     return out;
 }
 
-bool win_process_has_capability_for_testing(void* process, const std::string& capability_name)
+bool win_process_has_capability_for_testing(void* process, const std::string& capability_name, std::string* why)
 {
-    resolve_apis();
-    if (process == nullptr || !p_DeriveCaps)
+    auto fail = [why](const std::string& text) {
+        if (why)
+            *why = text;
         return false;
+    };
+    resolve_apis();
+    if (process == nullptr)
+        return fail("no process handle");
+    if (!p_DeriveCaps)
+        return fail("DeriveCapabilitySidsFromName unavailable");
     const std::wstring wide(capability_name.begin(), capability_name.end());
     PSID* group_sids = nullptr;
     DWORD group_n    = 0;
     PSID* cap_sids   = nullptr;
     DWORD cap_count  = 0;
     if (!p_DeriveCaps(wide.c_str(), &group_sids, &group_n, &cap_sids, &cap_count) || cap_count == 0)
-        return false;
-    bool   found = false;
-    HANDLE token = nullptr;
-    if (::OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &token)) {
+        return fail("cannot derive " + capability_name + " (error " + std::to_string(::GetLastError()) + ")");
+    const std::wstring wanted = sid_to_string(cap_sids[0]);
+    std::string        seen;
+    bool               found = false;
+    HANDLE             token = nullptr;
+    if (!::OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &token)) {
+        seen = "OpenProcessToken failed (error " + std::to_string(::GetLastError()) + ")";
+    } else {
         DWORD size = 0;
         ::GetTokenInformation(token, TokenCapabilities, nullptr, 0, &size);
-        if (size > 0) {
+        if (size == 0) {
+            seen = "TokenCapabilities size query failed (error " + std::to_string(::GetLastError()) + ")";
+        } else {
             std::vector<unsigned char> buffer(size);
-            if (::GetTokenInformation(token, TokenCapabilities, buffer.data(), size, &size)) {
+            if (!::GetTokenInformation(token, TokenCapabilities, buffer.data(), size, &size)) {
+                seen = "TokenCapabilities failed (error " + std::to_string(::GetLastError()) + ")";
+            } else {
                 const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
-                for (DWORD i = 0; i < groups->GroupCount && !found; ++i)
-                    found = ::EqualSid(groups->Groups[i].Sid, cap_sids[0]) != FALSE;
+                seen               = std::to_string(groups->GroupCount) + " capabilities:";
+                for (DWORD i = 0; i < groups->GroupCount; ++i) {
+                    seen += " " + boost::nowide::narrow(sid_to_string(groups->Groups[i].Sid));
+                    if (::EqualSid(groups->Groups[i].Sid, cap_sids[0]))
+                        found = true;
+                }
             }
         }
         ::CloseHandle(token);
@@ -2195,6 +2214,8 @@ bool win_process_has_capability_for_testing(void* process, const std::string& ca
     for (DWORD i = 0; i < group_n; ++i)
         ::LocalFree(group_sids[i]);
     ::LocalFree(group_sids);
+    if (why)
+        *why = "wanted " + boost::nowide::narrow(wanted) + "; token: " + seen;
     return found;
 }
 
