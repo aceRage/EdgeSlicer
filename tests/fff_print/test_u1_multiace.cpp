@@ -208,11 +208,16 @@ TEST_CASE("U1 multiACE: guards", "[U1MultiAce]")
     }
     SECTION("twenty filaments are fine")
     {
+        // No tower: twenty tool changes a layer make one deeper than this plate has room for.
+        DynamicPrintConfig cfg = plate_config(PRINTER_MACE, 20);
+        cfg.set_deserialize_strict({ { "enable_prime_tower", "0" } });
         Model model;
         add_cubes(model, 20);
         Print print;
-        print.apply(model, plate_config(PRINTER_MACE, 20));
-        CHECK(print.validate().string.empty());
+        print.apply(model, cfg);
+        const std::string error = print.validate().string;
+        INFO(error);
+        CHECK(error.empty());
     }
     SECTION("mixed nozzle sizes")
     {
