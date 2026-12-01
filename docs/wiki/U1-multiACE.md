@@ -29,10 +29,24 @@ EdgeSlicer is not tested or supported by the multiACE author. multiACE is separa
 2. **Pick the profile:** in *Add/Remove printers* tick *Snapmaker U1 multiACE*, then select *Snapmaker U1 (0.4 nozzle) multiACE* as the printer.
 3. **Add filaments:** add one filament per colour you want. With one changer that is up to 8 filaments (T0 - T7), with two up to 12, with four up to 20 (the profile numbers 20 tools; how many of them multiACE can serve in one print depends on its mode and wiring, see its own guide). Give each filament the colour and material of the spool you plan to use; multiACE matches them to the loaded spools.
 4. **Paint or assign** the filaments as on any multi-colour printer, then slice. The preview and the prime tower work as usual; tools T4 and up appear as ordinary tool changes.
-5. **Send the file:**
-   - Recommended: **Export G-code** and upload it in the multiACE web page on the printer (`http://<printer address>/multiace/`). Its preflight matches the slicer's colours to the spools that are loaded, plans the swaps and starts the print. Always upload the file as EdgeSlicer exported it, not a file multiACE has already processed.
-   - With a print host (Moonraker) set up for the printer, *Send* uploads the plate as sliced; EdgeSlicer shows no slot table for this profile, because multiACE decides which spool serves each tool.
-   - The Snapmaker print dialog maps filaments to the four toolheads only. EdgeSlicer warns before using it with this profile.
+5. **Send the file:** press *Print* (or *Send*). For this profile EdgeSlicer opens **Send to multiACE**:
+   - **Printer address**: the printer's IP address or host name. EdgeSlicer fills in the address you used last time, the U1 the Device tab is connected to, or a U1 from the printer list; pick another one from the list or type it. A cloud address is refused (multiACE is reached on your network only). No password or key is sent.
+   - **File name**: always a `.gcode` name.
+   - **Send to multiACE** puts the plate's G-code, as sliced, in multiACE's inbox on the printer. When it is accepted EdgeSlicer shows a notice with the link **Open multiACE preflight** (`http://<printer address>/multiace/`). There multiACE matches the filaments to the loaded spools, plans the swaps and starts the print once you confirm it. Nothing prints before that.
+   - multiACE keeps **one file waiting** at a time: the newest upload replaces any file that is still waiting. If you close the preflight without printing, send the plate again.
+   - **Send all plates** sends the current plate only, for the same reason.
+   - **Snapmaker print dialog** opens the normal Snapmaker send instead. It maps filaments to the four toolheads only and skips multiACE's preflight, so use it for plates that use T0 - T3 only, or a U1 without multiACE.
+   - Without EdgeSlicer's send you can still **Export G-code** and upload the file in the multiACE web page yourself. Always use the file as EdgeSlicer exported it, not a file multiACE has already processed.
+
+### When the send does not go through
+
+| Message | What it means |
+|---|---|
+| There is no multiACE slicer inbox at ... | The printer answered, but not with multiACE's inbox: multiACE is not installed, or its version is too old to take files from a slicer. Install or update multiACE (see its own guide), or export the G-code and upload it by hand. EdgeSlicer asks the printer first, so the file is not uploaded in this case. |
+| multiACE refused the file ... | The name, its extension or the file is not valid (for example an empty file). Slice again and send. |
+| multiACE has already processed this file ... | The file came from multiACE, not from EdgeSlicer. Slice the plate and send it again. The printer's own explanation is shown under the message. |
+| The file is too large for the multiACE inbox | The size limit is a multiACE setting on the printer (see multiACE's guide). The printer's explanation is shown under the message. |
+| Could not reach multiACE at ... | No answer from that address: check that the printer is on, the address is right and the computer is on the same network. |
 
 ## Limits / notes
 
@@ -46,4 +60,4 @@ EdgeSlicer is not tested or supported by the multiACE author. multiACE is separa
 | Inserting a single swap by hand | Without this profile you can still put `ACE_SWAP_HEAD HEAD=<0-3> ACE=<0-3> SLOT=<0-3>` in *Insert custom G-code* at a layer, as multiACE's own guide describes. |
 | TPU and other flexible filaments | Follow multiACE's own notes; flexible filaments need a head without a changer. |
 
-Not done yet (later steps): sending straight to the multiACE inbox from EdgeSlicer, and reading the loaded spools from the printer into the filament list.
+Not done yet (a later step): reading the loaded spools from the printer into the filament list.
