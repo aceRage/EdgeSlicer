@@ -47,6 +47,8 @@ struct PluginView
     // Owner 2026-12-01: the user's local-network decision for this plugin version: "allowed",
     // "denied", or "" (not asked yet: default deny).
     std::string lan_access;
+    // Owner 2026-12-01 (localhost relay): the same for services on this computer.
+    std::string localhost_access;
     // Phase 3: Home > Plugins Run. Empty, "running", "success", or "failure".
     std::string run_state;
     std::string run_message;

@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -24,6 +25,9 @@ struct HostCall
     // Which helper process asked (a new number per spawn). Windows a hosted plugin opens are
     // tagged with it, so their events never reach a later helper.
     std::uint64_t  helper_generation = 0;
+    // True once EdgeSlicer cancelled the request this call belongs to (or is shutting down). A
+    // host call that waits on something outside EdgeSlicer (the localhost relay) polls it.
+    std::function<bool()> cancelled;
 };
 
 struct HostResult

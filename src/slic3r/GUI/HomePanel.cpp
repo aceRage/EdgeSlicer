@@ -737,6 +737,9 @@ void HomePanel::send_init()
     s["lan_allowed"]          = _u8L("Local network allowed");
     s["lan_allow"]            = _u8L("Allow local network access");
     s["lan_revoke"]           = _u8L("Revoke local network access");
+    s["localhost_allowed"]    = _u8L("Localhost allowed");
+    s["localhost_allow"]      = _u8L("Allow localhost access");
+    s["localhost_revoke"]     = _u8L("Revoke localhost access");
     s["host_fallback"]        = _u8L("The plugin helper (edge-plugin-host) is missing or not signed, so plugins do not run. Reinstall EdgeSlicer.");
     s["plugin_deleted"]       = _u8L("Plugin deleted.");
 #endif

@@ -58,6 +58,8 @@ struct TrustStore
     std::vector<Pin>                 pins;
     std::vector<UnsandboxedOverride> unsandboxed;
     std::vector<LanDecision>         lan;
+    // Owner 2026-12-01 (localhost relay): services on this computer, same shape as lan.
+    std::vector<LanDecision>         localhost;
     bool                             user_file_corrupt{false};
 };
 
@@ -158,6 +160,20 @@ LanAccess lan_access(const std::string& plugin_key, const std::string& version);
 bool      set_lan_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
 // Forget the decision: the next first use asks again.
 bool      clear_lan_access(const std::string& plugin_key, std::string& error);
+
+// Localhost (owner 2026-12-01, option 2): services on this computer, reached through EdgeSlicer's
+// relay because Windows AppContainer blocks loopback even with the LAN capability. Same rules as
+// the LAN decision: per plugin and version, Unknown on a corrupt file, default deny. Stored in
+// trust.json next to the LAN list ("localhost").
+LanAccess localhost_access(const std::string& plugin_key, const std::string& version);
+bool      set_localhost_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
+bool      clear_localhost_access(const std::string& plugin_key, std::string& error);
+
+// The two network decisions share one implementation.
+enum class NetworkScope { Lan, Localhost };
+LanAccess network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version);
+bool      set_network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
+bool      clear_network_access(NetworkScope scope, const std::string& plugin_key, std::string& error);
 
 bool is_hash_pinned(const TrustStore& store, const std::string& plugin_key, const std::string& sha256);
 bool plugin_key_has_different_pin(const TrustStore& store, const std::string& plugin_key, const std::string& sha256);

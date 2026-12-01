@@ -1,4 +1,5 @@
 #include "PluginHostChild.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include "PluginIpcChannel.hpp"
 #include "PluginIpcProtocol.hpp"
@@ -403,6 +404,12 @@ ExecutionResult run_layer_geometry(const nlohmann::json& msg, std::string& error
 
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
 {
+    // A message box waits on the person, not on EdgeSlicer.
+    return call_host(method, args, method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms);
+}
+
+nlohmann::json call_host(const std::string& method, const nlohmann::json& args, int timeout)
+{
     nlohmann::json request = {
         {"type", k_type_host_call},
         {"method", method},
@@ -410,9 +417,7 @@ nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
         {"capability", PluginAuditManager::instance().current_capability()},
         {"args", args},
     };
-    // A message box waits on the person, not on EdgeSlicer.
-    const int            timeout = method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms;
-    const nlohmann::json reply   = rpc_roundtrip(std::move(request), timeout);
+    const nlohmann::json reply = rpc_roundtrip(std::move(request), timeout);
     if (reply.value("type", std::string()) != k_type_host_result)
         throw std::runtime_error("unexpected host RPC reply");
     if (!reply.value("ok", false))
@@ -586,6 +591,16 @@ int run_child(Channel& channel)
         std::string packages_error;
         if (!PythonInterpreter::instance().add_shared_packages_to_sys_path(packages_error))
             child_diag("shared packages not on sys.path: " + packages_error);
+    }
+
+    // Localhost relay (owner 2026-12-01): only for a plugin the user allowed localhost for.
+    // EdgeSlicer checks every relayed request again; this only routes them.
+    if (spec.allow_localhost) {
+        std::string shim_error;
+        if (install_localhost_shim(spec.relay_hosts, shim_error))
+            child_diag("localhost relay shim installed");
+        else
+            child_diag("localhost relay shim not installed: " + shim_error);
     }
 
     nlohmann::json hello_ok = {{"type", k_type_hello_ok},

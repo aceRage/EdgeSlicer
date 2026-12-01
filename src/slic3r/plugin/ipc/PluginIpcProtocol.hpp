@@ -196,6 +196,8 @@ void set_in_child_process();
 
 // Child-only: RPC a host method back to Edge. Throws std::runtime_error on denial or transport failure.
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args = nlohmann::json::object());
+// Same, waiting at most timeout_ms for EdgeSlicer's answer (the localhost relay passes the request's own timeout).
+nlohmann::json call_host(const std::string& method, const nlohmann::json& args, int timeout_ms);
 
 // Child-only: Edge-side audit decision for a filesystem event.
 AuditDecision rpc_audit_check(const std::string& event_name,

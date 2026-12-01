@@ -64,6 +64,17 @@ struct SandboxSpec
     bool                     lan_wanted    = false;
     // Version the LAN decision is bound to (descriptor version). Not sent to the helper.
     std::string              plugin_version;
+    // Owner 2026-12-01 (option 2): services on this computer, reached through EdgeSlicer's HTTP
+    // relay (PluginLocalhostRelay.hpp). Only for a plugin the user allowed (per plugin and version,
+    // trust.json "localhost"). The helper installs the Python shim when set; EdgeSlicer checks
+    // every request again. Part of the spec equality, so a change restarts the helper.
+    bool                     allow_localhost  = false;
+    // The plugin's network grants name localhost, 127.0.0.0/8, ::1 or this PC's own address: the
+    // first use asks when no decision exists yet. Not sent to the helper.
+    bool                     localhost_wanted = false;
+    // This PC's own addresses at spawn, so the helper's shim also relays them (only with
+    // allow_localhost). Not part of the spec equality: a stale list only means a direct attempt.
+    std::vector<std::string> relay_hosts;
     bool                     allow_exec    = false;
     // Parent-gated EDGE_PLUGIN_SANDBOX_SEATBELT_PROBE. Carried in hello so the child can apply
     // the labelled probe without honouring raw env (that would be reachable in release).
@@ -119,6 +130,8 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b);
 enum class NetworkTargetKind { Internet, Lan, Loopback, Invalid };
 NetworkTargetKind sandbox_network_target_kind(const std::string& target);
 bool              permissions_want_lan(const PluginPermissions& permissions);
+// The grants name localhost / 127.0.0.0/8 / ::1 or this PC's own address (relay_is_this_computer).
+bool              permissions_want_localhost(const PluginPermissions& permissions);
 
 // The AppContainer network capabilities a helper for this spec gets (Windows): internetClient
 // when the plugin holds a network grant, privateNetworkClientServer only when allow_lan.
@@ -282,5 +295,11 @@ void set_lan_consent_prompt_for_testing(LanConsentPrompt prompt);
 // this version; a stored Allow/Deny is returned without a dialog.
 bool request_lan_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error);
 std::string lan_consent_message(const std::string& plugin_name);
+
+// Localhost consent (owner 2026-12-01, option 2): "<plugin> wants to talk to services on this
+// computer (localhost)". Same rules as the LAN question; its own seam.
+void        set_localhost_consent_prompt_for_testing(LanConsentPrompt prompt);
+bool        request_localhost_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error);
+std::string localhost_consent_message(const std::string& plugin_name);
 
 } // namespace Slic3r::plugin_ipc
