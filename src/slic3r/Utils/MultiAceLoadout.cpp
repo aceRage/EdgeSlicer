@@ -206,6 +206,49 @@ void take_head(std::vector<ToolSlot>& tools, const json& e, int fallback_head)
         row.brand = text_of(e, "brand");
 }
 
+int head_index_of(const json& e, int fallback_head)
+{
+    return e.is_number_integer() ? e.get<int>() : int_of_any(e, { "head", "idx", "index" }, fallback_head);
+}
+
+Loadout::Head* head_info(Loadout& out, int head)
+{
+    return (head >= 0 && size_t(head) < out.heads.size()) ? &out.heads[size_t(head)] : nullptr;
+}
+
+// A number field; `fallback` for anything else.
+double number_of(const json& j, const char* key, double fallback)
+{
+    const json* v = member(j, key);
+    return v != nullptr && v->is_number() ? v->get<double>() : fallback;
+}
+
+// A unit's dryer as the printer words it: a string, a {state|status} record, or a running flag. Empty when off or not
+// reported.
+std::string dryer_of(const json& unit)
+{
+    const json* d = member(unit, "dryer");
+    if (d == nullptr)
+        return {};
+    if (d->is_string())
+        return text_of(unit, "dryer");
+    if (d->is_boolean())
+        return d->get<bool>() ? std::string("on") : std::string();
+    if (d->is_object()) {
+        std::string s = text_of_any(*d, { "state", "status" });
+        if (s.empty()) {
+            const json* on = member(*d, "active");
+            if (on == nullptr)
+                on = member(*d, "running");
+            if (on != nullptr && on->is_boolean() && on->get<bool>())
+                s = "on";
+        }
+        const std::string l = boost::to_lower_copy(s);
+        return (l == "off" || l == "idle" || l == "stop" || l == "stopped") ? std::string() : s;
+    }
+    return {};
+}
+
 } // namespace
 
 int tool_for_slot(int ace, int slot)
@@ -303,6 +346,8 @@ bool parse_loadout(const std::string& livedata_body, const std::string& state_bo
 {
     out       = Loadout();
     out.tools = empty_tools();
+    out.units.assign(size_t(ACE_COUNT), Loadout::Unit());
+    out.heads.assign(size_t(HEAD_COUNT), Loadout::Head());
 
     const json live = json::parse(livedata_body, nullptr, false);
     if (live.is_discarded() || !live.is_object())
@@ -344,11 +389,24 @@ bool parse_loadout(const std::string& livedata_body, const std::string& state_bo
     }
     // Heads with a spool of their own: hand-fed (multi mode) and side-feeder heads (head mode).
     if (const json* manual = member(ctx, "manual_heads"))
-        for (const auto& [i, e] : indexed_items(*manual))
+        for (const auto& [i, e] : indexed_items(*manual)) {
             take_head(out.tools, *e, manual->is_object() ? i : -1);
+            if (Loadout::Head* h = head_info(out, head_index_of(*e, manual->is_object() ? i : -1)))
+                h->manual = true;
+        }
     if (const json* feeders = member(ctx, "feeders"))
-        for (const auto& [i, e] : indexed_items(*feeders))
+        for (const auto& [i, e] : indexed_items(*feeders)) {
             take_head(out.tools, *e, feeders->is_object() ? i : -1);
+            if (Loadout::Head* h = head_info(out, head_index_of(*e, feeders->is_object() ? i : -1)))
+                h->feeder = true;
+        }
+    // Head mode wiring: head -> unit (not the reverse).
+    if (const json* ha = member(ctx, "head_ace"))
+        for (const auto& [head, value] : indexed_items(*ha))
+            if (Loadout::Head* h = head_info(out, head); h != nullptr && value->is_number_integer()) {
+                const int ace = value->get<int>();
+                h->ace        = (ace >= 0 && ace < ACE_COUNT) ? ace : -1;
+            }
 
     // The dashboard state: how each identity was established, brands, and the hints.
     if (!state_body.empty()) {
@@ -365,6 +423,14 @@ bool parse_loadout(const std::string& livedata_body, const std::string& state_bo
                     if (ace < 0 || ace >= ACE_COUNT)
                         continue;
                     const json* conn = member(*a, "connected");
+                    Loadout::Unit& unit = out.units[size_t(ace)];
+                    unit.listed         = true;
+                    if (conn != nullptr && conn->is_boolean())
+                        unit.connected = conn->get<bool>() ? 1 : 0;
+                    unit.protocol    = text_of(*a, "protocol");
+                    unit.humidity    = number_of(*a, "humidity", -1.);
+                    unit.temperature = number_of(*a, "temp", -1.);
+                    unit.dryer       = dryer_of(*a);
                     const bool  unit_off =
                         (conn != nullptr && conn->is_boolean() && !conn->get<bool>()) ||
                         (out.connected_known && std::find(out.connected_aces.begin(), out.connected_aces.end(), ace) == out.connected_aces.end());
@@ -377,6 +443,7 @@ bool parse_loadout(const std::string& livedata_body, const std::string& state_bo
                             continue;
                         const ToolSlot::Source src    = source_of(text_of(*s, "source"));
                         const std::string      status = text_of_any(*s, { "state", "status" });
+                        row->status                   = boost::to_lower_copy(status);
                         if (row->loaded) {
                             // A known slot: say how it is known, and fill what livedata does not carry.
                             if (src == ToolSlot::Source::Rfid || src == ToolSlot::Source::Override)
@@ -419,8 +486,18 @@ bool parse_loadout(const std::string& livedata_body, const std::string& state_bo
                     const json* manual = member(*h, "manual");
                     const bool  own    = (feeder != nullptr && feeder->is_boolean() && feeder->get<bool>()) ||
                                      (manual != nullptr && manual->is_boolean() && manual->get<bool>());
+                    const int   head   = int_of_any(*h, { "idx", "index", "head" }, pos);
                     if (own)
-                        take_head(out.tools, *h, int_of_any(*h, { "idx", "index", "head" }, pos));
+                        take_head(out.tools, *h, head);
+                    // What the head holds now, when the dashboard says (Device tab only).
+                    if (Loadout::Head* info = head_info(out, head)) {
+                        const int a  = int_of_any(*h, { "ace", "loaded_ace", "source_ace" }, -1);
+                        const int sl = int_of_any(*h, { "slot", "loaded_slot", "source_slot" }, -1);
+                        if (tool_for_slot(a, sl) >= 0) {
+                            info->loaded_ace  = a;
+                            info->loaded_slot = sl;
+                        }
+                    }
                 }
             }
         }
