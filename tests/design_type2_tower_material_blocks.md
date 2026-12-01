@@ -431,7 +431,7 @@ Owner go 2026-11-30 to lift the v1 fallback. Branch `feat/type2-blocks-localz`. 
 - **Reserve slots** (`plan_local_z_reserve()`): Print plans none today (no caller), so there is nothing to band.
 - **Local-Z with "No sparse layers".** Export skips a layer whose nominal results hold only the shell, but still lays its Local-Z purges. The band fills and the substrate walk would be wrong on such layers. Not needed for the U1 (off by default).
 
-**Estimate.** Not changed. Like the unbanded Type 2 estimate, it does not count Local-Z changes, so a plan that purges one filament twice per layer can make the sliced tower deeper than the pre-slice estimate. The sliced depth replaces it after slicing. The Ratio slice test checks that the estimate still covers the one-change-per-layer case.
+**Estimate.** Not changed. Like the unbanded Type 2 estimate, it does not count Local-Z changes, so a plan that purges one filament twice per layer can make the sliced tower deeper than the pre-slice estimate. The sliced depth replaces it after slicing. On the Ratio slice test (PLA + PETG row, 10 mm cube, 4 mm) the plain tower is 26 mm deep and the banded one 28 mm, against a 20 mm estimate: the estimate already understated Local-Z towers before this change. Counting Local-Z changes in the estimate is an open owner question (arrange clearance), not part of this PR.
 
 **Tooltip.** Mixed colour sublayer changes are banded, except with "No sparse layers (beta)".
 
@@ -439,4 +439,4 @@ Owner go 2026-11-30 to lift the v1 fallback. Branch `feat/type2-blocks-localz`. 
 - planned Ratio plans (rectangle and rib; Local-Z only, and Local-Z then nominal): purges in their bands, bands stable, fills pure, no slow rows;
 - a Local-Z purge onto another material's fill starts slowly;
 - one category, the key off, and no sparse layers with Local-Z each give today's tower;
-- a real mixed colour sublayer slice (PLA + PETG on two heads): PLA and PETG purges never share Y, and the estimate covers the tower. PLA + PLA: only the config line changes.
+- a real mixed colour sublayer slice (PLA + PETG on two heads): PLA and PETG purges never share Y, and banding costs at most a quarter more depth than the plain tower. PLA + PLA: only the config line changes.
