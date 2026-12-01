@@ -633,6 +633,8 @@ public:
 	}
 	float 				 elapsed_time() const { return m_elapsed_time; }
     float                get_and_reset_used_filament_length() { float temp = m_used_filament_length; m_used_filament_length = 0.f; return temp; }
+    // Edge (flush into the tower): the filament extruded so far, without resetting it.
+    float                used_filament_length() const { return m_used_filament_length; }
 
 	// Extrude with an explicitely provided amount of extrusion.
 	WipeTowerWriter& extrude_explicit(float x, float y, float e, float f = 0.f, bool record_length = false, bool limit_volumetric_flow = true)
@@ -2316,7 +2318,11 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
         }
     const float wipe_length  = planned != nullptr ? planned->wipe_length : 0.f;
     const float wipe_depth   = planned != nullptr ? planned->required_depth - planned->nozzle_change_depth : 0.f;
-    const float purge_volume = planned != nullptr ? planned->purge_volume : 0.f;
+    float       purge_volume = planned != nullptr ? planned->purge_volume : 0.f;
+    // Edge (flush into the tower): a change the tower has no plan for purges its whole flush at the chute.
+    if (m_flush_into_tower && planned == nullptr)
+        purge_volume = flush_fallback(old_tool, new_tool);
+    const bool flush_on_tower = planned != nullptr && planned->tower_flush_volume > 0.f;
 
     // Bambu Studio 2.9.1 tool_change_new(): a change onto another nozzle starts with the outgoing filament's nozzle
     // change, unless that filament's extruder is past its printable height on its last layer. On a
@@ -2338,7 +2344,13 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     WipeTowerBlock *block = get_block_by_category(get_block_key(new_tool, int(m_cur_layer_id)), false);
     if (block == nullptr) {
         assert(false);
-        return ToolChangeResult();
+        ToolChangeResult unplanned;
+        // Edge (flush into the tower): nothing goes on the tower, so the chute keeps the whole flush.
+        if (flush_on_tower)
+            unplanned.purge_volume = purge_volume + planned->tower_flush_volume;
+        else if (m_flush_into_tower)
+            unplanned.purge_volume = purge_volume;
+        return unplanned;
     }
     m_cur_block = block;
     box_coordinates cleaning_box(Vec2f(m_perimeter_width, block->cur_depth), m_wipe_tower_width - 2 * m_perimeter_width, wipe_depth);
@@ -2402,8 +2414,15 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     const bool reheats_after_cooling = !first_layer && !at_interface && !solid_toolchange;
     if (at_interface)
         interface_before_wipe(writer, *planned);
+    const float filament_before_wipe = writer.used_filament_length();
     toolchange_wipe_new(writer, cleaning_box, wipe_length, solid_toolchange, reheats_after_cooling,
                         !nozzle_change_result.gcode.empty());
+    // Edge (flush into the tower): what the purge really laid (the rows stop where the box ends), and the part of the
+    // flush it did not lay goes back to the chute.
+    if (flush_on_tower) {
+        const float laid = (writer.used_filament_length() - filament_before_wipe) * m_filpar[new_tool].filament_area;
+        purge_volume += chute_flush_remainder(planned->tower_prime_volume, planned->tower_flush_volume, laid);
+    }
     if (at_interface)
         interface_after_wipe(writer, *planned);
     writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n");
@@ -4177,6 +4196,27 @@ void WipeTower::plan_toolchange(float z_par, float layer_height_par, unsigned in
     tool_change.nozzle_change = nozzle_change;
     replan_toolchange(tool_change, layer_height_par, -1);
     m_plan.back().tool_changes.push_back(tool_change);
+}
+
+void WipeTower::plan_toolchange_flush(float z_par, float layer_height_par, unsigned int old_tool, unsigned int new_tool,
+                                      float prime_volume, float flush_volume, const NozzleChangePlan &nozzle_change)
+{
+    const bool   same_layer = !m_plan.empty() && m_plan.back().z + WT_EPSILON >= z_par;
+    const size_t planned    = same_layer ? m_plan.back().tool_changes.size() : 0;
+    plan_toolchange(z_par, layer_height_par, old_tool, new_tool, prime_volume + flush_volume, 0.f, nozzle_change);
+    if (m_plan.empty() || m_plan.back().tool_changes.size() <= planned)
+        return; // not planned: tool_change_new() gives the chute the fallback flush
+    WipeTowerInfo::ToolChange &tc = m_plan.back().tool_changes.back();
+    tc.tower_flush_volume         = flush_volume;
+    tc.tower_prime_volume         = prime_volume;
+}
+
+float WipeTower::chute_flush_remainder(float prime_volume, float flush_volume, float laid_volume)
+{
+    if (flush_volume <= 0.f)
+        return 0.f;
+    const float missing = std::clamp(prime_volume + flush_volume - laid_volume, 0.f, flush_volume);
+    return missing < 1.f ? 0.f : missing;
 }
 
 // Bambu Studio set_toolchange() (Orca #10780 / #14685): whole purge lines at the new filament's block gap, plus
