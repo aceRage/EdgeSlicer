@@ -3883,8 +3883,17 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
     // Edge (material blocks): the bands replace plan_tower()'s depths; a rib tower is squared from their depth
     // and re-planned at the square width below, then banded again (the two passes of Type 1's plan_tower_new).
     m_blocks_active = material_blocks_wanted();
-    if (m_blocks_active)
+    if (m_blocks_active) {
+        // D6: plan the Local-Z changes with the nominal changes' ramming rule (set_toolchange(): ram only when
+        // toolchange_Unload() will), as the rib re-plan below does too. plan_local_z_toolchange() also reserves ram rows
+        // when the printer's ramming is on and the filament does not ram; in a split those rows would sit in the old band
+        // unlaid. Only banded towers: the plain tower keeps today's Local-Z plan.
+        for (size_t idx = 0; idx < m_plan.size(); ++idx)
+            for (auto &toolchange : m_plan[idx].local_z_tool_changes)
+                toolchange = set_toolchange(toolchange.old_tool, toolchange.new_tool, m_plan[idx].height, toolchange.wipe_volume,
+                                            idx == m_first_layer_idx);
         plan_material_blocks();
+    }
 
     if (m_wall_type == int(WipeTowerWallType::wtwRib)) {
         float square_width = align_ceil(std::sqrt(std::fabs(m_wipe_tower_depth * m_wipe_tower_width)), m_perimeter_width);

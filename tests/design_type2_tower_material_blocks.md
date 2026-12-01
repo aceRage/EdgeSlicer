@@ -426,6 +426,7 @@ Owner go 2026-11-30 to lift the v1 fallback. Branch `feat/type2-blocks-localz`. 
 - **Wall gaps, stagger, interface.** Unchanged: Local-Z changes have no wall gap and no stagger (`tc_idx_in_normal == size_t(-1)`), and they are never an interface, on the plain tower as on the banded one.
 - **D8 substrate.** The substrate walk takes the Local-Z changes in order with the nominal ones. Each reads the cells under its first row and leaves its ram, wipe and fill on top. A Local-Z purge onto another material's fill starts slowly (D5), like a nominal one. `material_blocks_substrates()` lists the Local-Z changes first.
 - **Final purge.** The last filament is the layer's last change, Local-Z or nominal.
+- **Ramming rule.** On a banded tower the Local-Z changes are re-planned with `set_toolchange()`, the nominal rule (ram only when `toolchange_Unload()` will), before the band plan. `plan_local_z_toolchange()` also reserves ram rows when the printer's ramming is on and the filament does not ram, which would leave unlaid rows in a split's old band. The rib re-plan already did this for every tower. The plain (key off) tower keeps `plan_local_z_toolchange()`'s plan, so its G-code does not change.
 
 **Still today's tower (logged).**
 - **Reserve slots** (`plan_local_z_reserve()`): Print plans none today (no caller), so there is nothing to band.

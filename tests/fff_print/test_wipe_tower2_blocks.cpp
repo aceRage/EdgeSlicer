@@ -1733,6 +1733,28 @@ TEST_CASE("Material blocks (D6): a Local-Z purge on another material's fill star
     require_purges_in_bands(t, { 100, 300 });
 }
 
+TEST_CASE("Material blocks (D6): Local-Z changes reserve band depth with the nominal ramming rule", "[WipeTower2][Blocks][LocalZ]")
+{
+    // A toolchanger with the printer's ramming on and a PLA that does not ram: plan_local_z_toolchange() alone would reserve
+    // PLA ram rows that toolchange_Unload() never lays. Banded, a Local-Z plan is planned as the same changes made nominal.
+    DynamicPrintConfig cfg = toolchanger_config({ "PLA", "PETG" }, true);
+    cfg.set_deserialize_strict({ { "enable_filament_ramming", "1" }, { "filament_multitool_ramming", "0,1" } });
+    const LocalZPlan plan  = ratio_plan(8);
+    const Tower      lz    = build_with_local_z(cfg, plan.lz, plan.orders);
+    const Tower      nom   = build(cfg, alternating(8));
+    REQUIRE(lz.wt->material_blocks_active());
+    REQUIRE(nom.wt->material_blocks_active());
+    const std::vector<WipeTower2::MaterialBand> b_lz = lz.wt->material_bands(), b_nom = nom.wt->material_bands();
+    REQUIRE(b_lz.size() == b_nom.size());
+    for (size_t b = 0; b < b_lz.size(); ++b) {
+        CAPTURE(b, b_lz[b].category, b_lz[b].y_min, b_lz[b].y_max, b_nom[b].y_min, b_nom[b].y_max);
+        REQUIRE(b_lz[b].category == b_nom[b].category);
+        REQUIRE_THAT(b_lz[b].y_min, WithinAbs(b_nom[b].y_min, 1e-4f));
+        REQUIRE_THAT(b_lz[b].y_max, WithinAbs(b_nom[b].y_max, 1e-4f));
+    }
+    require_purges_in_bands(lz, { 100, 300 });
+}
+
 namespace {
 
 // MixedFilamentManager's auto-generated pairs are a process-wide switch: off for a test, restored after it.
@@ -1747,10 +1769,13 @@ struct BlocksAutoGenerateOff
 // The toolchanger above with a mixed colour sublayer row of filaments 1 and 2 (30 % of 2), as
 // test_mixed_sublayer_slice.cpp's tower case sets it up. The row's two heads are separate nozzles, so a Ratio layer's
 // pass changes are planned on the Type 2 tower as Local-Z tool changes. The row is filament types.size() + 1.
-DynamicPrintConfig sublayer_tower_config(const std::vector<std::string> &types, bool blocks)
+// wall / stagger: the U1 ships a rib wall with staggered purge starts.
+DynamicPrintConfig sublayer_tower_config(const std::vector<std::string> &types, bool blocks, const char *wall = "rectangle",
+                                         bool stagger = false)
 {
     const size_t       n      = types.size();
-    DynamicPrintConfig config = toolchanger_config(types, blocks);
+    DynamicPrintConfig config = toolchanger_config(types, blocks, wall);
+    config.set_key_value("wipe_tower_stagger_toolchange_start", new ConfigOptionBool(stagger));
     config.option<ConfigOptionFloats>("filament_diameter")->values = std::vector<double>(n, 1.75);
     config.option<ConfigOptionFloats>("nozzle_diameter")->values   = std::vector<double>(n, 0.4);
     config.option<ConfigOptionFloats>("min_layer_height")->values  = std::vector<double>(n, 0.04);
@@ -1844,6 +1869,39 @@ size_t local_z_results(const WipeTowerData &data)
     return n;
 }
 
+size_t count_of_text(const std::string &text, const std::string &what)
+{
+    size_t n = 0;
+    for (size_t pos = text.find(what); pos != std::string::npos; pos = text.find(what, pos + what.size()))
+        ++n;
+    return n;
+}
+
+// Export lays every tower tool change it was given: each result's "; CP TOOLCHANGE START" blocks (a Local-Z result whose
+// filament sequence does not match what export asks for is dropped with a "sequence mismatch" warning and becomes a bare
+// tool change with no purge, and its band fills go with it) show up in the G-code as many times as in the results.
+void require_export_lays_every_tower_change(const WipeTowerData &data, const std::string &gcode)
+{
+    const std::string mark = "; CP TOOLCHANGE START";
+    size_t            nominal = 0, local_z = 0, other = 0, final_n = 0;
+    for (const auto &layer : data.tool_changes)
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            nominal += count_of_text(tcr.gcode, mark);
+    for (const auto &layer : data.local_z_tool_changes)
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            local_z += count_of_text(tcr.gcode, mark);
+    if (data.priming)
+        for (const WipeTower::ToolChangeResult &tcr : *data.priming)
+            other += count_of_text(tcr.gcode, mark);
+    if (data.final_purge)
+        final_n = count_of_text(data.final_purge->gcode, mark);
+    const size_t in_gcode = count_of_text(gcode, mark);
+    CAPTURE(nominal, local_z, other, final_n, in_gcode);
+    REQUIRE(local_z > 0);
+    CHECK(in_gcode >= nominal + local_z + other);
+    CHECK(in_gcode <= nominal + local_z + other + final_n);
+}
+
 bool has_banded_local_z(const WipeTowerData &data)
 {
     for (const auto &layer : data.local_z_tool_changes)
@@ -1872,6 +1930,8 @@ TEST_CASE("Material blocks (D6): slicing mixed colour sublayer cubes", "[WipeTow
         REQUIRE(on.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
         REQUIRE(off.find("; CP TOOLCHANGE MATERIAL BAND") == std::string::npos);
         REQUIRE(has_banded_local_z(d_on));
+        require_export_lays_every_tower_change(d_on, on);
+        require_export_lays_every_tower_change(d_off, off);
 
         // Every PLA purge and every PETG purge, beads included, on its own side of the tower: the bands do not meet.
         // Without the key they share the tower.
@@ -1898,12 +1958,39 @@ TEST_CASE("Material blocks (D6): slicing mixed colour sublayer cubes", "[WipeTow
         REQUIRE(local_z_results(d_on) > 0);
         REQUIRE(local_z_results(d_off) == local_z_results(d_on));
         REQUIRE(on.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+        require_export_lays_every_tower_change(d_on, on);
+        require_export_lays_every_tower_change(d_off, off);
         std::map<int, YRange> r_on = purge_y_ranges(d_on, { 100, 100, 300 }), r_off = purge_y_ranges(d_off, { 100, 100, 300 });
         REQUIRE(r_on[100].n > 0);
         REQUIRE(r_on[300].n > 0);
         CAPTURE(r_on[100].lo, r_on[100].hi, r_on[300].lo, r_on[300].hi, r_off[100].lo, r_off[100].hi, r_off[300].lo, r_off[300].hi);
         CHECK(ranges_apart(r_on[100], r_on[300]));
         CHECK_FALSE(ranges_apart(r_off[100], r_off[300]));
+    }
+    SECTION("U1 shape (rib wall, staggered purge starts): a PLA + PLA row next to a PETG cube, then a PLA + PETG row")
+    {
+        for (const bool two_type_row : { false, true }) {
+            CAPTURE(two_type_row);
+            const std::vector<std::string> types = two_type_row ? std::vector<std::string>{ "PLA", "PETG" } :
+                                                                  std::vector<std::string>{ "PLA", "PLA", "PETG" };
+            const std::vector<int>         cats  = two_type_row ? std::vector<int>{ 100, 300 } : std::vector<int>{ 100, 100, 300 };
+            const int                      state = two_type_row ? 3 : 4, plain = two_type_row ? 0 : 3;
+            Print             print_on, print_off;
+            Model             model_on, model_off;
+            const std::string on  = slice_sublayer_cubes(print_on, model_on, sublayer_tower_config(types, true, "rib", true), state, plain);
+            const std::string off = slice_sublayer_cubes(print_off, model_off, sublayer_tower_config(types, false, "rib", true), state, plain);
+            const WipeTowerData &d_on = print_on.wipe_tower_data(), &d_off = print_off.wipe_tower_data();
+            REQUIRE(local_z_results(d_on) > 0);
+            REQUIRE(on.find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+            REQUIRE(off.find("; CP TOOLCHANGE MATERIAL BAND") == std::string::npos);
+            require_export_lays_every_tower_change(d_on, on);
+            require_export_lays_every_tower_change(d_off, off);
+            std::map<int, YRange> r_on = purge_y_ranges(d_on, cats);
+            REQUIRE(r_on[100].n > 0);
+            REQUIRE(r_on[300].n > 0);
+            CAPTURE(r_on[100].lo, r_on[100].hi, r_on[300].lo, r_on[300].hi);
+            CHECK(ranges_apart(r_on[100], r_on[300]));
+        }
     }
     SECTION("A PLA + PLA row: the key changes nothing but its config line")
     {
