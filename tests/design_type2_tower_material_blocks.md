@@ -400,10 +400,44 @@ Each print should be checked against the preview's tower depth.
 | D3 | Prism (full depth to last change) vs shrinking bands | **Prism** for v1; shrinking later if filament use matters. |
 | D4 | Category 0 (unknown type) | Its own band, as Type 1. |
 | D5 | Slow first row on a band whose substrate is another material | Yes, first-layer purge speed for that one row, the Type 1 contact analogue. |
-| D6 | Local-Z / mixed colour sublayer layers | v1 falls back to today's tower (no blocks); revisit with the sublayer owner. |
+| D6 | Local-Z / mixed colour sublayer layers | v1 fell back to today's tower; banded since the 2026-11-30 follow-up (§9), except reserve slots and no sparse layers. |
 | D7 | Wall/brim filament from the dominant category | No; keep `first_toolchange_to_nonsoluble`. |
 | D8 | Tower interface trigger against band substrate | Not in v1; follow-up if prints show weak band starts. |
 | D9 | Group a layer's tool changes by category to save rams/travel | No (changes tool order and object G-code). |
 | D10 | Expose `filament_adhesiveness_category` above Develop mode | Yes, comExpert, with the shared tooltip. |
 | D11 | May PR 1 ship in a release before PR 2? | Yes, for the U1 and other toolchangers. Blocks stay forced off for SEMM final purges and the sparse modes until PR 2. |
 | D12 | Key name / label | `wipe_tower_material_blocks`, "Separate materials". |
+
+## 9. Addendum (2026-11-30): D6, Local-Z / mixed colour sublayer plans
+
+Owner go 2026-11-30 to lift the v1 fallback. Branch `feat/type2-blocks-localz`. This section supersedes the D6 rows in the summary, §2.1, §6 and risk 7.
+
+**What a Local-Z change is on the tower.** `Print::_make_wipe_tower()` replays a layer's Ratio / Subdivide passes (`collect_local_z_wipe_tower_toolchanges()`) and plans each pass change with `plan_local_z_toolchange(wipe_tower_print_z, wipe_tower_layer_height, ...)`. So it is:
+- a **full tower-layer purge**, at the tower layer's own z and height. The sublayer Z heights never reach the tower, and there are no partial-height purges;
+- planned and laid **in front of** the layer's nominal changes: G-code export prints the Local-Z phase-b passes (and their tower results, `local_z_tool_changes`) before the nominal extruder loop;
+- planned with the same arithmetic as a nominal change (ram rows + wipe, `first_wipe_line`), and re-planned with it for a rib tower.
+
+**Mapping onto bands.**
+- **Order.** The band planner sees a layer's changes as Local-Z first, then nominal (`banded_changes()`). Categories, band depths, the prism, the split ram/wipe and the per-band cursors are all unchanged rules over that list. A Local-Z change gets its own cursor in its band like any other change.
+- **Band depth.** A band holds, per layer, every purge into it, Local-Z ones included. A Ratio row on two heads changes filament once per layer, so each band still takes one purge per layer, the same as a plain two-colour plate. A plan that loads a filament twice on one layer (A -> B -> A by Local-Z, then A -> B nominal) puts two purges in that band on that layer, and the band is that much deeper. No extra rule: the plain tower grows the same way.
+- **Results.** Local-Z results still go to `local_z_tool_changes` (WipeTowerIntegration matches them by start and new filament). Nominal results and the shell go to `tool_changes`, as on the unbanded tower.
+- **Fills (rule 1).** A band's own-category fill rides after the band's last purge on the layer, Local-Z or nominal. The start filament's fill, when nothing purges into its band on the layer, goes in front of the first Local-Z change (that filament is loaded only then).
+- **Shell (wall, brim, rule 2 fills).** After the first nominal change to a non-soluble filament, as today. With no such change, it goes in front of the first nominal change, or alone, by the filament the Local-Z changes leave loaded. This is where the unbanded tower merges `finish_layer()` too.
+- **Wall gaps, stagger, interface.** Unchanged: Local-Z changes have no wall gap and no stagger (`tc_idx_in_normal == size_t(-1)`), and they are never an interface, on the plain tower as on the banded one.
+- **D8 substrate.** The substrate walk takes the Local-Z changes in order with the nominal ones. Each reads the cells under its first row and leaves its ram, wipe and fill on top. A Local-Z purge onto another material's fill starts slowly (D5), like a nominal one. `material_blocks_substrates()` lists the Local-Z changes first.
+- **Final purge.** The last filament is the layer's last change, Local-Z or nominal.
+- **Ramming rule.** On a banded tower the Local-Z changes are re-planned with `set_toolchange()`, the nominal rule (ram only when `toolchange_Unload()` will), before the band plan. `plan_local_z_toolchange()` also reserves ram rows when the printer's ramming is on and the filament does not ram, which would leave unlaid rows in a split's old band. The rib re-plan already did this for every tower. The plain (key off) tower keeps `plan_local_z_toolchange()`'s plan, so its G-code does not change.
+
+**Still today's tower (logged).**
+- **Reserve slots** (`plan_local_z_reserve()`): Print plans none today (no caller), so there is nothing to band.
+- **Local-Z with "No sparse layers".** Export skips a layer whose nominal results hold only the shell, but still lays its Local-Z purges. The band fills and the substrate walk would be wrong on such layers. Not needed for the U1 (off by default).
+
+**Estimate.** Not changed. Like the unbanded Type 2 estimate, it does not count Local-Z changes, so a plan that purges one filament twice per layer can make the sliced tower deeper than the pre-slice estimate. The sliced depth replaces it after slicing. On the Ratio slice test (PLA + PETG row, 10 mm cube, 4 mm) the plain tower is 26 mm deep and the banded one 28 mm, against a 20 mm estimate: the estimate already understated Local-Z towers before this change. Counting Local-Z changes in the estimate is an open owner question (arrange clearance), not part of this PR.
+
+**Tooltip.** Mixed colour sublayer changes are banded, except with "No sparse layers (beta)".
+
+**Tests.** In `tests/fff_print/test_wipe_tower2_blocks.cpp`, tag `[LocalZ]`:
+- planned Ratio plans (rectangle and rib; Local-Z only, and Local-Z then nominal): purges in their bands, bands stable, fills pure, no slow rows;
+- a Local-Z purge onto another material's fill starts slowly;
+- one category, the key off, and no sparse layers with Local-Z each give today's tower;
+- a real mixed colour sublayer slice (PLA + PETG on two heads): PLA and PETG purges never share Y, and banding costs at most a quarter more depth than the plain tower. PLA + PLA: only the config line changes.

@@ -3883,8 +3883,17 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
     // Edge (material blocks): the bands replace plan_tower()'s depths; a rib tower is squared from their depth
     // and re-planned at the square width below, then banded again (the two passes of Type 1's plan_tower_new).
     m_blocks_active = material_blocks_wanted();
-    if (m_blocks_active)
+    if (m_blocks_active) {
+        // D6: plan the Local-Z changes with the nominal changes' ramming rule (set_toolchange(): ram only when
+        // toolchange_Unload() will), as the rib re-plan below does too. plan_local_z_toolchange() also reserves ram rows
+        // when the printer's ramming is on and the filament does not ram; in a split those rows would sit in the old band
+        // unlaid. Only banded towers: the plain tower keeps today's Local-Z plan.
+        for (size_t idx = 0; idx < m_plan.size(); ++idx)
+            for (auto &toolchange : m_plan[idx].local_z_tool_changes)
+                toolchange = set_toolchange(toolchange.old_tool, toolchange.new_tool, m_plan[idx].height, toolchange.wipe_volume,
+                                            idx == m_first_layer_idx);
         plan_material_blocks();
+    }
 
     if (m_wall_type == int(WipeTowerWallType::wtwRib)) {
         float square_width = align_ceil(std::sqrt(std::fabs(m_wipe_tower_depth * m_wipe_tower_width)), m_perimeter_width);
@@ -3967,8 +3976,8 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
             m_y_shift = (m_wipe_tower_depth - m_layer_info->depth - m_perimeter_width) / 2.f;
 
         if (m_blocks_active && size_t(m_layer_info - m_plan.begin()) <= m_block_last_layer) {
-            // Edge (material blocks): a banded layer (never has Local-Z changes, see material_blocks_wanted()).
-            generate_banded_layer(layer_result);
+            // Edge (material blocks): a banded layer, its Local-Z changes too (D6).
+            generate_banded_layer(layer_result, local_z_layer_result);
         } else {
             int idx = first_toolchange_to_nonsoluble(layer.tool_changes);
             WipeTower::ToolChangeResult finish_layer_tcr;
@@ -4022,24 +4031,38 @@ bool WipeTower2::material_blocks_wanted() const
         return false;
     std::vector<int> categories;
     bool             local_z   = false;
-    for (const WipeTowerInfo &layer : m_plan) {
-        if (!layer.local_z_tool_changes.empty() || layer.local_z_reserve_slot_count > 0)
-            local_z = true;
-        for (const WipeTowerInfo::ToolChange &tc : layer.tool_changes) {
+    bool             reserve   = false;
+    auto add_categories = [this, &categories](const std::vector<WipeTowerInfo::ToolChange> &changes) {
+        for (const WipeTowerInfo::ToolChange &tc : changes) {
             for (size_t tool : {tc.old_tool, tc.new_tool}) {
                 const int category = tool < m_filpar.size() ? m_filpar[tool].category : 0;
                 if (std::find(categories.begin(), categories.end(), category) == categories.end())
                     categories.push_back(category);
             }
         }
+    };
+    for (const WipeTowerInfo &layer : m_plan) {
+        if (!layer.local_z_tool_changes.empty())
+            local_z = true;
+        if (layer.local_z_reserve_slot_count > 0)
+            reserve = true;
+        // D6: a layer's Local-Z (mixed colour sublayer) changes come first, as generate() lays them.
+        add_categories(layer.local_z_tool_changes);
+        add_categories(layer.tool_changes);
     }
     // One category: nothing to separate, today's tower.
     if (categories.size() < 2)
         return false;
-    // The v1 fallback (D6): today's tower, logged. PR 2 bands the sparse layer modes, SEMM, the final purge and
-    // per-object towers.
-    if (local_z) {
-        BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks not used: Local-Z / mixed colour sublayer tool changes";
+    // D6 (follow-up): Local-Z tool changes are banded like the nominal ones (generate_banded_layer()). Two cases keep
+    // today's tower, logged: Local-Z reserve slots (mini purges placed at export; Print plans none today), and Local-Z
+    // changes with no sparse layers (export lays a layer's Local-Z purges but not its shell when the layer has no nominal
+    // change, which the band fills and the D8 substrate walk do not model).
+    if (reserve) {
+        BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks not used: Local-Z reserve slots";
+        return false;
+    }
+    if (local_z && m_sparse_layers_skipped) {
+        BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks not used: Local-Z / mixed colour sublayer tool changes with no sparse layers";
         return false;
     }
     BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks: " << categories.size() << " categories";
@@ -4050,13 +4073,15 @@ void WipeTower2::plan_material_blocks()
 {
     m_block_last_layer = 0;
     for (size_t li = 0; li < m_plan.size(); ++li)
-        if (!m_plan[li].tool_changes.empty())
+        if (!m_plan[li].tool_changes.empty() || !m_plan[li].local_z_tool_changes.empty())
             m_block_last_layer = li;
 
     std::vector<WipeTowerBands::Layer> layers(m_block_last_layer + 1);
     for (size_t li = 0; li <= m_block_last_layer; ++li) {
         WipeTowerInfo &layer = m_plan[li];
-        for (WipeTowerInfo::ToolChange &tc : layer.tool_changes) {
+        // D6: the layer's Local-Z changes, then its nominal ones (banded_changes()), each a full tower-layer purge.
+        for (WipeTowerInfo::ToolChange *tc_ptr : banded_changes(layer)) {
+            WipeTowerInfo::ToolChange &tc = *tc_ptr;
             WipeTowerBands::Change change;
             change.old_category   = m_filpar[tc.old_tool].category;
             change.new_category   = m_filpar[tc.new_tool].category;
@@ -4092,9 +4117,12 @@ void WipeTower2::plan_material_blocks()
     // ends with its last tool change: otherwise the unload keeps today's place (m_block_final_band = -1).
     m_block_final_band = -1;
     size_t last_tool   = m_filpar.size();
-    for (const WipeTowerInfo &layer : m_plan)
+    for (const WipeTowerInfo &layer : m_plan) {
+        if (!layer.local_z_tool_changes.empty())
+            last_tool = layer.local_z_tool_changes.back().new_tool;
         if (!layer.tool_changes.empty())
             last_tool = layer.tool_changes.back().new_tool;
+    }
     const bool final_band = m_block_last_layer + 1 == m_plan.size() && last_tool < m_filpar.size();
     if (final_band && final_purge_rams(last_tool)) {
         WipeTowerBands::Change change;
@@ -4119,10 +4147,10 @@ void WipeTower2::plan_material_blocks()
         m_block_local_start.push_back(lp.local_start);
         m_block_used.push_back(lp.used);
         m_block_layer_turned.push_back(lp.turned);
-        std::vector<WipeTowerInfo::ToolChange> &changes = m_plan[li].tool_changes;
+        const std::vector<WipeTowerInfo::ToolChange *> changes = banded_changes(m_plan[li]);
         for (size_t k = 0; k < changes.size(); ++k) {
-            changes[k].block_ram_y  = lp.placements[k].ram_cursor;
-            changes[k].block_wipe_y = lp.placements[k].wipe_cursor;
+            changes[k]->block_ram_y  = lp.placements[k].ram_cursor;
+            changes[k]->block_wipe_y = lp.placements[k].wipe_cursor;
         }
         // The prism (D3): every band at its full depth on every layer up to the last tool change.
         m_plan[li].depth = plan.total;
@@ -4143,18 +4171,47 @@ WipeTower::box_coordinates WipeTower2::band_fill_box(size_t layer_idx, size_t ba
     return WipeTower::box_coordinates(Vec2f(m_perimeter_width, y0), m_wipe_tower_width - 2 * m_perimeter_width, y1 - y0);
 }
 
-void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> &layer_result)
+std::vector<WipeTower2::WipeTowerInfo::ToolChange *> WipeTower2::banded_changes(WipeTowerInfo &layer)
+{
+    std::vector<WipeTowerInfo::ToolChange *> out;
+    out.reserve(layer.local_z_tool_changes.size() + layer.tool_changes.size());
+    for (WipeTowerInfo::ToolChange &tc : layer.local_z_tool_changes)
+        out.push_back(&tc);
+    for (WipeTowerInfo::ToolChange &tc : layer.tool_changes)
+        out.push_back(&tc);
+    return out;
+}
+
+std::vector<WipeTower2::WipeTowerInfo::ToolChange> WipeTower2::banded_change_list(const WipeTowerInfo &layer)
+{
+    if (layer.local_z_tool_changes.empty())
+        return layer.tool_changes;
+    std::vector<WipeTowerInfo::ToolChange> out = layer.local_z_tool_changes;
+    out.insert(out.end(), layer.tool_changes.begin(), layer.tool_changes.end());
+    return out;
+}
+
+void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> &layer_result,
+                                       std::vector<WipeTower::ToolChangeResult> &local_z_layer_result)
 {
     const WipeTowerInfo &layer = *m_layer_info;
     const size_t         li    = size_t(m_layer_info - m_plan.begin());
     const size_t         nb    = m_block_categories.size();
     auto band_of_tool = [this](size_t tool) { return block_band_of_tool(tool); };
 
+    // D6: a layer's Local-Z (mixed colour sublayer) changes are full purges on this tower layer, printed before its
+    // nominal ones (Local-Z phase-b runs before the nominal extruder loop). They take the first indices of `all`; with
+    // none, `all` is the nominal list and everything below is the PR 1 / PR 2 layer.
     const std::vector<WipeTowerInfo::ToolChange> &changes = layer.tool_changes;
-    const size_t t0         = changes.empty() ? m_current_tool : changes.front().old_tool;
+    const std::vector<WipeTowerInfo::ToolChange> &local_z = layer.local_z_tool_changes;
+    const std::vector<WipeTowerInfo::ToolChange>  all     = banded_change_list(layer);
+    const size_t nl         = local_z.size();
+    const size_t t0         = all.empty() ? m_current_tool : all.front().old_tool;
     const int    idx        = first_toolchange_to_nonsoluble(changes);
+    // fills_for() with this: no band's own fill (band_fill_after() gives change indices, -1 and -2), the rule 2 ones only.
+    constexpr int NO_OWN_FILL = -3;
 
-    const std::vector<int> fill_after = band_fill_after(changes, t0);
+    const std::vector<int> fill_after = band_fill_after(all, t0);
 
     // Rule 3 and today's soluble rule hold for every band; rule 2 fills solid under its own category's purge
     // on the next layer. PR 2: the next layer the tower lays (no sparse layers leaves out the layers without a tool
@@ -4167,9 +4224,9 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
     const WipeTowerInfo *next = next_idx < m_plan.size() ? &m_plan[next_idx] : nullptr;
     const bool                      base_solid  = (next != nullptr && layer_has_soluble_toolchange(*next)) || (first_layer && m_adhesion);
     auto purged_next = [&](size_t band) {
-        return next != nullptr && std::any_of(next->tool_changes.begin(), next->tool_changes.end(), [&](const WipeTowerInfo::ToolChange &tc) {
-                   return band_of_tool(tc.new_tool) == band;
-               });
+        auto into_band = [&](const WipeTowerInfo::ToolChange &tc) { return band_of_tool(tc.new_tool) == band; };
+        return next != nullptr && (std::any_of(next->tool_changes.begin(), next->tool_changes.end(), into_band) ||
+                                   std::any_of(next->local_z_tool_changes.begin(), next->local_z_tool_changes.end(), into_band));
     };
     auto fills_for = [&](int when, bool shell) {
         std::vector<BandFill> out;
@@ -4185,6 +4242,66 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         }
         return out;
     };
+    // The head comes in through the first change's wall gap (merge_tcr() keeps the fill's empty one).
+    auto merge_in_front = [](WipeTower::ToolChangeResult &front, WipeTower::ToolChangeResult &first) {
+        const bool  has_gap_entry = first.has_gap_entry;
+        const Vec2f gap_entry     = first.gap_entry;
+        first                     = merge_tcr(front, first);
+        first.force_travel        = true;
+        first.has_gap_entry       = has_gap_entry;
+        first.gap_entry           = gap_entry;
+    };
+
+    if (nl > 0) {
+        // D6, Local-Z first. The start filament fills its band's leftover before the first Local-Z change when nothing
+        // purges into that band on the layer (rule 1), in front of that change.
+        WipeTower::ToolChangeResult pre;
+        bool                        have_pre = false;
+        if (const std::vector<BandFill> fills = fills_for(-1, false); !fills.empty()) {
+            pre      = finish_layer_bands(fills, false);
+            have_pre = true;
+        }
+        // Each Local-Z change purges into its band at its cursor; a band whose last purge on the layer is this one gets
+        // its own-category fill right after it (rule 1), in the same tower block.
+        for (size_t k = 0; k < nl; ++k) {
+            m_slow_first_wipe_row           = !first_layer && local_z[k].block_slow_first_row;
+            WipeTower::ToolChangeResult tcr = emit_planned_tool_change(&local_z[k]);
+            m_slow_first_wipe_row           = false;
+            if (const std::vector<BandFill> fills = fills_for(int(k), false); !fills.empty()) {
+                WipeTower::ToolChangeResult fill = finish_layer_bands(fills, false);
+                tcr                              = merge_tcr(tcr, fill);
+            }
+            local_z_layer_result.emplace_back(std::move(tcr));
+        }
+        if (have_pre)
+            merge_in_front(pre, local_z_layer_result[0]);
+
+        // The wall, the brim and the rule 2 fills: after the nominal change idx, or, with none to a non-soluble filament,
+        // by the filament the Local-Z changes leave loaded, in front of the first nominal change (or alone), where the
+        // unbanded tower merges finish_layer() too.
+        WipeTower::ToolChangeResult shell;
+        const bool                  shell_first = idx == -1;
+        if (shell_first)
+            shell = finish_layer_bands(fills_for(NO_OWN_FILL, true), true);
+        for (size_t k = 0; k < changes.size(); ++k) {
+            m_slow_first_wipe_row           = !first_layer && changes[k].block_slow_first_row;
+            WipeTower::ToolChangeResult tcr = emit_planned_tool_change(&changes[k]);
+            m_slow_first_wipe_row           = false;
+            const bool is_shell             = int(k) == idx;
+            if (const std::vector<BandFill> fills = fills_for(int(nl + k), is_shell); is_shell || !fills.empty()) {
+                WipeTower::ToolChangeResult fill = finish_layer_bands(fills, is_shell);
+                tcr                              = merge_tcr(tcr, fill);
+            }
+            layer_result.emplace_back(std::move(tcr));
+        }
+        if (shell_first) {
+            if (layer_result.empty())
+                layer_result.emplace_back(std::move(shell));
+            else
+                merge_in_front(shell, layer_result[0]);
+        }
+        return;
+    }
 
     WipeTower::ToolChangeResult pre;
     bool                        have_pre = false;
@@ -4211,15 +4328,8 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
 
     if (layer_result.empty())
         layer_result.emplace_back(std::move(pre));
-    else if (have_pre) {
-        // The head comes in through the first change's wall gap (merge_tcr() keeps the fill's empty one).
-        const bool  has_gap_entry     = layer_result[0].has_gap_entry;
-        const Vec2f gap_entry         = layer_result[0].gap_entry;
-        layer_result[0]               = merge_tcr(pre, layer_result[0]);
-        layer_result[0].force_travel  = true;
-        layer_result[0].has_gap_entry = has_gap_entry;
-        layer_result[0].gap_entry     = gap_entry;
-    }
+    else if (have_pre)
+        merge_in_front(pre, layer_result[0]);
 }
 
 size_t WipeTower2::block_band_of_tool(size_t tool) const
@@ -4265,17 +4375,25 @@ void WipeTower2::plan_block_substrates()
 
     // The start tool, as generate() takes it.
     size_t current = 0;
-    for (const WipeTowerInfo &layer : m_plan)
+    for (const WipeTowerInfo &layer : m_plan) {
+        if (!layer.local_z_tool_changes.empty()) {
+            current = layer.local_z_tool_changes.front().old_tool;
+            break;
+        }
         if (!layer.tool_changes.empty()) {
             current = layer.tool_changes.front().old_tool;
             break;
         }
+    }
 
     for (size_t li = 0; li <= m_block_last_layer && li < m_plan.size(); ++li) {
-        std::vector<WipeTowerInfo::ToolChange> &changes = m_plan[li].tool_changes;
-        const size_t t0 = changes.empty() ? current : changes.front().old_tool;
+        // D6: the layer's Local-Z changes, then its nominal ones, as generate_banded_layer() lays them. A Local-Z change
+        // is a full tower-layer purge like any other: it reads the band under it and leaves its filament on top.
+        const std::vector<WipeTowerInfo::ToolChange *> changes = banded_changes(m_plan[li]);
+        const size_t nl = m_plan[li].local_z_tool_changes.size();
+        const size_t t0 = changes.empty() ? current : changes.front()->old_tool;
         if (!changes.empty())
-            current = changes.back().new_tool;
+            current = changes.back()->new_tool;
         // A layer the tower does not lay leaves the bands as they were (no sparse layers, sparse layer combination).
         if (!plan_layer_laid(li))
             continue;
@@ -4284,7 +4402,7 @@ void WipeTower2::plan_block_substrates()
 
         // What each wipe's first row lands on: the layer below's filament at the row's centre.
         for (size_t k = 0; k < changes.size(); ++k) {
-            WipeTowerInfo::ToolChange &tc = changes[k];
+            WipeTowerInfo::ToolChange &tc = *changes[k];
             const size_t b = block_band_of_tool(tc.new_tool);
             // Where the wipe starts, as get_all_wall_skip_points() puts its wall gap: one box whose old filament rams
             // wipes right after the ram rows, every other wipe starts its box with a whole row.
@@ -4294,7 +4412,8 @@ void WipeTower2::plan_block_substrates()
             // With wipe_tower_stagger_toolchange_start the wipe hops this far up before its first row, unless the change
             // is an interface. is_interface is still false here, so this is the stagger a change that is no interface
             // gets; plan_interfaces() decides on that row and switches an interface to the unstaggered one.
-            const float stagger = stagger_offset_for(li, tc, k);
+            // A Local-Z change is never staggered (its index in the nominal list is size_t(-1), as toolchange_Wipe() finds).
+            const float stagger = stagger_offset_for(li, tc, k < nl ? size_t(-1) : k - nl);
             tc.block_substrate_flat      = top[b][cell_of(li, b, o)];
             tc.block_substrate_staggered = top[b][cell_of(li, b, o + stagger)];
             tc.block_substrate_tool      = tc.block_substrate_staggered;
@@ -4313,8 +4432,9 @@ void WipeTower2::plan_block_substrates()
             for (size_t c = std::min(c0, c1); c <= std::max(c0, c1); ++c)
                 laid[b][c] = tool;
         };
-        for (const WipeTowerInfo::ToolChange &tc : changes) {
-            const size_t nbi = block_band_of_tool(tc.new_tool);
+        for (const WipeTowerInfo::ToolChange *tc_ptr : changes) {
+            const WipeTowerInfo::ToolChange &tc  = *tc_ptr;
+            const size_t                     nbi = block_band_of_tool(tc.new_tool);
             if (tc.block_split) {
                 const size_t ob = block_band_of_tool(tc.old_tool);
                 lay(ob, tc.block_ram_y - ls[ob], tc.block_ram_y - ls[ob] + tc.ramming_depth, int(tc.old_tool));
@@ -4326,14 +4446,17 @@ void WipeTower2::plan_block_substrates()
                 lay(nbi, o, o + tc.ramming_depth, int(tc.old_tool));
             }
         }
-        const std::vector<int> fill_after = band_fill_after(changes, t0);
-        const int idx        = first_toolchange_to_nonsoluble(changes);
-        const size_t shell_tool = idx == -1 ? t0 : changes[size_t(idx)].new_tool;
+        const std::vector<int> fill_after = band_fill_after(banded_change_list(m_plan[li]), t0);
+        const std::vector<WipeTowerInfo::ToolChange> &nominal = m_plan[li].tool_changes;
+        const int idx        = first_toolchange_to_nonsoluble(nominal);
+        // With no nominal change to a non-soluble filament the shell is laid by the filament loaded when the nominal
+        // changes start: t0, or what the Local-Z changes leave loaded.
+        const size_t shell_tool = idx >= 0 ? nominal[size_t(idx)].new_tool : nl > 0 ? changes[nl - 1]->new_tool : t0;
         for (size_t b = 0; b < nb; ++b) {
             const WipeTower::box_coordinates box = band_fill_box(li, b);
             if (box.lu.y() - box.ld.y() <= m_perimeter_width - WT_EPSILON)
                 continue;
-            const size_t tool = fill_after[b] >= 0 ? changes[size_t(fill_after[b])].new_tool : fill_after[b] == -1 ? t0 : shell_tool;
+            const size_t tool = fill_after[b] >= 0 ? changes[size_t(fill_after[b])]->new_tool : fill_after[b] == -1 ? t0 : shell_tool;
             lay(b, box.ld.y() - ls[b] - 0.5f * m_perimeter_width, box.lu.y() - ls[b] - 0.5f * m_perimeter_width, int(tool));
         }
         // The thin seams between a band's boxes and its fill take their nearest neighbour; then this layer covers the band.
@@ -4407,7 +4530,7 @@ std::vector<std::vector<WipeTower2::BlockSubstrate>> WipeTower2::material_blocks
         return out;
     for (size_t li = 0; li <= m_block_last_layer && li < m_plan.size(); ++li) {
         std::vector<BlockSubstrate> layer;
-        for (const WipeTowerInfo::ToolChange &tc : m_plan[li].tool_changes)
+        for (const WipeTowerInfo::ToolChange &tc : banded_change_list(m_plan[li]))
             layer.push_back({ tc.block_substrate_tool, tc.block_slow_first_row, tc.is_interface, tc.block_substrate_staggered,
                               tc.block_substrate_flat });
         out.push_back(std::move(layer));

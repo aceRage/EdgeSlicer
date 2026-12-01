@@ -208,8 +208,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
 
     // Edge (Type 2 material blocks, wipe_tower_material_blocks): WipeTower2 bands the tower by adhesiveness category
     // when the filaments (the plate's, or a copy's for its own tower) span two or more of them. Each filament's purge
-    // and ram, by category. Not mirrored: Local-Z / mixed colour sublayer changes (they depend on the objects; the
-    // tower is not banded there): the estimate stays banded, an overstatement, never an understatement. The end-of-print
+    // and ram, by category. Not mirrored: Local-Z / mixed colour sublayer changes (they depend on the objects). The
+    // tower bands them too (D6) and they can purge a filament more than once per layer, so a band can then be deeper
+    // than this estimate, as the unbanded Type 2 estimate does not count them either; the sliced depth replaces the
+    // estimate (Print::_make_wipe_tower()). The end-of-print
     // unload rams at most what the last filament rams at a tool change, which its band already holds.
     std::vector<WipeTower::PurgeEstimate> type2_bands;
     if (!type1 && filaments_cnt > 1 && opt_bool("wipe_tower_material_blocks")) {

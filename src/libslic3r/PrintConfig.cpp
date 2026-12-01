@@ -11168,8 +11168,9 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Purges filaments of different material categories (PLA, PETG, TPU, support, ...) into separate bands of "
                      "the prime tower, so materials that do not bond are not purged onto each other. The category comes from "
                      "the filament type, or from the filament's Adhesiveness category when one is set. Makes the tower deeper "
-                     "when the plate mixes categories; plates with one category are not changed. Not used with mixed "
-                     "colour sublayers: the tower is planned as without this option there. "
+                     "when the plate mixes categories; plates with one category are not changed. Mixed colour sublayer "
+                     "tool changes purge into their material's band too, except with \"No sparse layers (beta)\", where the tower "
+                     "is planned as without this option. "
                      "The tower's outer wall and brim are still printed by one filament per layer, which can change from "
                      "layer to layer.");
     def->mode = comAdvanced;
