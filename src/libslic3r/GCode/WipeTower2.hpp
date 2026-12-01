@@ -150,6 +150,9 @@ public:
 	// Whether generate() laid this tower out in bands (the key on, two or more categories, nothing that falls
 	// back to today's plan).
 	bool material_blocks_active() const { return m_blocks_active; }
+	// For tests: false lays the D3 prism (every band up to the last tool change, first-appearance order) instead of
+	// shrinking bands (the D3 follow-up, design section 10). Call before generate().
+	void set_material_blocks_shrink(bool on) { m_block_shrink = on; }
 	// One band: its adhesiveness category and its span in tower-local Y before the 180 degree turn and the rib
 	// offset (the G-code Y of a move is this Y plus get_rib_offset().y(), on every layer).
 	struct MaterialBand { int category = 0; float y_min = 0.f; float y_max = 0.f; };
@@ -366,14 +369,19 @@ private:
     // no code path reads it, unless m_blocks_active.
     bool                            m_material_blocks     = false; // wipe_tower_material_blocks
     bool                            m_blocks_active       = false; // generate() laid the tower out in bands
-    std::vector<int>                m_block_categories;            // band order (first appearance)
+    bool                            m_block_shrink        = true;  // D3 follow-up: bands drop out above their last use
+    std::vector<int>                m_block_categories;            // band order (by last use, then first appearance)
     std::vector<float>              m_block_start;                 // per band, unturned cursor frame
     std::vector<float>              m_block_depth;                 // per band
-    float                           m_block_total         = 0.f;   // sum of the band depths (every banded layer's depth)
+    float                           m_block_total         = 0.f;   // sum of the band depths (the tower body, the widest layer)
     size_t                          m_block_last_layer    = 0;     // last m_plan index with a tool change (nominal or Local-Z)
+    std::vector<size_t>             m_block_last_use;              // per band: the last banded layer that lays it (D3 follow-up)
     std::vector<std::vector<float>> m_block_local_start;           // per banded layer, per band (after the turn)
     std::vector<std::vector<float>> m_block_used;                  // per banded layer, per band
     std::vector<bool>               m_block_layer_turned;          // per banded layer
+    std::vector<float>              m_block_layer_depth;           // per banded layer: its live bands' depth (m_block_total unshrunk)
+    std::vector<float>              m_block_layer_shift;           // per banded layer: its m_y_shift (0 unshrunk)
+    float                           m_block_rib_floor     = 0.f;   // F1: rib towers lay no layer shallower than this
     bool                            m_slow_first_wipe_row = false; // D5: this wipe's first row lands on another material
     // PR 2: the band the end-of-print unload (tool_change(-1)) rams into: the last filament's, -1 for none (the tower
     // has layers above its last tool change, so the unload keeps today's place).
@@ -629,6 +637,14 @@ private:
     // Runs the band planner over m_plan (after plan_tower()), stores the bands and each change's cursors,
     // and sets every layer up to the last tool change to the full band depth (the prism, D3).
     void plan_material_blocks();
+    // D3 follow-up: whether band `band` is laid on plan layer `layer_idx` (bands drop out above their last use).
+    bool block_band_live(size_t layer_idx, size_t band) const;
+    // D3 follow-up: whether some band drops out below the last tool change (otherwise the tower is the prism).
+    bool block_shrunk() const;
+    // D3 follow-up: m_y_shift of plan layer `layer_idx` of depth `depth` on a banded tower. A banded layer is placed so its
+    // live bands keep their spans; a layer above the last tool change is centred on the last banded layer's footprint (the
+    // plain tower's centring, about the narrowed top). nullopt: keep the plain tower's rule.
+    std::optional<float> block_layer_y_shift(size_t layer_idx, float depth) const;
     // One band's leftover on the current layer, to be filled (finish_layer_bands()).
     struct BandFill
     {

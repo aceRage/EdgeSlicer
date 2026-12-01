@@ -397,7 +397,7 @@ Each print should be checked against the preview's tower depth.
 |---|---|---|
 | D1 | Key default | **Off** (opt-in) for every printer in v1. |
 | D2 | Turn it on in U1 profiles after test prints? | Yes, after prints 1-3 pass. Profile-only PR with vendor version bump. |
-| D3 | Prism (full depth to last change) vs shrinking bands | **Prism** for v1; shrinking later if filament use matters. |
+| D3 | Prism (full depth to last change) vs shrinking bands | **Prism** for v1; shrinking bands since the 2026-11-30 follow-up (§10), the cone wall keeps the prism. |
 | D4 | Category 0 (unknown type) | Its own band, as Type 1. |
 | D5 | Slow first row on a band whose substrate is another material | Yes, first-layer purge speed for that one row, the Type 1 contact analogue. |
 | D6 | Local-Z / mixed colour sublayer layers | v1 fell back to today's tower; banded since the 2026-11-30 follow-up (§9), except reserve slots and no sparse layers. |
@@ -441,3 +441,36 @@ Owner go 2026-11-30 to lift the v1 fallback. Branch `feat/type2-blocks-localz`. 
 - a Local-Z purge onto another material's fill starts slowly;
 - one category, the key off, and no sparse layers with Local-Z each give today's tower;
 - a real mixed colour sublayer slice (PLA + PETG on two heads): PLA and PETG purges never share Y, and banding costs at most a quarter more depth than the plain tower. PLA + PLA: only the config line changes.
+
+## 10. Addendum (2026-11-30): D3 follow-up, shrinking bands
+
+Owner go 2026-11-30. Branch `feat/type2-blocks-shrink`. This section replaces the prism of §2.2 (D3) for rectangle and rib walls; a cone wall keeps the prism.
+
+**Rule.** A band is laid from the bottom of the tower up to its category's **last use**: the last layer where the category is the old or the new filament of a change (nominal or Local-Z). Counting the old filament keeps the band of the filament loaded at a layer's start live, so fill rule 1 (§2.4) always has its band. The end-of-print unload's planner layer only sizes the last filament's band; it is no use of its own.
+
+**Order.** Bands are ordered by last use, the longest-used first; ties keep first appearance (§2.2). The live bands of a layer are then a prefix of the order, so the tower drops bands **from the back** and each layer's footprint lies inside the one below. When every category is used on the last layer, the order, the depths and every coordinate are the prism's: the tower is byte-identical to before this change. Two-filament plates are always in that case: the last change involves both filaments, and the tower ends with it (there is nothing to shrink with two filaments). When the material that ends early also appeared first, its band moves from the front to the back against the first-appearance order, so that tower's layout changes from its first layer.
+
+**Placement.** Live bands never move; dead bands are simply not laid. A layer of live depth T is laid as a prism of depth T turned about its own middle, and placed with `m_y_shift` = 0 (unturned) or `total − T` (turned). The writer turns about the whole tower's middle, so every live band keeps its absolute span on both layer parities. `m_plan[li].depth = T`, so the wall goes around the laid footprint.
+
+**Wall: what the plain tower does, from one side.** The plain Type 2 tower narrows a shallower upper layer **centred** (`m_y_shift = (D − depth − pw)/2`), with the wall around that layer's box; the rib diagonals stay keyed to the whole footprint (`generate_rib_polygon` uses W × D and undoes the shift) and the cone is drawn around the layer's box. The shrinking bands match that, except that they narrow from the back, because a band cannot move off its own material:
+- **Rectangle:** the wall goes around [0, T + pw], as the plain tower's goes around its narrowed box.
+- **Rib (U1 default): narrows down to a floor (owner decision F1, #1288 review).** The box narrows and the diagonals keep the full footprint, as on the plain tower.
+  - **Why a floor:** an off-centre box that ends below the point where the two lower legs' inner edges meet, `y_c = D/2 − (rib_w/2)·√(W² + D²)/W`, would close a hole in the rib union between the box and the legs, and leave the back edge between the legs without a wall.
+  - **The floor:** the laid depth never goes below `y_c`, so the box's back wall is at least one perimeter width past that point (`rib_w` is clamped as `generate()` clamps it).
+  - **Bands at the floor:** bands that start below the floor stay laid to the top after their last use, filled by the shell filament as the prism's unused bands are. Bands above it still drop out.
+  - **Layers above the last change:** on a rib tower these are centred as on the rectangle tower, but raised when needed so their box's back wall stays at least one perimeter width past the floor, and never past the narrowed top's back wall.
+  - **Outer-contour code removed:** the hole case can no longer happen, so the code that picked the union's outer contour is gone.
+  - **When it engages:** only when the surviving bands are shallower than about half the tower less `(rib_w/2)·√2` (about 5.7 mm with the 8 mm rib on a square tower), for example two PLA purging little next to deep PETG and TPU bands. No gate case reaches it.
+- **Cone: keeps the prism.** The cone is centred on the layer's box and bulges in Y; an off-centre box would move the front arc outward by half the dropped depth at each drop, an overhanging cone wall. Option for later: draw the cone about the full footprint's centre while the box narrows.
+- **Brim chamfer:** stops at the first narrowed layer (`depth_changed`), as on the plain tower.
+
+**Other pieces.**
+- **D8 substrate:** a live band only ever lies over its own band (bands do not move, and a dropped band is never laid again), so the walk only skips dead bands; a band's cells keep their band-relative frame.
+- **Wall gaps, stagger, interface run-in:** in the layer's local frame, as before; the run-in gap carry-over to lower layers uses each layer's banded shift.
+- **Final purge:** in the last layer's frame (its live depth and shift); the last filament's band is live there.
+- **Layers above the last tool change** (a smooth timelapse keeps laying the tower): centred on the last banded layer's footprint, the plain tower's centring about the narrowed top. On a rib wall they are raised when needed to keep clear of the rib floor (F1).
+- **Fake tower / `z_and_depth_pairs`:** keeps the full depth up to the last change (a centred model cannot show a one-sided narrowing; the full footprint is the conservative conflict box).
+- **Footprint estimate, arrange, rib square:** unchanged (the widest layer is the bottom one, full depth).
+- **No sparse layers, sparse layer combination, per-object towers, Local-Z:** no new rules; the last use is taken over the plan (folded and unlaid layers have no changes).
+
+**Tests** (`[Shrink]` in `test_wipe_tower2_blocks.cpp`): planner order, ties, sizing-only layer and the bit-identical prism; PLA, PLA, PETG with PETG ending early (rectangle, rib): purges in bands, bands stable, PETG's band gone above its last use, every layer inside the one below; the same tower with shrinking off is G-code-identical up to the drop and uses more filament; a cone keeps the prism; the SEMM unload on a shrunk tower (both parities) and its copy; layers above the last change; no sparse, combination, Local-Z, four tools; a three-cube slice. Review follow-ups: the early-ending material first (bands flip, same body), three categories with two drops, the rib floor (a band kept laid past its last use, PLA fill only), the SEMM unload with layers above the last change, a per-object tower that shrinks.
