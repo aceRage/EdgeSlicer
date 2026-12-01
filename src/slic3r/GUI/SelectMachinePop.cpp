@@ -532,8 +532,8 @@ void SelectMachinePopup::update_sort_link()
 {
     if (!m_sort_link) return;
     wxString name = _L("Name");
-    if (m_sort_mode == DeviceSortMode::Status) name = _L("Status");
-    else if (m_sort_mode == DeviceSortMode::Model) name = _L("Model");
+    if (m_sort_mode == DeviceSortMode::Status) name = _L("Status, Name");
+    else if (m_sort_mode == DeviceSortMode::Model) name = _L("Model, Name");
     m_sort_link->SetLabel(wxString::Format("%s: %s", _L("Sort"), name));
     if (wxWindow *p = m_sort_link->GetParent()) p->Layout();
 }
