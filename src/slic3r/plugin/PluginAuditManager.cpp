@@ -1048,6 +1048,9 @@ std::vector<boost::filesystem::path> PluginAuditManager::secret_store_paths()
         for (const char* name : {"hub", "plugins", "plugin_host_acl", "go2rtc.yaml", "simplyprint_oauth.json", "FlashNetwork", "cameratools"})
             out.push_back(d / name);
         out.push_back(d / "orca_plugins" / "trust.json");
+        // Consented dependency locks (PluginDependencyLock): a plugin that could edit its own lock
+        // would get other wheels installed outside the sandbox without a prompt.
+        out.push_back(d / "orca_plugins" / "dependency_locks");
         for (const std::string& name : default_denied_filenames())
             if (!name.empty() && name.front() != '.' && name != "trust.json")
                 out.push_back(d / name); // <app>.conf / .ini (and the G-code viewer's)
