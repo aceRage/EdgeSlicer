@@ -2,7 +2,7 @@
 
 ## What it is
 
-[multiACE+](https://github.com/decay71/multiACE) is a community add-on for the Snapmaker U1 that runs on the printer. It drives up to four filament changers (Anycubic ACE Pro, ACE 2 Pro, Creality CFS Nano) and swaps the filament on a toolhead during the print, so the U1 can print with up to 20 filaments instead of 4.
+[multiACE+](https://github.com/decay71/multiACE) is a community add-on for the Snapmaker U1 that runs on the printer. It drives up to four filament changers (Anycubic ACE Pro, ACE 2 Pro, Creality CFS Nano) and swaps the filament on a toolhead during the print, so the U1 can print with more than its 4 filaments: multiACE counts up to 16 changer slots (four changers of four slots).
 
 EdgeSlicer ships a printer profile for it: **Snapmaker U1 (0.4 nozzle) multiACE**. It is the U1 0.4 profile with 20 tools:
 
@@ -27,7 +27,7 @@ EdgeSlicer is not tested or supported by the multiACE author. multiACE is separa
 
 1. **Install multiACE on the printer** by following its own instructions: [github.com/decay71/multiACE](https://github.com/decay71/multiACE). It needs root (SSH) access to the U1 and a supported firmware. EdgeSlicer does not install anything on the printer.
 2. **Pick the profile:** select *Snapmaker U1 (0.4 nozzle) multiACE* as the printer.
-3. **Add filaments:** add one filament per colour you want. With one changer that is up to 8 filaments (T0 - T7), with two up to 12, with four up to 20. Give each filament the colour and material of the spool you plan to use; multiACE matches them to the loaded spools.
+3. **Add filaments:** add one filament per colour you want. With one changer that is up to 8 filaments (T0 - T7), with two up to 12, with four up to 20 (the profile numbers 20 tools; how many of them multiACE can serve in one print depends on its mode and wiring, see its own guide). Give each filament the colour and material of the spool you plan to use; multiACE matches them to the loaded spools.
 4. **Paint or assign** the filaments as on any multi-colour printer, then slice. The preview and the prime tower work as usual; tools T4 and up appear as ordinary tool changes.
 5. **Send the file:**
    - Recommended: **Export G-code** and upload it in the multiACE web page on the printer (`http://<printer address>/multiace/`). Its preflight matches the slicer's colours to the spools that are loaded, plans the swaps and starts the print. Always upload the file as EdgeSlicer exported it, not a file multiACE has already processed.
