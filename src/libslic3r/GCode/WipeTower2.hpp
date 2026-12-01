@@ -381,6 +381,7 @@ private:
     std::vector<bool>               m_block_layer_turned;          // per banded layer
     std::vector<float>              m_block_layer_depth;           // per banded layer: its live bands' depth (m_block_total unshrunk)
     std::vector<float>              m_block_layer_shift;           // per banded layer: its m_y_shift (0 unshrunk)
+    float                           m_block_rib_floor     = 0.f;   // F1: rib towers lay no layer shallower than this
     bool                            m_slow_first_wipe_row = false; // D5: this wipe's first row lands on another material
     // PR 2: the band the end-of-print unload (tool_change(-1)) rams into: the last filament's, -1 for none (the tower
     // has layers above its last tool change, so the unload keeps today's place).

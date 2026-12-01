@@ -1754,6 +1754,7 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_block_last_use                     = o.m_block_last_use;
     m_block_layer_depth                  = o.m_block_layer_depth;
     m_block_layer_shift                  = o.m_block_layer_shift;
+    m_block_rib_floor                    = o.m_block_rib_floor;
     m_slow_first_wipe_row                = o.m_slow_first_wipe_row;
     m_block_final_band                   = o.m_block_final_band;
     reseat_wipe_tower2_iterators(*this, o);
@@ -4162,7 +4163,9 @@ void WipeTower2::plan_material_blocks()
         const float floor = width > EPSILON ? 0.5f * depth - 0.5f * rib_w * std::sqrt(width * width + depth * depth) / width : 0.f;
         if (floor > 0.f)
             plan = WipeTowerBands::plan(layers, turned, guard, shrink, floor);
-    }
+        m_block_rib_floor = std::max(0.f, floor);
+    } else
+        m_block_rib_floor = 0.f;
     if (final_band)
         m_block_final_band = plan.band_of(m_filpar[last_tool].category);
 
@@ -4222,10 +4225,13 @@ std::optional<float> WipeTower2::block_layer_y_shift(size_t layer_idx, float dep
     // banded layer's footprint [0, top + pw] instead of the whole tower. The writer maps local y to y + shift unturned and
     // to (total + pw) - y - shift turned (even layers).
     const float top = m_block_layer_depth.back();
-    if (is_rib_wall())
-        // F1: a rib tower's box keeps its back edge at the narrowed top's, above the ribs' inner crossing (the rib floor),
-        // so the rib union has no hole (a box centred on a narrowed top could end below that crossing).
-        return layer_idx % 2 == 0 ? m_block_total - top : top - depth;
+    if (is_rib_wall()) {
+        // F1: a rib tower's box keeps its back wall line at least one perimeter width past the rib floor (where the ribs'
+        // inner edges meet), so the rib union has no hole; centred when that already holds, never past the top's back line.
+        const float pw   = m_perimeter_width;
+        const float back = std::min(top + pw, std::max(0.5f * (top + depth) + pw, m_block_rib_floor + pw));
+        return layer_idx % 2 == 0 ? m_block_total + pw - back : back - depth - pw;
+    }
     return layer_idx % 2 == 0 ? m_block_total - 0.5f * (depth + top) : 0.5f * (top - depth);
 }
 

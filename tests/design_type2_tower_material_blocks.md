@@ -458,7 +458,7 @@ Owner go 2026-11-30. Branch `feat/type2-blocks-shrink`. This section replaces th
   - **Why a floor:** an off-centre box that ends below the point where the two lower legs' inner edges meet, `y_c = D/2 − (rib_w/2)·√(W² + D²)/W`, would close a hole in the rib union between the box and the legs, and leave the back edge between the legs without a wall.
   - **The floor:** the laid depth never goes below `y_c`, so the box's back wall is at least one perimeter width past that point (`rib_w` is clamped as `generate()` clamps it).
   - **Bands at the floor:** bands that start below the floor stay laid to the top after their last use, filled by the shell filament as the prism's unused bands are. Bands above it still drop out.
-  - **Layers above the last change:** on a rib tower these keep their box's back edge at the narrowed top's.
+  - **Layers above the last change:** on a rib tower these are centred as on the rectangle tower, but raised when needed so their box's back wall stays at least one perimeter width past the floor, and never past the narrowed top's back wall.
   - **Outer-contour code removed:** the hole case can no longer happen, so the code that picked the union's outer contour is gone.
   - **When it engages:** only when the surviving bands are shallower than about half the tower less `(rib_w/2)·√2` (about 5.7 mm with the 8 mm rib on a square tower), for example two PLA purging little next to deep PETG and TPU bands. No gate case reaches it.
 - **Cone: keeps the prism.** The cone is centred on the layer's box and bulges in Y; an off-centre box would move the front arc outward by half the dropped depth at each drop, an overhanging cone wall. Option for later: draw the cone about the full footprint's centre while the box narrows.
@@ -468,7 +468,7 @@ Owner go 2026-11-30. Branch `feat/type2-blocks-shrink`. This section replaces th
 - **D8 substrate:** a live band only ever lies over its own band (bands do not move, and a dropped band is never laid again), so the walk only skips dead bands; a band's cells keep their band-relative frame.
 - **Wall gaps, stagger, interface run-in:** in the layer's local frame, as before; the run-in gap carry-over to lower layers uses each layer's banded shift.
 - **Final purge:** in the last layer's frame (its live depth and shift); the last filament's band is live there.
-- **Layers above the last tool change** (a smooth timelapse keeps laying the tower): centred on the last banded layer's footprint, the plain tower's centring about the narrowed top. On a rib wall they are aligned to its back edge instead (F1).
+- **Layers above the last tool change** (a smooth timelapse keeps laying the tower): centred on the last banded layer's footprint, the plain tower's centring about the narrowed top. On a rib wall they are raised when needed to keep clear of the rib floor (F1).
 - **Fake tower / `z_and_depth_pairs`:** keeps the full depth up to the last change (a centred model cannot show a one-sided narrowing; the full footprint is the conservative conflict box).
 - **Footprint estimate, arrange, rib square:** unchanged (the widest layer is the bottom one, full depth).
 - **No sparse layers, sparse layer combination, per-object towers, Local-Z:** no new rules; the last use is taken over the plan (folded and unlaid layers have no changes).
