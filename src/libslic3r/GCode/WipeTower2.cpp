@@ -1742,6 +1742,7 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_used_filament_length_until_layer   = o.m_used_filament_length_until_layer;
     m_material_blocks                    = o.m_material_blocks;
     m_blocks_active                      = o.m_blocks_active;
+    m_block_shrink                       = o.m_block_shrink;
     m_block_categories                   = o.m_block_categories;
     m_block_start                        = o.m_block_start;
     m_block_depth                        = o.m_block_depth;
@@ -1750,6 +1751,9 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_block_local_start                  = o.m_block_local_start;
     m_block_used                         = o.m_block_used;
     m_block_layer_turned                 = o.m_block_layer_turned;
+    m_block_last_use                     = o.m_block_last_use;
+    m_block_layer_depth                  = o.m_block_layer_depth;
+    m_block_layer_shift                  = o.m_block_layer_shift;
     m_slow_first_wipe_row                = o.m_slow_first_wipe_row;
     m_block_final_band                   = o.m_block_final_band;
     reseat_wipe_tower2_iterators(*this, o);
@@ -2022,10 +2026,12 @@ WipeTower::ToolChangeResult WipeTower2::emit_planned_tool_change(const WipeTower
         // Edge (material blocks, PR 2): the end-of-print unload rams into the last filament's band. Its layer is laid
         // as the tower's last one is (generate() does not turn it again), so the band is where that layer lays it;
         // plan_material_blocks() made the band deep enough for the ram.
+        // D3 follow-up: in that layer's own frame (its live depth and shift; the last filament's band is live there).
         const size_t band   = size_t(m_block_final_band);
         const bool   turned = (m_plan.size() - 1) % 2 == 0;
-        m_depth_traversed   = turned ? m_block_total - m_block_start[band] - m_block_depth[band] : m_block_start[band];
-        m_y_shift           = 0.f;
+        const float  depth  = m_block_layer_depth.empty() ? m_block_total : m_block_layer_depth.back();
+        m_depth_traversed   = turned ? depth - m_block_start[band] - m_block_depth[band] : m_block_start[band];
+        m_y_shift           = m_block_layer_shift.empty() ? 0.f : m_block_layer_shift.back();
     }
 
     WipeTower::box_coordinates cleaning_box(Vec2f(m_perimeter_width / 2.f, m_perimeter_width / 2.f), m_wipe_tower_width - m_perimeter_width,
@@ -3680,7 +3686,10 @@ void WipeTower2::get_all_wall_skip_points()
     {
         float shift = m_y_shift;
         for (size_t layer_id = 0; layer_id < m_plan.size(); ++layer_id) {
-            if (m_plan[layer_id].depth < m_wipe_tower_depth - m_perimeter_width)
+            // D3 follow-up: generate()'s shift of a banded tower's layer (shrunk bands are not centred).
+            if (const std::optional<float> banded = block_layer_y_shift(layer_id, m_plan[layer_id].depth))
+                shift = *banded;
+            else if (m_plan[layer_id].depth < m_wipe_tower_depth - m_perimeter_width)
                 shift = (m_wipe_tower_depth - m_plan[layer_id].depth - m_perimeter_width) / 2.f;
             y_shift[layer_id] = shift;
         }
@@ -3972,7 +3981,10 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
         set_layer(layer.z, layer.height, 0, false /*layer.z == m_plan.front().z*/, layer.z == m_plan.back().z);
         m_internal_rotation += 180.f;
 
-        if (m_layer_info->depth < m_wipe_tower_depth - m_perimeter_width)
+        // D3 follow-up: a banded tower places its layers by their live bands (block_layer_y_shift()).
+        if (const std::optional<float> banded = block_layer_y_shift(size_t(m_layer_info - m_plan.begin()), m_layer_info->depth))
+            m_y_shift = *banded;
+        else if (m_layer_info->depth < m_wipe_tower_depth - m_perimeter_width)
             m_y_shift = (m_wipe_tower_depth - m_layer_info->depth - m_perimeter_width) / 2.f;
 
         if (m_blocks_active && size_t(m_layer_info - m_plan.begin()) <= m_block_last_layer) {
@@ -4128,10 +4140,16 @@ void WipeTower2::plan_material_blocks()
         WipeTowerBands::Change change;
         change.old_category = change.new_category = m_filpar[last_tool].category;
         change.required_depth = change.ramming_depth = ramming_depth_of(last_tool, m_plan.back().height);
-        layers.emplace_back().changes.push_back(change);
+        WipeTowerBands::Layer &sizing = layers.emplace_back();
+        sizing.changes.push_back(change);
+        sizing.sizing_only = true; // laid in the last layer's frame: no use of its own (D3 follow-up)
     }
 
-    const WipeTowerBands::Plan plan = WipeTowerBands::plan(layers, [](size_t li) { return li % 2 == 0; }, guard);
+    // D3 follow-up (design section 10): the bands shrink. Each band is laid up to its category's last use, the bands
+    // ordered by last use so they drop out from the back; a stabilisation cone keeps the prism (its centre would jump at
+    // every drop and the cone wall would overhang).
+    const bool shrink = m_block_shrink && m_wall_type != int(WipeTowerWallType::wtwCone);
+    const WipeTowerBands::Plan plan = WipeTowerBands::plan(layers, [](size_t li) { return li % 2 == 0; }, guard, shrink);
     if (final_band)
         m_block_final_band = plan.band_of(m_filpar[last_tool].category);
 
@@ -4139,23 +4157,58 @@ void WipeTower2::plan_material_blocks()
     m_block_start      = plan.start;
     m_block_depth      = plan.depth;
     m_block_total      = plan.total;
+    // The prism (cone wall) lays every band up to the last tool change.
+    m_block_last_use   = shrink ? plan.last_use : std::vector<size_t>(plan.categories.size(), m_block_last_layer);
     m_block_local_start.clear();
     m_block_used.clear();
     m_block_layer_turned.clear();
+    m_block_layer_depth.clear();
+    m_block_layer_shift.clear();
     for (size_t li = 0; li <= m_block_last_layer; ++li) {
         const WipeTowerBands::LayerPlan &lp = plan.layers[li];
         m_block_local_start.push_back(lp.local_start);
         m_block_used.push_back(lp.used);
         m_block_layer_turned.push_back(lp.turned);
+        m_block_layer_depth.push_back(lp.depth);
+        m_block_layer_shift.push_back(lp.shift);
         const std::vector<WipeTowerInfo::ToolChange *> changes = banded_changes(m_plan[li]);
         for (size_t k = 0; k < changes.size(); ++k) {
             changes[k]->block_ram_y  = lp.placements[k].ram_cursor;
             changes[k]->block_wipe_y = lp.placements[k].wipe_cursor;
         }
-        // The prism (D3): every band at its full depth on every layer up to the last tool change.
-        m_plan[li].depth = plan.total;
+        // The prism (D3): every live band at its full depth; the bands still in use on this layer or above. The wall
+        // goes around this footprint, as the plain tower's wall goes around a layer it narrows.
+        m_plan[li].depth = lp.depth;
     }
     m_wipe_tower_depth = plan.total + m_perimeter_width;
+    if (block_shrunk())
+        BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks: bands shrink, top layer depth " << m_block_layer_depth.back()
+                                << " of " << m_block_total;
+}
+
+bool WipeTower2::block_shrunk() const
+{
+    return m_blocks_active && !m_block_last_use.empty() &&
+           std::any_of(m_block_last_use.begin(), m_block_last_use.end(), [this](size_t l) { return l < m_block_last_layer; });
+}
+
+bool WipeTower2::block_band_live(size_t layer_idx, size_t band) const
+{
+    return band < m_block_last_use.size() && layer_idx <= m_block_last_use[band];
+}
+
+std::optional<float> WipeTower2::block_layer_y_shift(size_t layer_idx, float depth) const
+{
+    // An unshrunk banded tower keeps the plain tower's arithmetic (every banded layer is the full depth: no shift).
+    if (!block_shrunk())
+        return std::nullopt;
+    if (layer_idx <= m_block_last_layer && layer_idx < m_block_layer_shift.size())
+        return m_block_layer_shift[layer_idx];
+    // Above the last tool change (a smooth timelapse keeps laying the tower): the plain tower's centring, about the last
+    // banded layer's footprint [0, top + pw] instead of the whole tower. The writer maps local y to y + shift unturned and
+    // to (total + pw) - y - shift turned (even layers).
+    const float top = m_block_layer_depth.back();
+    return layer_idx % 2 == 0 ? m_block_total - 0.5f * (depth + top) : 0.5f * (top - depth);
 }
 
 WipeTower::box_coordinates WipeTower2::band_fill_box(size_t layer_idx, size_t band) const
@@ -4233,7 +4286,8 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         for (size_t b = 0; b < nb; ++b) {
             const bool own   = fill_after[b] == when;
             const bool rule2 = shell && fill_after[b] == -2;
-            if (!own && !rule2)
+            // D3 follow-up: a band above its last use is not laid (band_fill_after() never names one).
+            if ((!own && !rule2) || !block_band_live(li, b))
                 continue;
             const WipeTower::box_coordinates box = band_fill_box(li, b);
             if (box.lu.y() - box.ld.y() <= m_perimeter_width - WT_EPSILON)
@@ -4453,6 +4507,8 @@ void WipeTower2::plan_block_substrates()
         // changes start: t0, or what the Local-Z changes leave loaded.
         const size_t shell_tool = idx >= 0 ? nominal[size_t(idx)].new_tool : nl > 0 ? changes[nl - 1]->new_tool : t0;
         for (size_t b = 0; b < nb; ++b) {
+            if (!block_band_live(li, b)) // D3 follow-up: dropped out below this layer, nothing laid
+                continue;
             const WipeTower::box_coordinates box = band_fill_box(li, b);
             if (box.lu.y() - box.ld.y() <= m_perimeter_width - WT_EPSILON)
                 continue;
@@ -4557,10 +4613,14 @@ std::vector<std::vector<WipeTower2::MaterialBand>> WipeTower2::material_bands_pe
     for (size_t li = 0; li < m_block_local_start.size(); ++li) {
         std::vector<MaterialBand> bands;
         for (size_t b = 0; b < m_block_categories.size(); ++b) {
-            // The band as the writer lays it on this layer (local Y), then through the layer's turn about the
-            // tower centre (the writer's rotate(): y -> depth - y).
-            const float lo = m_block_local_start[li][b] + 0.5f * m_perimeter_width;
-            const float hi = lo + m_block_depth[b];
+            // D3 follow-up: only the bands the layer lays (a prefix of the band order).
+            if (!block_band_live(li, b))
+                continue;
+            // The band as the writer lays it on this layer (local Y), then through the layer's shift and turn about the
+            // tower centre (the writer's rotate(): y -> y + shift, then depth - y on a turned layer).
+            const float shift = li < m_block_layer_shift.size() ? m_block_layer_shift[li] : 0.f;
+            const float lo    = m_block_local_start[li][b] + 0.5f * m_perimeter_width + shift;
+            const float hi    = lo + m_block_depth[b];
             if (m_block_layer_turned[li])
                 bands.push_back({m_block_categories[b], m_wipe_tower_depth - hi, m_wipe_tower_depth - lo});
             else
@@ -4574,10 +4634,14 @@ std::vector<std::vector<WipeTower2::MaterialBand>> WipeTower2::material_bands_pe
 std::vector<std::pair<float, float>> WipeTower2::get_z_and_depth_pairs() const
 {
     std::vector<std::pair<float, float>> out = {{0.f, m_wipe_tower_depth}};
-    for (const WipeTowerInfo& wti : m_plan) {
+    for (size_t li = 0; li < m_plan.size(); ++li) {
+        const WipeTowerInfo &wti = m_plan[li];
         assert(wti.depth < wti.depth + WT_EPSILON);
-        if (wti.depth < out.back().second - WT_EPSILON)
-            out.emplace_back(wti.z, wti.depth);
+        // D3 follow-up: shrinking bands narrow the tower from one side, which this centred model cannot show: the fake
+        // tower keeps the prism (the whole footprint) up to the last tool change, as it did before the bands shrank.
+        const float depth = block_shrunk() && li <= m_block_last_layer ? m_block_total : wti.depth;
+        if (depth < out.back().second - WT_EPSILON)
+            out.emplace_back(wti.z, depth);
     }
     if (out.back().first < m_wipe_tower_height - WT_EPSILON)
         out.emplace_back(m_wipe_tower_height, 0.f);
@@ -4670,6 +4734,12 @@ Polygon WipeTower2::generate_rib_polygon(const WipeTower::box_coordinates& wt_bo
     poly.points.push_back(Point::new_scale(wt_box.lu));
 
     Polygons p_1_2 = union_({poly_1, poly_2, poly});
+    // Edge (material blocks, D3 follow-up): a shrunk banded layer's box is off the tower centre, so when it is shallower
+    // than about half the tower the ribs cross outside it and the union also holds the hole between them and the box.
+    // The wall is the outer contour.
+    if (p_1_2.size() > 1 && block_shrunk())
+        return *std::max_element(p_1_2.begin(), p_1_2.end(),
+                                 [](const Polygon &a, const Polygon &b) { return std::abs(a.area()) < std::abs(b.area()); });
     // Polygon            res_poly = p_1_2.front();
     // for (auto &p : res_poly.points) res.push_back(unscale(p).cast<float>());
     /*if (p_1_2.front().points.size() != 16)
