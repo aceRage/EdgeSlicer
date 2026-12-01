@@ -44,6 +44,8 @@ namespace Slic3r {
 namespace GUI {
 
 class ElegooCanvasPanel;
+class MultiAceDevicePanel;
+class MultiAcePreflightPanel;
 
 
 class PrinterWebView : public wxPanel{
@@ -102,10 +104,23 @@ public:
     // The same page for any row id (the Printers tab's "Open Device page").
     static wxString shared_device_page_url(const std::string& row_id);
 
+    // The multiACE and multiACE preflight tabs (MultiAceDevicePanel.hpp) for a U1 multiACE printer preset
+    // (has_virtual_tools); `enabled` false hides them. `addresses`: where multiACE may be, best first
+    // (MultiAce::address_candidates).
+    void set_multiace(bool enabled, const std::vector<std::string>& addresses);
+    // Shows multiACE's preflight page (MultiAce::preflight_page_url) in its tab and switches to that tab. `reload`
+    // false leaves a page that already shows that URL as it is (opening it again would take the next waiting file out
+    // of multiACE's inbox and lose a preflight in progress).
+    void open_multiace_preflight(const std::string& page_url, bool reload);
+
     void sys_color_changed();
     void msw_rescale();
 
 private:
+    // What the panel shows under the bar.
+    enum class View { Page, Storage, MultiAce, Preflight };
+    void show_view(View view);
+    void ensure_multiace_panels();
     void SendAPIKey();
     // Loads the picked device's web UI. Uses the preset's print_host_webui only for the device that
     // carries the preset's own address: that override is a property of that one machine's URL.
@@ -127,6 +142,13 @@ private:
     wxChoice*     m_device_choice { nullptr };
     ::Button*     m_tab_page { nullptr };
     ::Button*     m_tab_storage { nullptr };
+    ::Button*     m_tab_multiace { nullptr };
+    ::Button*     m_tab_preflight { nullptr };
+    MultiAceDevicePanel*    m_multiace { nullptr };
+    MultiAcePreflightPanel* m_preflight { nullptr };
+    bool                    m_multiace_enabled { false };
+    std::vector<std::string> m_multiace_addresses;
+    View          m_view { View::Page };
     PrinterStoragePanel* m_storage { nullptr };
     ElegooCanvasPanel*   m_canvas { nullptr };
     std::string          m_canvas_model; // the preset's printer_model the card was last set for

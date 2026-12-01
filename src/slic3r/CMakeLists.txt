@@ -1228,6 +1228,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/MultiAceSyncDialog.hpp
     Utils/MultiAceLoadout.cpp
     Utils/MultiAceLoadout.hpp
+    GUI/MultiAceDevicePanel.cpp
+    GUI/MultiAceDevicePanel.hpp
+    Utils/MultiAceDevice.cpp
+    Utils/MultiAceDevice.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)

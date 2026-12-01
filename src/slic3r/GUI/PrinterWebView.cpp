@@ -7,6 +7,8 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/ElegooCanvasUI.hpp"
+#include "slic3r/GUI/MultiAceDevicePanel.hpp"
+#include "slic3r/Utils/MultiAceSend.hpp"
 #include "slic3r/GUI/PrinterRowsBridge.hpp"
 #include "slic3r/Utils/ElegooCc2.hpp"
 #include "slic3r/Utils/HubHomeLogic.hpp"
@@ -103,6 +105,13 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
             else if (!evt.IsShown())
                 m_storage->deactivate();
         }
+        // So does the multiACE tab.
+        if (m_multiace) {
+            if (evt.IsShown() && m_view == View::MultiAce)
+                m_multiace->activate();
+            else if (!evt.IsShown())
+                m_multiace->deactivate();
+        }
     });
 
     // Panel bind so WebViewWebKit's navigation gate (also on the webview) still sees LOADED/ERROR.
@@ -120,15 +129,28 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     m_tab_page      = new ::Button(m_device_bar, _L("Printer page"));
     m_tab_page->SetToolTip(_L("The printer's own page"));
     m_tab_page->SetName(_L("Printer page"));
-    m_tab_page->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_storage(false); });
+    m_tab_page->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_view(View::Page); });
     m_tab_storage = new ::Button(m_device_bar, _L("Storage"));
     m_tab_storage->SetToolTip(_L("The G-code files on the printer"));
     m_tab_storage->SetName(_L("Storage"));
     m_tab_storage->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_storage(true); });
+    // The multiACE tabs (a U1 multiACE preset only, set_multiace): what multiACE reports, and its preflight page.
+    m_tab_multiace = new ::Button(m_device_bar, "multiACE");
+    m_tab_multiace->SetToolTip(_L("The multiACE units, slots and heads on the printer, and the file waiting for the preflight"));
+    m_tab_multiace->SetName("multiACE");
+    m_tab_multiace->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_view(View::MultiAce); });
+    m_tab_preflight = new ::Button(m_device_bar, _L("multiACE preflight"));
+    m_tab_preflight->SetToolTip(_L("multiACE's preflight page: check the filament swaps and start the print"));
+    m_tab_preflight->SetName(_L("multiACE preflight"));
+    m_tab_preflight->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_view(View::Preflight); });
     bar_sizer->Add(m_tab_page, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, FromDIP(4));
     bar_sizer->Add(m_tab_storage, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, FromDIP(4));
+    bar_sizer->Add(m_tab_multiace, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, FromDIP(4));
+    bar_sizer->Add(m_tab_preflight, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, FromDIP(4));
     m_tab_page->Hide();
     m_tab_storage->Hide();
+    m_tab_multiace->Hide();
+    m_tab_preflight->Hide();
     m_device_label = new wxStaticText(m_device_bar, wxID_ANY, _L("Printer") + ":");
     bar_sizer->Add(m_device_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(8));
     m_device_choice = new wxChoice(m_device_bar, wxID_ANY);
@@ -359,23 +381,81 @@ void PrinterWebView::set_storage_source(PrinterStoragePanel::Source source)
         update_bar();
 }
 
-void PrinterWebView::show_storage(bool show)
+void PrinterWebView::show_storage(bool show) { show_view(show ? View::Storage : View::Page); }
+
+void PrinterWebView::show_view(View view)
 {
-    if (show && (!m_storage || !m_storage_has_source))
-        show = false;
-    m_storage_shown = show;
+    if (view == View::Storage && (!m_storage || !m_storage_has_source))
+        view = View::Page;
+    if ((view == View::MultiAce || view == View::Preflight) && (!m_multiace || !m_multiace_enabled))
+        view = View::Page;
+    m_view          = view;
+    m_storage_shown = view == View::Storage;
     if (m_storage) {
-        m_storage->Show(show);
-        if (show && IsShownOnScreen())
+        m_storage->Show(m_storage_shown);
+        if (m_storage_shown && IsShownOnScreen())
             m_storage->activate();
-        else if (!show)
+        else if (!m_storage_shown)
             m_storage->deactivate();
     }
+    if (m_multiace) {
+        m_multiace->Show(view == View::MultiAce);
+        if (view == View::MultiAce && IsShownOnScreen())
+            m_multiace->activate();
+        else if (view != View::MultiAce)
+            m_multiace->deactivate();
+    }
+    if (m_preflight)
+        m_preflight->Show(view == View::Preflight);
     if (m_browser)
-        m_browser->Show(!show);
+        m_browser->Show(view == View::Page);
     update_bar();
-    if (show && m_storage)
+    Layout();
+    if (m_storage_shown && m_storage)
         m_storage->SetFocus();
+}
+
+void PrinterWebView::ensure_multiace_panels()
+{
+    if (m_multiace)
+        return;
+    m_multiace = new MultiAceDevicePanel(this, [this](const std::string& origin) {
+        open_multiace_preflight(MultiAce::preflight_page_url(origin), false);
+    });
+    m_multiace->Hide();
+    GetSizer()->Add(m_multiace, wxSizerFlags().Expand().Proportion(1));
+    m_preflight = new MultiAcePreflightPanel(this);
+    m_preflight->Hide();
+    GetSizer()->Add(m_preflight, wxSizerFlags().Expand().Proportion(1));
+}
+
+void PrinterWebView::set_multiace(bool enabled, const std::vector<std::string>& addresses)
+{
+    if (!enabled && !m_multiace)
+        return;
+    if (enabled)
+        ensure_multiace_panels();
+    m_multiace_enabled = enabled;
+    // The preset comboboxes call in here often: hand the panel its addresses only when they changed.
+    if (enabled && addresses != m_multiace_addresses) {
+        m_multiace_addresses = addresses;
+        m_multiace->set_addresses(addresses);
+    }
+    if (!enabled && (m_view == View::MultiAce || m_view == View::Preflight))
+        show_view(View::Page);
+    else
+        update_bar();
+}
+
+void PrinterWebView::open_multiace_preflight(const std::string& page_url, bool reload)
+{
+    if (page_url.empty())
+        return;
+    ensure_multiace_panels();
+    m_multiace_enabled = true;
+    if (reload || !m_preflight->opened() || m_preflight->url() != page_url)
+        m_preflight->open(page_url);
+    show_view(View::Preflight);
 }
 
 void PrinterWebView::update_bar()
@@ -384,19 +464,25 @@ void PrinterWebView::update_bar()
         return;
     const bool has_devices = !m_devices.empty();
     const bool storage_tab = m_storage != nullptr && m_storage_has_source;
+    const bool multiace_tabs = m_multiace != nullptr && m_multiace_enabled;
     // The preset comboboxes call in here often: lay out only when something changed.
-    const int state = (has_devices ? 1 : 0) | (storage_tab ? 2 : 0) | (m_storage_shown ? 4 : 0);
+    const int state = (has_devices ? 1 : 0) | (storage_tab ? 2 : 0) | (multiace_tabs ? 4 : 0) | (int(m_view) << 3);
     if (state == m_bar_state)
         return;
     m_bar_state = state;
     m_device_label->Show(has_devices);
     m_device_choice->Show(has_devices);
-    m_tab_page->Show(storage_tab);
+    m_tab_page->Show(storage_tab || multiace_tabs);
     m_tab_storage->Show(storage_tab);
+    m_tab_multiace->Show(multiace_tabs);
+    m_tab_preflight->Show(multiace_tabs);
     // The tab on screen is the highlighted one.
-    m_tab_page->SetStyle(m_storage_shown ? ButtonStyle::Regular : ButtonStyle::Confirm, ButtonType::Window);
-    m_tab_storage->SetStyle(m_storage_shown ? ButtonStyle::Confirm : ButtonStyle::Regular, ButtonType::Window);
-    m_device_bar->Show(has_devices || storage_tab);
+    auto style = [this](View v) { return m_view == v ? ButtonStyle::Confirm : ButtonStyle::Regular; };
+    m_tab_page->SetStyle(style(View::Page), ButtonType::Window);
+    m_tab_storage->SetStyle(style(View::Storage), ButtonType::Window);
+    m_tab_multiace->SetStyle(style(View::MultiAce), ButtonType::Window);
+    m_tab_preflight->SetStyle(style(View::Preflight), ButtonType::Window);
+    m_device_bar->Show(has_devices || storage_tab || multiace_tabs);
     m_device_bar->Layout();
     Layout();
 }
@@ -408,11 +494,17 @@ void PrinterWebView::sys_color_changed()
     if (m_tab_page) {
         m_tab_page->Rescale();
         m_tab_storage->Rescale();
+        m_tab_multiace->Rescale();
+        m_tab_preflight->Rescale();
         m_bar_state = -1;
         update_bar();
     }
     if (m_storage)
         m_storage->sys_color_changed();
+    if (m_multiace)
+        m_multiace->sys_color_changed();
+    if (m_preflight)
+        m_preflight->sys_color_changed();
     // The shared device page switches in place (window.__edgeTheme also updates its ?theme=).
     if (m_browser != nullptr && !PrintersMonitor::device_page_id(m_browser->GetCurrentURL().ToUTF8().data()).empty())
         WebView::RunScript(m_browser, wxString::FromUTF8(HubHome::theme_script(wxGetApp().dark_mode())));
@@ -425,11 +517,17 @@ void PrinterWebView::msw_rescale()
     if (m_tab_page) {
         m_tab_page->Rescale();
         m_tab_storage->Rescale();
+        m_tab_multiace->Rescale();
+        m_tab_preflight->Rescale();
         m_bar_state = -1;
         update_bar();
     }
     if (m_storage)
         m_storage->msw_rescale();
+    if (m_multiace)
+        m_multiace->msw_rescale();
+    if (m_preflight)
+        m_preflight->msw_rescale();
 }
 
 void PrinterWebView::reload()

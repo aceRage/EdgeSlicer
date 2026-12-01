@@ -73,6 +73,7 @@ struct ToolSlot
     std::string colour;   // "#rrggbb" or empty
     std::string brand;
     std::string subtype;
+    std::string status; // the printer's own word for a changer slot (/api/state "state"), may be empty
 
     // Reliable: from the spool or set by the person. A hint is shown but left out unless the person ticks it.
     bool reliable() const { return loaded && source != Source::Derived && source != Source::None; }
@@ -89,6 +90,28 @@ struct Loadout
     bool                connected_known { false };
     std::vector<double> head_nozzles;   // per head, 0 = not reported
     std::vector<ToolSlot> tools;        // always TOOL_COUNT rows, T0 first
+
+    // For the Device tab's multiACE tab (MultiAceDevice, step 5); Read from multiACE does not use them.
+    struct Unit
+    {
+        bool        listed { false };  // /api/state lists the unit
+        int         connected { -1 };  // its own "connected": 1, 0, or -1 not reported
+        std::string protocol;
+        double      humidity { -1. };  // -1 not reported
+        double      temperature { -1. };
+        std::string dryer;             // the dryer's state as the printer words it, may be empty
+        std::string name;              // unit_name, the person's name for it on the printer, may be empty
+    };
+    struct Head
+    {
+        int  ace { -1 };          // head mode: head_ctx.head_ace (head -> unit), -1 none
+        bool feeder { false };    // head mode: fed by the side feeder
+        bool manual { false };    // multi mode: fed by hand
+        int  loaded_ace { -1 };   // what the head holds now (head_source / toolheads[]), -1 not reported
+        int  loaded_slot { -1 };
+    };
+    std::vector<Unit> units; // always ACE_COUNT
+    std::vector<Head> heads; // always HEAD_COUNT
 
     int reliable_count() const;
     int hint_count() const;
