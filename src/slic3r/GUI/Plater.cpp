@@ -262,6 +262,9 @@
 #include "PhysicalPrinterDialog.hpp"
 #include "../Utils/PrintHostDevices.hpp"
 #include "PrintHostDevicesDialog.hpp"
+#include "MultiAceSendDialog.hpp"
+#include "SnapmakerLan.hpp"
+#include "../Utils/MultiAceSend.hpp"
 #include "PrinterWebView.hpp"
 #include "PrintHostDialogs.hpp"
 #include "PlateSettingsDialog.hpp"
@@ -28066,19 +28069,89 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
     // sliced and the tools are matched to the loaded spools in multiACE's own preflight.
     const bool virtual_tools = has_virtual_tools(printer_config);
 
+    // Send to multiACE (step 2, docs/wiki/U1-multiACE.md): for a multiACE preset the send goes to multiACE's slicer
+    // inbox by default - the plate's G-code as sliced, through the print-host queue (progress, cancel, error dialog);
+    // MultiAce::Host maps the inbox's answers to messages. The Snapmaker print dialog stays one button away in the same
+    // dialog (plates on T0 - T3, or a printer without multiACE) and continues below as before. No other preset gets here.
+    if (virtual_tools) {
+        AppConfig* app_cfg = wxGetApp().app_config;
+        // Where multiACE is, best first: the address used last time, the U1 the Device tab is connected to, the U1s on
+        // the LAN list, this model's print-host devices, the preset's own print_host. Bare hosts only (a print_host's
+        // :7125 is Moonraker's port, multiACE is on the web port), cloud brokers dropped.
+        std::vector<std::string> sources;
+        sources.push_back(app_cfg->get("multiace", "host"));
+        for (const DeviceInfo& d : app_cfg->get_devices())
+            if (d.connected && (d.model_name.empty() || PrintHostDevices::is_snapmaker_u1_model(d.model_name)))
+                sources.push_back(d.ip);
+        try {
+            for (const SnapmakerLan::Device& d : SnapmakerLan::devices())
+                if (PrintHostDevices::is_snapmaker_u1_model(d.model))
+                    sources.push_back(d.ip);
+        } catch (...) {}
+        for (const PrintHostDevices::Device& d : ph_devices)
+            sources.push_back(d.address);
+        if (const auto* own_host = physical_printer_config->option<ConfigOptionString>("print_host"))
+            sources.push_back(own_host->value);
+
+        // The file name, as the other sends make it, but always G-code: multiACE reads the G-code, never a 3mf.
+        const bool caller_use_3mf = use_3mf;
+        use_3mf          = false;
+        gcode_3mf_suffix = false;
+        fs::path default_output_file;
+        try {
+            unsigned int state = this->p->update_restart_background_process(false, false);
+            if (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID)
+                return;
+            default_output_file = this->p->background_process.output_filepath_for_project(into_path(this->p->get_project_filename(".3mf")));
+        } catch (const Slic3r::PlaceholderParserError& ex) {
+            show_error(this, ex.what(), true);
+            return;
+        } catch (const std::exception& ex) {
+            show_error(this, ex.what(), false);
+            return;
+        }
+        default_output_file = prepare_upload_filename_for_dialog(std::move(default_output_file));
+
+        MultiAceSendDialog mdlg(this, MultiAce::address_candidates(sources), default_output_file.filename().string(),
+                                plate_idx == PLATE_ALL_IDX);
+        const int choice = mdlg.ShowModal();
+        if (choice == wxID_CANCEL)
+            return;
+        if (choice == wxID_OK) {
+            app_cfg->set("multiace", "host", mdlg.address());
+            auto host = std::make_unique<MultiAce::Host>(mdlg.origin());
+            // Called on the queue's thread once multiACE took the file.
+            host->on_accepted = [](const wxString& text, const std::string& page_url) {
+                const std::string text_u8 = into_u8(text);
+                wxGetApp().CallAfter([text_u8, page_url]() {
+                    if (NotificationManager* nm = wxGetApp().notification_manager())
+                        nm->push_notification(NotificationType::CustomNotification,
+                                              NotificationManager::NotificationLevel::RegularNotificationLevel, text_u8,
+                                              into_u8(_L("Open multiACE preflight")), [page_url](wxEvtHandler*) {
+                                                  wxLaunchDefaultBrowser(wxString::FromUTF8(page_url.c_str()));
+                                                  return false;
+                                              });
+                });
+            };
+            PrintHostJob mjob;
+            mjob.printhost                = std::move(host);
+            mjob.upload_data.use_3mf      = false;
+            mjob.upload_data.upload_path  = fs::path(mdlg.file_name());
+            mjob.upload_data.post_action  = PrintHostPostUploadAction::None; // multiACE's preflight starts the print
+            mjob.switch_to_device_tab     = false;
+            mjob.history_plates           = { get_partplate_list().get_curr_plate_index() };
+            mjob.history_printer_name     = "multiACE " + mdlg.address();
+            mjob.history_printer_model    = printer_model;
+            p->export_gcode(fs::path(), false, std::move(mjob));
+            return;
+        }
+        // ID_SNAPMAKER_DIALOG: on to the Snapmaker print dialog, exactly as before (the dialog above already said it maps
+        // the four toolheads only).
+        use_3mf = caller_use_3mf;
+    }
+
     if (PrintHostDevices::send_flow_for(printer_model, connect_flow_active) ==
         PrintHostDevices::SendFlow::SnapmakerConnect) {
-        if (virtual_tools) {
-            MessageDialog dlg(this,
-                              _L("This printer profile uses multiACE tools T4 and up. The Snapmaker print dialog maps filaments "
-                                 "to the four toolheads only, so it cannot assign those tools.\n\n"
-                                 "Export the G-code and open it in the multiACE web page on the printer "
-                                 "(http://<printer>/multiace/), or send it with a print host (Moonraker) set up for the printer.\n\n"
-                                 "Send with the Snapmaker print dialog anyway?"),
-                              _L("multiACE"), wxOK | wxCANCEL | wxICON_WARNING);
-            if (dlg.ShowModal() != wxID_OK)
-                return;
-        }
         // firstly upload and open upload download dialog,
         // get default name       
         // Obtain default output path

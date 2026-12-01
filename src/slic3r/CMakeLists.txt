@@ -475,6 +475,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mouse3DController.hpp
     GUI/MsgDialog.cpp
     GUI/MsgDialog.hpp
+    GUI/MultiAceSendDialog.cpp
+    GUI/MultiAceSendDialog.hpp
     GUI/SupportGroupsDialog.cpp
     GUI/SupportGroupsDialog.hpp
     GUI/SupportSetEditDialog.cpp
@@ -1139,6 +1141,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/minilzo_extension.hpp
     Utils/MKS.cpp
     Utils/MKS.hpp
+    Utils/MultiAceSend.cpp
+    Utils/MultiAceSend.hpp
     Utils/NetworkAgent.cpp
     Utils/NetworkAgent.hpp
     Utils/PluginLoadDiagnostics.cpp
