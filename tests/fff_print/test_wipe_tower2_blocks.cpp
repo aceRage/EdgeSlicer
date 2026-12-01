@@ -2403,3 +2403,300 @@ TEST_CASE("Material blocks (D3 shrink): slicing two tall PLA cubes and a short P
     CAPTURE(r[100].lo, r[100].hi, r[300].lo, r[300].hi);
     CHECK(ranges_apart(r[100], r[300]));
 }
+
+// ---- D3 shrink, #1288 review: the early material first (F2), two drops (F3), the rib branch (F1), the unload with
+// trailing layers (F5), per-object towers (F7) ------------------------------------------------------------------------
+
+namespace {
+
+// Tool t is used on the layers below end_layer[t]. Every layer starts with the loaded tool, then changes to every other
+// tool still in use (in tool order after the loaded one), so a tool that has ended is only the old filament of its
+// layer's first change.
+std::vector<std::vector<unsigned int>> tools_ending(size_t layers, const std::vector<size_t> &end_layer)
+{
+    const unsigned int                     n = (unsigned int) end_layer.size();
+    std::vector<std::vector<unsigned int>> out;
+    unsigned int                           loaded = 0;
+    for (size_t li = 0; li < layers; ++li) {
+        std::vector<unsigned int> order = { loaded };
+        for (unsigned int k = 1; k < n; ++k) {
+            const unsigned int t = (loaded + k) % n;
+            if (li < end_layer[t])
+                order.push_back(t);
+        }
+        out.push_back(order);
+        loaded = order.back();
+    }
+    return out;
+}
+
+std::string layer_gcode(const Tower &t, size_t li)
+{
+    std::string out;
+    for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, li))
+        out += tcr->gcode;
+    return out;
+}
+
+// The SEMM end-of-print unload of a copy of the tower, one layer up: its ram extrusions (tower frame, rib offset off).
+std::vector<Seg> unload_rams(const Tower &t)
+{
+    WipeTower2 drop(*t.wt);
+    drop.set_layer(t.height + 0.2f, 0.2f, 0, false, true);
+    drop.set_final_purge_on_tower(true);
+    const Vec2f      offset = t.wt->get_rib_offset();
+    std::vector<Seg> out;
+    for (Seg s : extrusions(drop.tool_change((unsigned int) -1)))
+        if (s.section == "ram") {
+            s.a -= offset;
+            s.b -= offset;
+            out.push_back(s);
+        }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Material blocks (D3 shrink): the material that ends early appeared first", "[WipeTower2][Blocks][Shrink]")
+{
+    // PETG is tool 0 (loaded first, so its category appears first) and ends after layer 4; PLA 1 and 2 go on.
+    const char *wall = GENERATE("rectangle", "rib");
+    CAPTURE(wall);
+    const auto orders = tools_ending(16, { 5, 16, 16 });
+    const std::vector<int> cat = { 300, 100, 100 };
+    const DynamicPrintConfig cfg    = toolchanger_config({ "PETG", "PLA", "PLA" }, true, wall);
+    const Tower              shrunk = build(cfg, orders);
+    const Tower              prism  = build(cfg, orders, -1, 45.f, nullptr, false);
+    REQUIRE(shrunk.wt->material_blocks_active());
+    // The prism keeps first appearance (PETG at the front); the shrinking tower puts PLA, used to the top, first.
+    const auto b_prism = prism.wt->material_bands(), b_shrunk = shrunk.wt->material_bands();
+    REQUIRE(b_prism.front().category == 300);
+    REQUIRE(b_shrunk.front().category == 100);
+    REQUIRE(b_shrunk.back().category == 300);
+    // Same body: same total depth and width, the bands only swapped.
+    REQUIRE_THAT(shrunk.wt->get_depth(), WithinAbs(prism.wt->get_depth(), 1e-4f));
+    REQUIRE_THAT(shrunk.wt->width(), WithinAbs(prism.wt->width(), 1e-4f));
+    REQUIRE_THAT(band_of(b_shrunk, 300).y_max - band_of(b_shrunk, 300).y_min,
+                 WithinAbs(band_of(b_prism, 300).y_max - band_of(b_prism, 300).y_min, 1e-4f));
+    // So the layout differs from the first layer on.
+    REQUIRE(layer_gcode(shrunk, 0) != layer_gcode(prism, 0));
+    // Purges (first layer included), fills and wall gaps against the flipped bands; the bands keep their place; PETG's
+    // band is gone above its last use.
+    require_purges_in_bands(shrunk, cat);
+    require_bands_stable(shrunk);
+    require_split_wipes_start_at_row_ends(shrunk);
+    require_layers_nested(shrunk);
+    const size_t last_petg = last_layer_with(orders, 0);
+    REQUIRE(last_petg >= 4);
+    REQUIRE(last_petg + 6 < orders.size());
+    const auto per_layer = shrunk.wt->material_bands_per_layer();
+    for (size_t li = 0; li < per_layer.size(); ++li) {
+        CAPTURE(li);
+        REQUIRE(per_layer[li].size() == (li <= last_petg ? 2u : 1u));
+    }
+    // A tool change's wall gap is where its wipe enters, so every wipe still starts at a row end in its (moved) band:
+    // require_split_wipes_start_at_row_ends() above. The unload of a SEMM tower with the same plan rams into PLA's band.
+    const Tower semm = build(semm_config({ "PETG", "PLA", "PLA" }, true, wall), orders, -1, 140.f);
+    REQUIRE(semm.wt->material_blocks_active());
+    require_purges_in_bands(semm, cat);
+    const std::vector<WipeTower2::MaterialBand> b_semm = semm.wt->material_bands();
+    REQUIRE(b_semm.front().category == 100);
+    const WipeTower2::MaterialBand &pla = band_of(b_semm, 100);
+    const std::vector<Seg>          rams = unload_rams(semm);
+    REQUIRE_FALSE(rams.empty());
+    for (const Seg &s : rams) {
+        CAPTURE(s.a.y(), s.b.y(), pla.y_min, pla.y_max);
+        REQUIRE(std::min(s.a.y(), s.b.y()) >= pla.y_min - TOL);
+        REQUIRE(std::max(s.a.y(), s.b.y()) <= pla.y_max + TOL);
+    }
+}
+
+TEST_CASE("Material blocks (D3 shrink): three categories, two drops", "[WipeTower2][Blocks][Shrink]")
+{
+    // PLA 0 and 1 to the top, PETG (2) until layer 4, TPU (3) until layer 9: bands PLA, TPU, PETG; three widths.
+    const char *wall = GENERATE("rectangle", "rib");
+    const bool  semm = GENERATE(false, true);
+    CAPTURE(wall, semm);
+    const auto orders = tools_ending(16, { 16, 16, 4, 9 });
+    const std::vector<std::string> types = { "PLA", "PLA", "PETG", "TPU" };
+    const std::vector<int>         cat   = { 100, 100, 300, 600 };
+    const Tower t = build(semm ? semm_config(types, true, wall) : toolchanger_config(types, true, wall), orders, -1, semm ? 140.f : 45.f);
+    REQUIRE(t.wt->material_blocks_active());
+    const std::vector<WipeTower2::MaterialBand> bands = t.wt->material_bands();
+    REQUIRE(bands.size() == 3);
+    REQUIRE(bands[0].category == 100);
+    REQUIRE(bands[1].category == 600);
+    REQUIRE(bands[2].category == 300);
+    require_purges_in_bands(t, cat);
+    require_bands_stable(t);
+    require_layers_nested(t);
+    const size_t last_petg = last_layer_with(orders, 2), last_tpu = last_layer_with(orders, 3);
+    REQUIRE(last_petg < last_tpu);
+    REQUIRE(last_tpu + 1 < orders.size());
+    const auto per_layer = t.wt->material_bands_per_layer();
+    for (size_t li = 0; li < per_layer.size(); ++li) {
+        CAPTURE(li);
+        REQUIRE(per_layer[li].size() == (li <= last_petg ? 3u : li <= last_tpu ? 2u : 1u));
+    }
+    // Nothing above a drop lies in a dropped band (purges, fills).
+    const Vec2f offset = t.wt->get_rib_offset();
+    for (size_t li = last_petg + 1; li < t.layers.size(); ++li) {
+        const float live_end = per_layer[li].back().y_max;
+        for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, li))
+            for (const Seg &s : extrusions(*tcr)) {
+                if (s.section == "other" || s.section == "cooling")
+                    continue;
+                const float y = 0.5f * (s.a.y() + s.b.y()) - offset.y();
+                CAPTURE(li, s.section, y, live_end);
+                REQUIRE(y <= live_end + TOL);
+            }
+    }
+    if (semm) {
+        const WipeTower2::MaterialBand &pla  = band_of(bands, 100);
+        const std::vector<Seg>          rams = unload_rams(t);
+        REQUIRE_FALSE(rams.empty());
+        for (const Seg &s : rams) {
+            CAPTURE(s.a.y(), s.b.y(), pla.y_min, pla.y_max);
+            REQUIRE(std::min(s.a.y(), s.b.y()) >= pla.y_min - TOL);
+            REQUIRE(std::max(s.a.y(), s.b.y()) <= pla.y_max + TOL);
+        }
+    }
+}
+
+TEST_CASE("Material blocks (D3 shrink): a rib tower narrowed below half its depth (review F1)", "[WipeTower2][Blocks][Shrink]")
+{
+    // PLA 0 and 1 purge little into each other (10 mm3), PETG and TPU purge a lot (250 mm3) and end early: above layer 6
+    // only PLA's shallow band is laid, far below half the tower, so the rib diagonals cross outside the box and the rib
+    // union has a hole (generate_rib_polygon()'s outer-contour branch). This pins what the wall does there today.
+    const auto orders = tools_ending(16, { 16, 16, 4, 7 });
+    std::vector<std::vector<float>> purges(4, std::vector<float>(4, 0.f));
+    for (size_t i = 0; i < 4; ++i)
+        for (size_t j = 0; j < 4; ++j)
+            purges[i][j] = i == j ? 0.f : j < 2 ? 10.f : 250.f;
+    const Tower t = build(toolchanger_config({ "PLA", "PLA", "PETG", "TPU" }, true, "rib"), orders, -1, 0.f, &purges);
+    REQUIRE(t.wt->material_blocks_active());
+    require_purges_in_bands(t, { 100, 100, 300, 600 });
+    require_bands_stable(t);
+    require_layers_nested(t);
+
+    const auto   per_layer = t.wt->material_bands_per_layer();
+    const size_t top       = per_layer.size() - 1;
+    REQUIRE(per_layer[top].size() == 1);
+    const std::vector<WipeTower2::MaterialBand> bands = t.wt->material_bands();
+    const float pw     = 2.f * bands.front().y_min;
+    const float depth  = t.wt->get_depth();
+    const float width  = t.wt->width();
+    const float edge   = per_layer[top].front().y_max + 0.5f * pw; // the narrowed box's back wall line
+    CAPTURE(depth, width, edge, pw);
+    // The live box (edge = T + pw) is well below half the tower.
+    REQUIRE(edge < 0.35f * depth);
+
+    // On every narrowed layer: the wall along the box's back edge between the rib legs (x in the middle third), and the
+    // wall drawn behind the box (the rib legs' outlines), in mm of extrusion.
+    const Vec2f offset = t.wt->get_rib_offset();
+    for (size_t li = last_layer_with(orders, 3) + 1; li < t.layers.size(); ++li) {
+        float back_edge_middle = 0.f, behind = 0.f;
+        for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, li))
+            for (const Seg &s : extrusions(*tcr)) {
+                if (s.section != "other")
+                    continue;
+                const Vec2f a = s.a - offset, b = s.b - offset;
+                if (std::abs(a.y() - edge) < 0.1f && std::abs(b.y() - edge) < 0.1f) {
+                    const float lo = std::max(std::min(a.x(), b.x()), width / 3.f), hi = std::min(std::max(a.x(), b.x()), 2.f * width / 3.f);
+                    back_edge_middle += std::max(0.f, hi - lo);
+                }
+                if (a.y() > edge + pw || b.y() > edge + pw)
+                    behind += (b - a).norm();
+            }
+        CAPTURE(li, back_edge_middle, behind);
+        // The legs are drawn behind the box (the full diagonals, as on the plain tower).
+        CHECK(behind > 0.f);
+        if (li == t.layers.size() - 1)
+            WARN("rib F1 shape at layer " << li << ": tower depth " << depth << " width " << width << ", live box back edge y "
+                                          << edge << ", wall along the back edge in the middle third " << back_edge_middle
+                                          << " mm (of " << width / 3.f << "), wall behind the box " << behind << " mm");
+    }
+}
+
+TEST_CASE("Material blocks (D3 shrink): the SEMM unload of a shrunk tower with layers above its last change (review F5)",
+          "[WipeTower2][Blocks][Shrink]")
+{
+    const char *wall = GENERATE("rectangle", "rib");
+    CAPTURE(wall);
+    auto orders = petg_ends_early(12, 4);
+    orders.push_back({ orders.back().back() });
+    orders.push_back({ orders.back().back() });
+    const Tower t = build(semm_config({ "PLA", "PLA", "PETG" }, true, wall), orders, -1, 140.f);
+    REQUIRE(t.wt->material_blocks_active());
+    REQUIRE(t.wt->material_bands_per_layer().back().size() == 1);
+    // No band for the unload (the tower does not end with its last change): it keeps the last layer's frame, centred on
+    // the narrowed top, so its rams stay on the narrowed tower: inside the last banded layer's wall, [0, T + pw].
+    const auto  per_layer = t.wt->material_bands_per_layer();
+    REQUIRE(per_layer.size() == 12);
+    const float pw   = 2.f * t.wt->material_bands().front().y_min;
+    const float lo   = 0.f, hi = per_layer.back().back().y_max + 0.5f * pw;
+    const std::vector<Seg> rams = unload_rams(t);
+    REQUIRE_FALSE(rams.empty());
+    for (const Seg &s : rams) {
+        CAPTURE(s.a.y(), s.b.y(), lo, hi);
+        REQUIRE(std::min(s.a.y(), s.b.y()) >= lo - TOL);
+        REQUIRE(std::max(s.a.y(), s.b.y()) <= hi + TOL);
+    }
+}
+
+TEST_CASE("Material blocks (D3 shrink): a per-object tower shrinks on its own plan (review F7)", "[WipeTower2][Blocks][Shrink][Slice]")
+{
+    // One object: a 4 mm cube with PLA walls (filament 1) and PLA infill (filament 3), and a 1 mm PETG part (filament 2)
+    // beside it. Its own tower (by object) bands PLA and PETG and drops PETG's band above the part.
+    auto  print = std::make_unique<Print>();
+    Model model;
+    ModelObject *object = model.add_object();
+    object->name        = "pla_petg_part";
+    TriangleMesh cube   = Test::mesh(Test::TestMesh::cube_20x20x20);
+    cube.scale(Vec3f(1.f, 1.f, 0.2f));
+    ModelVolume *tall = object->add_volume(cube);
+    tall->config.set("wall_filament", 1);
+    tall->config.set("sparse_infill_filament", 3);
+    tall->config.set("solid_infill_filament", 3);
+    ModelVolume *part = object->add_volume(TriangleMesh(its_make_cube(8., 8., 1.)));
+    part->set_offset(Vec3d(24., 0., 0.));
+    part->config.set("extruder", 2);
+    part->config.set("wall_filament", 2);
+    part->config.set("sparse_infill_filament", 2);
+    part->config.set("solid_infill_filament", 2);
+    // Two copies, as the per-object tower test lays them out.
+    object->add_instance()->set_offset(Vec3d(80., 135., 0.));
+    object->add_instance()->set_offset(Vec3d(190., 135., 0.));
+    object->center_around_origin();
+    object->ensure_on_bed();
+    DynamicPrintConfig cfg = u1_per_object_config({ "PLA", "PETG", "PLA" }, true);
+    cfg.set_deserialize_strict({ { "wipe_tower_wall_type", "rectangle" } });
+    print->apply(model, cfg);
+    REQUIRE(print->validate().string.empty());
+    print->set_status_silent();
+    const std::string gcode = Test::gcode(*print);
+    REQUIRE_FALSE(print->object_wipe_towers().empty());
+    for (const auto &tower : print->object_wipe_towers()) {
+        const WipeTowerData &data = *tower->data;
+        REQUIRE(tower_gcode(data).find("; CP TOOLCHANGE MATERIAL BAND") != std::string::npos);
+        std::map<int, YRange> r = purge_y_ranges(data, { 100, 300, 100 });
+        REQUIRE(r[100].n > 0);
+        REQUIRE(r[300].n > 0);
+        CAPTURE(r[100].lo, r[100].hi, r[300].lo, r[300].hi);
+        CHECK(ranges_apart(r[100], r[300]));
+        // The tower narrows: its top layer's extrusions span less depth than its second layer's (the first has the brim).
+        auto span = [&data](size_t li) {
+            YRange y;
+            for (const WipeTower::ToolChangeResult &tcr : data.tool_changes[li])
+                for (const Seg &s : extrusions(tcr)) {
+                    y.lo = std::min({ y.lo, s.a.y(), s.b.y() });
+                    y.hi = std::max({ y.hi, s.a.y(), s.b.y() });
+                }
+            return y.hi - y.lo;
+        };
+        REQUIRE(data.tool_changes.size() > 6);
+        const float low = span(1), high = span(data.tool_changes.size() - 1);
+        CAPTURE(low, high);
+        CHECK(high < low - 1.f);
+    }
+}
