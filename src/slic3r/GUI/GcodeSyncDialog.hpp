@@ -8,9 +8,14 @@
 // the printer as an unsaved edit (the normal dirty-preset flow); "Keep mine" is remembered in the
 // app config per printer, field and system text, so the notice does not come back until the
 // system text changes again.
+//
+// PR 3: copied filaments get the same for their filament G-code (Filament settings > Advanced), and
+// a printer with no system parent (detached, Create Printer) is offered a link to the closest system
+// printer (offer_link). Linking is an unsaved edit too.
 
 #include "GUI_Utils.hpp"
 
+#include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetGcodeSync.hpp"
 
 #include <string>
@@ -41,13 +46,14 @@ wxString state_detail(const FieldStatus &st);
 bool is_kept(const std::string &printer, const FieldStatus &st);
 void set_kept(const std::string &printer, const FieldStatus &st);
 
-// The fields of a user printer that do not follow the parent: of the edited config when the printer
-// is the selected one, else of the saved preset. Empty for a system printer or one without a
-// system parent.
-std::vector<FieldStatus> printer_fields(const std::string &printer);
+// The fields of a user printer (or filament) that do not follow the parent: of the edited config when
+// the preset is the selected one, else of the saved preset. Empty for a system preset or one without
+// a system parent.
+std::vector<FieldStatus> preset_fields(Preset::Type type, const std::string &name);
+inline std::vector<FieldStatus> printer_fields(const std::string &printer) { return preset_fields(Preset::TYPE_PRINTER, printer); }
 
-// User printers with at least one field that does not follow the parent, with those fields.
-std::vector<std::pair<std::string, std::vector<FieldStatus>>> scan_all();
+// User printers (or filaments) with at least one field that does not follow the parent, with those fields.
+std::vector<std::pair<std::string, std::vector<FieldStatus>>> scan_all(Preset::Type type = Preset::TYPE_PRINTER);
 
 // After the main window is up: one notice when Edge changed the G-code of printers whose G-code
 // the user edited (and when clean merges were applied automatically). Once per system text.
@@ -61,8 +67,15 @@ void notify_loaded_project();
 // Side by side: the field as it is against the parent's current text.
 void compare_with_system(wxWindow *parent, const std::string &printer, const FieldStatus &st);
 
-// The review dialog for one printer; applies the choices.
-void review(wxWindow *parent, const std::string &printer);
+// The review dialog for one printer (or filament); applies the choices. A printer with no system
+// parent is offered the link instead (offer_link).
+void review(wxWindow *parent, const std::string &name, Preset::Type type = Preset::TYPE_PRINTER);
+
+// PR 3 (D8): a printer with no system parent. One line for the G-code tab: the closest system printer.
+wxString link_text(const std::vector<GcodeSync::AttachCandidate> &candidates);
+// Asks which system printer to link to (when several tie) and whether to link; on yes, links the
+// printer as an unsaved edit (GcodeSync::link_to_system). Nothing happens without the click.
+void offer_link(wxWindow *parent, const std::string &printer);
 
 } // namespace GcodeSyncUi
 
@@ -71,7 +84,8 @@ class GcodeSyncDialog : public DPIDialog
 public:
     enum class Choice { Leave, Apply, KeepMine, UseSystem };
 
-    GcodeSyncDialog(wxWindow *parent, const std::string &printer, const std::vector<GcodeSync::FieldStatus> &fields);
+    GcodeSyncDialog(wxWindow *parent, const std::string &printer, const std::vector<GcodeSync::FieldStatus> &fields,
+                    Preset::Type type = Preset::TYPE_PRINTER);
 
     // One per field, in the order given.
     std::vector<Choice> choices() const;

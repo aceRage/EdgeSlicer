@@ -512,6 +512,23 @@ public:
     virtual void				set_custom_gcode(const t_config_option_key& opt_key, const std::string& value);
 
 protected:
+    // Under each G-code field of a copied printer (Machine G-code) or filament (PR 3, Advanced): how it compares with
+    // the system preset's G-code (tests/design_printer_gcode_sync.md), "Compare with system" and "Review update".
+    struct GcodeSyncLine
+    {
+        wxStaticText *status  = nullptr;
+        wxWindow     *compare = nullptr;
+        wxWindow     *review  = nullptr;
+    };
+    std::map<std::string, GcodeSyncLine> m_gcode_sync_lines; // G-code key -> its line
+    // G-code key -> (signature of the compared texts, the result), so a value change elsewhere does not re-run the diff.
+    std::map<std::string, std::pair<std::string, GcodeSync::FieldStatus>> m_gcode_sync_cache;
+    // Appends the status line under the G-code field `key` of the group.
+    void                add_gcode_sync_line(ConfigOptionsGroupShp group, const std::string& key);
+    wxSizer*            gcode_sync_create_widget(wxWindow* parent, const std::string& key);
+    void                update_gcode_sync_widgets();
+    const GcodeSync::FieldStatus* gcode_sync_status(const std::string& key);
+
     void register_flow_variant_view(ConfigFlowDomain domain,
                                     const std::vector<PageShp>& pages,
                                     std::function<const std::vector<std::string>&()> options,
@@ -902,20 +919,14 @@ private:
     wxSizer*            sound_create_widget(wxWindow* parent, bool end);
     void                update_sound_widgets();
     void                edit_sound(bool end);
-    // Under each Machine G-code field of a copied printer: how it compares with the system printer's
-    // G-code (tests/design_printer_gcode_sync.md), "Compare with system" and "Review update".
-    struct GcodeSyncLine
-    {
-        wxStaticText *status  = nullptr;
-        wxWindow     *compare = nullptr;
-        wxWindow     *review  = nullptr;
-    };
-    std::map<std::string, GcodeSyncLine> m_gcode_sync_lines; // G-code key -> its line
-    // G-code key -> (signature of the compared texts, the result), so a value change elsewhere does not re-run the diff.
-    std::map<std::string, std::pair<std::string, GcodeSync::FieldStatus>> m_gcode_sync_cache;
-    wxSizer*            gcode_sync_create_widget(wxWindow* parent, const std::string& key);
-    void                update_gcode_sync_widgets();
-    const GcodeSync::FieldStatus* gcode_sync_status(const std::string& key);
+    // Printer G-code sync PR 3: at the top of Machine G-code, for a printer that is not linked to a system printer
+    // (detached, Create Printer): the closest system printer and "Link to system printer".
+    wxStaticText*       m_gcode_link_status             {nullptr};
+    wxWindow*           m_gcode_link_button             {nullptr};
+    std::string         m_gcode_link_signature; // of the texts the candidates were found for
+    std::vector<GcodeSync::AttachCandidate> m_gcode_link_candidates;
+    wxSizer*            gcode_link_create_widget(wxWindow* parent);
+    void                update_gcode_link_widget();
     // Per-nozzle process P5: under each extruder's Rack nozzle diameters, what is wrong with the text (or nothing).
     std::map<size_t, std::pair<wxWeakRef<wxTextCtrl>, wxWeakRef<wxStaticText>>> m_rack_controls; // extruder -> (text box, problem)
     void                update_rack_error(size_t extruder, const std::string& text);

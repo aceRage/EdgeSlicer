@@ -6875,6 +6875,7 @@ void TabFilament::build()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;// 150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "filament_start_gcode"); // G-code sync PR 3
 
         optgroup = page->new_optgroup(L("Change extrusion role G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -6886,6 +6887,7 @@ void TabFilament::build()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;// 150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "filament_change_extrusion_role_gcode"); // G-code sync PR 3
 
         optgroup = page->new_optgroup(L("Filament end G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
@@ -6897,6 +6899,7 @@ void TabFilament::build()
         option.opt.is_code = true;
         option.opt.height = gcode_field_height;// 150;
         optgroup->append_single_option_line(option);
+        add_gcode_sync_line(optgroup, "filament_end_gcode"); // G-code sync PR 3
 
     page = add_options_page(L("Multimaterial"), "custom-gcode_multi_material"); // ORCA: icon only visible on placeholders
     const PageShp multimaterial_page = page;
@@ -7413,6 +7416,7 @@ void TabFilament::toggle_options()
 {
     if (!m_active_page)
         return;
+    update_gcode_sync_widgets(); // G-code sync PR 3
     // Per-nozzle process P5: fields the size view locked come back first; the rules below and the lock at the end
     // still decide.
     for (const std::string& key : m_size_locked)
@@ -7697,6 +7701,7 @@ void TabFilament::clear_pages()
     m_makeup_note = nullptr;
     m_nozzle_values_note = nullptr; // P5
     m_size_locked.clear();
+    m_gcode_sync_lines.clear(); // G-code sync PR 3
 
     //BBS: GUI refactor
     m_overrides_options.clear();
@@ -7921,18 +7926,19 @@ void TabPrinter::build_fff()
     const int gcode_field_height = 15; // 150
     const int notes_field_height = 25; // 250
     page = add_options_page(L("Machine G-code"), "custom-gcode_gcode"); // ORCA: icon only visible on placeholders
-        // Under each field: how a copied printer's G-code compares with its system printer's.
-        auto add_gcode_sync_line = [this](ConfigOptionsGroupShp group, const std::string &key) {
-            Line line = Line{ "", "" };
-            line.full_width = 1;
-            line.widget = [this, key](wxWindow* parent) { return gcode_sync_create_widget(parent, key); };
-            group->append_line(line);
-        };
+        // Under each field (add_gcode_sync_line): how a copied printer's G-code compares with its system printer's.
         optgroup = page->new_optgroup(L("File header G-code"), L"param_gcode", 0);
         optgroup->m_on_change = [this, &optgroup_title = optgroup->title](const t_config_option_key& opt_key, const boost::any& value) {
             validate_custom_gcode_cb(this, optgroup_title, opt_key, value);
         };
         optgroup->edit_custom_gcode = edit_custom_gcode_fn;
+        {
+            // PR 3 of the G-code sync: a printer not linked to a system printer gets "Link to system printer" here.
+            Line link_line = Line{ "", "" };
+            link_line.full_width = 1;
+            link_line.widget = [this](wxWindow* parent) { return gcode_link_create_widget(parent); };
+            optgroup->append_line(link_line);
+        }
         option = optgroup->get_option("file_start_gcode");
         option.opt.full_width = true;
         option.opt.is_code = true;
@@ -8880,6 +8886,8 @@ void TabPrinter::clear_pages()
     m_sound_btn[0] = m_sound_btn[1] = nullptr;
     m_sound_note[0] = m_sound_note[1] = nullptr;
     m_gcode_sync_lines.clear();
+    m_gcode_link_status = nullptr;
+    m_gcode_link_button = nullptr;
 }
 
 static const char* sound_gcode_key(bool end) { return end ? "machine_end_gcode" : "machine_start_gcode"; }
@@ -8928,7 +8936,15 @@ void TabPrinter::update_sound_widgets()
     }
 }
 
-wxSizer* TabPrinter::gcode_sync_create_widget(wxWindow* parent, const std::string& key)
+void Tab::add_gcode_sync_line(ConfigOptionsGroupShp group, const std::string& key)
+{
+    Line line = Line{ "", "" };
+    line.full_width = 1;
+    line.widget = [this, key](wxWindow* parent) { return gcode_sync_create_widget(parent, key); };
+    group->append_line(line);
+}
+
+wxSizer* Tab::gcode_sync_create_widget(wxWindow* parent, const std::string& key)
 {
     const int em = em_unit(parent);
     auto* hsizer = new wxBoxSizer(wxHORIZONTAL);
@@ -8937,7 +8953,8 @@ wxSizer* TabPrinter::gcode_sync_create_widget(wxWindow* parent, const std::strin
     // in view at the default panel width.
     auto* compare = new Button(parent, _L("Compare with system") + dots);
     compare->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
-    compare->SetToolTip(_L("Show this G-code side by side with the system printer's G-code"));
+    compare->SetToolTip(m_type == Preset::TYPE_FILAMENT ? _L("Show this G-code side by side with the system filament's G-code")
+                                                        : _L("Show this G-code side by side with the system printer's G-code"));
     compare->Bind(wxEVT_BUTTON, [this, key](wxCommandEvent&) {
         if (const GcodeSync::FieldStatus* st = gcode_sync_status(key))
             GcodeSyncUi::compare_with_system(this, m_presets->get_edited_preset().name, *st);
@@ -8947,11 +8964,14 @@ wxSizer* TabPrinter::gcode_sync_create_widget(wxWindow* parent, const std::strin
 
     auto* review = new Button(parent, _L("Review update") + dots);
     review->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
-    review->SetToolTip(_L("Merge the system printer's newer G-code into yours, keep yours, or use the system G-code"));
+    review->SetToolTip(m_type == Preset::TYPE_FILAMENT
+                           ? _L("Merge the system filament's newer G-code into yours, keep yours, or use the system G-code")
+                           : _L("Merge the system printer's newer G-code into yours, keep yours, or use the system G-code"));
     review->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        const std::string name = m_presets->get_edited_preset().name;
+        const std::string  name = m_presets->get_edited_preset().name;
+        const Preset::Type type = m_type;
         // Not from inside the button's own event: review() may reload this page.
-        wxGetApp().CallAfter([name] { GcodeSyncUi::review(wxGetApp().mainframe, name); });
+        wxGetApp().CallAfter([name, type] { GcodeSyncUi::review(wxGetApp().mainframe, name, type); });
     });
     hsizer->Add(review, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxRIGHT, em / 2);
     line.review = review;
@@ -8967,19 +8987,21 @@ wxSizer* TabPrinter::gcode_sync_create_widget(wxWindow* parent, const std::strin
     return hsizer;
 }
 
-// The status of one field of the edited printer against its system parent, or nullptr when the
-// printer is not a copy of a system printer. Classified again only when one of the texts changed.
-const GcodeSync::FieldStatus* TabPrinter::gcode_sync_status(const std::string& key)
+// The status of one field of the edited printer (or filament) against its system parent, or nullptr
+// when the preset is not a copy of a system preset. Classified again only when one of the texts changed.
+const GcodeSync::FieldStatus* Tab::gcode_sync_status(const std::string& key)
 {
-    if (m_config == nullptr || !m_config->has(key))
+    if (m_presets == nullptr)
         return nullptr;
     const Preset& edited = m_presets->get_edited_preset();
     const Preset* parent = edited.is_user() ? m_presets->get_preset_parent(edited) : nullptr;
-    if (parent == nullptr || !parent->is_system || !parent->config.has(key))
+    if (parent == nullptr || !parent->is_system)
         return nullptr;
-    const std::string& user_text   = m_config->opt_string(key);
-    const std::string& parent_text = parent->config.opt_string(key);
-    // The base recorded in the printer's .info when it was saved (PR 2), if any.
+    // The edited preset's own config (a filament's nozzle size view is a copy of it).
+    std::string user_text, parent_text;
+    if (!GcodeSync::get_gcode(edited.config, key, user_text) || !GcodeSync::get_gcode(parent->config, key, parent_text))
+        return nullptr;
+    // The base recorded in the preset's .info when it was saved (PR 2), if any.
     const auto         base_it     = edited.gcode_bases.find(key);
     const std::string  base_hash   = base_it == edited.gcode_bases.end() ? std::string() : base_it->second;
     const std::string  signature   = parent->name + "|" + GcodeSync::text_hash(user_text) + "|" + GcodeSync::text_hash(parent_text) +
@@ -8994,7 +9016,7 @@ const GcodeSync::FieldStatus* TabPrinter::gcode_sync_status(const std::string& k
     return &it->second.second;
 }
 
-void TabPrinter::update_gcode_sync_widgets()
+void Tab::update_gcode_sync_widgets()
 {
     for (auto& [key, line] : m_gcode_sync_lines) {
         if (line.status == nullptr || line.compare == nullptr || line.review == nullptr)
@@ -9018,6 +9040,75 @@ void TabPrinter::update_gcode_sync_widgets()
             if (wxWindow* parent = line.status->GetParent())
                 parent->Layout();
     }
+}
+
+wxSizer* TabPrinter::gcode_link_create_widget(wxWindow* parent)
+{
+    const int em = em_unit(parent);
+    auto* hsizer = new wxBoxSizer(wxHORIZONTAL);
+    auto* link = new Button(parent, _L("Link to system printer") + dots);
+    link->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
+    link->SetToolTip(_L("Make this printer a copy of the closest system printer again, so it receives EdgeSlicer's G-code updates. "
+                        "Your edited G-code is kept; nothing is saved until you save the printer."));
+    link->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        const std::string name = m_presets->get_edited_preset().name;
+        // Not from inside the button's own event: linking reloads this page.
+        wxGetApp().CallAfter([name] { GcodeSyncUi::offer_link(wxGetApp().mainframe, name); });
+    });
+    hsizer->Add(link, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxRIGHT, em / 2);
+    m_gcode_link_button = link;
+
+    m_gcode_link_status = new wxStaticText(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_gcode_link_status->SetFont(wxGetApp().normal_font());
+    m_gcode_link_status->SetMinSize(wxSize(em * 4, -1));
+    hsizer->Add(m_gcode_link_status, 1, wxALIGN_CENTER_VERTICAL | wxTOP, em / 2);
+
+    m_gcode_link_signature.clear();
+    update_gcode_link_widget();
+    return hsizer;
+}
+
+// Shown only for a printer with no system parent (detached, Create Printer) that resembles a system printer.
+void TabPrinter::update_gcode_link_widget()
+{
+    if (m_gcode_link_status == nullptr || m_gcode_link_button == nullptr || m_presets == nullptr)
+        return;
+    const Preset& edited   = m_presets->get_edited_preset();
+    const bool    detached = edited.printer_technology() == ptFFF && GcodeSync::is_detached(*m_presets, edited);
+    if (detached) {
+        // The search runs again only when a G-code text, the model or the nozzle changed.
+        std::string signature = edited.name;
+        for (const std::string& key : GcodeSync::machine_gcode_keys()) {
+            std::string text;
+            if (GcodeSync::get_gcode(edited.config, key, text))
+                signature += "|" + GcodeSync::text_hash(text);
+        }
+        for (const char* key : {"printer_model", "printer_variant", "nozzle_diameter"})
+            if (const ConfigOption* opt = edited.config.option(key))
+                signature += "|" + opt->serialize();
+        if (signature != m_gcode_link_signature) {
+            m_gcode_link_signature  = signature;
+            m_gcode_link_candidates = GcodeSync::attach_candidates(*m_presets, edited.config, GcodeSyncUi::history());
+        }
+    } else {
+        m_gcode_link_signature.clear();
+        m_gcode_link_candidates.clear();
+    }
+    const bool show = detached && !m_gcode_link_candidates.empty();
+    wxString   text;
+    if (show)
+        text = GcodeSyncUi::link_text(m_gcode_link_candidates);
+    bool changed = false;
+    if (m_gcode_link_status->GetLabel() != text) {
+        m_gcode_link_status->SetLabel(text);
+        m_gcode_link_status->SetToolTip(text);
+        changed = true;
+    }
+    changed |= m_gcode_link_status->Show(show);
+    changed |= m_gcode_link_button->Show(show);
+    if (changed)
+        if (wxWindow* parent = m_gcode_link_status->GetParent())
+            parent->Layout();
 }
 
 void TabPrinter::edit_sound(bool end)
@@ -9407,6 +9498,7 @@ void TabPrinter::toggle_options()
     update_project_nozzle_sizes();
     update_sound_widgets();
     update_gcode_sync_widgets();
+    update_gcode_link_widget();
 
     //BBS: whether the preset is Bambu Lab printer
     bool is_BBL_printer = false;
