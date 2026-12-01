@@ -571,6 +571,11 @@ bool MachineObject::is_lan_mode_printer() const
     return result;
 }
 
+bool MachineObject::can_lan_print_from_internal_storage() const
+{
+    return GUI::bambu_lan_internal_storage_print(printer_type, is_support_print_with_emmc, GUI::bambu_internal_storage_mode());
+}
+
 PrinterSeries MachineObject::get_printer_series() const
 {
     std::string series =  DeviceManager::get_printer_series(printer_type);

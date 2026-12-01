@@ -1058,6 +1058,11 @@ public:
     bool is_support_ams_humidity {false};
     bool is_support_remote_dry {false}; // fun2 bit 5: "ams_filament_drying" is accepted
     bool is_support_print_with_emmc {false}; // fun2 bit 0: the printer can print from its internal storage
+    // Whether a LAN print without a usable card goes to the internal storage through EdgeSlicer's
+    // plug-in: fun2 bit 0 AND a model UltraNet routes there (H2 series, P2S; any with its
+    // internal_storage = "on"). A P3C reports the bit but gets an FTPS upload, which fails without a
+    // USB drive (BambuSendDiagnosis bambu_lan_internal_storage_print).
+    bool can_lan_print_from_internal_storage() const;
     bool is_support_prompt_sound{false};
     bool is_support_filament_tangle_detect{false};
     bool is_support_1080dpi {false};

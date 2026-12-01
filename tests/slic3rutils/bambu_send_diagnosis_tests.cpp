@@ -371,3 +371,101 @@ TEST_CASE("The secured-mode message is the one agreed wording", "[BambuSendDiagn
           "This printer is not in Developer Mode, so it rejects commands from EdgeSlicer. "
           "Turn on LAN Only + Developer Mode on the printer.");
 }
+
+// ---- P3C with no USB drive (2026-11-30) ----
+//
+// A LAN print to a P3C with nothing inserted ended in "STOR rejected: 553 Could not create file". The
+// P3C reports print.fun2 bit 0 (print from internal storage), so the send dialog let it through, but
+// EdgeSlicer's plug-in only sends to internal storage for the H2 series and the P2S (UltraNet
+// decide_internal_storage, "auto"): everything else gets an FTPS upload, which needs a drive.
+
+using Slic3r::GUI::bambu_internal_storage_mode;
+using Slic3r::GUI::bambu_internal_storage_model;
+using Slic3r::GUI::bambu_lan_internal_storage_print;
+using Slic3r::GUI::bambu_storage_unavailable_message;
+using Slic3r::GUI::bambu_upload_error_is_storage;
+
+TEST_CASE("Internal-storage LAN printing: which models need no card", "[BambuSendDiagnosis]")
+{
+    // The H2 series and the P2S, with or without a hardware revision suffix.
+    for (const char* code : { "O1D", "O1C", "O1C2", "O1E", "O1S", "N7", "O1C2-V2", "O1D-V2", "O1S-V2", "N7-V2" }) {
+        INFO(code);
+        CHECK(bambu_internal_storage_model(code));
+    }
+    // P3C (N11), H3C (N10), X2D (N6), X1/P1/A1, unknown.
+    for (const char* code : { "N11", "N10", "N6", "N6-V2", "BL-P001", "C12", "N2S", "N1", "N9", "", "O1D-Vx", "XO1D" }) {
+        INFO(code);
+        CHECK_FALSE(bambu_internal_storage_model(code));
+    }
+}
+
+TEST_CASE("Internal-storage LAN printing: decision table per model, fun2 bit and plug-in mode", "[BambuSendDiagnosis]")
+{
+    struct Row { const char* model; bool emmc; const char* mode; bool expected; };
+    const Row rows[] = {
+        // auto (default): H2/P2S only, and only when the printer reports the capability
+        { "O1D", true, "auto", true },  { "O1C2", true, "auto", true }, { "O1C2-V2", true, "auto", true },
+        { "O1E", true, "auto", true },  { "O1S", true, "auto", true },  { "N7", true, "auto", true },
+        { "N11", true, "auto", false }, // the P3C: reports the bit, still needs a USB drive
+        { "N10", true, "auto", false }, { "N6", true, "auto", false },
+        { "O1D", false, "auto", false }, { "N11", false, "auto", false },
+        // on: any model that reports the bit
+        { "N11", true, "on", true }, { "N11", false, "on", false }, { "O1D", true, "on", true },
+        // off: never
+        { "O1D", true, "off", false }, { "N7", true, "off", false },
+    };
+    for (const Row& r : rows) {
+        INFO(r.model << " emmc=" << r.emmc << " mode=" << r.mode);
+        CHECK(bambu_lan_internal_storage_print(r.model, r.emmc, r.mode) == r.expected);
+    }
+}
+
+TEST_CASE("Internal-storage mode: environment, then the plug-in's settings file, then auto", "[BambuSendDiagnosis]")
+{
+    CHECK(bambu_internal_storage_mode("", nullptr) == "auto");
+    CHECK(bambu_internal_storage_mode(R"({"internal_storage":"on"})", nullptr) == "on");
+    CHECK(bambu_internal_storage_mode(R"({"internal_storage":"OFF"})", nullptr) == "off");
+    CHECK(bambu_internal_storage_mode(R"({"internal_storage":"on"})", "off") == "off");
+    CHECK(bambu_internal_storage_mode("", "On") == "on");
+    // Bad values and bad files are ignored.
+    CHECK(bambu_internal_storage_mode(R"({"internal_storage":"maybe"})", nullptr) == "auto");
+    CHECK(bambu_internal_storage_mode(R"({"internal_storage":true})", nullptr) == "auto");
+    CHECK(bambu_internal_storage_mode("not json", nullptr) == "auto");
+    CHECK(bambu_internal_storage_mode(R"({"internal_storage":"on"})", "bogus") == "on");
+}
+
+TEST_CASE("A refused STOR reads as 'printer storage unavailable'", "[BambuSendDiagnosis]")
+{
+    // UltraNet's words, and the capitalisation the user reported.
+    CHECK(bambu_upload_error_is_storage("upload failed: STOR rejected: 553 Could not create file."));
+    CHECK(bambu_upload_error_is_storage("Upload Failed: STOR Rejected: 553 Could not create file"));
+    CHECK(bambu_upload_error_is_storage("553 Could not create file"));
+    CHECK(bambu_upload_error_is_storage("STOR rejected: 552 Insufficient storage space"));
+    CHECK_FALSE(bambu_upload_error_is_storage("530 Login incorrect."));
+    CHECK_FALSE(bambu_upload_error_is_storage("Connection timed out"));
+    CHECK_FALSE(bambu_upload_error_is_storage("upload of job_553.3mf failed"));
+    CHECK_FALSE(bambu_upload_error_is_storage(""));
+
+    CHECK(bambu_classify_lan_failure(BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED,
+                                     "upload failed: STOR rejected: 553 Could not create file.", false) == BambuLanFailure::Storage);
+    // A login failure and a code-only upload failure keep their classes.
+    CHECK(bambu_classify_lan_failure(BAMBU_NETWORK_ERR_PRINT_WR_UPLOAD_FTP_FAILED, "530 Login incorrect.", false) ==
+          BambuLanFailure::AccessCode);
+    CHECK(bambu_classify_lan_failure(BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED, "", false) == BambuLanFailure::Upload);
+    // The printer's own refusal still wins.
+    CHECK(bambu_classify_lan_failure(BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED, "STOR rejected: 553 Could not create file", true) ==
+          BambuLanFailure::Refused);
+
+    CHECK(bambu_storage_unavailable_message(false) == "Printer storage unavailable: insert a USB drive or check free space.");
+
+    BambuSendFailure f = ultranet_print();
+    f.cloud_bound      = false; // a LAN-mode printer
+    f.lan_code         = BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
+    f.lan_detail       = "upload failed: STOR rejected: 553 Could not create file.";
+    const BambuSendFailureText t = english(f);
+    CHECK(t.headline == "Printer storage unavailable: insert a USB drive or check free space.");
+    CHECK(t.code == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED);
+    // The raw error stays in the details.
+    CHECK(contains(t.detail, "STOR rejected: 553 Could not create file"));
+    CHECK(contains(t.where, "ultranet_print.log"));
+}

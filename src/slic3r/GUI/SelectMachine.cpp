@@ -2686,7 +2686,7 @@ void SelectMachineDialog::on_send_print()
 
     m_print_job->sdcard_state = (int) obj_->get_sdcard_state();
     m_print_job->has_sdcard   = bambu_storage_usable_for_lan(m_print_job->sdcard_state, wxGetApp().app_config->get_bool("allow_abnormal_storage"));
-    m_print_job->could_emmc_print = obj_->is_support_print_with_emmc;
+    m_print_job->could_emmc_print = obj_->can_lan_print_from_internal_storage();
 
 
     bool timelapse_option = select_timelapse->IsShown() ? m_checkbox_list["timelapse"]->GetValue() : true;
@@ -3406,9 +3406,11 @@ void SelectMachineDialog::update_show_status()
         return;
     }
 
-    // check sdcard when if lan mode printer (a printer that prints from internal storage needs none, as in Bambu Studio)
+    // check sdcard when if lan mode printer (a printer that prints from internal storage needs none, as in
+    // Bambu Studio - but only the models EdgeSlicer's plug-in sends there: a P3C reports the capability
+    // and still needs a USB drive, or its FTPS upload fails with "553 Could not create file")
     if (obj_->is_lan_mode_printer()) {
-        if (obj_->get_sdcard_state() == MachineObject::SdcardState::NO_SDCARD && !obj_->is_support_print_with_emmc) {
+        if (obj_->get_sdcard_state() == MachineObject::SdcardState::NO_SDCARD && !obj_->can_lan_print_from_internal_storage()) {
             show_status(PrintDialogStatus::PrintStatusLanModeNoSdcard);
             return;
         }

@@ -2,8 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <initializer_list>
+#include <iterator>
 
+#include <boost/nowide/cstdlib.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <nlohmann/json.hpp>
 #include <wx/utils.h>
 
 #include "I18N.hpp"
@@ -77,6 +82,69 @@ bool bambu_storage_usable_for_lan(int sdcard_state, bool allow_abnormal)
     return bambu_storage_issue(sdcard_state, allow_abnormal) == BambuStorageIssue::None;
 }
 
+bool bambu_internal_storage_model(const std::string& model_code)
+{
+    // Drop a "-V<n>" hardware revision (O1C2-V2), as UltraNet's strip_model_revision does.
+    std::string c = model_code;
+    const size_t dash = c.rfind("-V");
+    if (dash != std::string::npos && dash + 2 < c.size() &&
+        std::all_of(c.begin() + dash + 2, c.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; }))
+        c.erase(dash);
+    return c == "O1D" || c == "O1C" || c == "O1C2" || c == "O1E" || c == "O1S" || c == "N7";
+}
+
+std::string bambu_internal_storage_mode(const std::string& settings_json, const char* env_value)
+{
+    auto choice = [](const std::string& v) -> std::string {
+        const std::string l = lower(v);
+        return (l == "auto" || l == "on" || l == "off") ? l : std::string();
+    };
+    std::string mode = "auto";
+    if (!settings_json.empty()) {
+        try {
+            const auto j = nlohmann::json::parse(settings_json);
+            if (j.is_object()) {
+                const auto it = j.find("internal_storage");
+                if (it != j.end() && it->is_string()) {
+                    const std::string v = choice(it->get<std::string>());
+                    if (!v.empty()) mode = v;
+                }
+            }
+        } catch (...) {}
+    }
+    if (env_value != nullptr) {
+        const std::string v = choice(env_value);
+        if (!v.empty()) mode = v;
+    }
+    return mode;
+}
+
+std::string bambu_internal_storage_mode()
+{
+    std::string text;
+    boost::nowide::ifstream f(data_dir() + "/ultranet/settings.json", std::ios::binary);
+    if (f)
+        text.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return bambu_internal_storage_mode(text, boost::nowide::getenv("ULTRANET_INTERNAL_STORAGE"));
+}
+
+bool bambu_lan_internal_storage_print(const std::string& model_code, bool reports_emmc_print, const std::string& mode)
+{
+    if (!reports_emmc_print || mode == "off") return false;
+    return mode == "on" || bambu_internal_storage_model(model_code);
+}
+
+bool bambu_upload_error_is_storage(const std::string& detail)
+{
+    const std::string d = lower(detail);
+    return has_any(d, { "stor rejected", "could not create file" });
+}
+
+std::string bambu_storage_unavailable_message(bool t)
+{
+    return tr(t, L("Printer storage unavailable: insert a USB drive or check free space."));
+}
+
 const char* bambu_lan_skip_tag(BambuLanSkip skip)
 {
     switch (skip) {
@@ -144,6 +212,9 @@ BambuLanFailure bambu_classify_lan_failure(int code, const std::string& detail, 
     // The plug-in's text says more than the code: an FTP "530 Login incorrect" and an MQTT CONNACK
     // "not authorized" both come back as a plain upload or connect failure.
     const std::string d = lower(detail);
+    // "STOR rejected: 553 Could not create file": no USB drive / card, or no room on it.
+    if (bambu_upload_error_is_storage(d))
+        return BambuLanFailure::Storage;
     if (has_any(d, { "530", "login incorrect", "access code", "password", "not authori", "authenticat" }))
         return BambuLanFailure::AccessCode;
     if (mentions_verify_refusal(d))
@@ -221,6 +292,12 @@ BambuSendFailureText bambu_send_failure_text(const BambuSendFailure& f, bool t)
             out.headline = Slic3r::format(tr(t, L("LAN send failed: uploading the file to the printer failed (error %1%).")), out.code);
             out.detail   = tr(t, L("Check that no firewall blocks FTPS (port 990) to the printer, that the access code is current, "
                                    "and that the microSD card has free space and is not damaged or write-protected."));
+            break;
+        case BambuLanFailure::Storage:
+            // The requested wording as is; the code is in the error panel's code row.
+            out.headline = bambu_storage_unavailable_message(t);
+            out.detail   = f.lan_detail.empty() ? std::string() :
+                                                  Slic3r::format(tr(t, L("The network plug-in reported: %1%")), f.lan_detail);
             break;
         case BambuLanFailure::Publish:
             out.headline = Slic3r::format(tr(t, L("LAN send failed: the file was uploaded, but the printer did not take the print command (error %1%).")), out.code);

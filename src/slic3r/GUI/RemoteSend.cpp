@@ -496,8 +496,9 @@ static std::pair<int, std::string> prepare_bambu(const Request& req, PartPlate* 
                 ps.ams_mapping_info = a.dump();
             }
         }
-        // A printer that prints from its internal storage needs no card (Bambu Studio's could_emmc_print).
-        const bool can_print_lan = has_sdcard || obj->is_support_print_with_emmc;
+        // A printer that prints from its internal storage needs no card (Bambu Studio's could_emmc_print),
+        // for the models EdgeSlicer's plug-in sends there (not the P3C: MachineObject::can_lan_print_from_internal_storage).
+        const bool can_print_lan = has_sdcard || obj->can_lan_print_from_internal_storage();
         if (ps.connection_type == "lan") {
             if (!can_print_lan) return { 409, "An SD card needs to be inserted before printing via LAN." };
             p->call               = "start_local_print";
