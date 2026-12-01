@@ -77,6 +77,33 @@ bool bambu_storage_usable_for_lan(int sdcard_state, bool allow_abnormal)
     return bambu_storage_issue(sdcard_state, allow_abnormal) == BambuStorageIssue::None;
 }
 
+bool bambu_internal_storage_model(const std::string& model_code)
+{
+    // Drop a "-V<n>" hardware revision suffix (O1C2-V2).
+    std::string c = model_code;
+    const size_t dash = c.rfind("-V");
+    if (dash != std::string::npos && dash + 2 < c.size() &&
+        std::all_of(c.begin() + dash + 2, c.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; }))
+        c.erase(dash);
+    return c == "O1D" || c == "O1C" || c == "O1C2" || c == "O1E" || c == "O1S" || c == "N7";
+}
+
+bool bambu_lan_internal_storage_print(const std::string& model_code, bool reports_emmc_print)
+{
+    return reports_emmc_print && bambu_internal_storage_model(model_code);
+}
+
+bool bambu_upload_error_is_storage(const std::string& detail)
+{
+    const std::string d = lower(detail);
+    return has_any(d, { "stor rejected", "could not create file" });
+}
+
+std::string bambu_storage_unavailable_message(bool t)
+{
+    return tr(t, L("Printer storage unavailable: insert a USB drive or check free space."));
+}
+
 const char* bambu_lan_skip_tag(BambuLanSkip skip)
 {
     switch (skip) {
@@ -144,6 +171,9 @@ BambuLanFailure bambu_classify_lan_failure(int code, const std::string& detail, 
     // The plug-in's text says more than the code: an FTP "530 Login incorrect" and an MQTT CONNACK
     // "not authorized" both come back as a plain upload or connect failure.
     const std::string d = lower(detail);
+    // "STOR rejected: 553 Could not create file": no USB drive / card, or no room on it.
+    if (bambu_upload_error_is_storage(d))
+        return BambuLanFailure::Storage;
     if (has_any(d, { "530", "login incorrect", "access code", "password", "not authori", "authenticat" }))
         return BambuLanFailure::AccessCode;
     if (mentions_verify_refusal(d))
@@ -221,6 +251,12 @@ BambuSendFailureText bambu_send_failure_text(const BambuSendFailure& f, bool t)
             out.headline = Slic3r::format(tr(t, L("LAN send failed: uploading the file to the printer failed (error %1%).")), out.code);
             out.detail   = tr(t, L("Check that no firewall blocks FTPS (port 990) to the printer, that the access code is current, "
                                    "and that the microSD card has free space and is not damaged or write-protected."));
+            break;
+        case BambuLanFailure::Storage:
+            // The requested wording as is; the code is in the error panel's code row.
+            out.headline = bambu_storage_unavailable_message(t);
+            out.detail   = f.lan_detail.empty() ? std::string() :
+                                                  Slic3r::format(tr(t, L("Printer reply: %1%")), f.lan_detail);
             break;
         case BambuLanFailure::Publish:
             out.headline = Slic3r::format(tr(t, L("LAN send failed: the file was uploaded, but the printer did not take the print command (error %1%).")), out.code);
