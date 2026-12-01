@@ -1,0 +1,49 @@
+# Snapmaker U1 with multiACE
+
+## What it is
+
+[multiACE+](https://github.com/decay71/multiACE) is a community add-on for the Snapmaker U1 that runs on the printer. It drives up to four filament changers (Anycubic ACE Pro, ACE 2 Pro, Creality CFS Nano) and swaps the filament on a toolhead during the print, so the U1 can print with more than its 4 filaments: multiACE counts up to 16 changer slots (four changers of four slots).
+
+EdgeSlicer ships a printer profile for it: **Snapmaker U1 (0.4 nozzle) multiACE**. It is the U1 0.4 profile with 20 tools:
+
+| Tools | What they are |
+|---|---|
+| T0 - T3 | the four toolheads, as on the stock U1 |
+| T4 - T7 | changer (MMU) 1, slots 1 - 4 |
+| T8 - T11 | changer 2, slots 1 - 4 |
+| T12 - T15 | changer 3, slots 1 - 4 |
+| T16 - T19 | changer 4, slots 1 - 4 |
+
+Filament 5 in the slicer is tool T4, filament 6 is T5, and so on. This is the same numbering multiACE's own Orca profile uses (filaments 5 to 20 stand for the changer slots), so a file sliced in EdgeSlicer reads the same on the printer.
+
+EdgeSlicer is not tested or supported by the multiACE author. multiACE is separate software with its own licence; EdgeSlicer only writes G-code for it and contains none of its code.
+
+## Where to find it
+
+- **Add/Remove printers:** the printer model *Snapmaker U1 multiACE* (Snapmaker, its own row next to the Snapmaker U1, 4 toolheads, 0.4 nozzle). Tick it to add the printer *Snapmaker U1 (0.4 nozzle) multiACE* to your printer list. It is a separate model, so the plain U1 profiles stay as they are.
+- The U1 0.4 processes and filaments work with it unchanged.
+
+## How to use it
+
+1. **Install multiACE on the printer** by following its own instructions: [github.com/decay71/multiACE](https://github.com/decay71/multiACE). It needs root (SSH) access to the U1 and a supported firmware. EdgeSlicer does not install anything on the printer.
+2. **Pick the profile:** in *Add/Remove printers* tick *Snapmaker U1 multiACE*, then select *Snapmaker U1 (0.4 nozzle) multiACE* as the printer.
+3. **Add filaments:** add one filament per colour you want. With one changer that is up to 8 filaments (T0 - T7), with two up to 12, with four up to 20 (the profile numbers 20 tools; how many of them multiACE can serve in one print depends on its mode and wiring, see its own guide). Give each filament the colour and material of the spool you plan to use; multiACE matches them to the loaded spools.
+4. **Paint or assign** the filaments as on any multi-colour printer, then slice. The preview and the prime tower work as usual; tools T4 and up appear as ordinary tool changes.
+5. **Send the file:**
+   - Recommended: **Export G-code** and upload it in the multiACE web page on the printer (`http://<printer address>/multiace/`). Its preflight matches the slicer's colours to the spools that are loaded, plans the swaps and starts the print. Always upload the file as EdgeSlicer exported it, not a file multiACE has already processed.
+   - With a print host (Moonraker) set up for the printer, *Send* uploads the plate as sliced; EdgeSlicer shows no slot table for this profile, because multiACE decides which spool serves each tool.
+   - The Snapmaker print dialog maps filaments to the four toolheads only. EdgeSlicer warns before using it with this profile.
+
+## Limits / notes
+
+| Situation | What happens |
+|---|---|
+| More than 20 filaments | Slicing stops with a message: the profile has 20 tools (T0 - T19). |
+| Different nozzle sizes on the heads | Slicing stops with a message. Tools T4 and up can land on any head, so every head needs the same nozzle size (0.4 for this profile). |
+| Head temperatures | EdgeSlicer leaves them to the printer: no standby, "last use" or early preheat lines for the tools, because several tools share one head and multiACE picks the head at print time. Each tool change still heats the incoming tool (`M109 ... T<n>` in the U1 tool change G-code). Heads stay at temperature until they are needed again or the print ends. |
+| Purging | The prime tower primes every tool change as on the stock U1. The colour purge for a filament swap on a head is done by multiACE on the printer, from the flush volumes saved in the G-code (*Flushing volumes* in the slicer). |
+| Head mapping in the slicer | Each filament prints with the head the project puts it on (per-tool assignment, as on the stock U1). It does not decide where the printer loads the spool. |
+| Inserting a single swap by hand | Without this profile you can still put `ACE_SWAP_HEAD HEAD=<0-3> ACE=<0-3> SLOT=<0-3>` in *Insert custom G-code* at a layer, as multiACE's own guide describes. |
+| TPU and other flexible filaments | Follow multiACE's own notes; flexible filaments need a head without a changer. |
+
+Not done yet (later steps): sending straight to the multiACE inbox from EdgeSlicer, and reading the loaded spools from the printer into the filament list.

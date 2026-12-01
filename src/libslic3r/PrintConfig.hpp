@@ -3416,6 +3416,14 @@ bool hotend_as_extruder(const PrintConfig &config);
 // Ported from OrcaSlicer PR #13782 (LixNix, "Printing with different nozzle sizes"),
 // Flow.cpp::physical_extruder_for_filament.
 size_t physical_extruder_for_filament(const PrintConfig &config, unsigned int filament_id);
+// U1 multiACE (docs/wiki/U1-multiACE.md): a tool changer with more tools than heads. Its printer preset's
+// physical_extruder_map has one entry per tool, T0..T<n-1>, and n is more than the nozzle count: tools from T4 up on the U1
+// are "virtual tools" that a filament changer on the printer (multiACE+) feeds into one of the four heads at the tool change.
+// The slicer writes their T numbers as they are; the printer decides which head and slot serves each one, so the slicer
+// leaves the head temperatures to the printer (no standby, last-use or preheat lines). Returns n, or 0 for every other
+// printer (a single-extruder multi-material printer, or a map no longer than the nozzle list, as on Bambu Lab printers).
+size_t virtual_tool_count(const ConfigBase &config);
+inline bool has_virtual_tools(const ConfigBase &config) { return virtual_tool_count(config) > 0; }
 // The same mapping from the raw values, for callers that only hold a DynamicPrintConfig or the
 // preset bundle (the support overhang highlight in the 3D view).
 // `assignment` is filament_nozzle_assignment (per-nozzle process P2): a filament with an entry 1..nozzle_count

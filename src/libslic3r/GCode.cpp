@@ -607,6 +607,12 @@ std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
 {
     std::string gcode;
 
+    // U1 multiACE: tools T4 and up share the four heads, and the printer decides at print time which head and slot serves
+    // each tool. A standby or "last use" temperature for the tool just put down could be the head the next tool prints
+    // with, so the head temperatures are left to the tool change G-code (M109 for the incoming tool) and the printer.
+    if (has_virtual_tools(gcodegen.config()))
+        return gcode;
+
     unsigned int extruder_id        = gcodegen.writer().extruder()->id();
 
     // Check if this tool will ever be used again in this print, so we can turn its heater
@@ -7026,8 +7032,9 @@ void GCode::_print_first_layer_extruder_temperatures(
         m_writer.set_temperature(temp, wait, first_printing_extruder_id);
     } else {
         // Custom G-code does not set the extruder temperature. Do it now.
-        if (print.config().single_extruder_multi_material.value) {
+        if (print.config().single_extruder_multi_material.value || has_virtual_tools(print.config())) {
             // Set temperature of the first printing extruder only.
+            // U1 multiACE: several tools share a head, so only the first one's; the others get theirs at their tool change.
             int temp = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament,
                                     first_printing_extruder_id);
             if (temp > 0)
@@ -8666,9 +8673,10 @@ LayerResult GCode::process_layer(const Print& print,
             }
         } else
         for (const Extruder& extruder : m_writer.extruders()) {
-            if ((print.config().single_extruder_multi_material.value || m_ooze_prevention.enable) &&
+            if ((print.config().single_extruder_multi_material.value || m_ooze_prevention.enable || has_virtual_tools(print.config())) &&
                 extruder.id() != m_writer.extruder()->id())
                 // In single extruder multi material mode, set the temperature for the current extruder only.
+                // U1 multiACE: likewise, as several tools share a head; the others get theirs at their tool change.
                 continue;
             int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament,
                                            extruder.id());

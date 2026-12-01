@@ -28061,8 +28061,24 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         unload_at_end_default     = u != nullptr && u->value;
     }
 
+    // U1 multiACE (docs/wiki/U1-multiACE.md): tools T4 and up are fed by multiACE on the printer. Neither the Snapmaker
+    // print dialog nor the slot table below knows them (both map filaments to the four heads), so the plate goes out as
+    // sliced and the tools are matched to the loaded spools in multiACE's own preflight.
+    const bool virtual_tools = has_virtual_tools(printer_config);
+
     if (PrintHostDevices::send_flow_for(printer_model, connect_flow_active) ==
         PrintHostDevices::SendFlow::SnapmakerConnect) {
+        if (virtual_tools) {
+            MessageDialog dlg(this,
+                              _L("This printer profile uses multiACE tools T4 and up. The Snapmaker print dialog maps filaments "
+                                 "to the four toolheads only, so it cannot assign those tools.\n\n"
+                                 "Export the G-code and open it in the multiACE web page on the printer "
+                                 "(http://<printer>/multiace/), or send it with a print host (Moonraker) set up for the printer.\n\n"
+                                 "Send with the Snapmaker print dialog anyway?"),
+                              _L("multiACE"), wxOK | wxCANCEL | wxICON_WARNING);
+            if (dlg.ShowModal() != wxID_OK)
+                return;
+        }
         // firstly upload and open upload download dialog,
         // get default name       
         // Obtain default output path
@@ -28327,7 +28343,9 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
                                                         storage_paths, storage_names, config->get_bool("open_device_tab_post_upload"));
         pDlg->set_devices(ph_model_key, ph_devices, ph_preselect);
         pDlg->set_printer_model(printer_model);
-        pDlg->set_plate_filaments(plate_filaments_for_send(plate_idx));
+        // multiACE: no slot table, the plate goes out as sliced (see virtual_tools above).
+        if (!virtual_tools)
+            pDlg->set_plate_filaments(plate_filaments_for_send(plate_idx));
         if (offer_unload_at_end)
             pDlg->offer_unload_at_end(unload_at_end_default);
     }

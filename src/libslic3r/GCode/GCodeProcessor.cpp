@@ -955,7 +955,9 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     // the wrong hotend - on an H2C possibly a nozzle about to be parked. Bambu Studio never
     // emits these lines. Every other tool changer (U1, Prusa XL, ...) keeps them.
     // Orca (#11791): and only when ooze prevention is on; with it off no preheat lines are wanted.
-    m_result.backtrace_enabled = config.ooze_prevention && m_preheat_time > 0 && !s_IsBBLPrinter &&
+    // U1 multiACE: not with virtual tools (has_virtual_tools): "M104 T4" while T0 prints could heat the head T0 is printing
+    // with, as the printer picks the head of T4 and up itself.
+    m_result.backtrace_enabled = config.ooze_prevention && m_preheat_time > 0 && !s_IsBBLPrinter && !has_virtual_tools(config) &&
                                  (m_is_XL_printer || (!m_single_extruder_multi_material && extruders_count > 1));
 
     m_extruder_offsets.resize(extruders_count);

@@ -655,6 +655,16 @@ bool has_nozzle_rack(const PrintConfig &config)
     return std::any_of(counts.begin(), counts.end(), [](int c) { return c > 1; });
 }
 
+size_t virtual_tool_count(const ConfigBase &config)
+{
+    const auto *map    = config.option<ConfigOptionInts>("physical_extruder_map");
+    const auto *nozzle = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *semm   = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    if (map == nullptr || nozzle == nullptr || nozzle->values.size() < 2 || (semm != nullptr && semm->value))
+        return 0;
+    return map->values.size() > nozzle->values.size() ? map->values.size() : 0;
+}
+
 bool hotend_as_extruder(const PrintConfig &config)
 {
     if (config.handle_hotend_as_extruder.value)
