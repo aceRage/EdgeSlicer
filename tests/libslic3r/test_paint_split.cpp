@@ -12,6 +12,7 @@
 #include <libslic3r/MeshBoolean.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/PaintSplit.hpp>
+#include <libslic3r/PaintSplitInternal.hpp>
 #include <libslic3r/PaintSplitPreview.hpp>
 #include <libslic3r/PrintConfig.hpp>
 #include <libslic3r/TriangleMesh.hpp>
@@ -23,13 +24,21 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <boost/filesystem.hpp>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
+#include <memory>
 #include <vector>
+
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
@@ -2832,6 +2841,493 @@ TEST_CASE("Paint split R4: Advanced knob measurement", "[.][PaintSplitKnobs]")
     }
 }
 
+// ============================================================================================ Rust worker P0 (spike)
+// tests/design_paint_split_rust_worker.md P0: fixtures for the out-of-process Rust spike (tools/paint_split_worker) and
+// the C++ reference outputs its oracle compares with. Both cases are hidden and only write files; no shipped behaviour
+// changes.
+//   PSW_DUMP_DIR=<dir> [PAINT_SPLIT_GRINCH=<3mf>]  libslic3r_tests "[PaintSplitWorkerDump]"
+//       writes <dir>/<fixture>/{part.psm, surface.psm, manifest.json}
+//   PSW_FIXTURE=<dir>/<fixture> PSW_OUT=<name>       libslic3r_tests "[PaintSplitWorkerRef]"
+//       runs paint_split_assign_nearest_multi once on that fixture and writes <fixture>/<name>/ (claims, pieces, body,
+//       loose as .psm with attribute -1 = cut face, 0 = source skin, and result.json with times and peak RSS)
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#endif
+#include <boost/crc.hpp>
+#include <nlohmann/json.hpp>
+
+namespace {
+
+// .psm (design 1.2): magic PSM1, version 1, nv, nf, flags (bit 0 = per-facet i32 attribute), nv x 3 f32, nf x 3 u32,
+// [nf x i32], crc32 of everything before it.
+void psw_write_psm(const std::string& path, const indexed_triangle_set& its, const std::vector<int32_t>* attr)
+{
+    std::vector<unsigned char> buf;
+    auto put = [&buf](const void* p, size_t n) { buf.insert(buf.end(), (const unsigned char*) p, (const unsigned char*) p + n); };
+    const uint32_t ver = 1, nv = uint32_t(its.vertices.size()), nf = uint32_t(its.indices.size()), flags = attr != nullptr ? 1u : 0u;
+    put("PSM1", 4);
+    put(&ver, 4), put(&nv, 4), put(&nf, 4), put(&flags, 4);
+    for (const Vec3f& v : its.vertices)
+        put(v.data(), 12);
+    for (const Vec3i32& t : its.indices) {
+        const uint32_t q[3] = { uint32_t(t[0]), uint32_t(t[1]), uint32_t(t[2]) };
+        put(q, 12);
+    }
+    if (attr != nullptr) {
+        REQUIRE(attr->size() == its.indices.size());
+        put(attr->data(), attr->size() * 4);
+    }
+    boost::crc_32_type crc;
+    crc.process_bytes(buf.data(), buf.size());
+    const uint32_t c = crc.checksum();
+    put(&c, 4);
+    std::ofstream f(path, std::ios::binary);
+    f.write((const char*) buf.data(), std::streamsize(buf.size()));
+    REQUIRE(f.good());
+}
+
+bool psw_read_psm(const std::string& path, indexed_triangle_set& its, std::vector<int32_t>& attr)
+{
+    std::ifstream f(path, std::ios::binary);
+    std::vector<unsigned char> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (buf.size() < 24 || std::memcmp(buf.data(), "PSM1", 4) != 0)
+        return false;
+    boost::crc_32_type crc;
+    crc.process_bytes(buf.data(), buf.size() - 4);
+    uint32_t stored;
+    std::memcpy(&stored, buf.data() + buf.size() - 4, 4);
+    if (stored != crc.checksum())
+        return false;
+    uint32_t h[4];
+    std::memcpy(h, buf.data() + 4, 16);
+    const uint32_t nv = h[1], nf = h[2], flags = h[3];
+    size_t o = 20;
+    its.vertices.resize(nv);
+    std::memcpy(its.vertices.data(), buf.data() + o, size_t(nv) * 12), o += size_t(nv) * 12;
+    its.indices.resize(nf);
+    for (uint32_t i = 0; i < nf; ++i, o += 12) {
+        uint32_t q[3];
+        std::memcpy(q, buf.data() + o, 12);
+        its.indices[i] = Vec3i32(int(q[0]), int(q[1]), int(q[2]));
+    }
+    attr.clear();
+    if (flags & 1u) {
+        attr.resize(nf);
+        std::memcpy(attr.data(), buf.data() + o, size_t(nf) * 4);
+    }
+    return true;
+}
+
+nlohmann::json psw_skin_json(const PaintSplitSkinParams& s)
+{
+    return { { "depth", s.depth },           { "voxel", s.voxel },
+             { "smoothing", s.smoothing },   { "max_cells", s.max_cells },
+             { "skin_refine", s.skin_refine }, { "root_iterations", s.root_iterations },
+             { "allow_complement", s.allow_complement }, { "simplify", s.simplify },
+             { "skin_smoothing", s.skin_smoothing }, { "skin_pin", s.skin_pin },
+             { "skin_ramp", s.skin_ramp },   { "skin_extra_passes", s.skin_extra_passes },
+             { "cone_deg", s.cone_deg },     { "cone_normal_mm", s.cone_normal_mm },
+             { "cone_ramp", s.cone_ramp } };
+}
+
+PaintSplitSkinParams psw_skin_from(const nlohmann::json& j)
+{
+    PaintSplitSkinParams s;
+    s.depth             = j.at("depth").get<double>();
+    s.voxel             = j.at("voxel").get<double>();
+    s.smoothing         = j.at("smoothing").get<double>();
+    s.max_cells         = j.at("max_cells").get<size_t>();
+    s.skin_refine       = j.at("skin_refine").get<int>();
+    s.root_iterations   = j.at("root_iterations").get<int>();
+    s.allow_complement  = j.at("allow_complement").get<bool>();
+    s.simplify          = j.at("simplify").get<double>();
+    s.skin_smoothing    = j.at("skin_smoothing").get<double>();
+    s.skin_pin          = j.at("skin_pin").get<double>();
+    s.skin_ramp         = j.at("skin_ramp").get<double>();
+    s.skin_extra_passes = j.at("skin_extra_passes").get<int>();
+    s.cone_deg          = j.at("cone_deg").get<double>();
+    s.cone_normal_mm    = j.at("cone_normal_mm").get<double>();
+    s.cone_ramp         = j.at("cone_ramp").get<double>();
+    return s;
+}
+
+// One fixture: the part (prepared, cut frame), the region (cut frame) and the components of one pass.
+void psw_dump_fixture(const std::string& root, const std::string& name, const indexed_triangle_set& mesh, const PaintSplitRegion& region,
+                      std::vector<int> comps, const PaintSplitSkinParams& skin, const std::string& note)
+{
+    REQUIRE(region.error == PaintSplitError::None);
+    if (comps.empty())
+        for (int c = 0; c < int(region.num_components()); ++c)
+            if (region.component_ok(c))
+                comps.push_back(c);
+    const PaintSplitPart part = paint_split_prepare_part(mesh);
+    REQUIRE(part.ok);
+    const std::string dir = root + "/" + name;
+    boost::filesystem::create_directories(dir);
+    psw_write_psm(dir + "/part.psm", part.mesh, nullptr);
+    std::vector<int32_t> fc(region.facet_comp.begin(), region.facet_comp.end());
+    psw_write_psm(dir + "/surface.psm", region.surface, &fc);
+    nlohmann::json j;
+    j["format"]       = "paint_split_worker_fixture";
+    j["version"]      = 1;
+    j["name"]         = name;
+    j["note"]         = note;
+    j["units"]        = "mm";
+    j["frame"]        = "cut";
+    j["part"]         = "part.psm";
+    j["surface"]      = "surface.psm";
+    j["part_repaired"] = part.repair.needed;
+    j["comps"]        = comps;
+    j["skin"]         = psw_skin_json(skin);
+    nlohmann::json comp_j = nlohmann::json::array();
+    for (size_t c = 0; c < region.num_components(); ++c) {
+        nlohmann::json loops = nlohmann::json::array();
+        for (const PaintSplitLoop& l : region.loops[c]) {
+            nlohmann::json pts = nlohmann::json::array();
+            for (const DrawCutSample& s : l.pts)
+                pts.push_back({ s.pos.x(), s.pos.y(), s.pos.z() });
+            loops.push_back(pts);
+        }
+        comp_j.push_back({ { "area", region.area[c] }, { "ok", region.component_ok(int(c)) }, { "loops", loops } });
+    }
+    j["components"] = comp_j;
+    std::ofstream(dir + "/manifest.json") << j.dump(1);
+    WARN("fixture " << name << ": part " << part.mesh.indices.size() << " facets (repaired " << part.repair.needed << "), surface "
+                    << region.surface.indices.size() << " facets, " << region.num_components() << " components, " << comps.size()
+                    << " cut");
+}
+
+double psw_peak_rss_mb()
+{
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS pmc;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
+        return double(pmc.PeakWorkingSetSize) / (1024. * 1024.);
+#endif
+    return 0.;
+}
+
+} // namespace
+
+TEST_CASE("Paint split worker P0: dump fixtures", "[.][PaintSplitWorkerDump]")
+{
+    const char* root_c = std::getenv("PSW_DUMP_DIR");
+    if (root_c == nullptr || *root_c == 0) {
+        WARN("PSW_DUMP_DIR not set");
+        return;
+    }
+    const std::string          root(root_c);
+    const PaintSplitSkinParams skin; // the shipped defaults (voxel 0 = 0.6 mm, Depth Unlimited, cone 75)
+    const char*                only_c = std::getenv("PSW_DUMP_ONLY"); // "grinch": skip the synthetic fixtures
+    const bool                 synthetic = only_c == nullptr || std::string(only_c) != "grinch";
+
+    // 1. Two bands round a cylinder and its top cap: three components in one pass (one-pass exclusions).
+    if (synthetic) {
+        const PsThreeRegions f = ps_three_regions();
+        psw_dump_fixture(root, "cyl3", f.cyl, f.region, { 0, 1, 2 }, skin, "ps_three_regions: two bands and the top cap, one pass");
+        // 5. The already-split body (re-split, design fixture 5): the C++ body of that pass, a new band painted on it.
+        const PaintSplitMultiPieces mp = paint_split_assign_nearest_multi(f.cyl, f.region, { 0, 1, 2 }, skin);
+        REQUIRE(mp.ok());
+        const auto band = ps_mask_where(mp.body, [](int, const Vec3d& g) {
+            return std::hypot(g.x(), g.y()) > 9.9 && g.z() > 3. && g.z() < 8.;
+        });
+        const PaintSplitRegion rr = paint_split_region(mp.body, band);
+        if (rr.error == PaintSplitError::None && rr.num_components() > 0)
+            psw_dump_fixture(root, "resplit", mp.body, rr, {}, skin, "cyl3's C++ body, re-split by a band at z 3..8");
+        else
+            WARN("resplit: paint_split_region refused the C++ body: " << paint_split_error_message(rr.error) << " (P-1)");
+    }
+    // 2. A leg fused into a sack: the paint line in the crease (the R3 cone gate).
+    if (synthetic) {
+        const PsFusedLeg f = ps_fused_leg();
+        psw_dump_fixture(root, "fused_leg", f.mesh, f.region, { f.comp }, skin, "ps_fused_leg: leg fused into a sack, paint line in the crease");
+    }
+    // 3. The figure with a ponytail, the head painted (a hard-surface-ish union of primitives).
+    if (synthetic) {
+        const indexed_triangle_set fig  = ps_figure(true);
+        const auto                 mask = ps_mask_sphere(fig, PS_HEAD_C, PS_HEAD_R);
+        psw_dump_fixture(root, "figure_head", fig, paint_split_region(fig, mask), {}, skin, "ps_figure(ponytail): the head painted");
+    }
+    // 4. A fine sphere (about 160k facets) with a thin band round its equator and a cap: a mid-size benchmark.
+    if (synthetic) {
+        const indexed_triangle_set sp   = its_make_sphere(30., 2. * PS_PI / 400.);
+        const auto                 mask = ps_mask_where(sp, [](int, const Vec3d& g) { return std::abs(g.z()) < 2.5 || g.z() > 24.; });
+        psw_dump_fixture(root, "sphere_band", sp, paint_split_region(sp, mask), {}, skin, "sphere r 30, a 5 mm equator band and a cap");
+    }
+    // 6. The owner's figure (PAINT_SPLIT_GRINCH): the one-pass union mask of [PaintSplitGrinchApply], in the cut frame.
+    if (const char* path = std::getenv("PAINT_SPLIT_GRINCH"); path != nullptr && *path != 0) {
+        DynamicPrintConfig        config;
+        ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
+        Model model = Model::read_from_file(path, &config, &ctxt, LoadStrategy::LoadModel | LoadStrategy::Silence);
+        ModelObject* src_obj = nullptr;
+        int          src_vol = -1;
+        for (ModelObject* o : model.objects)
+            for (size_t i = 0; i < o->volumes.size(); ++i) {
+                const ModelVolume* v = o->volumes[i];
+                if (v->is_model_part() && !v->mmu_segmentation_facets.empty() &&
+                    (src_vol < 0 || v->mesh().its.indices.size() > src_obj->volumes[size_t(src_vol)]->mesh().its.indices.size()))
+                    src_obj = o, src_vol = int(i);
+            }
+        REQUIRE(src_obj != nullptr);
+        const ModelVolume*                            mv    = src_obj->volumes[size_t(src_vol)];
+        const TriangleMesh&                           tm    = mv->mesh();
+        const TriangleSelector::TriangleSplittingData paint = mv->mmu_segmentation_facets.get_data();
+        const Transform3d to_cut = src_obj->instances.front()->get_transformation().get_matrix_no_offset() * mv->get_matrix();
+        std::vector<TriangleSelector::TriangleSplittingData> masks;
+        const char*  ml        = std::getenv("PSW_GRINCH_MIN_LOOPS");
+        const size_t min_loops = ml != nullptr && *ml != 0 ? size_t(std::atoi(ml)) : 1;
+        size_t       rejected[4] = { 0, 0, 0, 0 };
+        std::map<int, size_t> refused_by; // PaintSplitError -> patches
+        const bool facets_only = std::getenv("PSW_GRINCH_FACETS") != nullptr;
+        if (!facets_only) {
+            TriangleSelector sel(tm);
+            sel.deserialize(paint, true);
+            std::vector<char> covered(tm.its.indices.size(), 0);
+            for (size_t s = 0; s < paint.used_states.size(); ++s) {
+                if (!paint.used_states[s])
+                    continue;
+                std::vector<int>           src;
+                const indexed_triangle_set leaves = sel.get_facets_strict(EnforcerBlockerType(s), &src);
+                for (size_t i = 0; i < leaves.indices.size(); ++i) {
+                    if (src[i] < 0 || covered[size_t(src[i])])
+                        continue;
+                    const Vec3i32& t    = leaves.indices[i];
+                    const Vec3f    hit  = (leaves.vertices[t[0]] + leaves.vertices[t[1]] + leaves.vertices[t[2]]) / 3.f;
+                    const auto     mask = paint_split_pick(tm, paint, TriangleSelector::TriangleSplittingData(), src[i], hit, false);
+                    TriangleSelector m(tm);
+                    m.deserialize(mask, true);
+                    std::vector<int> msrc;
+                    m.get_facets_strict(EnforcerBlockerType::ENFORCER, &msrc);
+                    for (int f : msrc)
+                        if (f >= 0)
+                            covered[size_t(f)] = 1;
+                    const PaintSplitRegion r = paint_split_region(tm.its, mask);
+                    // Any closed patch of 100 mm2 or more (the loops harness also asked for two edges, which the owner's
+                    // current file no longer has: [PaintSplitGrinchApply] finds 0 regions on it).
+                    if (r.error != PaintSplitError::None || r.num_components() != 1 || r.loops[0].size() < min_loops || r.area[0] < 100.) {
+                        ++rejected[r.error != PaintSplitError::None ? 0 : r.num_components() != 1 ? 1 : r.loops[0].size() < min_loops ? 2 : 3];
+                        if (r.error != PaintSplitError::None)
+                            ++refused_by[int(r.error)];
+                        continue;
+                    }
+                    masks.push_back(mask);
+                }
+            }
+        }
+        WARN("grinch: " << masks.size() << " patches kept; rejected: " << rejected[0] << " refused, " << rejected[1] << " not one component, "
+                        << rejected[2] << " too few edges, " << rejected[3] << " under 100 mm2");
+        for (const auto& [e, n] : refused_by)
+            WARN("grinch: " << n << " patches refused by paint_split_region: " << paint_split_error_message(PaintSplitError(e)) << " (code " << e << ")");
+        if (masks.empty()) {
+            // paint_split_region refuses every patch of the current file (P-1: extract_color_patches). The engine only needs a
+            // closed part and a per-facet component labelling, so label the part's own facets by the painted state covering
+            // most of each, and take the three biggest same-colour patches (100 mm2 or more) other than the biggest one.
+            TriangleMesh in_cut(tm);
+            in_cut.transform(to_cut, true);
+            const size_t        nf = tm.its.indices.size();
+            std::vector<int>    fstate(nf, 0);
+            std::vector<double> best(nf, 0.);
+            TriangleSelector    sel(tm);
+            sel.deserialize(paint, true);
+            for (size_t st = 0; st < paint.used_states.size(); ++st) {
+                if (!paint.used_states[st])
+                    continue;
+                std::vector<int>           src;
+                const indexed_triangle_set leaves = sel.get_facets_strict(EnforcerBlockerType(st), &src);
+                std::vector<double>        acc(nf, 0.);
+                for (size_t i = 0; i < leaves.indices.size(); ++i)
+                    if (src[i] >= 0)
+                        acc[size_t(src[i])] += ps_facet_area(leaves, int(i));
+                for (size_t f = 0; f < nf; ++f)
+                    if (acc[f] > best[f])
+                        best[f] = acc[f], fstate[f] = int(st);
+            }
+            indexed_triangle_set  fixed;
+            std::vector<int>      old_to_new;
+            PaintSplitRepairStats rs;
+            REQUIRE(paint_split_repair(in_cut.its, fixed, &old_to_new, rs));
+            const indexed_triangle_set& surf = rs.needed ? fixed : in_cut.its;
+            std::vector<int>            state(surf.indices.size(), -1);
+            for (size_t f = 0; f < nf; ++f)
+                if (!rs.needed)
+                    state[f] = fstate[f];
+                else if (old_to_new[f] >= 0)
+                    state[size_t(old_to_new[f])] = fstate[f];
+            // Same-state patches, connected across edges.
+            std::map<std::pair<int, int>, std::vector<int>> efaces;
+            for (int f = 0; f < int(surf.indices.size()); ++f)
+                for (int q = 0; q < 3; ++q) {
+                    int a = surf.indices[f][q], b = surf.indices[f][(q + 1) % 3];
+                    efaces[{ std::min(a, b), std::max(a, b) }].push_back(f);
+                }
+            std::vector<std::vector<int>> nb(surf.indices.size());
+            for (const auto& [e, fs] : efaces)
+                for (int x : fs)
+                    for (int y : fs)
+                        if (x != y && state[size_t(x)] == state[size_t(y)] && state[size_t(x)] >= 0)
+                            nb[size_t(x)].push_back(y);
+            std::vector<int>    patch(surf.indices.size(), -1);
+            std::vector<double> parea;
+            for (int f0 = 0; f0 < int(surf.indices.size()); ++f0) {
+                if (patch[size_t(f0)] >= 0 || state[size_t(f0)] < 0)
+                    continue;
+                const int        id = int(parea.size());
+                double           a  = 0.;
+                std::vector<int> stack{ f0 };
+                patch[size_t(f0)] = id;
+                while (!stack.empty()) {
+                    const int f = stack.back();
+                    stack.pop_back();
+                    a += ps_facet_area(surf, f);
+                    for (int g : nb[size_t(f)])
+                        if (patch[size_t(g)] < 0)
+                            patch[size_t(g)] = id, stack.push_back(g);
+                }
+                parea.push_back(a);
+            }
+            std::vector<int> order(parea.size());
+            for (size_t i = 0; i < order.size(); ++i)
+                order[i] = int(i);
+            std::sort(order.begin(), order.end(), [&](int x, int y) { return parea[size_t(x)] > parea[size_t(y)]; });
+            PaintSplitRegion fr;
+            fr.surface = surf;
+            fr.facet_comp.assign(surf.indices.size(), -1);
+            for (size_t k = 1; k < order.size() && fr.area.size() < 3; ++k) {
+                if (parea[size_t(order[k])] < 100.)
+                    break;
+                const int c = int(fr.area.size());
+                for (size_t f = 0; f < surf.indices.size(); ++f)
+                    if (patch[f] == order[k])
+                        fr.facet_comp[f] = c;
+                fr.area.push_back(parea[size_t(order[k])]);
+                fr.comp_error.push_back(PaintSplitError::None);
+                fr.loops.emplace_back();
+                fr.holes_filled.push_back(0);
+            }
+            WARN("grinch: " << parea.size() << " same-colour facet patches; the biggest " << (parea.empty() ? 0. : parea[size_t(order[0])])
+                            << " mm2 is left whole; cut " << fr.area.size() << " (repair needed " << rs.needed << ")");
+            REQUIRE(!fr.area.empty());
+            psw_dump_fixture(root, "grinch", surf, fr, {}, skin,
+                             "owner's paintsplit_grinch.3mf: per-facet colour patches (paint_split_region refuses the file, P-1)");
+            return;
+        }
+        auto all = masks.front();
+        size_t picked = 1;
+        for (size_t k = 1; k < masks.size(); ++k) {
+            const auto             trial = paint_split_mask_combine(tm, all, masks[k], PaintSplitMaskOp::Union);
+            const PaintSplitRegion tr    = paint_split_region(tm.its, trial);
+            if (tr.error == PaintSplitError::None && tr.num_components() == picked + 1)
+                all = trial, ++picked;
+        }
+        PaintSplitRegion ur = paint_split_region(tm.its, all);
+        REQUIRE(ur.error == PaintSplitError::None);
+        paint_split_transform(ur, to_cut);
+        TriangleMesh in_cut(tm);
+        in_cut.transform(to_cut, true);
+        psw_dump_fixture(root, "grinch", in_cut.its, ur, {}, skin, "owner's paintsplit_grinch.3mf, the one-pass union mask");
+    }
+}
+
+TEST_CASE("Paint split worker P0: C++ reference run", "[.][PaintSplitWorkerRef]")
+{
+    const char* fx_c  = std::getenv("PSW_FIXTURE");
+    const char* out_c = std::getenv("PSW_OUT");
+    if (fx_c == nullptr || *fx_c == 0 || out_c == nullptr || *out_c == 0) {
+        WARN("PSW_FIXTURE / PSW_OUT not set");
+        return;
+    }
+    const auto        t_proc = std::chrono::steady_clock::now();
+    const std::string fx(fx_c), out = fx + "/" + out_c;
+    nlohmann::json    man;
+    std::ifstream(fx + "/manifest.json") >> man;
+    indexed_triangle_set part, surface;
+    std::vector<int32_t> none, fc;
+    REQUIRE(psw_read_psm(fx + "/part.psm", part, none));
+    REQUIRE(psw_read_psm(fx + "/surface.psm", surface, fc));
+    PaintSplitRegion region;
+    region.surface = surface;
+    region.facet_comp.assign(fc.begin(), fc.end());
+    for (const auto& c : man["components"]) {
+        region.area.push_back(c["area"].get<double>());
+        region.comp_error.push_back(c["ok"].get<bool>() ? PaintSplitError::None : PaintSplitError::NoBoundary);
+        region.loops.emplace_back();
+        region.holes_filled.push_back(0);
+    }
+    const std::vector<int>     comps = man["comps"].get<std::vector<int>>();
+    const PaintSplitSkinParams skin  = psw_skin_from(man["skin"]);
+    const double               load_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_proc).count();
+
+    const auto                  t0  = std::chrono::steady_clock::now();
+    const PaintSplitMultiPieces mp  = paint_split_assign_nearest_multi(part, region, comps, skin);
+    const double                eng = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double                peak = psw_peak_rss_mb();
+
+    boost::filesystem::create_directories(out);
+    nlohmann::json r;
+    r["engine"]   = "cpp";
+    r["error"]    = int(mp.error);
+    r["error_message"] = mp.ok() ? "" : paint_split_error_message(mp.error);
+    r["bad_index"] = mp.bad_index;
+    r["engine_s"] = eng;
+    r["load_s"]   = load_s;
+    r["peak_rss_mb"] = peak;
+    r["source_volume"] = mp.source_volume;
+    r["body_volume"]   = mp.body_volume;
+    r["loose_volume"]  = mp.loose_volume;
+    r["piece_volume"]  = mp.piece_volume;
+    r["returned_components"] = mp.returned_components;
+    nlohmann::json w = nlohmann::json::array();
+    for (PaintSplitWarning x : mp.warnings)
+        w.push_back(int(x));
+    r["warnings"] = w;
+    r["times_total"] = { { "repair", mp.total.repair }, { "field", mp.total.field }, { "mesh", mp.total.mesh }, { "smooth", mp.total.smooth }, { "cut", mp.total.cut } };
+    nlohmann::json per = nlohmann::json::array();
+    for (size_t k = 0; k < mp.times.size(); ++k) {
+        const PaintSplitClaimStats& c = mp.claims[k];
+        per.push_back({ { "field", mp.times[k].field }, { "mesh", mp.times[k].mesh }, { "smooth_import", mp.times[k].smooth }, { "cut", mp.times[k].cut },
+                        { "voxel", c.voxel }, { "near_skin_voxel", c.near_skin_voxel }, { "complement", c.complement },
+                        { "cells", c.cells }, { "samples", c.samples }, { "queries", c.queries }, { "triangles", c.triangles },
+                        { "simplified", c.simplified }, { "closure", c.closure } });
+    }
+    r["per_comp"] = per;
+    auto attr_of = [](const std::vector<uint8_t>& from) {
+        std::vector<int32_t> a(from.size());
+        for (size_t i = 0; i < from.size(); ++i)
+            a[i] = from[i] ? 0 : -1;
+        return a;
+    };
+    if (mp.ok()) {
+        for (size_t k = 0; k < mp.pieces.size(); ++k) {
+            const auto a = attr_of(mp.pieces_from_source[k]);
+            psw_write_psm(out + "/piece_" + std::to_string(k) + ".psm", mp.pieces[k], &a);
+        }
+        const auto ab = attr_of(mp.body_from_source);
+        psw_write_psm(out + "/body.psm", mp.body, &ab);
+        for (size_t i = 0; i < mp.loose.size(); ++i) {
+            const auto a = attr_of(mp.loose_from_source[i]);
+            psw_write_psm(out + "/loose_" + std::to_string(i) + ".psm", mp.loose[i], &a);
+        }
+        r["pieces"] = mp.pieces.size();
+        r["loose"]  = mp.loose.size();
+        // The claims themselves (before the booleans), to tell a field-port difference from a Manifold one.
+        const PaintSplitPart pp = paint_split_prepare_part(part);
+        for (size_t k = 0; k < comps.size(); ++k) {
+            const PaintSplitClaim c = paint_split_nearest_cutter(pp, region, comps[k], paint_split_pass_params(skin, comps, k));
+            psw_write_psm(out + "/claim_" + std::to_string(k) + ".psm", c.mesh, nullptr);
+            r["per_comp"][k]["claim_complement"] = c.complement;
+        }
+    }
+    r["process_s"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_proc).count();
+    std::ofstream(out + "/result.json") << r.dump(1);
+    WARN("C++ reference " << fx << ": " << (mp.ok() ? "ok" : paint_split_error_message(mp.error)) << ", engine " << eng << " s, peak RSS "
+                          << peak << " MB, " << mp.pieces.size() << " pieces, " << mp.loose.size() << " loose");
+    CHECK(mp.ok());
+}
+
 // ------------------------------------------------------------------------------------------- re-split (P-1)
 // tests/design_paint_split_rust_worker.md P-1: a body an earlier Paint Split exported from Manifold is closed by its
 // indices but keeps vertices Manifold held apart in doubles that round to one float. extract_color_patches() used to
@@ -3127,4 +3623,428 @@ TEST_CASE("Paint split re-split: owner's already-split figure", "[.][PaintSplitR
     CHECK_THAT(sum, WithinRel(m.source_volume, 1e-4));
     WARN("re-split " << smallest->name << " patch " << comp << ": " << m.pieces.size() << " piece(s), "
                      << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s");
+}
+
+// ------------------------------------------------------------------------------------------- speed (P0 follow-up)
+// tests/paint_split_rust_p0_results.md section 6: the final rest split from one export instead of Manifold::Decompose
+// (identical pieces), claims in a fixed triangle order and an order-independent R3 tie rule (determinism). The engine
+// switches (PaintSplitInternal.hpp) give the behaviour each change replaced, so one build measures both.
+namespace {
+
+// A mesh as the sorted list of its triangles by position (each from its smallest corner, the winding kept), with the
+// flag of each: equal when two meshes hold the same triangles, whatever their vertex and facet order.
+using PssTri = std::array<float, 10>;
+std::vector<PssTri> pss_canonical(const indexed_triangle_set& its, const std::vector<uint8_t>& flag)
+{
+    std::vector<PssTri> out;
+    out.reserve(its.indices.size());
+    for (size_t f = 0; f < its.indices.size(); ++f) {
+        const Vec3i32& t   = its.indices[f];
+        auto           key = [&](int k) {
+            const Vec3f& v = its.vertices[size_t(t[k])];
+            return std::array<float, 3>{ v.x(), v.y(), v.z() };
+        };
+        int s = 0;
+        for (int k = 1; k < 3; ++k)
+            if (key(k) < key(s))
+                s = k;
+        PssTri r;
+        for (int k = 0; k < 3; ++k) {
+            const auto p = key((s + k) % 3);
+            r[size_t(3 * k)] = p[0], r[size_t(3 * k + 1)] = p[1], r[size_t(3 * k + 2)] = p[2];
+        }
+        r[9] = f < flag.size() ? float(flag[f]) : -1.f;
+        out.push_back(r);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// The largest distance from a vertex of either mesh to the other one.
+double pss_max_distance(const indexed_triangle_set& a, const indexed_triangle_set& b)
+{
+    if (a.indices.empty() || b.indices.empty())
+        return a.indices.empty() && b.indices.empty() ? 0. : std::numeric_limits<double>::infinity();
+    auto one = [](const indexed_triangle_set& from, const indexed_triangle_set& to) {
+        const AABBMesh      tree(to);
+        std::vector<double> d(from.vertices.size(), 0.);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, d.size()), [&](const tbb::blocked_range<size_t>& r) {
+            for (size_t v = r.begin(); v < r.end(); ++v)
+                d[v] = std::sqrt(tree.squared_distance(from.vertices[v].cast<double>()));
+        });
+        return d.empty() ? 0. : *std::max_element(d.begin(), d.end());
+    };
+    return std::max(one(a, b), one(b, a));
+}
+
+// Two splits of the same part, compared: the counts, the volumes, the surfaces.
+struct PssDiff
+{
+    bool   counts{ false };         // pieces, loose pieces and specks
+    bool   identical{ false };      // counts, and every mesh the same triangles with the same flags
+    double max_rel_volume{ 0. };    // pieces, body, loose total
+    double max_distance{ -1. };     // pieces and body (-1: not measured)
+};
+PssDiff pss_diff(const PaintSplitMultiPieces& a, const PaintSplitMultiPieces& b, bool distances)
+{
+    PssDiff d;
+    d.counts = a.pieces.size() == b.pieces.size() && a.loose.size() == b.loose.size() && a.rest_specks == b.rest_specks;
+    auto rel = [](double x, double y) { return std::abs(x - y) / std::max(1e-9, std::max(std::abs(x), std::abs(y))); };
+    d.max_rel_volume = std::max(rel(a.body_volume, b.body_volume), rel(a.loose_volume, b.loose_volume));
+    d.identical      = d.counts && pss_canonical(a.body, a.body_from_source) == pss_canonical(b.body, b.body_from_source);
+    for (size_t k = 0; k < std::min(a.pieces.size(), b.pieces.size()); ++k) {
+        d.max_rel_volume = std::max(d.max_rel_volume, rel(a.piece_volume[k], b.piece_volume[k]));
+        d.identical      = d.identical && pss_canonical(a.pieces[k], a.pieces_from_source[k]) == pss_canonical(b.pieces[k], b.pieces_from_source[k]);
+    }
+    for (size_t i = 0; d.counts && i < a.loose.size(); ++i)
+        d.identical = d.identical && pss_canonical(a.loose[i], a.loose_from_source[i]) == pss_canonical(b.loose[i], b.loose_from_source[i]);
+    if (distances) {
+        d.max_distance = pss_max_distance(a.body, b.body);
+        for (size_t k = 0; k < std::min(a.pieces.size(), b.pieces.size()); ++k)
+            d.max_distance = std::max(d.max_distance, pss_max_distance(a.pieces[k], b.pieces[k]));
+    }
+    return d;
+}
+
+// The claims of one pass, as paint_split_assign_nearest_multi() computes them (for its `cached`: both runs then cut the
+// same claims, so only the booleans and the rest split can differ).
+std::vector<std::shared_ptr<const PaintSplitClaim>> pss_claims(const indexed_triangle_set& mesh, const PaintSplitRegion& region,
+                                                               const std::vector<int>& comps, const PaintSplitSkinParams& skin)
+{
+    const PaintSplitPart part = paint_split_prepare_part(mesh);
+    REQUIRE(part.ok);
+    std::vector<std::shared_ptr<const PaintSplitClaim>> claims(comps.size());
+    for (size_t k = 0; k < comps.size(); ++k)
+        claims[k] = std::make_shared<const PaintSplitClaim>(
+            paint_split_nearest_cutter(part, region, comps[k], paint_split_pass_params(skin, comps, k)));
+    return claims;
+}
+
+struct PssFixture
+{
+    std::string          name;
+    indexed_triangle_set mesh;
+    PaintSplitRegion     region;
+    std::vector<int>     comps;
+};
+std::vector<PssFixture> pss_fixtures()
+{
+    std::vector<PssFixture> fx;
+    {
+        const PsThreeRegions f = ps_three_regions();
+        REQUIRE(f.region.num_components() == 3);
+        fx.push_back({ "cyl3", f.cyl, f.region, { 0, 1, 2 } });
+    }
+    {
+        const PsFusedLeg f = ps_fused_leg();
+        fx.push_back({ "fused leg", f.mesh, f.region, { f.comp } });
+    }
+    {
+        const PsColourCube     c = ps_colour_cube(false);
+        const TriangleMesh     tm(c.mesh);
+        PaintSplitRegionParams rp;
+        rp.by_colour = true;
+        PaintSplitRegion r = paint_split_region(c.mesh, paint_split_every_colour_mask(tm, c.paint, EnforcerBlockerType::Extruder1, false), rp);
+        REQUIRE(r.error == PaintSplitError::None);
+        const std::vector<int> comps = paint_split_pass_components(r);
+        fx.push_back({ "colour cube", c.mesh, std::move(r), comps });
+    }
+    return fx;
+}
+
+double pss_secs(std::chrono::steady_clock::time_point t0) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
+
+// Restores the shipped engine on scope exit (a failed REQUIRE must not leave a switch set for later cases).
+struct PssSwitchGuard
+{
+    ~PssSwitchGuard()
+    {
+        PaintSplitDetail::EngineSwitches& s = PaintSplitDetail::engine_switches();
+        s.rest_decompose = false;
+        s.claim_unsorted = false;
+        s.tie_first_facet = false;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Paint split speed: the rest split from one export gives Decompose's pieces", "[PaintSplit][slow]")
+{
+    PssSwitchGuard             guard;
+    PaintSplitDetail::EngineSwitches& sw = PaintSplitDetail::engine_switches();
+    const PaintSplitSkinParams skin; // the shipped defaults
+    size_t                     exercised = 0;
+    for (const PssFixture& f : pss_fixtures()) {
+        CAPTURE(f.name);
+        REQUIRE(!f.comps.empty());
+        const auto claims = pss_claims(f.mesh, f.region, f.comps, skin);
+        sw.rest_decompose = true;
+        auto                        t0  = std::chrono::steady_clock::now();
+        const PaintSplitMultiPieces old = paint_split_assign_nearest_multi(f.mesh, f.region, f.comps, skin, claims);
+        const double                t_old = pss_secs(t0);
+        sw.rest_decompose = false;
+        const size_t splits_before = sw.rest_export_splits.load();
+        t0                          = std::chrono::steady_clock::now();
+        const PaintSplitMultiPieces now = paint_split_assign_nearest_multi(f.mesh, f.region, f.comps, skin, claims);
+        const double                t_now = pss_secs(t0);
+        REQUIRE(old.ok());
+        REQUIRE(now.ok());
+        CHECK(sw.rest_export_splits.load() == splits_before + 1); // the new path ran
+        CHECK(old.claims_reused == int(f.comps.size()));
+        CHECK(now.claims_reused == int(f.comps.size()));
+        CHECK(now.rest_specks == old.rest_specks);
+        REQUIRE(now.loose.size() == old.loose.size());
+        REQUIRE(now.pieces.size() == old.pieces.size());
+        // The same triangles, bit for bit, with the same source flags; only their order inside each mesh differs.
+        CHECK(pss_canonical(now.body, now.body_from_source) == pss_canonical(old.body, old.body_from_source));
+        for (size_t i = 0; i < now.loose.size(); ++i) {
+            CAPTURE(i);
+            CHECK(pss_canonical(now.loose[i], now.loose_from_source[i]) == pss_canonical(old.loose[i], old.loose_from_source[i]));
+        }
+        for (size_t k = 0; k < now.pieces.size(); ++k) {
+            CHECK(pss_canonical(now.pieces[k], now.pieces_from_source[k]) == pss_canonical(old.pieces[k], old.pieces_from_source[k]));
+            CHECK(now.piece_volume[k] == old.piece_volume[k]);
+        }
+        // Manifold's volume formula, summed in another facet order.
+        CHECK_THAT(now.body_volume, WithinRel(old.body_volume, 1e-12));
+        CHECK_THAT(now.loose_volume, WithinRel(old.loose_volume, 1e-12));
+        CHECK(now.warnings == old.warnings);
+        exercised += now.loose.size() + now.rest_specks;
+        WARN(f.name << ": " << now.pieces.size() << " piece(s), " << now.loose.size() << " loose, " << now.rest_specks
+                    << " speck(s); booleans " << old.total.cut << " s by Decompose, " << now.total.cut << " s by the export ("
+                    << t_old << " / " << t_now << " s in all)");
+    }
+    // At least one fixture has a rest of more than one piece (otherwise the split is not tested).
+    CHECK(exercised > 0);
+}
+
+// The owner's figure (PAINT_SPLIT_GRINCH, a copy), by hand: "Select every colour" and Apply as the gizmo does them, timed
+// before and after (PAINT_SPLIT_SPEED_RUNS, default 3, interleaved; medians), with the identity of the pieces on shared
+// claims and the run-to-run spread. PAINT_SPLIT_SPEED_N > 0 cuts only the N biggest patches.
+TEST_CASE("Paint split speed: owner's figure, before and after", "[.][PaintSplitSpeedGrinch]")
+{
+    const char* path = std::getenv("PAINT_SPLIT_GRINCH");
+    if (path == nullptr || *path == 0) {
+        WARN("PAINT_SPLIT_GRINCH not set");
+        return;
+    }
+    auto env_i = [](const char* n, int def) {
+        const char* v = std::getenv(n);
+        return v != nullptr && *v != 0 ? std::atoi(v) : def;
+    };
+    const int runs = std::max(1, env_i("PAINT_SPLIT_SPEED_RUNS", 3));
+    const int nmax = env_i("PAINT_SPLIT_SPEED_N", 0);
+    PssSwitchGuard                    guard;
+    PaintSplitDetail::EngineSwitches& sw = PaintSplitDetail::engine_switches();
+
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
+    Model                     model = Model::read_from_file(path, &config, &ctxt, LoadStrategy::LoadModel | LoadStrategy::Silence);
+    const ModelObject*        mo    = nullptr;
+    const ModelVolume*        mv    = nullptr;
+    for (const ModelObject* o : model.objects)
+        for (const ModelVolume* v : o->volumes)
+            if (v->is_model_part() && !v->mmu_segmentation_facets.empty() &&
+                (mv == nullptr || v->mesh().its.indices.size() > mv->mesh().its.indices.size()))
+                mo = o, mv = v;
+    REQUIRE(mv != nullptr);
+    const TriangleMesh& tm   = mv->mesh();
+    const auto          base = EnforcerBlockerType(std::clamp(mv->extruder_id() > 0 ? mv->extruder_id() : 1, 1, int(EnforcerBlockerType::ExtruderMax)));
+    const auto          mask = paint_split_every_colour_mask(tm, mv->mmu_segmentation_facets.get_data(), base, false);
+    PaintSplitRegionParams rp;
+    rp.by_colour       = true;
+    PaintSplitRegion r = paint_split_region(tm.its, mask, rp);
+    WARN(mo->name << " / " << mv->name << ": " << tm.its.indices.size() << " facets; region: " << paint_split_error_message(r.error) << ", "
+                  << r.num_components() << " components");
+    REQUIRE(r.error == PaintSplitError::None);
+    const Transform3d to_cut = mo->instances.front()->get_transformation().get_matrix_no_offset() * mv->get_matrix();
+    paint_split_transform(r, to_cut);
+    TriangleMesh in_cut(tm);
+    in_cut.transform(to_cut, true);
+    std::vector<int> comps = paint_split_pass_components(r);
+    if (nmax > 0 && int(comps.size()) > nmax) {
+        std::vector<int> by_area = comps;
+        std::stable_sort(by_area.begin(), by_area.end(), [&r](int a, int b) { return r.area[size_t(a)] > r.area[size_t(b)]; });
+        by_area.resize(size_t(nmax));
+        std::vector<int> kept;
+        for (int c : comps)
+            if (std::find(by_area.begin(), by_area.end(), c) != by_area.end())
+                kept.push_back(c);
+        comps.swap(kept);
+    }
+    REQUIRE(!comps.empty());
+    WARN(comps.size() << " component(s) cut in one pass");
+    const PaintSplitSkinParams skin;
+
+    struct Cfg
+    {
+        const char* name;
+        bool        rest_decompose;
+        bool        claim_unsorted;
+        bool        tie_first_facet;
+    };
+    const std::vector<Cfg> cfgs = { { "before (Decompose)", true, true, true },
+                                    { "after (rest split)", false, true, true },
+                                    { "+ claim order", false, false, true },
+                                    { "+ tie rule", false, false, false } };
+    auto set = [&sw](const Cfg& c) {
+        sw.rest_decompose  = c.rest_decompose;
+        sw.claim_unsorted  = c.claim_unsorted;
+        sw.tie_first_facet = c.tie_first_facet;
+    };
+    std::vector<std::vector<double>>                 total(cfgs.size()), cut(cfgs.size());
+    std::vector<std::vector<PaintSplitMultiPieces>>  first(cfgs.size());
+    for (int run = 0; run < runs; ++run)
+        for (size_t c = 0; c < cfgs.size(); ++c) {
+            set(cfgs[c]);
+            const auto            t0 = std::chrono::steady_clock::now();
+            PaintSplitMultiPieces m  = paint_split_assign_nearest_multi(in_cut.its, r, comps, skin);
+            total[c].push_back(pss_secs(t0));
+            REQUIRE(m.ok());
+            cut[c].push_back(m.total.cut);
+            WARN(cfgs[c].name << " run " << run + 1 << ": " << total[c].back() << " s (field " << m.total.field << ", mesh " << m.total.mesh
+                              << ", smooth " << m.total.smooth << ", booleans " << m.total.cut << "); " << m.pieces.size() << " pieces, "
+                              << m.loose.size() << " loose, " << m.rest_specks << " specks");
+            if (first[c].size() < 2)
+                first[c].push_back(std::move(m));
+        }
+    auto median = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    for (size_t c = 0; c < cfgs.size(); ++c)
+        WARN(cfgs[c].name << ": median " << median(total[c]) << " s in all, booleans " << median(cut[c]) << " s (" << runs << " runs)");
+    // The run-to-run spread of each engine (fresh claims each run).
+    for (size_t c = 0; c < cfgs.size(); ++c)
+        if (first[c].size() == 2) {
+            const PssDiff d = pss_diff(first[c][0], first[c][1], true);
+            WARN(cfgs[c].name << ", run 1 against run 2: counts " << (d.counts ? "same" : "differ") << ", identical "
+                              << (d.identical ? "yes" : "no") << ", volume " << d.max_rel_volume << " (relative), surface "
+                              << d.max_distance << " mm");
+        }
+    // Each engine against the first (fresh claims each).
+    for (size_t c = 1; c < cfgs.size(); ++c) {
+        const PssDiff d = pss_diff(first[0][0], first[c][0], true);
+        WARN(cfgs[0].name << " against " << cfgs[c].name << ": counts " << (d.counts ? "same" : "differ") << ", identical "
+                          << (d.identical ? "yes" : "no") << ", volume " << d.max_rel_volume << " (relative), surface " << d.max_distance << " mm");
+    }
+    // The rest split's identity on shared claims.
+    {
+        const auto claims = pss_claims(in_cut.its, r, comps, skin);
+        sw.rest_decompose = true;
+        const PaintSplitMultiPieces a = paint_split_assign_nearest_multi(in_cut.its, r, comps, skin, claims);
+        sw.rest_decompose = false;
+        const PaintSplitMultiPieces b = paint_split_assign_nearest_multi(in_cut.its, r, comps, skin, claims);
+        REQUIRE(a.ok());
+        REQUIRE(b.ok());
+        const PssDiff d = pss_diff(a, b, false);
+        WARN("shared claims, Decompose against the rest split: counts " << (d.counts ? "same" : "differ") << ", identical "
+                                                                       << (d.identical ? "yes" : "no") << ", volume " << d.max_rel_volume
+                                                                       << " (relative); booleans " << a.total.cut << " s against "
+                                                                       << b.total.cut << " s; " << b.loose.size() << " loose, "
+                                                                       << b.rest_specks << " specks");
+        CHECK(d.identical);
+        CHECK(d.max_rel_volume < 1e-12);
+    }
+}
+
+TEST_CASE("Paint split determinism: a claim and its pieces do not depend on the thread count", "[PaintSplit][slow]")
+{
+    PssSwitchGuard                    guard;
+    PaintSplitDetail::EngineSwitches& sw = PaintSplitDetail::engine_switches();
+    const PsThreeRegions              f  = ps_three_regions();
+    REQUIRE(f.region.num_components() == 3);
+    const std::vector<int>     comps = { 0, 1, 2 };
+    const PaintSplitSkinParams skin;
+    const PaintSplitPart       part = paint_split_prepare_part(f.cyl);
+    REQUIRE(part.ok);
+    auto claim_in = [&](int threads) {
+        tbb::task_arena arena(threads);
+        PaintSplitClaim c;
+        arena.execute([&]() { c = paint_split_nearest_cutter(part, f.region, comps[1], paint_split_pass_params(skin, comps, 1)); });
+        return c;
+    };
+    auto multi_in = [&](int threads) {
+        tbb::task_arena       arena(threads);
+        PaintSplitMultiPieces m;
+        arena.execute([&]() { m = paint_split_assign_nearest_multi(f.cyl, f.region, comps, skin); });
+        return m;
+    };
+    auto same_mesh = [](const indexed_triangle_set& a, const indexed_triangle_set& b) {
+        return a.vertices == b.vertices && a.indices == b.indices;
+    };
+    const int many = std::max(4, int(std::thread::hardware_concurrency()));
+    {
+        // Before: the thread-local order (only reported; one thread against many usually differs).
+        sw.claim_unsorted     = true;
+        const PaintSplitClaim a = claim_in(1), b = claim_in(many);
+        sw.claim_unsorted     = false;
+        WARN("unsorted claim, 1 thread against " << many << ": " << (same_mesh(a.mesh, b.mesh) ? "the same" : "different") << " ("
+                                                 << a.mesh.indices.size() << " / " << b.mesh.indices.size() << " triangles)");
+    }
+    const PaintSplitClaim a = claim_in(1), b = claim_in(many);
+    REQUIRE(!a.mesh.indices.empty());
+    CHECK(same_mesh(a.mesh, b.mesh)); // bit for bit, in the same order
+    const PaintSplitMultiPieces m1 = multi_in(1), m2 = multi_in(many);
+    REQUIRE(m1.ok());
+    REQUIRE(m2.ok());
+    REQUIRE(m1.pieces.size() == m2.pieces.size());
+    REQUIRE(m1.loose.size() == m2.loose.size());
+    for (size_t k = 0; k < m1.pieces.size(); ++k) {
+        CHECK(same_mesh(m1.pieces[k], m2.pieces[k]));
+        CHECK(m1.pieces_from_source[k] == m2.pieces_from_source[k]);
+        CHECK(m1.piece_volume[k] == m2.piece_volume[k]);
+    }
+    CHECK(same_mesh(m1.body, m2.body));
+    CHECK(m1.body_volume == m2.body_volume);
+    for (size_t i = 0; i < m1.loose.size(); ++i) {
+        CAPTURE(i, m1.loose[i].indices.size(), m2.loose[i].indices.size());
+        // (If only the order differs, the canonical forms agree.)
+        CAPTURE(pss_canonical(m1.loose[i], m1.loose_from_source[i]) == pss_canonical(m2.loose[i], m2.loose_from_source[i]));
+        CHECK(same_mesh(m1.loose[i], m2.loose[i]));
+        CHECK(m1.loose_from_source[i] == m2.loose_from_source[i]);
+    }
+    CHECK(m1.loose_volume == m2.loose_volume);
+}
+
+TEST_CASE("Paint split determinism: R3's tie rule does not depend on the skin's facet order", "[PaintSplit]")
+{
+    PssSwitchGuard                    guard;
+    PaintSplitDetail::EngineSwitches& sw = PaintSplitDetail::engine_switches();
+    const PsFusedLeg                  f  = ps_fused_leg();
+    const PaintSplitSkinParams        skin;
+    REQUIRE(paint_split_cone_on(skin));
+    const PaintSplitPart part = paint_split_prepare_part(f.mesh);
+    REQUIRE(part.ok);
+    // The same region with its surface's facets in reverse order (the corners of each kept): every distance is the
+    // same, only the tree's order among equally near facets changes.
+    PaintSplitRegion rev = f.region;
+    std::reverse(rev.surface.indices.begin(), rev.surface.indices.end());
+    std::reverse(rev.facet_comp.begin(), rev.facet_comp.end());
+    auto same_mesh = [](const indexed_triangle_set& a, const indexed_triangle_set& b) {
+        return a.vertices == b.vertices && a.indices == b.indices;
+    };
+    {
+        sw.tie_first_facet    = true;
+        const PaintSplitClaim a = paint_split_nearest_cutter(part, f.region, f.comp, skin);
+        const PaintSplitClaim b = paint_split_nearest_cutter(part, rev, f.comp, skin);
+        sw.tie_first_facet    = false;
+        WARN("tie by the facet returned, facets reversed: the claim is " << (same_mesh(a.mesh, b.mesh) ? "the same" : "different") << ", "
+                                                                         << a.mesh.indices.size() << " / " << b.mesh.indices.size()
+                                                                         << " triangles, " << pss_max_distance(a.mesh, b.mesh) << " mm apart");
+    }
+    const PaintSplitClaim a = paint_split_nearest_cutter(part, f.region, f.comp, skin);
+    const PaintSplitClaim b = paint_split_nearest_cutter(part, rev, f.comp, skin);
+    REQUIRE(!a.mesh.indices.empty());
+    // A nearest point at a shared vertex may still come out a few ulps apart from another facet, so not bit for bit:
+    // what must go is the rule's flip between the rest and the selection (P0: up to 0.8 mm).
+    const double apart = pss_max_distance(a.mesh, b.mesh);
+    WARN("tie over every facet, facets reversed: the claim is " << (same_mesh(a.mesh, b.mesh) ? "the same" : "different") << ", " << apart
+                                                                << " mm apart");
+    CHECK_THAT(apart, WithinAbs(0., 1e-3));
+    // And the leg still comes off: the new rule changes ties only.
+    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(f.mesh, f.region, { f.comp }, skin);
+    REQUIRE(m.ok());
+    REQUIRE(m.pieces.size() == 1);
+    ps_require_closed(m.pieces[0]);
 }
