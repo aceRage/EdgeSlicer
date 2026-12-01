@@ -602,7 +602,6 @@ public:
 };
 
 #ifdef EDGE_PYTHON_PLUGINS
-class ScalableButton;
 // GUIType::plugin_picker (e.g. slicing_pipeline_plugin): one row per picked plugin capability, each
 // with change and remove buttons, plus "Add plugin". An empty list means no plugin. The value is the
 // list of capability names (std::vector<std::string>). Flag ON only: with plugins built out, the
