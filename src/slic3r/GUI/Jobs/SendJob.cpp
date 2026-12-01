@@ -256,7 +256,11 @@ void SendJob::process(Ctl &ctl)
                         if (code > 100 || code < 0 || stage == BBL::SendingPrintJobStage::PrintingStageERROR) {
                             if (!info.empty())
                                 last_error_info = info;
-                            if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
+                            if (bambu_upload_error_is_storage(info)) {
+                                // "STOR rejected: 553 Could not create file": no USB drive / card, or it is full.
+                                // The raw error stays in the panel's details.
+                                m_plater->update_print_error_info(code, bambu_storage_unavailable_message(), info);
+                            } else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
                                 m_plater->update_print_error_info(code, desc_file_too_large, info);
                             }
                             else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST) {

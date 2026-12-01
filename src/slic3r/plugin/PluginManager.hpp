@@ -264,6 +264,10 @@ public:
     // not spawn extra notifications (a slice hits this once per pipeline step).
     void report_capability_skip(const std::string& msg);
     std::vector<std::string> take_capability_skip_warnings();
+    // True the first time (per run of EdgeSlicer) a capability of this type is resolved by name
+    // because the preset's "plugins" manifest does not list it. A slice resolves it once per
+    // pipeline step, so the note is logged once, not once per step (owner log 2026-11-30).
+    bool first_resolved_by_name(PluginCapabilityType type, const std::string& capability_name);
 
     void set_capability_enabled(const PluginCapabilityId& id, bool enabled);
 
@@ -405,6 +409,7 @@ private:
     mutable std::condition_variable m_load_cv;
     std::vector<std::string> m_capability_skip_warnings;
     std::map<std::string, std::chrono::steady_clock::time_point> m_capability_skip_notified;
+    std::unordered_set<std::string> m_resolved_by_name_logged;
 
     // Sidecar readers and writers serialize on Slic3r::install_state_mutex() (PluginFsUtils),
     // shared with the audit grant writers. Taken before m_mutex, never after it.
@@ -537,8 +542,11 @@ void execute_capabilities_from_refs(const ConfigOptionStrings& capabilities,
         // silently skipping the step.
         if (!ref) {
             ref = plugin_mgr.resolve_capability_ref(capability, type);
-            if (ref)
-                BOOST_LOG_TRIVIAL(warning) << tag << ": capability '" << capability << "' missing from the plugins manifest; resolved by name";
+            // Normal for a capability picked but not yet saved in the preset (the manifest is
+            // filled on save): an info note, once per capability.
+            if (ref && plugin_mgr.first_resolved_by_name(type, capability))
+                BOOST_LOG_TRIVIAL(info) << tag << ": capability '" << capability
+                                        << "' is not in the preset's plugins manifest (preset not saved since it was picked); resolved by name";
         }
 
         if (!ref) {

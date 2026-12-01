@@ -976,9 +976,10 @@ struct PluginHostClient::Impl
             return;
         }
 
-        // Post-process G-code is inlined over IPC. The helper stages a scratch copy under
-        // plugin_data; grant that folder to the parent audit (the RPC check runs here) and
-        // pin writes there so a write outside plugin_data names ctx.gcode_path.
+        // Post-process G-code goes by file: a copy in the plugin's storage folder (plugin_data,
+        // already the helper's read-write grant), never inside the IPC message. Grant that
+        // folder to the parent audit (the RPC check runs here) and pin writes there so a write
+        // outside plugin_data names ctx.gcode_path.
         struct WritePin
         {
             bool armed = false;
@@ -988,14 +989,55 @@ struct PluginHostClient::Impl
                     PluginAuditManager::instance().clear_write_pin();
             }
         } write_pin;
+        // The staged copy is removed on every way out of this job (result, timeout, cancel,
+        // helper reset).
+        struct StagedGcode
+        {
+            boost::filesystem::path path;
+            ~StagedGcode()
+            {
+                if (path.empty())
+                    return;
+                boost::system::error_code ec;
+                boost::filesystem::remove(path, ec);
+            }
+        } staged;
         if (job.kind == Job::Kind::PostProcess) {
+            boost::filesystem::path storage;
             try {
-                const auto storage = boost::filesystem::path(PluginManager::instance().get_storage_dir(job.plugin_key));
+                storage = boost::filesystem::path(PluginManager::instance().get_storage_dir(job.plugin_key));
                 PluginAuditManager::instance().add_scoped_allowed_root(storage);
                 PluginAuditManager::instance().pin_writes_to(storage,
                                                              "write outside plugin_data; hosted post-process G-code is ctx.gcode_path");
                 write_pin.armed = true;
             } catch (...) {}
+            const std::string staging_name = job.msg.value(k_field_gcode_file, std::string());
+            if (!job.gcode_path.empty()) {
+                std::string stage_error;
+                if (storage.empty() || !is_gcode_staging_name(staging_name)) {
+                    stage_error = "no plugin storage folder to stage the G-code in";
+                } else {
+                    boost::system::error_code ec;
+                    boost::filesystem::create_directories(storage, ec);
+                    // A copy left by an earlier run (a helper that still held it open) goes now.
+                    for (boost::filesystem::directory_iterator it(storage, ec), end; !ec && it != end; it.increment(ec)) {
+                        const std::string name = it->path().filename().string();
+                        if (is_gcode_staging_name(name) || name == "post_process.gcode") {
+                            boost::system::error_code rm_ec;
+                            boost::filesystem::remove(it->path(), rm_ec);
+                        }
+                    }
+                    ec.clear();
+                    staged.path = storage / staging_name;
+                    if (!stream_copy_regular_file(job.gcode_path, staged.path.string(), stage_error))
+                        stage_error = "failed to stage G-code for the plugin host: " + stage_error;
+                }
+                if (!stage_error.empty()) {
+                    io.unlock();
+                    fail_job(job, stage_error, false);
+                    return;
+                }
+            }
         }
 
         if (!cur->host.channel.write_json(job.msg, job.timeout_ms, error)) {
@@ -1050,16 +1092,16 @@ struct PluginHostClient::Impl
             result.status  = static_cast<PluginResult>(reply.value("status", 0));
             result.message = reply.value("message", std::string());
             result.data    = reply.value("data", std::string());
-            if (!job.gcode_path.empty() && reply.contains("gcode") && reply["gcode"].is_string()) {
-                boost::nowide::ofstream out(job.gcode_path, std::ios::binary | std::ios::trunc);
-                if (!out) {
+            // The helper answers gcode_file = true once the plugin ran on the staged copy. The
+            // path is EdgeSlicer's own (never read from the reply); a copy that is gone or was
+            // swapped for a link fails the run instead of truncating or leaking another file.
+            if (!job.gcode_path.empty() && !staged.path.empty() && reply.value(k_field_gcode_file, false)) {
+                std::string copy_error;
+                if (!stream_copy_regular_file(staged.path.string(), job.gcode_path, copy_error)) {
                     io.unlock();
-                    fail_job(job, "failed to write post-process G-code", false);
+                    fail_job(job, "failed to write post-process G-code: " + copy_error, false);
                     return;
                 }
-                const std::string body = reply["gcode"].get<std::string>();
-                out.write(body.data(), static_cast<std::streamsize>(body.size()));
-                out.close();
 #ifdef _WIN32
                 // Parent write of hosted G-code that left plugin_data. A copy/move of a
                 // helper-created file would keep a Low mandatory label; strip it (copy-replace
@@ -1282,29 +1324,14 @@ ExecutionResult PluginHostClient::execute_post_process(const std::string&       
         {"orca_version", ctx.orca_version},
     };
     if (!ctx.gcode_path.empty()) {
+        // The G-code goes by file (k_field_gcode_file): run_job copies it into the plugin's
+        // storage folder once the helper is up. Any size; no IPC payload limit applies.
         boost::system::error_code ec;
-        const auto                sz = boost::filesystem::file_size(ctx.gcode_path, ec);
-        if (ec) {
-            error = "failed to read G-code for plugin host: " + ec.message();
+        if (!boost::filesystem::is_regular_file(ctx.gcode_path, ec) || ec) {
+            error = "failed to read G-code for plugin host: the file is missing";
             return ExecutionResult::failure(PluginResult::FatalError, error);
         }
-        constexpr uint32_t k_gcode_ipc_headroom = 1024u * 1024u;
-        if (sz > static_cast<uintmax_t>(k_max_payload_bytes - k_gcode_ipc_headroom)) {
-            error = "G-code file exceeds the 16 MiB plugin-host IPC payload";
-            return ExecutionResult::failure(PluginResult::FatalError, error);
-        }
-        boost::nowide::ifstream in(ctx.gcode_path, std::ios::binary);
-        if (!in) {
-            error = "failed to open G-code for plugin host";
-            return ExecutionResult::failure(PluginResult::FatalError, error);
-        }
-        std::string body;
-        body.resize(static_cast<size_t>(sz));
-        if (sz > 0 && !in.read(body.data(), static_cast<std::streamsize>(sz))) {
-            error = "failed to read G-code for plugin host";
-            return ExecutionResult::failure(PluginResult::FatalError, error);
-        }
-        job->msg["gcode"] = std::move(body);
+        job->msg[k_field_gcode_file] = make_gcode_staging_name(job->request_id);
     }
     attach_plugin_identity(job->msg, plugin_key);
     auto future = job->post_promise->get_future();

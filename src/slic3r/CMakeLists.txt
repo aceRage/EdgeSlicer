@@ -98,6 +98,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/FillBedDialog.hpp
     GUI/HeightPatternDialog.cpp
     GUI/HeightPatternDialog.hpp
+    GUI/GcodeCompareDialog.cpp
+    GUI/GcodeCompareDialog.hpp
+    GUI/GcodeSyncDialog.cpp
+    GUI/GcodeSyncDialog.hpp
     GUI/StartupSoundDialog.cpp
     GUI/StartupSoundDialog.hpp
     GUI/GUI_ObjectHeightPattern.cpp
@@ -226,6 +230,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoMeasure.cpp
     GUI/Gizmos/GLGizmoMeasure.hpp
     GUI/Gizmos/GizmoVolumeRefs.hpp
+    GUI/Gizmos/GizmoRectangleSelection.hpp
     GUI/Gizmos/GLGizmoMeshBoolean.cpp
     GUI/Gizmos/GLGizmoMeshBoolean.hpp
     GUI/Gizmos/GLGizmoMmuSegmentation.cpp
@@ -273,6 +278,7 @@ set(SLIC3R_GUI_SOURCES
     #GUI/Gizmos/GLGizmoText.hpp
     GUI/GLCanvas3D.cpp
     GUI/GLCanvas3D.hpp
+    GUI/RightUpSelect.hpp
     GUI/SequentialPrintClearance.hpp
     GUI/GLModel.cpp
     GUI/GLModel.hpp
@@ -603,6 +609,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/LanReconnectLadder.hpp
     GUI/LanAccessCodeWatch.hpp
     GUI/PopupRowIcons.hpp
+    GUI/PopupDeviceSort.hpp
     GUI/BambuCloudWatch.hpp
     GUI/FirstRequestGate.hpp
     GUI/SsdpConnectType.hpp
@@ -831,6 +838,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Search.hpp
     GUI/Selection.cpp
     GUI/Selection.hpp
+    GUI/SelectedSingleInstance.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
     GUI/SelectMachinePop.cpp

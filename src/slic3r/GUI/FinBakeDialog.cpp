@@ -117,7 +117,9 @@ FinBakeDialog::FinBakeDialog(wxWindow                 *parent,
     auto v_sizer = new wxBoxSizer(wxVERTICAL);
 
     auto intro = new ::Label(this, Label::Body_14,
-                             format_wxstr(_L("Turn the support fins of \"%1%\" (%2%) into real geometry that prints in any slicer."),
+                             format_wxstr(preview.walls_on ?
+                                              _L("Turn the support fins and fin walls of \"%1%\" (%2%) into real geometry that prints in any slicer.") :
+                                              _L("Turn the support fins of \"%1%\" (%2%) into real geometry that prints in any slicer."),
                                           object_name, mode_label));
     intro->Wrap(wrap);
     v_sizer->Add(intro, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
@@ -126,9 +128,13 @@ FinBakeDialog::FinBakeDialog(wxWindow                 *parent,
     auto preview_panel = new FinBakePreview(this, preview, wxSize(wrap, FromDIP(220)));
     v_sizer->Add(preview_panel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
     auto preview_caption = new ::Label(this, Label::Body_12,
-                                       format_wxstr(_L("Top view from the current slice: the part in grey, %1% fin(s) in green, "
-                                                       "%2% tine(s) as dark lines; the fins stand up to %3%."),
-                                                    preview.fin_count, preview.tine_count, fin_bake_mm(preview.fin_top)));
+                                       preview.walls_on ?
+                                           format_wxstr(_L("Top view from the current slice: the part in grey, %1% fin(s) and %2% fin wall(s) "
+                                                           "in green, %3% tine(s) as dark lines; they stand up to %4%."),
+                                                        preview.fin_count, preview.wall_count, preview.tine_count, fin_bake_mm(preview.fin_top)) :
+                                           format_wxstr(_L("Top view from the current slice: the part in grey, %1% fin(s) in green, "
+                                                           "%2% tine(s) as dark lines; the fins stand up to %3%."),
+                                                        preview.fin_count, preview.tine_count, fin_bake_mm(preview.fin_top)));
     preview_caption->Wrap(wrap);
     preview_caption->SetForegroundColour(wxColour("#6B6B6B"));
     v_sizer->Add(preview_caption, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(4));
@@ -179,6 +185,15 @@ FinBakeDialog::FinBakeDialog(wxWindow                 *parent,
     auto lh_value = new ::Label(this, Label::Body_14, fin_bake_mm(layer_height));
     f_sizer->Add(lh_label, 0, wxEXPAND | wxALIGN_CENTER_VERTICAL);
     f_sizer->Add(lh_value, 0, wxALIGN_CENTER_VERTICAL);
+    if (preview.walls_on) {
+        auto walls_label = new ::Label(this, Label::Body_14, _L("Fin walls") + ":");
+        wxString walls_text = format_wxstr(_L("%1% wall(s), %2% end tine(s)"), preview.wall_count, preview.wall_tine_count);
+        if (preview.wall_windows > 0)
+            walls_text += ", " + format_wxstr(_L("%1% diamond window(s)"), preview.wall_windows);
+        auto walls_value = new ::Label(this, Label::Body_14, walls_text);
+        f_sizer->Add(walls_label, 0, wxEXPAND | wxALIGN_CENTER_VERTICAL);
+        f_sizer->Add(walls_value, 0, wxALIGN_CENTER_VERTICAL);
+    }
 
     v_sizer->Add(f_sizer, 0, wxEXPAND | wxALL, FromDIP(10));
 
@@ -212,12 +227,23 @@ FinBakeDialog::FinBakeDialog(wxWindow                 *parent,
     m_by_object_note = add_note(_L("This plate prints by object: a separate fin object is printed apart from the part, which "
                                    "defeats it. Choose \"Part of this object\" or print by layer."),
                                 orange);
+    if (preview.walls_on) {
+        // The other-slicer support caveat (design D12): baked walls leave a gap under the ceiling.
+        add_note(_L("Baked fin walls are model geometry with a gap under the overhang. Any slicer, this one included once the "
+                    "live walls are off, still sees that overhang and adds its own support under it while support is on: "
+                    "turn support off for this object here and in the other slicer."),
+                 orange);
+        m_wide_tips_note = add_note(format_wxstr(_L("Wide also widens the walls' one-line tops to %1% lines, so classic walls print "
+                                                    "them."),
+                                                 wxString::Format("%.1f", FIN_BAKE_WIDE_TINE_LINES)),
+                                    grey);
+    }
 
     // ---- notes in the normal text colour -------------------------------------------------------------
     auto notes_text = new ::Label(this, Label::Body_14,
                                   format_wxstr(_L("Each tine is one layer tall at the layer heights the plate was sliced with "
                                                   "(%1%): slice the baked fins at the same layer height, here or in another "
-                                                  "slicer. The object's live fins are switched off. The baked fins do not follow "
+                                                  "slicer. The object's live fins and fin walls are switched off. The baked fins do not follow "
                                                   "later moves, rotations or scaling of the part, nor arrange: bake again after "
                                                   "changing it."),
                                                fin_bake_mm(layer_height)));
@@ -269,6 +295,8 @@ void FinBakeDialog::update_choice()
     m_by_object_note->Show(m_by_object && p == FinBakePlacement::SeparateObject);
     m_filament_note->Show(m_has_support_filament && p == FinBakePlacement::PartOfObject);
     m_one_line_note->Show(tines() == FinBakeTines::OneLine);
+    if (m_wide_tips_note != nullptr)
+        m_wide_tips_note->Show(tines() == FinBakeTines::Wide);
     Layout();
     if (GetSizer() != nullptr)
         GetSizer()->Fit(this);

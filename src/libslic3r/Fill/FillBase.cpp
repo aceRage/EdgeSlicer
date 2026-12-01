@@ -3048,4 +3048,57 @@ Polylines intersection_pl_rejoining_rings(const Polylines &polylines, const ExPo
     return out;
 }
 
+// Orca: upstream's multiline_fill() (#11435, end state of #17645), which the non-crossing sparse infill paths are made
+// for. EdgeSlicer: upstream runs it on Clipper2; here the same offset is taken with our Clipper, mitered with round end
+// caps, the caps within 1/500 of the offset of their arcs as upstream.
+void multiline_outlines(Polylines &polylines, const FillParams &params, float spacing)
+{
+    if (params.multiline <= 1)
+        return;
+
+    const int n_lines = params.multiline;
+    Polylines all_polylines;
+    all_polylines.reserve(n_lines * polylines.size());
+
+    // Remove invalid polylines
+    polylines.erase(std::remove_if(polylines.begin(), polylines.end(), [](const Polyline &p) { return p.size() < 2; }), polylines.end());
+    if (polylines.empty())
+        return;
+
+    const int rings = n_lines / 2;
+
+    // Offsets in units of spacing: the center line itself for an odd count, else starting half a line out.
+    std::vector<double> offsets;
+    offsets.reserve(n_lines);
+    if (n_lines % 2 != 0) {
+        offsets.push_back(0.0);
+        for (int i = 1; i <= rings; ++i)
+            offsets.push_back(i * spacing);
+    } else {
+        const double start = 0.5 * spacing;
+        for (int i = 0; i < rings; ++i)
+            offsets.push_back(start + i * spacing);
+    }
+
+    for (double t : offsets) {
+        if (t == 0.0) {
+            all_polylines.insert(all_polylines.end(), polylines.begin(), polylines.end());
+            continue;
+        }
+        const float delta = float(scale_(t));
+        // Mitered corners keep the lines parallel.
+        for (const Polygon &ring : offset(polylines, delta, ClipperLib::jtMiter, DefaultMiterLimit, ClipperLib::etOpenRound, 0.002 * delta))
+            if (ring.size() >= 3)
+                all_polylines.emplace_back(ring.split_at_first_point());
+    }
+
+    polylines = std::move(all_polylines);
+}
+
+void join_cut_outlines(Polylines &polylines, const FillParams &params)
+{
+    if (params.multiline > 1)
+        join_close_ends(polylines, SCALED_EPSILON, true);
+}
+
 } // namespace Slic3r

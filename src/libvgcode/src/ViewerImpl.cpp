@@ -1232,7 +1232,9 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
         const EMoveType move_type = v.type;
         const bool prev_line_valid = i > 0 && valid_lines_bitset[i - 1];
         const Vec3 prev_line = prev_line_valid ? v.position - vertices[i - 1].position : ZERO;
+        // EDGE: valid_lines_bitset[i] is already cleared where a left-out travel separates i and i + 1.
         const bool this_line_valid = i + 1 < vertices.size() &&
+                                     valid_lines_bitset[i] &&
                                      vertices[i + 1].position != v.position &&
                                      vertices[i + 1].type == move_type &&
                                      move_type != EMoveType::Seam;
@@ -1430,6 +1432,11 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     // reset segments visibility bitset
     m_valid_lines_bitset = BitSet<>(m_vertices.size());
     m_valid_lines_bitset.setAll();
+    // EDGE: a path that starts after a left-out travel is not joined to the vertex before it.
+    for (const uint32_t id : gcode_data.path_breaks) {
+        if (id > 0 && id < m_vertices.size())
+            m_valid_lines_bitset.reset(id - 1);
+    }
 
     if (m_settings.time_mode != ETimeMode::Normal && m_total_time[static_cast<size_t>(m_settings.time_mode)] == 0.0f)
         m_settings.time_mode = ETimeMode::Normal;

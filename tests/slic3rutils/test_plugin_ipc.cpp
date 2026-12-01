@@ -605,6 +605,90 @@ TEST_CASE("psGCodePostProcess through IPC matches the in-process stamp bytes", "
     CHECK(host == original + STAMP_BLOCK);
 }
 
+TEST_CASE("Post-process G-code staging names and streamed copies", "[PluginIpc][post_process]")
+{
+    const std::string a = plugin_ipc::make_gcode_staging_name(7);
+    const std::string b = plugin_ipc::make_gcode_staging_name(7);
+    CHECK(a != b);
+    CHECK(a.rfind("post_process-7-", 0) == 0);
+    CHECK(plugin_ipc::is_gcode_staging_name(a));
+    CHECK(plugin_ipc::is_gcode_staging_name(b));
+    for (const char* bad : {"", "post_process.gcode", "post_process-.gcode", "post_process-1-ab/../x.gcode", "post_process-1-AB.gcode",
+                            "..\\post_process-1-ab.gcode", "post_process-1-ab.gcode.py", "x/post_process-1-ab.gcode"})
+        CHECK_FALSE(plugin_ipc::is_gcode_staging_name(bad));
+
+    // Larger than the 16 MiB IPC payload limit and not a multiple of the copy chunk.
+    ScopedTemporaryDir dir("gcode-stream-copy");
+    std::string        big;
+    big.reserve(plugin_ipc::k_max_payload_bytes + 3u * 1024u * 1024u);
+    for (int line = 0; big.size() < plugin_ipc::k_max_payload_bytes + 3u * 1024u * 1024u + 17u; ++line)
+        big += "G1 X" + std::to_string(line % 250) + "." + std::to_string(line % 7) + " Y10 E0.0123\n";
+    const fs::path src = dir.path() / "big.gcode";
+    const fs::path dst = dir.path() / "copy.gcode";
+    write_file(src, big);
+    write_file(dst, "old contents that must go away");
+    std::string error;
+    REQUIRE(plugin_ipc::stream_copy_regular_file(src.string(), dst.string(), error));
+    const bool same = read_file(dst) == big;
+    CHECK(same);
+
+    CHECK_FALSE(plugin_ipc::stream_copy_regular_file((dir.path() / "missing.gcode").string(), dst.string(), error));
+    CHECK(error.find("missing") != std::string::npos);
+    CHECK_FALSE(plugin_ipc::stream_copy_regular_file(dir.path().string(), dst.string(), error));
+}
+
+TEST_CASE("psGCodePostProcess through the host handles G-code larger than the IPC payload limit",
+          "[PluginIpc][Python][post_process][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    PluginHostClient::set_force_in_process_for_testing(false);
+    const std::uint64_t spawns_before = PluginHostClient::spawn_count();
+
+    ScopedDataDir data_dir_guard("plugin-ipc-stamp-large");
+    write_plugin(data_dir_guard, "PipelineStamp", STAMP_SOURCE);
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "PipelineStamp", error));
+
+    // About 20 MiB: the owner's failing slice (2026-11-30) was over the old 16 MiB inline cap.
+    std::string original;
+    original.reserve(21u * 1024u * 1024u);
+    for (int line = 0; original.size() < 20u * 1024u * 1024u + 123u; ++line)
+        original += "G1 X" + std::to_string(line % 200) + " Y" + std::to_string(line % 180) + " E0.0" + std::to_string(line % 97) + "\n";
+    REQUIRE(original.size() > plugin_ipc::k_max_payload_bytes);
+
+    ScopedTemporaryDir gcode_dir("ipc-stamp-large-gcode");
+    const fs::path     gcode = gcode_dir.path() / "big.gcode";
+    write_file(gcode, original);
+    DynamicPrintConfig config = pipeline_config("Stamp", "PipelineStamp");
+    std::string        path   = gcode.string();
+    std::string        output = gcode.string();
+    REQUIRE(run_post_process_scripts(path, false, "File", output, config));
+
+    const bool stamped = read_file(gcode) == original + STAMP_BLOCK;
+    CHECK(stamped);
+    // It ran in the helper, not in-process.
+    CHECK(PluginHostClient::spawn_count() > spawns_before);
+
+    // The staged copy in the plugin's storage folder is gone.
+    const fs::path storage(manager.get_storage_dir("PipelineStamp"));
+    int            left = 0;
+    boost::system::error_code ec;
+    for (fs::directory_iterator it(storage, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".gcode")
+            ++left;
+    CHECK(left == 0);
+
+    manager.unload_plugin("PipelineStamp");
+}
+
 TEST_CASE("config_snapshot omits print-host secrets", "[PluginIpc][snapshot]")
 {
     DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();

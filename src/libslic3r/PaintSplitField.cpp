@@ -14,6 +14,7 @@
 // selected skin is the larger side the complement is meshed instead: the claim's outside shell then wraps the
 // smaller skin.
 #include "PaintSplit.hpp"
+#include "PaintSplitInternal.hpp"
 #include "AABBMesh.hpp"
 #include "MeshRepair.hpp"
 #include "TriangleMesh.hpp"
@@ -31,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -354,6 +356,111 @@ PsCone ps_make_cone(const PaintSplitRegion& region, const indexed_triangle_set& 
     return cone;
 }
 
+// R3's tie rule at a vertex or an edge of the rest's skin U: U's normal there from every U facet that meets it (the
+// angle-weighted pseudo-normal at a vertex, the two facets' sum on an edge), not the normal of the one facet the tree
+// happens to return. That facet was the first the tree found among equals, so the rule followed the tree's order (Rust
+// P0, section 3.2: up to 0.8 mm on the owner's figure).
+struct PsTieNormals
+{
+    const indexed_triangle_set* U{ nullptr };
+    std::vector<uint32_t>       weld;          // per vertex: the lowest index of the vertices at its position
+    std::vector<uint32_t>       vstart, vfaces; // U facets per welded vertex, by facet index
+    std::vector<Vec3d>          fn;            // per U facet: unit outward normal
+
+    void build(const indexed_triangle_set& u)
+    {
+        U               = &u;
+        const size_t nv = u.vertices.size(), nf = u.indices.size();
+        std::vector<uint32_t> order(nv);
+        std::iota(order.begin(), order.end(), 0u);
+        auto less = [&u](uint32_t a, uint32_t b) {
+            const Vec3f &pa = u.vertices[a], &pb = u.vertices[b];
+            if (pa.x() != pb.x())
+                return pa.x() < pb.x();
+            if (pa.y() != pb.y())
+                return pa.y() < pb.y();
+            if (pa.z() != pb.z())
+                return pa.z() < pb.z();
+            return a < b;
+        };
+        tbb::parallel_sort(order.begin(), order.end(), less);
+        weld.resize(nv);
+        for (size_t i = 0; i < nv;) {
+            size_t e = i;
+            while (e < nv && u.vertices[order[e]] == u.vertices[order[i]])
+                weld[order[e++]] = order[i];
+            i = e;
+        }
+        fn.resize(nf);
+        vstart.assign(nv + 1, 0);
+        for (size_t f = 0; f < nf; ++f) {
+            const Vec3i32& t = u.indices[f];
+            const Vec3d    n = (u.vertices[t[1]] - u.vertices[t[0]]).cast<double>().cross((u.vertices[t[2]] - u.vertices[t[0]]).cast<double>());
+            fn[f]            = n.squaredNorm() > 0. ? Vec3d(n.normalized()) : Vec3d::Zero();
+            for (int k = 0; k < 3; ++k)
+                ++vstart[weld[size_t(t[k])] + 1];
+        }
+        for (size_t v = 0; v < nv; ++v)
+            vstart[v + 1] += vstart[v];
+        vfaces.resize(vstart[nv]);
+        std::vector<uint32_t> fill(vstart.begin(), vstart.end() - 1);
+        for (size_t f = 0; f < nf; ++f)
+            for (int k = 0; k < 3; ++k)
+                vfaces[fill[weld[size_t(u.indices[f][k])]]++] = uint32_t(f);
+    }
+
+    // The corner of U facet g at welded vertex w (-1 if none).
+    int corner(uint32_t g, uint32_t w) const
+    {
+        for (int k = 0; k < 3; ++k)
+            if (weld[size_t(U->indices[g][k])] == w)
+                return k;
+        return -1;
+    }
+
+    // U's normal at cu, the nearest point of U to the query, found on U facet fu. The terms are summed in a fixed order
+    // (sorted), so the result does not depend on the facets' order either.
+    Vec3d normal_at(int fu, const Vec3d& cu) const
+    {
+        const Vec3i32& t    = U->indices[size_t(fu)];
+        const double   eps2 = 1e-8; // (1e-4 mm, as the cone's)
+        auto           pos  = [this](int v) { return U->vertices[size_t(v)].cast<double>(); };
+        std::vector<Vec3d> terms;
+        for (int k = 0; k < 3 && terms.empty(); ++k)
+            if ((pos(t[k]) - cu).squaredNorm() < eps2) {
+                const uint32_t w = weld[size_t(t[k])];
+                for (uint32_t i = vstart[w]; i < vstart[w + 1]; ++i) {
+                    const uint32_t g = vfaces[i];
+                    const int      c = corner(g, w);
+                    const Vec3i32& tg = U->indices[g];
+                    const Vec3d    a = pos(tg[(c + 1) % 3]) - pos(tg[c]), b = pos(tg[(c + 2) % 3]) - pos(tg[c]);
+                    const double   la = a.norm(), lb = b.norm();
+                    if (la > 0. && lb > 0.)
+                        terms.push_back(std::acos(std::clamp(a.dot(b) / (la * lb), -1., 1.)) * fn[g]);
+                }
+            }
+        for (int k = 0; k < 3 && terms.empty(); ++k) {
+            const Vec3d  a = pos(t[k]), ab = pos(t[(k + 1) % 3]) - a;
+            const double s = ab.squaredNorm() > 0. ? std::clamp((cu - a).dot(ab) / ab.squaredNorm(), 0., 1.) : 0.;
+            if ((a + s * ab - cu).squaredNorm() >= eps2)
+                continue;
+            const uint32_t wa = weld[size_t(t[k])], wb = weld[size_t(t[(k + 1) % 3])];
+            for (uint32_t i = vstart[wa]; i < vstart[wa + 1]; ++i)
+                if (corner(vfaces[i], wb) >= 0)
+                    terms.push_back(fn[vfaces[i]]);
+        }
+        if (terms.empty())
+            return fn[size_t(fu)];
+        std::sort(terms.begin(), terms.end(), [](const Vec3d& a, const Vec3d& b) {
+            return a.x() != b.x() ? a.x() < b.x() : a.y() != b.y() ? a.y() < b.y() : a.z() < b.z();
+        });
+        Vec3d n = Vec3d::Zero();
+        for (const Vec3d& x : terms)
+            n += x;
+        return n.squaredNorm() > 0. ? n : fn[size_t(fu)];
+    }
+};
+
 struct PsValue
 {
     double g{ 0. };        // the field (exact where its sign can change; otherwise a valid lower bound of |g|)
@@ -373,10 +480,11 @@ struct PsField
     BoundingBoxf3    box;
     std::atomic<size_t>* queries{ nullptr };
     const PsCone*    cone{ nullptr }; // R3: on, or null / off for R2's field
+    const PsTieNormals* tie{ nullptr }; // R3's tie rule over every U facet at a vertex or edge; null: the facet returned
 
     // The claim's own term f (< 0 = claimed) without the clip and the box, with R3's tie rule and gate: p's nearest
     // selected point cs on S facet fs, ds and du its distances to S and U; `nq` counts the extra queries.
-    double claim_f(const Vec3d& p, double ds, int fs, const Vec3d& cs, double du, int fu, size_t& nq) const
+    double claim_f(const Vec3d& p, double ds, int fs, const Vec3d& cs, double du, int fu, const Vec3d& cu, size_t& nq) const
     {
         double f = std::max(ds - du, ds - reach);
         if (depth > 0.)
@@ -387,7 +495,7 @@ struct PsField
             // As near to the selected skin as to the rest: the wedge under a paint line in a crease, which R2 left to
             // rounding. It is the rest's where it lies under the rest's skin there (inside the sack a leg is fused
             // into), else the selection's (the leg's own inside next to the sack's wall).
-            if ((p - cs).dot(tu->normal_by_face_id(fu)) < 0.)
+            if ((p - cs).dot(tie != nullptr ? tie->normal_at(fu, cu) : tu->normal_by_face_id(fu)) < 0.)
                 return std::max(f, 1e-9);
             f = std::max(-1e-9, ds - reach);
             if (depth > 0.)
@@ -433,7 +541,7 @@ struct PsField
         Vec3d        cu;
         const double du = std::sqrt(tu->squared_distance(p, fu, cu));
         ++nq;
-        const double f = claim_f(p, ds, fs, cs, du, fu, nq);
+        const double f = claim_f(p, ds, fs, cs, du, fu, cu, nq);
         double       v = complement ? -f : f;
         const double d = std::min(ds, du);
         out.d          = float(d);
@@ -805,6 +913,11 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
         }
     }
     field.cone = cone.on ? &cone : nullptr;
+    PsTieNormals tie;
+    if (cone.on && !PaintSplitDetail::engine_switches().tie_first_facet) {
+        tie.build(U);
+        field.tie = &tie;
+    }
     out.complement   = field.complement;
     st.complement    = field.complement;
     st.setup_s       = ps_secs_since(t0);
@@ -1036,6 +1149,11 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     std::vector<Tri> tris;
     for (std::vector<Tri>& t : tls)
         tris.insert(tris.end(), t.begin(), t.end());
+    // In a fixed order (by their edge keys, which do not depend on the threads): the thread-local lists come in any
+    // order, and the refinement's summed normals, the smoothing's input and Manifold's import all follow it, so an
+    // unsorted claim differed run to run (Rust P0, sections 3.1 and 3.3). Each triangle keeps its own corner order.
+    if (!PaintSplitDetail::engine_switches().claim_unsorted)
+        tbb::parallel_sort(tris.begin(), tris.end());
     std::vector<uint64_t> edges;
     edges.reserve(tris.size() * 3 / 2 + 16);
     for (const Tri& t : tris)
@@ -1174,7 +1292,8 @@ PaintSplitPart paint_split_prepare_part(const indexed_triangle_set& mesh)
 uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegion& region, int comp, const PaintSplitSkinParams& p)
 {
     uint64_t h = 1469598103934665603ull;
-    h          = ps_hash_val(h, uint32_t(3)); // the engine version (R3: the cone gate)
+    h          = ps_hash_val(h, uint32_t(4)); // the engine version (R3: the cone gate; 4: its tie rule over every U facet at a
+                                                  // vertex or edge)
     h          = ps_hash_val(h, part.hash);
     h          = ps_hash_vec(h, region.surface.vertices);
     h          = ps_hash_vec(h, region.surface.indices);

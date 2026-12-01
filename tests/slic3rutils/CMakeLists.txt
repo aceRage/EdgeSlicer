@@ -16,6 +16,7 @@ add_executable(${_TEST_NAME}_tests
     discord_presence_tests.cpp
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lifecycle.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_install.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_resource_texture_long_path.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_json_depth.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_ultranet_isolation.cpp>
@@ -53,6 +54,7 @@ add_executable(${_TEST_NAME}_tests
     web_load_retry_tests.cpp
     webview2_args_tests.cpp
     webview2_userdata_tests.cpp
+    webview_pending_load_tests.cpp
     device_page_load_tests.cpp
     flutter_web_bundle_tests.cpp
     home_tab_tests.cpp
@@ -102,6 +104,7 @@ add_executable(${_TEST_NAME}_tests
     first_request_gate_tests.cpp
     lan_access_code_watch_tests.cpp
     popup_row_icons_tests.cpp
+    popup_device_sort_tests.cpp
     bind_list_refresh_tests.cpp
     ssdp_connect_type_tests.cpp
     bambu_net_info_tests.cpp
@@ -117,7 +120,9 @@ add_executable(${_TEST_NAME}_tests
     hms_actions_tests.cpp
     remote_error_actions_tests.cpp
     plate_focus_hide_tests.cpp
+    dialog_work_area_tests.cpp
     gizmo_volume_refs_tests.cpp
+    gizmo_rectangle_selection_tests.cpp
     camera_projection_type_tests.cpp
     plate_print_slots_tests.cpp
     plate_cut_membership_tests.cpp
@@ -133,6 +138,7 @@ add_executable(${_TEST_NAME}_tests
     test_flow_variant_edit.cpp
     change_opt_value_tests.cpp
     option_group_line_tests.cpp
+    test_field_number_text.cpp
     layer_range_edit_tests.cpp
     app_update_check_tests.cpp
     bambu_studio_launcher_tests.cpp
@@ -162,6 +168,8 @@ add_executable(${_TEST_NAME}_tests
     filament_commands_tests.cpp
     ams_dual_layout_tests.cpp
     gizmo_selection_object_tests.cpp
+    right_up_select_tests.cpp
+    selected_single_instance_tests.cpp
     emboss_picking_tests.cpp
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp

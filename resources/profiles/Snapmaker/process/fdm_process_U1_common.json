@@ -68,6 +68,7 @@
     "enable_prime_tower": "1",
     "wipe_tower_stagger_toolchange_start": "1",
     "wipe_tower_no_sparse_layers": "0",
+    "wipe_tower_material_blocks": "1",
     "prime_tower_width": "35",
     "wall_generator": "classic",
     "compatible_printers": [],

@@ -8,6 +8,7 @@
 #include "MixedFilament.hpp"
 #include "NozzleProcess.hpp"
 #include "NozzleRackMemory.hpp"
+#include "PresetGcodeSync.hpp"
 
 #include <memory>
 #include <functional>
@@ -187,6 +188,14 @@ public:
 
     // BBS Load user presets
     PresetsConfigSubstitutions load_user_presets(std::string user, ForwardCompatibilitySubstitutionRule rule);
+    // Printer G-code sync (PresetGcodeSync.hpp): the shipped-text history load_user_presets() uses
+    // (nullptr: GcodeSync::History::app()), whether clean merges are applied at load (preference
+    // "gcode_sync_auto_apply", read by load_presets()), and what the last load changed in memory.
+    const GcodeSync::History*         gcode_history               = nullptr;
+    bool                              gcode_sync_auto_apply_clean = false;
+    // The app config's "gcode_sync" section ("<printer>|<key>" -> "keep:<hash>" ...), read by load_presets().
+    std::map<std::string, std::string> gcode_sync_marks;
+    std::vector<GcodeSync::LoadEvent> gcode_sync_events;
     PresetsConfigSubstitutions load_user_presets(AppConfig &config, std::map<std::string, std::map<std::string, std::string>>& my_presets, ForwardCompatibilitySubstitutionRule rule);
     // What import_presets() left out besides the presets the user chose not to overwrite.
     struct PresetImportReport
@@ -692,7 +701,23 @@ public:
     // The filament preset an alias stands for in filament slot `filament_slot` (0-based). On a machine with
     // different nozzle sizes per head only presets cut for that head's nozzle qualify; otherwise (and when
     // none qualifies) it is the plain alias lookup.
-    std::string                 get_filament_name_by_alias_for_slot(const std::string &alias, size_t filament_slot) const;
+    // `prefer_printer_specific`: when one alias stands for both a generic library filament and the printer's
+    // own system preset (a user copy of a system printer is compatible with both), take the printer's own.
+    std::string                 get_filament_name_by_alias_for_slot(const std::string &alias, size_t filament_slot,
+                                                                    bool prefer_printer_specific = true) const;
+
+    // EdgeSlicer: generic filament dedupe for the filament lists (sidebar per-slot combos, Apply All).
+    // A generic filament is a system preset of the OrcaFilamentLibrary vendor with no compatible_printers
+    // (shown as "<name> @System"). It is shadowed when the active printer has its own system preset of the
+    // same filament that is visible (installed) and compatible, matched by generic_filament_matches().
+    static bool                 is_generic_library_filament(const Preset &preset);
+    // Same alias, or same filament_vendor + filament_type with the printer preset's alias being the generic
+    // alias plus a digits-only suffix (Polymaker's fibre percentage: "Fiberon PA12-CF" -> "Fiberon PA12-CF10").
+    static bool                 generic_filament_matches(const Preset &generic, const Preset &specific);
+    // Names of the visible, compatible generic filaments shadowed in every listed filament slot (1-based ids;
+    // a slot counts only a printer preset cut for its nozzle). Empty `filament_ids` = no slot narrowing.
+    // Callers keep their selected preset whether it is in the set or not.
+    std::set<std::string>       shadowed_generic_filaments(const std::vector<unsigned int> &filament_ids = {}) const;
     // The variant to activate when a model that already had `previous` variants enabled is saved with
     // `enabled`: empty when nothing was added, otherwise default_printer_variant(enabled) (the first
     // newly added variant would be the smallest nozzle, "0.2", when only 0.4 was enabled before).

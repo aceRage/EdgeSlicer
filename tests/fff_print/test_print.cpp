@@ -2663,6 +2663,29 @@ TEST_CASE("Print::validate accepts non-zero flow ratios", "[Print][validate]")
     CHECK(validate_flow_ratios({0.95, 1.05}, 2).string.empty());
 }
 
+TEST_CASE("Print::validate accepts a thin bridge as wide as the layer is tall", "[Print][validate][Regression]")
+{
+    const auto [bridge_line_width, rejected] = GENERATE(table<const char *, bool>({ { "100%", false }, { "0.15", true } }));
+
+    // 0.2 mm layers on a 0.2 mm nozzle, without thick bridges.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.2" },
+        { "layer_height",               "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "thick_bridges",              "0" },
+        { "bridge_line_width",          bridge_line_width },
+    });
+
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = validate_cubes(config, warnings);
+
+    if (rejected)
+        CHECK(err.opt_key == "bridge_line_width");
+    else
+        CHECK(err.string.empty());
+}
+
 TEST_CASE("Print::validate tolerates a null warnings pointer", "[Print][validate]")
 {
     // Callers may pass no warnings sink: a warning-producing config must not crash
@@ -3519,4 +3542,27 @@ TEST_CASE("A plate that prints a single filament leaves out the prime tower fila
     Slic3r::Test::init_print({ TestMesh::cube_20x20x20 }, print, model, config);
     REQUIRE(print.objects().front()->has_support_material());
     CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
+}
+
+// Orca #17645. EdgeSlicer: only an explicit Crossing warns; Default prints the same crossing walls on the
+// rectilinear patterns and does not.
+TEST_CASE("Print validation warns about crossing sparse infill walls of more than 3 lines", "[Print][InfillStrategy]")
+{
+    const auto [pattern, strategy, lines, warned] = GENERATE(table<std::string, std::string, int, bool>({
+        { "grid", "crossing", 4, true },
+        { "adaptivecubic", "crossing", 4, true },
+        { "grid", "crossing", 3, false },
+        { "grid", "non_crossing", 4, false },
+        { "grid", "default", 4, false },
+        { "gyroid", "crossing", 4, false } }));
+    CAPTURE(pattern, strategy, lines);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "sparse_infill_pattern", pattern },
+                                    { "sparse_infill_strategy", strategy },
+                                    { "fill_multiline", lines },
+                                    { "sparse_infill_density", "20%" } });
+    std::vector<StringObjectException> warnings;
+    REQUIRE(validate_cubes(config, warnings).string.empty());
+    CHECK(count_opt_key(warnings, "sparse_infill_strategy") == (warned ? 1u : 0u));
 }

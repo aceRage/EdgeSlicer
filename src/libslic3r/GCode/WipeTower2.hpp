@@ -143,6 +143,28 @@ public:
 	// ramming even then.
 	void set_suppress_ramming(bool v = true) { m_suppress_ramming = v; }
 
+	// Edge: Type 2 material-category bands (wipe_tower_material_blocks, design
+	// tests/design_type2_tower_material_blocks.md). The constructor reads it from the config; every tower (the plate's
+	// and each copy's own) then decides from its own plan. Call before generate().
+	void set_material_blocks(bool on) { m_material_blocks = on; }
+	// Whether generate() laid this tower out in bands (the key on, two or more categories, nothing that falls
+	// back to today's plan).
+	bool material_blocks_active() const { return m_blocks_active; }
+	// One band: its adhesiveness category and its span in tower-local Y before the 180 degree turn and the rib
+	// offset (the G-code Y of a move is this Y plus get_rib_offset().y(), on every layer).
+	struct MaterialBand { int category = 0; float y_min = 0.f; float y_max = 0.f; };
+	std::vector<MaterialBand> material_bands() const;
+	// Per planned layer, each band's span as that layer lays it, mapped back through the layer's turn: the
+	// spans material_bands() gives, for every layer up to the last tool change. Empty when no bands are active.
+	std::vector<std::vector<MaterialBand>> material_bands_per_layer() const;
+	// Whether G-code export lays planned layer `idx` of this tower (see plan_layer_laid()); for tests.
+	bool material_blocks_layer_laid(size_t idx) const { return plan_layer_laid(idx); }
+	// D8, for tests: per planned layer, per tool change (the Local-Z ones first, D6), the filament under the first row the wipe prints (-1: none),
+	// whether that row starts slowly (D5), whether the change is a tower interface, and the filaments under the
+	// staggered and the unstaggered first row. Empty when no bands are active.
+	struct BlockSubstrate { int tool = -1; bool slow = false; bool is_interface = false; int staggered = -1; int flat = -1; };
+	std::vector<std::vector<BlockSubstrate>> material_blocks_substrates() const;
+
 	// Copy that reseats m_layer_info / m_active_tool_change into this instance's m_plan.
 	WipeTower2(const WipeTower2 &other);
 	WipeTower2 &operator=(const WipeTower2 &other);
@@ -261,6 +283,10 @@ public:
         bool                pressure_advance_reset = false;
         // Tower interface (TowerInterface::): the filament as the trigger sees it, and its values.
         TowerInterface::FilamentKind kind;
+        // Edge (material blocks): WipeTower::adhesiveness_category() of the filament, and the profile's
+        // filament_multitool_ramming bit as Print reads it for the final purge.
+        int                 category = 0;
+        bool                multitool_ramming_config = false;
         int                 interface_temperature = 0;
         float               run_in_distance       = 0.f;
         float               extra_prime_length    = 0.f;
@@ -335,6 +361,23 @@ private:
     // continue the previous block's row lattice, and the wipe fills the box (set by emit_planned_tool_change()).
     bool   m_whole_row_wipe               = false;
     bool   m_wipe_tower_filament_forced   = false; // wipe_tower_filament > 0
+
+    // Edge: Type 2 material-category bands (see set_material_blocks()). All of this stays at its default, and
+    // no code path reads it, unless m_blocks_active.
+    bool                            m_material_blocks     = false; // wipe_tower_material_blocks
+    bool                            m_blocks_active       = false; // generate() laid the tower out in bands
+    std::vector<int>                m_block_categories;            // band order (first appearance)
+    std::vector<float>              m_block_start;                 // per band, unturned cursor frame
+    std::vector<float>              m_block_depth;                 // per band
+    float                           m_block_total         = 0.f;   // sum of the band depths (every banded layer's depth)
+    size_t                          m_block_last_layer    = 0;     // last m_plan index with a tool change (nominal or Local-Z)
+    std::vector<std::vector<float>> m_block_local_start;           // per banded layer, per band (after the turn)
+    std::vector<std::vector<float>> m_block_used;                  // per banded layer, per band
+    std::vector<bool>               m_block_layer_turned;          // per banded layer
+    bool                            m_slow_first_wipe_row = false; // D5: this wipe's first row lands on another material
+    // PR 2: the band the end-of-print unload (tool_change(-1)) rams into: the last filament's, -1 for none (the tower
+    // has layers above its last tool change, so the unload keeps today's place).
+    int                             m_block_final_band    = -1;
 
     bool   m_enable_arc_fitting           = false;
     std::map<float, Polylines> m_outer_wall; // for wipe tower out wall and brim
@@ -446,6 +489,23 @@ private:
             bool  is_interface = false;
             bool  run_in    = false;
             Vec2f run_in_cross = Vec2f::Zero();
+            // Edge (material blocks, set by plan_material_blocks()): a change between categories with a ram
+            // rams into the old filament's band and wipes on fresh rows (block_wipe_depth) in the new one's.
+            // The cursors are this layer's m_depth_traversed for the box (ram) and the wipe.
+            bool  block_split      = false;
+            float block_wipe_depth = 0.f;
+            float block_ram_y      = 0.f;
+            float block_wipe_y     = 0.f;
+            // Edge (material blocks, D8; set by plan_block_substrates(), settled by plan_interfaces()): the filament under
+            // the wipe's first row, as the last laid layer left that spot of the band (-1: nothing laid there yet). The
+            // row is staggered (wipe_tower_stagger_toolchange_start) unless the change is an interface, so both are kept:
+            // the interface trigger reads the staggered row, the one a change that is no interface prints; an interface
+            // prints the unstaggered row. block_substrate_tool is the row the change prints, and block_slow_first_row
+            // whether that row lies on another category (D5).
+            int   block_substrate_staggered = -1;
+            int   block_substrate_flat      = -1;
+            int   block_substrate_tool      = -1;
+            bool  block_slow_first_row      = false;
             ToolChange(size_t old, size_t newtool, float depth=0.f, float ramming_depth=0.f, float fwl=0.f, float wv=0.f)
             : old_tool{old}, new_tool{newtool}, required_depth{depth}, ramming_depth{ramming_depth}, first_wipe_line{fwl}, wipe_volume{wv}, wipe_volume_total{wv} {}
 		};
@@ -563,6 +623,60 @@ private:
     void set_rib_offset();
 
     WipeTowerInfo::ToolChange set_toolchange(int old_tool, int new_tool, float layer_height, float wipe_volume, bool first_layer = false);
+
+    // Edge material blocks. The activation rule of the design (2.1 plus the PR 1 fallbacks); logs why not.
+    bool material_blocks_wanted() const;
+    // Runs the band planner over m_plan (after plan_tower()), stores the bands and each change's cursors,
+    // and sets every layer up to the last tool change to the full band depth (the prism, D3).
+    void plan_material_blocks();
+    // One band's leftover on the current layer, to be filled (finish_layer_bands()).
+    struct BandFill
+    {
+        WipeTower::box_coordinates box;
+        bool                       solid;
+    };
+    // The band leftover of `band` on plan layer `layer_idx`, as a fill box in the writer's local frame; height
+    // <= 0 when there is nothing to fill.
+    WipeTower::box_coordinates band_fill_box(size_t layer_idx, size_t band) const;
+    // The current tool fills `fills`; with_shell also lays the wall and the brim and closes the layer, as
+    // finish_layer() does (which this is with the single sparse region replaced by the band fills).
+    WipeTower::ToolChangeResult finish_layer_bands(const std::vector<BandFill> &fills, bool with_shell);
+    // finish_layer() (band_fills null: today's single region) and finish_layer_bands().
+    WipeTower::ToolChangeResult finish_layer_impl(const std::vector<BandFill> *band_fills, bool with_shell);
+    // The fill of one region (finish_layer()'s inner perimeter and sparse or solid grid).
+    void fill_region(WipeTowerWriter2 &writer, const WipeTower::box_coordinates &fill_box, float feedrate, bool first_layer,
+                     bool solid_infill);
+    // Writer-local Y of the first wipe row of a banded change laid as whole rows (a split change's wipe, or a change
+    // whose old filament does not ram): the bead's lower edge half a perimeter width above the cursor, as a ram
+    // row's, so every banded box keeps its beads in [cursor + pw/2, top + pw/2] and the mirror keeps them in place.
+    float banded_first_wipe_row_y(const WipeTowerInfo::ToolChange &tc, bool first_layer) const;
+    // The band of `tool`'s category.
+    size_t block_band_of_tool(size_t tool) const;
+    // D5: whether tc's printed first row (block_substrate_tool) lies on another category than its own band's.
+    bool block_substrate_foreign(const WipeTowerInfo::ToolChange &tc) const;
+    // Fill rules 1 and 2 (design 2.4) on a banded layer whose first change starts with `t0` loaded: per band, the index
+    // of the change after whose wipe the band's own category fills its leftover, -1 while t0 is loaded at the start of
+    // the layer, -2 when the shell filament fills it (rule 2).
+    std::vector<int> band_fill_after(const std::vector<WipeTowerInfo::ToolChange> &changes, size_t t0) const;
+    // D8: what each banded change's wipe lands on. Walks the laid banded layers in order, keeps per band what the last
+    // laid layer left on top of each spot (in the unturned band frame, so laid layers of the same turn line up), and
+    // sets every change's block_substrate_tool and block_slow_first_row. Runs before plan_interfaces(), which reads them.
+    void plan_block_substrates();
+    // generate()'s per-layer step on a banded layer: the Local-Z changes' results (D6) go to local_z_layer_result.
+    void generate_banded_layer(std::vector<WipeTower::ToolChangeResult> &layer_result,
+                               std::vector<WipeTower::ToolChangeResult> &local_z_layer_result);
+    // D6: a banded layer's changes in the order the tower lays them: the Local-Z ones, then the nominal ones. Pointers
+    // into the layer, or a copy of the list.
+    static std::vector<WipeTowerInfo::ToolChange *> banded_changes(WipeTowerInfo &layer);
+    static std::vector<WipeTowerInfo::ToolChange>   banded_change_list(const WipeTowerInfo &layer);
+    // PR 2: whether plan layer `idx` is laid at all: not folded into a later layer (sparse layer combination) and, with
+    // no sparse layers, one with a tool change (the plan's first layer included).
+    bool plan_layer_laid(size_t idx) const;
+    // PR 2: the depth the old filament's ram rows take (plan_toolchange()'s arithmetic), 0 when it does not ram.
+    float ramming_depth_of(size_t tool, float layer_height) const;
+    // PR 2: whether the end-of-print unload rams `tool` (Print::_make_wipe_tower()'s need_final_purge && will_ram, as far
+    // as the tower knows it: the drop variant).
+    bool final_purge_rams(size_t tool) const;
 
     void copy_assign_from(const WipeTower2 &other);
     friend void reseat_wipe_tower2_iterators(WipeTower2 &dst, const WipeTower2 &src);
