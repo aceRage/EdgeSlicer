@@ -1320,6 +1320,9 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/host/PluginHostMesh.hpp
         plugin/host/PluginHostModel.cpp
         plugin/host/PluginHostApp.cpp
+        plugin/host/PluginHostHosted.cpp
+        plugin/host/PluginHostSnapshot.cpp
+        plugin/host/PluginHostSnapshot.hpp
         plugin/host/PluginHostPresets.cpp
         plugin/host/PluginHostUi.cpp
         plugin/host/PluginHostUi.hpp
@@ -1435,6 +1438,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/host/PluginHostMesh.cpp
     plugin/host/PluginHostModel.cpp
     plugin/host/PluginHostApp.cpp
+    plugin/host/PluginHostHosted.cpp
+    plugin/host/PluginHostSnapshot.cpp
     plugin/host/PluginHostPresets.cpp
     plugin/host/PluginHostUi.cpp
     plugin/host/PluginHostUnavailable.cpp

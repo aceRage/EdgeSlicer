@@ -9,6 +9,7 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
+#include <slic3r/plugin/host/PluginHostSnapshot.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
 
@@ -26,7 +27,11 @@ const std::unordered_set<std::string>& allowed_methods()
 {
     static const std::unordered_set<std::string> k = {
         "host.model",
+        "host.model.mesh",
+        "host.preset_bundle",
+        "host.preset_bundle.preset",
         "host.app_info",
+        "host.gl_info",
         "host.plugin.storage",
         k_method_request_permissions,
     };
@@ -59,72 +64,14 @@ bool trust_allows(const std::string& plugin_key, std::string& error)
 } // namespace
 
 namespace {
-nlohmann::json snapshot_model_json() { return host_bindings::snapshot_model_json(); }
-nlohmann::json snapshot_app_info_json() { return host_bindings::snapshot_app_info_json(); }
-} // namespace
-
-std::unique_ptr<Model> model_from_snapshot_json(const nlohmann::json& snapshot)
+// Local paths in a snapshot reach the plugin only where its grants reach (as the project path).
+void filter_paths(nlohmann::json& snapshot, const std::string& plugin_key)
 {
-    auto model = std::make_unique<Model>();
-    if (!snapshot.contains("objects") || !snapshot["objects"].is_array())
-        return model;
-
-    for (const auto& obj_json : snapshot["objects"]) {
-        ModelObject* object = model->add_object();
-        object->name        = obj_json.value("name", std::string());
-        double dx = 10.0, dy = 10.0, dz = 10.0;
-        if (obj_json.contains("bbox_min") && obj_json.contains("bbox_max") &&
-            obj_json["bbox_min"].is_array() && obj_json["bbox_max"].is_array() &&
-            obj_json["bbox_min"].size() >= 3 && obj_json["bbox_max"].size() >= 3) {
-            dx = std::max(1.0, obj_json["bbox_max"][0].get<double>() - obj_json["bbox_min"][0].get<double>());
-            dy = std::max(1.0, obj_json["bbox_max"][1].get<double>() - obj_json["bbox_min"][1].get<double>());
-            dz = std::max(1.0, obj_json["bbox_max"][2].get<double>() - obj_json["bbox_min"][2].get<double>());
-        }
-        const auto vec3 = [](const nlohmann::json& v, Vec3d& out) {
-            if (!v.is_array() || v.size() < 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number())
-                return false;
-            out = Vec3d(v[0].get<double>(), v[1].get<double>(), v[2].get<double>());
-            return true;
-        };
-        // The parts: a box of each part's size where it sits (no mesh crosses the boundary).
-        bool parts = false;
-        if (obj_json.contains("volumes") && obj_json["volumes"].is_array()) {
-            for (const auto& v : obj_json["volumes"]) {
-                Vec3d lo, hi;
-                if (!v.is_object() || !vec3(v.value("min", nlohmann::json()), lo) || !vec3(v.value("max", nlohmann::json()), hi))
-                    continue;
-                TriangleMesh mesh = make_cube(std::max(0.01, hi.x() - lo.x()), std::max(0.01, hi.y() - lo.y()), std::max(0.01, hi.z() - lo.z()));
-                mesh.translate(lo.cast<float>());
-                ModelVolume* volume = object->add_volume(std::move(mesh));
-                volume->name        = v.value("name", std::string());
-                parts               = true;
-            }
-        }
-        if (!parts)
-            object->add_volume(make_cube(dx, dy, dz));
-        bool copies = false;
-        if (obj_json.contains("instances") && obj_json["instances"].is_array()) {
-            for (const auto& i : obj_json["instances"]) {
-                Vec3d offset;
-                if (!i.is_object() || !vec3(i.value("offset", nlohmann::json()), offset))
-                    continue;
-                ModelInstance* instance = object->add_instance();
-                instance->set_offset(offset);
-                instance->printable = i.value("printable", true);
-                copies              = true;
-            }
-        }
-        if (!copies) {
-            object->add_instance();
-            if (obj_json.contains("bbox_min") && obj_json["bbox_min"].is_array() && obj_json["bbox_min"].size() >= 3) {
-                object->instances.front()->set_offset(Vec3d(obj_json["bbox_min"][0].get<double>(),
-                                                            obj_json["bbox_min"][1].get<double>(),
-                                                            obj_json["bbox_min"][2].get<double>()));
-            }
-        }
-    }
-    return model;
+    host_snapshot::apply_path_filter(snapshot, [&plugin_key](const std::string& path) {
+        return PluginHostUi::path_visible_to_plugin(plugin_key, path);
+    });
 }
+} // namespace
 
 HostResult handle_host_call(const HostCall& call)
 {
@@ -151,12 +98,34 @@ HostResult handle_host_call(const HostCall& call)
     try {
         HostResult ok;
         ok.ok = true;
+        // Read-only snapshots of the app, built on EdgeSlicer's GUI thread (PluginHostSnapshot.hpp).
+        // Nothing here changes the model or the presets: the write calls of orca.host stay refused
+        // in the helper exactly as in-process.
         if (call.method == "host.model") {
-            ok.value = snapshot_model_json();
+            ok.value = host_bindings::snapshot_model_json();
+            filter_paths(ok.value, call.plugin_key);
+            return ok;
+        }
+        if (call.method == "host.model.mesh") {
+            ok.value = host_bindings::snapshot_model_mesh_json(call.args);
+            return ok;
+        }
+        if (call.method == "host.preset_bundle") {
+            ok.value = host_bindings::snapshot_preset_bundle_json();
+            filter_paths(ok.value, call.plugin_key);
+            return ok;
+        }
+        if (call.method == "host.preset_bundle.preset") {
+            ok.value = host_bindings::snapshot_preset_json(call.args);
+            filter_paths(ok.value, call.plugin_key);
             return ok;
         }
         if (call.method == "host.app_info") {
-            ok.value = snapshot_app_info_json();
+            ok.value = host_bindings::snapshot_app_info_json();
+            return ok;
+        }
+        if (call.method == "host.gl_info") {
+            ok.value = host_bindings::snapshot_gl_info_json();
             return ok;
         }
         if (call.method == "host.plugin.storage") {
