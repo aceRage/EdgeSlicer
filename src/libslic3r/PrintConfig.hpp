@@ -146,11 +146,43 @@ inline bool is_octree_infill_pattern(InfillPattern pattern) { return pattern == 
 // Orca: Infill patterns graded by the "adaptive_infill_mode" option.
 inline bool is_adaptive_infill_pattern(InfillPattern pattern) { return pattern == ipGyroid || pattern == ipTpmsD || pattern == ipTpmsFK; }
 
+// Orca: whether the sparse infill lines run across each other or turn back where they cross.
+enum class InfillStrategy {
+    Default,
+    Crossing,
+    NonCrossing,
+};
+
+// Orca: Infill patterns whose lines can either cross or turn back at the crossings.
+inline bool has_infill_strategy(InfillPattern pattern)
+{
+    switch (pattern) {
+    case ipGrid:
+    case ipTriangles:
+    case ipStars:
+    case ipCubic:
+    case ipQuarterCubic:
+    case ipAdaptiveCubic:
+    case ipSupportCubic:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Orca: whether the sparse infill lines turn back where they cross.
+// EdgeSlicer: Default keeps EdgeSlicer's crossing lines at every line count (upstream turns back with
+// more than one line per infill wall), so only an explicit NonCrossing builds the non-crossing paths.
+inline bool is_non_crossing_strategy(InfillStrategy strategy, int /* multiline */)
+{
+    return strategy == InfillStrategy::NonCrossing;
+}
+
 // Orca: Infill patterns that round their corners by the "sparse_infill_smooth_factor" option.
-// EdgeSlicer: upstream also lists Grid, Triangles and Tri-hexagon with more than one line per infill
-// wall, which smooth in their trapezoidal form (FillRectilinear::fill_surface_trapezoidal, from the
-// Clipper2 multiline infill #11435). We do not carry that form, so they are not smoothable here.
-inline bool is_smoothable_infill_pattern(InfillPattern pattern, int /* multiline */ = 1)
+// Grid, Triangles, Tri-hexagon, Cubic and Quarter Cubic only do so with the non-crossing strategy
+// (FillRectilinear::fill_surface_trapezoidal); crossing makes them straight lines with nothing to round.
+// EdgeSlicer: only the explicit Non-crossing strategy is non-crossing, so on Default they are not smoothable.
+inline bool is_smoothable_infill_pattern(InfillPattern pattern, int multiline = 1, InfillStrategy strategy = InfillStrategy::Default)
 {
     switch (pattern) {
     case ipHilbertCurve:
@@ -161,6 +193,12 @@ inline bool is_smoothable_infill_pattern(InfillPattern pattern, int /* multiline
     case ipConcentric:
     case ipCrossHatch:
         return true;
+    case ipGrid:
+    case ipTriangles:
+    case ipStars:
+    case ipCubic:
+    case ipQuarterCubic:
+        return is_non_crossing_strategy(strategy, multiline);
     default:
         return false;
     }
@@ -1340,6 +1378,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 // Ultra: nozzle flow variant declared to Bambu printers (metadata only in this fork).
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NozzleVolumeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
@@ -2280,6 +2319,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Orca:
     ((ConfigOptionFloatOrPercent,                infill_combination_max_layer_height))
     ((ConfigOptionInt,                  fill_multiline))
+    ((ConfigOptionEnum<InfillStrategy>, sparse_infill_strategy))
     ((ConfigOptionEnum<AdaptiveInfillMode>, adaptive_infill_mode))
     ((ConfigOptionPercent,              adaptive_infill_interior_density))
     ((ConfigOptionEnum<AdaptiveInfillGradient>, adaptive_infill_gradient))

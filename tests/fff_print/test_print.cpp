@@ -3543,3 +3543,26 @@ TEST_CASE("A plate that prints a single filament leaves out the prime tower fila
     REQUIRE(print.objects().front()->has_support_material());
     CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
 }
+
+// Orca #17645. EdgeSlicer: only an explicit Crossing warns; Default prints the same crossing walls on the
+// rectilinear patterns and does not.
+TEST_CASE("Print validation warns about crossing sparse infill walls of more than 3 lines", "[Print][InfillStrategy]")
+{
+    const auto [pattern, strategy, lines, warned] = GENERATE(table<std::string, std::string, int, bool>({
+        { "grid", "crossing", 4, true },
+        { "adaptivecubic", "crossing", 4, true },
+        { "grid", "crossing", 3, false },
+        { "grid", "non_crossing", 4, false },
+        { "grid", "default", 4, false },
+        { "gyroid", "crossing", 4, false } }));
+    CAPTURE(pattern, strategy, lines);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "sparse_infill_pattern", pattern },
+                                    { "sparse_infill_strategy", strategy },
+                                    { "fill_multiline", lines },
+                                    { "sparse_infill_density", "20%" } });
+    std::vector<StringObjectException> warnings;
+    REQUIRE(validate_cubes(config, warnings).string.empty());
+    CHECK(count_opt_key(warnings, "sparse_infill_strategy") == (warned ? 1u : 0u));
+}

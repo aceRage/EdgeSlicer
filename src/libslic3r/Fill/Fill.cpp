@@ -265,6 +265,8 @@ struct SurfaceFillParams
     float       	density = 0.f;
     // Infill line multiplier count.
     int   multiline = 1;
+    // Orca: sparse infill strategy, resolved by group_fills().
+    InfillStrategy infill_strategy = InfillStrategy::Default;
     // Don't adjust spacing to fill the space evenly.
 //    bool        	dont_adjust = false;
     // Length of the infill anchor along the perimeter line.
@@ -363,6 +365,7 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(is_using_template_angle);
 		RETURN_COMPARE_NON_EQUAL(density);
 		RETURN_COMPARE_NON_EQUAL(multiline);
+		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, infill_strategy);
 //		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, dont_adjust);
 		RETURN_COMPARE_NON_EQUAL(anchor_length);
 		RETURN_COMPARE_NON_EQUAL(anchor_length_max);
@@ -407,6 +410,7 @@ struct SurfaceFillParams
 				this->bridge_angle 		== rhs.bridge_angle		&&
 				this->density   		== rhs.density   		&&
 				this->multiline             == rhs.multiline    &&
+				this->infill_strategy       == rhs.infill_strategy &&
 //				this->dont_adjust   	== rhs.dont_adjust 		&&
 				this->anchor_length  	== rhs.anchor_length    &&
 				this->anchor_length_max == rhs.anchor_length_max &&
@@ -1501,6 +1505,18 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 }
                 // Orca: apply fill multiline only for sparse infill
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
+                // Orca: resolved, so the regions printing the same paths share a fill.
+                // EdgeSlicer: Default keeps EdgeSlicer's paths. Crossing prints the same paths as Default except for the
+                // octree patterns with more than one line, so elsewhere it is folded into Default.
+                if (params.extrusion_role != erInternalInfill || !has_infill_strategy(params.pattern))
+                    params.infill_strategy = InfillStrategy::Default;
+                else if (is_non_crossing_strategy(region_config.sparse_infill_strategy.value, params.multiline))
+                    params.infill_strategy = InfillStrategy::NonCrossing;
+                else if (region_config.sparse_infill_strategy.value == InfillStrategy::Crossing && is_octree_infill_pattern(params.pattern) &&
+                         params.multiline > 1)
+                    params.infill_strategy = InfillStrategy::Crossing;
+                else
+                    params.infill_strategy = InfillStrategy::Default;
 
                 // Orca: only the TPMS sparse infill is graded; reset otherwise, as params is reused.
                 params.adaptive_infill_mode = is_adaptive_infill_pattern(params.pattern) && params.extrusion_role == erInternalInfill ?
@@ -1525,9 +1541,12 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 
                     // Orca: the smoothing factor only applies to the sparse infill patterns that
                     // implement it. The fills clamp and validate the value themselves.
-                    if (is_smoothable_infill_pattern(params.pattern, params.multiline))
-                        params.smooth_factor = 0.01 * region_config.sparse_infill_smooth_factor.value;
+                    // EdgeSlicer: params is reused for every surface of the layer, so reset the factor, or a
+                    // smoothable sparse surface would hand it to the surfaces visited after it.
+                    params.smooth_factor = is_smoothable_infill_pattern(params.pattern, params.multiline, params.infill_strategy) ?
+                        0.01 * region_config.sparse_infill_smooth_factor.value : 0.;
                 } else {
+                    params.smooth_factor = 0.;
                     // Orca: optional absolute direction for the top / bottom surfaces (-1 keeps the solid infill direction).
                     const bool top_layer_direction_set    = surface.is_top() && region_config.top_layer_direction.value >= 0.;
                     const bool bottom_layer_direction_set = surface.is_bottom() && region_config.bottom_layer_direction.value >= 0.;
@@ -1760,6 +1779,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		        // EdgeSlicer: params is reused from the last surface above; a forced top/bottom fill order
 		        // must not carry over onto this internal solid fill.
 		        params.fill_order     = SurfaceFillOrder::Default;
+		        // Likewise the sparse infill strategy, which solid infill has none of.
+		        params.infill_strategy = InfillStrategy::Default;
 		        const PrintRegionConfig &region_config = layerm.region().config();
                 params.angle = calculate_infill_rotation_angle(layer.object(), layer.id(), region_config.solid_infill_direction.value,
                                                                region_config.solid_infill_rotate_template.value);
@@ -2012,6 +2033,7 @@ void Layer::make_fills(const FillAdaptive::Octrees* adaptive_fill_octrees, const
         FillParams params;
         params.density 		     = float(0.01 * surface_fill.params.density);
         params.multiline         = surface_fill.params.multiline;
+        params.infill_strategy   = surface_fill.params.infill_strategy;
 		params.dont_adjust		 = false; //  surface_fill.params.dont_adjust;
         params.anchor_length     = surface_fill.params.anchor_length;
 		params.anchor_length_max = surface_fill.params.anchor_length_max;
@@ -2313,6 +2335,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
         params.infill_overhang_angle   = surface_fill.params.infill_overhang_angle;
         params.multiline         = surface_fill.params.multiline;
+        params.infill_strategy   = surface_fill.params.infill_strategy;
         params.gyroid_optimized          = surface_fill.params.gyroid_optimized;
         params.adaptive_infill_mode             = surface_fill.params.adaptive_infill_mode;
         params.adaptive_infill_interior_density     = float(0.01 * surface_fill.params.adaptive_infill_interior_density);
