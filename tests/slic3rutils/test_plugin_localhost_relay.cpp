@@ -10,6 +10,7 @@
 #include "plugin_test_utils.hpp"
 
 #include <slic3r/plugin/HostedPluginImport.hpp>
+#include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
@@ -723,6 +724,15 @@ def big_both_ways():
     c.close()
     return "%s/%d" % (echoed > 5 * 1024 * 1024, len(got))
 
+def near_inline_limit():
+    # Just under the 4 MiB inline limit in both directions: base64 inside the IPC messages.
+    c = http.client.HTTPConnection("127.0.0.1", )PY" + std::to_string(port) + R"PY(, timeout=30)
+    c.request("POST", "/big?n=4190000", body=b"y" * (4 * 1024 * 1024 - 1000))
+    r = c.getresponse()
+    got = r.read()
+    c.close()
+    return "%d/%d" % (r.status, len(got))
+
 def via_requests():
     try:
         import requests
@@ -761,6 +771,7 @@ class Probe(orca.script.ScriptPluginCapabilityBase):
             "urllib=" + attempt(via_urllib),
             "httpclient=" + attempt(via_http_client),
             "big=" + attempt(big_both_ways),
+            "edge=" + attempt(near_inline_limit),
             "requests=" + attempt(via_requests),
             "thread=" + attempt(from_thread),
             "raw=" + attempt(raw_relay),
@@ -878,6 +889,7 @@ TEST_CASE("Localhost relay: a hosted plugin reaches a local server through EdgeS
         CHECK(field(msg, "urllib") == "ok:200/True/text/plain");
         CHECK(field(msg, "httpclient") == "ok:200/True/True");
         CHECK(field(msg, "big") == "ok:True/6000000");
+        CHECK(field(msg, "edge") == "ok:200/4190000");
         CHECK(field(msg, "raw") == "ok:200");
         const std::string requests_result = field(msg, "requests");
         if (requests_result == "ok:missing")
@@ -903,5 +915,103 @@ TEST_CASE("Localhost relay: a hosted plugin reaches a local server through EdgeS
         CHECK(late.find("not from a background thread") != std::string::npos);
         CHECK(field(probe.result.message, "urllib") == "ok:200/True/text/plain"); // the channel is still in step
     }
+    manager.unload_plugin(key);
+}
+
+TEST_CASE("Localhost relay: the hand-test probe as shipped (grant asked at load, consent asked at first use)",
+          "[PluginLocalhost][PluginIpc][Python][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    NoOwnPorts     no_own;
+    HelperImport   helper_import;
+    TestHttpServer server;
+    ScopedDataDir  data_dir_guard("plugin-localhost-probe");
+    const std::string key  = "Relay_Probe";
+    const std::string port = std::to_string(server.port());
+    {
+        const fs::path dir = data_dir_guard.plugins_dir() / key;
+        fs::create_directories(dir);
+        std::ofstream out((dir / (key + ".py")).string(), std::ios::binary);
+        // Same shape as plugin_tests/LOCALHOST_RelayProbe: no sidecar grants, the plugin asks for
+        // the network grant while it loads.
+        out << R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Localhost Relay Probe"
+# type = "script"
+# ///
+import http.client, urllib.request, orca
+
+orca.request_permissions(network=["http://127.0.0.1:)PY" << port << R"PY("])
+
+def attempt(fn):
+    try:
+        return "ok:" + str(fn())
+    except Exception as e:
+        return type(e).__name__ + ":" + str(e)
+
+def via_urllib():
+    with urllib.request.urlopen("http://127.0.0.1:)PY" << port << R"PY(/echo", timeout=10) as r:
+        return r.status
+
+def via_http_client():
+    c = http.client.HTTPConnection("localhost", )PY" << port << R"PY(, timeout=10)
+    c.request("GET", "/echo")
+    r = c.getresponse()
+    r.read()
+    c.close()
+    return r.status
+
+class Probe(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "RelayProbe"
+    def execute(self):
+        return orca.ExecutionResult.success("|".join(["urllib=" + attempt(via_urllib), "httpclient=" + attempt(via_http_client)]))
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Probe)
+)PY";
+    }
+    PluginAuditManager::set_permission_message_prompt_for_testing([](const std::string&) { return true; });
+    PluginAuditManager::set_permission_prompt_for_testing([](const std::string&, const std::vector<std::string>&) { return true; });
+    int asked = 0;
+    ScopedLocalhostPrompt consent([&](const std::string&, const std::string&) {
+        ++asked;
+        return plugin_ipc::LanConsentChoice::Allow;
+    });
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(approve_plugin_for_test(key, error));
+    manager.load_plugin(key, /*skip_deps=*/true);
+    const bool loaded = manager.wait_for_plugin_load(key, std::chrono::seconds(150), error);
+    PluginAuditManager::set_permission_message_prompt_for_testing(nullptr);
+    PluginAuditManager::set_permission_prompt_for_testing(nullptr);
+    INFO(error);
+    REQUIRE(loaded);
+    PluginInstallState state;
+    REQUIRE(manager.get_install_state(key, state));
+    INFO("network_http: " << (state.permissions.network_http.empty() ? std::string("<none>") : state.permissions.network_http.front()));
+    REQUIRE(state.permissions.network_http == std::vector<std::string>{"http://127.0.0.1"});
+
+    for (int run = 0; run < 2; ++run) {
+        const ScriptCompletion probe = run_relay_probe(manager, key);
+        INFO("run " << run << ": " << probe.error << " / " << probe.result.message);
+        REQUIRE(probe.error.empty());
+        CHECK(field(probe.result.message, "urllib") == "ok:200");
+        CHECK(field(probe.result.message, "httpclient") == "ok:200");
+    }
+    CHECK(asked == 1); // asked at the first use only
+    PluginDescriptor descriptor;
+    REQUIRE(manager.try_get_plugin_descriptor(key, descriptor));
+    CHECK(plugin_trust::localhost_access(key, descriptor.version) == LanAccess::Allowed);
     manager.unload_plugin(key);
 }

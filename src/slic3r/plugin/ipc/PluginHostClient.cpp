@@ -737,6 +737,9 @@ struct PluginHostClient::Impl
                 // is not the plugin's, so the deadline moves by it. A localhost relay request is
                 // the plugin's own time and does not move it.
                 const bool       plugin_time  = call.method == k_method_localhost_http || call.method == k_method_localhost_stage;
+                if (timeout_ms >= 0)
+                    call.remaining_ms = int(std::max<std::int64_t>(
+                        0, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count()));
                 const auto       call_started = std::chrono::steady_clock::now();
                 const HostResult hr           = handle_host_call(call);
                 if (timeout_ms >= 0 && !plugin_time)

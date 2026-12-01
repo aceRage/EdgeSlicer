@@ -28,6 +28,10 @@ struct HostCall
     // True once EdgeSlicer cancelled the request this call belongs to (or is shutting down). A
     // host call that waits on something outside EdgeSlicer (the localhost relay) polls it.
     std::function<bool()> cancelled;
+    // Milliseconds left before EdgeSlicer gives up on the request this call belongs to (-1: no
+    // limit). A lifecycle or window event allows 10 s; the localhost relay stays inside it so a
+    // slow local service fails that request instead of getting the helper reset.
+    int                   remaining_ms = -1;
 };
 
 struct HostResult

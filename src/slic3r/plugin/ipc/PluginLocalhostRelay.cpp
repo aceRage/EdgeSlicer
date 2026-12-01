@@ -1218,6 +1218,12 @@ HostResult handle_localhost_relay(const HostCall& call)
         BOOST_LOG_TRIVIAL(warning) << "[AUDIT] localhost relay refused for plugin " << call.plugin_key << ": " << error;
         return deny(error);
     }
+    if (call.remaining_ms >= 0) {
+        // Finish (or fail) before EdgeSlicer stops waiting on this helper; 1 s is left for the reply.
+        if (call.remaining_ms < 1100)
+            return deny("timed out");
+        request.timeout_ms = std::min(request.timeout_ms, call.remaining_ms - 1000);
+    }
     json value;
     if (!relay_perform(request, storage, call.cancelled ? call.cancelled : std::function<bool()>{}, value, error))
         return deny(error);
