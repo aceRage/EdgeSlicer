@@ -2,7 +2,8 @@
 """Generate resources/gcode_history/<Vendor>.json.z from the git history of resources/profiles.
 
 Every machine G-code text Edge (and the Orca / Snapmaker Orca history it was forked from) has
-shipped, per system printer and G-code key, with inheritance resolved. The slicer uses it to tell
+shipped, per system printer and G-code key, with inheritance resolved. PR 3: the same for the
+filament G-code of system filaments (filament start / end / change extrusion role G-code). The slicer uses it to tell
 whether a user printer's stored G-code is an old shipped text (follow the parent silently), an
 edited one (offer a three-way merge) or a custom one (Compare only).
 Design: tests/design_printer_gcode_sync.md, section 5.1.
@@ -10,7 +11,12 @@ Design: tests/design_printer_gcode_sync.md, section 5.1.
 Output, one file per vendor folder that exists today: zlib-compressed UTF-8 JSON
     {"format": 1, "vendor": "<Vendor>",
      "texts": ["<normalised text>", ...],
-     "printers": {"<printer name>": {"<gcode key>": [text index, ...]}, ...}}
+     "printers": {"<printer name>": {"<gcode key>": [text index, ...]}, ...},
+     "filaments": {"<filament name>": {"<filament gcode key>": [text index, ...]}, ...}}
+"filaments" is left out when empty. A filament key whose only text ever shipped is the one at HEAD
+is left out too (about 8000 filaments): the slicer treats a missing history as "the current text
+only", which gives the same result. Filament values are lists in the profiles; the first entry is
+used (every system filament has one). Filaments of a vendor may inherit from OrcaFilamentLibrary.
 Each printer's list is in shipping order (oldest first, distinct texts only); the last entry is
 the text of the profile at HEAD. Values are decoded the way the slicer reads them
 (unescape_string_cstyle) and normalised (CRLF to LF, trailing spaces and blank lines removed).
@@ -42,10 +48,16 @@ GCODE_KEYS = (
     "machine_pause_gcode",
     "template_custom_gcode",
 )
+FILAMENT_KEYS = (
+    "filament_start_gcode",
+    "filament_end_gcode",
+    "filament_change_extrusion_role_gcode",
+)
 LEGACY_KEYS = {"tool_change_gcode": "change_filament_gcode"}
+LIBRARY = "OrcaFilamentLibrary"  # filaments of other vendors may inherit from its presets
 PROFILES = "resources/profiles"
 OUT_DIR = os.path.join("resources", "gcode_history")
-FORMAT = 1
+FORMAT = 1  # "filaments" is an addition older readers ignore
 
 
 def unescape_cstyle(s):
@@ -149,7 +161,10 @@ def parse_blob(git, sha):
             vals = {}
             for k, v in j.items():
                 k = LEGACY_KEYS.get(k, k)
-                if k in GCODE_KEYS and isinstance(v, str):
+                if k in FILAMENT_KEYS and isinstance(v, list):
+                    # One entry per filament; a list of several is not followed (the slicer skips it too).
+                    v = v[0] if len(v) == 1 else None
+                if (k in GCODE_KEYS or k in FILAMENT_KEYS) and isinstance(v, str):
                     d = unescape_cstyle(v)
                     if d is not None:
                         vals[k] = normalise(d)
@@ -163,17 +178,30 @@ def parse_blob(git, sha):
 
 
 resolved_cache = {}
+names_cache = {}
 
 
-def resolve_machine_tree(git, machine_sha):
-    """{printer name: {key: text}} for the instantiated printers of one machine folder."""
-    if machine_sha in resolved_cache:
-        return resolved_cache[machine_sha]
+def presets_by_name(git, tree_sha):
+    """{name: parsed blob} for the presets of one folder (first file wins, as the slicer loads them)."""
+    if tree_sha in names_cache:
+        return names_cache[tree_sha]
     by_name = {}
-    for b in json_blobs(git, machine_sha):
+    for b in json_blobs(git, tree_sha):
         p = parse_blob(git, b)
         if p is not None and p[0] not in by_name:
             by_name[p[0]] = p
+    names_cache[tree_sha] = by_name
+    return by_name
+
+
+def resolve_tree(git, tree_sha, fallback_sha=None):
+    """{preset name: {key: text}} for the instantiated presets of one machine or filament folder.
+    fallback_sha: a folder whose presets a parent may be found in (OrcaFilamentLibrary's filaments)."""
+    cache_key = (tree_sha, fallback_sha)
+    if cache_key in resolved_cache:
+        return resolved_cache[cache_key]
+    by_name = presets_by_name(git, tree_sha)
+    fallback = presets_by_name(git, fallback_sha) if fallback_sha else {}
     result = {}
     for name, (_, inh, inst, vals) in by_name.items():
         if not inst:
@@ -185,20 +213,42 @@ def resolve_machine_tree(git, machine_sha):
             for k, v in cur[3].items():
                 merged.setdefault(k, v)
             nxt = cur[1]
-            if not nxt or nxt in chain or nxt not in by_name:
+            if not nxt or nxt in chain:
+                break
+            if nxt in by_name:
+                cur = by_name[nxt]
+            elif nxt in fallback:
+                cur = fallback[nxt]
+            else:
                 break
             chain.append(nxt)
-            cur = by_name[nxt]
-        result[name] = merged
-    resolved_cache[machine_sha] = result
+        if merged:
+            result[name] = merged
+    resolved_cache[cache_key] = result
     return result
 
 
+def resolve_machine_tree(git, machine_sha):
+    """{printer name: {key: text}} for the instantiated printers of one machine folder."""
+    return resolve_tree(git, machine_sha)
+
+
+def add_texts(store, resolved):
+    """Append each preset's texts to its lists in store (name -> key -> [texts in order])."""
+    for name, vals in resolved.items():
+        ph = store.setdefault(name, {})
+        for k, t in vals.items():
+            lst = ph.setdefault(k, [])
+            if not lst or lst[-1] != t:
+                if t in lst:
+                    lst.remove(t)  # a text that came back: keep one entry, at its latest place
+                lst.append(t)
+
+
 def build(vendors_filter=None):
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"]).decode().strip()
     log = subprocess.check_output(
         ["git", "log", "--format=%H %T", "--full-history", "--topo-order", "--reverse", "HEAD", "--",
-         ":(glob)" + PROFILES + "/*/machine/**"]).decode().split("\n")
+         ":(glob)" + PROFILES + "/*/machine/**", ":(glob)" + PROFILES + "/*/filament/**"]).decode().split("\n")
     roots = [l.split()[1] for l in log if l.strip()]
     head_tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"]).decode().strip()
     roots.append(head_tree)  # the newest entry is always the profile at HEAD
@@ -206,80 +256,104 @@ def build(vendors_filter=None):
     git = Git()
     head_profiles = subtree(git, head_tree, PROFILES)
     vendors = sorted(n for n, (m, _) in git.tree(head_profiles).items()
-                     if m in (b"40000", b"040000") and subtree(git, head_profiles, n + "/machine"))
+                     if m in (b"40000", b"040000") and (subtree(git, head_profiles, n + "/machine") or
+                                                        subtree(git, head_profiles, n + "/filament")))
     if vendors_filter:
         vendors = [v for v in vendors if v in vendors_filter]
 
-    # vendor -> printer -> key -> [texts in order]
-    hist = {v: {} for v in vendors}
-    last_machine = {}
-    for root in roots:
-        prof = subtree(git, root, PROFILES)
-        if prof is None:
-            continue
+    def folders(prof):
+        """vendor -> (machine tree, filament tree, library filament tree) of one profiles tree."""
         ptree = git.tree(prof)
+        lib = ptree.get(LIBRARY)
+        lib_fil = subtree(git, lib[1], "filament") if lib else None
+        out = {}
         for v in vendors:
             e = ptree.get(v)
             if e is None:
                 continue
-            m = subtree(git, e[1], "machine")
-            if m is None or last_machine.get(v) == m:
-                continue
-            last_machine[v] = m
-            for printer, vals in resolve_machine_tree(git, m).items():
-                ph = hist[v].setdefault(printer, {})
+            out[v] = (subtree(git, e[1], "machine"), subtree(git, e[1], "filament"), None if v == LIBRARY else lib_fil)
+        return out
+
+    # vendor -> preset -> key -> [texts in order]
+    hist = {v: {} for v in vendors}
+    fhist = {v: {} for v in vendors}
+    last_machine = {}
+    last_filament = {}
+    for root in roots:
+        prof = subtree(git, root, PROFILES)
+        if prof is None:
+            continue
+        for v, (m, f, lib) in folders(prof).items():
+            if m is not None and last_machine.get(v) != m:
+                last_machine[v] = m
+                add_texts(hist[v], resolve_machine_tree(git, m))
+            if f is not None and last_filament.get(v) != (f, lib):
+                last_filament[v] = (f, lib)
+                add_texts(fhist[v], resolve_tree(git, f, lib))
+    # Make sure the last entry is the HEAD text (topo order of a merge-heavy history may end elsewhere).
+    head_filament = {}
+    for v, (m, f, lib) in folders(head_profiles).items():
+        stores = []
+        if m is not None:
+            stores.append((hist[v], resolve_machine_tree(git, m)))
+        if f is not None:
+            head_filament[v] = resolve_tree(git, f, lib)
+            stores.append((fhist[v], head_filament[v]))
+        for store, head_vals in stores:
+            for name, vals in head_vals.items():
+                ph = store.setdefault(name, {})
                 for k, t in vals.items():
                     lst = ph.setdefault(k, [])
-                    if not lst or lst[-1] != t:
-                        if t in lst:
-                            lst.remove(t)  # a text that came back: keep one entry, at its latest place
-                        lst.append(t)
-    # Make sure the last entry is the HEAD text (topo order of a merge-heavy history may end elsewhere).
-    for v in vendors:
-        head_vals = resolve_machine_tree(git, subtree(git, head_profiles, v + "/machine"))
-        for printer, vals in head_vals.items():
-            ph = hist[v].setdefault(printer, {})
-            for k, t in vals.items():
-                lst = ph.setdefault(k, [])
-                if t in lst:
-                    lst.remove(t)
-                lst.append(t)
+                    if t in lst:
+                        lst.remove(t)
+                    lst.append(t)
     git.close()
 
     out = {}
     for v in vendors:
         texts, index = [], {}
+
+        def ids_of(lst):
+            ids = []
+            for t in lst:
+                if t not in index:
+                    index[t] = len(texts)
+                    texts.append(t)
+                ids.append(index[t])
+            return ids
+
         printers = {}
         for printer in sorted(hist[v]):
-            keys = {}
-            for k in GCODE_KEYS:
-                lst = hist[v][printer].get(k)
-                if not lst:
-                    continue
-                ids = []
-                for t in lst:
-                    if t not in index:
-                        index[t] = len(texts)
-                        texts.append(t)
-                    ids.append(index[t])
-                keys[k] = ids
+            keys = {k: ids_of(hist[v][printer][k]) for k in GCODE_KEYS if hist[v][printer].get(k)}
             if keys:
                 printers[printer] = keys
-        if not printers:
+        filaments = {}
+        live = head_filament.get(v, {})
+        for name in sorted(fhist[v]):
+            if name not in live:
+                continue  # no longer shipped: a copy of it has no system parent to follow
+            # Only the current text ever: the slicer needs no history for it.
+            keys = {k: ids_of(fhist[v][name][k]) for k in FILAMENT_KEYS if len(fhist[v][name].get(k, [])) > 1}
+            if keys:
+                filaments[name] = keys
+        if not printers and not filaments:
             continue
         doc = {"format": FORMAT, "vendor": v, "texts": texts, "printers": printers}
+        if filaments:
+            doc["filaments"] = filaments
         raw = json.dumps(doc, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
         out[v] = (raw, zlib.compress(raw, 9))
     return out
 
 
 def current_texts_match(old, new):
-    """Every printer and key of the fresh history ends with the same text in the checked-in one."""
-    for printer, keys in new["printers"].items():
-        for k, ids in keys.items():
-            old_ids = old.get("printers", {}).get(printer, {}).get(k)
-            if not old_ids or old["texts"][old_ids[-1]] != new["texts"][ids[-1]]:
-                return False
+    """Every printer, filament and key of the fresh history ends with the same text in the checked-in one."""
+    for section in ("printers", "filaments"):
+        for name, keys in new.get(section, {}).items():
+            for k, ids in keys.items():
+                old_ids = old.get(section, {}).get(name, {}).get(k)
+                if not old_ids or old["texts"][old_ids[-1]] != new["texts"][ids[-1]]:
+                    return False
     return True
 
 

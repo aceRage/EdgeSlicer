@@ -195,7 +195,8 @@ public:
     bool                              gcode_sync_auto_apply_clean = false;
     // The app config's "gcode_sync" section ("<printer>|<key>" -> "keep:<hash>" ...), read by load_presets().
     std::map<std::string, std::string> gcode_sync_marks;
-    std::vector<GcodeSync::LoadEvent> gcode_sync_events;
+    std::vector<GcodeSync::LoadEvent> gcode_sync_events; // printers' and (PR 3, LoadEvent::filament) filaments'
+    std::vector<GcodeSync::LoadEvent> filament_gcode_sync_events; // the filaments' alone, until the printers are loaded
     PresetsConfigSubstitutions load_user_presets(AppConfig &config, std::map<std::string, std::map<std::string, std::string>>& my_presets, ForwardCompatibilitySubstitutionRule rule);
     // What import_presets() left out besides the presets the user chose not to overwrite.
     struct PresetImportReport
