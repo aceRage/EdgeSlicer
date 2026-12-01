@@ -13,11 +13,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace Slic3r {
+
+class PaintSplitEngine; // PaintSplitEngine.hpp
 
 // Refusals and failures. paint_split_error_message() gives the (translatable) text; nothing here throws.
 enum class PaintSplitError {
@@ -428,6 +431,11 @@ struct PaintSplitKeep
     // object) and the rest pieces ("_looseN"). `component` is then unused. `claims` (optional, per entry) are reused.
     std::vector<int>                                    components;
     std::vector<std::shared_ptr<const PaintSplitClaim>> claims;
+    // Rust worker P1 (tests/design_paint_split_rust_worker.md): who computes the one pass (null = the built-in engine,
+    // paint_split_assign_nearest_multi) and, while it runs, the caller's cancel and progress (the worker honours them).
+    std::shared_ptr<PaintSplitEngine>                       engine;
+    std::function<bool()>                                   engine_canceled;
+    std::function<void(const std::string&, double)>         engine_progress;
 };
 
 // What the cut did, for the panel's Output Log.

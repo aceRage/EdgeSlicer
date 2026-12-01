@@ -4,6 +4,7 @@
 // parameters (paint_split_pass_params), keyed (paint_split_claim_key), and handed to Apply, which then does no field
 // work for them. No GUI dependencies, so the worker's cancel and generation rules are tested headless.
 #include "PaintSplit.hpp"
+#include "PaintSplitEngine.hpp"
 #include "TriangleMesh.hpp"
 
 #include <atomic>
@@ -27,6 +28,7 @@ struct PaintSplitPreviewInput
     std::shared_ptr<const PaintSplitPart>   part;       // likewise: the part in the cut frame, prepared
     bool                                    claims{ false }; // Show cut: the coarse, then the fine claims and cut surfaces
     PaintSplitSkinParams                    skin;       // the fine claims' parameters (Apply's)
+    std::shared_ptr<PaintSplitEngine>       engine;     // who computes the claims (null = the built-in engine)
 };
 
 struct PaintSplitPreviewResult
@@ -42,6 +44,7 @@ struct PaintSplitPreviewResult
     std::vector<double>                                 region_seconds; // Fine: per comps entry, its claim (the gizmo words the Output Log, B4)
     double                                              surfaces_seconds{ 0. }; // Fine: the cut surfaces
     double                                              seconds{ 0. };
+    std::string                                         engine;   // Coarse / Fine: what computed the claims (PaintSplitEngine::last_engine)
 };
 
 // The coarse preview's parameters: a voxel of at least 1.2 mm (twice the fine one), one near-skin round, two root

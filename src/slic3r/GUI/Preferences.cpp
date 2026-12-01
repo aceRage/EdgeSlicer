@@ -2768,6 +2768,12 @@ wxWindow* PreferencesDialog::create_page_slicing()
         _L("When a project's print profile is not available, pick the profile you last used at the same layer height instead of the first compatible one."), 50, "prefer_last_print_profile"));
     add_row(sec, create_item_checkbox(_L("Seamless System Filament Edits"), row(sec),
         _L("Saving a modified system preset silently saves and selects \"<name> - Custom\" instead of asking for a new name every time."), 50, "auto_shadow_system_presets"));
+    add_row(sec, create_item_checkbox(_L("Apply clean G-code updates to copied printers automatically"), row(sec),
+        _L("When EdgeSlicer updates a system printer's machine G-code and your copy of that printer has its own edited G-code, "
+           "the update is merged into your G-code at startup when the two do not overlap. The printer file keeps your old text "
+           "until you save the printer. Off: you are told about the update and review it yourself (Printer settings > Machine G-code). "
+           "Updates that overlap your edits are never applied automatically. Takes effect at the next start."),
+        50, "gcode_sync_auto_apply"));
     add_row(sec, create_item_button(_L("Clear my choice on the unsaved presets."), _L("Clear"), row(sec), L"", _L("Clear my choice on the unsaved presets."), []() {
         wxGetApp().app_config->set("save_preset_choise", "");
     }));
@@ -2965,6 +2971,14 @@ wxWindow* PreferencesDialog::create_page_advanced()
     sec = begin_section(page, "advanced.develop", _L("Develop mode"), false);
     add_row(sec, create_item_checkbox(_L("Develop mode"), row(sec), _L("Develop mode"), 50, "developer_mode"));
     add_row(sec, create_item_checkbox(_L("Skip AMS blacklist check"), row(sec), _L("Skip AMS blacklist check"), 50, "skip_ams_blacklist_check"), true);
+#ifdef _WIN32
+    // Rust worker P1 (tests/design_paint_split_rust_worker.md D2): opt-in until the worker matches the built-in engine.
+    add_row(sec, create_item_checkbox(_L("Paint Split: external engine"), row(sec),
+        _L("Develop mode only. Paint Split computes Show cut and Apply in a separate process (edgeslicer-paint-split.exe next to "
+           "EdgeSlicer.exe). When that process is missing, crashes or stops answering, the built-in engine is used instead. "
+           "Takes effect the next time Paint Split opens."),
+        50, "paint_split_worker"), true);
+#endif
 
     return page;
 }

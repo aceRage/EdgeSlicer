@@ -14,6 +14,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/PaintSplit.hpp"
+#include "libslic3r/PaintSplitEngine.hpp"
 
 #include <memory>
 #include <string>
@@ -41,6 +42,7 @@ struct PaintSplitApplyPlan
     PaintSplitSkinParams              skin;
     bool                              keep_as_parts{ false };
     bool                              cut_only_painted_part{ false }; // D19 (c)
+    std::shared_ptr<PaintSplitEngine> engine;                // Rust worker P1: null = the built-in engine
 };
 
 class PaintSplitJob : public Job
