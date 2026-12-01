@@ -843,6 +843,12 @@ std::string PluginManager::get_plugin_load_error(const std::string& plugin_key) 
     return it == m_load_errors.end() ? std::string{} : it->second;
 }
 
+bool PluginManager::first_resolved_by_name(PluginCapabilityType type, const std::string& capability_name)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_resolved_by_name_logged.insert(std::to_string(static_cast<int>(type)) + ":" + capability_name).second;
+}
+
 void PluginManager::report_capability_skip(const std::string& msg)
 {
     bool notify = true;

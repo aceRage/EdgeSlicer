@@ -277,7 +277,7 @@ ScriptCompletion run_script(const std::string& plugin_key, const std::string& ca
     return completion;
 }
 
-ExecutionResult run_post_process(const nlohmann::json& msg, std::string& error, std::string* gcode_out)
+ExecutionResult run_post_process(const nlohmann::json& msg, std::string& error, bool* gcode_file_used)
 {
     const std::string plugin_key      = msg.value("plugin_key", std::string());
     const std::string capability_name = msg.value("capability_name", std::string());
@@ -307,24 +307,30 @@ ExecutionResult run_post_process(const nlohmann::json& msg, std::string& error, 
     ctx.output_name  = msg.value("output_name", std::string());
     ctx.full_config  = &config;
 
+    // EdgeSlicer staged the G-code in this plugin's storage folder (k_field_gcode_file is a bare
+    // name, joined here to our own folder) and copies it back after the reply. The plugin edits
+    // it in place; the helper never reads the whole file and never removes it.
     boost::filesystem::path work;
-    if (msg.contains("gcode") && msg["gcode"].is_string()) {
-        try {
-            work = boost::filesystem::path(PluginManager::instance().get_storage_dir(plugin_key)) / "post_process.gcode";
-        } catch (...) {
-            work = boost::filesystem::temp_directory_path() / "edge-plugin-post_process.gcode";
-        }
-        boost::system::error_code ec;
-        boost::filesystem::create_directories(work.parent_path(), ec);
-        const std::string       body = msg["gcode"].get<std::string>();
-        boost::nowide::ofstream out(work.string(), std::ios::binary | std::ios::trunc);
-        if (!out) {
-            error = "failed to stage G-code in plugin host scratch";
+    if (msg.contains(k_field_gcode_file)) {
+        const std::string name = msg[k_field_gcode_file].is_string() ? msg[k_field_gcode_file].get<std::string>() : std::string();
+        if (!is_gcode_staging_name(name)) {
+            error = "bad staged G-code name";
             return ExecutionResult::failure(PluginResult::FatalError, error);
         }
-        out.write(body.data(), static_cast<std::streamsize>(body.size()));
-        out.close();
+        try {
+            work = boost::filesystem::path(PluginManager::instance().get_storage_dir(plugin_key)) / name;
+        } catch (...) {
+            error = "no plugin storage folder for the staged G-code";
+            return ExecutionResult::failure(PluginResult::FatalError, error);
+        }
+        boost::system::error_code ec;
+        if (!boost::filesystem::is_regular_file(boost::filesystem::symlink_status(work, ec)) || ec) {
+            error = "the staged G-code is missing in the plugin host";
+            return ExecutionResult::failure(PluginResult::FatalError, error);
+        }
         ctx.gcode_path = work.string();
+        if (gcode_file_used != nullptr)
+            *gcode_file_used = true;
     }
 
     struct WritePin
@@ -338,17 +344,7 @@ ExecutionResult run_post_process(const nlohmann::json& msg, std::string& error, 
         }
         ~WritePin() { PluginAuditManager::instance().clear_write_pin(); }
     } pin{work};
-    ExecutionResult result = pipeline->execute(ctx);
-    if (!work.empty()) {
-        boost::nowide::ifstream in(work.string(), std::ios::binary);
-        if (in && gcode_out != nullptr) {
-            std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            *gcode_out = std::move(body);
-        }
-        boost::system::error_code ec;
-        boost::filesystem::remove(work, ec);
-    }
-    return result;
+    return pipeline->execute(ctx);
 }
 
 } // namespace
@@ -618,14 +614,14 @@ int run_child(Channel& channel)
             } else if (kind == k_kind_post_process) {
                 try {
                     std::string           exec_error;
-                    std::string           gcode_out;
-                    const ExecutionResult result = run_post_process(msg, exec_error, &gcode_out);
+                    bool                  gcode_file_used = false;
+                    const ExecutionResult result          = run_post_process(msg, exec_error, &gcode_file_used);
                     if (!exec_error.empty() && result.status == PluginResult::Success)
                         reply = {{"type", k_type_error}, {"message", exec_error}};
                     else {
                         reply = execution_result_json(result, false, msg);
-                        if (!gcode_out.empty() || msg.contains("gcode"))
-                            reply["gcode"] = std::move(gcode_out);
+                        if (gcode_file_used)
+                            reply[k_field_gcode_file] = true;
                     }
                 } catch (const std::exception& ex) {
                     reply = {{"type", k_type_error}, {"message", ex.what()}};
