@@ -910,3 +910,462 @@ TEST_CASE("G-code sync: a 3MF project's printer G-code against the shipped texts
         CHECK(check_loaded_project(opened->printers, history).empty());
     }
 }
+
+// ------------------------------------------------------------------------------------------------
+// PR 3: detached printers (D8) and filament G-code (D9)
+
+namespace {
+
+const char *const LINK_VENDOR = "GcodeLinkVendor";
+const char *const LINK_P04    = "GL Printer 0.4 nozzle";
+const char *const LINK_P06    = "GL Printer 0.6 nozzle";
+const char *const LINK_OTHER  = "GL Other 0.4 nozzle";
+const char *const FIL_SYSTEM  = "GL PLA @GL";
+
+// A vendor with two nozzle variants of one model sharing their G-code, a printer of another model,
+// one system filament, the history of all of them, and user printers and filaments:
+//   base/Detached Copy     the Detach button: no inherits, the 0.4 printer's settings, an edited
+//                          start G-code, an unedited earlier before-layer-change G-code
+//   base/Created Printer   Create Printer: "<vendor> <model>" as printer_model, the 0.4 template's G-code
+//   base/Tied Copy         the model, but a 0.8 nozzle: the 0.4 and 0.6 printers match it equally
+//   base/Unrelated         another brand, its own G-code: nothing to link to
+//   Linked Copy            a normal copy of the 0.4 printer
+//   filaments: Stale PLA (an earlier filament start G-code), Edited PLA (that text plus a line),
+//              Custom PLA, Two Values PLA (a list of two values: not followed)
+struct LinkTree
+{
+    std::string old_start    = lines("", 12) + "M117 old end\n";
+    std::string start        = lines(" ; new", 12) + "M117 old end\n";
+    std::string old_before   = "; before layer change\nG92 E0\n";
+    std::string before       = "; before layer change, v2\nG92 E0\nM400\n";
+    std::string other_start  = "M117 another model\nG28 X Y\nG1 Z10\nM104 S200\n";
+    std::string edited_start = old_start + "M117 my line\n";
+    std::string old_fil      = "; filament start gcode\nM106 P3 S0\nG92 E0\nM83\n";
+    std::string fil          = "; filament start gcode\nM106 P3 S0 ; aux fan off\nG92 E0\nM83\n";
+    std::string edited_fil   = old_fil + "M117 my filament line\n";
+    fs::path    datadir;
+
+    explicit LinkTree(const fs::path &root) : datadir(root / "dd")
+    {
+        const fs::path sys = datadir / PRESET_SYSTEM_DIR;
+        const fs::path dir = sys / LINK_VENDOR;
+        write_text(sys / (std::string(LINK_VENDOR) + ".json"), std::string(R"({
+    "name": "GcodeLinkVendor", "version": "01.00.00.00", "force_update": "0", "description": "gcode sync PR 3 test",
+    "machine_model_list": [ { "name": "GL Printer", "sub_path": "machine/GL Printer.json" },
+                            { "name": "GL Other", "sub_path": "machine/GL Other.json" } ],
+    "process_list": [],
+    "filament_list": [ { "name": ")") + FIL_SYSTEM + R"(", "sub_path": "filament/GL PLA.json" } ],
+    "machine_list": [ { "name": "fdm_gl_common", "sub_path": "machine/fdm_gl_common.json" },
+                      { "name": ")" + LINK_P04 + R"(", "sub_path": "machine/p04.json" },
+                      { "name": ")" + LINK_P06 + R"(", "sub_path": "machine/p06.json" },
+                      { "name": ")" + LINK_OTHER + R"(", "sub_path": "machine/other.json" } ]
+})");
+        for (const char *model : {"GL Printer", "GL Other"})
+            write_text(dir / "machine" / (std::string(model) + ".json"),
+                       std::string(R"({ "type": "machine_model", "name": ")") + model + R"(", "model_id": ")" + model + R"(",
+    "nozzle_diameter": "0.4;0.6", "machine_tech": "FFF", "family": "GcodeLinkVendor", "bed_model": "", "bed_texture": "",
+    "hotend_model": "", "default_materials": "" })");
+        write_text(dir / "machine" / "fdm_gl_common.json",
+                   R"({ "type": "machine", "name": "fdm_gl_common", "from": "system", "instantiation": "false", "nozzle_diameter": ["0.4"] })");
+        auto printer = [&](const std::string &file, const std::string &name, const std::string &model, const std::string &variant,
+                           const std::string &start_gcode, const std::string &before_gcode, const std::string &id) {
+            write_text(dir / "machine" / file,
+                       R"({ "type": "machine", "name": ")" + name + R"(", "inherits": "fdm_gl_common", "from": "system",
+    "setting_id": ")" + id + R"(", "instantiation": "true", "printer_model": ")" + model + R"(", "printer_variant": ")" + variant + R"(",
+    "nozzle_diameter": [")" + variant + R"("], "machine_start_gcode": )" + json_str(start_gcode) + R"(,
+    "before_layer_change_gcode": )" + json_str(before_gcode) + R"(, "machine_end_gcode": "M84\n" })");
+        };
+        printer("p04.json", LINK_P04, "GL Printer", "0.4", start, before, "GL_004");
+        printer("p06.json", LINK_P06, "GL Printer", "0.6", start, before, "GL_006");
+        printer("other.json", LINK_OTHER, "GL Other", "0.4", other_start, "; other\n", "GL_100");
+        write_text(dir / "filament" / "GL PLA.json", std::string(R"({ "type": "filament", "name": ")") + FIL_SYSTEM + R"(",
+    "from": "system", "instantiation": "true", "setting_id": "GLFS00", "filament_id": "GLF00", "filament_type": ["PLA"],
+    "filament_start_gcode": [)" + json_str(fil) + R"(], "filament_end_gcode": ["; filament end gcode\n"] })");
+
+        // The history the generator would write: printers, and (PR 3) filaments.
+        const std::string hist = std::string(R"({"format":1,"vendor":"GcodeLinkVendor","texts":[)") + json_str(normalise(old_start)) + "," +
+                                 json_str(normalise(start)) + "," + json_str(normalise(old_before)) + "," + json_str(normalise(before)) +
+                                 "," + json_str(normalise(old_fil)) + "," + json_str(normalise(fil)) + R"(],"printers":{")" + LINK_P04 +
+                                 R"(":{"machine_start_gcode":[0,1],"before_layer_change_gcode":[2,3]},")" + LINK_P06 +
+                                 R"(":{"machine_start_gcode":[0,1],"before_layer_change_gcode":[2,3]}},"filaments":{")" + FIL_SYSTEM +
+                                 R"(":{"filament_start_gcode":[4,5]}}})";
+        write_text(sys / "gcode_history" / (std::string(LINK_VENDOR) + ".json"), hist);
+
+        const fs::path machine = datadir / PRESET_USER_DIR / DEFAULT_USER_FOLDER_NAME / PRESET_PRINTER_NAME;
+        auto detached = [&](const std::string &name, const std::string &model, const std::string &variant, const std::string &start_gcode,
+                            const std::string &before_gcode) {
+            write_text(machine / "base" / (name + ".json"),
+                       R"({"type":"machine","name":")" + name + R"(","from":"User","version":"01.00.00.00","printer_model":")" + model +
+                           R"(","printer_variant":")" + variant + R"(","nozzle_diameter":[")" + variant +
+                           R"("],"machine_start_gcode":)" + json_str(start_gcode) + R"(,"before_layer_change_gcode":)" +
+                           json_str(before_gcode) + R"(,"machine_end_gcode":"M84\n"})");
+        };
+        detached("Detached Copy", "GL Printer", "0.4", edited_start, old_before);
+        detached("Created Printer", std::string(LINK_VENDOR) + " My GL Build", "0.4", start, before);
+        detached("Tied Copy", "GL Printer", "0.8", start, before);
+        detached("Unrelated", "Some Brand X9", "0.4", "M117 nothing alike\nG28\n", "; mine\n");
+        write_text(machine / "Linked Copy.json",
+                   R"({"type":"machine","name":"Linked Copy","from":"User","version":"01.00.00.00","inherits":")" + std::string(LINK_P04) +
+                       R"(","machine_start_gcode":)" + json_str(start + "M117 mine\n") + "}");
+
+        const fs::path filament = datadir / PRESET_USER_DIR / DEFAULT_USER_FOLDER_NAME / PRESET_FILAMENT_NAME;
+        auto user_filament = [&](const std::string &name, const std::string &values) {
+            write_text(filament / (name + ".json"), R"({"type":"filament","name":")" + name +
+                                                        R"(","from":"User","version":"01.00.00.00","inherits":")" + FIL_SYSTEM +
+                                                        R"(","filament_start_gcode":[)" + values + "]}");
+        };
+        user_filament("Stale PLA", json_str(old_fil));
+        user_filament("Edited PLA", json_str(edited_fil));
+        user_filament("Custom PLA", json_str("M117 nothing alike\n"));
+        user_filament("Two Values PLA", json_str(old_fil) + "," + json_str(old_fil));
+    }
+
+    fs::path machine_dir() const { return datadir / PRESET_USER_DIR / DEFAULT_USER_FOLDER_NAME / PRESET_PRINTER_NAME; }
+    fs::path filament_file(const std::string &name) const
+    {
+        return datadir / PRESET_USER_DIR / DEFAULT_USER_FOLDER_NAME / PRESET_FILAMENT_NAME / (name + ".json");
+    }
+};
+
+const Preset &filament_named(const PresetBundle &bundle, const std::string &name)
+{
+    const Preset *p = bundle.filaments.find_preset(name, false);
+    REQUIRE(p != nullptr);
+    return *p;
+}
+
+std::string fil_value(const Preset &preset, const std::string &key)
+{
+    const auto *opt = preset.config.option<ConfigOptionStrings>(key);
+    REQUIRE(opt != nullptr); // still a list: the type is kept
+    REQUIRE(opt->values.size() == 1);
+    return opt->values.front();
+}
+
+struct LinkFixture
+{
+    ScratchDir   scratch;
+    LinkTree     tree{scratch.root};
+    DataDirGuard dd{tree.datadir};
+    History      history;
+    AppConfig    app_config;
+    LinkFixture() { history.add_search_dir((tree.datadir / PRESET_SYSTEM_DIR / "gcode_history").string()); }
+    void load(PresetBundle &bundle)
+    {
+        bundle.gcode_history = &history;
+        bundle.load_presets(app_config, ForwardCompatibilitySubstitutionRule::EnableSilent);
+    }
+};
+
+} // namespace
+
+TEST_CASE("G-code sync PR 3: a detached printer is matched but never linked without a click", "[GcodeSync][Detached]")
+{
+    LinkFixture       f;
+    const std::string file   = (f.tree.machine_dir() / "base" / "Detached Copy.json").string();
+    const std::string before = read_text(file);
+
+    PresetBundle bundle;
+    f.load(bundle);
+    const Preset &copy = printer_named(bundle, "Detached Copy");
+    REQUIRE(copy.is_user());
+    CHECK(copy.inherits().empty());
+    CHECK(is_detached(bundle.printers, copy));
+    CHECK_FALSE(is_detached(bundle.printers, printer_named(bundle, LINK_P04)));
+    CHECK_FALSE(is_detached(bundle.printers, printer_named(bundle, "Linked Copy")));
+
+    // Loading changes nothing: the earlier before-layer-change text is not followed, no event, no file write.
+    CHECK(copy.config.opt_string("before_layer_change_gcode") == f.tree.old_before);
+    CHECK(copy.config.opt_string("machine_start_gcode") == f.tree.edited_start);
+    for (const LoadEvent &ev : bundle.gcode_sync_events)
+        CHECK(ev.printer != "Detached Copy");
+    CHECK(read_text(file) == before);
+    CHECK(bundle.printers.get_preset_parent(copy) == nullptr);
+
+    SECTION("the closest system printer of its model, the same nozzle first") {
+        const auto candidates = attach_candidates(bundle.printers, copy.config, f.history);
+        REQUIRE(candidates.size() >= 2);
+        CHECK(candidates[0].preset->name == LINK_P04);
+        CHECK(tied_count(candidates) == 1);
+        CHECK(candidates[0].same_model);
+        CHECK(candidates[0].same_nozzle);
+        CHECK(candidates[0].score >= CUSTOM_THRESHOLD);
+        CHECK(candidates[0].stale_fields == 1); // before-layer-change: an earlier text
+        CHECK(candidates[0].equal_fields == 1); // end G-code
+        CHECK(candidates[1].preset->name == LINK_P06);
+        // The other model is not searched while the same model matches.
+        for (const AttachCandidate &c : candidates)
+            CHECK(c.preset->name != LINK_OTHER);
+    }
+    SECTION("asking for candidates does not link") {
+        attach_candidates(bundle.printers, copy.config, f.history);
+        CHECK(printer_named(bundle, "Detached Copy").inherits().empty());
+        PresetBundle again;
+        f.load(again);
+        CHECK(printer_named(again, "Detached Copy").inherits().empty());
+        CHECK(read_text(file) == before);
+    }
+}
+
+TEST_CASE("G-code sync PR 3: Create Printer copies, ties and unrelated printers", "[GcodeSync][Detached]")
+{
+    LinkFixture  f;
+    PresetBundle bundle;
+    f.load(bundle);
+
+    SECTION("Create Printer's \"<vendor> <model>\" finds the vendor's printers") {
+        const Preset &created = printer_named(bundle, "Created Printer");
+        CHECK(is_detached(bundle.printers, created));
+        const auto candidates = attach_candidates(bundle.printers, created.config, f.history);
+        REQUIRE_FALSE(candidates.empty());
+        CHECK(candidates[0].preset->name == LINK_P04);
+        CHECK_FALSE(candidates[0].same_model);
+        CHECK(candidates[0].score == Approx(1.));
+        CHECK(candidates[0].equal_fields == 3);
+        CHECK(tied_count(candidates) == 1);
+    }
+    SECTION("two nozzle variants that match equally: both offered, the user picks") {
+        const auto candidates = attach_candidates(bundle.printers, printer_named(bundle, "Tied Copy").config, f.history);
+        REQUIRE(candidates.size() == 2);
+        CHECK(tied_count(candidates) == 2);
+        std::set<std::string> names{candidates[0].preset->name, candidates[1].preset->name};
+        CHECK(names == std::set<std::string>{LINK_P04, LINK_P06});
+    }
+    SECTION("another brand and its own G-code: nothing to link to") {
+        CHECK(attach_candidates(bundle.printers, printer_named(bundle, "Unrelated").config, f.history).empty());
+    }
+}
+
+TEST_CASE("G-code sync PR 3: linking a detached printer round trip", "[GcodeSync][Detached]")
+{
+    LinkFixture       f;
+    const fs::path    base_file = f.tree.machine_dir() / "base" / "Detached Copy.json";
+    const fs::path    new_file  = f.tree.machine_dir() / "Detached Copy.json";
+    DynamicPrintConfig before_link;
+    {
+        PresetBundle bundle;
+        f.load(bundle);
+        REQUIRE(bundle.printers.select_preset_by_name("Detached Copy", true));
+        before_link = bundle.printers.get_selected_preset().config;
+
+        // "Link to system printer": an edit of the printer, then the normal save.
+        DynamicPrintConfig             config   = bundle.printers.get_edited_preset().config;
+        const std::vector<std::string> followed = link_to_system(config, printer_named(bundle, LINK_P04), f.history);
+        CHECK(followed == std::vector<std::string>{"before_layer_change_gcode"});
+        CHECK(config.opt_string("inherits") == LINK_P04);
+        CHECK(config.opt_string("machine_start_gcode") == f.tree.edited_start); // edited: kept
+        CHECK(config.opt_string("before_layer_change_gcode") == f.tree.before);
+        bundle.printers.get_edited_preset().config = config;
+        CHECK(bundle.printers.current_is_dirty());
+        CHECK(read_text(base_file).find("inherits") == std::string::npos); // nothing written yet
+        bundle.printers.save_current_preset("Detached Copy");
+    }
+    // The file left base/ and stores only what differs from the system printer.
+    CHECK_FALSE(fs::exists(base_file));
+    CHECK_FALSE(fs::exists(fs::path(base_file).replace_extension(".info")));
+    REQUIRE(fs::exists(new_file));
+    const std::string saved = read_text(new_file.string());
+    CHECK(saved.find(std::string("\"inherits\": \"") + LINK_P04 + "\"") != std::string::npos);
+    CHECK(saved.find("machine_start_gcode") != std::string::npos);
+    CHECK(saved.find("machine_end_gcode") == std::string::npos);
+    CHECK(saved.find("before_layer_change_gcode") == std::string::npos);
+
+    PresetBundle again;
+    f.load(again);
+    const Preset &linked = printer_named(again, "Detached Copy");
+    REQUIRE(again.printers.get_preset_parent(linked) == &printer_named(again, LINK_P04));
+    CHECK_FALSE(is_detached(again.printers, linked));
+    // Everything is as before but the link and the earlier text that took the current one.
+    std::vector<std::string> changed = before_link.diff(linked.config);
+    changed.erase(std::remove(changed.begin(), changed.end(), std::string("printer_settings_id")), changed.end()); // any save names it
+    std::sort(changed.begin(), changed.end());
+    CHECK(changed == std::vector<std::string>{"before_layer_change_gcode", "inherits"});
+    // From now on it receives the system printer's updates.
+    const auto fields = check_config(linked.config, printer_named(again, LINK_P04), f.history, &linked.gcode_bases);
+    REQUIRE(fields.size() == 1);
+    CHECK(fields[0].key == "machine_start_gcode");
+    CHECK(fields[0].state == State::UpdateAvailable);
+    CHECK(fields[0].clean);
+    CHECK(fields[0].merged == f.tree.start + "M117 my line\n");
+}
+
+TEST_CASE("G-code sync PR 3: filament G-code of copied filaments", "[GcodeSync][Filament]")
+{
+    LinkFixture f;
+
+    SECTION("a list value: one value read and written, two values left alone") {
+        DynamicPrintConfig cfg;
+        cfg.set_key_value("filament_start_gcode", new ConfigOptionStrings{"; a\n"});
+        std::string text;
+        REQUIRE(get_gcode(cfg, "filament_start_gcode", text));
+        CHECK(text == "; a\n");
+        set_gcode(cfg, "filament_start_gcode", "; b\n");
+        REQUIRE(cfg.option<ConfigOptionStrings>("filament_start_gcode") != nullptr);
+        CHECK(cfg.option<ConfigOptionStrings>("filament_start_gcode")->values == std::vector<std::string>{"; b\n"});
+        cfg.set_key_value("filament_start_gcode", new ConfigOptionStrings{"; a\n", "; b\n"});
+        CHECK_FALSE(get_gcode(cfg, "filament_start_gcode", text));
+        CHECK(gcode_keys(Preset::TYPE_FILAMENT) == filament_gcode_keys());
+        CHECK(gcode_keys(Preset::TYPE_PRINT).empty());
+    }
+
+    SECTION("stale follows the system filament, edited and custom stay, nothing written") {
+        const std::string stale_before  = read_text(f.tree.filament_file("Stale PLA").string());
+        const std::string edited_before = read_text(f.tree.filament_file("Edited PLA").string());
+        PresetBundle bundle;
+        f.load(bundle);
+        const Preset &parent = filament_named(bundle, FIL_SYSTEM);
+        REQUIRE(parent.is_system);
+        CHECK(fil_value(filament_named(bundle, "Stale PLA"), "filament_start_gcode") == f.tree.fil);
+        CHECK(fil_value(filament_named(bundle, "Edited PLA"), "filament_start_gcode") == f.tree.edited_fil);
+        CHECK(fil_value(filament_named(bundle, "Custom PLA"), "filament_start_gcode") == "M117 nothing alike\n");
+        CHECK(filament_named(bundle, "Two Values PLA").config.option<ConfigOptionStrings>("filament_start_gcode")->values.size() == 2);
+
+        size_t filament_events = 0;
+        for (const LoadEvent &ev : bundle.gcode_sync_events)
+            if (ev.filament) {
+                ++filament_events;
+                CHECK(ev.printer == "Stale PLA");
+                CHECK(ev.kind == LoadEvent::Kind::Followed);
+            }
+        CHECK(filament_events == 1);
+        CHECK(read_text(f.tree.filament_file("Stale PLA").string()) == stale_before);
+        CHECK(read_text(f.tree.filament_file("Edited PLA").string()) == edited_before);
+
+        const auto edited = check_config(filament_named(bundle, "Edited PLA").config, parent, f.history);
+        REQUIRE(edited.size() == 1);
+        CHECK(edited[0].key == "filament_start_gcode");
+        CHECK(edited[0].state == State::UpdateAvailable);
+        CHECK(edited[0].clean);
+        CHECK(edited[0].merged == f.tree.fil + "M117 my filament line\n");
+        const auto custom = check_config(filament_named(bundle, "Custom PLA").config, parent, f.history);
+        REQUIRE(custom.size() == 1);
+        CHECK(custom[0].state == State::Custom);
+        CHECK(check_config(filament_named(bundle, "Two Values PLA").config, parent, f.history).empty());
+        // The system filament itself is untouched.
+        CHECK(fil_value(parent, "filament_start_gcode") == f.tree.fil);
+    }
+
+    SECTION("with the preference on, a clean filament merge is applied in memory, a kept one is not") {
+        f.app_config.set("gcode_sync_auto_apply", "true");
+        SECTION("applied") {
+            PresetBundle bundle;
+            f.load(bundle);
+            CHECK(fil_value(filament_named(bundle, "Edited PLA"), "filament_start_gcode") == f.tree.fil + "M117 my filament line\n");
+            CHECK(fil_value(filament_named(bundle, "Custom PLA"), "filament_start_gcode") == "M117 nothing alike\n");
+        }
+        SECTION("kept") {
+            f.app_config.set("gcode_sync", "Edited PLA|filament_start_gcode", "keep:" + text_hash(f.tree.fil));
+            PresetBundle bundle;
+            f.load(bundle);
+            CHECK(fil_value(filament_named(bundle, "Edited PLA"), "filament_start_gcode") == f.tree.edited_fil);
+        }
+    }
+
+    SECTION("an edit saved from the system filament records its base in the .info") {
+        {
+            PresetBundle bundle;
+            f.load(bundle);
+            REQUIRE(bundle.filaments.select_preset_by_name(FIL_SYSTEM, true));
+            set_gcode(bundle.filaments.get_edited_preset().config, "filament_start_gcode", f.tree.fil + "M117 new copy\n");
+            bundle.filaments.save_current_preset("New PLA");
+            CHECK(filament_named(bundle, "New PLA").gcode_bases.at("filament_start_gcode") == text_hash(f.tree.fil));
+        }
+        CHECK(read_text(fs::path(f.tree.filament_file("New PLA")).replace_extension(".info").string())
+                  .find(info_line("filament_start_gcode", text_hash(f.tree.fil))) != std::string::npos);
+        PresetBundle again;
+        f.load(again);
+        const Preset &copy   = filament_named(again, "New PLA");
+        const auto    fields = check_config(copy.config, filament_named(again, FIL_SYSTEM), f.history, &copy.gcode_bases);
+        REQUIRE(fields.size() == 1);
+        CHECK(fields[0].state == State::UpToDate);
+    }
+}
+
+TEST_CASE("G-code sync PR 3: the shipped filament history is current", "[GcodeSync][Filament][slow]")
+{
+    History history;
+    history.add_search_dir((source_resources() / "gcode_history").string());
+    ScratchDir        scratch;
+    DataDirGuard      dd(scratch.root);
+    const std::string profiles = (source_resources() / "profiles").string();
+    PresetBundle      library;
+    library.load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                          ForwardCompatibilitySubstitutionRule::EnableSilent);
+    size_t checked = 0;
+    auto check_filaments = [&](const PresetBundle &bundle) {
+        for (const Preset &filament : bundle.filaments) {
+            if (!filament.is_system || filament.vendor == nullptr)
+                continue;
+            for (const std::string &key : filament_gcode_keys()) {
+                const std::vector<std::string> texts = history.texts(filament.vendor->id, filament.name, key);
+                std::string current;
+                if (texts.empty() || !get_gcode(filament.config, key, current))
+                    continue;
+                INFO(filament.vendor->id << " / " << filament.name << " / " << key
+                                         << ": resources/gcode_history is out of date; run python scripts/gen_gcode_history.py");
+                CHECK(texts.back() == normalise(current));
+                ++checked;
+            }
+        }
+    };
+    check_filaments(library);
+    for (const char *vendor : {"BBL", "Snapmaker", "Prusa"}) {
+        PresetBundle bundle;
+        bundle.load_vendor_configs_from_json(profiles, vendor, PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                             &library);
+        check_filaments(bundle);
+    }
+    CHECK(checked > 200);
+}
+
+// Owner-facing check, run by hand (hidden): every shipped BBL / Snapmaker printer, detached, against
+// its own vendor. Prints how often the best match is the printer itself and how often the user has
+// to pick between tied printers.
+TEST_CASE("G-code sync PR 3: sweep of shipped printers as if detached", "[GcodeSync][Detached][.][sweep]")
+{
+    History history;
+    history.add_search_dir((source_resources() / "gcode_history").string());
+    ScratchDir        scratch;
+    DataDirGuard      dd(scratch.root);
+    const std::string profiles = (source_resources() / "profiles").string();
+    PresetBundle      library;
+    library.load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                          ForwardCompatibilitySubstitutionRule::EnableSilent);
+    for (const char *vendor : {"BBL", "Snapmaker"}) {
+        PresetBundle bundle;
+        bundle.load_vendor_configs_from_json(profiles, vendor, PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                             &library);
+        size_t total = 0, self_best = 0, self_tied = 0, wrong = 0, none = 0, ties = 0;
+        for (const Preset &printer : bundle.printers) {
+            if (!printer.is_system || printer.is_default)
+                continue;
+            ++total;
+            DynamicPrintConfig config = printer.config;
+            config.set_key_value("inherits", new ConfigOptionString());
+            const auto   candidates = attach_candidates(bundle.printers, config, history);
+            const size_t tied       = tied_count(candidates);
+            if (candidates.empty()) {
+                ++none;
+                continue;
+            }
+            if (tied > 1)
+                ++ties;
+            if (candidates[0].preset == &printer)
+                ++self_best;
+            else {
+                bool in_tie = false;
+                for (size_t i = 0; i < tied; ++i)
+                    in_tie |= candidates[i].preset == &printer;
+                if (in_tie)
+                    ++self_tied;
+                else {
+                    ++wrong;
+                    WARN(vendor << ": " << printer.name << " -> " << candidates[0].preset->name);
+                }
+            }
+        }
+        WARN(vendor << ": " << total << " printers, best is itself " << self_best << ", tied with itself " << self_tied << ", other " << wrong
+                    << ", none " << none << ", with ties " << ties);
+        CHECK(wrong == 0);
+    }
+}

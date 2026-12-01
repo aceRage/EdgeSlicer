@@ -5,6 +5,7 @@
 #include "Utils.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +34,47 @@ const std::vector<std::string> &machine_gcode_keys()
         "machine_pause_gcode",       "template_custom_gcode",
     };
     return keys;
+}
+
+const std::vector<std::string> &filament_gcode_keys()
+{
+    // Filament settings > Advanced (Tab.cpp, TabFilament::build).
+    static const std::vector<std::string> keys = {"filament_start_gcode", "filament_end_gcode", "filament_change_extrusion_role_gcode"};
+    return keys;
+}
+
+const std::vector<std::string> &gcode_keys(int preset_type)
+{
+    static const std::vector<std::string> none;
+    if (preset_type == Preset::TYPE_PRINTER)
+        return machine_gcode_keys();
+    if (preset_type == Preset::TYPE_FILAMENT)
+        return filament_gcode_keys();
+    return none;
+}
+
+bool get_gcode(const DynamicPrintConfig &config, const std::string &key, std::string &out)
+{
+    const ConfigOption *opt = config.option(key);
+    if (opt == nullptr)
+        return false;
+    if (const auto *str = dynamic_cast<const ConfigOptionString *>(opt)) {
+        out = str->value;
+        return true;
+    }
+    if (const auto *strs = dynamic_cast<const ConfigOptionStrings *>(opt); strs != nullptr && strs->values.size() == 1) {
+        out = strs->values.front();
+        return true;
+    }
+    return false;
+}
+
+void set_gcode(DynamicPrintConfig &config, const std::string &key, const std::string &text)
+{
+    if (dynamic_cast<const ConfigOptionStrings *>(config.option(key)) != nullptr)
+        config.set_key_value(key, new ConfigOptionStrings{text});
+    else
+        config.set_key_value(key, new ConfigOptionString(text));
 }
 
 std::string normalise(const std::string &text)
@@ -396,6 +438,8 @@ bool History::add_vendor_json_locked(const std::string &vendor, const std::strin
     }
     if (!j.is_object() || !j.contains("texts") || !j.contains("printers") || !j["texts"].is_array() || !j["printers"].is_object())
         return false;
+    if (j.contains("filaments") && !j["filaments"].is_object())
+        return false;
     Vendor &v = m_vendors[vendor];
     // Texts of this document -> index in v.texts (texts already known keep their index).
     std::vector<size_t> remap;
@@ -408,19 +452,25 @@ bool History::add_vendor_json_locked(const std::string &vendor, const std::strin
         } else
             remap.push_back(size_t(it - v.texts.begin()));
     }
-    for (auto p = j["printers"].begin(); p != j["printers"].end(); ++p) {
-        if (!p.value().is_object())
-            continue;
-        for (auto k = p.value().begin(); k != p.value().end(); ++k) {
-            if (!k.value().is_array())
+    // Printers and (PR 3) filaments share one map: their G-code keys never overlap.
+    std::vector<const nlohmann::json *> sections = {&j["printers"]};
+    if (j.contains("filaments"))
+        sections.push_back(&j["filaments"]);
+    for (const nlohmann::json *section : sections) {
+        for (auto p = section->begin(); p != section->end(); ++p) {
+            if (!p.value().is_object())
                 continue;
-            std::vector<size_t> &dst = v.printers[p.key()][k.key()];
-            for (const auto &idx : k.value()) {
-                if (!idx.is_number_unsigned() || idx.get<size_t>() >= remap.size())
+            for (auto k = p.value().begin(); k != p.value().end(); ++k) {
+                if (!k.value().is_array())
                     continue;
-                const size_t id = remap[idx.get<size_t>()];
-                dst.erase(std::remove(dst.begin(), dst.end(), id), dst.end());
-                dst.push_back(id);
+                std::vector<size_t> &dst = v.printers[p.key()][k.key()];
+                for (const auto &idx : k.value()) {
+                    if (!idx.is_number_unsigned() || idx.get<size_t>() >= remap.size())
+                        continue;
+                    const size_t id = remap[idx.get<size_t>()];
+                    dst.erase(std::remove(dst.begin(), dst.end(), id), dst.end());
+                    dst.push_back(id);
+                }
             }
         }
     }
@@ -594,12 +644,11 @@ std::vector<FieldStatus> check_config(const DynamicPrintConfig &config, const Pr
     if (!parent.is_system)
         return out;
     const std::string vendor = parent.vendor ? parent.vendor->id : std::string();
-    for (const std::string &key : machine_gcode_keys()) {
-        const auto *user = config.option<ConfigOptionString>(key);
-        const auto *par  = parent.config.option<ConfigOptionString>(key);
-        if (user == nullptr || par == nullptr || user->value == par->value)
+    for (const std::string &key : gcode_keys(parent.type)) {
+        std::string user, par;
+        if (!get_gcode(config, key, user) || !get_gcode(parent.config, key, par) || user == par)
             continue;
-        FieldStatus st = classify(key, user->value, par->value, history.texts(vendor, parent.name, key), base_of(bases, key));
+        FieldStatus st = classify(key, user, par, history.texts(vendor, parent.name, key), base_of(bases, key));
         if (st.state != State::Follows)
             out.emplace_back(std::move(st));
     }
@@ -613,24 +662,23 @@ BaseHashes bases_on_save(const DynamicPrintConfig &config, const Preset &parent,
     if (!parent.is_system)
         return out;
     const std::string vendor = parent.vendor ? parent.vendor->id : std::string();
-    for (const std::string &key : machine_gcode_keys()) {
-        const auto *user = config.option<ConfigOptionString>(key);
-        const auto *par  = parent.config.option<ConfigOptionString>(key);
-        if (user == nullptr || par == nullptr)
+    for (const std::string &key : gcode_keys(parent.type)) {
+        std::string user_text, parent_text;
+        if (!get_gcode(config, key, user_text) || !get_gcode(parent.config, key, parent_text))
             continue;
-        const std::string u = normalise(user->value);
-        const std::string p = normalise(par->value);
+        const std::string u = normalise(user_text);
+        const std::string p = normalise(parent_text);
         if (u == p)
             continue; // not stored: follows the parent
-        const auto *src = source_config ? source_config->option<ConfigOptionString>(key) : nullptr;
-        if (src != nullptr && normalise(src->value) == p) {
+        std::string src;
+        if (source_config != nullptr && get_gcode(*source_config, key, src) && normalise(src) == p) {
             // The field becomes an override now: the edit started from the parent's current text.
             if (line_similarity(u, p) >= CUSTOM_THRESHOLD)
                 out[key] = text_hash(p);
             continue;
         }
         const std::string old_hash = base_of(&source_bases, key);
-        const FieldStatus st       = classify(key, user->value, par->value, history.texts(vendor, parent.name, key), old_hash);
+        const FieldStatus st       = classify(key, user_text, parent_text, history.texts(vendor, parent.name, key), old_hash);
         if (st.state == State::UpToDate)
             out[key] = text_hash(p);
         else if (st.state == State::UpdateAvailable && !old_hash.empty())
@@ -666,8 +714,9 @@ std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &
         for (const FieldStatus &st : check_config(preset.config, *parent, history, &preset.gcode_bases)) {
             std::string new_value;
             LoadEvent   ev;
-            ev.printer = preset.name;
-            ev.key     = st.key;
+            ev.printer  = preset.name;
+            ev.key      = st.key;
+            ev.filament = parent->type == Preset::TYPE_FILAMENT;
             if (st.state == State::Stale) {
                 new_value = st.parent_text;
                 ev.kind   = LoadEvent::Kind::Followed;
@@ -681,13 +730,225 @@ std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &
                                            << " changed lines of " << parent->name << " (automatic, clean merge)";
             } else
                 continue;
-            if (edited.name == preset.name && edited.config.has(st.key) && edited.config.opt_string(st.key) == st.user_text)
-                edited.config.set_key_value(st.key, new ConfigOptionString(new_value));
-            preset.config.set_key_value(st.key, new ConfigOptionString(new_value));
+            std::string edited_text;
+            if (edited.name == preset.name && get_gcode(edited.config, st.key, edited_text) && edited_text == st.user_text)
+                set_gcode(edited.config, st.key, new_value);
+            set_gcode(preset.config, st.key, new_value);
             events.emplace_back(std::move(ev));
         }
     }
     return events;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Detached printers
+
+bool is_detached(const PresetCollection &printers, const Preset &preset)
+{
+    return preset.type == Preset::TYPE_PRINTER && preset.is_user() && !preset.is_default && printers.get_preset_parent(preset) == nullptr;
+}
+
+namespace {
+
+// The best similarity of user (normalised, not empty) to any of texts, with a cache per text.
+double best_similarity(const std::string &user, const Ids &iu, Interner &in, const std::vector<std::string> &texts,
+                       std::unordered_map<std::string, double> &cache)
+{
+    double best = 0.;
+    for (const std::string &t : texts) {
+        auto it = cache.find(t);
+        if (it == cache.end()) {
+            double sim = 0.;
+            if (t == user)
+                sim = 1.;
+            else {
+                const Ids ic = in(t);
+                // Below the threshold the exact value does not matter: the bound is enough.
+                const double bound = ratio(common_bound(iu, ic), iu.size(), ic.size());
+                sim = bound < CUSTOM_THRESHOLD ? bound : ratio(lcs_length(iu, ic), iu.size(), ic.size());
+            }
+            it = cache.emplace(t, sim).first;
+        }
+        best = std::max(best, it->second);
+        if (best >= 1.)
+            break;
+    }
+    return best;
+}
+
+std::string config_string(const DynamicPrintConfig &config, const std::string &key)
+{
+    const auto *opt = config.option<ConfigOptionString>(key);
+    return opt ? opt->value : std::string();
+}
+
+bool same_option(const DynamicPrintConfig &a, const DynamicPrintConfig &b, const std::string &key)
+{
+    const ConfigOption *oa = a.option(key), *ob = b.option(key);
+    return oa != nullptr && ob != nullptr && *oa == *ob;
+}
+
+// "<name> ..." or "<name>": printer_model as Create Printer writes it, "<vendor> <model>".
+bool begins_with_word(const std::string &text, const std::string &word)
+{
+    return !word.empty() && text.size() >= word.size() && text.compare(0, word.size(), word) == 0 &&
+           (text.size() == word.size() || text[word.size()] == ' ');
+}
+
+// The settings compared when two candidates tie: everything but the G-code and the names.
+size_t other_differences(const DynamicPrintConfig &config, const DynamicPrintConfig &candidate)
+{
+    static const std::set<std::string> skip = {"inherits", "printer_settings_id", "printer_model", "printer_variant", "nozzle_diameter",
+                                               "print_settings_id", "filament_settings_id"};
+    size_t n = 0;
+    for (const std::string &key : config.diff(candidate)) {
+        if (skip.count(key) ||
+            std::find(machine_gcode_keys().begin(), machine_gcode_keys().end(), key) != machine_gcode_keys().end())
+            continue;
+        ++n;
+    }
+    return n;
+}
+
+} // namespace
+
+std::vector<AttachCandidate> attach_candidates(const PresetCollection &printers, const DynamicPrintConfig &config, const History &history)
+{
+    std::vector<AttachCandidate> out;
+    // The copy's G-code fields worth comparing: not empty.
+    struct Field
+    {
+        std::string key;
+        std::string text; // normalised
+        Ids         ids;
+        std::unordered_map<std::string, double> cache;
+    };
+    Interner           in;
+    std::vector<Field> fields;
+    for (const std::string &key : machine_gcode_keys()) {
+        std::string text;
+        if (!get_gcode(config, key, text))
+            continue;
+        Field f;
+        f.key  = key;
+        f.text = normalise(text);
+        if (f.text.empty())
+            continue;
+        f.ids = in(f.text);
+        fields.emplace_back(std::move(f));
+    }
+    if (fields.empty())
+        return out;
+
+    const std::string model = config_string(config, "printer_model");
+    auto score = [&](const Preset &sys) {
+        AttachCandidate c;
+        c.preset = &sys;
+        c.fields = fields.size();
+        const std::string vendor = sys.vendor ? sys.vendor->id : std::string();
+        double sum = 0.;
+        for (Field &f : fields) {
+            std::string current;
+            std::vector<std::string> texts = history.texts(vendor, sys.name, f.key);
+            if (get_gcode(sys.config, f.key, current)) {
+                current = normalise(current);
+                if (f.text == current)
+                    ++c.equal_fields;
+                else if (std::find(texts.begin(), texts.end(), f.text) != texts.end())
+                    ++c.stale_fields;
+                texts.push_back(current);
+            }
+            sum += texts.empty() ? 0. : best_similarity(f.text, f.ids, in, texts, f.cache);
+        }
+        c.score = sum / double(fields.size());
+        return c;
+    };
+    auto finish = [&](std::vector<AttachCandidate> &list) {
+        for (AttachCandidate &c : list) {
+            c.same_model   = !model.empty() && config_string(c.preset->config, "printer_model") == model;
+            c.same_nozzle  = same_option(config, c.preset->config, "nozzle_diameter");
+            c.same_variant = same_option(config, c.preset->config, "printer_variant");
+            c.other_diffs  = other_differences(config, c.preset->config);
+        }
+        std::stable_sort(list.begin(), list.end(), [](const AttachCandidate &a, const AttachCandidate &b) {
+            if (std::abs(a.score - b.score) > 1e-9)
+                return a.score > b.score;
+            if (a.same_model != b.same_model)
+                return a.same_model;
+            if (a.same_nozzle != b.same_nozzle)
+                return a.same_nozzle;
+            if (a.same_variant != b.same_variant)
+                return a.same_variant;
+            if (a.other_diffs != b.other_diffs)
+                return a.other_diffs < b.other_diffs;
+            return a.preset->name < b.preset->name;
+        });
+    };
+    // System printers only: never a template (Create Printer's own vendor) or a default.
+    auto eligible = [](const Preset &p) {
+        return p.is_system && !p.is_default && p.type == Preset::TYPE_PRINTER && !(p.vendor && p.vendor->id == "Template");
+    };
+
+    // 1. The same printer model.
+    std::set<std::string> vendors;
+    if (!model.empty())
+        for (const Preset &p : printers)
+            if (eligible(p) && config_string(p.config, "printer_model") == model) {
+                if (p.vendor != nullptr)
+                    vendors.insert(p.vendor->id);
+                AttachCandidate c = score(p);
+                if (c.score >= CUSTOM_THRESHOLD)
+                    out.emplace_back(std::move(c));
+            }
+    if (out.empty() && !model.empty()) {
+        // 2. The same vendor: of the same-model printers, or named at the start of printer_model.
+        for (const Preset &p : printers)
+            if (eligible(p) && p.vendor != nullptr && (begins_with_word(model, p.vendor->name) || begins_with_word(model, p.vendor->id)))
+                vendors.insert(p.vendor->id);
+        for (const Preset &p : printers)
+            if (eligible(p) && p.vendor != nullptr && vendors.count(p.vendor->id) && config_string(p.config, "printer_model") != model) {
+                AttachCandidate c = score(p);
+                if (c.score >= CUSTOM_THRESHOLD)
+                    out.emplace_back(std::move(c));
+            }
+    }
+    finish(out);
+    return out;
+}
+
+size_t tied_count(const std::vector<AttachCandidate> &candidates)
+{
+    if (candidates.empty())
+        return 0;
+    const AttachCandidate &first = candidates.front();
+    size_t n = 1;
+    while (n < candidates.size()) {
+        const AttachCandidate &c = candidates[n];
+        if (std::abs(c.score - first.score) > 1e-9 || c.same_model != first.same_model || c.same_nozzle != first.same_nozzle ||
+            c.same_variant != first.same_variant || c.other_diffs != first.other_diffs)
+            break;
+        ++n;
+    }
+    return n;
+}
+
+std::vector<std::string> link_to_system(DynamicPrintConfig &config, const Preset &system_printer, const History &history)
+{
+    std::vector<std::string> followed;
+    config.set_key_value("inherits", new ConfigOptionString(system_printer.name));
+    const std::string vendor = system_printer.vendor ? system_printer.vendor->id : std::string();
+    for (const std::string &key : machine_gcode_keys()) {
+        std::string user, current;
+        if (!get_gcode(config, key, user) || !get_gcode(system_printer.config, key, current) || user == current)
+            continue;
+        const std::vector<std::string> texts = history.texts(vendor, system_printer.name, key);
+        const std::string              u     = normalise(user);
+        if (u != normalise(current) && std::find(texts.begin(), texts.end(), u) == texts.end())
+            continue; // edited (or custom): kept as it is
+        set_gcode(config, key, current);
+        followed.push_back(key);
+    }
+    return followed;
 }
 
 } // namespace GcodeSync

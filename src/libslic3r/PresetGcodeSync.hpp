@@ -15,6 +15,12 @@
 //   - Custom: resembles no text the parent shipped. Compare only, never merged.
 // Only the copy's current parent printer is searched (owner decision D12).
 //
+// PR 3: the filament G-code of copied filaments (filament start / end / change extrusion role
+// G-code) is classified and followed the same way against the system filament it inherits from
+// (D9). Detached printers (no "inherits": the Detach button, Create Printer, or a parent that is
+// gone) get a best-matching system printer offered to re-attach to (D8); attach_candidates(). They
+// are never re-parented without the user's click.
+//
 // The history of shipped texts comes from scripts/gen_gcode_history.py: resources/gcode_history/
 // <Vendor>.json.z (zlib JSON; a plain <Vendor>.json is read too). A second folder
 // (<datadir>/system/gcode_history) is merged in, so a profile update between releases can ship
@@ -38,6 +44,17 @@ namespace GcodeSync {
 
 // The machine G-code keys of a printer preset this module looks after.
 const std::vector<std::string> &machine_gcode_keys();
+// The filament G-code keys of a filament preset (PR 3). They are lists in the config (one value per
+// filament); only lists of one value are followed.
+const std::vector<std::string> &filament_gcode_keys();
+// The keys of a preset of this type (Preset::TYPE_PRINTER or TYPE_FILAMENT; empty for others).
+const std::vector<std::string> &gcode_keys(int preset_type);
+
+// The text of a G-code key: the string, or the single value of a one-value list. False when the
+// key is missing, of another type, or a list of more than one value.
+bool get_gcode(const DynamicPrintConfig &config, const std::string &key, std::string &out);
+// Sets the text of a G-code key, keeping its type (a list keeps one value).
+void set_gcode(DynamicPrintConfig &config, const std::string &key, const std::string &text);
 
 // CRLF to LF, trailing spaces / tabs removed from every line, trailing blank lines removed (so no
 // final newline). Matching is done on decoded config values, never on file bytes.
@@ -116,7 +133,8 @@ public:
     void add_search_dir(const std::string &dir);
     // Adds one vendor document (the JSON the generator writes). False when it does not parse.
     bool add_vendor_json(const std::string &vendor, const std::string &json_text);
-    // The printer's texts for the key, oldest first, normalised. Empty when unknown.
+    // The printer's (or filament's, PR 3) texts for the key, oldest first, normalised. Empty when
+    // unknown. A filament whose only text is the current one has no entry: that classifies the same.
     std::vector<std::string> texts(const std::string &vendor, const std::string &printer, const std::string &key) const;
 
     // The history the application uses: <resources>/gcode_history then <datadir>/system/gcode_history.
@@ -175,9 +193,9 @@ FieldStatus classify(const std::string &key, const std::string &user_text, const
 // G-code key -> text_hash of its base (Preset::gcode_bases, the .info lines "gcode_base_<key>").
 using BaseHashes = std::map<std::string, std::string>;
 
-// Every machine G-code field of a printer config against its system parent. Empty when the parent
-// is not a system preset. Fields that follow the parent are left out. bases: the preset's recorded
-// bases, if any.
+// Every machine G-code field of a printer config (or filament G-code field of a filament config,
+// by the parent's type) against its system parent. Empty when the parent is not a system preset.
+// Fields that follow the parent are left out. bases: the preset's recorded bases, if any.
 std::vector<FieldStatus> check_config(const DynamicPrintConfig &config, const Preset &parent, const History &history,
                                       const BaseHashes *bases = nullptr);
 
@@ -202,20 +220,58 @@ std::vector<FieldStatus> check_loaded_project(const PresetCollection &printers, 
 struct LoadEvent
 {
     enum class Kind { Followed, AutoMerged };
-    std::string printer;
+    std::string printer;  // the preset's name (a filament's with filament set)
     std::string key;
     Kind        kind = Kind::Followed;
+    bool        filament = false;
 };
 
 // "Keep mine" for (printer, key, parent's current text): such a field is never merged automatically.
 using KeptFn = std::function<bool(const std::string &printer, const std::string &key, const std::string &parent_text)>;
 
-// Run on the printer collection after the user presets are loaded: stale fields follow the
+// Run on the printer (or filament, PR 3) collection after the user presets are loaded: stale fields follow the
 // parent (D4); with auto_apply_clean, clean merges are applied too, except fields the user chose
 // to keep (is_kept). In memory only: no file is written. The edited copy of the selected preset is
 // kept in step when it holds the same text.
 std::vector<LoadEvent> apply_on_load(PresetCollection &printers, const History &history, bool auto_apply_clean,
                                      const KeptFn &is_kept = KeptFn());
+
+// ------------------------------------------------------------------------------------------------
+// Detached printers (PR 3, D8)
+
+// A user printer with no system parent: no "inherits" (detached, Create Printer), or one naming a
+// preset that is not loaded. Such a printer gets no G-code updates until it is linked again.
+bool is_detached(const PresetCollection &printers, const Preset &preset);
+
+struct AttachCandidate
+{
+    const Preset *preset       = nullptr;
+    double        score        = 0.;    // mean line similarity of the copy's non-empty G-code fields to this printer's texts
+    size_t        fields       = 0;     // the fields scored
+    bool          same_model   = false; // printer_model equal
+    bool          same_nozzle  = false; // nozzle_diameter equal
+    bool          same_variant = false; // printer_variant equal
+    size_t        other_diffs  = 0;     // other settings that differ
+    size_t        stale_fields = 0;     // fields equal to an earlier text of this printer: they follow it once linked
+    size_t        equal_fields = 0;     // fields equal to its current text: they drop out of the file at the next save
+};
+
+// System printers a detached printer could be linked to, best first, all with a score of at least
+// CUSTOM_THRESHOLD. Searched: system printers with the same printer_model; when none of them is
+// close enough, every system printer of the same vendor (the vendor of those printers, or the
+// vendor whose name begins the printer_model, as Create Printer names it: "<vendor> <model>").
+// Ranked by score, then same model, same nozzle diameter, same variant, fewest other differences.
+// Empty when nothing is close enough.
+std::vector<AttachCandidate> attach_candidates(const PresetCollection &printers, const DynamicPrintConfig &config, const History &history);
+// How many leading candidates are tied with the first (1 when the first is the clear best, 0 when
+// there are none). The user picks among tied ones; nothing picks for them.
+size_t tied_count(const std::vector<AttachCandidate> &candidates);
+
+// Links a detached printer's config to a system printer, as an edit of the config: "inherits" is
+// set, and fields that are an earlier text of that printer, unedited, take its current text (what
+// the next start would do anyway). Edited fields keep their text. Saving the printer then stores
+// only what differs from the system printer. Returns the keys that took the system text.
+std::vector<std::string> link_to_system(DynamicPrintConfig &config, const Preset &system_printer, const History &history);
 
 } // namespace GcodeSync
 } // namespace Slic3r
