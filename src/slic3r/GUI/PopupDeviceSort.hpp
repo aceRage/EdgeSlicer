@@ -109,5 +109,22 @@ inline DeviceSortMode device_sort_next_mode(DeviceSortMode m)
     }
 }
 
+// The model line under a printer's name in the picker ("printer_picker_show_model"): the printer
+// definition's display name without the maker prefix, "Bambu Lab X1 Carbon" -> "X1 Carbon". A name
+// that is only the prefix, or empty, gives "" (nothing is drawn).
+inline std::string short_model_name(const std::string &display_name)
+{
+    static const std::string prefix = "Bambu Lab ";
+    std::string s = display_name;
+    if (s.compare(0, prefix.size(), prefix) == 0) s.erase(0, prefix.size());
+    const size_t b = s.find_first_not_of(" \t");
+    if (b == std::string::npos) return std::string();
+    const size_t e = s.find_last_not_of(" \t");
+    return s.substr(b, e - b + 1);
+}
+
+// AppConfig value of the "show model" toggle: on unless it says "false"/"0" (empty = default on).
+inline bool picker_show_model_from_string(const std::string &s) { return !(s == "false" || s == "0"); }
+
 } // namespace GUI
 } // namespace Slic3r

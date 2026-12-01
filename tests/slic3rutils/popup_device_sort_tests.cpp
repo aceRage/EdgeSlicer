@@ -111,3 +111,24 @@ TEST_CASE("Model mode: natural name is the secondary key, dev_id last", "[PopupD
     CHECK(s[2].dev_id == "a");
     CHECK(s[3].dev_id == "b");
 }
+
+TEST_CASE("short_model_name drops the maker prefix", "[PopupDeviceSort]")
+{
+    CHECK(short_model_name("Bambu Lab X1 Carbon") == "X1 Carbon");
+    CHECK(short_model_name("Bambu Lab H2D") == "H2D");
+    CHECK(short_model_name("Bambu Lab A1 mini") == "A1 mini");
+    CHECK(short_model_name("Bambu Lab P3C") == "P3C");
+    CHECK(short_model_name("Some Other Printer") == "Some Other Printer");
+    CHECK(short_model_name("  H2S ") == "H2S");
+    CHECK(short_model_name("Bambu Lab ").empty());
+    CHECK(short_model_name("").empty());
+}
+
+TEST_CASE("picker_show_model_from_string defaults to on", "[PopupDeviceSort]")
+{
+    CHECK(picker_show_model_from_string(""));
+    CHECK(picker_show_model_from_string("true"));
+    CHECK(picker_show_model_from_string("1"));
+    CHECK_FALSE(picker_show_model_from_string("false"));
+    CHECK_FALSE(picker_show_model_from_string("0"));
+}

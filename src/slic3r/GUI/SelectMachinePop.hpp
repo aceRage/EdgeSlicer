@@ -83,6 +83,7 @@ private:
     bool        m_show_edit{false};
     bool        m_show_bind{false};
     bool        m_hover {false};
+    bool        m_show_model{false}; // model name under the printer name (app_config printer_picker_show_model)
 
 
     PrinterBindState   m_bind_state;
@@ -119,6 +120,8 @@ public:
     void show_printer_bind(bool show, PrinterBindState state);
     void show_edit_printer_name(bool show);
     void update_machine_info(MachineObject *info, bool is_my_devices = false);
+    // Draw each printer's model under its name; the row grows only as much as the second line needs.
+    void set_show_model(bool show);
     // The printer this (reused) panel shows right now; read at event time, never captured.
     MachineObject *machine_info() const { return m_info; }
 protected:
@@ -188,6 +191,8 @@ private:
     wxStaticText*                     m_refresh_link{nullptr};  // re-reads discovery and the account's printer list
     wxStaticText*                     m_sort_link{nullptr};     // "Sort: Name" in the My Device title; a click cycles the order
     DeviceSortMode                    m_sort_mode{DeviceSortMode::Name};
+    wxStaticText*                     m_model_link{nullptr};    // "Model: On/Off" in the Other Device title; a click toggles the model line
+    bool                              m_show_model{true};
     Label*                            m_ping_code_text{nullptr};
     wxStaticBitmap*                   m_img_ping_code{nullptr};
     wxBoxSizer *                      m_sizer_body{nullptr};
@@ -214,6 +219,8 @@ private:
     // Next order of the printer lists (PopupDeviceSort.hpp); saved as app_config "printer_picker_sort".
     void cycle_sort();
     void update_sort_link();
+    void toggle_show_model();
+    void update_model_link();
     // "Refresh printers": DeviceManager::refresh_printers, then redraw the lists when it is done.
     void on_refresh_printers();
 
@@ -235,7 +242,7 @@ private:
     void      update_user_devices();
     bool      search_for_printer(MachineObject* obj);
     void      on_dissmiss_win(wxCommandEvent &event);
-    wxWindow *create_title_panel(wxString text, bool with_sort = false);
+    wxWindow *create_title_panel(wxString text, bool with_sort = false, bool with_model_toggle = false);
 };
 
 class EditDevNameDialog : public DPIDialog
