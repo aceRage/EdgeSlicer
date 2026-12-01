@@ -1283,6 +1283,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginConfig.hpp
         plugin/PluginLoader.cpp
         plugin/PluginLoader.hpp
+        plugin/PluginDependencyLock.cpp
+        plugin/PluginDependencyLock.hpp
         plugin/PluginDescriptor.hpp
         plugin/PluginHooks.cpp
         plugin/PluginHooks.hpp

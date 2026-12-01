@@ -43,6 +43,8 @@ public:
     static void          set_execute_timeout_for_testing(int timeout_ms);
     static void          set_allow_env_overrides_for_testing(bool allow);
     static void          reset_spawn_count_for_testing();
+    // Tests: treat this plugin as having a window open (no GUI in tests); "" clears it.
+    static void          set_windowed_plugin_for_testing(const std::string& plugin_key);
     // Runs at the start of every worker job; a test throws from it to check containment (H2).
     static void          set_job_hook_for_testing(std::function<void()> hook);
     // D3 tests: rewrites every message read from the helper before validation (a hostile helper).

@@ -46,13 +46,19 @@ std::atomic<int>           g_execute_timeout_ms{k_default_timeout_ms};
 std::atomic<int>           g_event_timeout_ms{k_event_timeout_ms};
 std::atomic<std::uint64_t> g_spawn_count{0};
 std::atomic<std::uint64_t> g_next_generation{1};
-// At most this many helpers at once. One: the Windows AppContainer setup keeps a single grant
-// session per EdgeSlicer process (PluginSandboxWin.cpp, g_win), so a second live helper replaces
-// the first one's folder grants and its plugin storage stops being writable (owner hand test
-// 2026-11-29). More than one needs per-helper sandbox state first.
+// Helpers without open windows: at most this many at once. The Windows AppContainer setup keeps a
+// single grant session per EdgeSlicer process (PluginSandboxWin.cpp, g_win): only one helper's
+// folder grants are live at a time (Impl::granted), and the helper being used gets its grants
+// back when it is selected (select_slot_locked).
 constexpr std::size_t      k_max_helpers = 1;
+// Helpers whose plugin has a window or panel open are parked instead of stopped when another
+// plugin needs a helper (a slice with a pipeline plugin used to close the Dock Panel Demo panel,
+// owner hand test 2026-12-01). At most this many; past that the least recently used one stops.
+constexpr std::size_t      k_max_parked_helpers = 3;
 std::atomic<bool>          g_logged_fallback{false};
 std::function<void()>      g_job_hook_for_testing;
+std::mutex                 g_windowed_for_testing_mutex;
+std::string                g_windowed_for_testing;
 std::mutex                 g_job_hook_mutex;
 // Test seam (D3): rewrites every message read from the helper before it is validated, to play a
 // hostile or broken helper against the real parent code.
@@ -164,9 +170,10 @@ struct PluginHostClient::Impl
     std::deque<std::shared_ptr<Job>> queue;
     std::thread                      worker;
     // Helpers by plugin (2026-11-29, for the UI bridge). Each helper belongs to one plugin. At
-    // most k_max_helpers run (one today, see there); the least recently used one without open
-    // windows goes first, and lifecycle events never evict a plugin that has windows open
-    // (select_slot_locked). Under io_mutex. `cur` is the helper of the job being run
+    // most k_max_helpers run without open windows (one today, see there; least recently used
+    // goes first); helpers with windows are parked (up to k_max_parked_helpers) and get their
+    // grants back when selected; lifecycle events never start a helper while a plugin has
+    // windows open (select_slot_locked). Under io_mutex. `cur` is the helper of the job being run
     // (idle_slot between jobs).
     struct Slot
     {
@@ -182,6 +189,9 @@ struct PluginHostClient::Impl
     std::unordered_map<std::string, std::unique_ptr<Slot>> slots;
     Slot                                                   idle_slot;
     Slot*                                                  cur{&idle_slot};
+    // The helper whose OS folder grants are live (Windows keeps one grant session per process);
+    // nullptr when none. A live helper other than this one is parked.
+    Slot*                                                  granted{nullptr};
     std::unordered_set<std::string>  active;
     std::atomic<bool>                stopping{false};
     std::atomic<bool>                cancel_requested{false};
@@ -212,24 +222,52 @@ struct PluginHostClient::Impl
     // it returns false instead and the batch is dropped, so a listening plugin cannot close
     // another plugin's panel. Work the person asked for (a run, a slice, a load) always gets
     // its helper.
-    bool select_slot_locked(const std::string& plugin_key, bool background = false)
+    // A helper whose plugin has a window or panel open is parked (kept alive, grants handed
+    // on) rather than stopped, so a slice with a pipeline plugin no longer closes another
+    // plugin's panel (owner hand test 2026-12-01).
+    bool slot_has_windows(const std::string& key, const Slot& slot) const
+    {
+        if (!slot.host.valid())
+            return false;
+        {
+            std::lock_guard<std::mutex> lock(g_windowed_for_testing_mutex);
+            if (!g_windowed_for_testing.empty() && g_windowed_for_testing == key)
+                return true;
+        }
+        return PluginHostUi::hosted_window_count(key) > 0;
+    }
+
+    bool select_slot_locked(const std::string& plugin_key, bool background = false, bool evict = true)
     {
         auto it = slots.find(plugin_key);
-        if (it == slots.end()) {
-            if (background && slots.size() >= k_max_helpers) {
-                for (const auto& [key, slot] : slots)
-                    if (slot->host.valid() && PluginHostUi::hosted_window_count(key) > 0)
-                        return false;
-            }
-            while (slots.size() >= k_max_helpers) {
+        if (it == slots.end() && background && slots.size() >= k_max_helpers) {
+            for (const auto& [key, slot] : slots)
+                if (slot_has_windows(key, *slot))
+                    return false;
+        }
+        // The other helpers, least recently used first: those without windows go while the
+        // target plus them would exceed k_max_helpers, those with windows (parked) only past
+        // k_max_parked_helpers.
+        const bool target_windowed = it != slots.end() && slot_has_windows(it->first, *it->second);
+        for (int pass = 0; evict && pass < 2; ++pass) {
+            for (;;) {
+                std::size_t plain = target_windowed ? 0 : 1, windowed = target_windowed ? 1 : 0;
+                for (const auto& [key, slot] : slots) {
+                    if (key == plugin_key)
+                        continue;
+                    if (slot_has_windows(key, *slot))
+                        ++windowed;
+                    else
+                        ++plain;
+                }
+                if (pass == 0 ? plain <= k_max_helpers : windowed <= k_max_parked_helpers)
+                    break;
                 auto victim = slots.end();
-                for (int pass = 0; pass < 2 && victim == slots.end(); ++pass) {
-                    for (auto s = slots.begin(); s != slots.end(); ++s) {
-                        if (pass == 0 && PluginHostUi::hosted_window_count(s->first) > 0)
-                            continue;
-                        if (victim == slots.end() || s->second->last_used < victim->second->last_used)
-                            victim = s;
-                    }
+                for (auto s = slots.begin(); s != slots.end(); ++s) {
+                    if (s->first == plugin_key || slot_has_windows(s->first, *s->second) != (pass == 1))
+                        continue;
+                    if (victim == slots.end() || s->second->last_used < victim->second->last_used)
+                        victim = s;
                 }
                 if (victim == slots.end())
                     break;
@@ -237,12 +275,28 @@ struct PluginHostClient::Impl
                 reset_child_locked();
                 slots.erase(victim);
             }
+        }
+        it = slots.find(plugin_key);
+        if (it == slots.end()) {
             auto slot        = std::make_unique<Slot>();
             slot->plugin_key = plugin_key;
             it               = slots.emplace(plugin_key, std::move(slot)).first;
         }
         cur            = it->second.get();
         cur->last_used = std::chrono::steady_clock::now();
+        // A parked helper (still running, its grants handed to another helper since) gets its
+        // folder grants back before it does anything.
+        if (cur->host.valid() && granted != cur) {
+            granted = nullptr;
+            std::string why;
+            if (regrant_host_sandbox(cur->sandbox_spec, why)) {
+                granted = cur;
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << plugin_key << " could not get its sandbox grants back (" << why
+                                           << "); it is restarted";
+                reset_child_locked();
+            }
+        }
         live_pid.store(cur->host.valid() ? cur->host.pid : 0, std::memory_order_release);
 #ifdef _WIN32
         live_process.store(cur->host.valid() ? cur->host.process : nullptr, std::memory_order_release);
@@ -429,10 +483,14 @@ struct PluginHostClient::Impl
         }
 #endif
 
+        // A spawn replaces whichever helper's grants were live (that helper, if still running,
+        // is parked from now on).
+        granted = nullptr;
         if (!spawn_host(cur->host, spec, error)) {
             error = "The plugin helper (edge-plugin-host) could not start, so the plugin did not run: " + error;
             return false;
         }
+        granted = cur;
         g_spawn_count.fetch_add(1, std::memory_order_relaxed);
         cur->generation = g_next_generation.fetch_add(1, std::memory_order_relaxed);
         live_pid.store(cur->host.pid, std::memory_order_release);
@@ -505,13 +563,24 @@ struct PluginHostClient::Impl
 #endif
         if (cur->host.valid()) {
             kill_host(cur->host);
-            close_host(cur->host);
+            // A parked helper's grants were already handed on: leave the live session alone.
+            if (granted == cur)
+                close_host(cur->host);
+            else
+                close_host_keep_grants(cur->host);
         }
+        if (granted == cur)
+            granted = nullptr;
         cur->loaded.clear();
         // The windows this helper opened have no Python object any more: close them (on the UI
         // thread; their on_close cannot run). Their queued UI events are dropped at send time.
-        if (cur->generation != 0 && !cur->plugin_key.empty())
+        if (cur->generation != 0 && !cur->plugin_key.empty()) {
+            const std::size_t open = PluginHostUi::hosted_window_count(cur->plugin_key);
+            if (open > 0)
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << cur->plugin_key << " stopped; its " << open
+                                           << " window(s) close with it";
             PluginHostUi::close_hosted_windows(cur->plugin_key, cur->generation);
+        }
         cur->generation = 0;
     }
 
@@ -707,7 +776,7 @@ struct PluginHostClient::Impl
         const auto existing = slots.find(job.plugin_key);
         if (existing == slots.end())
             return;
-        select_slot_locked(job.plugin_key);
+        select_slot_locked(job.plugin_key, /*background=*/false, /*evict=*/false);
         cur->loaded.erase(job.plugin_key);
         struct DropSlot
         {
@@ -1234,6 +1303,12 @@ void PluginHostClient::set_execute_timeout_for_testing(int timeout_ms)
 void PluginHostClient::set_allow_env_overrides_for_testing(bool allow) { set_allow_helper_env_overrides_for_testing(allow); }
 
 void PluginHostClient::reset_spawn_count_for_testing() { g_spawn_count.store(0, std::memory_order_release); }
+
+void PluginHostClient::set_windowed_plugin_for_testing(const std::string& plugin_key)
+{
+    std::lock_guard<std::mutex> lock(g_windowed_for_testing_mutex);
+    g_windowed_for_testing = plugin_key;
+}
 
 void PluginHostClient::set_job_hook_for_testing(std::function<void()> hook)
 {
