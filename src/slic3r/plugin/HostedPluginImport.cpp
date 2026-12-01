@@ -2,6 +2,7 @@
 
 #include "PluginDescriptor.hpp"
 #include "PluginFsUtils.hpp"
+#include "PluginDependencyLock.hpp"
 #include "PluginLoader.hpp"
 #include "PluginManager.hpp"
 #include "PluginPreferences.hpp"
@@ -237,10 +238,11 @@ bool load_hosted(const PluginDescriptor&                          descriptor,
             return false;
         }
 
-        // Dependencies are wheels only, pinned and hashed (H6): installing them runs no plugin code.
+        // Dependencies are wheels only, pinned and hashed (H6), or resolved to that with the
+        // person's OK (PluginDependencyLock): installing them runs no plugin code.
         if (!skip_deps && !descriptor.dependencies.empty()) {
             std::string pkg_error;
-            if (!plugin_loader::install_packages(descriptor.dependencies, pkg_error)) {
+            if (!plugin_deps::install_plugin_dependencies(descriptor, pkg_error)) {
                 error = GUI::format(_u8L("Failed to install plugin dependencies: %1%"), pkg_error);
                 return false;
             }

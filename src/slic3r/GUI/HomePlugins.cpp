@@ -10,6 +10,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "slic3r/Utils/HomePluginsLogic.hpp"
 #include "slic3r/plugin/HostedPluginImport.hpp"
+#include "slic3r/plugin/PluginDependencyLock.hpp"
 #include "slic3r/plugin/PluginDescriptor.hpp"
 #include "slic3r/plugin/PluginFsUtils.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
@@ -277,6 +278,10 @@ void HomePlugins::toggle(const std::string& key, bool enable)
 {
     PluginManager& mgr = PluginManager::instance();
     if (enable) {
+#ifdef EDGE_PYTHON_PLUGINS
+        // Enabling again reviews Python packages the person declined before.
+        plugin_deps::forget_declined(key);
+#endif
         mgr.load_plugin(key);
         send_state();
         return;
@@ -310,6 +315,10 @@ void HomePlugins::reload(const std::string& key, bool clear)
     PluginManager& mgr = PluginManager::instance();
     if (mgr.is_plugin_loaded(key) || mgr.is_plugin_load_in_progress(key))
         mgr.unload_plugin(key);
+#ifdef EDGE_PYTHON_PLUGINS
+    if (clear)
+        plugin_deps::forget_declined(key);
+#endif
     mgr.load_plugin(key, /*skip_deps=*/!clear);
     send_state();
 }

@@ -1,4 +1,5 @@
 #include "PluginLoader.hpp"
+#include "PluginDependencyLock.hpp"
 
 // plugin_loader fills and tears down a Plugin, so it needs the complete type. The
 // declaration lives with the registry that owns it; the dependency is .cpp-only, so the
@@ -675,6 +676,17 @@ std::vector<std::string> uv_install_args(const std::string& python_executable,
             "--index-url",   "https://pypi.org/simple", "-r",          requirements_file};
 }
 
+std::vector<std::string> uv_compile_args(const std::string& python_executable,
+                                         const std::string& requirements_file,
+                                         const std::string& output_file)
+{
+    return {"pip",           "compile",          "--no-config",       "--python",
+            python_executable, "--no-python-downloads", "--only-binary", ":all:",
+            "--no-build",    "--generate-hashes", "--no-header",      "--no-annotate",
+            "--index-url",   "https://pypi.org/simple", "--quiet",     "-o",
+            output_file,     requirements_file};
+}
+
 namespace {
 
 bool is_sha256_hash_option(const std::string& token)
@@ -918,7 +930,7 @@ bool load(const PluginDescriptor&                          descriptor,
 
     if (!skip_deps) {
         std::string pkg_install_error;
-        if (!install_packages(descriptor.dependencies, pkg_install_error)) {
+        if (!plugin_deps::install_plugin_dependencies(descriptor, pkg_install_error)) {
             error = GUI::format(_u8L("Failed to install plugin dependencies: %1%"), pkg_install_error);
             return false;
         }
@@ -1119,6 +1131,91 @@ bool refuse_new_startup_hooks(const std::string& target_dir, const std::vector<s
     return false;
 }
 
+bool run_uv(const std::vector<std::string>& args, const boost::filesystem::path& cwd, const std::string& what, std::string& error)
+{
+    const std::string uv_path = PythonInterpreter::bundled_uv_path();
+    if (uv_path.empty()) {
+        error = "Bundled uv executable not found. Python package installation is unavailable.";
+        return false;
+    }
+    try {
+        namespace process = boost::process;
+
+        process::ipstream    std_err;
+        process::environment uv_env = uv_child_environment();
+        process::child       child(uv_path, process::args(args), uv_env, process::start_dir(cwd),
+#ifdef _WIN32
+                             // uv.exe (and the python.exe it spawns) are console-subsystem programs.
+                             // OrcaSlicer is a GUI app with no console of its own, so without this flag
+                             // Windows allocates a fresh console window for the child that flashes on
+                             // screen during startup plugin loading. Matches ProcessRunner/MediaPlayCtrl.
+                             process::windows::create_no_window,
+#endif
+                             process::std_err > std_err);
+
+        std::string err_output;
+        std::thread stderr_reader([&std_err, &err_output]() {
+            std::string line;
+            while (std::getline(std_err, line)) {
+                err_output += line + '\n';
+            }
+        });
+
+        // Wait up to 120 seconds for package install to complete.
+        //
+        // NOTE: we poll child.running() instead of calling child.wait_for().
+        // On macOS (which lacks sigtimedwait) boost.process v1 implements the
+        // timed waits with a sigwait()-based fallback that deadlocks inside a
+        // multi-threaded process: SIGCHLD is delivered to an arbitrary thread
+        // and consumed by an async handler, so the worker thread's sigwait()
+        // never returns and the timeout never fires — the plugin load hangs
+        // forever (the "Loading" status never clears). child.running() uses
+        // waitpid(WNOHANG), which behaves correctly on every platform.
+        // (boost.process v2, in Boost >= 1.86, implements timed waits via Asio
+        // and is unaffected — revisit this when the bundled Boost is upgraded.)
+        constexpr auto kInstallTimeout = std::chrono::seconds(120);
+        const auto     deadline        = std::chrono::steady_clock::now() + kInstallTimeout;
+
+        std::error_code run_ec;
+        while (child.running(run_ec)) {
+            if (run_ec) {
+                stderr_reader.join();
+                error = "Failed to query uv process status: " + run_ec.message();
+                BOOST_LOG_TRIVIAL(error) << error;
+                return false;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                std::error_code term_ec;
+                child.terminate(term_ec);
+                child.wait(term_ec);
+                stderr_reader.join();
+                error = what + " timed out after 120s";
+                BOOST_LOG_TRIVIAL(error) << error;
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        stderr_reader.join();
+
+        const int exit_code = child.exit_code();
+        if (exit_code != 0) {
+            if (!err_output.empty())
+                error = what + " failed (exit code " + std::to_string(exit_code) + "): " + err_output;
+            else
+                error = what + " failed with exit code " + std::to_string(exit_code);
+            BOOST_LOG_TRIVIAL(error) << error;
+            return false;
+        }
+
+        return true;
+    } catch (const std::exception& ex) {
+        error = std::string("Failed to run uv: ") + ex.what();
+        BOOST_LOG_TRIVIAL(error) << error;
+        return false;
+    }
+}
+
+
 bool install_packages(const std::vector<std::string>& pkgs, std::string& error)
 {
     if (pkgs.empty())
@@ -1200,87 +1297,15 @@ bool install_packages(const std::vector<std::string>& pkgs, std::string& error)
     }
     const std::vector<std::string> args = uv_install_args(python_executable, target_dir, requirements_file.string());
 
-    try {
-        namespace process = boost::process;
-
-        process::ipstream    std_err;
-        process::environment uv_env = uv_child_environment();
-        process::child       child(uv_path, process::args(args), uv_env, process::start_dir(uv_cwd.p),
-#ifdef _WIN32
-                             // uv.exe (and the python.exe it spawns) are console-subsystem programs.
-                             // OrcaSlicer is a GUI app with no console of its own, so without this flag
-                             // Windows allocates a fresh console window for the child that flashes on
-                             // screen during startup plugin loading. Matches ProcessRunner/MediaPlayCtrl.
-                             process::windows::create_no_window,
-#endif
-                             process::std_err > std_err);
-
-        std::string err_output;
-        std::thread stderr_reader([&std_err, &err_output]() {
-            std::string line;
-            while (std::getline(std_err, line)) {
-                err_output += line + '\n';
-            }
-        });
-
-        // Wait up to 120 seconds for package install to complete.
-        //
-        // NOTE: we poll child.running() instead of calling child.wait_for().
-        // On macOS (which lacks sigtimedwait) boost.process v1 implements the
-        // timed waits with a sigwait()-based fallback that deadlocks inside a
-        // multi-threaded process: SIGCHLD is delivered to an arbitrary thread
-        // and consumed by an async handler, so the worker thread's sigwait()
-        // never returns and the timeout never fires — the plugin load hangs
-        // forever (the "Loading" status never clears). child.running() uses
-        // waitpid(WNOHANG), which behaves correctly on every platform.
-        // (boost.process v2, in Boost >= 1.86, implements timed waits via Asio
-        // and is unaffected — revisit this when the bundled Boost is upgraded.)
-        constexpr auto kInstallTimeout = std::chrono::seconds(120);
-        const auto     deadline        = std::chrono::steady_clock::now() + kInstallTimeout;
-
-        std::error_code run_ec;
-        while (child.running(run_ec)) {
-            if (run_ec) {
-                stderr_reader.join();
-                error = "Failed to query uv process status: " + run_ec.message();
-                BOOST_LOG_TRIVIAL(error) << error;
-                return false;
-            }
-            if (std::chrono::steady_clock::now() >= deadline) {
-                std::error_code term_ec;
-                child.terminate(term_ec);
-                child.wait(term_ec);
-                stderr_reader.join();
-                error = "uv pip install timed out after 120s";
-                BOOST_LOG_TRIVIAL(error) << error;
-                return false;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-        stderr_reader.join();
-
-        const int exit_code = child.exit_code();
-        if (exit_code != 0) {
-            if (!err_output.empty())
-                error = "uv pip install failed (exit code " + std::to_string(exit_code) + "): " + err_output;
-            else
-                error = "uv pip install failed with exit code " + std::to_string(exit_code);
-            BOOST_LOG_TRIVIAL(error) << error;
-            return false;
-        }
-
-        if (!refuse_new_startup_hooks(target_dir, hooks_before, error)) {
-            BOOST_LOG_TRIVIAL(error) << error;
-            return false;
-        }
-
-        BOOST_LOG_TRIVIAL(info) << "Python packages installed successfully";
-        return true;
-    } catch (const std::exception& ex) {
-        error = std::string("Failed to run uv: ") + ex.what();
+    if (!run_uv(args, uv_cwd.p, "uv pip install", error))
+        return false;
+    if (!refuse_new_startup_hooks(target_dir, hooks_before, error)) {
         BOOST_LOG_TRIVIAL(error) << error;
         return false;
     }
+
+    BOOST_LOG_TRIVIAL(info) << "Python packages installed successfully";
+    return true;
 }
 
 bool inspect_local_plugin_package(const boost::filesystem::path& filepath,
