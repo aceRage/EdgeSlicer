@@ -26,6 +26,11 @@
 #include "Widgets/SpinInput.hpp"
 #include "Widgets/TextInput.hpp"
 
+#ifdef EDGE_PYTHON_PLUGINS
+// The styled button (Widgets/Button.hpp) of PluginConfigField; it lives at global scope.
+class Button;
+#endif
+
 #ifdef __WXMSW__
 #define wxMSW true
 #else
@@ -631,6 +636,36 @@ private:
 	std::vector<std::string>	m_values;
 	std::vector<wxWindow*>		m_controls;
 	bool						m_enabled{ true };
+};
+
+// GUIType::plugin_config (print / printer / filament *_plugin_config_overrides): a raw JSON document
+// nobody types by hand. The button opens PluginsConfigDialog for the capabilities the preset uses,
+// and the document it hands back becomes the field's value, through the ordinary Field value /
+// on_change_field path, so the row gets the usual dirty state and revert arrow and saving the
+// preset saves it. After Orca 2.5's PluginConfigField. Flag ON only.
+class PluginConfigField : public Field {
+	using Field::Field;
+public:
+	PluginConfigField(const ConfigOptionDef& opt, const t_config_option_key& id) : Field(opt, id) {}
+	PluginConfigField(wxWindow* parent, const ConfigOptionDef& opt, const t_config_option_key& id) : Field(parent, opt, id) {}
+	~PluginConfigField() {}
+
+	void			BUILD() override;
+	void			set_value(const boost::any& value, bool change_event = false) override;
+	boost::any&		get_value() override;
+	void			enable() override;
+	void			disable() override;
+	void			msw_rescale() override;
+	// The button is the whole field (the ColourPicker idiom).
+	wxWindow*		getWindow() override { return window; }
+
+private:
+	void			open_dialog();
+	void			update_button_label();
+
+	wxWindow*		window{ nullptr };  // == m_button
+	::Button*		m_button{ nullptr };
+	std::string		m_json;             // the option's raw text; "" when the preset overrides nothing
 };
 #endif
 

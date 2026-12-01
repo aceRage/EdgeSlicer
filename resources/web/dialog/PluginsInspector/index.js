@@ -68,13 +68,27 @@
     RenderConfig(plugin);
   }
 
-  function ApplyInspectorPlugin(plugin, tab) {
+  function ApplyInspectorPlugin(plugin, tab, capability) {
     pluginsById.clear();
     if (plugin && plugin.plugin_key) {
       pluginsById.set(plugin.plugin_key, plugin);
       selectedPluginId = plugin.plugin_key;
     } else {
       selectedPluginId = "";
+    }
+    // Opened from a capability's Config button on the plugin card: show that capability.
+    if (capability && capability.name && selectedPluginId) {
+      const name = String(capability.name);
+      const type = String(capability.type || "");
+      const found = GetConfigurableCapabilities(plugin).find((c) =>
+        String(c.name || "") === name && (!type || String(c.type_key || "") === type));
+      if (found && (found.name !== selectedCapabilityName || String(found.type_key || "") !== selectedCapabilityType)) {
+        configPluginId = selectedPluginId;
+        selectedCapabilityName = String(found.name);
+        selectedCapabilityType = String(found.type_key || "");
+        ClearCapabilityConfigView();
+        RequestCapabilityConfig();
+      }
     }
     if (tab === "config" || tab === "permissions")
       ActivateDetailTab(tab);
@@ -99,7 +113,7 @@ function HandleStudio(value) {
   if (!payload || typeof payload !== "object")
     return;
   if (payload.command === "inspector_plugin") {
-    ApplyInspectorPlugin(payload.data || {}, payload.tab);
+    ApplyInspectorPlugin(payload.data || {}, payload.tab, payload.capability);
   } else if (payload.command === "status_message") {
     ShowStatusMessage(String(payload.message || ""), String(payload.level || "info"));
   } else if (payload.command === "capability_config") {
@@ -159,6 +173,7 @@ function SafeJsonParse(value) {
   } catch (err) {
     return null;
   }
+}
 
 function PrunePermissionDraftBookkeeping(draft) {
   for (const [category, edits] of Object.entries(draft.edits || {})) {
@@ -857,7 +872,7 @@ function ApplyCapabilityConfig(payload) {
   if (html) {
     if (custom) {
       custom.hidden = false;
-      custom.srcdoc = BuildCustomConfigDocument(html, config, OrcaConfigContext(payload, "global"));
+      custom.srcdoc = BuildCustomConfigDocument(html, config, OrcaConfigContext(payload, "global"), payload.theme);
     }
     if (editor)
       editor.hidden = true;
