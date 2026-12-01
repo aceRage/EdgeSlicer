@@ -59,6 +59,9 @@ const Machine A1{ "Bambu Lab A1 0.4 nozzle", "0.20mm Standard @BBL A1", "Bambu P
 
 const double MULTIPLIER = 0.5;
 
+// The first line of the X1 / P1 change template's first flush block ({if flush_length_1 > 1}).
+const char *FLUSH_BLOCK = "; always use highest temperature to flush";
+
 // A distinct flush for every pair, so a mix-up shows.
 double matrix_volume(size_t from, size_t to) { return from == to ? 0. : 100. + 10. * double(from) + 5. * double(to); }
 
@@ -355,8 +358,11 @@ TEST_CASE("Tower-only flush: X1C moves the flush from the chute to the tower", "
         CHECK(after.changes == before.changes);
         // Every change fits on the tower here: the change G-code's flush blocks are gone.
         CHECK(after.chute_flushes == 0);
-        CHECK(lines_equal_to(off, "; FLUSH_START") > 0);
-        CHECK(lines_equal_to(on, "; FLUSH_START") == 0);
+        // The X1C template's flush blocks ({if flush_length_N > 1}) start with this line; its unconditional "; FLUSH_START"
+        // spillage block (M109 + G1 E2) stays at every change.
+        CHECK(lines_equal_to(off, FLUSH_BLOCK) > 0);
+        CHECK(lines_equal_to(on, FLUSH_BLOCK) == 0);
+        CHECK(lines_equal_to(on, "; FLUSH_START") < lines_equal_to(off, "; FLUSH_START"));
         CHECK(after.tower_volume > before.tower_volume + 0.9 * before.chute_volume);
         // The bigger purge makes a deeper tower.
         CHECK(on_print.wipe_tower_data().depth > off_print.wipe_tower_data().depth + 1.f);
@@ -386,7 +392,7 @@ TEST_CASE("Tower-only flush: the setting off leaves the X1C G-code as it was", "
     const std::string a = slice(a_print, a_model, absent, 2);
     const std::string b = slice(b_print, b_model, machine_config(X1C, 2, false), 2);
     CHECK(without_setting_lines(a) == without_setting_lines(b));
-    CHECK(lines_equal_to(b, "; FLUSH_START") > 0);
+    CHECK(lines_equal_to(b, FLUSH_BLOCK) > 0);
 }
 
 TEST_CASE("Tower-only flush: the tower estimate grows with the flush", "[TowerOnlyFlush]")
