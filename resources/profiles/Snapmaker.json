@@ -1,6 +1,6 @@
 {
   "name": "Snapmaker",
-  "version": "02.03.03.20",
+  "version": "02.03.03.21",
   "force_update": "0",
   "description": "Snapmaker configurations",
   "machine_model_list": [
@@ -2457,6 +2457,10 @@
     {
       "name": "Snapmaker U1 (0.4 nozzle)",
       "sub_path": "machine/Snapmaker U1 (0.4 nozzle).json"
+    },
+    {
+      "name": "Snapmaker U1 (0.4 nozzle) multiACE",
+      "sub_path": "machine/Snapmaker U1 (0.4 nozzle) multiACE.json"
     },
     {
       "name": "Snapmaker U1 (0.2 nozzle)",

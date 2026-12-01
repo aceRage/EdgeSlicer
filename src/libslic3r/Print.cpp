@@ -3764,6 +3764,22 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return error;
     }
 
+    // U1 multiACE (docs/wiki/U1-multiACE.md): the printer feeds tools T4 and up into whichever head it picks, so each tool must
+    // exist in the printer preset's tool list, and every head must carry the same nozzle size (the line widths are cut for one).
+    if (const size_t tools = virtual_tool_count(m_config); tools > 0) {
+        for (unsigned int filament : extruders)
+            if (filament >= tools)
+                // TRN %1% is a filament number, %2% the number of tools the printer has, %3% the last tool (T19).
+                return { Slic3r::format(_u8L("Filament %1% has no tool on this printer: its profile has %2% tools (T0 to T%3%). "
+                                             "Print with at most %2% filaments."),
+                                        filament + 1, tools, tools - 1) };
+        const std::vector<double> &sizes = m_config.nozzle_diameter.values;
+        if (std::any_of(sizes.begin(), sizes.end(), [&sizes](double d) { return std::abs(d - sizes.front()) > EPSILON; }))
+            return { _u8L("Tools T4 and up can print on any head, so this printer profile needs the same nozzle size on every head. "
+                          "Set all heads to one size, or use the printer profile without multiACE."),
+                     nullptr, "nozzle_diameter" };
+    }
+
     // Per-nozzle process P8: a tool that prints and has no process for its nozzle size (the plate's is made for another
     // size, and the printer has no system process for this one) is refused, naming the tool.
     if (!m_config.nozzle_process_missing.values.empty())
@@ -8703,11 +8719,34 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     std::vector<float> flush_matrix(cast<float>(m_config.flush_volumes_matrix.values));
 
     // BBS
-    const unsigned int number_of_extruders = (unsigned int)(sqrt(flush_matrix.size()) + EPSILON);
+    unsigned int number_of_extruders = (unsigned int)(sqrt(flush_matrix.size()) + EPSILON);
     // Extract purging volumes for each extruder pair:
     std::vector<std::vector<float>> wipe_volumes;
     for (unsigned int i = 0; i<number_of_extruders; ++i)
         wipe_volumes.push_back(std::vector<float>(flush_matrix.begin()+i*number_of_extruders, flush_matrix.begin()+(i+1)*number_of_extruders));
+    // U1 multiACE: a plate with more filaments than its square flush matrix has rows (the CLI keeps the 4 x 4 default when
+    // no colours are given; a project saved before filaments were added) printed tools past the matrix: the tower was set up
+    // for that many tools only and read past its filament table (a crash with T4+ on a U1). Grow the matrix to the filament
+    // count; a missing pair takes the largest volume the matrix has (Type 2 tool changers replace it with prime_volume below).
+    // A matrix with a row per filament, and Bambu Studio's one matrix per nozzle, are left as they are.
+    if (const unsigned int filament_count = (unsigned int) std::max(m_config.filament_diameter.size(), m_config.filament_colour.size());
+        filament_count > number_of_extruders && !flush_matrix_layout(flush_matrix.size(), m_config.nozzle_diameter.size()).per_nozzle()) {
+        float fill = 0.f;
+        for (const std::vector<float> &row : wipe_volumes)
+            for (float v : row)
+                fill = std::max(fill, v);
+        if (fill <= 0.f)
+            fill = float(m_config.prime_volume.value);
+        BOOST_LOG_TRIVIAL(warning) << "Wipe tower: flush_volumes_matrix has " << number_of_extruders << " rows for " << filament_count
+                                   << " filaments; the missing pairs use " << fill << " mm3";
+        for (std::vector<float> &row : wipe_volumes)
+            row.resize(filament_count, fill);
+        for (unsigned int i = number_of_extruders; i < filament_count; ++i) {
+            wipe_volumes.emplace_back(filament_count, fill);
+            wipe_volumes.back()[i] = 0.f;
+        }
+        number_of_extruders = filament_count;
+    }
 
     // Orca #12781: the tower generator follows wipe_tower_type (always Type1 on Bambu Lab printers).
     const bool bUseWipeTower2 = this->wipe_tower_type() == WipeTowerType::Type2;

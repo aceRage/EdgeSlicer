@@ -53,6 +53,7 @@ add_executable(${_TEST_NAME}_tests
 	test_flush_by_nozzle_held.cpp
 	test_wipe_tower_data.cpp
 	test_object_prime_towers.cpp
+	test_u1_multiace.cpp
 	test_nozzle_process_gcode.cpp
 	test_tool_slots_gcode.cpp
 	test_nozzle_widths_gcode.cpp

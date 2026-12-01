@@ -40,6 +40,7 @@ These areas are custom to EdgeSlicer (or heavily extended here). Each page follo
 | [Paint depth](Paint-depth) | Bound painted multi-material claims by walls or distance |
 | [Split by painted colour](Split-by-painted-colour) | Painted regions → separate parts |
 | [Spool Manager (Spoolman)](Spool-Manager) | Inventory, slot bindings, usage deduction |
+| [Snapmaker U1 with multiACE](U1-multiACE) | Up to 20 filaments on the U1: the multiACE printer profile, setup and limits |
 
 ### Assembly and modeling
 

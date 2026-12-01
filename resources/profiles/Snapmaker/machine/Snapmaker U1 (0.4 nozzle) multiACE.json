@@ -1,0 +1,33 @@
+{
+    "type": "machine",
+    "setting_id": "SM_U1_MULTIACE",
+    "name": "Snapmaker U1 (0.4 nozzle) multiACE",
+    "from": "system",
+    "instantiation": "true",
+    "inherits": "Snapmaker U1 (0.4 nozzle)",
+    "printer_model": "Snapmaker U1",
+    "printer_variant": "0.4",
+    "physical_extruder_map": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "0",
+        "1",
+        "2",
+        "3",
+        "0",
+        "1",
+        "2",
+        "3",
+        "0",
+        "1",
+        "2",
+        "3",
+        "0",
+        "1",
+        "2",
+        "3"
+    ],
+    "printer_notes": "multiACE: tools T0-T3 are the four toolheads, T4-T19 the four slots of up to four filament changers (MMU 1: T4-T7, MMU 2: T8-T11, MMU 3: T12-T15, MMU 4: T16-T19). Needs multiACE+ installed on the printer. See the EdgeSlicer wiki page U1-multiACE."
+}
