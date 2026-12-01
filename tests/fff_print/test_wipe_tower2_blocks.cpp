@@ -2256,8 +2256,9 @@ TEST_CASE("Material blocks (D3 shrink): the end-of-print unload rams into the la
     REQUIRE(t.wt->material_bands_per_layer().back().size() == 1);
     require_purges_in_bands(t, { 100, 100, 300 });
     require_bands_stable(t);
-    const WipeTower2::MaterialBand &band   = band_of(t.wt->material_bands(), 100);
-    const Vec2f                     offset = t.wt->get_rib_offset();
+    const std::vector<WipeTower2::MaterialBand> bands  = t.wt->material_bands();
+    const WipeTower2::MaterialBand             &band   = band_of(bands, 100);
+    const Vec2f                                 offset = t.wt->get_rib_offset();
     WipeTower2 drop(*t.wt);
     drop.set_layer(t.height + 0.2f, 0.2f, 0, false, true);
     drop.set_final_purge_on_tower(true);
