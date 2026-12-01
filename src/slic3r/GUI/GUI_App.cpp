@@ -111,6 +111,7 @@
 #include "slic3r/Utils/DiscordPresence.hpp"
 #include "3DScene.hpp"
 #include "MainFrame.hpp"
+#include "GcodeSyncDialog.hpp"
 #include "ProjectStrip.hpp"
 #include "slic3r/GUI/FlashForge/DeviceData.hpp"
 #include "slic3r/GUI/FlashForge/MultiComMgr.hpp"
@@ -1665,6 +1666,10 @@ void GUI_App::post_init()
     setSentryUserConsent(app_config->get_bool("send_crash_reports"));
     offer_crash_reports_after_crash();
     run_test_crash_if_asked();
+
+    // Copied printers whose edited machine G-code has a system update (tests/design_printer_gcode_sync.md).
+    if (!m_hub_managed && is_editor() && plater_ != nullptr)
+        GcodeSyncUi::notify_at_startup();
 
     // Always: the tables shipped under <resources>/hms and cached under <datadir>/hms answer
     // offline, and an owner who has not finished the setup wizard is exactly the owner most

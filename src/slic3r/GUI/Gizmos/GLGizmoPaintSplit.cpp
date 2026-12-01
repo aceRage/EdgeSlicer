@@ -1,6 +1,7 @@
 #include "GLGizmoPaintSplit.hpp"
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PaintSplitWorkerClient.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
@@ -24,6 +25,8 @@
 
 #include <cereal/types/vector.hpp>
 
+#include <boost/dll/runtime_symbol_info.hpp>
+#include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
@@ -42,6 +45,8 @@ namespace {
 const ColorRGBA PS_MASK_COLOR(1.f, 0.54f, 0.24f, 0.70f);
 const ColorRGBA PS_PLANE_COLOR(0.f, 0.59f, 0.53f, 0.22f);
 const char     *PS_KEEP_AS_PARTS_KEY = "paint_split_keep_as_parts";
+// Preferences > Develop mode > "Paint Split: external engine" (Rust worker P1; Windows, Developer mode only).
+const char     *PS_WORKER_KEY = "paint_split_worker";
 // The panel lists this many regions; "Select every colour" on a busy figure can make dozens.
 const size_t    PS_MAX_LISTED_REGIONS = 10;
 
@@ -123,6 +128,9 @@ void GLGizmoPaintSplit::on_shutdown()
     m_claims.clear();
     m_region.reset();
     m_part.reset();
+    // The worker ends with the session (an Apply job under way keeps its own share until it is done).
+    m_engine.reset();
+    m_engine_checked = false;
     m_region_dirty   = true;
     m_region_pending = false;
     m_cut_pending    = false;
@@ -661,6 +669,7 @@ void GLGizmoPaintSplit::start_preview()
     m_restart_region = false;
     in.claims        = m_show_cut;
     in.skin          = skin_params();
+    in.engine        = session_engine();
     m_worker->start(std::move(in));
     m_parent.set_as_dirty();
 }
@@ -696,6 +705,8 @@ void GLGizmoPaintSplit::on_preview_results()
                                                      wxString::Format("%.3f", st.near_skin_voxel).ToStdString()));
                 }
                 m_show_log.push_back(GUI::format(_u8L("Cut surfaces: %1% s"), secs(r.surfaces_seconds)));
+                if (m_engine)
+                    m_show_log.push_back(GUI::format(_u8L("Engine: %1%"), r.engine));
                 BOOST_LOG_TRIVIAL(info) << "Paint split Show cut: " << m_claims.size() << " region(s) in " << r.seconds << " s";
             }
         }
@@ -867,6 +878,29 @@ void GLGizmoPaintSplit::render_painter_gizmo()
     glsafe(::glDisable(GL_BLEND));
 }
 
+// ------------------------------------------------------------------------------------------- engine
+
+std::shared_ptr<PaintSplitEngine> GLGizmoPaintSplit::session_engine()
+{
+#ifdef _WIN32
+    if (!m_engine_checked) {
+        m_engine_checked = true;
+        AppConfig *cfg   = wxGetApp().app_config;
+        if (wxGetApp().developer_mode_on() && cfg->get_bool(PS_WORKER_KEY)) {
+            PaintSplitWorkerOptions opt;
+            boost::system::error_code ec;
+            opt.exe            = (boost::dll::program_location(ec).parent_path() / paint_split_worker_exe_name()).string();
+#ifdef SLIC3R_VERSION
+            opt.client_version = SLIC3R_VERSION;
+#endif
+            m_engine           = std::make_shared<PaintSplitWorkerClient>(std::move(opt));
+            BOOST_LOG_TRIVIAL(info) << "Paint split: external engine on (" << paint_split_worker_exe_name() << ")";
+        }
+    }
+#endif
+    return m_engine;
+}
+
 // ------------------------------------------------------------------------------------------- apply
 
 void GLGizmoPaintSplit::apply()
@@ -931,6 +965,7 @@ void GLGizmoPaintSplit::apply()
     if (plan.pieces.empty() || plan.mask_volume_idx < 0)
         return;
 
+    plan.engine = session_engine();
     wxGetApp().app_config->set_bool(PS_KEEP_AS_PARTS_KEY, m_keep_as_parts);
     auto job = std::make_unique<PaintSplitJob>(plater, *mo, std::move(plan));
     // Close first, as the Cut does: the object the gizmo shows is about to be replaced. The selection is
