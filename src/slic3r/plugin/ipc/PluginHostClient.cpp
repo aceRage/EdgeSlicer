@@ -14,6 +14,7 @@
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
+#include <slic3r/plugin/OrcaApiVersion.hpp>
 #include <slic3r/plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp>
 
 #include <boost/filesystem/operations.hpp>
@@ -109,7 +110,8 @@ struct Job
 {
     // Events: send the plugin's queued lifecycle events (Impl::event_queues) as one batch.
     // UiEvents: send the plugin's queued window events (Impl::ui_queues) to the helper that made the windows.
-    enum class Kind { Script, PostProcess, Unload, Load, Events, UiEvents };
+    // LayerGeometry: Step.posSlice of a hosted slicing-pipeline plugin (answered like a post-process).
+    enum class Kind { Script, PostProcess, Unload, Load, Events, UiEvents, LayerGeometry };
     Kind                                                                   kind{Kind::Script};
     std::string                                                            plugin_key;
     std::string                                                            capability_name;
@@ -121,6 +123,7 @@ struct Job
     std::function<void(const ScriptCompletion&)>                           on_done;
     std::shared_ptr<std::promise<std::pair<ExecutionResult, std::string>>> post_promise;
     std::shared_ptr<std::promise<HostedLoadOutcome>>                       load_promise;
+    std::shared_ptr<nlohmann::json>                                        geometry_out;
     // Set once the caller has been told the outcome, so an error path never reports twice.
     bool                                                                   finished{false};
 };
@@ -1178,6 +1181,8 @@ struct PluginHostClient::Impl
                 win_clear_low_integrity_label(job.gcode_path);
 #endif
             }
+            if (job.kind == Job::Kind::LayerGeometry && job.geometry_out && reply.contains("geometry"))
+                *job.geometry_out = std::move(reply["geometry"]);
             io.unlock();
             job.finished = true;
             if (job.post_promise)
@@ -1424,6 +1429,60 @@ ExecutionResult PluginHostClient::execute_post_process(const std::string&       
     try {
         auto [result, err] = future.get();
         error              = err;
+        return result;
+    } catch (const std::exception& ex) {
+        error = ex.what();
+        return ExecutionResult::failure(PluginResult::FatalError, error);
+    }
+}
+
+ExecutionResult PluginHostClient::execute_layer_geometry(const std::string&           plugin_key,
+                                                         const std::string&           capability_name,
+                                                         nlohmann::json               geometry,
+                                                         const DynamicPrintConfig*    config,
+                                                         const std::function<bool()>& canceled,
+                                                         nlohmann::json&              geometry_out,
+                                                         std::string&                 error)
+{
+    Impl& i              = impl();
+    auto  job            = std::make_shared<Job>();
+    job->kind            = Job::Kind::LayerGeometry;
+    job->plugin_key      = plugin_key;
+    job->capability_name = capability_name;
+    job->timeout_ms      = execute_timeout_ms(false, {});
+    job->post_promise    = std::make_shared<std::promise<std::pair<ExecutionResult, std::string>>>();
+    job->geometry_out    = std::make_shared<nlohmann::json>();
+    job->request_id      = i.next_id.fetch_add(1, std::memory_order_relaxed);
+    job->msg             = {
+        {"type", k_type_execute},          {"id", job->request_id},           {"kind", k_kind_layer_geometry},
+        {"capability_name", capability_name}, {"timeout_ms", job->timeout_ms}, {"config", config_snapshot(config)},
+        {"orca_version", k_orca_api_version}, {"geometry", std::move(geometry)},
+    };
+    attach_plugin_identity(job->msg, plugin_key);
+    auto future = job->post_promise->get_future();
+    {
+        std::lock_guard<std::mutex> lock(i.state_mutex);
+        if (i.stopping.load(std::memory_order_acquire)) {
+            error = "plugin host is shutting down";
+            return ExecutionResult::failure(PluginResult::FatalError, error);
+        }
+        i.active.insert(plugin_key);
+        i.queue.push_back(job);
+        i.ensure_worker_locked();
+        i.cv.notify_one();
+    }
+    // Stop slicing stops the plugin: the helper is killed (cancel), the job answers "cancelled".
+    bool cancel_sent = false;
+    while (future.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
+        if (!cancel_sent && canceled && canceled()) {
+            cancel(plugin_key);
+            cancel_sent = true;
+        }
+    }
+    try {
+        auto [result, err] = future.get();
+        error              = err;
+        geometry_out       = std::move(*job->geometry_out);
         return result;
     } catch (const std::exception& ex) {
         error = ex.what();

@@ -4,6 +4,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/plugin/EdgePythonInclude.hpp"
 #include <pybind11/pybind11.h>
+#include <functional>
 #include <string>
 
 namespace Slic3r {
@@ -29,6 +30,10 @@ struct SlicingPipelineContext {
     std::string          output_name;
     // C++-only config fallback for psGCodePostProcess (no live Print graph there).
     const DynamicPrintConfig* full_config { nullptr };
+    // In edge-plugin-host at Step.posSlice: ctx.object is a copy of the object's layers
+    // (plugin_layers::HostedPrintObject); EdgeSlicer applies the plugin's edits. Called with the
+    // GIL held; empty everywhere else.
+    std::function<pybind11::object()> hosted_object;
     bool cancelled() const;
 };
 

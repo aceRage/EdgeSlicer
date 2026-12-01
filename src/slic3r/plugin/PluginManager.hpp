@@ -518,7 +518,10 @@ void execute_capabilities_from_refs(const ConfigOptionStrings& capabilities,
     // a plater exists, a GUI warning naming the plugin. Do not fail the slice: skip-with-warning
     // is the documented missing-plugin semantics.
     auto warn_skip = [&plugin_mgr](const std::string& msg) { plugin_mgr.report_capability_skip(msg); };
-    if (has_any && !plugin_mgr.wait_for_all_plugin_loads(std::chrono::seconds(10))) {
+    // 60 s (was 10): every plugin loads in the sandboxed helper, one helper at a time, so a few
+    // plugins at start-up take longer than 10 s, and the first slice then skipped them
+    // (owner hand test 2026-11-29).
+    if (has_any && !plugin_mgr.wait_for_all_plugin_loads(std::chrono::seconds(60))) {
         warn_skip(tag + ": timed out waiting for plugin loads; unresolved capabilities will be skipped");
     }
 

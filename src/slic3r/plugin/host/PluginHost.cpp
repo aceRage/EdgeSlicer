@@ -1,6 +1,7 @@
 #include "PluginHost.hpp"
 #include "PluginHostBindings.hpp"
 #include "PluginHostUi.hpp"
+#include "PluginHostLayers.hpp"
 
 #include <nlohmann/json.hpp>
 #include "slic3r/plugin/EdgePythonInclude.hpp"
@@ -55,6 +56,8 @@ void PluginHost::RegisterBindings(pybind11::module_& module)
     // Slicing print-graph data model (Phase 6). Early steps hand live Print* / PrintObject*
     // in-process; they run unsandboxed and are the accepted Phase 8 exception (Home card says so).
     host_bindings::register_slicing(host);
+    // The posSlice layer copy a plugin in the sandboxed helper edits (proxied layer geometry).
+    plugin_layers::register_bindings(host);
 }
 
 } // namespace Slic3r

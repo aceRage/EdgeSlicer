@@ -67,6 +67,18 @@ public:
                                          const SlicingPipelineContext& ctx,
                                          std::string&                  error);
 
+    // Step.posSlice for a hosted slicing-pipeline plugin (proxied layer geometry, see
+    // host/PluginHostLayers.hpp). Blocks the calling (slicing) thread; `canceled` is polled while
+    // it waits and cancels the run. The plugin's edits come back in geometry_out, unchecked: the
+    // caller validates them (plugin_layers::apply_result).
+    ExecutionResult execute_layer_geometry(const std::string&           plugin_key,
+                                           const std::string&           capability_name,
+                                           nlohmann::json               geometry,
+                                           const DynamicPrintConfig*    config,
+                                           const std::function<bool()>& canceled,
+                                           nlohmann::json&              geometry_out,
+                                           std::string&                 error);
+
     // D3: imports plugin_key in edge-plugin-host (sandboxed) and returns the capabilities it
     // registered, strictly validated. Blocks the caller (never the UI thread: PluginManager calls
     // it from its load worker), bounded by the execute timeout. No plugin code runs in this
