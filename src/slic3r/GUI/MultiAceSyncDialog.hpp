@@ -12,6 +12,7 @@
 #include "GUI_Utils.hpp"
 #include "../Utils/MultiAceLoadout.hpp"
 
+class Button;
 class wxCheckBox;
 class wxComboBox;
 class wxFlexGridSizer;
@@ -20,8 +21,6 @@ class wxStaticText;
 
 namespace Slic3r {
 namespace GUI {
-
-class Button;
 
 class MultiAceSyncDialog : public DPIDialog
 {
