@@ -3553,6 +3553,7 @@ void WipeTower2::plan_tower()
         m_wipe_tower_brim_width = WipeTower::get_auto_brim_by_height(m_wipe_tower_height);
 }
 
+// No caller. If revived for a banded tower, take the shell's change from block_shell_index() (D7), not the per-layer rule.
 void WipeTower2::save_on_last_wipe()
 {
     for (m_layer_info = m_plan.begin(); m_layer_info < m_plan.end(); ++m_layer_info) {
@@ -4464,9 +4465,21 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         return out;
     };
     // The head comes in through the first change's wall gap (merge_tcr() keeps the fill's empty one).
-    auto merge_in_front = [](WipeTower::ToolChangeResult &front, WipeTower::ToolChangeResult &first) {
+    // D7 review F1: a shell laid in front ends on the outer wall or the brim, outside the box the change starts in, so the
+    // way in crosses the fresh wall. Retract for it, as the wall and brim loops do between their pieces (generate_path()).
+    auto merge_in_front = [this](WipeTower::ToolChangeResult &front, WipeTower::ToolChangeResult &first, bool shell_in_front = false) {
         const bool  has_gap_entry = first.has_gap_entry;
         const Vec2f gap_entry     = first.gap_entry;
+        const size_t tool         = size_t(front.new_tool);
+        if (shell_in_front && front.end_pos != first.start_pos && tool < m_filpar.size() && m_filpar[tool].retract_length > 0.f) {
+            const std::string e = Slic3r::float_to_string_decimal_point(m_filpar[tool].retract_length, 4);
+            const std::string f = Slic3r::float_to_string_decimal_point(m_filpar[tool].retract_speed * 60.f, 0);
+            front.gcode += "G1 E-" + e + " F" + f + "\n";
+            front.gcode += "G1 X" + Slic3r::float_to_string_decimal_point(first.start_pos.x(), 3) + " Y" +
+                           Slic3r::float_to_string_decimal_point(first.start_pos.y(), 3) + " F7200\n";
+            front.gcode += "G1 E" + e + " F" + f + "\n";
+            front.end_pos = first.start_pos;
+        }
         first                     = merge_tcr(front, first);
         first.force_travel        = true;
         first.has_gap_entry       = has_gap_entry;
@@ -4497,8 +4510,8 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         if (have_pre)
             merge_in_front(pre, local_z_layer_result[0]);
 
-        // The wall, the brim and the rule 2 fills: after the nominal change idx, or, with none to a non-soluble filament,
-        // by the filament the Local-Z changes leave loaded, in front of the first nominal change (or alone), where the
+        // The wall, the brim and the rule 2 fills: after the nominal change idx (block_shell_index(), D7), or, when idx is
+        // -1, by the filament the Local-Z changes leave loaded, in front of the first nominal change (or alone), where the
         // unbanded tower merges finish_layer() too.
         WipeTower::ToolChangeResult shell;
         const bool                  shell_first = idx == -1;
@@ -4519,7 +4532,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
             if (layer_result.empty())
                 layer_result.emplace_back(std::move(shell));
             else
-                merge_in_front(shell, layer_result[0]);
+                merge_in_front(shell, layer_result[0], true);
         }
         return;
     }
@@ -4550,7 +4563,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
     if (layer_result.empty())
         layer_result.emplace_back(std::move(pre));
     else if (have_pre)
-        merge_in_front(pre, layer_result[0]);
+        merge_in_front(pre, layer_result[0], idx == -1);
 }
 
 size_t WipeTower2::block_band_of_tool(size_t tool) const
@@ -4670,7 +4683,7 @@ void WipeTower2::plan_block_substrates()
         const std::vector<int> fill_after = band_fill_after(banded_change_list(m_plan[li]), t0);
         const std::vector<WipeTowerInfo::ToolChange> &nominal = m_plan[li].tool_changes;
         const int idx        = block_shell_index(li); // D7, as generate_banded_layer() lays the shell
-        // With no nominal change to a non-soluble filament the shell is laid by the filament loaded when the nominal
+        // With idx -1 (no nominal change to a wall filament, or D7's wall filament already loaded) the shell is laid by the filament loaded when the nominal
         // changes start: t0, or what the Local-Z changes leave loaded.
         const size_t shell_tool = idx >= 0 ? nominal[size_t(idx)].new_tool : nl > 0 ? changes[nl - 1]->new_tool : t0;
         for (size_t b = 0; b < nb; ++b) {
