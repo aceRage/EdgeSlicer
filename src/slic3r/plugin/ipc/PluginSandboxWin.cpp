@@ -112,9 +112,14 @@ void resolve_apis()
         p_DeleteProfile = reinterpret_cast<DeleteAppContainerProfile_fn>(::GetProcAddress(userenv, "DeleteAppContainerProfile"));
         p_GetAcFolder   = reinterpret_cast<GetAppContainerFolderPath_fn>(::GetProcAddress(userenv, "GetAppContainerFolderPath"));
     }
-    if (kernel) {
+    // DeriveCapabilitySidsFromName lives in KernelBase.dll (securitybaseapi.h); kernel32.dll does
+    // not export it, so looking only there left every helper without its network capabilities.
+    if (HMODULE kernelbase = ::GetModuleHandleW(L"kernelbase.dll"))
+        p_DeriveCaps = reinterpret_cast<DeriveCapabilitySidsFromName_fn>(::GetProcAddress(kernelbase, "DeriveCapabilitySidsFromName"));
+    if (!p_DeriveCaps && kernel)
         p_DeriveCaps = reinterpret_cast<DeriveCapabilitySidsFromName_fn>(::GetProcAddress(kernel, "DeriveCapabilitySidsFromName"));
-    }
+    if (!p_DeriveCaps)
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: DeriveCapabilitySidsFromName not found; plugin helpers get no network capability";
     g_apis_ok = p_CreateProfile && p_DeriveSid;
 }
 
