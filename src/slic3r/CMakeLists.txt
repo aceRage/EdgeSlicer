@@ -477,6 +477,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/MsgDialog.hpp
     GUI/MultiAceSendDialog.cpp
     GUI/MultiAceSendDialog.hpp
+    GUI/MultiAceSyncDialog.cpp
+    GUI/MultiAceSyncDialog.hpp
     GUI/SupportGroupsDialog.cpp
     GUI/SupportGroupsDialog.hpp
     GUI/SupportSetEditDialog.cpp
@@ -1143,6 +1145,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/MKS.hpp
     Utils/MultiAceSend.cpp
     Utils/MultiAceSend.hpp
+    Utils/MultiAceLoadout.cpp
+    Utils/MultiAceLoadout.hpp
     Utils/NetworkAgent.cpp
     Utils/NetworkAgent.hpp
     Utils/PluginLoadDiagnostics.cpp

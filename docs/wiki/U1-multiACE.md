@@ -28,15 +28,48 @@ EdgeSlicer is not tested or supported by the multiACE author. multiACE is separa
 1. **Install multiACE on the printer** by following its own instructions: [github.com/decay71/multiACE](https://github.com/decay71/multiACE). It needs root (SSH) access to the U1 and a supported firmware. EdgeSlicer does not install anything on the printer.
 2. **Pick the profile:** in *Add/Remove printers* tick *Snapmaker U1 multiACE*, then select *Snapmaker U1 (0.4 nozzle) multiACE* as the printer.
 3. **Add filaments:** add one filament per colour you want. With one changer that is up to 8 filaments (T0 - T7), with two up to 12, with four up to 20 (the profile numbers 20 tools; how many of them multiACE can serve in one print depends on its mode and wiring, see its own guide). Give each filament the colour and material of the spool you plan to use; multiACE matches them to the loaded spools.
+   Or let EdgeSlicer read them from the printer: see *Read the loaded spools from multiACE* below.
 4. **Paint or assign** the filaments as on any multi-colour printer, then slice. The preview and the prime tower work as usual; tools T4 and up appear as ordinary tool changes.
 5. **Send the file:** press *Print* (or *Send*). For this profile EdgeSlicer opens **Send to multiACE**:
    - **Printer address**: the printer's IP address or host name. EdgeSlicer fills in the address you used last time, the U1 the Device tab is connected to, or a U1 from the printer list; pick another one from the list or type it. A cloud address is refused (multiACE is reached on your network only). No password or key is sent.
    - **File name**: always a `.gcode` name.
    - **Send to multiACE** puts the plate's G-code, as sliced, in multiACE's inbox on the printer. When it is accepted EdgeSlicer shows a notice with the link **Open multiACE preflight** (`http://<printer address>/multiace/`). There multiACE matches the filaments to the loaded spools, plans the swaps and starts the print once you confirm it. Nothing prints before that.
-   - multiACE keeps **one file waiting** at a time: the newest upload replaces any file that is still waiting. If you close the preflight without printing, send the plate again.
+   - multiACE keeps **one file waiting** at a time: the newest upload replaces any file that is still waiting (the dialog says so in one line). If you close the preflight without printing, send the plate again.
    - **Send all plates** sends the current plate only, for the same reason.
    - **Snapmaker print dialog** opens the normal Snapmaker send instead. It maps filaments to the four toolheads only and skips multiACE's preflight, so use it for plates that use T0 - T3 only, or a U1 without multiACE.
    - Without EdgeSlicer's send you can still **Export G-code** and upload the file in the multiACE web page yourself. Always use the file as EdgeSlicer exported it, not a file multiACE has already processed.
+
+## Read the loaded spools from multiACE
+
+The **sync button** on the *Filaments* row of the sidebar (the one that syncs the AMS or the U1's own filaments on other printers) reads, for this profile, what is loaded on multiACE: its tooltip says *Read from multiACE*.
+
+1. Press it. The dialog fills in the address you used last time (or a U1 from the Device tab or the printer list) and reads the printer at once; type another address and press **Read** to read again.
+2. The table shows every tool, T0 - T19:
+
+   | Column | What it shows |
+   |---|---|
+   | Tool / Where | T0 - T3 are heads 1 - 4, T4 - T19 are MMU 1 - 4, slots 1 - 4 (numbered as multiACE shows them) |
+   | Colour, Filament | the spool's colour, brand and material as multiACE knows them |
+   | Status | **RFID tag** or **set on the printer** (reliable), **hand-fed head**, **hint: earlier print** (a label multiACE kept from an earlier print, not read from the spool), **empty**, or *kept as in the project* |
+   | Preset | the filament preset the tool will get |
+
+3. Ticked rows are used. Reliable rows start ticked, **hints start unticked**: tick one to use it anyway. Untick a row to leave that filament as it is.
+4. **Use these filaments** sets, for every ticked tool, the filament's colour and preset. Nothing changes before you press it, and **nothing changes on the printer**: EdgeSlicer only reads from multiACE (GET requests), and multiACE still decides at print time which spool serves which tool.
+
+| Rule | What happens |
+|---|---|
+| Heads T0 - T3 | Only a head with a spool of its own shows one: a hand-fed head (multi mode) or a side-feeder head (head mode). Any other head is fed by multiACE from the changers, so its filament stays as in the project. |
+| Number of filaments | Becomes the highest ticked tool + 1 (for example 12 when MMU 2 slot 4, T11, is the last loaded slot). A plate with objects never loses filaments: the count only grows. On an empty plate the count is set exactly. |
+| Rows not ticked, empty or unknown | Keep their filament. Filaments the count adds (for example T0 - T3) get the usual new-filament defaults. |
+| Preset | The preset named like the spool (*Anycubic PLA Silk*), else the closest colour among your presets of that brand and material, else *Generic* of the material. With no match the filament keeps its preset. EdgeSlicer creates no presets here. |
+
+| Message | What it means |
+|---|---|
+| There is no multiACE at ... | Nothing answered as multiACE at that address. |
+| multiACE at ... is too old to report its spools | multiACE is there but has no loadout interface yet: update multiACE on the printer. |
+| multiACE is in normal mode | multiACE feeds no head in normal mode; switch it to multi or head mode in its web page. |
+| multiACE did not send its full state | The loaded spools are read, but without brands and hints. |
+| Could not reach multiACE at ... | No answer from that address: check that the printer is on and on the same network. |
 
 ### When the send does not go through
 
@@ -59,5 +92,3 @@ EdgeSlicer is not tested or supported by the multiACE author. multiACE is separa
 | Head mapping in the slicer | Each filament prints with the head the project puts it on (per-tool assignment, as on the stock U1). It does not decide where the printer loads the spool. |
 | Inserting a single swap by hand | Without this profile you can still put `ACE_SWAP_HEAD HEAD=<0-3> ACE=<0-3> SLOT=<0-3>` in *Insert custom G-code* at a layer, as multiACE's own guide describes. |
 | TPU and other flexible filaments | Follow multiACE's own notes; flexible filaments need a head without a changer. |
-
-Not done yet (a later step): reading the loaded spools from the printer into the filament list.

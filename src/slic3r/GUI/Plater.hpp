@@ -268,6 +268,11 @@ public:
     void show_cfs_sync_dialog();
     // The colour-matching dialog and the project update both syncs share.
     void apply_machine_filament_sync(std::vector<FilamentData>& machineFilamentList, bool canvas_generic = false);
+    // U1 multiACE: the spools loaded on multiACE into the project's filaments by tool number (MultiAceSyncDialog).
+    void show_multiace_sync_dialog();
+    // The end every filament sync shares once presets and colours are set (plater, tabs, combos, flushing, notice).
+    void finish_filament_sync(size_t num_filaments, const std::string& slot0_matched_preset, const std::vector<size_t>& flush_slots,
+                              const std::string& notice);
     // Point the "Filaments" row's sync button at the sync that fits the current
     // printer preset (Bambu AMS / Snapmaker dialog), or hide it for other vendors.
     void update_filament_sync_button();
