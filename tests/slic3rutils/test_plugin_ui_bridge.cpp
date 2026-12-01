@@ -276,3 +276,97 @@ TEST_CASE("UI bridge: a plugin page waits for the web view backend, then loads o
     CHECK_FALSE(gate.allow_hosted_navigation("file:///C:/Windows/win.ini"));
     CHECK(gate.allow_hosted_navigation("about:blank"));
 }
+
+namespace {
+// Counts its runs in module state and tries one write to its own storage folder.
+std::string parked_plugin_source(const std::string& name, const std::string& cap)
+{
+    return R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = ")PY" + name + R"PY("
+# type = "script"
+# ///
+import os, orca
+
+RUNS = 0
+
+def try_write():
+    try:
+        with open(os.path.join(orca.host.plugin.storage(), "parked.txt"), "a", encoding="utf-8") as f:
+            f.write("x")
+        return "ok"
+    except Exception as e:
+        return type(e).__name__
+
+class Probe(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return ")PY" + cap + R"PY("
+    def execute(self):
+        global RUNS
+        RUNS += 1
+        return orca.ExecutionResult.success("pid=%d|runs=%d|write=%s" % (os.getpid(), RUNS, try_write()))
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Probe)
+)PY";
+}
+
+struct ScopedWindowedPlugin
+{
+    explicit ScopedWindowedPlugin(const std::string& key) { PluginHostClient::set_windowed_plugin_for_testing(key); }
+    ~ScopedWindowedPlugin() { PluginHostClient::set_windowed_plugin_for_testing(std::string()); }
+};
+} // namespace
+
+TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when another plugin runs",
+          "[PluginUiBridge][PluginIpc][Python][spawn]")
+{
+    // Owner hand test 2026-12-01: slicing with a pipeline plugin closed the Dock Panel Demo panel,
+    // because the slice's plugin took the only helper and the panel's helper was stopped.
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-ui-parked");
+    write_plugin(data_dir_guard, "UiParked_A", parked_plugin_source("UiParked A", "ParkProbeA"));
+    write_plugin(data_dir_guard, "UiParked_B", parked_plugin_source("UiParked B", "ParkProbeB"));
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "UiParked_A", error));
+    REQUIRE(load_and_wait(manager, "UiParked_B", error));
+
+    PluginHostClient::reset_spawn_count_for_testing();
+    {
+        ScopedWindowedPlugin windowed("UiParked_A");
+        const std::string a1 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
+        const std::string b1 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+        const std::string a2 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
+        const std::string b2 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+        REQUIRE_FALSE(field(a1, "pid").empty());
+        CHECK(field(a1, "pid") != field(b1, "pid"));
+        // A kept its helper and its Python state across B's run...
+        CHECK(field(a2, "pid") == field(a1, "pid"));
+        CHECK(field(a1, "runs") == "1");
+        CHECK(field(a2, "runs") == "2");
+        // ...and got its folder grants back: a storage write behaves as before B ran.
+        CHECK(field(a2, "write") == field(a1, "write"));
+        CHECK(field(b2, "pid") == field(b1, "pid"));
+        CHECK(field(b2, "write") == field(b1, "write"));
+        CHECK(PluginHostClient::spawn_count() == 2);
+    }
+    // Without the window, the next switch stops A's helper again (one plain helper at a time).
+    const std::string b3 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+    const std::string a3 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
+    CHECK(field(a3, "runs") == "1");
+    CHECK(field(b3, "runs") == "3");
+    manager.unload_plugin("UiParked_A");
+    manager.unload_plugin("UiParked_B");
+}
