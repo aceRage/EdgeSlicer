@@ -601,6 +601,40 @@ public:
 	wxWindow*		getWindow() override { return dynamic_cast<wxWindow*>(m_slider); }
 };
 
+#ifdef EDGE_PYTHON_PLUGINS
+class ScalableButton;
+// GUIType::plugin_picker (e.g. slicing_pipeline_plugin): one row per picked plugin capability, each
+// with change and remove buttons, plus "Add plugin". An empty list means no plugin. The value is the
+// list of capability names (std::vector<std::string>). Flag ON only: with plugins built out, the
+// option keeps no field at all, as before. After Orca 2.5's PluginField.
+class PluginField : public Field {
+	using Field::Field;
+public:
+	PluginField(const ConfigOptionDef& opt, const t_config_option_key& id) : Field(opt, id) {}
+	PluginField(wxWindow* parent, const ConfigOptionDef& opt, const t_config_option_key& id) : Field(parent, opt, id) {}
+	~PluginField() {}
+
+	void			BUILD() override;
+	void			set_value(const boost::any& value, bool change_event = false) override;
+	boost::any&		get_value() override;
+	void			enable() override;
+	void			disable() override;
+	void			msw_rescale() override;
+	wxWindow*		getWindow() override { return window; }
+
+private:
+	void			rebuild_ui();
+	void			pick(int index); // index < 0: add a row
+	void			remove(size_t index);
+
+	wxWindow*					window{ nullptr };
+	wxBoxSizer*					m_main_sizer{ nullptr };
+	std::vector<std::string>	m_values;
+	std::vector<wxWindow*>		m_controls;
+	bool						m_enabled{ true };
+};
+#endif
+
 } // GUI
 } // Slic3r
 

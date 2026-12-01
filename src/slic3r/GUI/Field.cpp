@@ -33,6 +33,12 @@
 #include "Widgets/SpinInput.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/TextCtrl.h"
+#ifdef EDGE_PYTHON_PLUGINS
+#include "PluginPickerDialog.hpp"
+#include "Widgets/Button.hpp"
+#include "Widgets/Label.hpp"
+#include "slic3r/plugin/PluginPickerLogic.hpp"
+#endif
 
 #include "../Utils/ColorSpaceConvert.hpp"
 #ifdef __WXOSX__
@@ -2547,5 +2553,164 @@ boost::any& SliderCtrl::get_value()
 	return m_value = int(m_slider->GetValue()/m_scale);
 }
 
+
+#ifdef EDGE_PYTHON_PLUGINS
+void PluginField::BUILD()
+{
+    auto* panel = new wxPanel(m_parent, wxID_ANY);
+    panel->SetBackgroundColour(m_parent ? m_parent->GetBackgroundColour() : *wxWHITE);
+    window = panel;
+
+    m_main_sizer = new wxBoxSizer(wxVERTICAL);
+    panel->SetSizer(m_main_sizer);
+
+    if (const auto* defaults = m_opt.get_default_value<ConfigOptionStrings>(); defaults != nullptr)
+        m_values = defaults->values;
+    plugin_picker::normalize_values(m_values);
+    m_value = m_values;
+    rebuild_ui();
+}
+
+void PluginField::rebuild_ui()
+{
+    if (window == nullptr || m_main_sizer == nullptr)
+        return;
+    m_main_sizer->Clear(true);
+    m_controls.clear();
+
+    const PluginCapabilityType          type = plugin_capability_type_from_string(m_opt.plugin_type);
+    const std::vector<plugin_picker::CapabilityRow> rows = plugin_picker::rows_from_plugin_manager();
+    const int                           gap  = window->FromDIP(4);
+
+    if (m_values.empty()) {
+        auto* none = new ::Label(window, _L("None"));
+        none->SetToolTip(_L("No plugin runs for this setting. Use Add plugin to pick one."));
+        m_main_sizer->Add(none, 0, wxBOTTOM, gap);
+        m_controls.push_back(none);
+    }
+    for (size_t i = 0; i < m_values.size(); ++i) {
+        auto* row  = new wxBoxSizer(wxHORIZONTAL);
+        auto* text = new ::Label(window, from_u8(plugin_picker::display_value(rows, type, m_values[i])));
+        text->SetToolTip(from_u8(m_values[i]));
+        auto* change = new ScalableButton(window, wxID_ANY, "edit", wxEmptyString, wxDefaultSize, wxDefaultPosition,
+                                          wxBU_EXACTFIT | wxNO_BORDER, true, 16);
+        change->SetToolTip(_L("Pick another plugin"));
+        auto* remove_btn = new ScalableButton(window, wxID_ANY, "cross", wxEmptyString, wxDefaultSize, wxDefaultPosition,
+                                              wxBU_EXACTFIT | wxNO_BORDER, true, 16);
+        remove_btn->SetToolTip(_L("Remove plugin"));
+        change->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent&) { pick(int(i)); });
+        remove_btn->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent&) { remove(i); });
+        row->Add(text, 1, wxALIGN_CENTER_VERTICAL);
+        row->Add(change, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+        row->Add(remove_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap);
+        m_main_sizer->Add(row, 0, wxEXPAND | wxBOTTOM, gap);
+        m_controls.push_back(text);
+        m_controls.push_back(change);
+        m_controls.push_back(remove_btn);
+    }
+
+    auto* add_btn = new Button(window, _L("Add plugin"), "add", 0, 16);
+    add_btn->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    add_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { pick(-1); });
+    m_main_sizer->Add(add_btn, 0, wxBOTTOM, gap);
+    m_controls.push_back(add_btn);
+
+    for (wxWindow* control : m_controls)
+        control->Enable(m_enabled && !m_opt.readonly);
+
+    wxGetApp().UpdateDarkUI(window);
+    window->SetMinSize(m_main_sizer->CalcMin());
+    window->Layout();
+    window->Refresh();
+    if (m_parent)
+        m_parent->Layout();
+}
+
+void PluginField::pick(int index)
+{
+    if (!m_enabled || m_opt.readonly)
+        return;
+    // Leave the row being replaced in the list the picker sees, so re-picking it is not offered
+    // as a change; every other row is left out of the offer to keep entries unique.
+    std::vector<std::string> others = m_values;
+    if (index >= 0 && size_t(index) < others.size())
+        others.erase(others.begin() + index);
+    const std::string picked = pick_plugin_capability(window, m_opt, others);
+    if (picked.empty())
+        return;
+    const bool changed = index < 0 ? plugin_picker::add_value(m_values, picked) : plugin_picker::replace_value(m_values, size_t(index), picked);
+    if (!changed)
+        return;
+    m_value = m_values;
+    // Defer: the clicked button is destroyed by the rebuild.
+    window->CallAfter([this]() {
+        rebuild_ui();
+        on_change_field();
+    });
+}
+
+void PluginField::remove(size_t index)
+{
+    if (!m_enabled || m_opt.readonly || !plugin_picker::remove_value(m_values, index))
+        return;
+    m_value = m_values;
+    window->CallAfter([this]() {
+        rebuild_ui();
+        on_change_field();
+    });
+}
+
+void PluginField::set_value(const boost::any& value, bool change_event)
+{
+    m_disable_change_event = !change_event;
+    if (value.empty())
+        m_values.clear();
+    else if (value.type() == typeid(std::vector<std::string>))
+        m_values = boost::any_cast<std::vector<std::string>>(value);
+    else if (value.type() == typeid(wxString)) {
+        const wxString text = boost::any_cast<wxString>(value);
+        m_values.clear();
+        if (!text.IsEmpty())
+            m_values.push_back(into_u8(text));
+    } else if (value.type() == typeid(std::string)) {
+        const std::string text = boost::any_cast<std::string>(value);
+        m_values.clear();
+        if (!text.empty())
+            m_values.push_back(text);
+    }
+    plugin_picker::normalize_values(m_values);
+    m_value = m_values;
+    rebuild_ui();
+    m_disable_change_event = false;
+    if (change_event)
+        on_change_field();
+}
+
+boost::any& PluginField::get_value()
+{
+    m_value = m_values;
+    return m_value;
+}
+
+void PluginField::enable()
+{
+    m_enabled = true;
+    for (wxWindow* control : m_controls)
+        control->Enable(!m_opt.readonly);
+}
+
+void PluginField::disable()
+{
+    m_enabled = false;
+    for (wxWindow* control : m_controls)
+        control->Disable();
+}
+
+void PluginField::msw_rescale()
+{
+    Field::msw_rescale();
+    rebuild_ui();
+}
+#endif // EDGE_PYTHON_PLUGINS
 
 }} // Slic3r

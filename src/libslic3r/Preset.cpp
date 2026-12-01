@@ -4037,7 +4037,15 @@ inline t_config_option_keys deep_diff(const ConfigBase &config_this, const Confi
                 // Scalar variable, or a vector variable, which is independent from number of extruders,
                 // thus the vector is presented to the user as a single input.
                 diff.emplace_back(opt_key);
-            } else if (opt_key == "default_filament_profile") {
+            }
+#ifdef EDGE_PYTHON_PLUGINS
+            // A plugin picker list (slicing_pipeline_plugin) is edited as a whole; the per-index walk
+            // below would miss a removed entry (it only visits the current values).
+            else if (const ConfigOptionDef* opt_def = config_this.def() != nullptr ? config_this.def()->get(opt_key) : nullptr;
+                     opt_def != nullptr && opt_def->gui_type == ConfigOptionDef::GUIType::plugin_picker) {
+                diff.emplace_back(opt_key);
+            }
+#endif else if (opt_key == "default_filament_profile") {
                 // Ignore this field, it is not presented to the user, therefore showing a "modified" flag for this parameter does not help.
                 // Also the length of this field may differ, which may lead to a crash if the block below is used.
             }
