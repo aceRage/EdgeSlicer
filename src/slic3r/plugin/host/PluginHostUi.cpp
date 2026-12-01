@@ -1291,6 +1291,11 @@ void PluginHostUi::run_on_ui_thread(std::function<void()> fn)
     run_on_ui_blocking(std::move(fn));
 }
 
+std::string PluginHostUi::path_visible_to_plugin(const std::string& plugin_key, const std::string& path)
+{
+    return project_path_for(plugin_key, path);
+}
+
 bool PluginHostUi::is_bridge_method(const std::string& method)
 {
     static const char* const k_methods[] = {"host.ui.message",  "host.ui.create_window", "host.ui.create_dock_panel",

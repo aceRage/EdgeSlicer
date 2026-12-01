@@ -38,8 +38,4 @@ struct HostResult
 // Never returns UltraNet `{data_dir}/plugins` paths or secrets.
 HostResult handle_host_call(const HostCall& call);
 
-// Reconstruct a Model from the JSON snapshot produced by handle_host_call("host.model").
-// Used by the child host.model() binding.
-std::unique_ptr<Slic3r::Model> model_from_snapshot_json(const nlohmann::json& snapshot);
-
 } // namespace Slic3r::plugin_ipc

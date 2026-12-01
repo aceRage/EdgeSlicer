@@ -1,5 +1,6 @@
 #include "PluginHostBindings.hpp"
 #include "PluginHostUiMarshal.hpp"
+#include "PluginHostSnapshot.hpp"
 #include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
 #include <slic3r/plugin/ipc/PluginHostRpc.hpp>
 
@@ -88,35 +89,31 @@ struct GlInfoSnapshot
     bool        core_profile = false;
 };
 
+GlInfoSnapshot snapshot_gl_info();
+
+nlohmann::json gl_info_json(const GlInfoSnapshot& snap)
+{
+    if (!snap.available)
+        return nlohmann::json::object();
+    return nlohmann::json{{"vendor", snap.vendor},
+                          {"renderer", snap.renderer},
+                          {"version", snap.version},
+                          {"glsl_version", snap.glsl_version},
+                          {"core_profile", snap.core_profile}};
+}
+
 py::object gl_info()
 {
-    // Do not call OpenGLManager::GLInfo getters off the UI thread, and do not call them at all
-    // when there is no plater: they lazily detect() and would cache "N/A" for the session.
-    if (wxTheApp == nullptr)
-        return py::none();
-    const GlInfoSnapshot snap = plugin_host::run_on_ui_blocking([] {
-        GlInfoSnapshot out;
-        if (GUI::wxGetApp().plater() == nullptr)
-            return out;
-        const GUI::OpenGLManager::GLInfo& info = GUI::OpenGLManager::get_gl_info();
-        if (info.get_version().empty() || info.get_version() == "N/A")
-            return out;
-        out.available    = true;
-        out.vendor       = info.get_vendor();
-        out.renderer     = info.get_renderer();
-        out.version      = info.get_version();
-        out.glsl_version = info.get_glsl_version();
-        out.core_profile = info.is_core_profile();
-        return out;
-    });
-    if (!snap.available)
+    // In edge-plugin-host: EdgeSlicer's 3D view, asked over the host channel.
+    const nlohmann::json info = plugin_ipc::in_child_process() ? plugin_ipc::call_host("host.gl_info") : gl_info_json(snapshot_gl_info());
+    if (!info.is_object() || info.empty())
         return py::none();
     py::dict out;
-    out["vendor"]       = snap.vendor;
-    out["renderer"]     = snap.renderer;
-    out["version"]      = snap.version;
-    out["glsl_version"] = snap.glsl_version;
-    out["core_profile"] = snap.core_profile;
+    out["vendor"]       = info.value("vendor", std::string());
+    out["renderer"]     = info.value("renderer", std::string());
+    out["version"]      = info.value("version", std::string());
+    out["glsl_version"] = info.value("glsl_version", std::string());
+    out["core_profile"] = info.value("core_profile", false);
     return std::move(out);
 }
 
@@ -145,6 +142,9 @@ py::dict app_info()
 
 py::object selected_printer()
 {
+    // Always None for now (below); the helper has no app to ask and needs no round trip for it.
+    if (plugin_ipc::in_child_process())
+        return py::none();
     if (wxTheApp == nullptr)
         throw std::runtime_error("OrcaSlicer application is not initialized");
     plugin_host::run_on_ui_blocking([] {
@@ -181,6 +181,53 @@ std::shared_ptr<PresetBundle> snapshot_preset_bundle()
     });
 }
 
+// What a sandboxed plugin reads when EdgeSlicer itself runs without its window (tests, CLI).
+constexpr const char* k_no_app_for_snapshot = "EdgeSlicer has no plater to read (it runs without its window)";
+
+// The live model / preset bundle for a hosted plugin's snapshot (or the test seams). fn runs on the
+// GUI thread and must copy everything it returns; it owns copies of what it captures (after a
+// timeout the GUI thread may still run it).
+template<typename Fn> nlohmann::json with_live_model(Fn fn)
+{
+    if (g_live_model_for_testing)
+        return fn(*g_live_model_for_testing);
+    if (wxTheApp == nullptr)
+        throw std::runtime_error(k_no_app_for_snapshot);
+    return plugin_host::run_on_ui_blocking([fn]() mutable { return fn(current_plater()->model()); });
+}
+
+template<typename Fn> nlohmann::json with_live_bundle(Fn fn)
+{
+    if (g_live_bundle_for_testing)
+        return fn(*g_live_bundle_for_testing);
+    if (wxTheApp == nullptr)
+        throw std::runtime_error(k_no_app_for_snapshot);
+    return plugin_host::run_on_ui_blocking([fn]() mutable { return fn(*current_preset_bundle()); });
+}
+
+GlInfoSnapshot snapshot_gl_info()
+{
+    // Do not call OpenGLManager::GLInfo getters off the UI thread, and do not call them at all
+    // when there is no plater: they lazily detect() and would cache "N/A" for the session.
+    if (wxTheApp == nullptr)
+        return GlInfoSnapshot{};
+    return plugin_host::run_on_ui_blocking([] {
+        GlInfoSnapshot out;
+        if (GUI::wxGetApp().plater() == nullptr)
+            return out;
+        const GUI::OpenGLManager::GLInfo& info = GUI::OpenGLManager::get_gl_info();
+        if (info.get_version().empty() || info.get_version() == "N/A")
+            return out;
+        out.available    = true;
+        out.vendor       = info.get_vendor();
+        out.renderer     = info.get_renderer();
+        out.version      = info.get_version();
+        out.glsl_version = info.get_glsl_version();
+        out.core_profile = info.is_core_profile();
+        return out;
+    });
+}
+
 // Token for orca.host.plater(): methods marshal to the UI thread and never store a live Plater*.
 struct PlaterHandle
 {};
@@ -204,46 +251,34 @@ void host_bindings::set_live_preset_bundle_for_testing(PresetBundle* bundle)
 
 nlohmann::json host_bindings::snapshot_model_json()
 {
-    std::unique_ptr<Model> model = snapshot_model();
-    nlohmann::json         out;
-    out["objects"] = nlohmann::json::array();
-    if (!model)
-        return out;
-    for (ModelObject* object : model->objects) {
-        if (object == nullptr)
-            continue;
-        nlohmann::json obj;
-        obj["name"] = object->name;
-        const BoundingBoxf3 bb = object->bounding_box_exact();
-        obj["bbox_min"]        = nlohmann::json::array({bb.min.x(), bb.min.y(), bb.min.z()});
-        obj["bbox_max"]        = nlohmann::json::array({bb.max.x(), bb.max.y(), bb.max.z()});
-        // UI bridge: the parts (name, size in object coordinates) and the copies (offset,
-        // printable), so a hosted plugin counts and names them as in-process. Meshes stay here.
-        obj["volumes"] = nlohmann::json::array();
-        for (const ModelVolume* volume : object->volumes) {
-            if (volume == nullptr || obj["volumes"].size() >= 1024)
-                continue;
-            const BoundingBoxf3 vb = volume->mesh().bounding_box();
-            obj["volumes"].push_back({{"name", volume->name},
-                                      {"min", nlohmann::json::array({vb.min.x(), vb.min.y(), vb.min.z()})},
-                                      {"max", nlohmann::json::array({vb.max.x(), vb.max.y(), vb.max.z()})}});
-        }
-        obj["instances"] = nlohmann::json::array();
-        for (const ModelInstance* instance : object->instances) {
-            if (instance == nullptr || obj["instances"].size() >= 1024)
-                continue;
-            const Vec3d o = instance->get_offset();
-            obj["instances"].push_back({{"offset", nlohmann::json::array({o.x(), o.y(), o.z()})}, {"printable", instance->printable}});
-        }
-        out["objects"].push_back(std::move(obj));
-    }
-    if (!model->objects.empty()) {
-        const BoundingBoxf3 model_bb = model->bounding_box_approx();
-        out["bbox_min"]              = nlohmann::json::array({model_bb.min.x(), model_bb.min.y(), model_bb.min.z()});
-        out["bbox_max"]              = nlohmann::json::array({model_bb.max.x(), model_bb.max.y(), model_bb.max.z()});
-    }
+    nlohmann::json out = with_live_model([](Model& model) { return host_snapshot::model_json(model); });
+    host_snapshot::check_size(out, "the model");
     return out;
 }
+
+nlohmann::json host_bindings::snapshot_model_mesh_json(const nlohmann::json& args)
+{
+    if (!args.is_object() || !args.contains("object_id") || !args.contains("volume_id") || !args["object_id"].is_number_unsigned() ||
+        !args["volume_id"].is_number_unsigned())
+        throw std::invalid_argument("bad host.model.mesh call: object_id and volume_id are needed");
+    const std::uint64_t object_id = args["object_id"].get<std::uint64_t>();
+    const std::uint64_t volume_id = args["volume_id"].get<std::uint64_t>();
+    return with_live_model([object_id, volume_id](Model& model) { return host_snapshot::mesh_json(model, object_id, volume_id); });
+}
+
+nlohmann::json host_bindings::snapshot_preset_bundle_json()
+{
+    nlohmann::json out = with_live_bundle([](PresetBundle& bundle) { return host_snapshot::bundle_json(bundle); });
+    host_snapshot::check_size(out, "the preset bundle");
+    return out;
+}
+
+nlohmann::json host_bindings::snapshot_preset_json(const nlohmann::json& args)
+{
+    return with_live_bundle([args](PresetBundle& bundle) { return host_snapshot::bundle_preset_json(bundle, args); });
+}
+
+nlohmann::json host_bindings::snapshot_gl_info_json() { return gl_info_json(snapshot_gl_info()); }
 
 nlohmann::json host_bindings::snapshot_app_info_json()
 {
@@ -266,10 +301,10 @@ nlohmann::json host_bindings::snapshot_app_info_json()
 void host_bindings::register_app(py::module_& host)
 {
     py::class_<PlaterHandle>(host, "Plater")
-        .def("model", [](const PlaterHandle&) -> std::unique_ptr<Model> {
+        .def("model", [](const PlaterHandle&) -> py::object {
             if (plugin_ipc::in_child_process())
-                return plugin_ipc::model_from_snapshot_json(plugin_ipc::call_host("host.model"));
-            return snapshot_model();
+                return host_bindings::hosted_model();
+            return py::cast(snapshot_model());
         })
         .def("is_project_dirty", [](const PlaterHandle&) {
             if (plugin_ipc::in_child_process())
@@ -307,12 +342,17 @@ void host_bindings::register_app(py::module_& host)
         plugin_host::run_on_ui_blocking([] { (void) current_plater(); });
         return PlaterHandle{};
     });
-    host.def("model", []() -> std::unique_ptr<Model> {
+    // In edge-plugin-host: HostedModel / HostedPresetBundle snapshots read from EdgeSlicer.
+    host.def("model", []() -> py::object {
         if (plugin_ipc::in_child_process())
-            return plugin_ipc::model_from_snapshot_json(plugin_ipc::call_host("host.model"));
-        return snapshot_model();
+            return host_bindings::hosted_model();
+        return py::cast(snapshot_model());
     });
-    host.def("preset_bundle", &snapshot_preset_bundle);
+    host.def("preset_bundle", []() -> py::object {
+        if (plugin_ipc::in_child_process())
+            return host_bindings::hosted_preset_bundle();
+        return py::cast(snapshot_preset_bundle());
+    });
     host.def("app_info", []() -> py::dict {
         if (plugin_ipc::in_child_process()) {
             const nlohmann::json info = plugin_ipc::call_host("host.app_info");
@@ -322,6 +362,10 @@ void host_bindings::register_app(py::module_& host)
                     out[it.key().c_str()] = it.value().get<bool>();
                 else if (it.value().is_string())
                     out[it.key().c_str()] = it.value().get<std::string>();
+                else if (it.value().is_number_integer())
+                    out[it.key().c_str()] = it.value().get<long long>();
+                else if (it.value().is_number())
+                    out[it.key().c_str()] = it.value().get<double>();
                 else
                     out[it.key().c_str()] = it.value().dump();
             }

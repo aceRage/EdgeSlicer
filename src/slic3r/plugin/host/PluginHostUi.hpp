@@ -70,6 +70,9 @@ public:
     // call; each argument is checked (types, lengths, enums, the window belongs to the caller).
     // Never throws.
     static bool                   is_bridge_method(const std::string& method);
+    // `path` when the hosted plugin may see it (its grants cover it and it is no secret store),
+    // else "". Used for the project path and for the paths in model / preset snapshots.
+    static std::string            path_visible_to_plugin(const std::string& plugin_key, const std::string& path);
     static plugin_ipc::HostResult handle_bridge_call(const plugin_ipc::HostCall& call);
     // Closes (without on_close) the windows, panels and progress dialogs of plugin_key that the
     // helper `generation` or an earlier one opened. Any thread.
