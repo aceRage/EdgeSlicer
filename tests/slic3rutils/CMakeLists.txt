@@ -16,6 +16,7 @@ add_executable(${_TEST_NAME}_tests
     discord_presence_tests.cpp
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lifecycle.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_install.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_dependency_lock.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_resource_texture_long_path.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_json_depth.cpp>
@@ -41,6 +42,7 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_h7.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_landing_mediums.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_import_helper.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_send_events.cpp>
     camera_module_tests.cpp
     plugin_load_diagnostics_tests.cpp
     device_model_code_tests.cpp

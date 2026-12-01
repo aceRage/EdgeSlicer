@@ -676,11 +676,18 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
     }
 
     // Captured before upload() takes upload_data.
+    // device_id: the printer the person picked ("ph:<id>" of this model's devices, "host" for the
+    // preset's own address); source: which print host type took the file (Moonraker, ElegooLink,
+    // Flashforge, OctoPrint, ...), the same names the phone-hub send uses.
     EDGE_LIFECYCLE_ONLY(const std::string upload_filename = the_job.upload_data.source_path.filename().string();
+                        const std::string upload_device   = archive_device.empty() ? std::string("host") : ("ph:" + archive_device);
+                        const std::string upload_source   = std::string("print_host:") + (the_job.printhost ? the_job.printhost->get_name() : "");
                         std::string       upload_error;)
     EDGE_LIFECYCLE_FIRE(LifecycleEvent::UploadStarted,
-        ctx.name = upload_filename;
-        ctx.code = LifecycleEvtCode::Ok;);
+        ctx.name      = upload_filename;
+        ctx.device_id = upload_device;
+        ctx.source    = upload_source;
+        ctx.code      = LifecycleEvtCode::Ok;);
 
     bool success = false;
     try {
@@ -703,9 +710,11 @@ void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
     // As in Orca, msg carries only an exception's text (an error the host reported through
     // error_fn is not repeated); unlike Orca, URL credentials and query strings are masked.
     EDGE_LIFECYCLE_FIRE(LifecycleEvent::UploadFinished,
-        ctx.name = upload_filename;
-        ctx.code = success ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
-        ctx.msg  = ::Slic3r::detail::lifecycle_mask_url_secrets(upload_error););
+        ctx.name      = upload_filename;
+        ctx.device_id = upload_device;
+        ctx.source    = upload_source;
+        ctx.code      = success ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
+        ctx.msg       = ::Slic3r::detail::lifecycle_mask_url_secrets(upload_error););
 
     if (success) {
         emit_progress(100);

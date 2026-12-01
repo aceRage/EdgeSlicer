@@ -251,7 +251,7 @@ TEST_CASE("uv pip install installs pinned, hashed wheels from PyPI only (H6)", "
         return (it == args.end() || it + 1 == args.end()) ? std::string() : *(it + 1);
     };
     CHECK(has("--no-config"));
-    CHECK(has("--no-build"));
+    CHECK_FALSE(has("--no-build")); // uv refuses it next to --only-binary; --only-binary :all: already means no builds
     CHECK(has("--require-hashes"));
     CHECK(has("--no-python-downloads"));
     CHECK(after("--only-binary") == ":all:");
