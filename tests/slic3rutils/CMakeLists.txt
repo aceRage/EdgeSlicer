@@ -102,6 +102,7 @@ add_executable(${_TEST_NAME}_tests
     first_request_gate_tests.cpp
     lan_access_code_watch_tests.cpp
     popup_row_icons_tests.cpp
+    popup_device_sort_tests.cpp
     bind_list_refresh_tests.cpp
     ssdp_connect_type_tests.cpp
     bambu_net_info_tests.cpp

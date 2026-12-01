@@ -1,5 +1,6 @@
 #include "SelectMachinePop.hpp"
 #include "PopupRowIcons.hpp"
+#include "PopupDeviceSort.hpp"
 #include "I18N.hpp"
 #include "FirewallCheckDialog.hpp"
 #include "BambuSetupNoticeDialog.hpp"
@@ -336,8 +337,10 @@ SelectMachinePopup::SelectMachinePopup(wxWindow *parent)
 	m_sizer_main->Add(m_sizer_search_bar, 0, wxALL | wxEXPAND, FromDIP(2));
 	m_search_bar->Bind( wxEVT_COMMAND_TEXT_UPDATED, &SelectMachinePopup::update_machine_list, this );
 #endif
-    auto own_title        = create_title_panel(_L("My Device"));
+    m_sort_mode           = device_sort_mode_from_string(wxGetApp().app_config->get("printer_picker_sort"));
+    auto own_title        = create_title_panel(_L("My Device"), true);
     m_sizer_my_devices    = new wxBoxSizer(wxVERTICAL);
+    update_sort_link();
     auto other_title      = create_title_panel(_L("Other Device"));
     m_sizer_other_devices = new wxBoxSizer(wxVERTICAL);
 
@@ -456,7 +459,7 @@ bool SelectMachinePopup::Show(bool show) {
     return PopupWindow::Show(show);
 }
 
-wxWindow *SelectMachinePopup::create_title_panel(wxString text)
+wxWindow *SelectMachinePopup::create_title_panel(wxString text, bool with_sort)
 {
     auto m_panel_title_own = new wxWindow(m_scrolledWindow, wxID_ANY, wxDefaultPosition, SELECT_MACHINE_ITEM_SIZE, wxTAB_TRAVERSAL);
     m_panel_title_own->SetBackgroundColour(*wxWHITE);
@@ -469,16 +472,79 @@ wxWindow *SelectMachinePopup::create_title_panel(wxString text)
 
     wxBoxSizer *m_sizer_line_own = new wxBoxSizer(wxHORIZONTAL);
 
-    auto m_panel_line_own = new wxPanel(m_panel_title_own, wxID_ANY, wxDefaultPosition, wxSize(SELECT_MACHINE_ITEM_SIZE.x, FromDIP(1)), wxTAB_TRAVERSAL);
+    auto m_panel_line_own = new wxPanel(m_panel_title_own, wxID_ANY, wxDefaultPosition,
+                                        wxSize(with_sort ? FromDIP(20) : SELECT_MACHINE_ITEM_SIZE.x, FromDIP(1)), wxTAB_TRAVERSAL);
     m_panel_line_own->SetBackgroundColour(SELECT_MACHINE_GREY400);
 
     m_sizer_line_own->Add(m_panel_line_own, 0, wxALIGN_CENTER, 0);
     m_sizer_title_own->Add(0, 0, 0, wxLEFT, FromDIP(10));
     m_sizer_title_own->Add(m_sizer_line_own, 1, wxEXPAND | wxRIGHT, FromDIP(10));
 
+    if (with_sort) {
+        m_sort_link = new wxStaticText(m_panel_title_own, wxID_ANY, wxEmptyString);
+        wxFont f = m_sort_link->GetFont();
+        f.SetUnderlined(true);
+        m_sort_link->SetFont(f);
+        m_sort_link->SetForegroundColour(StateColor::darkModeColorFor("#009789"));
+        m_sort_link->SetCursor(wxCURSOR_HAND);
+        m_sort_link->SetToolTip(_L("Click to change how the printers are ordered: by name, by status or by model."));
+        m_sizer_title_own->Add(m_sort_link, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(10));
+#ifndef __APPLE__
+        m_sort_link->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent &) { cycle_sort(); });
+#endif
+    }
+
     m_panel_title_own->SetSizer(m_sizer_title_own);
     m_panel_title_own->Layout();
     return m_panel_title_own;
+}
+
+namespace {
+// What the sort needs from a printer row (see PopupDeviceSort.hpp for the order).
+DeviceSortKey device_sort_key(const std::string &dev_id, MachineObject *mobj)
+{
+    DeviceSortKey k;
+    k.dev_id = dev_id;
+    k.name   = mobj->dev_name;
+    k.model  = mobj->printer_type;
+    if (!mobj->is_online())
+        k.status_rank = 3;
+    else if (mobj->is_lan_mode_printer() && !(mobj->has_access_right() && mobj->is_avaliable()))
+        k.status_rank = 2;
+    else if (mobj->is_in_printing())
+        k.status_rank = 1;
+    return k;
+}
+
+std::vector<std::pair<std::string, MachineObject *>> sorted_machines(const std::map<std::string, MachineObject *> &list, DeviceSortMode mode)
+{
+    std::vector<std::pair<DeviceSortKey, MachineObject *>> keyed;
+    for (const auto &it : list)
+        if (it.second) keyed.emplace_back(device_sort_key(it.first, it.second), it.second);
+    std::sort(keyed.begin(), keyed.end(), [mode](const auto &a, const auto &b) { return device_sort_less(mode, a.first, b.first); });
+    std::vector<std::pair<std::string, MachineObject *>> out;
+    for (const auto &k : keyed) out.emplace_back(k.first.dev_id, k.second);
+    return out;
+}
+} // namespace
+
+void SelectMachinePopup::update_sort_link()
+{
+    if (!m_sort_link) return;
+    wxString name = _L("Name");
+    if (m_sort_mode == DeviceSortMode::Status) name = _L("Status, Name");
+    else if (m_sort_mode == DeviceSortMode::Model) name = _L("Model, Name");
+    m_sort_link->SetLabel(wxString::Format("%s: %s", _L("Sort"), name));
+    if (wxWindow *p = m_sort_link->GetParent()) p->Layout();
+}
+
+void SelectMachinePopup::cycle_sort()
+{
+    m_sort_mode = device_sort_next_mode(m_sort_mode);
+    wxGetApp().app_config->set("printer_picker_sort", device_sort_mode_to_string(m_sort_mode));
+    update_sort_link();
+    update_user_devices();
+    update_other_devices();
 }
 
 void SelectMachinePopup::on_timer(wxTimerEvent &event)
@@ -501,7 +567,7 @@ void SelectMachinePopup::update_other_devices()
     m_scrolledWindow->Freeze();
     int i = 0;
 
-    for (auto &elem : m_free_machine_list) {
+    for (auto &elem : sorted_machines(m_free_machine_list, m_sort_mode)) {
         MachineObject *     mobj = elem.second;
         // Bind state empty or "occupied" hides a printer; signed out, a printer that is not in LAN
         // mode is not hidden either - the access code is the way in (SsdpConnectType.hpp).
@@ -652,18 +718,8 @@ void SelectMachinePopup::update_user_devices()
     m_bind_machine_list.clear();
     m_bind_machine_list = dev->get_my_machine_list();
 
-    //sort list
-    std::vector<std::pair<std::string, MachineObject*>> user_machine_list;
-    for (auto& it: m_bind_machine_list) {
-        user_machine_list.push_back(it);
-    }
-
-    std::sort(user_machine_list.begin(), user_machine_list.end(), [&](auto& a, auto&b) {
-            if (a.second && b.second) {
-                return a.second->dev_name.compare(b.second->dev_name) < 0;
-            }
-            return false;
-        });
+    // Natural name order by default; a click on the title's sort link changes it (PopupDeviceSort.hpp).
+    const auto user_machine_list = sorted_machines(m_bind_machine_list, m_sort_mode);
 
     BOOST_LOG_TRIVIAL(trace) << "SelectMachinePopup update_machine_list start";
     this->Freeze();
@@ -964,6 +1020,16 @@ void SelectMachinePopup::OnLeftUp(wxMouseEvent &event)
                 mouse_pos.y < (f_rect.y + m_firewall_link->GetSize().y)) {
                 Dismiss();
                 wxGetApp().CallAfter([]() { FirewallCheckDialog::show_modal(wxGetApp().mainframe); });
+            }
+        }
+
+        //Sort order
+        if (m_sort_link != nullptr) {
+            auto o_rect = m_sort_link->ClientToScreen(wxPoint(0, 0));
+            if (mouse_pos.x > o_rect.x && mouse_pos.y > o_rect.y && mouse_pos.x < (o_rect.x + m_sort_link->GetSize().x) &&
+                mouse_pos.y < (o_rect.y + m_sort_link->GetSize().y)) {
+                cycle_sort();
+                return;
             }
         }
 
