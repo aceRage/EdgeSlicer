@@ -88,3 +88,26 @@ TEST_CASE("Sort mode persists as text; unknown text is the default", "[PopupDevi
     CHECK(device_sort_next_mode(DeviceSortMode::Status) == DeviceSortMode::Model);
     CHECK(device_sort_next_mode(DeviceSortMode::Model) == DeviceSortMode::Name);
 }
+
+TEST_CASE("Status mode: natural name is the secondary key, dev_id last", "[PopupDeviceSort]")
+{
+    const std::vector<DeviceSortKey> v{key("z", "Printer 10", 0), key("y", "Printer 2", 0), key("x", "Printer 3", 1), key("b", "same", 1), key("a", "SAME", 1)};
+    std::vector<DeviceSortKey> s = v;
+    std::sort(s.begin(), s.end(), [](const DeviceSortKey &a, const DeviceSortKey &b) { return device_sort_less(DeviceSortMode::Status, a, b); });
+    CHECK(s[0].name == "Printer 2");
+    CHECK(s[1].name == "Printer 10");
+    CHECK(s[2].name == "Printer 3");
+    CHECK(s[3].dev_id == "a");
+    CHECK(s[4].dev_id == "b");
+}
+
+TEST_CASE("Model mode: natural name is the secondary key, dev_id last", "[PopupDeviceSort]")
+{
+    const std::vector<DeviceSortKey> v{key("d", "Printer 10", 0, "M1"), key("c", "Printer 2", 3, "M1"), key("b", "Other", 0, "M2"), key("a", "other", 0, "M2")};
+    std::vector<DeviceSortKey> s = v;
+    std::sort(s.begin(), s.end(), [](const DeviceSortKey &a, const DeviceSortKey &b) { return device_sort_less(DeviceSortMode::Model, a, b); });
+    CHECK(s[0].name == "Printer 2");  // status is ignored in Model mode
+    CHECK(s[1].name == "Printer 10");
+    CHECK(s[2].dev_id == "a");
+    CHECK(s[3].dev_id == "b");
+}
