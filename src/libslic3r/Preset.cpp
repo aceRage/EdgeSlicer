@@ -4045,7 +4045,8 @@ inline t_config_option_keys deep_diff(const ConfigBase &config_this, const Confi
                      opt_def != nullptr && opt_def->gui_type == ConfigOptionDef::GUIType::plugin_picker) {
                 diff.emplace_back(opt_key);
             }
-#endif else if (opt_key == "default_filament_profile") {
+#endif
+            else if (opt_key == "default_filament_profile") {
                 // Ignore this field, it is not presented to the user, therefore showing a "modified" flag for this parameter does not help.
                 // Also the length of this field may differ, which may lead to a crash if the block below is used.
             }
