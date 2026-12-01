@@ -195,6 +195,53 @@ GCodeEditorPalette gcode_editor_palette(bool dark)
 
 } // namespace
 
+void apply_gcode_view_theme(wxStyledTextCtrl* ed)
+{
+    const GCodeEditorPalette pal = gcode_editor_palette(wxGetApp().dark_mode());
+    ed->StyleSetFont(wxSTC_STYLE_DEFAULT, wxGetApp().code_font());
+    ed->StyleSetBackground(wxSTC_STYLE_DEFAULT, pal.bg);
+    ed->StyleSetForeground(wxSTC_STYLE_DEFAULT, pal.fg);
+    ed->StyleClearAll();
+    using GCodeLint::Style;
+    auto set = [ed](Style style, const wxColour& fg, bool bold = false, bool italic = false) {
+        ed->StyleSetForeground(int(style), fg);
+        ed->StyleSetBold(int(style), bold);
+        ed->StyleSetItalic(int(style), italic);
+    };
+    set(Style::Command, pal.command, true);
+    set(Style::Param, pal.param);
+    set(Style::Comment, pal.comment, false, true);
+    set(Style::Brace, pal.brace, true);
+    set(Style::Keyword, pal.keyword, true);
+    set(Style::Variable, pal.variable);
+    set(Style::Number, pal.number);
+    set(Style::String, pal.string);
+    set(Style::Operator, pal.op);
+    ed->StyleSetBackground(wxSTC_STYLE_LINENUMBER, pal.margin_bg);
+    ed->StyleSetForeground(wxSTC_STYLE_LINENUMBER, pal.margin_fg);
+    ed->SetFoldMarginColour(true, pal.margin_bg);
+    ed->SetFoldMarginHiColour(true, pal.margin_bg);
+    ed->SetCaretForeground(pal.caret);
+    ed->SetSelBackground(true, pal.selection);
+}
+
+void colourise_gcode_view(wxStyledTextCtrl* ed)
+{
+    const wxCharBuffer      buf  = ed->GetTextRaw();
+    const std::string       text = buf.data() ? std::string(buf.data(), buf.length()) : std::string();
+    const GCodeLint::Result res  = GCodeLint::analyze(text, GCodeLint::KnownFn());
+    ed->StartStyling(0);
+    size_t pos = 0;
+    for (const GCodeLint::Span& span : res.spans) {
+        if (span.start > pos)
+            ed->SetStyling(int(span.start - pos), int(GCodeLint::Style::Default));
+        ed->SetStyling(int(span.length), int(span.style));
+        pos = span.start + span.length;
+    }
+    if (text.size() > pos)
+        ed->SetStyling(int(text.size() - pos), int(GCodeLint::Style::Default));
+}
+
 void EditGCodeDialog::create_editor(const std::string& value)
 {
     m_gcode_editor = new wxStyledTextCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize
