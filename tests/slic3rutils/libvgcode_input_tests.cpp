@@ -569,7 +569,7 @@ TEST_CASE("libvgcode input: Low RAM draws no line across a left-out travel", "[l
 
     CHECK(full.path_breaks.empty());
     const std::vector<DrawnLine> full_lines = drawn_extrusion_lines(full, true);
-    REQUIRE(full_lines.size() == 2 * 3 * 3); // two layers, three runs of three lines
+    REQUIRE(full_lines.size() >= 2 * 3 * 3); // two layers, three runs of three lines (a move can be several vertices)
     REQUIRE(lowram.vertices.size() < full.vertices.size());
 
     // Two left-out travels per layer sit between extrusion runs.
@@ -580,6 +580,8 @@ TEST_CASE("libvgcode input: Low RAM draws no line across a left-out travel", "[l
         REQUIRE(id < lowram.vertices.size());
     }
     CHECK(drawn_extrusion_lines(lowram, true) == full_lines);
-    // The breaks are what keeps the stray lines away: without them the lean data draws four more.
+    // The breaks are what keeps the stray lines away: without them the lean data draws one more per left-out
+    // travel between two runs (two per layer).
     CHECK(drawn_extrusion_lines(lowram, false).size() == full_lines.size() + 4);
+    CHECK(drawn_extrusion_lines(lowram, false) != full_lines);
 }
