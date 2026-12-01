@@ -29,6 +29,8 @@ protected:
         float pattern_shift;
     };
     bool fill_surface_by_multilines(const Surface *surface, FillParams params, const std::initializer_list<SweepParams> &sweep_params, Polylines &polylines_out);
+    // Orca: the non-crossing form of Grid (0), Triangles (1), Tri-hexagon (2), Cubic (3) and Quarter Cubic (4).
+    bool fill_surface_trapezoidal(const Surface *surface, FillParams params, Polylines &polylines_out, int Pattern_type);
 };
 
 class FillAlignedRectilinear : public FillRectilinear

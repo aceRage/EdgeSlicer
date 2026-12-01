@@ -153,12 +153,15 @@ src/slic3r/GUI/ReleaseNote.cpp
 src/slic3r/GUI/ReleaseNote.hpp
 src/slic3r/GUI/UpgradePanel.cpp
 src/slic3r/GUI/UnsavedChangesDialog.cpp
+src/slic3r/GUI/GcodeSyncDialog.cpp
+src/slic3r/GUI/GcodeCompareDialog.cpp
 src/slic3r/Utils/FixModelByWin10.cpp
 src/slic3r/Utils/PresetUpdater.cpp
 src/slic3r/Utils/Http.cpp
 src/slic3r/Utils/Process.cpp
 src/slic3r/GUI/Jobs/PrintJob.cpp
 src/libslic3r/GCode.cpp
+src/libslic3r/GCode/RequiredPlaceholders.cpp
 src/libslic3r/GCode/SeamPlacer.cpp
 src/libslic3r/GCode/PreciseSeam.cpp
 src/libslic3r/ExtrusionEntity.cpp

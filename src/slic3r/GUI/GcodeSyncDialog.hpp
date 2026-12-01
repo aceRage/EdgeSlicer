@@ -53,6 +53,11 @@ std::vector<std::pair<std::string, std::vector<FieldStatus>>> scan_all();
 // the user edited (and when clean merges were applied automatically). Once per system text.
 void notify_at_startup();
 
+// After a 3MF project is loaded (PR 2, D7: warning only): one notice when the project's printer G-code
+// is an earlier system text or an edit of one with an update, with "Compare". Nothing is changed;
+// fields the user chose to keep are left out.
+void notify_loaded_project();
+
 // Side by side: the field as it is against the parent's current text.
 void compare_with_system(wxWindow *parent, const std::string &printer, const FieldStatus &st);
 

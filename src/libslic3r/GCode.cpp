@@ -18,7 +18,7 @@
 #include "EdgeGrid.hpp"
 #include "Geometry.hpp"
 #include "Geometry/ConvexHull.hpp"
-#include "GCode/BedLevelingTool.hpp"
+#include "GCode/RequiredPlaceholders.hpp"
 #include "GCode/PrintExtents.hpp"
 #include "GCode/Thumbnails.hpp"
 #include "ImageRowWalls.hpp"
@@ -4640,15 +4640,24 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                                      "levels with the first tool the print uses (Auto).")),
                                                  m_config.bed_leveling_tool.value, num_tools),
                                           PrintStateBase::SlicingBedLevelingTool);
-        // A printer whose start G-code was customised before the placeholder existed (a user copy of the U1) never
-        // reads the setting: leveling stays on the first tool. Say so, and how to fix it.
-        if (BedLevelingTool::setting_ignored(m_config.bed_leveling_tool.value, m_config.machine_start_gcode.value))
+        // A setting that only works through a placeholder in the machine G-code, on a printer whose G-code was
+        // customised without it (a user copy of the U1 made before #1273, a Type 1 tower on a custom change filament
+        // G-code): the setting does nothing. One warning per missing placeholder (GCode/RequiredPlaceholders.hpp).
+        for (const RequiredPlaceholders::Rule *rule : RequiredPlaceholders::missing(m_config, has_wipe_tower)) {
+            const std::string fix = rule->own_prompt ?
+                                        _(L("Pick the setting again in Printer settings to update the G-code, or compare it with "
+                                            "the system printer's in Printer settings > Machine G-code (Compare with system, and "
+                                            "Review update when one is offered).")) :
+                                        _(L("Compare it with the system printer's in Printer settings > Machine G-code (Compare "
+                                            "with system, and Review update when one is offered), or add the placeholder yourself."));
             print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                                          _(L("Bed leveling tool has no effect: this printer's start G-code is customised and does "
-                                              "not use the bed_leveling_extruder placeholder, so the bed is leveled with the first "
-                                              "tool. To fix it, pick the tool again in Printer settings and accept the update of the "
-                                              "start G-code, or reset the start G-code to the system preset's.")),
-                                          PrintStateBase::SlicingBedLevelingToolIgnored);
+                                          Slic3r::format(_(L("%1%: this printer's %2% does not use the %3% placeholder, so %4%.")),
+                                                         _(print_config_def.get(rule->setting)->label),
+                                                         _(print_config_def.get(rule->gcode_key)->label), rule->placeholder,
+                                                         _(rule->effect)) +
+                                              " " + fix,
+                                          PrintStateBase::SlicingNotificationType(rule->warning_id));
+        }
         this->placeholder_parser().set("bed_leveling_extruder", leveling_tool);
         this->placeholder_parser().set("bed_leveling_nozzle_temperature",
                                        bed_leveling_nozzle_temperature(unpack_filament_values(m_config, m_config.nozzle_temperature),

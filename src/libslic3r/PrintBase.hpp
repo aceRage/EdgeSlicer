@@ -200,7 +200,10 @@ public:
         // first tool (Auto). Raised during export_gcode; appended, own id.
         SlicingBedLevelingTool,
         // Bed leveling tool set, but the printer's (customised) start G-code never reads bed_leveling_extruder. Own id.
-        SlicingBedLevelingToolIgnored
+        SlicingBedLevelingToolIgnored,
+        // Wipe tower Type 1 with a wipe tower, but the printer's change filament G-code never reads flush_length
+        // (GCode/RequiredPlaceholders.hpp). Own id.
+        SlicingTowerType1NoFlushLength
     };
 
     typedef size_t TimeStamp;

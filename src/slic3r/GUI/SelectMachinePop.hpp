@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_SelectMachinePop_hpp_
 #define slic3r_GUI_SelectMachinePop_hpp_
 
+#include "PopupDeviceSort.hpp"
 #include <wx/wx.h>
 #include <wx/intl.h>
 #include <wx/collpane.h>
@@ -185,6 +186,8 @@ private:
     wxStaticText*                     m_firewall_link{nullptr}; // Windows: opens Help > Check Windows Firewall
     wxStaticText*                     m_setup_link{nullptr};    // opens Help > Bambu printer setup
     wxStaticText*                     m_refresh_link{nullptr};  // re-reads discovery and the account's printer list
+    wxStaticText*                     m_sort_link{nullptr};     // "Sort: Name" in the My Device title; a click cycles the order
+    DeviceSortMode                    m_sort_mode{DeviceSortMode::Name};
     Label*                            m_ping_code_text{nullptr};
     wxStaticBitmap*                   m_img_ping_code{nullptr};
     wxBoxSizer *                      m_sizer_body{nullptr};
@@ -208,6 +211,9 @@ private:
 private:
     void OnLeftUp(wxMouseEvent &event);
     void on_timer(wxTimerEvent &event);
+    // Next order of the printer lists (PopupDeviceSort.hpp); saved as app_config "printer_picker_sort".
+    void cycle_sort();
+    void update_sort_link();
     // "Refresh printers": DeviceManager::refresh_printers, then redraw the lists when it is done.
     void on_refresh_printers();
 
@@ -229,7 +235,7 @@ private:
     void      update_user_devices();
     bool      search_for_printer(MachineObject* obj);
     void      on_dissmiss_win(wxCommandEvent &event);
-    wxWindow *create_title_panel(wxString text);
+    wxWindow *create_title_panel(wxString text, bool with_sort = false);
 };
 
 class EditDevNameDialog : public DPIDialog
