@@ -250,3 +250,29 @@ TEST_CASE("UI bridge: one helper at a time, owned by one plugin", "[PluginUiBrid
     manager.unload_plugin("UiBridge_A");
     manager.unload_plugin("UiBridge_B");
 }
+
+TEST_CASE("UI bridge: a plugin page waits for the web view backend, then loads once", "[PluginUiBridge]")
+{
+    // Owner hand test 2026-11-30: the Dock Panel Demo panel stayed blank white because the page was
+    // set before WebView2 existed (wxWebViewEdge drops that SetPage).
+    PluginPageGate gate;
+    CHECK_FALSE(gate.should_issue(false));
+    CHECK(gate.should_issue(true));
+    gate.mark_issued();
+    CHECK_FALSE(gate.should_issue(true)); // once only
+
+    // Before the page: only the initial blank document.
+    PluginPageGate early;
+    CHECK(early.allow_hosted_navigation("about:blank"));
+    CHECK_FALSE(early.allow_hosted_navigation("data:text/html;base64,PGgxPg=="));
+    CHECK_FALSE(early.allow_hosted_navigation("https://example.com/"));
+
+    // The initial about:blank may finish after the page was issued; it must not lock the page out.
+    CHECK(gate.allow_hosted_navigation("about:blank"));
+    CHECK(gate.allow_hosted_navigation("data:text/html;charset=utf-8;base64,PGgxPg=="));
+    // After the page: nowhere else, not even a second data: page.
+    CHECK_FALSE(gate.allow_hosted_navigation("data:text/html;base64,PHNjcmlwdD4="));
+    CHECK_FALSE(gate.allow_hosted_navigation("https://example.com/"));
+    CHECK_FALSE(gate.allow_hosted_navigation("file:///C:/Windows/win.ini"));
+    CHECK(gate.allow_hosted_navigation("about:blank"));
+}
