@@ -199,6 +199,13 @@ py::object fetch_preset(const HostedPresetCollection& c, json args)
     return py::cast(preset_of(reply.at("preset")));
 }
 
+// None when nothing is selected in the collection (the SLA ones in an FFF bundle).
+py::object selected_of(const HostedPresetCollection& c)
+{
+    const json& p = c.at("selected");
+    return p.is_object() ? py::cast(preset_of(p)) : py::none();
+}
+
 HostedPresetCollection collection(const HostedPresetBundle& b, const char* key) { return HostedPresetCollection{b.data, key}; }
 
 } // namespace
@@ -219,7 +226,7 @@ py::object host_bindings::hosted_preset_bundle()
 
 void host_bindings::register_hosted(py::module_& host)
 {
-    py::class_<HostedModelVolume>(host, "HostedModelVolume", "A ModelVolume read from EdgeSlicer by a sandboxed plugin.")
+    py::class_<HostedModelVolume>(host, "AppModelVolume", "A ModelVolume read from EdgeSlicer by a sandboxed plugin.")
         .def("id", [](const HostedModelVolume& r) { return r.id(); })
         .def_property_readonly("name", [](const HostedModelVolume& v) { return v.text("name"); })
         .def("type", [](const HostedModelVolume& v) { return static_cast<ModelVolumeType>(v.at("type").get<int>()); })
@@ -252,7 +259,7 @@ void host_bindings::register_hosted(py::module_& host)
         .def("config_keys", [](const HostedModelVolume& v) { return config_keys(v.at("config")); })
         .def("config_value", [](const HostedModelVolume& v, const std::string& key) { return config_value(v.at("config"), key); });
 
-    py::class_<HostedModelInstance>(host, "HostedModelInstance", "A ModelInstance read from EdgeSlicer by a sandboxed plugin.")
+    py::class_<HostedModelInstance>(host, "AppModelInstance", "A ModelInstance read from EdgeSlicer by a sandboxed plugin.")
         .def("id", [](const HostedModelInstance& r) { return r.id(); })
         .def_property_readonly("printable", [](const HostedModelInstance& i) { return i.flag("printable"); })
         .def("is_printable", [](const HostedModelInstance& i) { return i.flag("is_printable"); })
@@ -271,7 +278,7 @@ void host_bindings::register_hosted(py::module_& host)
         .def("offset_to_assembly", [](const HostedModelInstance& i) { return tuple3(i.at("offset_to_assembly")); })
         .def("bounding_box", [](const HostedModelInstance& i) { return bbox(i.at("bbox")); });
 
-    py::class_<HostedModelObject>(host, "HostedModelObject", "A ModelObject read from EdgeSlicer by a sandboxed plugin.")
+    py::class_<HostedModelObject>(host, "AppModelObject", "A ModelObject read from EdgeSlicer by a sandboxed plugin.")
         .def("id", [](const HostedModelObject& r) { return r.id(); })
         .def_property_readonly("name", [](const HostedModelObject& o) { return o.text("name"); })
         .def_property_readonly("module_name", [](const HostedModelObject& o) { return o.text("module_name"); })
@@ -313,7 +320,7 @@ void host_bindings::register_hosted(py::module_& host)
         .def("config_keys", [](const HostedModelObject& o) { return config_keys(o.at("config")); })
         .def("config_value", [](const HostedModelObject& o, const std::string& key) { return config_value(o.at("config"), key); });
 
-    py::class_<HostedModel>(host, "HostedModel",
+    py::class_<HostedModel>(host, "AppModel",
                             "The plater's model read from EdgeSlicer by a sandboxed plugin (a snapshot; call "
                             "orca.host.model() again for a fresh one).")
         .def("id", [](const HostedModel& r) { return r.id(); })
@@ -339,7 +346,7 @@ void host_bindings::register_hosted(py::module_& host)
         .def("designer", [](const HostedModel& m) { return m.text("designer"); })
         .def("design_id", [](const HostedModel& m) { return m.text("design_id"); });
 
-    py::class_<HostedPreset>(host, "HostedPreset", "A Preset read from EdgeSlicer by a sandboxed plugin.")
+    py::class_<HostedPreset>(host, "AppPreset", "A Preset read from EdgeSlicer by a sandboxed plugin.")
         .def_property_readonly("type", [](const HostedPreset& p) { return static_cast<Preset::Type>(p.at("type").get<int>()); })
         .def_property_readonly("name", [](const HostedPreset& p) { return p.data->value("name", std::string()); })
         .def_property_readonly("alias", [](const HostedPreset& p) { return p.data->value("alias", std::string()); })
@@ -361,10 +368,10 @@ void host_bindings::register_hosted(py::module_& host)
         .def("config_keys", [](const HostedPreset& p) { return config_keys(p.at("config")); })
         .def("config_value", [](const HostedPreset& p, const std::string& key) { return config_value(p.at("config"), key); });
 
-    py::class_<HostedPresetCollection>(host, "HostedPresetCollection", "A PresetCollection read from EdgeSlicer by a sandboxed plugin.")
+    py::class_<HostedPresetCollection>(host, "AppPresetCollection", "A PresetCollection read from EdgeSlicer by a sandboxed plugin.")
         .def("size", [](const HostedPresetCollection& c) { return c.at("size").get<std::size_t>(); })
-        .def("get_selected_preset", [](const HostedPresetCollection& c) { return preset_of(c.at("selected")); })
-        .def("selected_preset", [](const HostedPresetCollection& c) { return preset_of(c.at("selected")); })
+        .def("get_selected_preset", [](const HostedPresetCollection& c) { return selected_of(c); })
+        .def("selected_preset", [](const HostedPresetCollection& c) { return selected_of(c); })
         .def("get_selected_preset_name", [](const HostedPresetCollection& c) { return c.at("selected_name").get<std::string>(); })
         .def("selected_preset_name", [](const HostedPresetCollection& c) { return c.at("selected_name").get<std::string>(); })
         .def("get_edited_preset", [](const HostedPresetCollection& c) { return preset_of(c.at("edited")); })
@@ -376,13 +383,13 @@ void host_bindings::register_hosted(py::module_& host)
         })
         .def("find_preset", [](const HostedPresetCollection& c, const std::string& name) -> py::object {
             // The selected preset as saved is already in the snapshot; any other comes on demand.
-            if (name == c.at("selected_name").get<std::string>())
+            if (!name.empty() && name == c.at("selected_name").get<std::string>() && c.at("selected").is_object())
                 return py::cast(preset_of(c.at("selected")));
             return fetch_preset(c, json{{"name", name}});
         })
         .def("preset_names", [](const HostedPresetCollection& c) { return c.at("names").get<std::vector<std::string>>(); });
 
-    py::class_<HostedPresetBundle>(host, "HostedPresetBundle",
+    py::class_<HostedPresetBundle>(host, "AppPresetBundle",
                                    "The preset bundle read from EdgeSlicer by a sandboxed plugin (a snapshot; print-host "
                                    "credentials are left out).")
         .def_property_readonly("prints", [](const HostedPresetBundle& b) { return collection(b, "prints"); })

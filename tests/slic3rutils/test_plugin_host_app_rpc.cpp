@@ -291,7 +291,8 @@ TEST_CASE("Host app snapshots: presets without credentials, other presets on dem
         INFO(name);
         const json& c = snap.at("collections").at(name);
         CHECK(c.at("size") == c.at("names").size());
-        CHECK(c.at("selected").at("name") == c.at("selected_name"));
+        if (c.at("selected").is_object())
+            CHECK(c.at("selected").at("name") == c.at("selected_name"));
         CHECK(c.at("edited").contains("config"));
     }
     CHECK(snap.at("collections").at("printers").at("edited").at("name") == bundle.printers.get_edited_preset().name);
@@ -434,7 +435,7 @@ TEST_CASE("Host app RPC: a hosted plugin reads the model and presets as in-proce
     INFO(probe.result.message);
     REQUIRE(probe.error.empty());
     const std::string& msg = probe.result.message;
-    CHECK(field(msg, "type") == "HostedModel");
+    CHECK(field(msg, "type") == "AppModel");
     CHECK(field(msg, "objects") == "1");
     CHECK(field(msg, "name") == "Cube");
     CHECK(field(msg, "module") == "Kit/Parts");

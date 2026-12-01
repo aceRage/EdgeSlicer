@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace Slic3r::host_snapshot {
@@ -327,14 +328,16 @@ json bundle_json(PresetBundle& bundle)
     json collections = json::object();
     for (const char* name : k_collections) {
         PresetCollection& c     = *collection_by_name(bundle, name);
+        const bool        selected = c.get_selected_idx() < c.size();
         json              names = json::array();
         for (const Preset& p : c.get_presets())
             names.push_back(p.name);
         collections[name] = json{
             {"size", c.size()},
             {"names", std::move(names)},
-            {"selected_name", c.get_selected_preset_name()},
-            {"selected", preset_json(c.get_selected_preset())},
+            // A collection with nothing selected (the SLA ones in an FFF bundle) has no selected preset.
+            {"selected_name", selected ? c.get_selected_preset_name() : std::string()},
+            {"selected", selected ? preset_json(std::as_const(c).get_selected_preset()) : json(nullptr)},
             {"edited", preset_json(c.get_edited_preset())},
         };
     }
