@@ -237,7 +237,9 @@ std::string normalized_requirement_name(const std::string& requirement)
             name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             last_sep = false;
         } else if (c == '-' || c == '_' || c == '.') {
-            if (!last_sep && !name.empty())
+            if (name.empty())
+                break; // a name starts with a letter or digit ("--index-url" is not one)
+            if (!last_sep)
                 name += '-';
             last_sep = true;
         } else {
