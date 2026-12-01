@@ -48,6 +48,8 @@ std::string text_hash(const std::string &text);
 
 // 2 * common lines / (lines of a + lines of b), on normalised texts; 1 for two empty texts.
 double line_similarity(const std::string &a, const std::string &b);
+// Lines changed between two normalised texts, a changed line counting once.
+size_t changed_line_count(const std::string &a, const std::string &b);
 
 // Where a line of a three-way merge result comes from.
 enum class Origin : unsigned char {
@@ -153,6 +155,7 @@ struct FieldStatus
     double      similarity = 1.;    // to the closest parent text
     std::string user_text;          // the stored value as it is
     std::string parent_text;        // the parent's current value as it is
+    size_t      system_lines = 0;   // lines changed between the parent's current text and the user's
     // UpdateAvailable only:
     std::string base;               // the closest past parent text (normalised)
     std::string merged;             // the update applied to the user's text (when clean)

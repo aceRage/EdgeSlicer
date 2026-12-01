@@ -103,24 +103,29 @@ wxString field_label(const std::string &key)
 
 wxString state_text(const FieldStatus &st, bool kept)
 {
+    // Short, "Word: detail." - the line sits next to its buttons under the field.
     switch (st.state) {
-    case State::Follows: return _L("Follows the system G-code.");
-    case State::Stale: return _L("An earlier system G-code, unedited. It follows the current system G-code.");
-    case State::UpToDate: return _L("Edited. Your G-code is based on the current system G-code.");
-    case State::Custom:
-        return format_wxstr(_L("Custom: it does not resemble the system G-code (%1%%% alike). Compare only; it is never merged."),
-                            int(std::lround(st.similarity * 100.)));
-    case State::UpdateAvailable: {
-        wxString s = st.clean ?
-            format_wxstr(_L("Edited. EdgeSlicer has changed %1% lines of the system G-code since; your %2% changed lines merge cleanly."),
-                         st.edge_lines, st.user_lines) :
-            format_wxstr(_L("Edited. EdgeSlicer has changed %1% lines of the system G-code since, next to lines you changed: choose which to keep."),
-                         st.edge_lines);
+    case State::Follows: return _L("No changes: up to date.");
+    case State::Stale: return _L("Old system text: follows the current one.");
+    case State::UpToDate:
+        return format_wxstr(_L_PLURAL("Edited: %1% change from system defaults.", "Edited: %1% changes from system defaults.", st.system_lines),
+                            st.system_lines);
+    case State::Custom: return _L("Custom: not based on the system G-code.");
+    case State::UpdateAvailable:
         if (kept)
-            s += " " + _L("You chose to keep yours.");
-        return s;
+            return _L("Kept yours: update not applied.");
+        return st.clean ? _L("Update available: merges cleanly.") : _L("Update available: needs your choice.");
     }
-    }
+    return wxString();
+}
+
+wxString state_detail(const FieldStatus &st)
+{
+    if (st.state == State::UpdateAvailable)
+        return format_wxstr(_L("EdgeSlicer changed %1% lines of the system G-code since your copy's base; you changed %2%."), st.edge_lines,
+                            st.user_lines);
+    if (st.state == State::Custom)
+        return format_wxstr(_L("%1%%% alike to the system G-code. Compare only; it is never merged."), int(std::lround(st.similarity * 100.)));
     return wxString();
 }
 
@@ -356,7 +361,10 @@ GcodeSyncDialog::GcodeSyncDialog(wxWindow *parent, const std::string &printer, c
         auto *title = new wxStaticText(scroll, wxID_ANY, GcodeSyncUi::field_label(st.key));
         title->SetFont(Label::Head_14);
         rows->Add(title, 0, wxLEFT | wxRIGHT | wxTOP, gap);
-        auto *state = new wxStaticText(scroll, wxID_ANY, GcodeSyncUi::state_text(st, kept));
+        wxString state_label = GcodeSyncUi::state_text(st, kept);
+        if (const wxString detail = GcodeSyncUi::state_detail(st); !detail.empty())
+            state_label += " " + detail;
+        auto *state = new wxStaticText(scroll, wxID_ANY, state_label);
         state->Wrap(FromDIP(580));
         rows->Add(state, 0, wxLEFT | wxRIGHT | wxTOP, gap / 2);
 

@@ -117,6 +117,8 @@ TEST_CASE("G-code sync: line similarity", "[GcodeSync]")
     CHECK(line_similarity("A\nB", "C\nD") == 0.);
     CHECK_THAT(line_similarity("A\nB\nC\nD", "A\nB\nX\nD"), Catch::Matchers::WithinAbs(0.75, 1e-12));
     CHECK_THAT(line_similarity("A\nB", "A\nB\nC\nD"), Catch::Matchers::WithinAbs(2. * 2. / 6., 1e-12));
+    CHECK(changed_line_count("A\nB\nC", "A\nX\nC\nD") == 2);
+    CHECK(changed_line_count("A\nB", "A\nB") == 0);
 }
 
 TEST_CASE("G-code sync: line diff3", "[GcodeSync]")
@@ -203,7 +205,9 @@ TEST_CASE("G-code sync: classification", "[GcodeSync]")
         CHECK(st.user_lines == 1);
     }
     SECTION("an edit of the current text: up to date") {
-        CHECK(classify("machine_start_gcode", current + "M117 mine\n", current, history).state == State::UpToDate);
+        const FieldStatus st = classify("machine_start_gcode", current + "M117 mine\n", current, history);
+        CHECK(st.state == State::UpToDate);
+        CHECK(st.system_lines == 1); // "Edited: 1 change from system defaults."
     }
     SECTION("an edit that already holds Edge's change: up to date") {
         std::string user = v1;

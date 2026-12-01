@@ -219,6 +219,13 @@ double line_similarity(const std::string &a, const std::string &b)
     return ratio(lcs_length(ia, ib), ia.size(), ib.size());
 }
 
+size_t changed_line_count(const std::string &a, const std::string &b)
+{
+    Interner  in;
+    const Ids ia = in(a), ib = in(b);
+    return changed_lines(lcs_match(ia, ib), ib.size());
+}
+
 Diff3Result diff3(const std::string &base_text, const std::string &ours_text, const std::string &theirs_text)
 {
     Interner                       in;
@@ -502,6 +509,7 @@ FieldStatus classify(const std::string &key, const std::string &user_text, const
     const std::string p = normalise(parent_text);
     if (u == p)
         return st; // Follows
+    st.system_lines = changed_line_count(p, u);
     for (const std::string &h : history)
         if (h == u) {
             st.state = State::Stale;

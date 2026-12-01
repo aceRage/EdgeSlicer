@@ -32,8 +32,10 @@ const GcodeSync::History &history();
 
 // The field's name as Printer settings > Machine G-code shows it.
 wxString field_label(const std::string &key);
-// One line for the field's state, e.g. "Edited; Edge has updated the system G-code since (merges cleanly)".
+// One short line for the field's state, "Word: detail.", e.g. "Update available: merges cleanly."
 wxString state_text(const FieldStatus &st, bool kept);
+// A longer explanation for the review dialog (empty for most states).
+wxString state_detail(const FieldStatus &st);
 
 // "Keep mine" for this printer and field, for the system text it is compared with now.
 bool is_kept(const std::string &printer, const FieldStatus &st);

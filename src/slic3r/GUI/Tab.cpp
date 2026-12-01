@@ -8880,14 +8880,17 @@ wxSizer* TabPrinter::sound_create_widget(wxWindow* parent, bool end)
     const int em = em_unit(parent);
     auto* hsizer = new wxBoxSizer(wxHORIZONTAL);
     auto* btn = new Button(parent, (end ? _L("Ending sound") : _L("Startup sound")) + dots);
-    btn->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    btn->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
     btn->SetToolTip(end ? _L("Make the tune this printer plays when a print finishes from a MIDI file")
                         : _L("Make the tune this printer plays at the start of a print from a MIDI file"));
     btn->Bind(wxEVT_BUTTON, [this, end](wxCommandEvent&) { edit_sound(end); });
     hsizer->Add(btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxTOP, em / 2);
     m_sound_btn[end] = btn;
-    m_sound_note[end] = new wxStaticText(parent, wxID_ANY,
-        _L("Replaces the M1006 tune (from \"M1006 S1\" to \"M1006 W\") in the G-code above."));
+    const wxString sound_note = _L("Replaces the M1006 tune (from \"M1006 S1\" to \"M1006 W\") in the G-code above.");
+    // Ellipsized, with the full text as tooltip: the line never widens the page.
+    m_sound_note[end] = new wxStaticText(parent, wxID_ANY, sound_note, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_sound_note[end]->SetToolTip(sound_note);
+    m_sound_note[end]->SetMinSize(wxSize(em * 4, -1)); // may shrink below its text width
     m_sound_note[end]->SetFont(wxGetApp().normal_font());
     hsizer->Add(m_sound_note[end], 1, wxALIGN_CENTER_VERTICAL | wxTOP, em / 2);
     update_sound_widgets();
@@ -8921,12 +8924,10 @@ wxSizer* TabPrinter::gcode_sync_create_widget(wxWindow* parent, const std::strin
     const int em = em_unit(parent);
     auto* hsizer = new wxBoxSizer(wxHORIZONTAL);
     GcodeSyncLine line;
-    line.status = new wxStaticText(parent, wxID_ANY, wxEmptyString);
-    line.status->SetFont(wxGetApp().normal_font());
-    hsizer->Add(line.status, 1, wxALIGN_CENTER_VERTICAL | wxTOP | wxRIGHT, em / 2);
-
+    // Buttons first, then the short status (as "Startup sound..." and its note), so the buttons are
+    // in view at the default panel width.
     auto* compare = new Button(parent, _L("Compare with system") + dots);
-    compare->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    compare->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
     compare->SetToolTip(_L("Show this G-code side by side with the system printer's G-code"));
     compare->Bind(wxEVT_BUTTON, [this, key](wxCommandEvent&) {
         if (const GcodeSync::FieldStatus* st = gcode_sync_status(key))
@@ -8936,15 +8937,21 @@ wxSizer* TabPrinter::gcode_sync_create_widget(wxWindow* parent, const std::strin
     line.compare = compare;
 
     auto* review = new Button(parent, _L("Review update") + dots);
-    review->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    review->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
     review->SetToolTip(_L("Merge the system printer's newer G-code into yours, keep yours, or use the system G-code"));
     review->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         const std::string name = m_presets->get_edited_preset().name;
         // Not from inside the button's own event: review() may reload this page.
         wxGetApp().CallAfter([name] { GcodeSyncUi::review(wxGetApp().mainframe, name); });
     });
-    hsizer->Add(review, 0, wxALIGN_CENTER_VERTICAL | wxTOP, em / 2);
+    hsizer->Add(review, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxRIGHT, em / 2);
     line.review = review;
+
+    // Ellipsized rather than widening the page: never a horizontal scroll bar.
+    line.status = new wxStaticText(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    line.status->SetFont(wxGetApp().normal_font());
+    line.status->SetMinSize(wxSize(em * 4, -1)); // may shrink below its text width
+    hsizer->Add(line.status, 1, wxALIGN_CENTER_VERTICAL | wxTOP, em / 2);
 
     m_gcode_sync_lines[key] = line;
     update_gcode_sync_widgets();
@@ -8989,6 +8996,7 @@ void TabPrinter::update_gcode_sync_widgets()
         bool changed = false;
         if (line.status->GetLabel() != text) {
             line.status->SetLabel(text);
+            line.status->SetToolTip(text);
             changed = true;
         }
         changed |= line.status->Show(show);
