@@ -318,7 +318,7 @@ TEST_CASE("Pages: orca.pages has Orca's base class; other names keep Edge's clea
     for (const char* method : {"get_ui", "get_icon", "on_message", "post_message", "get_name", "get_type"})
         CHECK(py::hasattr(base, method));
     try {
-        (void) pages.attr("SomethingElse");
+        (void) py::getattr(pages, "SomethingElse"); // .attr() is lazy; getattr resolves now
         FAIL("orca.pages.SomethingElse unexpectedly resolved");
     } catch (const py::error_already_set& error) {
         CHECK(std::string(error.what()).find("not available in this Edge build") != std::string::npos);
