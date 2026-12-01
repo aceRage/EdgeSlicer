@@ -9815,12 +9815,11 @@ bool GUI_App::run_wizard(ConfigWizard::RunReason reason, ConfigWizard::StartPage
     if (start_page == ConfigWizard::SP_PRINTERS)
         pStyle |= wxRESIZE_BORDER | wxMAXIMIZE_BOX;
 
-    GuideFrame wizard(this, pStyle);
     auto page = start_page == ConfigWizard::SP_WELCOME ? GuideFrame::BBL_WELCOME :
                 start_page == ConfigWizard::SP_FILAMENTS ? GuideFrame::BBL_FILAMENT_ONLY :
                 start_page == ConfigWizard::SP_PRINTERS ? GuideFrame::BBL_MODELS_ONLY :
                 GuideFrame::BBL_MODELS;
-    wizard.SetStartPage(page);
+    GuideFrame wizard(this, pStyle, page);
     bool       res = false;
     try {
         res = wizard.run();

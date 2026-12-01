@@ -116,7 +116,7 @@ static wxString update_custom_filaments()
     return strJS;
 }
 
-GuideFrame::GuideFrame(GUI_App *pGUI, long style)
+GuideFrame::GuideFrame(GUI_App *pGUI, long style, GuidePage start_page)
     : DPIDialog((wxWindow *) (pGUI->mainframe), wxID_ANY, "EdgeSlicer", wxDefaultPosition, wxDefaultSize, style),
 	m_appconfig_new()
 {
@@ -132,8 +132,11 @@ GuideFrame::GuideFrame(GUI_App *pGUI, long style)
     // set the frame icon
     wxBoxSizer *topsizer = new wxBoxSizer(wxVERTICAL);
 
-    wxString TargetUrl = SetStartPage(BBL_WELCOME, false);
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(",  set start page to welcome ");
+    // The web view is created on the requested page directly. Loading a different page right after
+    // the first WebView2 of the process is created can be dropped (the view is not ready yet), which
+    // used to leave the welcome page up on the first open.
+    wxString TargetUrl = SetStartPage(start_page, false);
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(",  set start page to %1%") % int(start_page);
 
     // Create the webview
     m_browser = WebView::CreateWebView(this, TargetUrl);
@@ -154,15 +157,17 @@ GuideFrame::GuideFrame(GUI_App *pGUI, long style)
     // m_browser->GetClassInfo()->GetClassName(),wxWebView::GetBackendVersionInfo().ToString());
     // wxLogMessage("User Agent: %s", m_browser->GetUserAgent());
 
-    // Set a more sensible size for web browsing
-    wxSize pSize = FromDIP(wxSize(820, 660));
-    SetSize(pSize);
+    // Set a more sensible size for web browsing (the printer table page sized itself in SetStartPage)
+    if (start_page != BBL_MODELS_ONLY) {
+        wxSize pSize = FromDIP(wxSize(820, 660));
+        SetSize(pSize);
 
-    int screenheight = wxSystemSettings::GetMetric(wxSYS_SCREEN_Y, NULL);
-    int screenwidth  = wxSystemSettings::GetMetric(wxSYS_SCREEN_X, NULL);
-    int MaxY         = (screenheight - pSize.y) > 0 ? (screenheight - pSize.y) / 2 : 0;
-    wxPoint tmpPT((screenwidth - pSize.x) / 2, MaxY);
-    Move(tmpPT);
+        int screenheight = wxSystemSettings::GetMetric(wxSYS_SCREEN_Y, NULL);
+        int screenwidth  = wxSystemSettings::GetMetric(wxSYS_SCREEN_X, NULL);
+        int MaxY         = (screenheight - pSize.y) > 0 ? (screenheight - pSize.y) / 2 : 0;
+        wxPoint tmpPT((screenwidth - pSize.x) / 2, MaxY);
+        Move(tmpPT);
+    }
 #ifdef __WXMSW__
     this->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& e) {
         if ((m_page == BBL_FILAMENT_ONLY || m_page == BBL_MODELS_ONLY) && e.GetKeyCode() == WXK_ESCAPE) {
@@ -188,9 +193,6 @@ GuideFrame::GuideFrame(GUI_App *pGUI, long style)
     // Connect the idle events
     // Bind(wxEVT_IDLE, &GuideFrame::OnIdle, this);
     // Bind(wxEVT_CLOSE_WINDOW, &GuideFrame::OnClose, this);
-
-    // UI
-    SetStartPage(BBL_REGION);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(",  finished");
     wxGetApp().UpdateDlgDarkUI(this);
