@@ -401,7 +401,7 @@ Each print should be checked against the preview's tower depth.
 | D4 | Category 0 (unknown type) | Its own band, as Type 1. |
 | D5 | Slow first row on a band whose substrate is another material | Yes, first-layer purge speed for that one row, the Type 1 contact analogue. |
 | D6 | Local-Z / mixed colour sublayer layers | v1 fell back to today's tower; banded since the 2026-11-30 follow-up (§9), except reserve slots and no sparse layers. |
-| D7 | Wall/brim filament from the dominant category | No; keep `first_toolchange_to_nonsoluble`. |
+| D7 | Wall/brim filament from the dominant category | v1 kept `first_toolchange_to_nonsoluble`; one wall filament since the 2026-12-01 follow-up (§11). |
 | D8 | Tower interface trigger against band substrate | Not in v1; follow-up if prints show weak band starts. |
 | D9 | Group a layer's tool changes by category to save rams/travel | No (changes tool order and object G-code). |
 | D10 | Expose `filament_adhesiveness_category` above Develop mode | Yes, comExpert, with the shared tooltip. |
@@ -474,3 +474,30 @@ Owner go 2026-11-30. Branch `feat/type2-blocks-shrink`. This section replaces th
 - **No sparse layers, sparse layer combination, per-object towers, Local-Z:** no new rules; the last use is taken over the plan (folded and unlaid layers have no changes).
 
 **Tests** (`[Shrink]` in `test_wipe_tower2_blocks.cpp`): planner order, ties, sizing-only layer and the bit-identical prism; PLA, PLA, PETG with PETG ending early (rectangle, rib): purges in bands, bands stable, PETG's band gone above its last use, every layer inside the one below; the same tower with shrinking off is G-code-identical up to the drop and uses more filament; a cone keeps the prism; the SEMM unload on a shrunk tower (both parities) and its copy; layers above the last change; no sparse, combination, Local-Z, four tools; a three-cube slice. Review follow-ups: the early-ending material first (bands flip, same body), three categories with two drops, the rib floor (a band kept laid past its last use, PLA fill only), the SEMM unload with layers above the last change, a per-object tower that shrinks.
+
+## 11. Addendum (2026-12-01): D7 follow-up, one wall filament
+
+Owner go 2026-12-01. Branch `feat/type2-blocks-wall`. The owner's U1 slice (PLA, PLA, PETG, TPU) had a TPU wall low on the tower and a PLA wall above it: the per-layer rule takes the first non-soluble filament each layer changes to, so the wall material follows whatever ends first. A PLA wall on TPU bonds poorly.
+
+**Rule** (`WipeTower2::plan_block_wall()`, banded towers only):
+- **The wall filament W:** non-soluble, non-support and not flexible (TPU, TPE, FLEX by `filament_type`, or a filament in the TPU adhesiveness category 600). Preferred: loaded on the last laid tower layer (it reaches the top; above the last change that is the last filament loaded), then loaded on the most laid banded layers, then the lowest index.
+- **"Loaded"** means where the shell can go without a new tool change: the filament loaded when the layer's nominal changes start (after its Local-Z changes) and each nominal change's new filament. A filament loaded only during the Local-Z passes does not count: the shell lives in the nominal results.
+- **Placement on each banded layer**, first that applies:
+  1. W: right after the first nominal change to it, else in front of the nominal changes when W is loaded then.
+  2. A filament of W's category (it bonds to the wall below), placed the same way.
+  3. Any other rigid wall filament, in the per-layer rule's order (so never TPU while a rigid one is loaded).
+  4. The per-layer rule (`first_toolchange_to_nonsoluble`), e.g. a TPU-only layer.
+- **No tool change is added or removed.** Only the shell's place in the layer's own sequence moves, so the tool change count, the results per layer and the band plan are unchanged. Wall continuity on a layer where no rigid filament is loaded would need an extra change; not done (owner question if prints ever need it).
+- **What moves with the shell:** the outer wall, the first-layer brim (finish_layer() lays both, so the brim follows W where W is on the first layer) and the rule 2 band fills (§2.4). The D8 substrate walk reads the same shell position.
+
+**Kept on the per-layer rule:** the key off and one category (no bands, unchanged G-code); a forced `wipe_tower_filament` (the user chose it); **no sparse layers**, where `finish_layer()` decides the first laid layer's brim and speed from the running tool change count (`m_num_tool_changes <= 1`), which a moved shell would change.
+
+**Above the last tool change** (a smooth timelapse keeps laying the tower) every layer is printed by the filament that is loaded, wall included, as on the plain tower; no tool change can fix that, so if the print ends on TPU the top of the tower is TPU. The ranking prefers the filament that reaches the top, so W is that filament whenever it qualifies.
+
+**Join (review F1).** A shell laid in front of the changes ends on the outer wall or the brim; the way in to the first change retracts, travels and unretracts (the filament's retraction length and speed, as the wall and brim loops retract between pieces) instead of the plain travel `merge_tcr()` adds.
+
+**Standby temperatures.** The wall's print time moves to W's stint, so the time-based standby cooldown and preheat lines (`M104 ... ;cooldown`, `preheat`) shift between tools; the M109 waits are unchanged.
+
+**Interplay.** Shrinking bands and the rib floor: the wall still goes around the laid footprint; a band kept laid under the rib floor is filled by W where W is loaded. Local-Z: W placed in front of the nominal changes is the filament the Local-Z changes leave loaded, as the shell-first path already did. SEMM: the same positions. Per-object towers: each tower picks W from its own plan.
+
+**Tests** (`[Wall]` in `test_wipe_tower2_blocks.cpp`): the owner's PLA, PLA, PETG, TPU tower with TPU and PETG ending early (rectangle, rib): one PLA wall and brim from bottom to top where the per-layer rule gave TPU, PETG, then PLA; equal tool changes, results and bands. A layer-by-layer case of every tier (W, its category, rigid instead of TPU, a TPU-only layer). PLA + PETG on a toolchanger and SEMM: one wall instead of alternating ones. Local-Z then nominal. TPU + PVA (nothing qualifies), a forced tower filament and no sparse layers give today's G-code. Every case checks that the wall in the G-code is the planned shell filament.

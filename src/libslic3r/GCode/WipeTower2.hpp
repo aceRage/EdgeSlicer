@@ -153,6 +153,14 @@ public:
 	// For tests: false lays the D3 prism (every band up to the last tool change, first-appearance order) instead of
 	// shrinking bands (the D3 follow-up, design section 10). Call before generate().
 	void set_material_blocks_shrink(bool on) { m_block_shrink = on; }
+	// D7 (owner go 2026-12-01): a banded tower prints its wall, brim and shell fills with one filament where it can
+	// (plan_block_wall()). For tests: false keeps the per-layer rule (first_toolchange_to_nonsoluble()). Call before
+	// generate().
+	void set_material_blocks_one_wall(bool on) { m_block_one_wall = on; }
+	// D7, for tests: the tower's wall filament (-1: none, every layer keeps the per-layer rule), and per banded layer the
+	// filament that prints the shell (wall, brim, rule 2 fills). Empty when no bands are active.
+	int              material_blocks_wall_filament() const { return m_blocks_active ? m_block_wall_tool : -1; }
+	std::vector<int> material_blocks_shell_tools() const { return m_blocks_active ? m_block_shell_tool : std::vector<int>(); }
 	// One band: its adhesiveness category and its span in tower-local Y before the 180 degree turn and the rib
 	// offset (the G-code Y of a move is this Y plus get_rib_offset().y(), on every layer).
 	struct MaterialBand { int category = 0; float y_min = 0.f; float y_max = 0.f; };
@@ -289,6 +297,8 @@ public:
         // Edge (material blocks): WipeTower::adhesiveness_category() of the filament, and the profile's
         // filament_multitool_ramming bit as Print reads it for the final purge.
         int                 category = 0;
+        // D7: a flexible filament (TPU, TPE, FLEX by type, or the TPU adhesiveness category), never the tower's wall.
+        bool                is_flexible = false;
         bool                multitool_ramming_config = false;
         int                 interface_temperature = 0;
         float               run_in_distance       = 0.f;
@@ -386,6 +396,12 @@ private:
     // PR 2: the band the end-of-print unload (tool_change(-1)) rams into: the last filament's, -1 for none (the tower
     // has layers above its last tool change, so the unload keeps today's place).
     int                             m_block_final_band    = -1;
+    // D7: the one wall filament (-1: none qualifies), and per banded layer the nominal change after which the shell is
+    // laid (first_toolchange_to_nonsoluble()'s convention: -1 in front of the first nominal change) and its filament.
+    bool                            m_block_one_wall      = true;
+    int                             m_block_wall_tool     = -1;
+    std::vector<int>                m_block_shell_idx;
+    std::vector<int>                m_block_shell_tool;
 
     bool   m_enable_arc_fitting           = false;
     std::map<float, Polylines> m_outer_wall; // for wipe tower out wall and brim
@@ -637,6 +653,10 @@ private:
     // Runs the band planner over m_plan (after plan_tower()), stores the bands and each change's cursors,
     // and sets every layer up to the last tool change to the full band depth (the prism, D3).
     void plan_material_blocks();
+    // D7: picks m_block_wall_tool and each banded layer's shell position (m_block_shell_idx). See the .cpp.
+    void plan_block_wall();
+    // The nominal change of banded plan layer `li` after which the shell is laid (-1: in front of the first one).
+    int block_shell_index(size_t li) const;
     // D3 follow-up: whether band `band` is laid on plan layer `layer_idx` (bands drop out above their last use).
     bool block_band_live(size_t layer_idx, size_t band) const;
     // D3 follow-up: whether some band drops out below the last tool change (otherwise the tower is the prism).

@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -84,7 +85,8 @@ struct Tower
 // orders[layer]: the filaments of the layer in print order, the first one being the one loaded at its start
 // (LayerTools::nominal_extruder_order). local_z_layer >= 0 plans a Local-Z change on that layer.
 Tower build(const DynamicPrintConfig &dyn, const std::vector<std::vector<unsigned int>> &orders, int local_z_layer = -1,
-            float purge = 45.f, const std::vector<std::vector<float>> *purge_matrix = nullptr, bool shrink = true)
+            float purge = 45.f, const std::vector<std::vector<float>> *purge_matrix = nullptr, bool shrink = true,
+            bool one_wall = true)
 {
     PrintConfig config;
     config.apply(dyn, true);
@@ -93,6 +95,7 @@ Tower build(const DynamicPrintConfig &dyn, const std::vector<std::vector<unsigne
     Tower t;
     t.wt = std::make_unique<WipeTower2>(config, region, 0, Vec3d::Zero(), WipeTower2::extract_wipe_volumes(config), orders.front().front());
     t.wt->set_material_blocks_shrink(shrink);
+    t.wt->set_material_blocks_one_wall(one_wall);
     for (size_t i = 0; i < config.filament_type.values.size(); ++i)
         t.wt->set_extruder(i, config);
     unsigned int current = orders.front().front();
@@ -2724,4 +2727,316 @@ TEST_CASE("Material blocks (D3 shrink): a per-object tower shrinks on its own pl
         CAPTURE(low, high);
         CHECK(high < low - 1.f);
     }
+}
+
+// ---- D7 follow-up (owner go 2026-12-01): one wall filament for the whole banded tower ----
+
+namespace {
+
+// The filament that prints a layer's wall: the extrusion furthest out in X outside the purge rows and fills (section
+// "other": the wall, the brim, the fills' inner perimeters), on both layer parities and for the rib wall too.
+int wall_tool(const Tower &t, size_t li)
+{
+    int   tool = -1;
+    float best = std::numeric_limits<float>::max();
+    for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, li))
+        for (const Seg &s : extrusions(*tcr))
+            if (s.section == "other" && std::min(s.a.x(), s.b.x()) < best) {
+                best = std::min(s.a.x(), s.b.x());
+                tool = int(s.tool);
+            }
+    return tool;
+}
+
+// The filament loaded where the first layer's brim starts.
+int brim_tool(const Tower &t)
+{
+    for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, 0)) {
+        std::istringstream in(tcr->gcode);
+        std::string        line;
+        int                tool = tcr->initial_tool;
+        while (std::getline(in, line)) {
+            if (line.rfind("[change_filament_gcode]", 0) == 0)
+                tool = tcr->new_tool;
+            if (line.rfind("; WIPE_TOWER_BRIM_START", 0) == 0)
+                return tool;
+        }
+    }
+    return -1;
+}
+
+size_t tool_changes_of(const Tower &t) { return count_of(all_gcode(t), "[change_filament_gcode]"); }
+
+// Review F4: per layer, each result's filaments and the E its purge (wipe) section lays, in print order.
+struct ChangeSummary
+{
+    int   from = -1, to = -1;
+    float wipe_e = 0.f;
+};
+std::vector<ChangeSummary> changes_of(const Tower &t, size_t li)
+{
+    std::vector<ChangeSummary> out;
+    for (const WipeTower::ToolChangeResult *tcr : layer_tcrs(t, li)) {
+        ChangeSummary      c{ tcr->initial_tool, tcr->new_tool, 0.f };
+        std::istringstream in(tcr->gcode);
+        std::string        line;
+        bool               wipe = false;
+        while (std::getline(in, line)) {
+            if (line.rfind("; CP TOOLCHANGE WIPE", 0) == 0)
+                wipe = true;
+            else if (line.rfind("; CP TOOLCHANGE END", 0) == 0)
+                wipe = false;
+            if (!wipe || line.rfind("G1 ", 0) != 0)
+                continue;
+            const size_t pos = line.find(" E");
+            if (pos != std::string::npos)
+                c.wipe_e += std::stof(line.substr(pos + 2));
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+
+// The same tool changes in the same order, each purging as much, as the twin with the per-layer wall rule.
+void require_same_changes(const Tower &on, const Tower &off)
+{
+    REQUIRE(on.layers.size() == off.layers.size());
+    for (size_t li = 0; li < on.layers.size(); ++li) {
+        const std::vector<ChangeSummary> a = changes_of(on, li), b = changes_of(off, li);
+        REQUIRE(a.size() == b.size());
+        for (size_t k = 0; k < a.size(); ++k) {
+            CAPTURE(li, k);
+            CHECK(a[k].from == b[k].from);
+            CHECK(a[k].to == b[k].to);
+            CHECK_THAT(a[k].wipe_e, WithinAbs(b[k].wipe_e, 1e-3f));
+        }
+    }
+}
+
+// Review F1: per layer, whether a piece is laid in front of its first nominal change, and whether the way from that
+// piece to the change retracts, travels, then unretracts (the text between the piece's tower block end and the change).
+struct FrontJoin
+{
+    bool front = false, retracts = false;
+};
+FrontJoin front_join(const Tower &t, size_t li)
+{
+    FrontJoin j;
+    if (t.layers[li].empty())
+        return j;
+    const std::string &g      = t.layers[li].front().gcode;
+    const size_t       change = g.find(";--------------------\n; CP TOOLCHANGE START");
+    if (change == std::string::npos || change == 0)
+        return j;
+    const size_t end = g.rfind("; WIPE_TOWER_END", change);
+    if (end == std::string::npos)
+        return j;
+    j.front                = true;
+    const std::string join = g.substr(end, change - end);
+    const size_t      r = join.find("G1 E-"), tr = join.find(" F7200"), u = join.find("G1 E", r + 1);
+    j.retracts             = r != std::string::npos && tr != std::string::npos && u != std::string::npos && r < tr && tr < u;
+    return j;
+}
+
+// The wall each layer of `t` is printed with is the shell filament the tower planned for it.
+void require_wall_is_shell(const Tower &t)
+{
+    const std::vector<int> shell = t.wt->material_blocks_shell_tools();
+    REQUIRE(shell.size() == t.layers.size());
+    for (size_t li = 0; li < t.layers.size(); ++li) {
+        CAPTURE(li);
+        CHECK(wall_tool(t, li) == shell[li]);
+    }
+    CHECK(brim_tool(t) == shell.front());
+}
+
+// Each layer starts with the loaded filament, then visits the other filaments still in use (tool t below end_layer[t]) in
+// `visit` order.
+std::vector<std::vector<unsigned int>> visiting(size_t layers, const std::vector<size_t> &end_layer, const std::vector<unsigned int> &visit)
+{
+    std::vector<std::vector<unsigned int>> out;
+    unsigned int                           loaded = 0;
+    for (size_t li = 0; li < layers; ++li) {
+        std::vector<unsigned int> order = { loaded };
+        for (unsigned int t : visit)
+            if (t != loaded && li < end_layer[t])
+                order.push_back(t);
+        out.push_back(order);
+        loaded = order.back();
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Material blocks (D7): PLA, PLA, PETG, TPU: one PLA wall from the bottom to the top", "[WipeTower2][Blocks][Wall]")
+{
+    // The owner's U1 slice: TPU ends first (layer 6), then PETG (layer 10); the two PLAs go to the top. Each layer changes to
+    // TPU first, so the per-layer rule walled layers 0-5 in TPU and 6-9 in PETG, then PLA on top of them.
+    const char *wall = GENERATE("rectangle", "rib");
+    CAPTURE(wall);
+    const auto orders = visiting(16, { 16, 16, 10, 6 }, { 3, 2, 0, 1 });
+    const DynamicPrintConfig cfg = toolchanger_config({ "PLA", "PLA", "PETG", "TPU" }, true, wall);
+    const Tower on  = build(cfg, orders);
+    const Tower off = build(cfg, orders, -1, 45.f, nullptr, true, false);
+    REQUIRE(on.wt->material_blocks_active());
+    REQUIRE(off.wt->material_blocks_active());
+    require_purges_in_bands(on, { 100, 100, 300, 600 });
+    require_bands_stable(on);
+    require_layers_nested(on);
+    require_wall_is_shell(on);
+    require_wall_is_shell(off);
+
+    // Both PLAs are loaded on every layer and on the last one: the lower index takes the wall.
+    CHECK(on.wt->material_blocks_wall_filament() == 0);
+    CHECK(off.wt->material_blocks_wall_filament() == -1);
+    const std::vector<int> shell_on = on.wt->material_blocks_shell_tools(), shell_off = off.wt->material_blocks_shell_tools();
+    for (size_t li = 0; li < orders.size(); ++li) {
+        CAPTURE(li);
+        CHECK(shell_on[li] == 0);
+        CHECK(shell_off[li] == (li < 6 ? 3 : li < 10 ? 2 : int(orders[li][1])));
+    }
+    CHECK(brim_tool(on) == 0);
+    CHECK(brim_tool(off) == 3);
+
+    // Only the shell moves within its layer: the same tool changes, the same results per layer, the same bands.
+    CHECK(tool_changes_of(on) == tool_changes_of(off));
+    require_same_changes(on, off);
+    // Review F1: on the layers that start with PLA 0 loaded the shell goes in front, and the way from the wall to the first
+    // change retracts. The per-layer rule never lays a shell in front here.
+    for (size_t li = 0; li < orders.size(); ++li) {
+        CAPTURE(li);
+        const FrontJoin j = front_join(on, li);
+        CHECK(j.front == (orders[li][0] == 0));
+        CHECK(j.retracts == j.front);
+        CHECK_FALSE(front_join(off, li).retracts);
+    }
+    for (size_t li = 0; li < orders.size(); ++li)
+        CHECK(on.layers[li].size() == off.layers[li].size());
+    REQUIRE(on.wt->material_bands().size() == off.wt->material_bands().size());
+    for (size_t b = 0; b < on.wt->material_bands().size(); ++b) {
+        CHECK(on.wt->material_bands()[b].category == off.wt->material_bands()[b].category);
+        CHECK_THAT(on.wt->material_bands()[b].y_max, WithinAbs(off.wt->material_bands()[b].y_max, 1e-4f));
+    }
+}
+
+TEST_CASE("Material blocks (D7): where the wall filament is not loaded", "[WipeTower2][Blocks][Wall]")
+{
+    // PLA (0), PLA (1), PETG (2), TPU (3).
+    const std::vector<std::vector<unsigned int>> orders = {
+        { 0, 1, 2, 3 }, //  0: in front of the changes (PLA 0 loaded at the start)
+        { 3, 2, 1, 0 }, //  1: after the last change, to PLA 0
+        { 0, 2 },       //  2: in front
+        { 2, 3 },       //  3: no PLA: PETG, never TPU (the per-layer rule took TPU)
+        { 3 },          //  4: TPU only, no change: the per-layer rule
+        { 3, 1, 2 },    //  5: no PLA 0: PLA 1, of its category
+        { 2, 3, 0, 1 }, //  6: after the change to PLA 0
+        { 1, 0 },       //  7
+        { 0, 1 },       //  8
+        { 1, 0 },       //  9
+    };
+    const DynamicPrintConfig cfg = toolchanger_config({ "PLA", "PLA", "PETG", "TPU" }, true);
+    const Tower on  = build(cfg, orders);
+    const Tower off = build(cfg, orders, -1, 45.f, nullptr, true, false);
+    REQUIRE(on.wt->material_blocks_active());
+    require_purges_in_bands(on, { 100, 100, 300, 600 });
+    require_wall_is_shell(on);
+    require_wall_is_shell(off);
+    // PLA 0 and PLA 1 are each loaded on 7 layers and on the last one: the tie goes to the lower index.
+    REQUIRE(on.wt->material_blocks_wall_filament() == 0);
+    const std::vector<int> expect_on  = { 0, 0, 0, 2, 3, 1, 0, 0, 0, 0 };
+    const std::vector<int> expect_off = { 1, 2, 2, 3, 3, 1, 3, 0, 1, 0 };
+    CHECK(on.wt->material_blocks_shell_tools() == expect_on);
+    CHECK(off.wt->material_blocks_shell_tools() == expect_off);
+    CHECK(tool_changes_of(on) == tool_changes_of(off));
+    require_same_changes(on, off);
+}
+
+TEST_CASE("Material blocks (D7): PLA + PETG: one wall filament instead of alternating ones", "[WipeTower2][Blocks][Wall]")
+{
+    const bool  semm = GENERATE(false, true);
+    const char *wall = GENERATE("rectangle", "rib");
+    CAPTURE(semm, wall);
+    const DynamicPrintConfig cfg = semm ? semm_config({ "PLA", "PETG" }, true, wall) : toolchanger_config({ "PLA", "PETG" }, true, wall);
+    const Tower on  = build(cfg, alternating(8));
+    const Tower off = build(cfg, alternating(8), -1, 45.f, nullptr, true, false);
+    REQUIRE(on.wt->material_blocks_active());
+    require_purges_in_bands(on, { 100, 300 });
+    require_wall_is_shell(on);
+    require_wall_is_shell(off);
+    CHECK(on.wt->material_blocks_wall_filament() == 0);
+    for (size_t li = 0; li < 8; ++li) {
+        CAPTURE(li);
+        CHECK(on.wt->material_blocks_shell_tools()[li] == 0);
+        // The per-layer rule: the filament each layer changes to.
+        CHECK(off.wt->material_blocks_shell_tools()[li] == (li % 2 == 0 ? 1 : 0));
+    }
+    CHECK(tool_changes_of(on) == tool_changes_of(off));
+    require_same_changes(on, off);
+}
+
+TEST_CASE("Material blocks (D7): Local-Z changes, then a nominal one", "[WipeTower2][Blocks][Wall][LocalZ]")
+{
+    const LocalZPlan plan = ratio_then_nominal_plan(8);
+    const Tower      t    = build_with_local_z(toolchanger_config({ "PLA", "PETG" }, true), plan.lz, plan.orders);
+    REQUIRE(t.wt->material_blocks_active());
+    require_purges_in_bands(t, { 100, 300 });
+    require_fills_pure(t, { 100, 300 });
+    require_wall_is_shell(t);
+    CHECK(t.wt->material_blocks_wall_filament() == 0);
+    for (int tool : t.wt->material_blocks_shell_tools())
+        CHECK(tool == 0);
+}
+
+TEST_CASE("Material blocks (D7): the per-layer rule when no filament qualifies, with a forced tower filament and with no "
+          "sparse layers",
+          "[WipeTower2][Blocks][Wall]")
+{
+    const int which = GENERATE(0, 1, 2);
+    CAPTURE(which);
+    DynamicPrintConfig cfg;
+    if (which == 0) {
+        // TPU and a soluble PVA: neither may be the one wall.
+        cfg = toolchanger_config({ "TPU", "PVA" }, true);
+        cfg.set_deserialize_strict({ { "filament_soluble", "0,1" } });
+    } else {
+        cfg = toolchanger_config({ "PLA", "PETG" }, true);
+        if (which == 1)
+            cfg.set_deserialize_strict({ { "wipe_tower_filament", "2" } });
+        else
+            cfg.set_deserialize_strict({ { "wipe_tower_no_sparse_layers", "1" } });
+    }
+    const Tower on  = build(cfg, alternating(6));
+    const Tower off = build(cfg, alternating(6), -1, 45.f, nullptr, true, false);
+    REQUIRE(on.wt->material_blocks_active());
+    CHECK(on.wt->material_blocks_wall_filament() == -1);
+    CHECK(on.wt->material_blocks_shell_tools() == off.wt->material_blocks_shell_tools());
+    CHECK(all_gcode(on) == all_gcode(off));
+}
+
+TEST_CASE("Material blocks (D7): layers above the last tool change: the filament that reaches the top", "[WipeTower2][Blocks][Wall]")
+{
+    // The owner's plan, then five layers without a tool change (the tower goes on, e.g. a smooth timelapse). Both PLAs are
+    // loaded on every banded layer; only the last one loaded reaches the top, so it takes the wall even when it is PLA 1.
+    auto orders = visiting(17, { 17, 17, 10, 6 }, { 3, 2, 0, 1 });
+    const unsigned int top = orders.back().back();
+    for (size_t k = 0; k < 5; ++k)
+        orders.push_back({ top });
+    const DynamicPrintConfig cfg = toolchanger_config({ "PLA", "PLA", "PETG", "TPU" }, true, "rib");
+    const Tower on  = build(cfg, orders);
+    const Tower off = build(cfg, orders, -1, 45.f, nullptr, true, false);
+    REQUIRE(on.wt->material_blocks_active());
+    REQUIRE(on.layers.size() == orders.size());
+    CHECK(on.wt->material_blocks_wall_filament() == int(top));
+    const std::vector<int> shell = on.wt->material_blocks_shell_tools();
+    REQUIRE(shell.size() == 17); // the banded layers
+    for (size_t li = 0; li < orders.size(); ++li) {
+        CAPTURE(li);
+        if (li < shell.size())
+            CHECK(shell[li] == int(top));
+        // Above the last change the loaded filament prints the whole layer, the wall included.
+        CHECK(wall_tool(on, li) == int(top));
+    }
+    require_same_changes(on, off);
+    require_layers_nested(on);
 }

@@ -1757,6 +1757,10 @@ void WipeTower2::copy_assign_from(const WipeTower2 &o)
     m_block_rib_floor                    = o.m_block_rib_floor;
     m_slow_first_wipe_row                = o.m_slow_first_wipe_row;
     m_block_final_band                   = o.m_block_final_band;
+    m_block_one_wall                     = o.m_block_one_wall;
+    m_block_wall_tool                    = o.m_block_wall_tool;
+    m_block_shell_idx                    = o.m_block_shell_idx;
+    m_block_shell_tool                   = o.m_block_shell_tool;
     reseat_wipe_tower2_iterators(*this, o);
 }
 
@@ -1882,6 +1886,9 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     // Edge (material blocks): the category as the Type 1 tower and the footprint estimate read it.
     m_filpar[idx].category = WipeTower::adhesiveness_category(config.filament_adhesiveness_category.get_at(idx), m_filpar[idx].kind.type,
                                                               m_filpar[idx].kind.is_support);
+    // D7: TPU, TPE and FLEX by type, or a filament put in the TPU adhesiveness category.
+    m_filpar[idx].is_flexible = m_filpar[idx].category == 600 ||
+                                WipeTower::adhesiveness_category(0, m_filpar[idx].kind.type, m_filpar[idx].kind.is_support) == 600;
     m_filpar[idx].multitool_ramming_config =
         get_value_at(config, config.filament_multitool_ramming, ConfigFlowDomain::Filament, filament_id);
     m_filpar[idx].interface_temperature = TowerInterface::interface_temperature(config.filament_tower_interface_print_temp.get_at(idx),
@@ -3546,6 +3553,7 @@ void WipeTower2::plan_tower()
         m_wipe_tower_brim_width = WipeTower::get_auto_brim_by_height(m_wipe_tower_height);
 }
 
+// No caller. If revived for a banded tower, take the shell's change from block_shell_index() (D7), not the per-layer rule.
 void WipeTower2::save_on_last_wipe()
 {
     for (m_layer_info = m_plan.begin(); m_layer_info < m_plan.end(); ++m_layer_info) {
@@ -4198,9 +4206,145 @@ void WipeTower2::plan_material_blocks()
         m_plan[li].depth = lp.depth;
     }
     m_wipe_tower_depth = plan.total + m_perimeter_width;
+    plan_block_wall();
     if (block_shrunk())
         BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks: bands shrink, top layer depth " << m_block_layer_depth.back()
                                 << " of " << m_block_total;
+}
+
+// D7 (owner go 2026-12-01; design section 11): one wall filament for the whole banded tower. The per-layer rule
+// (first_toolchange_to_nonsoluble()) takes the first non-soluble filament each layer changes to, so the wall's material
+// changes up the tower (a PLA wall on a TPU wall). The shell (wall, brim, rule 2 fills) only ever moves to another point
+// of the layer's own sequence: no tool change is added or removed.
+// - The wall filament: non-soluble, non-support and not flexible. Preferred: one that is loaded on the last laid tower
+//   layer (it reaches the top), then the one loaded on the most laid banded layers, then the lowest index.
+// - Each banded layer, in order: the wall filament, right after the first nominal change to it, or in front of the
+//   nominal changes when it is loaded then; else a filament of its category (bonds to the wall below), placed the same
+//   way; else the per-layer rule with flexible filaments left out; else the per-layer rule.
+// "Loaded" means where the shell can go: the filament loaded when the nominal changes start (after the Local-Z ones)
+// and each nominal change's new filament. Not used (the per-layer rule everywhere) with a forced wipe tower filament,
+// and with no sparse layers, where finish_layer() takes the first laid layer's brim and speed from the running tool
+// change count, which a moved shell would change.
+void WipeTower2::plan_block_wall()
+{
+    const size_t n_layers = std::min(m_block_last_layer + 1, m_plan.size());
+    m_block_wall_tool     = -1;
+    m_block_shell_idx.assign(n_layers, -1);
+    m_block_shell_tool.assign(n_layers, -1);
+
+    // The filament loaded when each banded layer's nominal changes start; the start tool as generate() takes it.
+    size_t current = 0;
+    for (const WipeTowerInfo &layer : m_plan) {
+        if (!layer.local_z_tool_changes.empty()) {
+            current = layer.local_z_tool_changes.front().old_tool;
+            break;
+        }
+        if (!layer.tool_changes.empty()) {
+            current = layer.tool_changes.front().old_tool;
+            break;
+        }
+    }
+    std::vector<size_t> nominal_start(n_layers);
+    for (size_t li = 0; li < n_layers; ++li) {
+        const WipeTowerInfo &layer = m_plan[li];
+        if (!layer.local_z_tool_changes.empty())
+            current = layer.local_z_tool_changes.back().new_tool;
+        else if (!layer.tool_changes.empty())
+            current = layer.tool_changes.front().old_tool;
+        nominal_start[li] = current;
+        if (!layer.tool_changes.empty())
+            current = layer.tool_changes.back().new_tool;
+    }
+
+    auto wall_ok = [this](size_t tool, bool flexible_ok) {
+        return tool < m_filpar.size() && !m_filpar[tool].is_soluble && !m_filpar[tool].is_support &&
+               (flexible_ok || !m_filpar[tool].is_flexible);
+    };
+    // Where the shell goes for the first filament that `pick` accepts: right after the first nominal change to it, else in
+    // front of the nominal changes when the filament loaded then is accepted; nullopt when none is.
+    auto position = [&](size_t li, auto &&pick) -> std::optional<int> {
+        const std::vector<WipeTowerInfo::ToolChange> &changes = m_plan[li].tool_changes;
+        for (size_t k = 0; k < changes.size(); ++k)
+            if (pick(changes[k].new_tool))
+                return int(k);
+        if (pick(nominal_start[li]))
+            return -1;
+        return std::nullopt;
+    };
+
+    const bool wanted = m_block_one_wall && !m_wipe_tower_filament_forced && !m_sparse_layers_skipped;
+    if (wanted) {
+        // Per filament: the laid banded layers it is loaded on (where the shell can go), and whether it is loaded on the
+        // last laid layer of the tower (above the last tool change, that is the last filament loaded).
+        std::vector<size_t> layers_loaded(m_filpar.size(), 0);
+        std::vector<bool>   on_last(m_filpar.size(), false);
+        size_t              last_laid = size_t(-1);
+        for (size_t li = 0; li < n_layers; ++li) {
+            if (!plan_layer_laid(li))
+                continue;
+            std::vector<size_t> loaded = { nominal_start[li] };
+            for (const WipeTowerInfo::ToolChange &tc : m_plan[li].tool_changes)
+                if (std::find(loaded.begin(), loaded.end(), tc.new_tool) == loaded.end())
+                    loaded.push_back(tc.new_tool);
+            for (size_t t : loaded)
+                if (t < layers_loaded.size())
+                    ++layers_loaded[t];
+            last_laid = li;
+        }
+        bool above = false;
+        for (size_t li = n_layers; li < m_plan.size(); ++li)
+            above |= plan_layer_laid(li);
+        if (above) {
+            if (current < on_last.size())
+                on_last[current] = true;
+        } else if (last_laid != size_t(-1)) {
+            if (nominal_start[last_laid] < on_last.size())
+                on_last[nominal_start[last_laid]] = true;
+            for (const WipeTowerInfo::ToolChange &tc : m_plan[last_laid].tool_changes)
+                if (tc.new_tool < on_last.size())
+                    on_last[tc.new_tool] = true;
+        }
+        for (size_t t = 0; t < m_filpar.size(); ++t) {
+            if (!wall_ok(t, false) || layers_loaded[t] == 0)
+                continue;
+            const int best = m_block_wall_tool;
+            if (best < 0 || (on_last[t] && !on_last[size_t(best)]) ||
+                (on_last[t] == on_last[size_t(best)] && layers_loaded[t] > layers_loaded[size_t(best)]))
+                m_block_wall_tool = int(t);
+        }
+    }
+
+    size_t tiers[5] = { 0, 0, 0, 0, 0 }; // wall filament, its category, not flexible, per-layer rule, not laid
+    for (size_t li = 0; li < n_layers; ++li) {
+        const std::vector<WipeTowerInfo::ToolChange> &changes = m_plan[li].tool_changes;
+        int                                           idx     = first_toolchange_to_nonsoluble(changes);
+        size_t                                        tier    = 3;
+        if (m_block_wall_tool >= 0) {
+            const size_t w   = size_t(m_block_wall_tool);
+            const int    cat = m_filpar[w].category;
+            const std::optional<int> own      = position(li, [w](size_t t) { return t == w; });
+            const std::optional<int> same_cat = own ? own : position(li, [&](size_t t) { return wall_ok(t, false) && m_filpar[t].category == cat; });
+            const std::optional<int> rigid    = same_cat ? same_cat : position(li, [&](size_t t) { return wall_ok(t, false); });
+            if (rigid) {
+                idx  = *rigid;
+                tier = own ? 0 : same_cat ? 1 : 2;
+            }
+        }
+        m_block_shell_idx[li]  = idx;
+        m_block_shell_tool[li] = int(idx >= 0 ? changes[size_t(idx)].new_tool : nominal_start[li]);
+        ++tiers[plan_layer_laid(li) ? tier : 4];
+    }
+    if (m_block_wall_tool >= 0)
+        BOOST_LOG_TRIVIAL(info) << "Wipe tower material blocks: wall filament " << m_block_wall_tool + 1 << " on " << tiers[0]
+                                << " layers, its category on " << tiers[1] << ", another rigid filament on " << tiers[2]
+                                << ", the per-layer rule on " << tiers[3];
+}
+
+int WipeTower2::block_shell_index(size_t li) const
+{
+    if (li < m_block_shell_idx.size())
+        return m_block_shell_idx[li];
+    return li < m_plan.size() ? first_toolchange_to_nonsoluble(m_plan[li].tool_changes) : -1;
 }
 
 bool WipeTower2::block_shrunk() const
@@ -4284,7 +4428,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
     const std::vector<WipeTowerInfo::ToolChange>  all     = banded_change_list(layer);
     const size_t nl         = local_z.size();
     const size_t t0         = all.empty() ? m_current_tool : all.front().old_tool;
-    const int    idx        = first_toolchange_to_nonsoluble(changes);
+    const int    idx        = block_shell_index(li); // D7: the one wall filament where it is loaded
     // fills_for() with this: no band's own fill (band_fill_after() gives change indices, -1 and -2), the rule 2 ones only.
     constexpr int NO_OWN_FILL = -3;
 
@@ -4321,9 +4465,21 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         return out;
     };
     // The head comes in through the first change's wall gap (merge_tcr() keeps the fill's empty one).
-    auto merge_in_front = [](WipeTower::ToolChangeResult &front, WipeTower::ToolChangeResult &first) {
+    // D7 review F1: a shell laid in front ends on the outer wall or the brim, outside the box the change starts in, so the
+    // way in crosses the fresh wall. Retract for it, as the wall and brim loops do between their pieces (generate_path()).
+    auto merge_in_front = [this](WipeTower::ToolChangeResult &front, WipeTower::ToolChangeResult &first, bool shell_in_front = false) {
         const bool  has_gap_entry = first.has_gap_entry;
         const Vec2f gap_entry     = first.gap_entry;
+        const size_t tool         = size_t(front.new_tool);
+        if (shell_in_front && front.end_pos != first.start_pos && tool < m_filpar.size() && m_filpar[tool].retract_length > 0.f) {
+            const std::string e = Slic3r::float_to_string_decimal_point(m_filpar[tool].retract_length, 4);
+            const std::string f = Slic3r::float_to_string_decimal_point(m_filpar[tool].retract_speed * 60.f, 0);
+            front.gcode += "G1 E-" + e + " F" + f + "\n";
+            front.gcode += "G1 X" + Slic3r::float_to_string_decimal_point(first.start_pos.x(), 3) + " Y" +
+                           Slic3r::float_to_string_decimal_point(first.start_pos.y(), 3) + " F7200\n";
+            front.gcode += "G1 E" + e + " F" + f + "\n";
+            front.end_pos = first.start_pos;
+        }
         first                     = merge_tcr(front, first);
         first.force_travel        = true;
         first.has_gap_entry       = has_gap_entry;
@@ -4354,8 +4510,8 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
         if (have_pre)
             merge_in_front(pre, local_z_layer_result[0]);
 
-        // The wall, the brim and the rule 2 fills: after the nominal change idx, or, with none to a non-soluble filament,
-        // by the filament the Local-Z changes leave loaded, in front of the first nominal change (or alone), where the
+        // The wall, the brim and the rule 2 fills: after the nominal change idx (block_shell_index(), D7), or, when idx is
+        // -1, by the filament the Local-Z changes leave loaded, in front of the first nominal change (or alone), where the
         // unbanded tower merges finish_layer() too.
         WipeTower::ToolChangeResult shell;
         const bool                  shell_first = idx == -1;
@@ -4376,7 +4532,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
             if (layer_result.empty())
                 layer_result.emplace_back(std::move(shell));
             else
-                merge_in_front(shell, layer_result[0]);
+                merge_in_front(shell, layer_result[0], true);
         }
         return;
     }
@@ -4407,7 +4563,7 @@ void WipeTower2::generate_banded_layer(std::vector<WipeTower::ToolChangeResult> 
     if (layer_result.empty())
         layer_result.emplace_back(std::move(pre));
     else if (have_pre)
-        merge_in_front(pre, layer_result[0]);
+        merge_in_front(pre, layer_result[0], idx == -1);
 }
 
 size_t WipeTower2::block_band_of_tool(size_t tool) const
@@ -4526,8 +4682,8 @@ void WipeTower2::plan_block_substrates()
         }
         const std::vector<int> fill_after = band_fill_after(banded_change_list(m_plan[li]), t0);
         const std::vector<WipeTowerInfo::ToolChange> &nominal = m_plan[li].tool_changes;
-        const int idx        = first_toolchange_to_nonsoluble(nominal);
-        // With no nominal change to a non-soluble filament the shell is laid by the filament loaded when the nominal
+        const int idx        = block_shell_index(li); // D7, as generate_banded_layer() lays the shell
+        // With idx -1 (no nominal change to a wall filament, or D7's wall filament already loaded) the shell is laid by the filament loaded when the nominal
         // changes start: t0, or what the Local-Z changes leave loaded.
         const size_t shell_tool = idx >= 0 ? nominal[size_t(idx)].new_tool : nl > 0 ? changes[nl - 1]->new_tool : t0;
         for (size_t b = 0; b < nb; ++b) {
