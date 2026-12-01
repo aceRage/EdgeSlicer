@@ -88,6 +88,9 @@ private:
     void rebuild_preview();
     void render_preview();
     PaintSplitSkinParams skin_params() const;
+    // Rust worker P1: the session's engine. Null (the built-in engine) unless Developer mode and Preferences > Develop
+    // mode > "Paint Split: external engine" are on and the worker sits next to EdgeSlicer.exe (Windows).
+    std::shared_ptr<PaintSplitEngine> session_engine();
     // R2 (E5/E6): the region and Show cut run on m_worker. request_preview() starts it for the current inputs (a new
     // generation; the one under way is cancelled); on_preview_results() adopts what it stored for that generation.
     void request_preview(bool region_too);
@@ -150,6 +153,8 @@ private:
     bool                         m_output_log_open{ false };
     // R2: the worker and its generations. m_preview_gen is the inputs' newest generation; a result of another one is stale.
     std::unique_ptr<PaintSplitPreviewWorker> m_worker;
+    std::shared_ptr<PaintSplitEngine>        m_engine;      // session_engine(); the Apply job keeps its own share
+    bool                                     m_engine_checked{ false };
     std::shared_ptr<int>         m_alive{ std::make_shared<int>(0) };
     uint64_t                     m_preview_gen{ 0 };
     bool                         m_region_pending{ false }; // the region of m_preview_gen is not in yet

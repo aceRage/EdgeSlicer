@@ -13,11 +13,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace Slic3r {
+
+class PaintSplitEngine; // PaintSplitEngine.hpp
 
 // Refusals and failures. paint_split_error_message() gives the (translatable) text; nothing here throws.
 enum class PaintSplitError {
@@ -394,6 +397,7 @@ struct PaintSplitMultiPieces
     double                            body_volume{ 0. }, loose_volume{ 0. }, source_volume{ 0. };
     int                               returned_components{ 0 };
     int                               claims_reused{ 0 };
+    size_t                            rest_specks{ 0 }; // rest pieces dropped as specks (volume at most max(0.01 mm3, 1e-7 x the part))
     std::vector<PaintSplitWarning>    warnings;
     std::vector<PaintSplitTimes>      times;  // per comps entry: field, mesh, smooth (its claim) and cut (its booleans)
     std::vector<PaintSplitClaimStats> claims; // per comps entry
@@ -427,6 +431,11 @@ struct PaintSplitKeep
     // object) and the rest pieces ("_looseN"). `component` is then unused. `claims` (optional, per entry) are reused.
     std::vector<int>                                    components;
     std::vector<std::shared_ptr<const PaintSplitClaim>> claims;
+    // Rust worker P1 (tests/design_paint_split_rust_worker.md): who computes the one pass (null = the built-in engine,
+    // paint_split_assign_nearest_multi) and, while it runs, the caller's cancel and progress (the worker honours them).
+    std::shared_ptr<PaintSplitEngine>                       engine;
+    std::function<bool()>                                   engine_canceled;
+    std::function<void(const std::string&, double)>         engine_progress;
 };
 
 // What the cut did, for the panel's Output Log.

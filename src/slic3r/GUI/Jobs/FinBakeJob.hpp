@@ -44,6 +44,8 @@ private:
 
     FinBakeResult      m_result;
     std::string        m_error;
+    // The slice had support on (read on the worker thread with the rest of the PrintObject).
+    bool               m_support_on   = false;
 };
 
 }} // namespace Slic3r::GUI

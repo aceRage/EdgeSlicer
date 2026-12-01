@@ -195,7 +195,15 @@ public:
         SlicingFinWallsLost,
         // Tree branch sections the fin walls' cut left floating, and painted downward fin spots no wall reaches.
         SlicingFinWallsTreeCut,
-        SlicingFinWallsPaintUnreachable
+        SlicingFinWallsPaintUnreachable,
+        // Bed leveling tool (bed_leveling_tool) names a tool the printer does not have: the start G-code levels with the
+        // first tool (Auto). Raised during export_gcode; appended, own id.
+        SlicingBedLevelingTool,
+        // Bed leveling tool set, but the printer's (customised) start G-code never reads bed_leveling_extruder. Own id.
+        SlicingBedLevelingToolIgnored,
+        // Wipe tower Type 1 with a wipe tower, but the printer's change filament G-code never reads flush_length
+        // (GCode/RequiredPlaceholders.hpp). Own id.
+        SlicingTowerType1NoFlushLength
     };
 
     typedef size_t TimeStamp;

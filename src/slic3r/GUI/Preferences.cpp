@@ -1472,6 +1472,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         if (param == "allow_filament_temp_mixing" && wxGetApp().plater())
             wxGetApp().plater()->notify_filament_usage_changed();
 
+        if (param == "hide_generic_filament_dupes" && wxGetApp().plater())
+            wxGetApp().plater()->sidebar().update_all_preset_comboboxes(false);
+
         // OrcaSlicer #14705: apply the preview dimming change immediately to the loaded preview
         if (param == "preview_dim_previous_layers") {
             if (Plater* plater = wxGetApp().plater()) {
@@ -2758,10 +2761,19 @@ wxWindow* PreferencesDialog::create_page_slicing()
     add_row(sec, create_item_checkbox(_L("Remember last print action"), row(sec),
         _L("If enabled, EdgeSlicer will remember the last selected option in the print button's dropdown (for example Print, Print plate, Export plate sliced file, or Export G-code file) and restore it on the next startup and when the printer or preset changes, when the current printer still offers it."),
         50, "remember_print_action"));
+    add_row(sec, create_item_checkbox(_L("Hide generic filaments when the printer has its own"), row(sec),
+        _L("Leave a generic library filament (\"<name> @System\") out of the sidebar filament lists and Apply All when the printer has its own preset of the same filament installed, so the printer's tuned preset is the one you pick. The filament you have selected always stays in the list, and the Filament settings tab still lists every preset."),
+        50, "hide_generic_filament_dupes"));
     add_row(sec, create_item_checkbox(_L("Prefer Last Used Print Profile"), row(sec),
         _L("When a project's print profile is not available, pick the profile you last used at the same layer height instead of the first compatible one."), 50, "prefer_last_print_profile"));
     add_row(sec, create_item_checkbox(_L("Seamless System Filament Edits"), row(sec),
         _L("Saving a modified system preset silently saves and selects \"<name> - Custom\" instead of asking for a new name every time."), 50, "auto_shadow_system_presets"));
+    add_row(sec, create_item_checkbox(_L("Apply clean G-code updates to copied printers automatically"), row(sec),
+        _L("When EdgeSlicer updates a system printer's machine G-code and your copy of that printer has its own edited G-code, "
+           "the update is merged into your G-code at startup when the two do not overlap. The printer file keeps your old text "
+           "until you save the printer. Off: you are told about the update and review it yourself (Printer settings > Machine G-code). "
+           "Updates that overlap your edits are never applied automatically. Takes effect at the next start."),
+        50, "gcode_sync_auto_apply"));
     add_row(sec, create_item_button(_L("Clear my choice on the unsaved presets."), _L("Clear"), row(sec), L"", _L("Clear my choice on the unsaved presets."), []() {
         wxGetApp().app_config->set("save_preset_choise", "");
     }));
@@ -2959,6 +2971,14 @@ wxWindow* PreferencesDialog::create_page_advanced()
     sec = begin_section(page, "advanced.develop", _L("Develop mode"), false);
     add_row(sec, create_item_checkbox(_L("Develop mode"), row(sec), _L("Develop mode"), 50, "developer_mode"));
     add_row(sec, create_item_checkbox(_L("Skip AMS blacklist check"), row(sec), _L("Skip AMS blacklist check"), 50, "skip_ams_blacklist_check"), true);
+#ifdef _WIN32
+    // Rust worker P1 (tests/design_paint_split_rust_worker.md D2): opt-in until the worker matches the built-in engine.
+    add_row(sec, create_item_checkbox(_L("Paint Split: external engine"), row(sec),
+        _L("Develop mode only. Paint Split computes Show cut and Apply in a separate process (edgeslicer-paint-split.exe next to "
+           "EdgeSlicer.exe). When that process is missing, crashes or stops answering, the built-in engine is used instead. "
+           "Takes effect the next time Paint Split opens."),
+        50, "paint_split_worker"), true);
+#endif
 
     return page;
 }

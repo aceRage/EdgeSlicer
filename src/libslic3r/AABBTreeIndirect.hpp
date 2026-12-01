@@ -305,6 +305,30 @@ namespace detail {
         return tmin < t1 && tmax > t0;
 	}
 
+	// Dot and cross products for intersect_triangle(), without fused multiply-add. clang contracts
+	// a * b + c into one FMA by default where the target has it (arm64), and Eigen's dot() and
+	// cross() are contracted in Eigen's own code, which a pragma here does not reach. Contracted,
+	// the u and v of a ray straight down a shared edge round differently for the two triangles,
+	// both reject it, and the ray falls through the mesh. Written out here, the products round as
+	// they do on MSVC x64 (no contraction), so the result is the same on every platform.
+	template<typename V>
+	inline double ray_tri_dot(const V &a, const V &b)
+	{
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+	    return a.x() * b.x() + a.y() * b.y() + a.z() * b.z();
+	}
+
+	template<typename V>
+	inline V ray_tri_cross(const V &a, const V &b)
+	{
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+	    return V(a.y() * b.z() - a.z() * b.y(), a.z() * b.x() - a.x() * b.z(), a.x() * b.y() - a.y() * b.x());
+	}
+
 	// The following intersect_triangle() is derived from raytri.c routine intersect_triangle1()
 	// Ray-Triangle Intersection Test Routines
 	// Different optimizations of my and Ben Trumbore's
@@ -319,35 +343,35 @@ namespace detail {
 	   const V      edge1 = vert1 - vert0;
 	   const V      edge2 = vert2 - vert0;
 	   // begin calculating determinant - also used to calculate U parameter
-	   const V      pvec  = dir.cross(edge2);
+	   const V      pvec  = ray_tri_cross<V>(dir, edge2);
 	   // if determinant is near zero, ray lies in plane of triangle
-	   const double det   = edge1.dot(pvec);
+	   const double det   = ray_tri_dot<V>(edge1, pvec);
 	   V      	 	qvec;
 
 	   if (det > eps) {
 	      	// calculate distance from vert0 to ray origin
 	      	V tvec = orig - vert0;
 	      	// calculate U parameter and test bounds
-	      	u = tvec.dot(pvec);
+	      	u = ray_tri_dot<V>(tvec, pvec);
 			if (u < 0.0 || u > det)
 				return false;
 	      	// prepare to test V parameter
-	      	qvec = tvec.cross(edge1);
+	      	qvec = ray_tri_cross<V>(tvec, edge1);
 	      	// calculate V parameter and test bounds
-	      	v = dir.dot(qvec);
+	      	v = ray_tri_dot<V>(dir, qvec);
 	      	if (v < 0.0 || u + v > det)
 		 		return false;
 	   } else if (det < -eps) {
 	      	// calculate distance from vert0 to ray origin
 	      	V tvec = orig - vert0;
 	      	// calculate U parameter and test bounds
-	      	u = tvec.dot(pvec);
+	      	u = ray_tri_dot<V>(tvec, pvec);
 	      	if (u > 0.0 || u < det)
 		 		return false;
 	      	// prepare to test V parameter
-	      	qvec = tvec.cross(edge1);
+	      	qvec = ray_tri_cross<V>(tvec, edge1);
 	      	// calculate V parameter and test bounds
-	      	v = dir.dot(qvec);
+	      	v = ray_tri_dot<V>(dir, qvec);
 	      	if (v > 0.0 || u + v < det)
 		 		return false;
 	   } else 
@@ -356,7 +380,7 @@ namespace detail {
 
 	   double inv_det = 1.0 / det;
 	   // calculate t, ray intersects triangle
-	   t = edge2.dot(qvec) * inv_det;
+	   t = ray_tri_dot<V>(edge2, qvec) * inv_det;
 	   u *= inv_det;
 	   v *= inv_det;
 	   return true;

@@ -35,6 +35,12 @@ struct FinBakePreviewData
     size_t     fin_count  = 0;
     size_t     tine_count = 0;
     double     fin_top    = 0.;
+    // The overhang fin walls baked with the fins (in `fins` too): their number, their end tines (in tine_count too)
+    // and the diamond windows cut in them; walls_on when the slice had them on.
+    size_t     wall_count      = 0;
+    size_t     wall_tine_count = 0;
+    size_t     wall_windows    = 0;
+    bool       walls_on        = false;
 };
 
 class FinBakePreview : public wxPanel
@@ -91,6 +97,7 @@ private:
     ::Label    *m_by_object_note   = nullptr;
     ::Label    *m_filament_note    = nullptr;
     ::Label    *m_one_line_note    = nullptr;
+    ::Label    *m_wide_tips_note   = nullptr;
 };
 
 }} // namespace Slic3r::GUI

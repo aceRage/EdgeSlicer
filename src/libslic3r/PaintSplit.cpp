@@ -5,6 +5,7 @@
 #include "AABBMesh.hpp"
 #include "ColorSplit.hpp"
 #include "ColorSplitInternal.hpp"
+#include "PaintSplitInternal.hpp"
 #include "ExPolygon.hpp"
 #include "Tesselate.hpp"
 #include "TriangleMesh.hpp"
@@ -36,6 +37,12 @@
 #endif
 
 namespace Slic3r {
+
+PaintSplitDetail::EngineSwitches& PaintSplitDetail::engine_switches()
+{
+    static EngineSwitches s;
+    return s;
+}
 
 const char* paint_split_error_message(PaintSplitError err)
 {
@@ -1186,10 +1193,64 @@ indexed_triangle_set paint_split_claim_cut_surface(const indexed_triangle_set& m
 
 namespace {
 
-// One export of `m`, with a flag per facet: 1 when it comes from the input stamped `src_id` (the part's skin).
-indexed_triangle_set ps_export_tagged(const Manifold& m, uint32_t src_id, std::vector<uint8_t>& from_src)
+// An export's facet runs reordered by their input: a run of input ids[i] before one of ids[j > i], inputs not in `ids`
+// last; otherwise the order is kept. GetMeshGL sorts the runs by OriginalID, a global counter: the claims, imported in
+// parallel, took theirs in any order, so the facets of a mesh cut by several claims came out in another order run to run.
+void pss_runs_in_order(manifold::MeshGL64& gl, const std::vector<uint32_t>& ids)
 {
-    const manifold::MeshGL64   gl  = m.GetMeshGL64();
+    const size_t nrun = gl.runOriginalID.size();
+    if (nrun < 2 || gl.runIndex.size() != nrun + 1)
+        return;
+    auto rank = [&ids](uint32_t id) { return size_t(std::find(ids.begin(), ids.end(), id) - ids.begin()); };
+    std::vector<size_t> order(nrun);
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return rank(gl.runOriginalID[a]) < rank(gl.runOriginalID[b]); });
+    bool moved = false;
+    for (size_t i = 0; i < nrun; ++i)
+        moved = moved || order[i] != i;
+    if (!moved)
+        return;
+    const bool has_face  = gl.faceID.size() == gl.triVerts.size() / 3;
+    const bool has_flags = gl.runFlags.size() == nrun;
+    const bool has_tr    = gl.runTransform.size() == 12 * nrun;
+    std::vector<uint64_t> tv;
+    std::vector<uint64_t> fid;
+    tv.reserve(gl.triVerts.size());
+    std::vector<uint64_t> run_index{ 0 };
+    std::vector<uint32_t> run_id;
+    std::vector<uint8_t>  run_flags;
+    std::vector<double>   run_tr;
+    for (size_t r : order) {
+        const size_t b = size_t(gl.runIndex[r]), e = size_t(gl.runIndex[r + 1]);
+        tv.insert(tv.end(), gl.triVerts.begin() + b, gl.triVerts.begin() + e);
+        if (has_face)
+            fid.insert(fid.end(), gl.faceID.begin() + b / 3, gl.faceID.begin() + e / 3);
+        run_index.push_back(uint64_t(tv.size()));
+        run_id.push_back(gl.runOriginalID[r]);
+        if (has_flags)
+            run_flags.push_back(gl.runFlags[r]);
+        if (has_tr)
+            run_tr.insert(run_tr.end(), gl.runTransform.begin() + 12 * r, gl.runTransform.begin() + 12 * (r + 1));
+    }
+    gl.triVerts.assign(tv.begin(), tv.end());
+    if (has_face)
+        gl.faceID.assign(fid.begin(), fid.end());
+    gl.runIndex.assign(run_index.begin(), run_index.end());
+    gl.runOriginalID.assign(run_id.begin(), run_id.end());
+    if (has_flags)
+        gl.runFlags.assign(run_flags.begin(), run_flags.end());
+    if (has_tr)
+        gl.runTransform.assign(run_tr.begin(), run_tr.end());
+}
+
+// One export of `m`, with a flag per facet: 1 when it comes from the input stamped `src_id` (the part's skin). With
+// `run_order`, the facet runs in that order of inputs (pss_runs_in_order).
+indexed_triangle_set ps_export_tagged(const Manifold& m, uint32_t src_id, std::vector<uint8_t>& from_src,
+                                      const std::vector<uint32_t>* run_order = nullptr)
+{
+    manifold::MeshGL64 gl = m.GetMeshGL64();
+    if (run_order != nullptr)
+        pss_runs_in_order(gl, *run_order);
     const indexed_triangle_set its = ColorSplitDetail::from_meshgl64(gl);
     from_src.assign(its.indices.size(), 0);
     if (gl.runIndex.size() == gl.runOriginalID.size() + 1)
@@ -1198,6 +1259,107 @@ indexed_triangle_set ps_export_tagged(const Manifold& m, uint32_t src_id, std::v
                 for (size_t f = size_t(gl.runIndex[run]) / 3; f < size_t(gl.runIndex[run + 1]) / 3 && f < from_src.size(); ++f)
                     from_src[f] = 1;
     return its;
+}
+
+// The connected components of a mesh exported once (what Manifold::Decompose would return, without its pass over the
+// whole mesh per component): `comp[f]` per facet, components numbered by their lowest vertex index (Decompose's
+// order), and each one's volume by Manifold's own formula and summation, on the export's double coordinates.
+struct PssRestSplit
+{
+    std::vector<int>    comp;
+    std::vector<double> volume;
+};
+PssRestSplit pss_split_export(const manifold::MeshGL64& gl)
+{
+    PssRestSplit   out;
+    const size_t   stride = size_t(gl.numProp);
+    const size_t   nv     = stride > 0 ? gl.vertProperties.size() / stride : 0;
+    const size_t   nt     = gl.triVerts.size() / 3;
+    std::vector<uint32_t> parent(nv);
+    std::iota(parent.begin(), parent.end(), 0u);
+    auto find = [&parent](uint32_t x) {
+        while (parent[x] != x)
+            x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    for (size_t f = 0; f < nt; ++f)
+        for (int k = 1; k < 3; ++k) {
+            const uint32_t a = find(uint32_t(gl.triVerts[3 * f])), b = find(uint32_t(gl.triVerts[3 * f + size_t(k)]));
+            if (a != b)
+                parent[std::max(a, b)] = std::min(a, b); // the root is the lowest vertex index of its component
+        }
+    std::vector<uint8_t> used(nv, 0);
+    for (size_t i = 0; i < 3 * nt; ++i)
+        used[size_t(gl.triVerts[i])] = 1;
+    std::vector<int> label(nv, -1);
+    int              n = 0;
+    for (size_t v = 0; v < nv; ++v)
+        if (used[v] && label[find(uint32_t(v))] < 0)
+            label[find(uint32_t(v))] = n++;
+    out.comp.resize(nt);
+    std::vector<double> sum(size_t(n), 0.), comp_err(size_t(n), 0.);
+    auto P = [&](uint64_t v) { return Vec3d(gl.vertProperties[v * stride], gl.vertProperties[v * stride + 1], gl.vertProperties[v * stride + 2]); };
+    for (size_t f = 0; f < nt; ++f) {
+        const int c  = label[find(uint32_t(gl.triVerts[3 * f]))];
+        out.comp[f]  = c;
+        const Vec3d v = P(gl.triVerts[3 * f]);
+        const Vec3d e1 = P(gl.triVerts[3 * f + 1]) - v, e2 = P(gl.triVerts[3 * f + 2]) - v;
+        // la::cross then la::dot, as Impl::GetProperty: dot(cross(b - a, c - a), a) / 6, Kahan-summed.
+        const Vec3d  cr(e1.y() * e2.z() - e1.z() * e2.y(), e1.z() * e2.x() - e1.x() * e2.z(), e1.x() * e2.y() - e1.y() * e2.x());
+        const double vol = (cr.x() * v.x() + cr.y() * v.y() + cr.z() * v.z()) / 6.0;
+        const double t   = sum[size_t(c)] + vol;
+        comp_err[size_t(c)] += (sum[size_t(c)] - t) + vol;
+        sum[size_t(c)] = t;
+    }
+    out.volume.resize(size_t(n));
+    for (size_t c = 0; c < size_t(n); ++c)
+        out.volume[c] = sum[c] + comp_err[c];
+    return out;
+}
+
+// Components `wanted` of the export, each as its own mesh (vertices in their export order, facets in theirs), with the
+// flag per facet of ps_export_tagged. One pass over the export whatever their number.
+void pss_export_components(const manifold::MeshGL64& gl, const std::vector<int>& comp, const std::vector<int>& wanted, uint32_t src_id,
+                           std::vector<indexed_triangle_set>& meshes, std::vector<std::vector<uint8_t>>& from_src)
+{
+    const size_t stride = size_t(gl.numProp);
+    const size_t nt     = comp.size();
+    const size_t nv     = stride > 0 ? gl.vertProperties.size() / stride : 0;
+    int          ncomp  = 0;
+    for (int c : comp)
+        ncomp = std::max(ncomp, c + 1);
+    std::vector<int> slot(size_t(ncomp), -1);
+    for (size_t i = 0; i < wanted.size(); ++i)
+        slot[size_t(wanted[i])] = int(i);
+    std::vector<uint8_t> src_face(nt, 0);
+    if (gl.runIndex.size() == gl.runOriginalID.size() + 1)
+        for (size_t run = 0; run < gl.runOriginalID.size(); ++run)
+            if (gl.runOriginalID[run] == src_id)
+                for (size_t f = size_t(gl.runIndex[run]) / 3; f < size_t(gl.runIndex[run + 1]) / 3 && f < nt; ++f)
+                    src_face[f] = 1;
+    meshes.assign(wanted.size(), indexed_triangle_set());
+    from_src.assign(wanted.size(), std::vector<uint8_t>());
+    // A vertex belongs to one component: its index there, by the export order of the vertices.
+    std::vector<int> vslot(nv, -1), map(nv, -1);
+    for (size_t f = 0; f < nt; ++f)
+        if (slot[size_t(comp[f])] >= 0)
+            for (int k = 0; k < 3; ++k)
+                vslot[size_t(gl.triVerts[3 * f + size_t(k)])] = slot[size_t(comp[f])];
+    for (size_t v = 0; v < nv; ++v)
+        if (vslot[v] >= 0) {
+            indexed_triangle_set& its = meshes[size_t(vslot[v])];
+            map[v]                    = int(its.vertices.size());
+            its.vertices.emplace_back(float(gl.vertProperties[v * stride]), float(gl.vertProperties[v * stride + 1]),
+                                      float(gl.vertProperties[v * stride + 2]));
+        }
+    for (size_t f = 0; f < nt; ++f) {
+        const int s = slot[size_t(comp[f])];
+        if (s < 0)
+            continue;
+        meshes[size_t(s)].indices.emplace_back(map[size_t(gl.triVerts[3 * f])], map[size_t(gl.triVerts[3 * f + 1])],
+                                               map[size_t(gl.triVerts[3 * f + 2])]);
+        from_src[size_t(s)].push_back(src_face[f]);
+    }
 }
 
 using PsClock2 = std::chrono::steady_clock;
@@ -1561,6 +1723,12 @@ PaintSplitMultiPieces paint_split_assign_nearest_multi(const indexed_triangle_se
             out.claims[k].simplified = C[k].NumTri();
             out.times[k].smooth += import_s[k];
         }
+        // The exports' facet runs in pass order (the part, then the claims), not in the order the parallel imports
+        // took their OriginalIDs.
+        std::vector<uint32_t> run_ids{ src_id };
+        for (size_t k = 0; k < n; ++k)
+            run_ids.push_back(uint32_t(C[k].OriginalID()));
+        const std::vector<uint32_t>* run_order = PaintSplitDetail::engine_switches().claim_unsorted ? nullptr : &run_ids;
 
         // In turn, each from what the earlier ones left: piece k = rest AND claim k (only the components carrying
         // region k's selection), and the rest loses it.
@@ -1617,44 +1785,95 @@ PaintSplitMultiPieces paint_split_assign_nearest_multi(const indexed_triangle_se
         const auto            t_rest = PsClock2::now();
         // A speck where several claims meet (a film of a few thousandths of a mm3 on the three-region test figure) is
         // no rest piece: it is dropped.
-        std::vector<Manifold> parts;
-        size_t                specks = 0;
-        for (Manifold& m : rest.Decompose()) {
-            if (m.Volume() > std::max(0.01, 1e-7 * out.source_volume))
-                parts.push_back(m);
-            else
-                ++specks;
-        }
-        if (specks > 0)
-            BOOST_LOG_TRIVIAL(info) << "Paint split one pass: " << specks << " speck(s) of the rest dropped";
-        if (parts.empty()) {
-            out.error = PaintSplitError::EmptyBody;
-            return out;
-        }
-        size_t body_idx = 0;
-        for (size_t j = 1; j < parts.size(); ++j)
-            if (parts[j].Volume() > parts[body_idx].Volume())
-                body_idx = j;
-        // The exports, in parallel (the body is the big one).
+        const double speck = std::max(0.01, 1e-7 * out.source_volume);
+        size_t       specks = 0;
+        // The pieces' exports, in parallel with the rest's (the body is the big one).
         std::vector<std::function<void()>> exports;
         for (size_t k = 0; k < n; ++k)
-            exports.emplace_back([&, k]() { out.pieces[k] = ps_export_tagged(piece_m[k], src_id, out.pieces_from_source[k]); });
-        std::vector<size_t> loose_idx;
-        for (size_t j = 0; j < parts.size(); ++j)
-            if (j != body_idx)
-                loose_idx.push_back(j);
-        out.loose.resize(loose_idx.size());
-        out.loose_from_source.resize(loose_idx.size());
-        exports.emplace_back([&]() { out.body = ps_export_tagged(parts[body_idx], src_id, out.body_from_source); });
-        for (size_t i = 0; i < loose_idx.size(); ++i)
-            exports.emplace_back([&, i]() { out.loose[i] = ps_export_tagged(parts[loose_idx[i]], src_id, out.loose_from_source[i]); });
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, exports.size(), 1), [&](const tbb::blocked_range<size_t>& r) {
-            for (size_t i = r.begin(); i < r.end(); ++i)
-                exports[i]();
-        });
-        out.body_volume = parts[body_idx].Volume();
-        for (size_t j : loose_idx)
-            out.loose_volume += parts[j].Volume();
+            exports.emplace_back([&, k]() { out.pieces[k] = ps_export_tagged(piece_m[k], src_id, out.pieces_from_source[k], run_order); });
+        // The rest is only exported, never cut again: one export, split into its connected pieces by its own facets.
+        // Manifold::Decompose found the same pieces with a pass over the whole rest per piece, and the many specks of
+        // a real model (922 on the owner's figure) made that most of Apply (39 s of 58 s, P0 section 4). An export
+        // with properties duplicates vertices along property seams, so it takes Decompose's path.
+        if (!PaintSplitDetail::engine_switches().rest_decompose && rest.NumProp() == 0) {
+            manifold::MeshGL64 gl = rest.GetMeshGL64();
+            if (run_order != nullptr)
+                pss_runs_in_order(gl, *run_order);
+            const PssRestSplit       split = pss_split_export(gl);
+            ++PaintSplitDetail::engine_switches().rest_export_splits;
+            std::vector<int>         kept;
+            for (int c = 0; c < int(split.volume.size()); ++c) {
+                if (split.volume[size_t(c)] > speck)
+                    kept.push_back(c);
+                else
+                    ++specks;
+            }
+            if (specks > 0)
+                BOOST_LOG_TRIVIAL(info) << "Paint split one pass: " << specks << " speck(s) of the rest dropped";
+            if (kept.empty()) {
+                out.error = PaintSplitError::EmptyBody;
+                return out;
+            }
+            size_t body_idx = 0;
+            for (size_t j = 1; j < kept.size(); ++j)
+                if (split.volume[size_t(kept[j])] > split.volume[size_t(kept[body_idx])])
+                    body_idx = j;
+            // The body first, then the loose pieces in the order Decompose gave them.
+            std::vector<int> wanted{ kept[body_idx] };
+            for (size_t j = 0; j < kept.size(); ++j)
+                if (j != body_idx)
+                    wanted.push_back(kept[j]);
+            std::vector<indexed_triangle_set>  meshes;
+            std::vector<std::vector<uint8_t>>  flags;
+            exports.emplace_back([&]() { pss_export_components(gl, split.comp, wanted, src_id, meshes, flags); });
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, exports.size(), 1), [&](const tbb::blocked_range<size_t>& r) {
+                for (size_t i = r.begin(); i < r.end(); ++i)
+                    exports[i]();
+            });
+            out.body             = std::move(meshes.front());
+            out.body_from_source = std::move(flags.front());
+            out.body_volume      = split.volume[size_t(wanted.front())];
+            for (size_t i = 1; i < wanted.size(); ++i) {
+                out.loose.push_back(std::move(meshes[i]));
+                out.loose_from_source.push_back(std::move(flags[i]));
+                out.loose_volume += split.volume[size_t(wanted[i])];
+            }
+        } else {
+            std::vector<Manifold> parts;
+            for (Manifold& m : rest.Decompose()) {
+                if (m.Volume() > speck)
+                    parts.push_back(m);
+                else
+                    ++specks;
+            }
+            if (specks > 0)
+                BOOST_LOG_TRIVIAL(info) << "Paint split one pass: " << specks << " speck(s) of the rest dropped";
+            if (parts.empty()) {
+                out.error = PaintSplitError::EmptyBody;
+                return out;
+            }
+            size_t body_idx = 0;
+            for (size_t j = 1; j < parts.size(); ++j)
+                if (parts[j].Volume() > parts[body_idx].Volume())
+                    body_idx = j;
+            std::vector<size_t> loose_idx;
+            for (size_t j = 0; j < parts.size(); ++j)
+                if (j != body_idx)
+                    loose_idx.push_back(j);
+            out.loose.resize(loose_idx.size());
+            out.loose_from_source.resize(loose_idx.size());
+            exports.emplace_back([&]() { out.body = ps_export_tagged(parts[body_idx], src_id, out.body_from_source, run_order); });
+            for (size_t i = 0; i < loose_idx.size(); ++i)
+                exports.emplace_back([&, i]() { out.loose[i] = ps_export_tagged(parts[loose_idx[i]], src_id, out.loose_from_source[i], run_order); });
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, exports.size(), 1), [&](const tbb::blocked_range<size_t>& r) {
+                for (size_t i = r.begin(); i < r.end(); ++i)
+                    exports[i]();
+            });
+            out.body_volume = parts[body_idx].Volume();
+            for (size_t j : loose_idx)
+                out.loose_volume += parts[j].Volume();
+        }
+        out.rest_specks = specks;
         if (!out.loose.empty())
             out.warnings.push_back(PaintSplitWarning::LoosePieces);
         double total = out.body_volume + out.loose_volume;

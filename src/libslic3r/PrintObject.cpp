@@ -2087,6 +2087,8 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "adaptive_infill_interior_density"
                    || opt_key == "adaptive_infill_gradient"
                    || opt_key == "sparse_infill_smooth_factor"
+                   // EdgeSlicer: bridge_over_infill() anchors internal bridges on the sparse infill lines, which the strategy changes.
+                   || opt_key == "sparse_infill_strategy"
                    || opt_key == "symmetric_infill_y_axis"
                    || opt_key == "infill_shift_step"
                    || opt_key == "sparse_infill_rotate_template"
@@ -2273,6 +2275,12 @@ bool PrintObject::invalidate_state_by_config_options(
             // guard record; the head check reads the tolerance at export).
             || opt_key == "curved_tops_nozzle_tolerance"
             || opt_key == "curved_tops_pattern") {
+            invalidated |= m_print->invalidate_step(psGCodeExport);
+        } else if (opt_key == "brim_filament_id") {
+            // Orca #17655: the brim filament affects only the brim, the tool ordering and the export, so the
+            // sliced object and its supports are kept. (Edge has no belt printers.)
+            invalidated |= m_print->invalidate_step(psSkirtBrim);
+            invalidated |= m_print->invalidate_step(psWipeTower);
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (
                opt_key == "flush_into_infill"
@@ -4874,6 +4882,9 @@ PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObject
     // Clamp invalid extruders to the default extruder (with index 1).
     clamp_exturder_to_default(config.support_filament,           num_extruders);
     clamp_exturder_to_default(config.support_interface_filament, num_extruders);
+    // Orca #17655: a brim filament that is gone falls back to Default (0), not to filament 1.
+    if (config.brim_filament_id.value > (int)num_extruders || config.brim_filament_id.value < 0)
+        config.brim_filament_id.value = 0;
     // Ultra (support groups): support_top_z_distance is object-wide behaviour - it decides
     // SlicingParameters::zero_gap_interface_top and _bottom (Slicing.cpp), bottom surface classification in
     // detect_surfaces_type, and the organic-tree soluble static (TreeSupport3D.cpp). A per-part

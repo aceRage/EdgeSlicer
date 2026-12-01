@@ -5,3 +5,7 @@ tests/cli/*.sh text eol=lf
 tests/showcase/*.sh text eol=lf
 
 *.hdr binary
+# zlib-compressed G-code history (scripts/gen_gcode_history.py)
+*.json.z binary
+# Fixtures compared line by line, trailing spaces included
+tests/data/gcode_sync/*.txt -text
