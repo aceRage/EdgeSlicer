@@ -40,6 +40,11 @@ struct SandboxPath
     // User fs_readwrite only: spawn fails if the Low label cannot be set (no WRITE_OWNER).
     // Edge work dirs (plugin_host, plugin_data, write_root) warn and continue.
     bool fail_closed_low = false;
+    // The plugin's own storage folder (plugin_data/<key>). Windows: everything already in it gets
+    // the Low label before the helper starts, and keeps it when the grant is revoked, so the
+    // Low-IL helper can always write files an earlier helper session, EdgeSlicer or an
+    // in-process run left there (no-write-up made them read-only to the helper).
+    bool own_storage = false;
 };
 
 // What the child should lock down to. Built on the Edge side from p4 grants plus the
