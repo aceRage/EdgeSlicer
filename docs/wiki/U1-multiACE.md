@@ -50,8 +50,7 @@ The **sync button** on the *Filaments* row of the sidebar (the one that syncs th
    |---|---|
    | Tool / Where | T0 - T3 are heads 1 - 4, T4 - T19 are MMU 1 - 4, slots 1 - 4 (numbered as multiACE shows them) |
    | Colour, Filament | the spool's colour, brand and material as multiACE knows them |
-   | Status | **RFID tag** or **set on the printer** (reliable), **hand-fed head**, **hint: earlier print** (a label multiACE kept from an earlier print, not read from the spool), **empty**, or *kept as in the project* |
-   | Preset | the filament preset the tool will get |
+   | Status / preset | **RFID tag** or **set on the printer** (reliable), **hand-fed head**, **hint: earlier print** (a label multiACE kept from an earlier print, not read from the spool), **empty**, or *kept as in the project*; then the filament preset the tool will get |
 
 3. Ticked rows are used. Reliable rows start ticked, **hints start unticked**: tick one to use it anyway. Untick a row to leave that filament as it is.
 4. **Use these filaments** sets, for every ticked tool, the filament's colour and preset. Nothing changes before you press it, and **nothing changes on the printer**: EdgeSlicer only reads from multiACE (GET requests), and multiACE still decides at print time which spool serves which tool.
@@ -59,8 +58,9 @@ The **sync button** on the *Filaments* row of the sidebar (the one that syncs th
 | Rule | What happens |
 |---|---|
 | Heads T0 - T3 | Only a head with a spool of its own shows one: a hand-fed head (multi mode) or a side-feeder head (head mode). Any other head is fed by multiACE from the changers, so its filament stays as in the project. |
-| Number of filaments | Becomes the highest ticked tool + 1 (for example 12 when MMU 2 slot 4, T11, is the last loaded slot). A plate with objects never loses filaments: the count only grows. On an empty plate the count is set exactly. |
+| Number of filaments | Becomes the highest ticked tool + 1 (for example 12 when MMU 2 slot 4, T11, is the last loaded slot). A plate with objects never loses filaments: the count only grows. On an empty plate the count is set exactly, so filaments above the highest ticked tool are removed. |
 | Rows not ticked, empty or unknown | Keep their filament. Filaments the count adds (for example T0 - T3) get the usual new-filament defaults. |
+| Mixed filaments | A project with mixed filaments keeps its number of filaments: tick only tools it already has (or remove the mixed filaments first). |
 | Preset | The preset named like the spool (*Anycubic PLA Silk*), else the closest colour among your presets of that brand and material, else *Generic* of the material. With no match the filament keeps its preset. EdgeSlicer creates no presets here. |
 
 | Message | What it means |

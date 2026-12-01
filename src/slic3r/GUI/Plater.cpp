@@ -11665,8 +11665,10 @@ void Sidebar::show_multiace_sync_dialog()
     const MultiAce::ApplyPlan plan       = MultiAce::plan_apply(dlg.loadout(), dlg.take(), current, may_shrink, candidates);
     if (plan.changes.empty())
         return;
-    if (plan.filament_count > current && preset_bundle->mixed_filaments.total_filaments(plan.filament_count) >= MAXIMUM_FILAMENT_NUMBER) {
-        MessageDialog(this, _L("The project has too many mixed filaments to add the multiACE tools. Remove some mixed filaments, then read again."),
+    // Mixed filaments are numbered after the physical ones: a new count would move them onto other filaments.
+    if (plan.filament_count != current && preset_bundle->mixed_filaments.enabled_count() > 0) {
+        MessageDialog(this, _L("This project has mixed filaments, so Read from multiACE cannot change the number of filaments. Tick only "
+                               "tools the project already has, or remove the mixed filaments, then read again."),
                       _L("Read from multiACE"), wxOK | wxICON_WARNING)
             .ShowModal();
         return;
