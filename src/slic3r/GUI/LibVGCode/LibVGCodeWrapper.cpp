@@ -303,6 +303,9 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
             continue;
         }
         const bool path_start = starts_path_after(prev, curr, i == 1, prev_skipped);
+        // EDGE: the travel that led here was left out, so no line may join the last vertex to this path.
+        if (prev_skipped && path_start && !ret.vertices.empty())
+            ret.path_breaks.emplace_back(static_cast<uint32_t>(ret.vertices.size()));
         prev_skipped = false;
         const EMoveType curr_type = convert(curr.type);
         if (path_start) {
