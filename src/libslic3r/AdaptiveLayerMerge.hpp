@@ -161,14 +161,18 @@ size_t adaptive_first_slab_top(const std::vector<double> &layer_heights, double 
 
 // Edge: one nozzle's fixed ladder over a whole object layer stack, the way the live planner builds it. Layer 0 prints
 // as sliced and the bands are cut from layer 1 up, unless `first_slab_top` > 0: then the first band is the bed slab
-// [0, first_slab_top] (adaptive_first_slab_top()) and the ladder continues above it. Indices refer to the full stack. compute_adaptive_merge_groups() and the support merge plan both go through this, which is what keeps
-// a support slab on a band top the walls of the same nozzle use.
+// [0, first_slab_top] (adaptive_first_slab_top()) and the ladder continues above it. Indices refer to the full stack.
+// `ladder_slab_top` (review S4) is the nozzle's own slab top when this stack's first band is shorter (a part with a
+// shorter run from the bed) or absent (a region off the bed): the ladder then still starts above the nozzle's slab, so
+// one nozzle keeps one ladder. compute_adaptive_merge_groups() and the support merge plan both go through this, which
+// is what keeps a support slab on a band top the walls of the same nozzle use.
 std::vector<AdaptiveLayerBand> build_adaptive_layer_ladder(
     const std::vector<double>      &layer_heights,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
     const std::vector<uint8_t>     &band_tops = {},
-    size_t                          first_slab_top = 0);
+    size_t                          first_slab_top = 0,
+    size_t                          ladder_slab_top = 0);
 
 // Tail recovery may pin a band top on a layer this nozzle never owns (the geometric stack top after
 // a colour disappears). Pull top_idx down to the last layer in the band that still has material,

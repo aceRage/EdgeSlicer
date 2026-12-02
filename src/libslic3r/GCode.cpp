@@ -11674,11 +11674,12 @@ std::string GCode::extrude_loop(
     } else
         loop.split_at(last_pos, false);
 
+    // Review N3: no scarf on a bed slab's walls either, as on the first layer (Bambu Studio GCode.cpp:6593-6596).
     const auto seam_scarf_type   = m_config.seam_slope_type.value;
     bool       enable_seam_slope = ((seam_scarf_type == SeamScarfType::External && !is_hole) || seam_scarf_type == SeamScarfType::All) &&
                              !m_config.spiral_mode &&
                              (loop.role() == erExternalPerimeter || (loop.role() == erPerimeter && m_config.seam_slope_inner_walls)) &&
-                             layer_id() > 0;
+                             layer_id() > 0 && ! (! loop.paths.empty() && this->path_touches_bed(loop.paths.front()));
     const auto nozzle_diameter = EXTRUDER_CONFIG(nozzle_diameter);
     if (enable_seam_slope && m_config.seam_slope_conditional.value) {
         enable_seam_slope = loop.is_smooth(m_config.scarf_angle_threshold.value * M_PI / 180., nozzle_diameter);
@@ -11699,7 +11700,8 @@ std::string GCode::extrude_loop(
     // and, like every scarf here, not on the first layer or in spiral vase mode.
     const bool circle_compensation = loop.circle_compensation &&
         std::none_of(loop.paths.begin(), loop.paths.end(), [](const ExtrusionPath &p) { return p.role() == erOverhangPerimeter; });
-    if (circle_compensation && m_config.apply_scarf_seam_on_circles.value && !m_config.spiral_mode && layer_id() > 0)
+    if (circle_compensation && m_config.apply_scarf_seam_on_circles.value && !m_config.spiral_mode && layer_id() > 0 &&
+        ! (! loop.paths.empty() && this->path_touches_bed(loop.paths.front())))
         enable_seam_slope = true;
 
     // ZAA (Z contouring): a wall contoured in height has a height of its own at every point, and gets no scarf; it

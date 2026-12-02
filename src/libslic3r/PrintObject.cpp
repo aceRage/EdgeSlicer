@@ -7042,7 +7042,8 @@ void PrintObject::compute_adaptive_merge_groups()
     // Keep the previous slab's floor and the tail's top fixed. Borrow only enough steps from the
     // previous slab to make the tail printable, e.g. 0.5 + 0.1 becomes 0.4 + 0.2 for a 0.8 nozzle.
     // Callers try this only once growing a neighbour inside the preferred window has failed.
-    // A slab resting on the bed belongs to the first band, whose height is fixed; it never donates steps.
+    // A slab resting on the bed belongs to the first band and never donates steps. Its top can still grow: absorb()
+    // lifts it over a tail too thin to print on its own (a 0.5 mm part on a 0.8 prints one 0.5 slab).
     auto split_before_tail = [&](size_t bottom_idx, size_t previous_top_idx, size_t tail_top_idx,
                                  const AdaptiveLayerHeightRange &range, size_t &split_top_idx) {
         if (bottom_idx == 0 || bottom_idx >= previous_top_idx || previous_top_idx >= tail_top_idx)
@@ -7082,18 +7083,60 @@ void PrintObject::compute_adaptive_merge_groups()
         bool                     floating { false };
     };
     std::vector<PendingOrphan> pending_orphans;
-    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
-        const double nozzle = region_nozzles[region_id];
-        if (nozzle <= EPSILON)
-            continue;
-        const AdaptiveLayerHeightRange range = region_ranges[region_id];
-        size_t band_size = adaptive_layer_band_size(nozzle, min_nozzle, m_slicing_params.layer_height, range);
+    auto region_band_size = [&](size_t region_id) {
+        const double                   nozzle    = region_nozzles[region_id];
+        const AdaptiveLayerHeightRange range     = region_ranges[region_id];
+        size_t                         band_size = adaptive_layer_band_size(nozzle, min_nozzle, m_slicing_params.layer_height, range);
         // H3C fix (2026-11-06): a process chosen for this coarser nozzle sets its slab height (its own layer height in whole
         // base layers, in the same window) instead of the size ratio. The finest nozzle keeps printing the plate's layer height.
         if (nozzle > min_nozzle + EPSILON)
             band_size = nozzle_process_band_size(
                 nozzle_layer_height_for_filament(print_config, adaptive_merge_region_filament(*this->print(), (unsigned int) this->printing_region(region_id).config().wall_filament.value)),
                 band_size, m_slicing_params.layer_height, range.min_height, range.max_height);
+        return band_size;
+    };
+    // Owner go 2026-12-02: a nozzle that prints on layer 0 when that layer is too thin for it instead prints a bed slab
+    // of about half its diameter (adaptive_first_slab_top()), Bambu's first band anchored at the object base. "Too thin"
+    // and the slab height are read against what the nozzle can extrude (adaptive_layer_height_range()), not against the
+    // ladder window: a configured min layer height above the first layer is no reason to merge it. The slab never
+    // reaches above the region's own material from the bed up: a part shorter than the slab would grow to the slab
+    // height (a part thinner than the nozzle's minimum keeps its as-sliced first layer, and the warning). A region whose
+    // nozzle prints every layer as sliced (band size 1) has no slab.
+    auto region_first_slab_top = [&](size_t region_id, size_t band_size) -> size_t {
+        const double nozzle = region_nozzles[region_id];
+        if (nozzle <= EPSILON || band_size < 2 || ! this->bed_slab_allowed())
+            return 0;
+        size_t bed_run = 0;
+        while (bed_run < layer_count && ! m_layers[bed_run]->get_region(region_id)->raw_slices.empty())
+            ++ bed_run;
+        return bed_run > 1 ? adaptive_first_slab_top(std::vector<double>(layer_heights.begin(), layer_heights.begin() + bed_run),
+                                                     nozzle, adaptive_layer_height_range(nozzle)) : 0;
+    };
+    // Review S4: one nozzle keeps one ladder. Once any region of a nozzle prints a bed slab, every region of that nozzle
+    // (a shorter part on the bed, a part that starts above the bed) and its support (SupportMergePlan.cpp, which takes
+    // the slab over the whole stack the same way) continue the ladder above the nozzle's full slab. A nozzle without a
+    // bed slab keeps its ladder from layer 1, as before.
+    std::vector<std::pair<double, size_t>> nozzle_slab_tops;
+    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
+        const double nozzle = region_nozzles[region_id];
+        if (nozzle <= EPSILON || region_first_slab_top(region_id, region_band_size(region_id)) == 0 ||
+            std::any_of(nozzle_slab_tops.begin(), nozzle_slab_tops.end(),
+                        [nozzle](const std::pair<double, size_t> &v) { return std::abs(v.first - nozzle) < EPSILON; }))
+            continue;
+        nozzle_slab_tops.emplace_back(nozzle, adaptive_first_slab_top(layer_heights, nozzle, adaptive_layer_height_range(nozzle)));
+    }
+    auto nozzle_slab_top = [&nozzle_slab_tops](double nozzle) -> size_t {
+        for (const auto &[n, top] : nozzle_slab_tops)
+            if (std::abs(n - nozzle) < EPSILON)
+                return top;
+        return 0;
+    };
+    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
+        const double nozzle = region_nozzles[region_id];
+        if (nozzle <= EPSILON)
+            continue;
+        const AdaptiveLayerHeightRange range = region_ranges[region_id];
+        const size_t band_size = region_band_size(region_id);
 
         std::vector<unsigned char> has_material(layer_count, 0);
         for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
@@ -7113,22 +7156,11 @@ void PrintObject::compute_adaptive_merge_groups()
 
         // One diameter owns one ladder. Region/colour start layers do not create a new phase.
         // Edge: layer 0 is the bed contact and prints as sliced (a fixed-grid event below), and the ladder starts on
-        // layer 1. Owner go 2026-12-02: a nozzle that prints on layer 0 when that layer is too thin for it instead
-        // prints a bed slab of about half its diameter (adaptive_first_slab_top()), Bambu's first band anchored at
-        // the object base; the ladder starts above it. The slab takes the first layer settings
-        // (LayerRegion::bed_slab()). The support merge plan (SupportMergePlan.cpp) builds its fixed ladders through
-        // the same helper, so a support slab only ever ends on a band top the walls of that nozzle use. "Too thin" and
-        // the slab height are read against what the nozzle can extrude (adaptive_layer_height_range()), not against the
-        // ladder window: a configured min layer height above the first layer is no reason to merge it.
-        // The slab never reaches above the region's own material from the bed up: a part shorter than the slab would grow
-        // to the slab height (a part thinner than the nozzle's minimum keeps its as-sliced first layer, and the warning).
-        size_t bed_run = 0;
-        while (bed_run < layer_count && has_material[bed_run])
-            ++ bed_run;
-        const size_t first_slab_top = bed_run > 1 && this->bed_slab_allowed() ?
-            adaptive_first_slab_top(std::vector<double>(layer_heights.begin(), layer_heights.begin() + bed_run), nozzle,
-                                    adaptive_layer_height_range(nozzle)) : 0;
-        std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops, first_slab_top);
+        // layer 1, or above the nozzle's bed slab (region_first_slab_top(), nozzle_slab_tops above). The slab takes the
+        // first layer settings (LayerRegion::bed_slab()).
+        const size_t first_slab_top = region_first_slab_top(region_id, band_size);
+        std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops, first_slab_top,
+                                                                           nozzle_slab_top(nozzle));
 
         std::vector<AdaptiveLayerBand> live_bands;
         std::vector<unsigned char>     covered(layer_count, 0);
@@ -7420,7 +7452,8 @@ void PrintObject::compute_adaptive_merge_groups()
                 // ceiling used when it was accepted; otherwise it is turned into an empty patch here.
                 if (height > event.nozzle + EPSILON)
                     continue;
-                if (height < event.range.min_height - EPSILON) {
+                // Review N6: the bed slab was sized against what the nozzle can extrude, not the ladder window.
+                if (height < (first_band ? adaptive_layer_height_range(event.nozzle).min_height : event.range.min_height) - EPSILON) {
                     thin_bottom_idx = bottom_idx;
                     break;
                 }
