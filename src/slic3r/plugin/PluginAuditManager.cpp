@@ -31,6 +31,7 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
+#include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -290,6 +291,52 @@ static std::string network_host_from_target(const std::string& target)
     return ascii_lower(value);
 }
 
+// Port of a URL authority, or -1 when it has none (or a malformed one).
+static int port_from_authority(std::string authority)
+{
+    const size_t at = authority.rfind('@');
+    if (at != std::string::npos)
+        authority.erase(0, at + 1);
+    std::string port;
+    if (!authority.empty() && authority.front() == '[') {
+        const size_t close = authority.find(']');
+        if (close == std::string::npos || close + 1 >= authority.size() || authority[close + 1] != ':')
+            return -1;
+        port = authority.substr(close + 2);
+    } else {
+        const size_t colon = authority.find(':');
+        if (colon == std::string::npos || authority.find(':', colon + 1) != std::string::npos)
+            return -1;
+        port = authority.substr(colon + 1);
+    }
+    if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos)
+        return -1;
+    const int value = std::stoi(port);
+    return value > 0 && value <= 65535 ? value : -1;
+}
+
+// scheme://host:port for a service on this computer (loopback or the PC's own address), as
+// canonical grants for those keep their port (owner 2026-12-01: localhost grants name a port).
+static bool loopback_endpoint(const std::string& canonical_url, std::string& key)
+{
+    const size_t scheme_end = canonical_url.find("://");
+    if (scheme_end == std::string::npos)
+        return false;
+    std::string authority = canonical_url.substr(scheme_end + 3);
+    std::string host      = authority;
+    if (!host.empty() && host.front() == '[')
+        host = host.substr(1, host.find(']') == std::string::npos ? std::string::npos : host.find(']') - 1);
+    else
+        host = host.substr(0, host.find(':'));
+    if (!plugin_ipc::relay_is_loopback_host(host))
+        return false;
+    const int port = port_from_authority(authority);
+    if (port <= 0)
+        return false;
+    key = canonical_url.substr(0, scheme_end) + "://loopback:" + std::to_string(port);
+    return true;
+}
+
 std::string PluginAuditManager::normalize_network_url(const std::string& url)
 {
     const size_t scheme_end = url.find("://");
@@ -309,6 +356,14 @@ std::string PluginAuditManager::normalize_network_url(const std::string& url)
     if (host.empty())
         return {};
 
+    // A service on this computer is named with its port (the default one when the URL has none):
+    // a grant for one local service must not cover every other one on the PC.
+    if (plugin_ipc::relay_is_this_computer(host)) {
+        int port = port_from_authority(authority);
+        if (port <= 0)
+            port = scheme == "https" ? 443 : 80;
+        return scheme + "://" + host + ":" + std::to_string(port);
+    }
     return scheme + "://" + host;
 }
 
@@ -340,6 +395,12 @@ bool PluginAuditManager::network_permission_matches(const std::vector<std::strin
             // URL remain scoped to that exact URL, preserving the operation-root URL check.
             if (!entry_url.empty() && entry_url == entry && entry_url == target_url)
                 return true;
+            // Every loopback spelling (localhost, 127.x, ::1) of the same scheme and port is one
+            // service, as for the localhost relay.
+            std::string entry_key, target_key;
+            if (!entry_url.empty() && entry_url == entry && loopback_endpoint(entry_url, entry_key) &&
+                loopback_endpoint(target_url, target_key) && entry_key == target_key)
+                return true;
             continue;
         }
 
@@ -349,7 +410,8 @@ bool PluginAuditManager::network_permission_matches(const std::vector<std::strin
             // authorize raw socket access to its whole host. Normalization lowercases the scheme
             // and host, so a canonical grant compares equal to its lowercased form.
             if (ascii_lower(entry) == entry_url) {
-                const std::string entry_host = entry_url.substr(entry_url.find("://") + 3);
+                // A local service's grant carries its port; the bare-host comparison is by host.
+                const std::string entry_host = network_host_from_target(entry_url.substr(entry_url.find("://") + 3));
                 if (without_ipv6_brackets(entry_host) == target_host)
                     return true;
             }

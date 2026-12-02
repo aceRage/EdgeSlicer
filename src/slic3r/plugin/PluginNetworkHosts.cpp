@@ -12,6 +12,7 @@
 
 #include "PluginNetworkHosts.hpp"
 
+#include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
 #include <slic3r/plugin/ipc/PluginSandbox.hpp>
 
 #include <boost/log/trivial.hpp>
@@ -256,8 +257,9 @@ std::vector<std::string> connect_host_candidates(const std::string& plugin_key,
         return {};
     // Local network, loopback and invalid addresses keep their own rules (LAN consent, the
     // localhost relay, hub ports), whatever name a plugin resolved to them (DNS rebinding).
-    if (plugin_ipc::sandbox_network_target_kind(address) != plugin_ipc::NetworkTargetKind::Internet)
-        return {};
+    if (plugin_ipc::sandbox_network_target_kind(address) != plugin_ipc::NetworkTargetKind::Internet ||
+        plugin_ipc::relay_is_loopback_host(address) || plugin_ipc::relay_is_this_computer(address))
+        return {}; // this computer (any of its addresses): the localhost relay's rules, by address and port
     std::vector<std::string> hosts = HostMap::instance().hosts_for(plugin_key, address);
     if (hosts.empty() && !last_resolved_host.empty() && !is_ip_literal(last_resolved_host)) {
         const std::vector<std::string> answers = resolve_host(last_resolved_host);

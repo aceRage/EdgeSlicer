@@ -15,6 +15,7 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
 #include <slic3r/plugin/ipc/PluginSandbox.hpp>
 
 #include <boost/filesystem.hpp>
@@ -25,6 +26,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -166,6 +168,14 @@ TEST_CASE("Network hosts: local-network and loopback addresses keep their own ru
         INFO(target);
         CHECK(plugin_net::connect_host_candidates("Search", target, "rebind.example.com").empty());
     }
+
+    // This computer's own public address goes through the localhost relay's rules (port-required
+    // grants, hub ports refused), never through a name that resolved to it.
+    plugin_ipc::set_this_computer_addresses_for_testing(std::vector<std::string>{"203.0.113.77"});
+    dns.answers["me.example.com"] = {"203.0.113.77"};
+    plugin_net::record_resolution("Search", "me.example.com");
+    CHECK(plugin_net::connect_host_candidates("Search", "('203.0.113.77', 13640)", "me.example.com").empty());
+    plugin_ipc::set_this_computer_addresses_for_testing(std::nullopt);
 }
 
 TEST_CASE("Network hosts: one question per target at a time, a No is remembered", "[PluginNetHosts]")

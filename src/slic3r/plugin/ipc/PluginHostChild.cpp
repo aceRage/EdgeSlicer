@@ -1,4 +1,5 @@
 #include "PluginHostChild.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include "PluginIpcChannel.hpp"
 #include "PluginIpcProtocol.hpp"
@@ -60,6 +61,9 @@ FILE*                       g_diag_log = nullptr;
 Channel*                    g_channel  = nullptr;
 std::recursive_mutex*       g_io_mutex = nullptr;
 std::atomic<std::uint64_t>* g_next_id  = nullptr;
+// True from reading a request until its reply is written (under g_io_mutex). Only then is
+// EdgeSlicer reading this channel, so only then may a plugin thread use it (localhost relay).
+bool                        g_request_active = false;
 
 // After the handshake one thread reads the channel (2026-12-01). A plugin's own threads call
 // EdgeSlicer too (3D Model Search posts its results from a worker thread, Spoolman tests its
@@ -572,7 +576,24 @@ ExecutionResult run_layer_geometry(const nlohmann::json& msg, std::string& error
 
 } // namespace
 
+std::unique_lock<std::recursive_mutex> lock_child_request(bool& active)
+{
+    if (g_io_mutex == nullptr) {
+        active = false;
+        return {};
+    }
+    std::unique_lock<std::recursive_mutex> lock(*g_io_mutex);
+    active = g_request_active;
+    return lock;
+}
+
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
+{
+    // A message box waits on the person, not on EdgeSlicer.
+    return call_host(method, args, method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms);
+}
+
+nlohmann::json call_host(const std::string& method, const nlohmann::json& args, int timeout)
 {
     nlohmann::json request = {
         {"type", k_type_host_call},
@@ -581,9 +602,7 @@ nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
         {"capability", PluginAuditManager::instance().current_capability()},
         {"args", args},
     };
-    // A message box waits on the person, not on EdgeSlicer.
-    const int            timeout = method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms;
-    const nlohmann::json reply   = rpc_roundtrip(std::move(request), timeout);
+    const nlohmann::json reply = rpc_roundtrip(std::move(request), timeout);
     if (reply.value("type", std::string()) != k_type_host_result)
         throw std::runtime_error("unexpected host RPC reply");
     if (!reply.value("ok", false))
@@ -790,6 +809,16 @@ int run_child(Channel& channel)
             child_diag("shared packages not on sys.path: " + packages_error);
     }
 
+    // Localhost relay (owner 2026-12-01): only for a plugin the user allowed localhost for.
+    // EdgeSlicer checks every relayed request again; this only routes them.
+    if (spec.allow_localhost) {
+        std::string shim_error;
+        if (install_localhost_shim(spec.relay_hosts, shim_error))
+            child_diag("localhost relay shim installed");
+        else
+            child_diag("localhost relay shim not installed: " + shim_error);
+    }
+
     nlohmann::json hello_ok = {{"type", k_type_hello_ok},
                                {"protocol_version", k_protocol_version},
                                {"sandbox", sandbox_report_to_json(report)}};
@@ -804,12 +833,25 @@ int run_child(Channel& channel)
         return 2;
     child_diag("ready");
 
+    // Writes a reply and ends the request: from here on EdgeSlicer is not reading this channel
+    // until it sends the next one.
+    // Written through the mux (its single writer); the request ends under the channel lock the
+    // localhost relay checks.
+    const auto finish_request = [&mux, &io_mutex](const nlohmann::json& reply, int timeout_ms, std::string& err) {
+        std::lock_guard<std::recursive_mutex> lock(io_mutex);
+        g_request_active = false;
+        return mux.write(reply, timeout_ms, err);
+    };
     for (;;) {
         nlohmann::json msg;
         if (!mux.next_request(msg, error)) {
             BOOST_LOG_TRIVIAL(info) << "edge-plugin-host channel closed: " << error;
             child_diag("channel closed: " + error);
             break;
+        }
+        {
+            std::lock_guard<std::recursive_mutex> lock(io_mutex);
+            g_request_active = true;
         }
         const std::string type = msg.value("type", std::string());
         if (type != k_type_event && type != k_type_ui_event) // those can come many times a second
@@ -829,13 +871,13 @@ int run_child(Channel& channel)
         if (type == k_type_shutdown) {
             nlohmann::json ok = {{"type", k_type_shutdown_ok}};
             stamp_request_id(ok, msg);
-            (void) mux.write(ok, 1000, error);
+            (void) finish_request(ok, 1000, error);
             break;
         }
         if (type == k_type_cancel) {
             nlohmann::json reply = {{"type", k_type_error}, {"message", "cancelled"}, {"cancelled", true}};
             stamp_request_id(reply, msg);
-            if (!mux.write(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -852,7 +894,7 @@ int run_child(Channel& channel)
             } else
                 reply = {{"type", k_type_error}, {"message", load_error}};
             stamp_request_id(reply, msg);
-            if (!mux.write(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -871,7 +913,7 @@ int run_child(Channel& channel)
                 }
             }
             stamp_request_id(reply, msg);
-            if (!mux.write(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -895,7 +937,7 @@ int run_child(Channel& channel)
                 }
             }
             stamp_request_id(reply, msg);
-            if (!mux.write(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -903,7 +945,7 @@ int run_child(Channel& channel)
             PluginManager::instance().unload_plugin(msg.value("plugin_key", std::string()));
             nlohmann::json reply = {{"type", k_type_unload_ok}};
             stamp_request_id(reply, msg);
-            if (!mux.write(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -952,13 +994,13 @@ int run_child(Channel& channel)
                     reply = execution_result_json(completion.result, completion.cancelled, msg);
             }
             stamp_request_id(reply, msg);
-            if (!mux.write(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
         nlohmann::json unknown = {{"type", k_type_error}, {"message", "unknown message type: " + type}};
         stamp_request_id(unknown, msg);
-        if (!mux.write(unknown, k_default_timeout_ms, error))
+        if (!finish_request(unknown, k_default_timeout_ms, error))
             break;
     }
 

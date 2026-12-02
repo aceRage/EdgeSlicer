@@ -5,6 +5,7 @@
 #include "PluginIpcChannel.hpp"
 #include "PluginIpcProtocol.hpp"
 #include "PluginSandbox.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include <libslic3r/PrintConfig.hpp>
 #include <libslic3r/Utils.hpp>
@@ -481,6 +482,24 @@ struct PluginHostClient::Impl
             }
             spec.allow_lan = lan_allowed;
         }
+        // Localhost (owner 2026-12-01, option 2): the same question for services on this computer,
+        // which the helper reaches only through EdgeSlicer's relay.
+        if (!spec.allow_localhost && spec.localhost_wanted && allow_prompt && !spec.plugin_key.empty() &&
+            plugin_trust::localhost_access(spec.plugin_key, spec.plugin_version) == plugin_trust::LanAccess::Unknown) {
+            io.unlock();
+            std::string localhost_error;
+            const bool  localhost_allowed = request_localhost_access(spec.plugin_key, spec.plugin_version, localhost_error);
+            io.lock();
+            if (!localhost_error.empty())
+                BOOST_LOG_TRIVIAL(info) << "plugin " << spec.plugin_key << ": " << localhost_error;
+            if (stopping.load(std::memory_order_acquire)) {
+                error = "plugin host is shutting down";
+                return false;
+            }
+            spec.allow_localhost = localhost_allowed;
+            if (localhost_allowed)
+                spec.relay_hosts = relay_this_computer_addresses();
+        }
         const std::string current_data = Slic3r::data_dir();
         const std::string current_res  = Slic3r::resources_dir();
         if (cur->host.valid() && (current_data != cur->data_dir || current_res != cur->resources_dir || !sandbox_specs_equal(cur->sandbox_spec, spec)))
@@ -678,7 +697,9 @@ struct PluginHostClient::Impl
                                          const std::string&    plugin_key,
                                          const std::string&    capability,
                                          const nlohmann::json& msg,
-                                         bool                  during_load)
+                                         bool                  during_load,
+                                         std::function<bool()> cancelled    = {},
+                                         int                   remaining_ms = -1)
     {
         const std::string    type = msg.value("type", std::string());
         const std::uint64_t  id   = msg.value("id", static_cast<std::uint64_t>(0));
@@ -691,6 +712,8 @@ struct PluginHostClient::Impl
             call.args                 = msg.value("args", nlohmann::json::object());
             call.during_load          = during_load;
             call.helper_generation    = slot.generation;
+            call.cancelled            = std::move(cancelled);
+            call.remaining_ms         = remaining_ms;
             const HostResult hr       = handle_host_call(call);
             nlohmann::json   reply    = {{"type", k_type_host_result}, {"id", id}, {"ok", hr.ok}};
             if (hr.ok) {
@@ -887,10 +910,24 @@ struct PluginHostClient::Impl
             if (type == k_type_host_call || type == k_type_audit_check) {
                 // A host call or a permission question can wait on the person (a message box, a
                 // modal window, a permission prompt): that time is not the plugin's, so the
-                // deadline moves by it.
-                const auto           call_started = std::chrono::steady_clock::now();
-                const nlohmann::json reply        = answer_helper_request(*cur, plugin_key, capability, msg, during_load);
+                // deadline moves by it. A localhost relay request is the plugin's own time and
+                // does not move it.
+                const std::string method      = msg.value("method", std::string());
+                const bool        plugin_time = type == k_type_host_call &&
+                                         (method == k_method_localhost_http || method == k_method_localhost_stage);
+                int remaining_ms = -1;
                 if (timeout_ms >= 0)
+                    remaining_ms = int(std::max<std::int64_t>(
+                        0, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count()));
+                const auto cancelled = [this, expected_id]() {
+                    if (stopping.load(std::memory_order_acquire))
+                        return true;
+                    std::lock_guard<std::mutex> lock(state_mutex);
+                    return is_cancelled_locked(expected_id);
+                };
+                const auto           call_started = std::chrono::steady_clock::now();
+                const nlohmann::json reply = answer_helper_request(*cur, plugin_key, capability, msg, during_load, cancelled, remaining_ms);
+                if (timeout_ms >= 0 && !plugin_time)
                     deadline += std::chrono::steady_clock::now() - call_started;
                 if (!cur->host.channel.write_json(reply, k_reply_write_timeout_ms, error))
                     return false;

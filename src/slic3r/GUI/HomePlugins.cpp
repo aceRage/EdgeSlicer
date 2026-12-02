@@ -68,6 +68,11 @@ static HomeTab::PluginView view_of(PluginManager& mgr, const PluginDescriptor& d
     case plugin_trust::LanAccess::Denied: v.lan_access = "denied"; break;
     case plugin_trust::LanAccess::Unknown: break;
     }
+    switch (plugin_trust::localhost_access(d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.localhost_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.localhost_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
     v.types            = d.display_types;
 
     if (v.loaded) {
@@ -203,6 +208,9 @@ bool HomePlugins::handle(const json& msg)
     } else if (command == "plugin_lan_allow" || command == "plugin_lan_revoke") {
         if (listed(key))
             set_lan_access(key, command == "plugin_lan_allow");
+    } else if (command == "plugin_localhost_allow" || command == "plugin_localhost_revoke") {
+        if (listed(key))
+            set_localhost_access(key, command == "plugin_localhost_allow");
     }
     else if (is_inspector_home_command(command)) {
         if (!listed(key))
@@ -350,7 +358,11 @@ void HomePlugins::remove(const std::string& key)
     send_state();
 }
 
-void HomePlugins::set_lan_access(const std::string& key, bool allowed)
+void HomePlugins::set_lan_access(const std::string& key, bool allowed) { set_network_access(false, key, allowed); }
+
+void HomePlugins::set_localhost_access(const std::string& key, bool allowed) { set_network_access(true, key, allowed); }
+
+void HomePlugins::set_network_access(bool localhost, const std::string& key, bool allowed)
 {
     PluginDescriptor descriptor;
     if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
@@ -360,8 +372,10 @@ void HomePlugins::set_lan_access(const std::string& key, bool allowed)
     if (allowed) {
         // Same question as at first use, so Allow is never a single stray click.
         const std::string name = descriptor.name.empty() ? key : descriptor.name;
-        MessageDialog     dlg(nullptr, from_u8(plugin_ipc::lan_consent_message(name)), _L("Local network access"),
-                              wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+        MessageDialog     dlg(nullptr,
+                              from_u8(localhost ? plugin_ipc::localhost_consent_message(name, plugin_ipc::localhost_consent_targets(key)) :
+                                                  plugin_ipc::lan_consent_message(name)),
+                              localhost ? _L("Localhost access") : _L("Local network access"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
         dlg.SetButtonLabel(wxID_NO, _L("Don't allow"), /*set_focus=*/true);
         dlg.SetButtonLabel(wxID_YES, _L("Allow"));
         if (dlg.ShowModal() != wxID_YES) {
@@ -372,16 +386,23 @@ void HomePlugins::set_lan_access(const std::string& key, bool allowed)
     std::string error;
     // Revoke stores Denied (not "forget"), so the plugin is not asked about again until it is
     // updated or allowed here.
-    if (!plugin_trust::set_lan_access(key, descriptor.version, allowed, error)) {
-        notice(error.empty() ? _u8L("The local-network setting could not be saved.") : error, true);
+    const auto scope = localhost ? plugin_trust::NetworkScope::Localhost : plugin_trust::NetworkScope::Lan;
+    if (!plugin_trust::set_network_access(scope, key, descriptor.version, allowed, error)) {
+        notice(error.empty() ? (localhost ? _u8L("The localhost setting could not be saved.") : _u8L("The local-network setting could not be saved.")) :
+                               error,
+               true);
         send_state();
         return;
     }
     // The helper's network capabilities are fixed when it starts: stop it (live or parked) so
     // the next use starts one with the new setting, and a revoked plugin keeps nothing.
     plugin_ipc::PluginHostClient::instance().drop_helper(key);
-    notice(allowed ? _u8L("The plugin may now talk to devices on your local network.")
-                   : _u8L("Local network access was revoked. The plugin's helper was stopped."));
+    if (localhost)
+        notice(allowed ? _u8L("The plugin may now talk to services on this computer.")
+                       : _u8L("Localhost access was revoked. The plugin's helper was stopped."));
+    else
+        notice(allowed ? _u8L("The plugin may now talk to devices on your local network.")
+                       : _u8L("Local network access was revoked. The plugin's helper was stopped."));
     send_state();
 }
 

@@ -6,6 +6,7 @@
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -207,6 +208,11 @@ void        set_helper_plugin_key(const std::string& plugin_key);
 
 // Child-only: RPC a host method back to Edge. Throws std::runtime_error on denial or transport failure.
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args = nlohmann::json::object());
+// Same, waiting at most timeout_ms for EdgeSlicer's answer (the localhost relay passes the request's own timeout).
+nlohmann::json call_host(const std::string& method, const nlohmann::json& args, int timeout_ms);
+// Helper only: locks the host channel and says whether EdgeSlicer is waiting on a request now
+// (only then may a plugin thread call the host). Hold the lock across the calls that need it.
+std::unique_lock<std::recursive_mutex> lock_child_request(bool& active);
 
 // Child-only: Edge-side audit decision for a filesystem event.
 AuditDecision rpc_audit_check(const std::string& event_name,
