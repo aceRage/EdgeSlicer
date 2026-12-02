@@ -29,6 +29,7 @@
 #include <slic3r/GUI/MsgDialog.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
 #include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
 #include <string>
@@ -908,7 +909,15 @@ PluginAuditManager& PluginAuditManager::instance()
 
 void PluginAuditManager::set_current_plugin(const std::string& plugin_key) { m_current_plugin_key = plugin_key; }
 
-std::string PluginAuditManager::current_plugin() const { return m_current_plugin_key; }
+std::string PluginAuditManager::current_plugin() const
+{
+    // In edge-plugin-host every thread belongs to the one plugin it hosts, including the ones the
+    // plugin starts itself (they have no ScopedPluginAuditContext): their host calls and audited
+    // events are the plugin's (3D Model Search posts its results from a worker thread).
+    if (m_current_plugin_key.empty() && plugin_ipc::in_child_process())
+        return plugin_ipc::helper_plugin_key();
+    return m_current_plugin_key;
+}
 
 void PluginAuditManager::clear_current_plugin() { m_current_plugin_key.clear(); }
 
@@ -2210,8 +2219,17 @@ bool request_permission(AuditEventCategory              category,
     if (wxTheApp == nullptr || GUI::wxGetApp().is_closing())
         return false;
 
-    if (wxIsMainThread())
-        return prompt_for_targets(category, plugin_name, event_name, shown);
+    // One question per plugin and target at a time, and a No is not asked again for a while
+    // (library retries). Only for the lists a Yes is saved in; create/delete have none.
+    const std::string gate_key = plugin_net::PromptGate::key(plugin_key, static_cast<int>(category), keys);
+    const bool        gated    = !is_create_delete_category(category);
+
+    if (wxIsMainThread()) {
+        if (!gated)
+            return prompt_for_targets(category, plugin_name, event_name, shown);
+        return plugin_net::PromptGate::instance().ask(
+            gate_key, [&] { return prompt_for_targets(category, plugin_name, event_name, shown); }, {}, /*wait_if_open=*/false);
+    }
 
     if (is_create_delete_category(category)) {
         GUI::wxGetApp().CallAfter([category, plugin_name, shown]() {
@@ -2222,11 +2240,17 @@ bool request_permission(AuditEventCategory              category,
         return false;
     }
 
-    GUI::wxGetApp().CallAfter([category, plugin_key, plugin_name, event_name, by_event, keys, shown]() {
-        if (wxTheApp == nullptr || GUI::wxGetApp().is_closing())
-            return;
-        if (prompt_for_targets(category, plugin_name, event_name, shown))
-            persist_grant(plugin_key, category, by_event, keys);
+    // Already on screen (or just answered No): do not post a second dialog.
+    if (!plugin_net::PromptGate::instance().begin_posted(gate_key))
+        return false;
+    GUI::wxGetApp().CallAfter([category, plugin_key, plugin_name, event_name, by_event, keys, shown, gate_key]() {
+        bool yes = false;
+        if (wxTheApp != nullptr && !GUI::wxGetApp().is_closing()) {
+            yes = prompt_for_targets(category, plugin_name, event_name, shown);
+            if (yes)
+                persist_grant(plugin_key, category, by_event, keys);
+        }
+        plugin_net::PromptGate::instance().finish_posted(gate_key, yes);
     });
     return false;
 }
@@ -2286,6 +2310,20 @@ int decide_audited_event(PluginAuditManager&             mgr,
     if (mgr.releasing_frames())
         return report_denied(mgr, event_name, {false, "audit permission required"});
 
+    // edge-plugin-host has no UI and cannot write the sidecar: EdgeSlicer asks and saves the grant
+    // (before, the helper always denied here, silently: 3D Model Search's worker thread never
+    // started, owner hand test 2026-12-01). Threading, network and processes only: a read
+    // outside the allowed roots stays a local, silent denial (the interpreter lists folders on
+    // sys.path while importing; asking about those would be noise), and writes are already
+    // decided by EdgeSlicer (rpc_audit_check above).
+    if (plugin_ipc::in_child_process() && !is_fs_category(category)) {
+        const AuditDecision d = plugin_ipc::rpc_audit_decide(event_name, static_cast<int>(category), by_event ? std::vector<std::string>{}
+                                                                                                                : unresolved);
+        if (!d.allowed)
+            return report_denied(mgr, event_name, {false, d.reason.empty() ? std::string("audit permission required") : d.reason});
+        return 0;
+    }
+
     if (!request_permission(category, plugin_key, plugin_name, event_name, by_event, unresolved))
         return report_denied(mgr, event_name, {false, "audit permission required"});
 
@@ -2296,10 +2334,56 @@ int decide_audited_event(PluginAuditManager&             mgr,
 }
 
 // Judges an audited event raised while a plugin context is active.
+// The host name this thread looked up last (socket.getaddrinfo / gethostbyname): a connect to
+// one of its addresses that the host map does not know yet is checked against it.
+static thread_local std::string t_last_resolved_host;
+
+static bool is_name_lookup_event(const std::string& event_name)
+{
+    return event_name == "socket.getaddrinfo" || event_name == "socket.gethostbyname";
+}
+
+// bind to 127.0.0.1 / ::1 port 0 reaches nothing: urllib3 does it at import to find out whether
+// IPv6 works, and asking about it was one more question with an address in it.
+static bool is_loopback_probe_bind(const std::string& event_name, const std::vector<std::string>& targets)
+{
+    if (event_name != "socket.bind" || targets.size() != 1)
+        return false;
+    std::string host;
+    int         port = -1;
+    return plugin_net::parse_socket_address(targets.front(), host, port) && port == 0 && (host == "127.0.0.1" || host == "::1");
+}
+
+// Resolves an allowed host name for the host map (GIL released: a DNS answer can take a while).
+static void record_name_lookup(const std::string& plugin_key, const std::string& host)
+{
+    std::string name;
+    int         port = -1;
+    if (!plugin_net::parse_socket_address(host, name, port) || plugin_net::is_ip_literal(name))
+        return;
+    t_last_resolved_host = name;
+    std::size_t count    = 0;
+    Py_BEGIN_ALLOW_THREADS
+    try {
+        count = plugin_net::record_resolution(plugin_key, name);
+    } catch (...) {}
+    Py_END_ALLOW_THREADS
+    BOOST_LOG_TRIVIAL(debug) << "[AUDIT] plugin=" << plugin_key << " resolved " << name << " -> " << count << " address(es)";
+}
+
 int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, AuditEventCategory event_type, PyObject* args)
 {
-    const bool                     fs_category = is_fs_category(event_type);
-    const std::vector<std::string> targets     = audit_targets(event_name, event_type, args);
+    const bool               fs_category = is_fs_category(event_type);
+    std::vector<std::string> targets     = audit_targets(event_name, event_type, args);
+
+    if (is_loopback_probe_bind(event_name, targets))
+        return 0;
+
+    // A connect to a public address the plugin got from a name lookup is judged, asked about and
+    // saved as that name (owner 2026-12-02: one question per site, not per address).
+    std::vector<std::string> connect_hosts;
+    if ((event_name == "socket.connect" || event_name == "socket.sendto") && targets.size() == 1)
+        connect_hosts = plugin_net::connect_host_candidates(mgr.current_plugin(), targets.front(), t_last_resolved_host);
 
     // Phase 7: write-shaped filesystem events in the child are decided on the Edge side so
     // write-root and UltraNet denies cannot be skipped by a modified child. Reads stay local so
@@ -2355,7 +2439,27 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
 
     const std::string plugin_name = state.plugin_name.empty() ? mgr.current_plugin() : state.plugin_name;
 
+    if (!connect_hosts.empty()) {
+        // A name already granted wins; otherwise the one this thread looked up last, else the first.
+        std::string chosen;
+        for (const std::string& host : connect_hosts)
+            if (has_network_permission(state.permissions, host)) {
+                chosen = host;
+                break;
+            }
+        if (chosen.empty())
+            chosen = std::find(connect_hosts.begin(), connect_hosts.end(), t_last_resolved_host) != connect_hosts.end() ?
+                         t_last_resolved_host :
+                         connect_hosts.front();
+        BOOST_LOG_TRIVIAL(debug) << "[AUDIT] plugin=" << mgr.current_plugin() << " " << event_name << " " << targets.front()
+                                 << " judged as " << chosen;
+        targets = {chosen};
+    }
+
     const int result = decide_audited_event(mgr, state, mgr.current_plugin(), plugin_name, event_name, event_type, targets);
+
+    if (result == 0 && is_name_lookup_event(event_name) && targets.size() == 1)
+        record_name_lookup(mgr.current_plugin(), targets.front());
 
     // A granted operation covers its nested events while it runs. A targetless grant names no
     // operation, so it covers nothing else.
@@ -2364,7 +2468,124 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
     return result;
 }
 
+// EdgeSlicer side of rpc_audit_decide: same grant rules as decide_audited_event. A missing grant
+// is asked for; with may_wait the question is answered before this returns (the helper waits),
+// otherwise (a slicing step: the UI thread may be waiting on it) it is posted and this call
+// denied, as in-process off the main thread.
+AuditDecision decide_hosted_event(PluginAuditManager&             mgr,
+                                  const std::string&              event_name,
+                                  AuditEventCategory              category,
+                                  const std::vector<std::string>& targets,
+                                  bool                            may_wait)
+{
+    const std::string plugin_key = mgr.current_plugin();
+    if (plugin_key.empty())
+        return {false, "no plugin context"};
+    for (const auto& target : targets)
+        if (is_fs_category(category) && mgr.is_denied_path(boost::filesystem::path(target)))
+            return {false, "denied path"};
+    if (is_fs_category(category) && !targets.empty()) {
+        const bool is_write = category != AuditEventCategory::FsRead;
+        const bool inside   = std::all_of(targets.begin(), targets.end(), [&](const std::string& target) {
+            return mgr.check_hosted_path_access(boost::filesystem::path(target), is_write).allowed;
+        });
+        if (inside)
+            return {true, ""};
+    }
+    PluginInstallState state;
+    if (!PluginManager::instance().get_install_state(plugin_key, state))
+        return {false, "the plugin's install state could not be read"};
+    if (state.permissions.full_access)
+        return {true, ""};
+    const std::string              plugin_name = state.plugin_name.empty() ? plugin_key : state.plugin_name;
+    const bool                     by_event    = targets.empty();
+    const std::vector<std::string> keys        = by_event ? std::vector<std::string>{event_grant_key(category, event_name)} : targets;
+    std::vector<std::string>*      list        = permission_list_for(category, by_event, state.permissions);
+    std::vector<std::string>       unresolved;
+    if (category == AuditEventCategory::Threading) {
+        if (!state.permissions.threading)
+            unresolved = keys;
+    } else {
+        for (const auto& key : keys) {
+            const bool granted_network = is_network_category(category) && (by_event ? has_any_network_permission(state.permissions) :
+                                                                                      has_network_permission(state.permissions, key));
+            if (!(list && has_permission(category, by_event, *list, key)) && !granted_network)
+                unresolved.push_back(key);
+        }
+    }
+    if (unresolved.empty())
+        return {true, ""};
+
+    // Several of the plugin's threads can wait on the same site (3D Model Search asks four portals
+    // at once, and its HTTP library retries): one question per plugin and target, a No is kept.
+    const std::string gate_key = plugin_net::PromptGate::key(plugin_key, static_cast<int>(category), unresolved);
+    if (plugin_net::PromptGate::instance().recently_denied(gate_key))
+        return {false, "audit permission required (denied a moment ago)"};
+
+    BOOST_LOG_TRIVIAL(info) << "[AUDIT PROMPT] hosted plugin=" << plugin_key << " event=" << event_name
+                            << " category=" << audit_category_name(category) << " targets=" << unresolved.size()
+                            << (by_event || unresolved.empty() ? std::string() : " first=" + unresolved.front());
+    if (s_permission_prompt_for_testing) {
+        const std::vector<std::string> asked = by_event ? std::vector<std::string>{} : unresolved;
+        if (!plugin_net::PromptGate::instance().ask(gate_key, [&] { return s_permission_prompt_for_testing(event_name, asked); }))
+            return {false, "audit permission required"};
+        if (category == AuditEventCategory::Threading || list)
+            persist_grant(plugin_key, category, by_event, unresolved);
+        return {true, ""};
+    }
+    if (wxTheApp == nullptr || GUI::wxGetApp().is_closing())
+        return {false, "audit permission required"};
+    if (!may_wait || is_create_delete_category(category)) {
+        // Posted (or, for create/delete, only reported) like an in-process event off the main thread.
+        (void) request_permission(category, plugin_key, plugin_name, event_name, by_event, unresolved);
+        return {false, "EdgeSlicer is asking for permission; try again after answering"};
+    }
+    const std::vector<std::string> shown       = by_event ? std::vector<std::string>{} : unresolved;
+    const auto                     app_running = [] { return wxTheApp != nullptr && !GUI::wxGetApp().is_closing(); };
+    const auto                     ask         = [&]() -> bool {
+        if (wxIsMainThread())
+            return prompt_for_targets(category, plugin_name, event_name, shown);
+        auto answer = std::make_shared<std::promise<bool>>();
+        auto future = answer->get_future();
+        GUI::wxGetApp().CallAfter([answer, category, plugin_name, event_name, shown]() {
+            bool ok = false;
+            try {
+                if (wxTheApp != nullptr && !GUI::wxGetApp().is_closing())
+                    ok = prompt_for_targets(category, plugin_name, event_name, shown);
+            } catch (...) {}
+            answer->set_value(ok);
+        });
+        while (future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
+            if (!app_running())
+                return false;
+        }
+        return future.get();
+    };
+    const bool yes = plugin_net::PromptGate::instance().ask(gate_key, ask, app_running, /*wait_if_open=*/!wxIsMainThread());
+    if (!app_running())
+        return {false, "EdgeSlicer is closing"};
+    if (!yes)
+        return {false, "audit permission required"};
+    if (category == AuditEventCategory::Threading || list)
+        persist_grant(plugin_key, category, by_event, unresolved);
+    return {true, ""};
+}
+
 } // namespace PluginAuditDetail
+
+AuditDecision PluginAuditManager::decide_hosted_event(const std::string&              event_name,
+                                                      int                             category,
+                                                      const std::vector<std::string>& targets,
+                                                      bool                            may_wait)
+{
+    if (category <= static_cast<int>(AuditEventCategory::None) || category > static_cast<int>(AuditEventCategory::Threading))
+        return {false, "unknown audit category"};
+    try {
+        return PluginAuditDetail::decide_hosted_event(*this, event_name, static_cast<AuditEventCategory>(category), targets, may_wait);
+    } catch (const std::exception& ex) {
+        return {false, std::string("audit check failed: ") + ex.what()};
+    }
+}
 
 bool PluginAuditManager::sidecar_covers_path(const boost::filesystem::path& path, bool is_write) const
 {
@@ -2765,6 +2986,12 @@ int PluginAuditManager::audit_hook(const char* event, PyObject* args, void* user
     // the open function can take in different flags that determine if it is a read or readwrite.
     const AuditEventCategory event_type = event_name == "open" ? PluginAuditDetail::open_category(args) : event_category(event_name);
     if (event_type == AuditEventCategory::None)
+        return 0;
+    // A thread with no audit context of its own in edge-plugin-host (one the plugin started, or
+    // the interpreter's own work between requests) runs as the hosted plugin for what needs a
+    // decision: writes, threads, network, processes. Its reads stay unchecked as before (checking
+    // every stdlib file the import machinery opens made a helper start seconds slower).
+    if (m_current_plugin_key.empty() && event_type == AuditEventCategory::FsRead)
         return 0;
 
     // Root frames whose operation has returned are let go once this event is decided, so that a

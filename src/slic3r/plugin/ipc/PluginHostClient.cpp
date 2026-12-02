@@ -13,6 +13,7 @@
 #include <slic3r/GUI/GUI_App.hpp>
 #include <slic3r/plugin/HostedPluginImport.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
@@ -535,6 +536,8 @@ struct PluginHostClient::Impl
             return false;
         }
         granted = cur;
+        // A new helper is a new session of the plugin: a No given to the last one is asked again.
+        plugin_net::PromptGate::instance().forget(spec.plugin_key);
         g_spawn_count.fetch_add(1, std::memory_order_relaxed);
         cur->generation = g_next_generation.fetch_add(1, std::memory_order_relaxed);
         live_pid.store(cur->host.pid, std::memory_order_release);
@@ -651,6 +654,7 @@ struct PluginHostClient::Impl
         if (!pump_until_result(plugin_key, std::string(), id, timeout_ms, reply, error, k_type_load_ok, /*during_load=*/true)) {
             if (error.empty())
                 error = "plugin host load failed";
+            PluginHostUi::finish_hosted_load(plugin_key, false, false);
             reset_child_locked();
             return false;
         }
@@ -660,12 +664,189 @@ struct PluginHostClient::Impl
                 error = "plugin host protocol violation: " + why;
                 BOOST_LOG_TRIVIAL(error) << error;
                 capabilities->clear();
+                PluginHostUi::finish_hosted_load(plugin_key, false, false);
                 reset_child_locked();
                 return false;
             }
         }
         cur->loaded.insert(plugin_key);
+        // What on_load asked to show (a settings window, a notification) appears now. Only for the
+        // plugin's load proper (Job::Kind::Load): a re-import on a new helper (after a reset or an
+        // eviction, before a run or an event batch) does not show it again; those windows are
+        // reported closed to the plugin.
+        const bool             first_load = capabilities != nullptr;
+        const std::vector<int> released   = PluginHostUi::finish_hosted_load(plugin_key, true, first_load);
+        for (const int window : released) {
+            PluginHostClient::UiEvent e;
+            e.generation = cur->generation;
+            e.window     = window;
+            e.kind       = k_ui_kind_close;
+            PluginHostClient::instance().post_ui_event(plugin_key, std::move(e));
+        }
         return true;
+    }
+
+    // False while a slicing step (post-process, layer geometry) runs: the UI thread may be
+    // waiting for it, so a permission question must not block on the UI thread (see
+    // PluginAuditManager.cpp, request_permission). Worker thread only.
+    bool job_may_block_on_ui{true};
+
+    // Answers one host_call or audit_check from the helper of `slot` (hosting plugin_key), as that
+    // plugin. The helper's own claim of identity is only accepted when it names the same plugin.
+    nlohmann::json answer_helper_request(Slot&                 slot,
+                                         const std::string&    plugin_key,
+                                         const std::string&    capability,
+                                         const nlohmann::json& msg,
+                                         bool                  during_load,
+                                         std::function<bool()> cancelled    = {},
+                                         int                   remaining_ms = -1)
+    {
+        const std::string    type = msg.value("type", std::string());
+        const std::uint64_t  id   = msg.value("id", static_cast<std::uint64_t>(0));
+        if (type == k_type_host_call) {
+            HostCall          call;
+            const std::string claimed = msg.value("plugin_key", std::string());
+            call.plugin_key           = claimed.empty() ? plugin_key : claimed;
+            call.capability           = msg.value("capability", capability);
+            call.method               = msg.value("method", std::string());
+            call.args                 = msg.value("args", nlohmann::json::object());
+            call.during_load          = during_load;
+            call.helper_generation    = slot.generation;
+            call.cancelled            = std::move(cancelled);
+            call.remaining_ms         = remaining_ms;
+            const HostResult hr       = handle_host_call(call);
+            nlohmann::json   reply    = {{"type", k_type_host_result}, {"id", id}, {"ok", hr.ok}};
+            if (hr.ok) {
+                reply["value"] = hr.value;
+            } else {
+                reply["error"] = hr.error;
+                BOOST_LOG_TRIVIAL(warning) << "plugin " << plugin_key << ": host call " << call.method << " refused: " << hr.error;
+            }
+            return reply;
+        }
+        // audit_check
+        std::vector<std::string> targets;
+        if (msg.contains("targets") && msg["targets"].is_array()) {
+            for (const auto& t : msg["targets"])
+                if (t.is_string())
+                    targets.push_back(t.get<std::string>());
+        }
+        const std::string event_name = msg.value("event", std::string());
+        bool              allowed    = true;
+        std::string       reason;
+        if (PluginAuditManager::instance().current_plugin() != plugin_key) {
+            allowed = false;
+            reason  = "audit_check plugin_key does not match the active Edge audit context";
+        } else if (msg.value("decide", false)) {
+            const int           category = msg.value("category", 0);
+            const AuditDecision d        = PluginAuditManager::instance().decide_hosted_event(event_name, category, targets,
+                                                                                               job_may_block_on_ui);
+            allowed = d.allowed;
+            reason  = d.reason;
+            // The OS sandbox of a running helper is fixed at its start. On Windows every helper
+            // starts with internet access (sandbox_internet_at_start), so a grant works at once;
+            // elsewhere a network grant made now reaches it only on its next start
+            // (ensure_started_locked sees the changed spec).
+            const bool network = category == static_cast<int>(AuditEventCategory::Http) ||
+                                 category == static_cast<int>(AuditEventCategory::Socket);
+            if (allowed && network && !slot.sandbox_spec.allow_network && !sandbox_env_disable_requested()) {
+                allowed = false;
+                reason  = "network access is now allowed for this plugin; it takes effect when the plugin starts again "
+                          "(close its window and run it again)";
+            }
+        } else {
+            const bool is_write = msg.value("is_write", false);
+            if (targets.empty()) {
+                allowed = false;
+                reason  = "audit_check missing targets";
+            } else {
+                for (const std::string& target : targets) {
+                    const AuditDecision d = PluginAuditManager::instance().check_hosted_path_access(boost::filesystem::path(target), is_write);
+                    if (!d.allowed) {
+                        allowed = false;
+                        reason  = d.reason;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!allowed)
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << plugin_key << ": " << event_name << " denied: " << reason;
+        return {{"type", k_type_audit_result}, {"id", id}, {"ok", allowed}, {"reason", reason}};
+    }
+
+    // Between jobs nobody read the helpers: a call a plugin's own thread made then (3D Model
+    // Search posting its results, a write it needed checked) waited until the next job, where it
+    // could be taken for the job's reply. The worker now answers such calls from every running
+    // helper while it is idle. Only host_call and audit_check are expected here; anything else
+    // breaks the protocol and resets that helper. Worker thread only.
+    void service_idle_helpers()
+    {
+        std::unique_lock<std::mutex> io(io_mutex, std::try_to_lock);
+        if (!io.owns_lock())
+            return;
+        Slot* const saved = cur;
+        std::vector<std::string> broken;
+        for (auto& [key, slot] : slots) {
+            if (!slot->host.valid())
+                continue;
+            for (int n = 0; n < 16 && slot->host.valid() && slot->host.channel.has_pending_data(); ++n) {
+                cur = slot.get();
+                nlohmann::json msg;
+                std::string    error;
+                if (!read_child(msg, k_reply_write_timeout_ms * 25, error)) {
+                    BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << key << ": unreadable message between jobs (" << error
+                                               << "); it is restarted";
+                    broken.push_back(key);
+                    break;
+                }
+                const std::string type = msg.value("type", std::string());
+                if (type != k_type_host_call && type != k_type_audit_check) {
+                    BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << key << ": unexpected " << type
+                                               << " between jobs; it is restarted";
+                    broken.push_back(key);
+                    break;
+                }
+                ScopedPluginAuditContext audit(key, msg.value("capability", std::string()));
+                try {
+                    PluginAuditManager::instance().add_scoped_allowed_root(
+                        boost::filesystem::path(PluginManager::instance().get_storage_dir(key)));
+                } catch (...) {}
+                nlohmann::json reply;
+                try {
+                    reply = answer_helper_request(*slot, key, std::string(), msg, /*during_load=*/false);
+                } catch (const std::exception& ex) {
+                    reply = type == k_type_host_call ?
+                                nlohmann::json{{"type", k_type_host_result}, {"id", msg.value("id", static_cast<std::uint64_t>(0))},
+                                               {"ok", false}, {"error", ex.what()}} :
+                                nlohmann::json{{"type", k_type_audit_result}, {"id", msg.value("id", static_cast<std::uint64_t>(0))},
+                                               {"ok", false}, {"reason", ex.what()}};
+                }
+                if (!slot->host.channel.write_json(reply, k_reply_write_timeout_ms * 25, error)) {
+                    broken.push_back(key);
+                    break;
+                }
+            }
+        }
+        for (const std::string& key : broken) {
+            const auto it = slots.find(key);
+            if (it == slots.end())
+                continue;
+            cur = it->second.get();
+            reset_child_locked();
+        }
+        cur = saved;
+    }
+
+    bool any_live_helper()
+    {
+        std::unique_lock<std::mutex> io(io_mutex, std::try_to_lock);
+        if (!io.owns_lock())
+            return true;
+        for (const auto& [key, slot] : slots)
+            if (slot->host.valid())
+                return true;
+        return false;
     }
 
     bool pump_until_result(const std::string& plugin_key,
@@ -726,80 +907,29 @@ struct PluginHostClient::Impl
                 return false;
             }
             const std::string type = msg["type"].get<std::string>();
-            if (type == k_type_host_call) {
-                HostCall call;
-                call.plugin_key        = msg.value("plugin_key", plugin_key);
-                call.capability        = msg.value("capability", capability);
-                call.method            = msg.value("method", std::string());
-                call.args              = msg.value("args", nlohmann::json::object());
-                call.during_load       = during_load;
-                call.helper_generation = cur->generation;
-                call.cancelled         = [this, expected_id]() {
+            if (type == k_type_host_call || type == k_type_audit_check) {
+                // A host call or a permission question can wait on the person (a message box, a
+                // modal window, a permission prompt): that time is not the plugin's, so the
+                // deadline moves by it. A localhost relay request is the plugin's own time and
+                // does not move it.
+                const std::string method      = msg.value("method", std::string());
+                const bool        plugin_time = type == k_type_host_call &&
+                                         (method == k_method_localhost_http || method == k_method_localhost_stage);
+                int remaining_ms = -1;
+                if (timeout_ms >= 0)
+                    remaining_ms = int(std::max<std::int64_t>(
+                        0, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count()));
+                const auto cancelled = [this, expected_id]() {
                     if (stopping.load(std::memory_order_acquire))
                         return true;
                     std::lock_guard<std::mutex> lock(state_mutex);
                     return is_cancelled_locked(expected_id);
                 };
-                // A host call can wait on the person (a message box, a modal window): that time
-                // is not the plugin's, so the deadline moves by it. A localhost relay request is
-                // the plugin's own time and does not move it.
-                const bool       plugin_time  = call.method == k_method_localhost_http || call.method == k_method_localhost_stage;
-                if (timeout_ms >= 0)
-                    call.remaining_ms = int(std::max<std::int64_t>(
-                        0, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count()));
-                const auto       call_started = std::chrono::steady_clock::now();
-                const HostResult hr           = handle_host_call(call);
+                const auto           call_started = std::chrono::steady_clock::now();
+                const nlohmann::json reply = answer_helper_request(*cur, plugin_key, capability, msg, during_load, cancelled, remaining_ms);
                 if (timeout_ms >= 0 && !plugin_time)
                     deadline += std::chrono::steady_clock::now() - call_started;
-                nlohmann::json   reply = {
-                    {"type", k_type_host_result},
-                    {"id", msg.value("id", static_cast<std::uint64_t>(0))},
-                    {"ok", hr.ok},
-                };
-                if (hr.ok)
-                    reply["value"] = hr.value;
-                else
-                    reply["error"] = hr.error;
-                if (!cur->host.channel.write_json(reply, wait_ms, error))
-                    return false;
-                continue;
-            }
-            if (type == k_type_audit_check) {
-                const std::string        event_name = msg.value("event", std::string());
-                const bool               is_write   = msg.value("is_write", false);
-                std::vector<std::string> targets;
-                if (msg.contains("targets") && msg["targets"].is_array()) {
-                    for (const auto& t : msg["targets"])
-                        if (t.is_string())
-                            targets.push_back(t.get<std::string>());
-                }
-                bool        allowed = true;
-                std::string reason;
-                if (PluginAuditManager::instance().current_plugin() != plugin_key) {
-                    allowed = false;
-                    reason  = "audit_check plugin_key does not match the active Edge audit context";
-                } else if (targets.empty()) {
-                    allowed = false;
-                    reason  = "audit_check missing targets";
-                } else {
-                    for (const std::string& target : targets) {
-                        const AuditDecision d =
-                            PluginAuditManager::instance().check_hosted_path_access(boost::filesystem::path(target), is_write);
-                        if (!d.allowed) {
-                            allowed = false;
-                            reason  = d.reason;
-                            break;
-                        }
-                    }
-                }
-                (void) event_name;
-                nlohmann::json reply = {
-                    {"type", k_type_audit_result},
-                    {"id", msg.value("id", static_cast<std::uint64_t>(0))},
-                    {"ok", allowed},
-                    {"reason", reason},
-                };
-                if (!cur->host.channel.write_json(reply, wait_ms, error))
+                if (!cur->host.channel.write_json(reply, k_reply_write_timeout_ms, error))
                     return false;
                 continue;
             }
@@ -952,7 +1082,9 @@ struct PluginHostClient::Impl
             if (pump_until_result(job.plugin_key, std::string(), id, timeout_ms, reply, error, k_type_event_ok, false, &child_error)) {
                 const auto failed = reply.value("failed", static_cast<std::uint64_t>(0));
                 if (failed > 0)
-                    BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << failed << " on_lifecycle_event call(s) raised";
+                    BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << failed << " on_lifecycle_event call(s) raised"
+                                               << (reply.contains("first_error") ? ": " + reply.value("first_error", std::string()) :
+                                                                                   std::string());
                 return;
             }
             if (!child_error) {
@@ -1033,7 +1165,9 @@ struct PluginHostClient::Impl
             if (pump_until_result(job.plugin_key, std::string(), id, timeout_ms, reply, error, k_type_ui_event_ok, false, &child_error)) {
                 const auto failed = reply.value("failed", static_cast<std::uint64_t>(0));
                 if (failed > 0)
-                    BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << failed << " window callback(s) raised";
+                    BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << failed << " window callback(s) raised"
+                                               << (reply.contains("first_error") ? ": " + reply.value("first_error", std::string()) :
+                                                                                   std::string());
                 return;
             }
             if (!child_error) {
@@ -1073,6 +1207,13 @@ struct PluginHostClient::Impl
         // The helper's host calls and audit checks (during the import too) are answered for this
         // plugin only: set its audit context before anything is sent.
         ScopedPluginAuditContext     audit(job.plugin_key, job.capability_name);
+        // The plugin's own storage folder (host.plugin.storage()) is writable in every context:
+        // its import (on_load), a run, a slicing step, as for lifecycle and window events. The
+        // data_dir global root covered it only while data_dir was the one the hook started with.
+        try {
+            PluginAuditManager::instance().add_scoped_allowed_root(
+                boost::filesystem::path(PluginManager::instance().get_storage_dir(job.plugin_key)));
+        } catch (...) {}
         std::unique_lock<std::mutex> io(io_mutex);
         select_slot_locked(job.plugin_key);
         const SandboxSpec            spec = make_sandbox_spec(job.plugin_key, job.write_root);
@@ -1261,11 +1402,21 @@ struct PluginHostClient::Impl
             std::shared_ptr<Job> job;
             {
                 std::unique_lock<std::mutex> lock(state_mutex);
-                cv.wait(lock, [&] { return stopping.load(std::memory_order_acquire) || !queue.empty(); });
+                const bool ready = cv.wait_for(lock, std::chrono::milliseconds(k_idle_service_ms),
+                                               [&] { return stopping.load(std::memory_order_acquire) || !queue.empty(); });
                 if (stopping.load(std::memory_order_acquire) && queue.empty())
                     break;
-                if (queue.empty())
+                if (!ready || queue.empty()) {
+                    lock.unlock();
+                    if (any_live_helper()) {
+                        try {
+                            service_idle_helpers();
+                        } catch (const std::exception& ex) {
+                            BOOST_LOG_TRIVIAL(error) << "plugin helper call between jobs failed: " << ex.what();
+                        } catch (...) {}
+                    }
                     continue;
+                }
                 job = std::move(queue.front());
                 queue.pop_front();
                 // An event batch is never a cancel target (cancel() binds to a script or
@@ -1304,7 +1455,9 @@ struct PluginHostClient::Impl
                 if (hook)
                     hook();
             }
+            job_may_block_on_ui = job.kind != Job::Kind::PostProcess && job.kind != Job::Kind::LayerGeometry;
             run_job(job);
+            job_may_block_on_ui = true;
             return;
         } catch (const std::exception& ex) {
             failure = ex.what();

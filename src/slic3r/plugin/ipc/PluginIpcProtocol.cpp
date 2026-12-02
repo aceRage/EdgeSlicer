@@ -14,6 +14,7 @@
 #include <cstring>
 #include <random>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <utility>
 
@@ -230,8 +231,13 @@ bool validate_child_message(const nlohmann::json& msg, std::string& error)
             if (!check_id(msg, true, error) || !check_string(msg, "event", false, 256, error) ||
                 !check_string(msg, "event_type", false, 256, error) || !check_bool(msg, "is_write", error) ||
                 !check_string(msg, "plugin_key", false, k_max_short_string_bytes, error) ||
-                !check_string(msg, "capability", false, k_max_short_string_bytes, error))
+                !check_string(msg, "capability", false, k_max_short_string_bytes, error) || !check_bool(msg, "decide", error))
                 return false;
+            const auto category = msg.find("category");
+            if (category != msg.end() && !is_small_non_negative(*category, 64)) {
+                error = "field 'category' must be a small non-negative integer";
+                return false;
+            }
             const auto targets = msg.find("targets");
             if (targets == msg.end())
                 return true;
@@ -268,7 +274,7 @@ bool validate_child_message(const nlohmann::json& msg, std::string& error)
                     return false;
                 }
             }
-            return true;
+            return check_string(msg, "first_error", false, k_max_message_bytes, error);
         }
         if (type == k_type_shutdown_ok)
             return check_id(msg, false, error);
@@ -906,5 +912,32 @@ bool stream_copy_regular_file(const std::string& from, const std::string& to, st
 bool in_child_process() { return g_in_child_process; }
 
 void set_in_child_process() { g_in_child_process = true; }
+
+namespace {
+std::mutex& helper_key_mutex()
+{
+    static std::mutex m;
+    return m;
+}
+std::string& helper_key_storage()
+{
+    static std::string key;
+    return key;
+}
+} // namespace
+
+std::string helper_plugin_key()
+{
+    if (!g_in_child_process)
+        return std::string();
+    std::lock_guard<std::mutex> lock(helper_key_mutex());
+    return helper_key_storage();
+}
+
+void set_helper_plugin_key(const std::string& plugin_key)
+{
+    std::lock_guard<std::mutex> lock(helper_key_mutex());
+    helper_key_storage() = plugin_key;
+}
 
 } // namespace Slic3r::plugin_ipc

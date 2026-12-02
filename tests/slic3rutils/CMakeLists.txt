@@ -44,6 +44,8 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_import_helper.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_send_events.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_ui_bridge.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_runtime_fixes.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_network_hosts.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_layer_api.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_host_app_rpc.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_picker_pages.cpp>
