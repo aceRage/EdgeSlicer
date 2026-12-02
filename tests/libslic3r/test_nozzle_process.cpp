@@ -1312,6 +1312,23 @@ TEST_CASE("Both nozzles on the bed: the 0.8 prints a first slab with the first l
             std::max(mv.layer == slab.layer ? slab_feed_max : later_feed_max, mv.feed);
     }
     CHECK(thinnest >= 0.16 - EPSILON);
+    // The slab fills as the bottom surface, like a first layer: no internal infill types on the 0.8's slab layer.
+    {
+        std::istringstream in(slice.gcode);
+        std::string        line, feature;
+        int                layer = -1, tool = -1;
+        std::set<std::string> slab_features;
+        while (std::getline(in, line)) {
+            if (line.rfind("; CHANGE_LAYER", 0) == 0) ++ layer;
+            else if (line.rfind("; FEATURE: ", 0) == 0) feature = line.substr(11);
+            else if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1])) tool = std::atoi(line.c_str() + 1);
+            else if (layer == slab.layer && tool == 0 && line.rfind("G1", 0) == 0 && line.find(" E") != std::string::npos)
+                slab_features.insert(feature);
+        }
+        CHECK(slab_features.count("Bottom surface") == 1);
+        CHECK(slab_features.count("Internal solid infill") == 0);
+        CHECK(slab_features.count("Sparse infill") == 0);
+    }
     // The slab runs at the first layer speeds.
     CHECK(slab_feed_max < later_feed_max);
     // The bed keeps its first layer temperature (65) until the slab is down, then goes to 55.

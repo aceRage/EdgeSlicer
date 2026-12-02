@@ -750,6 +750,15 @@ void PrintObject::prepare_infill()
     } // for each layer
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 
+    // Mixed first slab: a bed slab is the object's first layer printed thicker, so it fills like layer 0 - all of it the
+    // bottom surface (pattern, flow and speed), not the internal solid or sparse infill its top layer would type it as.
+    for (Layer *layer : m_layers)
+        for (LayerRegion *layerm : layer->m_regions)
+            if (layerm->bed_slab())
+                for (Surface &surface : layerm->fill_surfaces.surfaces)
+                    if (surface.surface_type != stInternalVoid)
+                        surface.surface_type = stBottom;
+
     det_dump_surfaces(*this, "3_prepare_infill_surfaces");
     this->set_done(posPrepareInfill);
 }
