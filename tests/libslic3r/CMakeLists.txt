@@ -25,6 +25,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_nil_override.cpp
 	test_untrusted_input.cpp
 	test_post_process_packed_gcode.cpp
+	test_post_process_after_slicing.cpp
 	test_zip_entry_path.cpp
 	test_zip_cleaner.cpp
 	test_coalescing_worker.cpp

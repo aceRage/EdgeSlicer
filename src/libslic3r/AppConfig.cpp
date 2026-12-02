@@ -596,6 +596,12 @@ void AppConfig::set_defaults()
         set_bool("gcode_include_filament_prices", false);
     }
 
+    // Post-processing scripts and plugins run right after slicing on every printer, so the preview shows their
+    // result (Print::set_post_process_after_slicing()). Owner 2026-12-01: on by default.
+    if (get("post_process_after_slicing").empty()) {
+        set_bool("post_process_after_slicing", true);
+    }
+
     // Move gizmo, Align row: which point of the moved item goes to the target, per axis
     // (auto | center | min | max). Auto = the same side as the button, as it always was.
     // Align selected anchor: last | first | none (a specific item is never stored).
