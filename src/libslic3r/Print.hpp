@@ -945,6 +945,11 @@ private:
     // LayerRegion::adaptive_merge_patches. It may mutate LayerRegion::slices, so it is only safe to call from the
     // perimeter step, which calls it on every mixed-diameter plate before generating walls.
     void compute_adaptive_merge_groups();
+    // Mixed first slab (review S5, S6): what compute_adaptive_merge_groups() left for make_perimeters() to warn about. Bed
+    // regions printing layer 0 below their nozzle's range with no bed slab (filament, nozzle), and regions whose lowest
+    // layers a bed slab of another nozzle took (their filaments).
+    std::vector<std::pair<unsigned int, double>> m_bed_slab_thin_first_layers;
+    std::vector<unsigned int>                    m_bed_slab_covered_filaments;
     // The fill half of the merge: lifts each merge span's fill onto its group top at the merged height and drops
     // the swallowed steps' fill. Runs at the end of prepare_infill(), before combine_infill().
     void combine_adaptive_infill();

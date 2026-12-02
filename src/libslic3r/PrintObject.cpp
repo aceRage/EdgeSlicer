@@ -9,6 +9,7 @@
 #include "Geometry.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
+#include "LocalesUtils.hpp"
 #include "MixedFilament.hpp"
 #include "MixedSublayer.hpp"
 #include "MutablePolygon.hpp"
@@ -473,6 +474,25 @@ void PrintObject::make_perimeters()
     // print through a single nozzle diameter returns at the gate and leaves every region without patches.
     this->compute_adaptive_merge_groups();
     m_print->throw_if_canceled();
+    // Mixed first slab, review S5: the planner's own word on a bed region left at a first layer too thin for its nozzle.
+    // Print::validate() estimates the same before slicing; only what it did not warn about is added here.
+    if (m_print->mixed_bed_first_layer().thin_nozzle <= 0.)
+        for (const auto &[filament, nozzle] : m_bed_slab_thin_first_layers)
+            // TRN %1% object name, %2% filament number, %3% first layer height, %4% nozzle size (mm).
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("Object %1%: filament %2% prints the %3% mm first layer with a %4% mm nozzle, which is too thin "
+                                    "for that nozzle to stick well. No first slab fits there: the part is one layer high on the bed, "
+                                    "or thinner than that nozzle prints."),
+                               this->model_object()->name, filament, float_to_string_decimal_point(m_layers.front()->height),
+                               float_to_string_decimal_point(nozzle)));
+    // Review S6 (lead decision): a part that starts inside another nozzle's bed slab, above the bed, loses its lowest layers
+    // to the slab.
+    for (const unsigned int filament : m_bed_slab_covered_filaments)
+        // TRN %1% object name, %2% filament number.
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            Slic3r::format(_u8L("Object %1%: filament %2% starts just above the bed, inside the first slab of a larger nozzle. Its "
+                                "lowest layers there are printed by that slab. Start the part on the bed or above the slab."),
+                           this->model_object()->name, filament));
     // Mixed color sublayer P3 (D9): Ratio rows split the band heights the merge just chose.
     const MixedRatioMergeStats merge_stats = this->adapt_local_z_ratio_plan_to_merge_bands();
     if (merge_stats.whole_bands > 0)
@@ -6947,6 +6967,8 @@ void PrintObject::compute_adaptive_merge_groups()
     for (Layer *layer : m_layers)
         for (LayerRegion *layerm : layer->regions())
             layerm->adaptive_merge_patches.clear();
+    m_bed_slab_thin_first_layers.clear();
+    m_bed_slab_covered_filaments.clear();
 
     // Only meaningful when different nozzle diameters are present. Plate-wide is the right gate:
     // a single-diameter plate never merges, even if one object could invent a finer reference.
@@ -7141,6 +7163,18 @@ void PrintObject::compute_adaptive_merge_groups()
         std::vector<unsigned char> has_material(layer_count, 0);
         for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
             has_material[layer_idx] = ! m_layers[layer_idx]->get_region(region_id)->raw_slices.empty();
+
+        // Review S5: a bed region whose first layer is too thin for its nozzle and that gets no bed slab (a one layer run
+        // from the bed, a band size of 1, a part thinner than the nozzle's minimum). make_perimeters() warns unless the
+        // plate's first layer check (Print::validate()) already does.
+        if (has_material[0] && this->bed_slab_allowed() &&
+            layer_heights[0] < adaptive_layer_height_range(nozzle).min_height - EPSILON &&
+            region_first_slab_top(region_id, band_size) == 0) {
+            const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
+            if (std::none_of(m_bed_slab_thin_first_layers.begin(), m_bed_slab_thin_first_layers.end(),
+                             [filament](const std::pair<unsigned int, double> &v) { return v.first == filament; }))
+                m_bed_slab_thin_first_layers.emplace_back(filament, nozzle);
+        }
 
         if (band_size < 2) {
             // This nozzle extrudes the slicing grid itself, so it prints every layer exactly as sliced.
@@ -7722,10 +7756,23 @@ void PrintObject::compute_adaptive_merge_groups()
                 if (! region->adaptive_merge_patches.empty())
                     continue;
                 Surfaces kept;
-                for (const Surface &surface : region->slices.surfaces)
-                    for (ExPolygon &expolygon : diff_ex(ExPolygons{ surface.expolygon }, claim.area))
+                double   area_before = 0., area_after = 0.;
+                for (const Surface &surface : region->slices.surfaces) {
+                    area_before += surface.expolygon.area();
+                    for (ExPolygon &expolygon : diff_ex(ExPolygons{ surface.expolygon }, claim.area)) {
+                        area_after += expolygon.area();
                         kept.emplace_back(surface, std::move(expolygon));
+                    }
+                }
                 region->slices.set(std::move(kept));
+                // Review S6 (lead decision): Bambu's rule stays, the slab keeps the layer-0 outline and fills over a part
+                // that starts inside it above the bed. make_perimeters() names the object; more than 0.01 mm2 counts.
+                if (layer_idx > 0 && area_before - area_after > sqr(scaled<double>(0.1))) {
+                    const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
+                    if (std::find(m_bed_slab_covered_filaments.begin(), m_bed_slab_covered_filaments.end(), filament) ==
+                        m_bed_slab_covered_filaments.end())
+                        m_bed_slab_covered_filaments.emplace_back(filament);
+                }
             }
 }
 

@@ -661,8 +661,12 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
     struct Use { std::vector<int> filaments; double min_z; };
     std::vector<Use> uses;
     bool unknown = false;
-    // A raft or a variable layer height profile keeps the bed slab from being planned on the uniform stack checked below.
+    // A raft keeps the bed slab from being planned (PrintObject::bed_slab_allowed()). Review S5: a variable layer height
+    // profile does not, so it is checked on the uniform stack below like any object; when the slicer then finds no slab
+    // after all, PrintObject::make_perimeters() warns for that object.
     bool no_uniform_slab = false;
+    // Review S5: each printable object's own layer height (per-object layer_height overrides the plate's).
+    std::vector<double> object_layer_heights;
     const ConfigBase &global = config;
     auto support_on = [&](const ModelObject &object, const char *key) {
         const ConfigOption *opt = object.config.option(key);
@@ -681,8 +685,15 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
             continue;
         const int object_extruder = std::max(1, object->config.has("extruder") ? object->config.opt_int("extruder") : 1);
 
-        if (support_on(*object, "raft_layers") || ! object->layer_height_profile.empty())
+        if (support_on(*object, "raft_layers"))
             no_uniform_slab = true;
+        {
+            const ConfigOption *opt = object->config.option("layer_height");
+            if (opt == nullptr)
+                opt = global.option("layer_height");
+            if (opt != nullptr && opt->getFloat() > EPSILON)
+                object_layer_heights.emplace_back(opt->getFloat());
+        }
         // Support and raft rest on the bed. On Default (0) they print with whatever tool is active, which is not known here.
         if (support_on(*object, "enable_support") || support_on(*object, "raft_layers")) {
             for (const char *key : { "support_filament", "support_interface_filament" }) {
@@ -834,11 +845,15 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
         // Owner go 2026-12-02: that nozzle prints a bed slab instead (adaptive_first_slab_top()) whenever some whole number
         // of layers from the bed lands in its range. Only a nozzle no slab fits is left to warn about.
         if (result.thin_nozzle > 0. && ! no_uniform_slab && ! thin_in_mixed_region) {
-            const auto  *layer_height = config.option<ConfigOptionFloat>("layer_height");
-            const double base         = layer_height != nullptr && layer_height->value > EPSILON ? layer_height->value : first->value;
-            std::vector<double> heights(64, base);
-            heights.front() = first->value;
-            if (adaptive_first_slab_top(heights, result.thin_nozzle, adaptive_layer_height_range(result.thin_nozzle)) > 0) {
+            // Every object's layer height has to give a slab (review S5).
+            if (object_layer_heights.empty())
+                object_layer_heights.emplace_back(first->value);
+            const bool slab_fits = std::all_of(object_layer_heights.begin(), object_layer_heights.end(), [&](double base) {
+                std::vector<double> heights(64, base);
+                heights.front() = first->value;
+                return adaptive_first_slab_top(heights, result.thin_nozzle, adaptive_layer_height_range(result.thin_nozzle)) > 0;
+            });
+            if (slab_fits) {
                 result.thin_nozzle          = 0.;
                 result.thin_nozzle_filament = 0;
             }
