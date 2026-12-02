@@ -1193,6 +1193,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/MQTT.cpp
     Utils/MqttReconnectPolicy.hpp
     Utils/MqttLogRedact.hpp
+    Utils/LogExport.cpp
+    Utils/LogExport.hpp
     Utils/U1LocalFirst.cpp
     Utils/U1LocalFirst.hpp
     Utils/StatusResubscribe.cpp
