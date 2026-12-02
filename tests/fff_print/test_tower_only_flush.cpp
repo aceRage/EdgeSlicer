@@ -468,21 +468,34 @@ double expected_flush_length(const PrintConfig &config, size_t filament, float p
     return std::max(double(purge_volume), 100.) / filament_area(config, filament);
 }
 
-// Every change's M620.10 A0 and A1 lines carry the L that change's chute purge gives.
-void check_flush_lengths(const Print &print, const std::string &gcode)
+struct FlushLengths
+{
+    std::vector<double> leading; // the change template's runs before the tower's first change (the first filament's load)
+    std::vector<double> changes; // one per tower change, in order
+};
+
+// Every tower change's M620.10 A0 and A1 lines carry the L that change's chute purge gives. The template also runs once for
+// the first filament's load, before any tower change: those leading lines are returned, not checked here.
+FlushLengths check_flush_lengths(const Print &print, const std::string &gcode)
 {
     const std::vector<std::pair<size_t, float>> changes = tower_changes(print);
     const std::vector<double>                   a0      = m620_10_lengths(gcode, '0');
     const std::vector<double>                   a1      = m620_10_lengths(gcode, '1');
     REQUIRE(!changes.empty());
-    REQUIRE(a1.size() == changes.size());
-    REQUIRE(a0.size() == changes.size());
+    REQUIRE(a1.size() >= changes.size());
+    REQUIRE(a1.size() <= changes.size() + 1);
+    REQUIRE(a0.size() == a1.size());
+    const size_t lead = a1.size() - changes.size();
+    FlushLengths out;
+    out.leading.assign(a1.begin(), a1.begin() + lead);
+    out.changes.assign(a1.begin() + lead, a1.end());
     for (size_t i = 0; i < changes.size(); ++i) {
         const double expected = expected_flush_length(print.config(), changes[i].first, changes[i].second);
         INFO("change " << i << " to filament " << changes[i].first << " chute purge " << changes[i].second << " mm3");
-        CHECK_THAT(a1[i], WithinAbs(expected, 0.01));
-        CHECK_THAT(a0[i], WithinAbs(expected, 0.01));
+        CHECK_THAT(a1[lead + i], WithinAbs(expected, 0.01));
+        CHECK_THAT(a0[lead + i], WithinAbs(expected, 0.01));
     }
+    return out;
 }
 
 } // namespace
@@ -506,15 +519,17 @@ TEST_CASE("Tower-only flush: H2S sends the firmware flush as L0 and purges on th
         CHECK(on_print.wipe_tower_data().depth > off_print.wipe_tower_data().depth + 1.f);
 
         // L per change: the whole flush today; the remainder with the setting on (L0 where the tower took the flush).
-        check_flush_lengths(off_print, off);
-        check_flush_lengths(on_print, on);
+        const FlushLengths off_l = check_flush_lengths(off_print, off);
+        const FlushLengths on_l  = check_flush_lengths(on_print, on);
         CHECK(before.chute_flushes == before.changes);
         // Every change fits on the tower here: all L0.
         CHECK(after.chute_flushes == 0);
-        for (const double l : m620_10_lengths(on, '1'))
+        for (const double l : on_l.changes)
             CHECK(l == 0.);
-        for (const double l : m620_10_lengths(off, '1'))
+        for (const double l : off_l.changes)
             CHECK(l > 0.);
+        // The first filament's load is not a tower change: the setting leaves it alone.
+        CHECK(on_l.leading == off_l.leading);
         // The time estimate's flush sync goes to 0 with it.
         CHECK(count_of(on, "SYNC T0") >= after.changes);
 
