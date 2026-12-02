@@ -125,6 +125,11 @@ enum class NetworkTargetKind { Internet, Lan, Loopback, Invalid };
 NetworkTargetKind sandbox_network_target_kind(const std::string& target);
 bool              permissions_want_lan(const PluginPermissions& permissions);
 
+// Whether a helper starts with internet access at the OS level (SandboxSpec::allow_network).
+// Windows: always (the audit hook asks per host, so an Allow takes effect in the running helper).
+// Elsewhere: only with a network grant.
+bool sandbox_internet_at_start(const PluginPermissions& permissions);
+
 // The AppContainer network capabilities a helper for this spec gets (Windows): internetClient
 // when the plugin holds a network grant, privateNetworkClientServer only when allow_lan.
 std::vector<std::string> sandbox_network_capability_names(const SandboxSpec& spec);

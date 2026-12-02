@@ -12,6 +12,7 @@
 #include <slic3r/GUI/GUI_App.hpp>
 #include <slic3r/plugin/HostedPluginImport.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
@@ -516,6 +517,8 @@ struct PluginHostClient::Impl
             return false;
         }
         granted = cur;
+        // A new helper is a new session of the plugin: a No given to the last one is asked again.
+        plugin_net::PromptGate::instance().forget(spec.plugin_key);
         g_spawn_count.fetch_add(1, std::memory_order_relaxed);
         cur->generation = g_next_generation.fetch_add(1, std::memory_order_relaxed);
         live_pid.store(cur->host.pid, std::memory_order_release);
@@ -717,8 +720,10 @@ struct PluginHostClient::Impl
                                                                                                job_may_block_on_ui);
             allowed = d.allowed;
             reason  = d.reason;
-            // The OS sandbox of a running helper is fixed at its start: a network grant made now
-            // reaches it only on its next start (ensure_started_locked sees the changed spec).
+            // The OS sandbox of a running helper is fixed at its start. On Windows every helper
+            // starts with internet access (sandbox_internet_at_start), so a grant works at once;
+            // elsewhere a network grant made now reaches it only on its next start
+            // (ensure_started_locked sees the changed spec).
             const bool network = category == static_cast<int>(AuditEventCategory::Http) ||
                                  category == static_cast<int>(AuditEventCategory::Socket);
             if (allowed && network && !slot.sandbox_spec.allow_network && !sandbox_env_disable_requested()) {

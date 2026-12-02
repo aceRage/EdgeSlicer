@@ -493,13 +493,18 @@ TEST_CASE("Runtime fixes: a hosted plugin reaches an HTTPS site once network acc
     std::string error;
     REQUIRE(load_and_wait(manager, key, error));
 
-    // First run: EdgeSlicer asks (approved here) and saves the grant; a running helper's OS
-    // sandbox has no network yet, so the plugin is told to start again.
+    // First run: EdgeSlicer asks (approved here) and saves the grant. Windows: every helper starts
+    // with internet access, so the Allow works in this same run (owner 2026-12-02). Elsewhere the
+    // OS sandbox gets network on the next start, and the plugin is told to start again.
     const ScriptCompletion first = run_script(manager, key, "RtFix Fetch");
     INFO(first.result.message);
     REQUIRE(first.error.empty());
+#ifdef _WIN32
+    CHECK(first.result.message.find("status=204") != std::string::npos);
+#else
     const bool asked = first.result.message.find("starts again") != std::string::npos;
     CHECK((asked || first.result.message.find("status=204") != std::string::npos));
+#endif
 
     // Next run: a new helper with the network capability (and DNS, TLS through the bundled Python).
     const ScriptCompletion second = run_script(manager, key, "RtFix Fetch");

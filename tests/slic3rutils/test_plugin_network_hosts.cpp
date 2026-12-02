@@ -1,0 +1,340 @@
+// Network permissions keyed by host name (owner hand test 2026-12-02, 3D Model Search):
+//  - a connect to an address the plugin got from a name lookup is judged and asked as that name;
+//    only public addresses are translated, local-network and loopback ones keep their own rules;
+//  - one question per plugin and target at a time, a No is remembered for a while;
+//  - an Allow given while a hosted plugin runs takes effect for it at once (Windows: every helper
+//    starts with internet access; LAN stays off without the LAN Allow).
+// No real DNS: a fake resolver stands in for the OS.
+
+#include <catch2/catch.hpp>
+
+#include "plugin_test_utils.hpp"
+
+#include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/PluginFsUtils.hpp>
+#include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PluginNetworkHosts.hpp>
+#include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/ipc/PluginSandbox.hpp>
+
+#include <boost/filesystem.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace Slic3r;
+namespace fs = boost::filesystem;
+using plugin_net::HostMap;
+using plugin_net::PromptGate;
+
+namespace {
+
+struct FakeDns
+{
+    std::map<std::string, std::vector<std::string>> answers;
+    int                                             lookups = 0;
+
+    FakeDns()
+    {
+        plugin_net::set_resolver_for_testing([this](const std::string& host) {
+            ++lookups;
+            const auto it = answers.find(host);
+            return it == answers.end() ? std::vector<std::string>{} : it->second;
+        });
+        HostMap::instance().clear();
+    }
+    ~FakeDns()
+    {
+        plugin_net::set_resolver_for_testing({});
+        HostMap::instance().clear();
+    }
+};
+
+struct ScopedGate
+{
+    ScopedGate() { PromptGate::instance().forget({}); }
+    ~ScopedGate()
+    {
+        PromptGate::instance().set_deny_ttl_for_testing(std::chrono::minutes(2));
+        PromptGate::instance().forget({});
+    }
+};
+
+const char* const NET_PLUGIN_SOURCE = R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Net Hosts"
+# description = "Network keying fixture"
+# author = "OrcaSlicer"
+# version = "1.0"
+# type = "script"
+# ///
+)PY";
+
+} // namespace
+
+TEST_CASE("Network hosts: socket address targets are read as the audit hook prints them", "[PluginNetHosts]")
+{
+    std::string host;
+    int         port = 0;
+    REQUIRE(plugin_net::parse_socket_address("('104.18.26.143', 443)", host, port));
+    CHECK(host == "104.18.26.143");
+    CHECK(port == 443);
+    REQUIRE(plugin_net::parse_socket_address("('2606:4700::6812:1A8F', 443, 0, 0)", host, port));
+    CHECK(host == "2606:4700::6812:1a8f");
+    CHECK(port == 443);
+    REQUIRE(plugin_net::parse_socket_address("[::1]:8000", host, port));
+    CHECK(host == "::1");
+    CHECK(port == 8000);
+    REQUIRE(plugin_net::parse_socket_address("Api.Printables.com", host, port));
+    CHECK(host == "api.printables.com");
+    CHECK(port == -1);
+    REQUIRE(plugin_net::parse_socket_address("www.nexprint.com:443", host, port));
+    CHECK(host == "www.nexprint.com");
+    CHECK(port == 443);
+    CHECK_FALSE(plugin_net::parse_socket_address("", host, port));
+    CHECK_FALSE(plugin_net::parse_socket_address("('unterminated, 443)", host, port));
+
+    CHECK(plugin_net::is_ip_literal("104.18.26.143"));
+    CHECK(plugin_net::is_ip_literal("2606:4700::6812:1a8f"));
+    CHECK(plugin_net::is_ip_literal("::1"));
+    CHECK_FALSE(plugin_net::is_ip_literal("api.printables.com"));
+    CHECK_FALSE(plugin_net::is_ip_literal("1.2.3"));
+}
+
+TEST_CASE("Network hosts: a connect to a resolved public address is judged as the host name", "[PluginNetHosts]")
+{
+    FakeDns dns;
+    dns.answers["api.printables.com"] = {"104.18.26.143", "104.18.27.143", "2606:4700:0:0:0:0:6812:1a8f"};
+
+    CHECK(plugin_net::record_resolution("Search", "api.printables.com") == 3);
+    CHECK(plugin_net::connect_host_candidates("Search", "('104.18.26.143', 443)", {}) == std::vector<std::string>{"api.printables.com"});
+    CHECK(plugin_net::connect_host_candidates("Search", "('104.18.27.143', 443)", {}) == std::vector<std::string>{"api.printables.com"});
+    // IPv6 in another spelling of the same address.
+    CHECK(plugin_net::connect_host_candidates("Search", "('2606:4700::6812:1a8f', 443, 0, 0)", {}) ==
+          std::vector<std::string>{"api.printables.com"});
+
+    // Per plugin: another plugin's lookups name nothing for this one.
+    CHECK(plugin_net::connect_host_candidates("Other", "('104.18.26.143', 443)", {}).empty());
+    // An address nobody resolved keeps its address target.
+    CHECK(plugin_net::connect_host_candidates("Search", "('203.0.113.9', 443)", {}).empty());
+    // An address literal is never "resolved" into the map.
+    CHECK(plugin_net::record_resolution("Search", "198.51.100.7") == 0);
+    CHECK(plugin_net::connect_host_candidates("Search", "('198.51.100.7', 443)", {}).empty());
+
+    // Two names on one address (a CDN): both are candidates.
+    dns.answers["www.nexprint.com"] = {"104.18.26.143"};
+    plugin_net::record_resolution("Search", "www.nexprint.com");
+    CHECK(plugin_net::connect_host_candidates("Search", "('104.18.26.143', 443)", {}) ==
+          std::vector<std::string>{"api.printables.com", "www.nexprint.com"});
+
+    HostMap::instance().forget("Search");
+    CHECK(plugin_net::connect_host_candidates("Search", "('104.18.26.143', 443)", {}).empty());
+}
+
+TEST_CASE("Network hosts: the last looked-up name is accepted only if it really resolves to the address", "[PluginNetHosts]")
+{
+    FakeDns dns;
+    dns.answers["cdn.example.com"] = {"93.184.216.34"};
+
+    // Not in the map yet (the OS answered differently a moment before): verified by a new lookup.
+    CHECK(plugin_net::connect_host_candidates("Search", "('93.184.216.34', 443)", "cdn.example.com") ==
+          std::vector<std::string>{"cdn.example.com"});
+    CHECK(HostMap::instance().hosts_for("Search", "93.184.216.34") == std::vector<std::string>{"cdn.example.com"});
+    // A plugin cannot launder another address through a granted name it looked up.
+    CHECK(plugin_net::connect_host_candidates("Search", "('203.0.113.50', 443)", "cdn.example.com").empty());
+}
+
+TEST_CASE("Network hosts: local-network and loopback addresses keep their own rules whatever name led there",
+          "[PluginNetHosts][PluginLan]")
+{
+    FakeDns dns;
+    // DNS rebinding: a public-looking name that answers with a LAN, loopback or link-local address.
+    dns.answers["rebind.example.com"] = {"192.168.1.20", "127.0.0.1", "169.254.1.1", "10.0.0.5", "::1", "fd00::5"};
+    plugin_net::record_resolution("Search", "rebind.example.com");
+
+    for (const char* target : {"('192.168.1.20', 80)", "('127.0.0.1', 13640)", "('169.254.1.1', 80)", "('10.0.0.5', 7912)",
+                               "('::1', 8000, 0, 0)", "('fd00::5', 80, 0, 0)"}) {
+        INFO(target);
+        CHECK(plugin_net::connect_host_candidates("Search", target, "rebind.example.com").empty());
+    }
+}
+
+TEST_CASE("Network hosts: one question per target at a time, a No is remembered", "[PluginNetHosts]")
+{
+    ScopedGate        gate_guard;
+    PromptGate&       gate = PromptGate::instance();
+    const std::string key  = PromptGate::key("Search", 6, {"api.printables.com"});
+    CHECK(key != PromptGate::key("Search", 6, {"api.bambulab.com"}));
+    CHECK(key != PromptGate::key("Other", 6, {"api.printables.com"}));
+
+    SECTION("concurrent callers share one dialog")
+    {
+        std::mutex              m;
+        std::condition_variable cv;
+        bool                    release = false;
+        std::atomic<int>        asked{0};
+        std::atomic<int>        yes{0};
+        const auto              ask = [&] {
+            ++asked;
+            std::unique_lock<std::mutex> lock(m);
+            cv.wait(lock, [&] { return release; });
+            return true;
+        };
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 4; ++i)
+            threads.emplace_back([&] {
+                if (gate.ask(key, ask))
+                    ++yes;
+            });
+        // Let every thread reach the gate, then answer the one dialog.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (asked.load() == 0 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        // While it is open, the UI thread does not wait on it.
+        CHECK_FALSE(gate.ask(key, [] { return true; }, {}, /*wait_if_open=*/false));
+        {
+            std::lock_guard<std::mutex> lock(m);
+            release = true;
+        }
+        cv.notify_all();
+        for (auto& t : threads)
+            t.join();
+        CHECK(asked.load() == 1);
+        CHECK(yes.load() == 4);
+        CHECK_FALSE(gate.recently_denied(key));
+    }
+
+    SECTION("a No is not asked again until it expires or a new helper starts")
+    {
+        int asked = 0;
+        CHECK_FALSE(gate.ask(key, [&] { ++asked; return false; }));
+        CHECK_FALSE(gate.ask(key, [&] { ++asked; return true; }));
+        CHECK(asked == 1);
+        CHECK(gate.recently_denied(key));
+        // Another target of the same plugin is asked as usual.
+        CHECK(gate.ask(PromptGate::key("Search", 6, {"api.bambulab.com"}), [&] { ++asked; return true; }));
+        CHECK(asked == 2);
+
+        gate.forget("Search");
+        CHECK(gate.ask(key, [&] { ++asked; return true; }));
+        CHECK(asked == 3);
+
+        gate.set_deny_ttl_for_testing(std::chrono::milliseconds(1));
+        CHECK_FALSE(gate.ask(key, [&] { ++asked; return false; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(gate.ask(key, [&] { ++asked; return true; }));
+        CHECK(asked == 5);
+    }
+
+    SECTION("a posted question is posted once")
+    {
+        CHECK(gate.begin_posted(key));
+        CHECK_FALSE(gate.begin_posted(key));
+        gate.finish_posted(key, false);
+        CHECK_FALSE(gate.begin_posted(key)); // just answered No
+        gate.forget("Search");
+        CHECK(gate.begin_posted(key));
+        gate.finish_posted(key, true);
+        CHECK(gate.begin_posted(key));
+        gate.finish_posted(key, true);
+    }
+}
+
+TEST_CASE("Network hosts: a helper starts with internet access but no LAN, and a grant leaves its spec alone",
+          "[PluginNetHosts][PluginSandbox]")
+{
+    ScopedDataDir    data("plugin-nethosts-spec");
+    PluginDescriptor descriptor;
+    descriptor.plugin_key = "Net_Spec";
+    descriptor.version    = "1.0";
+    PluginPermissions none;
+    const plugin_ipc::SandboxSpec before = plugin_ipc::make_sandbox_spec(descriptor, none, {});
+    CHECK_FALSE(before.allow_lan);
+    PluginPermissions granted;
+    granted.network_socket = {"api.printables.com"};
+    const plugin_ipc::SandboxSpec after = plugin_ipc::make_sandbox_spec(descriptor, granted, {});
+    CHECK(after.allow_network);
+    CHECK_FALSE(after.allow_lan);
+#ifdef _WIN32
+    // A running helper is not restarted (its window would close) when the user allows a site.
+    CHECK(before.allow_network);
+    CHECK(plugin_ipc::sandbox_network_capability_names(before) == std::vector<std::string>{"internetClient"});
+    CHECK(plugin_ipc::sandbox_specs_equal(before, after));
+#else
+    CHECK_FALSE(before.allow_network);
+#endif
+}
+
+TEST_CASE("Network hosts: an Allow given to a hosted plugin applies at once, per host", "[PluginNetHosts][Python]")
+{
+    ScopedDataDir data("plugin-nethosts-live");
+    if (!PluginManager::instance().initialize())
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    struct Shutdown
+    {
+        ~Shutdown() { PluginManager::instance().shutdown(); }
+    } shutdown;
+    ScopedGate gate_guard;
+
+    const std::string key  = "NetHosts_Live";
+    const fs::path    root = data.plugins_dir() / key;
+    fs::create_directories(root);
+    std::ofstream((root / (key + ".py")).string(), std::ios::binary) << NET_PLUGIN_SOURCE;
+    PluginInstallState state;
+    state.installed_from    = "local";
+    state.installed_version = "1.0";
+    state.plugin_name       = key;
+    REQUIRE(write_install_state(root, state));
+    PluginManager::instance().discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::vector<std::string>          asked;
+    std::map<std::string, bool>       answer = {{"api.printables.com", true}, {"evil.example.com", false}, {"rebind.example.com", true}};
+    PluginAuditManager::set_permission_prompt_for_testing([&](const std::string& event, const std::vector<std::string>& targets) {
+        asked.push_back(event + ":" + (targets.empty() ? std::string() : targets.front()));
+        return !targets.empty() && answer.count(targets.front()) && answer[targets.front()];
+    });
+    struct ResetPrompt
+    {
+        ~ResetPrompt() { PluginAuditManager::set_permission_prompt_for_testing(nullptr); }
+    } reset_prompt;
+
+    ScopedPluginAuditContext context(key);
+    PluginAuditManager&      audit  = PluginAuditManager::instance();
+    const int                socket = static_cast<int>(AuditEventCategory::Socket);
+
+    // The lookup asks once, by name; the grant is live for the next lookup and the connect the
+    // helper judges as that name (no restart, no second question).
+    CHECK(audit.decide_hosted_event("socket.getaddrinfo", socket, {"api.printables.com"}, true).allowed);
+    CHECK(audit.decide_hosted_event("socket.getaddrinfo", socket, {"api.printables.com"}, true).allowed);
+    CHECK(audit.decide_hosted_event("socket.connect", socket, {"api.printables.com"}, true).allowed);
+    CHECK(asked == std::vector<std::string>{"socket.getaddrinfo:api.printables.com"});
+    PluginInstallState saved;
+    REQUIRE(read_install_state(root, saved));
+    CHECK(saved.permissions.network_socket == std::vector<std::string>{"api.printables.com"});
+
+    // A No is asked once; the retries of the plugin's HTTP library get the same answer silently.
+    asked.clear();
+    CHECK_FALSE(audit.decide_hosted_event("socket.getaddrinfo", socket, {"evil.example.com"}, true).allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.getaddrinfo", socket, {"evil.example.com"}, true).allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.connect", socket, {"evil.example.com"}, true).allowed);
+    CHECK(asked == std::vector<std::string>{"socket.getaddrinfo:evil.example.com"});
+
+    // A granted name does not open the local network: a connect to a LAN or loopback address it
+    // resolved to arrives as the address (connect_host_candidates) and is asked about as such.
+    asked.clear();
+    CHECK(audit.decide_hosted_event("socket.getaddrinfo", socket, {"rebind.example.com"}, true).allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.connect", socket, {"('192.168.1.20', 80)"}, true).allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.connect", socket, {"('127.0.0.1', 13640)"}, true).allowed);
+    CHECK(asked == std::vector<std::string>{"socket.getaddrinfo:rebind.example.com", "socket.connect:('192.168.1.20', 80)",
+                                            "socket.connect:('127.0.0.1', 13640)"});
+}

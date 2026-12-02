@@ -408,6 +408,24 @@ std::string host_child_log_path(const SandboxSpec& spec)
     return (boost::filesystem::path(dir) / "edge-plugin-host.log").string();
 }
 
+bool sandbox_internet_at_start(const PluginPermissions& permissions)
+{
+#ifdef _WIN32
+    // Owner hand test 2026-12-02 (3D Model Search): an AppContainer's capabilities are fixed when
+    // the helper starts, so a network Allow given while the plugin runs reached it only after a
+    // restart ("close its window and run it again"). Every helper now starts with internetClient
+    // and the audit hook asks per host, so an Allow works at once. Local network
+    // (privateNetworkClientServer, only on the LAN Allow) and loopback (never granted) stay
+    // blocked by the OS as before.
+    (void) permissions;
+    return true;
+#else
+    // Linux seccomp / macOS: network is all or nothing at the OS level, local network included, so
+    // it stays off until the plugin holds a network grant (a new grant applies on the next start).
+    return !permissions.network_http.empty() || !permissions.network_socket.empty();
+#endif
+}
+
 SandboxSpec make_sandbox_spec(const std::string& plugin_key, const std::string& write_root)
 {
     PluginDescriptor  descriptor;
@@ -435,7 +453,7 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     }
     spec.write_root         = strip_tree_wildcard(write_root);
     spec.data_dir           = Slic3r::data_dir();
-    spec.allow_network      = !permissions.network_http.empty() || !permissions.network_socket.empty();
+    spec.allow_network      = sandbox_internet_at_start(permissions);
     spec.allow_exec         = !permissions.process.empty();
     spec.dev_seatbelt_probe = sandbox_env_seatbelt_probe();
     // Local network: only on the user's stored Allow for this plugin version (default deny). The
