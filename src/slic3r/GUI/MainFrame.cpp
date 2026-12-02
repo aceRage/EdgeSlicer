@@ -104,6 +104,12 @@
 #endif // _WIN32
 #include "../Utils/MQTT.hpp"
 #include "../Utils/MqttReconnectPolicy.hpp"
+#include "../Utils/LogExport.hpp"
+#include "common_func/common_func.hpp"
+#include <wx/radiobox.h>
+#include <wx/stattext.h>
+#include <wx/stdpaths.h>
+#include <atomic>
 #include <slic3r/GUI/CreatePresetsDialog.hpp>
 #include "sentry_wrapper/SentryWrapper.hpp"
 #include "GenericDownloadDialog.hpp"
@@ -5457,17 +5463,46 @@ void MainFrame::show_sync_dialog()
 
 void MainFrame::export_logs()
 {
-    // 1. Get log folder path
-    auto log_folder = boost::filesystem::path(data_dir()) / "log";
+    namespace le = Slic3r::LogExport;
 
-    // 2. Check if log folder exists
+    // 1. The log folder must have something in it.
+    const auto log_folder = boost::filesystem::path(data_dir()) / "log";
     if (!boost::filesystem::exists(log_folder) || boost::filesystem::is_empty(log_folder)) {
         MessageDialog dlg(this, _L("No logs found."), _L("Export Logs"), wxOK | wxICON_INFORMATION);
         dlg.ShowModal();
         return;
     }
 
-    // 3. Show save file dialog
+    // 2. What to export. The default is small enough for a chat attachment.
+    le::Scope scope = le::Scope::LastSession;
+    {
+        wxDialog choice(this, wxID_ANY, _L("Export Logs"));
+        wxArrayString items;
+        items.Add(_L("Last session (recommended, small)"));
+        items.Add(_L("Last 24 hours"));
+        items.Add(_L("All logs (can be large)"));
+        auto* radio = new wxRadioBox(&choice, wxID_ANY, _L("Which logs to export"), wxDefaultPosition, wxDefaultSize, items, 1, wxRA_SPECIFY_COLS);
+        radio->SetSelection(0);
+        auto* hint = new wxStaticText(&choice, wxID_ANY,
+            _L("The ZIP is kept under 9.5 MB so it fits a Discord message. Serial numbers, IP addresses, access codes, tokens, "
+               "e-mail addresses and your user name are masked in the exported copy; your own log files are not changed."));
+        hint->Wrap(FromDIP(420));
+        auto* sizer = new wxBoxSizer(wxVERTICAL);
+        sizer->Add(radio, 0, wxALL | wxEXPAND, FromDIP(12));
+        sizer->Add(hint, 0, wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, FromDIP(12));
+        sizer->Add(choice.CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, FromDIP(12));
+        choice.SetSizerAndFit(sizer);
+        choice.CentreOnParent();
+        if (choice.ShowModal() != wxID_OK)
+            return;
+        switch (radio->GetSelection()) {
+        case 1: scope = le::Scope::Last24h; break;
+        case 2: scope = le::Scope::AllLogs; break;
+        default: scope = le::Scope::LastSession; break;
+        }
+    }
+
+    // 3. Where to save it.
     std::time_t t = std::time(0);
     std::tm* now_time = std::localtime(&t);
     std::stringstream buf;
@@ -5491,78 +5526,72 @@ void MainFrame::export_logs()
     // Write version info and flush to log file before zipping
     GUI_App::log_version_info();
 
-    // 4. Create ZIP file and add all logs
-    try {
-        Zipper zipper(into_u8(zip_path), Zipper::TIGHT_COMPRESSION);
+    // 4. Collect, mask, trim and zip on a worker thread; masking a long log takes a while.
+    le::ExportOptions opt;
+    opt.scope    = scope;
+    opt.zip_path = boost::filesystem::path(into_u8(zip_path));
+    opt.dirs.push_back({log_folder, "log/", false, false});
+    opt.dirs.push_back({boost::filesystem::path(data_dir()) / "plugin_host", "plugin_host/", false, false});
+    opt.dirs.push_back({boost::filesystem::path(data_dir()) / "FlashNetwork", "FlashNetwork/", true, true});
+    opt.extra_files.push_back({boost::filesystem::path(data_dir()) / "go2rtc.yaml", "go2rtc.yaml"});
+    {
+        // Crash dumps are only listed, never packed (they hold process memory and cannot be masked).
+        const boost::filesystem::path exe_dir = boost::filesystem::path(into_u8(wxStandardPaths::Get().GetExecutablePath())).parent_path();
+        opt.crash_dirs.push_back(exe_dir / "crash");
+#ifdef _WIN32
+        if (const char* local = std::getenv("LOCALAPPDATA"); local != nullptr && *local != '\0')
+            opt.crash_dirs.push_back(boost::filesystem::path(local) / SLIC3R_APP_KEY / "reports");
+#endif
+    }
+#ifdef SLIC3R_VERSION
+    opt.app_version = SLIC3R_VERSION;
+#endif
+    opt.user_names.push_back(into_u8(wxGetUserId()));
+    opt.host_names.push_back(into_u8(wxGetHostName()));
+    for (const char* var : {"USERNAME", "USER"})
+        if (const char* v = std::getenv(var); v != nullptr && *v != '\0')
+            opt.user_names.push_back(v);
+    for (const char* var : {"COMPUTERNAME", "HOSTNAME"})
+        if (const char* v = std::getenv(var); v != nullptr && *v != '\0')
+            opt.host_names.push_back(v);
 
-        // Iterate through log directory
-        for (auto& entry : boost::filesystem::directory_iterator(log_folder)) {
-            if (boost::filesystem::is_regular_file(entry.path())) {
-                std::string filename = entry.path().filename().string();
-
-                // Read file content
-                std::ifstream file(entry.path().string(), std::ios::binary);
-                if (!file.is_open()) {
-                    BOOST_LOG_TRIVIAL(warning) << "Failed to open log file: " << entry.path().string();
-                    continue;
-                }
-
-                std::string content((std::istreambuf_iterator<char>(file)),
-                                   std::istreambuf_iterator<char>());
-                file.close();
-
-                // Add to ZIP
-                zipper.add_entry(filename, content.c_str(), content.size());
-            }
+    le::ExportResult result;
+    std::atomic<bool> done{false};
+    std::thread worker([&] {
+        result = le::build_export_zip(opt);
+        done   = true;
+    });
+    {
+        wxProgressDialog progress(_L("Export Logs"), _L("Preparing logs: masking personal data and compressing..."), 100, this,
+                                  wxPD_APP_MODAL | wxPD_AUTO_HIDE);
+        while (!done) {
+            progress.Pulse();
+            wxMilliSleep(60);
         }
+    }
+    worker.join();
 
-        // Ultra: include the FlashNetwork logs (Flashforge device stack) and the
-        // go2rtc relay config so one zip carries everything a report needs.
-        auto add_tree = [&zipper](const boost::filesystem::path& root, const std::string& prefix) {
-            if (!boost::filesystem::exists(root))
-                return;
-            for (auto& entry : boost::filesystem::recursive_directory_iterator(root)) {
-                if (!boost::filesystem::is_regular_file(entry.path()))
-                    continue;
-                if (boost::filesystem::file_size(entry.path()) > 64 * 1024 * 1024)
-                    continue; // don't ship runaway files
-                std::ifstream file(entry.path().string(), std::ios::binary);
-                if (!file.is_open())
-                    continue;
-                std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                const std::string rel = boost::filesystem::relative(entry.path(), root).generic_string();
-                zipper.add_entry(prefix + rel, content.c_str(), content.size());
-            }
-        };
-        add_tree(boost::filesystem::path(data_dir()) / "FlashNetwork", "FlashNetwork/");
-        {
-            const auto go2rtc_cfg = boost::filesystem::path(data_dir()) / "go2rtc.yaml";
-            if (boost::filesystem::exists(go2rtc_cfg)) {
-                std::ifstream file(go2rtc_cfg.string(), std::ios::binary);
-                if (file.is_open()) {
-                    std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                    zipper.add_entry("go2rtc.yaml", content.c_str(), content.size());
-                }
-            }
-        }
-
-        zipper.finalize();
-
-        // 5. Show success message
-        MessageDialog success_dlg(this,
-            _L("Logs exported successfully."),
-            _L("Export Logs"),
-            wxOK | wxICON_INFORMATION);
-        success_dlg.ShowModal();
-
-    } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << "Failed to export logs: " << e.what();
+    // 5. Show the result: size, path and an Open folder button.
+    if (!result.ok) {
+        BOOST_LOG_TRIVIAL(error) << "Failed to export logs: " << result.error;
         MessageDialog error_dlg(this,
-            wxString::Format(_L("Failed to export logs: %s"), e.what()),
+            wxString::Format(_L("Failed to export logs: %s"), from_u8(result.error)),
             _L("Export Logs"),
             wxOK | wxICON_ERROR);
         error_dlg.ShowModal();
+        return;
     }
+
+    const double mb = double(result.zip_size) / (1024.0 * 1024.0);
+    wxString msg = wxString::Format(_L("Logs exported (%s, %.2f MB):\n%s"), from_u8(le::scope_label(scope)), mb, zip_path);
+    if (result.files_trimmed > 0)
+        msg += "\n\n" + _L("Some logs were trimmed to keep the ZIP small; NOTE.txt inside the ZIP says what was cut.");
+    if (result.zip_size > le::kDefaultZipCap)
+        msg += "\n\n" + _L("The ZIP is still larger than 9.5 MB. Choose \"Last session\" or send it by another route.");
+    wxMessageDialog done_dlg(this, msg, _L("Export Logs"), wxYES_NO | wxICON_INFORMATION);
+    done_dlg.SetYesNoLabels(_L("Open folder"), _L("Close"));
+    if (done_dlg.ShowModal() == wxID_YES)
+        desktop_open_any_folder(into_u8(zip_path));
 }
 
 
