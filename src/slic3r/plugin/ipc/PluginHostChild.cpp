@@ -688,7 +688,10 @@ void set_child_diag_log_path(const std::string& path)
 void child_diag(const std::string& msg)
 {
     // After set_child_diag_log_path, stderr is the log file (and CPython fatal/faulthandler).
-    std::fprintf(stderr, "edge-plugin-host: %s\n", msg.c_str());
+    // Milliseconds since the helper started, so a slow step shows.
+    static const auto start = std::chrono::steady_clock::now();
+    const long long   ms    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    std::fprintf(stderr, "edge-plugin-host: [%lld ms] %s\n", ms, msg.c_str());
     std::fflush(stderr);
 }
 
@@ -799,6 +802,7 @@ int run_child(Channel& channel)
     } mux_reset;
     if (!mux.write(hello_ok, k_handshake_timeout_ms, error))
         return 2;
+    child_diag("ready");
 
     for (;;) {
         nlohmann::json msg;
@@ -808,6 +812,7 @@ int run_child(Channel& channel)
             break;
         }
         const std::string type = msg.value("type", std::string());
+        child_diag("request " + type);
         // A slow request is named in the helper log (time from receipt to reply).
         struct SlowRequestNote
         {
@@ -956,9 +961,11 @@ int run_child(Channel& channel)
             break;
     }
 
+    child_diag("stopping");
     PluginManager::instance().shutdown();
     g_mux = nullptr;
     mux.stop();
+    child_diag("stopped");
     g_channel  = nullptr;
     g_io_mutex = nullptr;
     g_next_id  = nullptr;
