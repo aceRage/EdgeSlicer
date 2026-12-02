@@ -5590,15 +5590,30 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         for (const Layer *layer : object->layers())
             for (const LayerRegion *layerm : layer->regions())
                 if (layerm->bed_slab()) {
-                    const PrintRegionConfig &config = layerm->region().config();
-                    note(config.wall_filament.value, layer->print_z);
-                    note(config.outer_wall_filament.value, layer->print_z);
-                    note(config.sparse_infill_filament.value, layer->print_z);
-                    note(config.solid_infill_filament.value, layer->print_z);
+                    // Review N2: the filaments that extrude the slab's bed contact: its walls and its fill, which
+                    // prepare_infill() made bottom surface, so it prints with the bottom surface filament.
+                    note(int(layerm->extruder(frPerimeter)), layer->print_z);
+                    note(int(layerm->extruder(frExternalPerimeter)), layer->print_z);
+                    note(int(layerm->extruder(frSolidInfill, erBottomSurface)), layer->print_z);
                 }
         for (const SupportLayer *layer : object->support_layers())
             if (layer->id() > 0 && layer->base_slab_height > EPSILON && layer->print_z - layer->base_slab_height <= EPSILON)
                 note(object->config().support_filament.value, layer->print_z);
+    }
+    // Review S7: the fans count a filament's slab layers as its first layer. The cooling buffer gets the layer ids
+    // (Layer::id(), as process_layer() hands them on) of every layer up to the slab top.
+    {
+        std::map<unsigned int, std::set<size_t>> fan_first_layer_ids;
+        for (const auto &[filament, top_z] : m_bed_slab_top_z)
+            for (const PrintObject *object : print.objects()) {
+                for (const Layer *layer : object->layers())
+                    if (layer->id() > 0 && layer->print_z <= top_z + EPSILON)
+                        fan_first_layer_ids[filament].insert(layer->id());
+                for (const SupportLayer *layer : object->support_layers())
+                    if (layer->id() > 0 && layer->print_z <= top_z + EPSILON)
+                        fan_first_layer_ids[filament].insert(layer->id());
+            }
+        m_cooling_buffer->set_first_layer_phase_layer_ids(std::move(fan_first_layer_ids));
     }
 
     // Orca: Track brims by instance. When a combined brim is printed, all of

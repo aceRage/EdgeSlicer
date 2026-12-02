@@ -1145,13 +1145,16 @@ std::string CoolingBuffer::apply_layer_cooldown(
     // Bambu Studio 02.09.01.70 (GCodeEditor.cpp): start the part fan this many seconds before an overhang. EDGE: only
     // when the printer's own fan_speedup_time (FanMover) is 0, so the fan command is not moved twice.
     float pre_start_overhang_fan_time = 0.f;
-    auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
+    auto change_extruder_set_fan = [ this, sliced_layer_id = layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
         &overhang_fan_control, &overhang_fan_speed,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
         &ironing_fan_control, &ironing_fan_speed, &pre_start_overhang_fan_time
     ](bool immediately_apply) {
 #define EXTRUDER_CONFIG(OPT) m_config.OPT.get_at(m_current_extruder)
+        // Mixed first slab (review S7, deviates from Bambu Studio): a filament whose bed slab is extruded on this layer
+        // still prints its first layer, so its fans count it as layer 0.
+        const size_t layer_id = this->fan_layer_id(sliced_layer_id);
         float fan_min_speed = get_value_at(m_config, m_config.fan_min_speed, ConfigFlowDomain::Filament, m_current_extruder);
         float fan_speed_new = EXTRUDER_CONFIG(reduce_fan_stop_start_freq) ? fan_min_speed : 0;
         int close_fan_the_first_x_layers = EXTRUDER_CONFIG(close_fan_the_first_x_layers);
