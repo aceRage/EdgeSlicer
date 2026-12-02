@@ -126,6 +126,14 @@ std::vector<fs::path> files_below(const fs::path& dir)
     return out;
 }
 
+// Brings the plugin system up for one test (the idiom of test_plugin_lifecycle.cpp).
+struct ScopedPluginManager
+{
+    ScopedDataDir python_data_dir{"plugin-python"};
+    bool          initialized = PluginManager::instance().initialize();
+    ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
+};
+
 // The two-folder layout every case uses: a data dir with two plugins' storage folders.
 struct Fixture
 {
