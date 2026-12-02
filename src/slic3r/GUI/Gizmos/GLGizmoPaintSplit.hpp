@@ -130,6 +130,17 @@ private:
     float m_skin_smoothing{ 0.75f }; // R2, Advanced "Smooth along the skin": 0..1 (0 = R1)
     float m_cone_deg{ 75.f };        // R3, Advanced "Fused-neighbour cone": degrees, 180 = off (R2's cut)
     bool  m_advanced_open{ false };
+    // R7: the cut style row. Auto is the nearest skin (unchanged for existing users).
+    enum class Style : int { Auto = 0, NearestSkin = 1, Projected = 2 };
+    enum class ProjDir : int { RegionNormal = 0, View = 1, AxisX = 2, AxisY = 3, AxisZ = 4 };
+    Style   m_style{ Style::Auto };
+    ProjDir m_proj_dir{ ProjDir::RegionNormal };
+    Vec3d   m_proj_view{ -Vec3d::UnitZ() }; // the camera's forward when View was chosen or "Use this view" pressed (frozen)
+    float   m_proj_depth{ 2.f };            // mm behind the deepest painted point; 0 = through the part (D10: 2 mm)
+    float   m_proj_smooth{ 1.f };            // mm, the outline's smoothing radius
+    float   m_proj_draft{ 0.f };            // degrees
+    bool    projected() const { return m_style == Style::Projected; }
+    void    freeze_view_direction();
     bool  m_keep_as_parts{ false };
     bool  m_cut_only_painted_part{ false };
 

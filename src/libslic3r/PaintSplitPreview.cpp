@@ -145,15 +145,20 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
     if (!in.claims || !part || !part->ok || comps.empty() || cancel->load())
         return;
 
+    // R7: an external engine computes the nearest skin only; the Projected prism is built here, once (no coarse stage).
+    const bool use_engine = in.engine && in.skin.style == PaintSplitStyle::NearestSkin;
+    const bool projected  = in.skin.style == PaintSplitStyle::Projected;
     // ---- Show cut: coarse, then fine (E6). Each claim with the earlier components excluded, as Apply cuts them.
     for (const bool fine : { false, true }) {
+        if (!fine && projected)
+            continue;
         const auto           t1   = PspClock::now();
         PaintSplitSkinParams base = fine ? in.skin : paint_split_coarse_params(in.skin);
         base.cancel               = cancel.get();
         std::vector<double>                                 secs;
         // The fine claim's key must be Apply's: the cancel pointer is not part of it.
         std::vector<std::shared_ptr<const PaintSplitClaim>> claims =
-            in.engine ? in.engine->claims(*part, *region, comps, base, &secs) : paint_split_builtin_claims(*part, *region, comps, base, &secs);
+            use_engine ? in.engine->claims(*part, *region, comps, base, &secs) : paint_split_builtin_claims(*part, *region, comps, base, &secs);
         if (cancel->load())
             return;
         std::vector<const PaintSplitClaim*> raw;
@@ -171,7 +176,7 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
         r.comps      = comps;
         r.claims     = std::move(claims);
         r.seconds    = psp_secs(t1);
-        r.engine     = in.engine ? in.engine->last_engine() : std::string("built-in");
+        r.engine     = use_engine ? in.engine->last_engine() : std::string("built-in");
         if (fine) {
             r.region_seconds   = secs;
             r.surfaces_seconds = psp_secs(t2);

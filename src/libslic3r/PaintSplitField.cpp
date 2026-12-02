@@ -822,6 +822,9 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     PaintSplitClaim out;
     if (region.error != PaintSplitError::None || comp < 0 || size_t(comp) >= region.num_components() || mesh.indices.empty())
         return out;
+    // R7: the Projected style is a prism, not a field.
+    if (params.style == PaintSplitStyle::Projected)
+        return paint_split_projected_cutter(mesh, region, comp, params);
     const std::atomic<bool>* cancel_flag = params.cancel;
     auto canceled = [cancel_flag]() { return cancel_flag != nullptr && cancel_flag->load(std::memory_order_relaxed); };
     auto stop     = [&out]() {
@@ -1314,6 +1317,13 @@ uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegio
     if (cone)
         for (double v : { p.cone_deg, p.cone_normal_mm, p.cone_ramp })
             h = ps_hash_val(h, v);
+    // R7: the style, hashed only when it is not the nearest skin, so a nearest-skin claim keeps its key.
+    if (p.style != PaintSplitStyle::NearestSkin) {
+        h = ps_hash_val(h, uint32_t(0x5237u)); // the Projected prism's version
+        h = ps_hash_val(h, int(p.style));
+        for (double v : { p.proj_dir.x(), p.proj_dir.y(), p.proj_dir.z(), p.proj_depth, p.proj_smooth, p.proj_draft_deg })
+            h = ps_hash_val(h, v);
+    }
     return h == 0 ? 1 : h;
 }
 

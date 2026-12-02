@@ -60,6 +60,7 @@ const char* paint_split_error_message(PaintSplitError err)
     case PaintSplitError::EmptyPiece: return L("The cut does not reach the selected region.");
     case PaintSplitError::EmptyBody: return L("The piece would take the whole part.");
     case PaintSplitError::VoxelFailed: return L("The cut could not be computed (the region may be too large, or this build has no voxel support).");
+    case PaintSplitError::EdgeOn: return L("The region faces too many ways to be projected along one direction. Pick a direction, or use the Nearest skin style.");
     }
     return "";
 }
@@ -1408,7 +1409,7 @@ PaintSplitPieces paint_split_assign_nearest(const indexed_triangle_set& mesh, co
     if (claim.mesh.indices.empty()) {
         BOOST_LOG_TRIVIAL(error) << "Paint split: the claim is empty (" << claim.stats.cells << " cells, " << claim.stats.samples
                                  << " samples, voxel " << claim.stats.voxel << " mm)";
-        out.error = PaintSplitError::VoxelFailed;
+        out.error = claim.error != PaintSplitError::None ? claim.error : PaintSplitError::VoxelFailed;
         return out;
     }
 
@@ -1463,7 +1464,8 @@ PaintSplitPieces paint_split_assign_nearest(const indexed_triangle_set& mesh, co
         }
         // Marching tetrahedra leave many slivers on a smooth face: collapse what moves the cutter by less than
         // `simplify` (a few microns), so the booleans and the pieces carry far fewer triangles.
-        if (!skin.dense && skin.simplify > 0.) {
+        // R7: a Projected prism is already lean, and collapsing its outline would tilt its straight walls.
+        if (!skin.dense && skin.simplify > 0. && skin.style == PaintSplitStyle::NearestSkin) {
             const auto   t_simplify = PsClock2::now();
             const size_t before     = C.NumTri();
             C                       = C.Simplify(skin.simplify);
@@ -1565,12 +1567,43 @@ PaintSplitSkinParams paint_split_pass_params(const PaintSplitSkinParams& skin, c
 
 std::vector<indexed_triangle_set> paint_split_claim_cut_surfaces(const indexed_triangle_set& mesh,
                                                                  const std::vector<const PaintSplitClaim*>& claims,
-                                                                 const std::atomic<bool>* cancel)
+                                                                 const std::atomic<bool>* cancel, bool exact)
 {
     std::vector<indexed_triangle_set> out(claims.size());
     if (mesh.indices.empty())
         return out;
     auto canceled = [cancel]() { return cancel != nullptr && cancel->load(std::memory_order_relaxed); };
+    // R7: a Projected prism's wall triangles run from outside the part to its floor, so the centroid test below cannot
+    // place them: the walls come from the booleans, as Apply cuts them.
+    exact = exact || std::any_of(claims.begin(), claims.end(), [](const PaintSplitClaim* c) { return c != nullptr && c->stats.proj_outline > 0; });
+    if (exact) {
+        try {
+            manifold::ExecutionContext ctx;
+            Manifold                   rest = ColorSplitDetail::to_manifold64(mesh, ctx);
+            if (rest.Status() != Manifold::Error::NoError || rest.IsEmpty())
+                return out;
+            const uint32_t src_id = uint32_t(rest.OriginalID());
+            for (size_t k = 0; k < claims.size() && !canceled(); ++k) {
+                if (claims[k] == nullptr || claims[k]->mesh.indices.empty())
+                    continue;
+                const Manifold C = ColorSplitDetail::to_manifold64(claims[k]->mesh, ctx);
+                if (C.Status() != Manifold::Error::NoError || C.IsEmpty())
+                    continue;
+                const Manifold       piece = claims[k]->complement ? rest - C : rest ^ C;
+                std::vector<uint8_t> from;
+                const indexed_triangle_set its = ps_export_tagged(piece, src_id, from);
+                out[k].vertices                = its.vertices;
+                for (size_t f = 0; f < its.indices.size(); ++f)
+                    if (!from[f])
+                        out[k].indices.push_back(its.indices[f]);
+                its_compactify_vertices(out[k]);
+                rest = rest - piece;
+            }
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "Paint split: the cut surfaces could not be computed: " << e.what();
+        }
+        return out;
+    }
     const AABBMesh part(mesh);
     // Earlier claims, for "outside every earlier claim" (the complement's inside is its mesh's outside).
     std::vector<std::unique_ptr<AABBMesh>> trees(claims.size());
@@ -1677,7 +1710,7 @@ PaintSplitMultiPieces paint_split_assign_nearest_multi(const indexed_triangle_se
         out.total.mesh += out.times[k].mesh;
         out.total.smooth += out.times[k].smooth;
         if (claims[k]->mesh.indices.empty()) {
-            out.error     = PaintSplitError::VoxelFailed;
+            out.error     = claims[k]->error != PaintSplitError::None ? claims[k]->error : PaintSplitError::VoxelFailed;
             out.bad_index = int(k);
             return out;
         }
@@ -1705,7 +1738,7 @@ PaintSplitMultiPieces paint_split_assign_nearest_multi(const indexed_triangle_se
                     C[k] = ColorSplitDetail::to_manifold64(claims[k]->mesh, lctx);
                     if (C[k].Status() != Manifold::Error::NoError || C[k].IsEmpty())
                         bad[k] = 1;
-                    else if (!skin.dense && skin.simplify > 0.)
+                    else if (!skin.dense && skin.simplify > 0. && skin.style == PaintSplitStyle::NearestSkin) // R7: keep a prism's walls straight
                         C[k] = C[k].Simplify(skin.simplify);
                 } catch (...) {
                     bad[k] = 1;
