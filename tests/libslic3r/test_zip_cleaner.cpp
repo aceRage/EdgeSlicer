@@ -127,6 +127,41 @@ TEST_CASE("cleaner removes recorded sessions older than the limit only", "[ZipCl
     CHECK(fs::exists(t.root / ZipWorkDir::marker_name()));
 }
 
+TEST_CASE("cleaner size cap removes the oldest trusted sessions until the root fits", "[ZipClean]")
+{
+    TempRoot          t;
+    const std::time_t now = 2000000000;
+    auto big = [&](const std::string& name, std::time_t age_days, const std::string& id = ID) {
+        const fs::path s = make_session(t.root, name, now, age_days, id);
+        write_file(s / "big.bin", std::string(100000, 'x'));
+        return s;
+    };
+    const fs::path oldest  = big("a_20261001-000000", 4);
+    const fs::path in_use  = big("b_20261002-000000", 3);
+    const fs::path foreign = big("c_20261003-000000", 3, "ffffffffffffffffffffffffffffffff");
+    const fs::path middle  = big("d_20261004-000000", 2);
+    const fs::path newest  = big("e_20261005-000000", 1);
+    const fs::path future  = big("f_20261006-000000", 0); // made at the pass's own moment: never removed
+
+    ZipWorkCleaner::Options o = options(t.root, now, 30);
+    o.in_use                  = {in_use / "big.bin"};
+    o.max_total_bytes         = 450000; // six sessions of ~100 KB: two must go
+    const ZipWorkCleaner::Result r = ZipWorkCleaner::clean(o);
+    CHECK(r.removed == 2);
+    CHECK(r.removed_for_size == 2);
+    CHECK_FALSE(fs::exists(oldest));
+    CHECK_FALSE(fs::exists(middle));
+    CHECK(fs::exists(in_use / "big.bin"));
+    CHECK(fs::exists(foreign / "big.bin"));
+    CHECK(fs::exists(newest / "big.bin"));
+    CHECK(fs::exists(future / "big.bin"));
+    CHECK(ZipWorkCleaner::usage(t.root).bytes <= 450000);
+
+    // No cap: nothing young is touched.
+    o.max_total_bytes = 0;
+    CHECK(ZipWorkCleaner::clean(o).removed == 0);
+}
+
 TEST_CASE("cleaner trusts only this install's records in the root index", "[ZipClean]")
 {
     TempRoot          t;

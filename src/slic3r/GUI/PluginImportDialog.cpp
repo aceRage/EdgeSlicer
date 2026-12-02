@@ -6,8 +6,11 @@
 #include "MainFrame.hpp"
 #include "NotificationManager.hpp"
 #include "Plater.hpp"
+#include "PluginImportCleanup.hpp"
 
+#include <libslic3r/AppConfig.hpp>
 #include <libslic3r/CustomModels.hpp>
+#include <libslic3r/ZipWorkCleaner.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/host/PluginHostUiMarshal.hpp>
 
@@ -140,6 +143,9 @@ public:
             return {};
         return plugin_host::run_on_ui_blocking([]() {
             pi::UiState s;
+            // Session records name this install (the ZIP work folder's id), before any commit.
+            if (wxGetApp().app_config != nullptr)
+                pi::set_install_id(wxGetApp().app_config->get(ZIP_WORK_INSTALL_ID_KEY));
             Plater*     plater = wxGetApp().plater();
             s.has_plater       = plater != nullptr;
             if (plater != nullptr)
@@ -251,6 +257,8 @@ public:
                         });
                 }
             }
+            // Keep the imports folder within its age and size limits (on the worker thread).
+            PluginImportCleanup::start(PluginImportCleanup::Mode::Auto);
             return {loaded, loaded ? std::string() : std::string("nothing was loaded")};
         });
         error = result.second;

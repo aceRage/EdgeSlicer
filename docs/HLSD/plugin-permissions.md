@@ -194,6 +194,12 @@ plugin's storage folder to the plate (Edge extension, tests/design_plugin_downlo
   `PermissionError` without a dialog until "Ask before imports".
 - Refused (`PermissionError`) while the plugin loads, in a slicing step, without a plate,
   in preview mode, when EdgeSlicer's window is hidden, or while another dialog stays open.
+- Kept imports are cleaned like the ZIP work folder: only sessions EdgeSlicer recorded
+  (index record with this install's id), never through a link, never a file on the plate;
+  after 30 days by default (Preferences), and the oldest first once a plugin's imports pass
+  2 GiB. The plugin card offers "Open imports folder" and "Clear plugin data" (the storage
+  folder's size; the helper is stopped first, links are removed as links). Deleting a plugin
+  offers to remove its storage folder and its imports, and forgets its import decision.
 
 ### Denied paths
 

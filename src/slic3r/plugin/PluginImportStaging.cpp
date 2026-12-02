@@ -366,6 +366,12 @@ void remove_file_quietly(const fs::path& p)
     fs::remove(p, ec);
 }
 
+std::string& stored_install_id()
+{
+    static std::string id;
+    return id;
+}
+
 } // namespace
 
 const Limits& limits()
@@ -689,6 +695,15 @@ bool commit_batch(const StageResult&     result,
     }
     if (!ZipWorkDir::create_session(dir, fs::path("import"), session_dir, error))
         return false;
+    // The cleaner only ever removes a session with this install's record (written by EdgeSlicer,
+    // in the plugin folder's index, which the plugin cannot reach).
+    if (const std::string id = install_id(); !id.empty()) {
+        std::string rec_error;
+        if (!ZipWorkCleaner::write_session_record(dir, session_dir, id, rec_error))
+            BOOST_LOG_TRIVIAL(warning) << "plugin import: no clean-up record for " << session_dir.filename().string() << ": " << rec_error;
+    } else {
+        BOOST_LOG_TRIVIAL(warning) << "plugin import: no install id, so this import is not cleaned automatically";
+    }
     for (const StagedFile& f : result.files) {
         std::string               name = f.name;
         fs::path                  dest;
@@ -765,6 +780,105 @@ void ImportGate::reset_for_testing()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_state.clear();
+}
+
+void set_install_id(const std::string& id)
+{
+    std::lock_guard<std::mutex> lock(settings_mutex());
+    stored_install_id() = id;
+}
+
+std::string install_id()
+{
+    std::lock_guard<std::mutex> lock(settings_mutex());
+    return stored_install_id();
+}
+
+CleanResult clean_imports(const CleanOptions& options)
+{
+    CleanResult    out;
+    const fs::path root = imports_root();
+    const std::string id = install_id();
+    if (root.empty() || id.empty())
+        return out;
+    boost::system::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(root, ec)) || ZipWorkCleaner::is_link_or_reparse(root))
+        return out;
+    std::vector<fs::path> plugin_dirs;
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path p = it->path();
+        if (!is_valid_plugin_id(p.filename().string()) || ZipWorkCleaner::is_link_or_reparse(p) ||
+            !fs::is_directory(fs::symlink_status(p, ec)))
+            continue;
+        plugin_dirs.push_back(p);
+    }
+    for (const fs::path& dir : plugin_dirs) {
+        if (options.cancelled && options.cancelled())
+            break;
+        ZipWorkCleaner::Options o;
+        o.root            = dir;
+        o.install_id      = id;
+        o.max_age_days    = options.max_age_days;
+        o.now             = options.now;
+        o.in_use          = options.in_use;
+        o.cancelled       = options.cancelled;
+        o.max_total_bytes = options.max_bytes_per_plugin > 0 ? options.max_bytes_per_plugin : limits().max_kept_bytes;
+        const ZipWorkCleaner::Result r = ZipWorkCleaner::clean(o);
+        out.removed += r.removed;
+        out.removed_for_size += r.removed_for_size;
+        out.kept += r.kept_young + r.kept_in_use;
+        out.failed += r.failed;
+        out.bytes_freed += r.bytes_freed;
+    }
+    if (out.removed > 0 || out.failed > 0)
+        BOOST_LOG_TRIVIAL(info) << "plugin imports clean-up: removed " << out.removed << " session(s) (" << out.removed_for_size
+                                << " for size), " << out.bytes_freed << " bytes; " << out.failed << " failed";
+    return out;
+}
+
+std::uint64_t folder_bytes(const fs::path& dir, const std::function<bool()>& cancelled)
+{
+    return ZipWorkCleaner::usage(dir, cancelled).bytes;
+}
+
+bool clear_storage(const fs::path& storage_dir, std::size_t& removed, std::string& error)
+{
+    removed = 0;
+    boost::system::error_code ec;
+    const fs::file_status     st = fs::symlink_status(storage_dir, ec);
+    if (ec || !fs::exists(st))
+        return true; // nothing stored yet
+    if (!storage_dir.is_absolute() || ZipWorkCleaner::is_link_or_reparse(storage_dir) || !fs::is_directory(st)) {
+        error = "the plugin's storage folder is not a plain folder";
+        return false;
+    }
+    std::vector<fs::path> children;
+    for (fs::directory_iterator it(storage_dir, ec), end; !ec && it != end; it.increment(ec))
+        children.push_back(it->path());
+    for (const fs::path& c : children)
+        remove_no_follow(c, removed);
+    if (!fs::is_empty(storage_dir, ec) || ec) {
+        error = "some files could not be removed (in use?)";
+        return false;
+    }
+    return true;
+}
+
+bool remove_plugin_imports(const std::string& plugin_key, std::string& error)
+{
+    const fs::path dir = plugin_imports_dir(plugin_key);
+    if (dir.empty()) {
+        error = "invalid plugin key";
+        return false;
+    }
+    std::size_t removed = 0;
+    remove_no_follow(dir, removed);
+    boost::system::error_code ec;
+    if (fs::exists(fs::symlink_status(dir, ec))) {
+        error = "some imported files could not be removed (in use?)";
+        return false;
+    }
+    return true;
 }
 
 }} // namespace Slic3r::plugin_import

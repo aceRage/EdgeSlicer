@@ -37,6 +37,9 @@
 #include "HomePanel.hpp"
 #include "HomeVaults.hpp"
 #include "ZipCleanup.hpp"
+#ifdef EDGE_PYTHON_PLUGINS
+#include "PluginImportCleanup.hpp"
+#endif
 #include "format.hpp"
 #include "libslic3r/ZipOpen.hpp"
 #include "libslic3r/ZipWorkCleaner.hpp"
@@ -1030,6 +1033,92 @@ wxWindow *PreferencesDialog::create_item_zip_work_folder(wxWindow *parent, wxStr
     ZipCleanup::start(ZipCleanup::Mode::UsageOnly);
     return item_panel;
 }
+
+#ifdef EDGE_PYTHON_PLUGINS
+// Plugin imports (tests/design_plugin_downloads.md PR 3): files plugins added to the plate are kept
+// in <cache>/EdgeSlicer/PluginImports for Reload from disk. Same shape as the ZIP row above; the
+// size comes from the clean-up worker.
+wxWindow *PreferencesDialog::create_item_plugin_imports_folder(wxWindow *parent, wxString tooltip)
+{
+    auto item_panel = new wxWindow(parent, wxID_ANY);
+    item_panel->SetBackgroundColour(*wxWHITE);
+    wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+    wxBoxSizer *row   = new wxBoxSizer(wxHORIZONTAL);
+
+    row->Add(0, 0, 0, wxEXPAND | wxLEFT, 23);
+    auto label = new wxStaticText(item_panel, wxID_ANY, _L("Files from plugins"));
+    label->SetForegroundColour(DESIGN_GRAY900_COLOR);
+    label->SetFont(::Label::Body_13);
+    label->SetToolTip(tooltip);
+    label->Wrap(-1);
+
+    const wxString root = from_path(plugin_import::imports_root());
+    auto path_text = new wxStaticText(item_panel, wxID_ANY, root, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_MIDDLE);
+    path_text->SetForegroundColour(DESIGN_GRAY600_COLOR);
+    path_text->SetFont(::Label::Body_13);
+    path_text->SetToolTip(root);
+
+    auto open = new Button(item_panel, _L("Open folder"));
+    open->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+    open->Bind(wxEVT_BUTTON, [](wxCommandEvent &e) {
+        const boost::filesystem::path dir = plugin_import::imports_root();
+        boost::system::error_code     ec;
+        boost::filesystem::create_directories(dir, ec);
+        desktop_open_folder(into_u8(from_path(dir)));
+        e.Skip();
+    });
+
+    auto clean = new Button(item_panel, _L("Clean now"));
+    clean->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+    clean->SetToolTip(_L("Delete every file plugins added except the ones the objects on the plate use."));
+
+    row->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    row->Add(path_text, 1, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
+    row->Add(open, 0, wxALL, FromDIP(5));
+    row->Add(clean, 0, wxALL, FromDIP(5));
+
+    wxBoxSizer *size_row = new wxBoxSizer(wxHORIZONTAL);
+    size_row->Add(0, 0, 0, wxEXPAND | wxLEFT, 23);
+    auto size_text = new wxStaticText(item_panel, wxID_ANY, _L("Size: calculating..."));
+    size_text->SetForegroundColour(DESIGN_GRAY600_COLOR);
+    size_text->SetFont(::Label::Body_13);
+    size_row->Add(size_text, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+
+    outer->Add(row, 0, wxEXPAND);
+    outer->Add(size_row, 0, wxEXPAND);
+    item_panel->SetSizer(outer);
+    item_panel->Layout();
+
+    const int listener = PluginImportCleanup::add_listener(
+        [size_text, item_panel](const PluginImportCleanup::Usage &usage, const plugin_import::CleanResult *result) {
+            wxString text = format_wxstr(_L("Size: %1%"), format_zip_size(usage.imports_bytes));
+            if (result != nullptr)
+                text += " - " + format_wxstr(_L("%1% removed, %2% kept"), result->removed, result->kept + result->failed);
+            size_text->SetLabelText(text);
+            item_panel->Layout();
+        });
+    item_panel->Bind(wxEVT_DESTROY, [item_panel, listener](wxWindowDestroyEvent &e) {
+        if (e.GetEventObject() == item_panel)
+            PluginImportCleanup::remove_listener(listener);
+        e.Skip();
+    });
+
+    clean->Bind(wxEVT_BUTTON, [this, size_text](wxCommandEvent &e) {
+        MessageDialog dlg(this,
+                          _L("Delete all files plugins added to the plate? Files the objects on the plate came from are kept. "
+                             "Objects already on the plate and saved projects are not affected."),
+                          _L("Clean now"), wxYES_NO | wxICON_QUESTION);
+        if (dlg.ShowModal() == wxID_YES) {
+            size_text->SetLabelText(_L("Cleaning..."));
+            PluginImportCleanup::start(PluginImportCleanup::Mode::Now);
+        }
+        e.Skip();
+    });
+
+    PluginImportCleanup::start(PluginImportCleanup::Mode::UsageOnly);
+    return item_panel;
+}
+#endif
 
 // Ultra (G-code archive): how many sends to keep. Digits only, and clamped to 1..10000 when the
 // field is left, so a stray value never makes the archive grow without bound or delete everything.
@@ -2668,6 +2757,21 @@ wxWindow* PreferencesDialog::create_page_projects()
         [this](wxString value) {
             app_config->set(ZIP_WORK_CLEANUP_DAYS_KEY, std::to_string(zip_cleanup_days_from_value(into_u8(value))));
         }), true);
+#ifdef EDGE_PYTHON_PLUGINS
+    // Plugin imports (PR 3): kept for Reload from disk, cleaned like the ZIP work folder.
+    PluginImportCleanup::ensure_defaults(app_config);
+    add_row(sec, create_item_plugin_imports_folder(row(sec),
+        _L("Where files a plugin adds to the plate are kept, so Reload from disk works. Plugins cannot read or change this folder.")));
+    add_row(sec, create_item_checkbox(_L("Delete files from plugins automatically"), row(sec),
+        _L("When this is on, files plugins added are deleted in the background after the number of days below, and the "
+           "oldest go first once a plugin's files pass 2 GB. Files the objects on the plate came from are never deleted."),
+        50, PluginImportCleanup::CLEANUP_KEY));
+    add_row(sec, create_item_input(_L("Delete after"), _L("days"), row(sec),
+        _L("How old a plugin's files must be before they are deleted automatically (1 to 3650 days)."), PluginImportCleanup::CLEANUP_DAYS_KEY,
+        [this](wxString value) {
+            app_config->set(PluginImportCleanup::CLEANUP_DAYS_KEY, std::to_string(zip_cleanup_days_from_value(into_u8(value))));
+        }), true);
+#endif
 
 #ifdef _WIN32
     sec = begin_section(page, "projects.associations", _L("Associate files to EdgeSlicer"));
