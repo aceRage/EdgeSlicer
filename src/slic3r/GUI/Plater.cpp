@@ -267,6 +267,7 @@
 #include "SnapmakerLan.hpp"
 #include "../Utils/MultiAceSend.hpp"
 #include "../Utils/MultiAceLoadout.hpp"
+#include "../Utils/MultiAceDevice.hpp"
 #include "PrinterWebView.hpp"
 #include "PrintHostDialogs.hpp"
 #include "PlateSettingsDialog.hpp"
@@ -2430,6 +2431,23 @@ static std::vector<std::string> multiace_address_sources(const std::vector<Print
         if (const auto* own_host = printer_config->option<ConfigOptionString>("print_host"))
             sources.push_back(own_host->value);
     return sources;
+}
+
+// U1 multiACE step 4: multiACE's preflight page in the Device tab's multiACE preflight tab, with the Device tab brought
+// to the front. Without a Device tab to show it in, the page goes to the web browser instead: loading it in a view nobody
+// sees would take the waiting file out of multiACE's inbox. `reload` as PrinterWebView::open_multiace_preflight.
+static void open_multiace_preflight_in_app(const std::string& page_url, bool reload)
+{
+    MainFrame* mf  = wxGetApp().mainframe;
+    const int  idx = (mf != nullptr && mf->m_printer_view != nullptr && mf->m_tabpanel != nullptr) ?
+                         mf->m_tabpanel->FindPage(mf->m_printer_view) :
+                         wxNOT_FOUND;
+    if (idx == wxNOT_FOUND) {
+        wxLaunchDefaultBrowser(wxString::FromUTF8(page_url.c_str()));
+        return;
+    }
+    mf->m_tabpanel->SetSelection(idx);
+    mf->m_printer_view->open_multiace_preflight(page_url, reload);
 }
 
 // A Creality K1/K2/SPARKX preset (CrealityPrintModel::preset_model_may_have_cfs). The saved-device
@@ -4604,6 +4622,21 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
                 p->combo_printer->set_show_connection_button(true);
             }
         }
+    }
+
+    // U1 multiACE (docs/wiki/U1-multiACE.md, steps 4-5): the Device tab's multiACE and multiACE preflight tabs, for a
+    // preset with multiACE virtual tools only. Their address list is the one Send to / Read from multiACE start with.
+    if (p_mainframe->m_printer_view) {
+        const bool multiace = has_virtual_tools(cfg);
+        std::vector<std::string> addresses;
+        if (multiace) {
+            std::vector<PrintHostDevices::Device> model_devices;
+            try {
+                model_devices = PrintHostDevices::devices(PrintHostDevices::current_model_key(preset_bundle));
+            } catch (...) {}
+            addresses = MultiAce::address_candidates(multiace_address_sources(model_devices, &cfg));
+        }
+        p_mainframe->m_printer_view->set_multiace(multiace, addresses);
     }
 
     if (cfg.opt_bool("pellet_modded_printer")) {
@@ -28274,14 +28307,24 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
             app_cfg->set("multiace", "host", mdlg.address());
             auto host = std::make_unique<MultiAce::Host>(mdlg.origin());
             // Called on the queue's thread once multiACE took the file.
+            // Step 4: the preflight opens inside EdgeSlicer (the Device tab's multiACE preflight tab) by itself, unless
+            // [multiace] open_preflight_after_send is "0"; the notice's link brings it back. Nothing prints until the
+            // person starts it in multiACE's page.
             host->on_accepted = [](const wxString& text, const std::string& page_url) {
                 const std::string text_u8 = into_u8(text);
                 wxGetApp().CallAfter([text_u8, page_url]() {
+                    const bool auto_open = MultiAce::open_preflight_after_send(wxGetApp().app_config->get("multiace", "open_preflight_after_send"));
+                    if (auto_open)
+                        open_multiace_preflight_in_app(page_url, true);
                     if (NotificationManager* nm = wxGetApp().notification_manager())
                         nm->push_notification(NotificationType::CustomNotification,
                                               NotificationManager::NotificationLevel::RegularNotificationLevel, text_u8,
-                                              into_u8(_L("Open multiACE preflight")), [page_url](wxEvtHandler*) {
-                                                  wxLaunchDefaultBrowser(wxString::FromUTF8(page_url.c_str()));
+                                              into_u8(_L("Open multiACE preflight")),
+                                              [page_url, first = std::make_shared<bool>(!auto_open)](wxEvtHandler*) {
+                                                  // Already open: just show it again (a reload would lose the preflight
+                                                  // in progress). Not opened yet: load it now for this file, once.
+                                                  open_multiace_preflight_in_app(page_url, *first);
+                                                  *first = false;
                                                   return false;
                                               });
                 });

@@ -33,11 +33,36 @@ EdgeSlicer is not tested or supported by the multiACE author. multiACE is separa
 5. **Send the file:** press *Print* (or *Send*). For this profile EdgeSlicer opens **Send to multiACE**:
    - **Printer address**: the printer's IP address or host name. EdgeSlicer fills in the address you used last time, the U1 the Device tab is connected to, or a U1 from the printer list; pick another one from the list or type it. A cloud address is refused (multiACE is reached on your network only). No password or key is sent.
    - **File name**: always a `.gcode` name.
-   - **Send to multiACE** puts the plate's G-code, as sliced, in multiACE's inbox on the printer. When it is accepted EdgeSlicer shows a notice with the link **Open multiACE preflight** (`http://<printer address>/multiace/`). There multiACE matches the filaments to the loaded spools, plans the swaps and starts the print once you confirm it. Nothing prints before that.
+   - **Send to multiACE** puts the plate's G-code, as sliced, in multiACE's inbox on the printer. When it is accepted EdgeSlicer **switches to the Device tab and opens multiACE's preflight there** (the *multiACE preflight* tab, the page `http://<printer address>/multiace/`), and shows a notice whose link **Open multiACE preflight** brings you back to it. In the preflight multiACE matches the filaments to the loaded spools, plans the swaps and starts the print once you confirm it. Nothing prints before that. See *The multiACE tabs in the Device tab* below.
    - multiACE keeps **one file waiting** at a time: the newest upload replaces any file that is still waiting (the dialog says so in one line). If you close the preflight without printing, send the plate again.
    - **Send all plates** sends the current plate only, for the same reason.
    - **Snapmaker print dialog** opens the normal Snapmaker send instead. It maps filaments to the four toolheads only and skips multiACE's preflight, so use it for plates that use T0 - T3 only, or a U1 without multiACE.
    - Without EdgeSlicer's send you can still **Export G-code** and upload the file in the multiACE web page yourself. Always use the file as EdgeSlicer exported it, not a file multiACE has already processed.
+
+## The multiACE tabs in the Device tab
+
+With *Snapmaker U1 (0.4 nozzle) multiACE* selected, the Device tab has two more tabs in the bar above the printer's page, next to *Printer page* and *Storage*:
+
+### multiACE
+
+What multiACE on the printer reports, read only (EdgeSlicer sends only read requests; nothing on the printer changes):
+
+- **Printer address**: the same address *Send to multiACE* and *Read from multiACE* use (the last one you used comes first). Pick another one or type it and press Enter.
+- **Inbox line**: *Waiting for the preflight: <file>* when a sent file waits in multiACE's inbox, *No file is waiting* otherwise. **Open preflight** opens the next tab.
+- **Heads**: each head with its nozzle size and what feeds it: *slot N of any unit* (multi mode), *unit N* (head mode), *side feeder* or *fed by hand* with its colour, and the slot it holds now when the printer says so.
+- **Units**: one card per changer unit (up to 4): connected or not, humidity (ACE 2 units), and its four slots with colour swatch, material, brand, how the spool is known (*RFID tag*, *set on the printer*, or *from an earlier print (not checked)*, shown with a light frame) and the printer's status word. Each slot also names its tool in the profile (unit 1 slot 1 = T4 ... unit 4 slot 4 = T19).
+- Numbers are shown as the printer's own screen shows them (multiACE's display setting, usually starting at 1).
+- The tab reads the printer when you open it and every 10 seconds while it is on screen; **Refresh** reads at once. Nothing is read while the tab is not on screen.
+
+### multiACE preflight
+
+multiACE's own preflight page (`http://<printer address>/multiace/`), shown inside EdgeSlicer. There multiACE matches the filaments to the loaded spools, plans the swaps and starts the print once you confirm it. EdgeSlicer never starts a print itself.
+
+- **After a successful Send to multiACE, EdgeSlicer switches to the Device tab and opens the preflight here by itself.** The notice *Open multiACE preflight* brings you back to it.
+- Opening the preflight takes the waiting file out of multiACE's inbox (multiACE delivers it once). EdgeSlicer therefore loads the page only after a send, on *Open preflight* and on **Reload**; switching tabs does not reload it.
+- **Open in browser** opens the same page in your web browser.
+- To stop the preflight opening by itself, close EdgeSlicer and add `"open_preflight_after_send": "0"` to the `"multiace"` section of EdgeSlicer's settings file (EdgeSlicer.conf, the section that also holds the remembered `"host"`). The notice link and the tabs still work.
+- The page is multiACE's own and comes from the printer; EdgeSlicer gives it no access to the app.
 
 ## Read the loaded spools from multiACE
 

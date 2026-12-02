@@ -1082,7 +1082,8 @@ set(_edge_plugin_resource_excludes)
 if (NOT EDGE_PYTHON_PLUGINS)
     set(_edge_plugin_resource_excludes
         REGEX "/resources/python_plugins(/.*)?$" EXCLUDE
-        REGEX "/resources/web/dialog/PluginsInspector(/.*)?$" EXCLUDE)
+        REGEX "/resources/web/dialog/PluginsInspector(/.*)?$" EXCLUDE
+        REGEX "/resources/web/dialog/PluginsConfig(/.*)?$" EXCLUDE)
 endif ()
 
 # Resources install target, configure fhs.hpp on UNIX

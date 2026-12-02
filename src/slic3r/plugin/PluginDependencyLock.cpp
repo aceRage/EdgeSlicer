@@ -6,6 +6,7 @@
 #include <slic3r/GUI/MsgDialog.hpp>
 #include <slic3r/GUI/format.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
+#include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PluginLoader.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
@@ -393,7 +394,7 @@ bool lock_from_json(const std::string& text, DependencyLock& out, std::string& e
     return true;
 }
 
-fs::path lock_dir() { return fs::path(data_dir()) / "orca_plugins" / "dependency_locks"; }
+fs::path lock_dir() { return fs::path(data_dir()) / "orca_plugins" / PLUGIN_DEPENDENCY_LOCKS_DIR; }
 
 fs::path lock_path(const std::string& plugin_key) { return lock_dir() / (file_stem_for(plugin_key) + ".json"); }
 

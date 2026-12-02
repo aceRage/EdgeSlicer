@@ -63,6 +63,7 @@
 #include "Notebook.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginWarnings.hpp"
+#include "slic3r/plugin/PluginConfig.hpp"
 #endif
 
 #include "Widgets/Label.hpp"
@@ -2687,8 +2688,17 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 #ifdef EDGE_PYTHON_PLUGINS
     // A plugin picker changed (e.g. slicing_pipeline_plugin): keep this preset's "plugins" manifest
     // in step now, so slicing without saving finds the resolved "name;uuid;capability" reference.
-    if (const ConfigOptionDef* opt_def = m_config->def()->get(opt_key); opt_def != nullptr && opt_def->is_plugin_backed())
+    // Also drop override entries for a capability the change stopped naming, so a saved preset
+    // never carries configuration for a plugin it no longer uses, and tell the Configure button
+    // (a separate field with its own copy of the value). As Orca 2.5's Tab::on_value_change.
+    if (const ConfigOptionDef* opt_def = m_config->def()->get(opt_key); opt_def != nullptr && opt_def->is_plugin_backed()) {
         m_config->update_plugin_manifest();
+        const std::string overrides_key = Preset::plugin_overrides_key(m_type);
+        if (m_config->has(overrides_key) && prune_stale_plugin_overrides(*m_config, overrides_key)) {
+            if (Field* overrides_field = get_field(overrides_key))
+                overrides_field->set_value(boost::any(m_config->opt_string(overrides_key)), false);
+        }
+    }
 #endif
 
     // EdgeSlicer, Fine detail (D1): choosing Balanced / Fine text writes its values into the raw keys, editing a raw
@@ -4328,6 +4338,13 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         option = optgroup->get_option("slicing_pipeline_plugin");
         option.opt.full_width = true;
         optgroup->append_single_option_line(option);
+
+        // Orca 2.5: Configure... opens the per-preset configuration of the pipeline plugins picked
+        // above (print_plugin_config_overrides), falling back to each one's global configuration
+        // (Home > Plugins > Config). Its own group: the one above hides its labels, and this row
+        // needs its label and revert arrow.
+        optgroup = page->new_optgroup(L("Plugin Configuration"), L"param_gcode");
+        optgroup->append_single_option_line("print_plugin_config_overrides");
 #endif
 
         optgroup = page->new_optgroup(L("Notes"), "note", 0);

@@ -13,6 +13,7 @@
 #include "slic3r/plugin/PluginDescriptor.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/plugin/PythonPluginInterface.hpp"
+#include "slic3r/plugin/host/PluginHostUi.hpp"
 
 #include <boost/log/trivial.hpp>
 
@@ -51,18 +52,24 @@ PluginsInspectorDialog::Tab inspector_tab_from_command(const std::string& comman
     return PluginsInspectorDialog::Tab::Permissions;
 }
 
-void PluginsInspectorDialog::show_for(wxWindow* parent, const std::string& plugin_key, Tab tab)
+void PluginsInspectorDialog::show_for(wxWindow* parent, const std::string& plugin_key, Tab tab, const std::string& capability_name,
+                                      const std::string& capability_type)
 {
     if (plugin_key.empty())
         return;
+    nlohmann::json select;
+    if (!capability_name.empty())
+        select = {{"name", capability_name}, {"type", capability_type}};
     if (s_live != nullptr) {
-        s_live->m_plugin_key = plugin_key;
-        s_live->m_tab        = tab;
+        s_live->m_plugin_key        = plugin_key;
+        s_live->m_tab               = tab;
+        s_live->m_select_capability = std::move(select);
         s_live->reload();
         s_live->Raise();
         return;
     }
     auto* dialog = new PluginsInspectorDialog(parent, plugin_key, tab);
+    dialog->m_select_capability = std::move(select);
     dialog->Show();
 }
 
@@ -136,6 +143,10 @@ void PluginsInspectorDialog::send_plugin()
     nlohmann::json   payload;
     payload["command"] = "inspector_plugin";
     payload["tab"]     = m_tab == Tab::Configure ? "config" : "permissions";
+    if (!m_select_capability.is_null()) {
+        payload["capability"] = m_select_capability;
+        m_select_capability   = nlohmann::json();
+    }
     if (PluginManager::instance().try_get_plugin_descriptor(m_plugin_key, descriptor)) {
         SetTitle(wxString::Format(_L("Plugin: %s"), from_u8(descriptor.name.empty() ? descriptor.plugin_key : descriptor.name)));
         payload["data"] = build_inspector_plugin_payload(descriptor);
@@ -209,11 +220,18 @@ void PluginsInspectorDialog::handle_config(const nlohmann::json& payload)
         show_status(_L("This capability is no longer available."), "warn");
         return;
     }
-    if (command == "plugin_config_get" || command == "capability_config_get")
-        send_json(PluginConfig::get_config_response(id));
-    else if (command == "plugin_config_save" || command == "capability_config_save")
-        send_json(PluginConfig::save_config_response(id, payload.contains("config") ? payload.at("config") : nlohmann::json::object()));
-    else if (command == "plugin_config_restore" || command == "capability_config_restore")
+    if (command == "plugin_config_get" || command == "capability_config_get") {
+        nlohmann::json response = PluginConfig::get_config_response(id);
+        response["theme"]        = PluginHostUi::config_page_theme();
+        send_json(response);
+    } else if (command == "plugin_config_save" || command == "capability_config_save") {
+        const nlohmann::json response = PluginConfig::save_config_response(id, payload.contains("config") ? payload.at("config") :
+                                                                                                          nlohmann::json::object());
+        if (!response.value("ok", false))
+            BOOST_LOG_TRIVIAL(warning) << "Plugin config not saved for " << id.plugin_key << " / " << id.name << ": "
+                                       << response.value("error", std::string());
+        send_json(response);
+    } else if (command == "plugin_config_restore" || command == "capability_config_restore")
         send_json(PluginConfig::restore_config_response(id));
 }
 

@@ -1540,6 +1540,19 @@
       }));
       lab.appendChild(cb);
       lab.appendChild(el('span', '', (cap.type ? cap.type + ': ' : '') + (cap.name || '')));
+      // Orca 2.5 Plugins > Config > <capability>: the capability's own config page (or the JSON
+      // editor), saved as its global defaults. Loaded capabilities only (the type is known then).
+      if (p.loaded && cap.type && cap.name) {
+        const cfg = el('button', 'btn plug-cap-config', t('plugin_config', 'Config'));
+        cfg.type = 'button';
+        cfg.title = t('plugin_config_tip', "Open this capability's configuration");
+        cfg.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          post('plugin_configure', { key: p.plugin_key, name: cap.name, type: cap.type });
+        });
+        lab.appendChild(cfg);
+      }
       meta.appendChild(lab);
     }
 

@@ -123,6 +123,9 @@ std::function<void()> make_close_adapter(const CallablePtr& holder)
     };
 }
 
+std::mutex                     g_notification_sink_mutex;
+PluginHostUi::NotificationSink g_notification_sink;
+
 // Every window, progress dialog and notification a plugin owns, in EdgeSlicer. A hosted entry
 // (opened for a plugin that runs in edge-plugin-host) also remembers which helper process opened
 // it, so its events go back to that helper only.
@@ -254,7 +257,56 @@ public:
         return callbacks;
     }
 
+    // Notifications with an action whose click has not reached the helper yet (PluginHostUi.hpp).
+    void add_pending_click(int id, const std::string& plugin_key, std::uint64_t generation)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        m_clicks[id] = PendingClick{plugin_key, generation, std::chrono::steady_clock::now() + k_pending_click_park};
+    }
+    void clear_pending_click(int id)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        m_clicks.erase(id);
+    }
+    std::size_t pending_click_count(const std::string& plugin_key)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        const auto                  now = std::chrono::steady_clock::now();
+        std::size_t                 n   = 0;
+        for (auto it = m_clicks.begin(); it != m_clicks.end();) {
+            if (it->second.expires <= now) {
+                it = m_clicks.erase(it);
+                continue;
+            }
+            if (it->second.plugin_key == plugin_key)
+                ++n;
+            ++it;
+        }
+        return n;
+    }
+    // A stopped helper's clicks can never run: they no longer park anything.
+    void drop_pending_clicks(const std::string& plugin_key, std::uint64_t generation)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        for (auto it = m_clicks.begin(); it != m_clicks.end();) {
+            if (it->second.plugin_key == plugin_key && it->second.generation <= generation)
+                it = m_clicks.erase(it);
+            else
+                ++it;
+        }
+    }
+
 private:
+    // Long enough for a person to read a warning that stays up (warnings do not fade) and click
+    // its action; short enough that a forgotten notification does not hold a helper for good.
+    static constexpr std::chrono::minutes k_pending_click_park{10};
+    struct PendingClick
+    {
+        std::string                           plugin_key;
+        std::uint64_t                         generation{0};
+        std::chrono::steady_clock::time_point expires;
+    };
+    std::unordered_map<int, PendingClick>                                    m_clicks;
     std::mutex                                                               m_mtx;
     std::unordered_map<int, wxWindow*>                                       m_resources;
     std::unordered_map<int, std::string>                                     m_owners;
@@ -1219,6 +1271,41 @@ std::string project_path_for(const std::string& plugin_key, const std::string& p
     }
 }
 
+// host.ui.notify, checked. With an action, the click goes back to the helper that pushed the
+// notification (its on_click runs there), and until then that helper is parked like one with a
+// window open: an event listener running after an export no longer stops it and makes the click
+// a silent no-op (OrcaBricks "Show bricks", owner hand test 2026-12-01).
+struct HostedNotification
+{
+    int                   id{0};
+    int                   level{0};
+    std::string           text;
+    std::string           hypertext;
+    std::function<void()> click; // empty without an action
+};
+
+HostedNotification parse_notify(const plugin_ipc::HostCall& call)
+{
+    const json&        args = call.args;
+    HostedNotification n;
+    n.level     = arg_int(args, "level", static_cast<int>(GUI::NotificationManager::NotificationLevel::ProgressBarNotificationLevel),
+                          static_cast<int>(GUI::NotificationManager::NotificationLevel::ErrorNotificationLevel),
+                          static_cast<int>(GUI::NotificationManager::NotificationLevel::RegularNotificationLevel));
+    n.text      = arg_string(args, "text", plugin_ipc::k_max_message_bytes);
+    n.hypertext = arg_string(args, "hypertext", 4096);
+    n.id        = UiRegistry::instance().reserve_id();
+    if (arg_bool(args, "click", false)) {
+        UiRegistry::instance().add_pending_click(n.id, call.plugin_key, call.helper_generation);
+        auto forward = forward_to_helper(call.plugin_key, call.helper_generation, std::make_shared<int>(n.id), plugin_ipc::k_ui_kind_click);
+        n.click      = [forward, plugin_key = call.plugin_key, label = n.hypertext]() {
+            BOOST_LOG_TRIVIAL(info) << "orca.host.ui: notification action \"" << label << "\" of " << plugin_key
+                                    << " clicked; sending it to the plugin";
+            forward(json());
+        };
+    }
+    return n;
+}
+
 plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
 {
     const json&       args   = call.args;
@@ -1227,6 +1314,18 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
     // notifications are queued and run once the load has finished (finish_hosted_load). The
     // queue does not need the GUI; the load's end decides whether it runs.
     const bool deferred = call.during_load;
+    if (method == "host.ui.notify") {
+        PluginHostUi::NotificationSink sink;
+        {
+            std::lock_guard<std::mutex> lock(g_notification_sink_mutex);
+            sink = g_notification_sink;
+        }
+        if (sink) {
+            HostedNotification n = parse_notify(call);
+            sink(n.level, n.text, n.hypertext, n.click);
+            return ok_value({{"id", n.id}});
+        }
+    }
     if (!deferred && wxTheApp == nullptr)
         return deny("EdgeSlicer has no window to show this in (it runs without its GUI)");
     if (wxTheApp != nullptr && app_closing())
@@ -1333,22 +1432,15 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
                                            arg_int(args, "interval_ms", 10, 60000, 100)));
     }
     if (method == "host.ui.notify") {
-        const int level = arg_int(args, "level", static_cast<int>(GUI::NotificationManager::NotificationLevel::ProgressBarNotificationLevel),
-                                  static_cast<int>(GUI::NotificationManager::NotificationLevel::ErrorNotificationLevel),
-                                  static_cast<int>(GUI::NotificationManager::NotificationLevel::RegularNotificationLevel));
-        const std::string text      = arg_string(args, "text", plugin_ipc::k_max_message_bytes);
-        const std::string hypertext = arg_string(args, "hypertext", 4096);
-        const bool        click     = arg_bool(args, "click", false);
-        const int         id        = UiRegistry::instance().reserve_id();
+        HostedNotification n = parse_notify(call);
         std::function<bool(wxEvtHandler*)> callback;
-        if (click) {
-            // The helper's on_click runs later, on its side; EdgeSlicer closes the notification now.
-            auto forward = forward_to_helper(call.plugin_key, call.helper_generation, std::make_shared<int>(id), plugin_ipc::k_ui_kind_click);
-            callback     = [forward](wxEvtHandler*) -> bool {
-                forward(json());
+        if (n.click)
+            callback = [click = n.click](wxEvtHandler*) -> bool {
+                click();
                 return true;
             };
-        }
+        const int level = n.level, id = n.id;
+        const std::string text = n.text, hypertext = n.hypertext;
         auto push = [level, text, hypertext, callback = std::move(callback)]() mutable {
             GUI::Plater* plater = GUI::wxGetApp().plater();
             if (plater == nullptr || plater->get_notification_manager() == nullptr)
@@ -1358,16 +1450,23 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
                                                                   hypertext, std::move(callback));
         };
         if (deferred) {
-            schedule_ui(call.plugin_key, true, 0, [push = std::move(push)]() mutable {
+            // Asked for in on_load: shown once the load has finished.
+            schedule_ui(call.plugin_key, true, 0, [push = std::move(push), id]() mutable {
                 try {
                     push();
                 } catch (const std::exception& ex) {
+                    UiRegistry::instance().clear_pending_click(id);
                     BOOST_LOG_TRIVIAL(warning) << "orca.host.ui: notification after load not shown: " << ex.what();
                 }
             });
             return ok_value({{"id", id}});
         }
-        run_on_ui_blocking(std::move(push));
+        try {
+            run_on_ui_blocking(std::move(push));
+        } catch (...) {
+            UiRegistry::instance().clear_pending_click(id); // never shown: nothing to wait for
+            throw;
+        }
         return ok_value({{"id", id}});
     }
     if (method == "host.plater.state") {
@@ -1411,20 +1510,29 @@ plugin_ipc::HostResult PluginHostUi::handle_bridge_call(const plugin_ipc::HostCa
 {
     if (!is_bridge_method(call.method))
         return deny("unknown host method: " + call.method);
+    plugin_ipc::HostResult result;
     try {
-        return bridge_call(call);
+        result = bridge_call(call);
     } catch (const std::invalid_argument& ex) {
-        return deny(std::string("bad ") + call.method + " call: " + ex.what());
+        result = deny(std::string("bad ") + call.method + " call: " + ex.what());
     } catch (const std::exception& ex) {
-        return deny(ex.what());
+        result = deny(ex.what());
     } catch (...) {
-        return deny(call.method + " failed");
+        result = deny(call.method + " failed");
     }
+    // A plugin may swallow the exception the refusal raises (OrcaBricks' "Show bricks" does), so
+    // say here what went wrong.
+    if (!result.ok)
+        BOOST_LOG_TRIVIAL(warning) << "orca.host.ui: " << call.method << " from " << call.plugin_key << " refused: " << result.error;
+    return result;
 }
 
 void PluginHostUi::close_hosted_windows(const std::string& plugin_key, std::uint64_t generation)
 {
-    if (wxTheApp == nullptr || plugin_key.empty())
+    if (plugin_key.empty())
+        return;
+    UiRegistry::instance().drop_pending_clicks(plugin_key, generation);
+    if (wxTheApp == nullptr)
         return;
     auto teardown = [plugin_key, generation]() {
         for (auto* window : UiRegistry::instance().take_hosted(plugin_key, generation)) {
@@ -1443,6 +1551,26 @@ void PluginHostUi::close_hosted_windows(const std::string& plugin_key, std::uint
 }
 
 std::size_t PluginHostUi::hosted_window_count(const std::string& plugin_key) { return UiRegistry::instance().hosted_count(plugin_key); }
+
+std::size_t PluginHostUi::hosted_pending_click_count(const std::string& plugin_key)
+{
+    return UiRegistry::instance().pending_click_count(plugin_key);
+}
+
+void PluginHostUi::clear_pending_click(int id) { UiRegistry::instance().clear_pending_click(id); }
+
+nlohmann::json PluginHostUi::config_page_theme()
+{
+    if (wxTheApp == nullptr)
+        return json{{"theme", "light"}, {"css", ""}};
+    return json{{"theme", GUI::GUI_App::dark_mode() ? "dark" : "light"}, {"css", theme_vars_css()}};
+}
+
+void PluginHostUi::set_notification_sink_for_testing(NotificationSink sink)
+{
+    std::lock_guard<std::mutex> lock(g_notification_sink_mutex);
+    g_notification_sink = std::move(sink);
+}
 
 std::vector<int> PluginHostUi::finish_hosted_load(const std::string& plugin_key, bool loaded, bool open_windows)
 {

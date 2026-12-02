@@ -79,6 +79,22 @@ public:
     // helper `generation` or an earlier one opened. Any thread.
     static void        close_hosted_windows(const std::string& plugin_key, std::uint64_t generation);
     static std::size_t hosted_window_count(const std::string& plugin_key);
+    // Notifications with an action (hyper_text + on_click) a hosted plugin pushed whose click has
+    // not happened yet and that are younger than k_pending_click_park (OrcaBricks "Show bricks",
+    // owner hand test 2026-12-01). Their helper is parked like one with a window open, so the
+    // click still finds the Python callback after another plugin (an event listener) ran.
+    static std::size_t hosted_pending_click_count(const std::string& plugin_key);
+    // The click of notification `id` reached its helper (or was dropped): it no longer parks it.
+    static void        clear_pending_click(int id);
+    // The theme a plugin's config page gets ({"theme": "light"|"dark", "css": ":root{--orca-*}"}),
+    // the same variables as a plugin window. UI thread.
+    static nlohmann::json config_page_theme();
+
+    // Test seam: with a sink set, host.ui.notify hands the notification (and the click action,
+    // empty without one) to it instead of the plater, also without a GUI. Empty = off.
+    using NotificationSink = std::function<void(int level, const std::string& text, const std::string& hypertext,
+                                                std::function<void()> click)>;
+    static void set_notification_sink_for_testing(NotificationSink sink);
 
     // Windows, panels, posts and notifications a hosted plugin asks for during its import
     // (on_load) are queued; this ends the queue for plugin_key. loaded && open_windows: they run
