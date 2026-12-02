@@ -2158,6 +2158,8 @@ int CLI::run(int argc, char **argv)
     std::vector<Preset*> project_presets;
     std::string new_printer_name, current_printer_name, new_process_name, current_process_name, current_printer_system_name, current_process_system_name, new_process_system_name, new_printer_system_name, printer_model_id, current_printer_model, printer_model;//, printer_inherits, print_inherits;
     std::vector<std::string> upward_compatible_printers, new_print_compatible_printers, current_print_compatible_printers, current_different_settings;
+    // Owner report 2026-12-01: the 3MF's nozzle sizes (preset with nozzle_diameter_override), for a Plate process cut for the finest one.
+    std::vector<double> current_project_nozzle_sizes;
     std::vector<std::string> current_filaments_name, current_filaments_system_name, current_inherits_group;
     // Keys present in the 3MF right after read_from_file, before create=true inserts defaults (S2).
     std::set<std::string> project_file_keys;
@@ -2522,6 +2524,7 @@ int CLI::run(int argc, char **argv)
                     filament_count = current_filaments_name.size();
                     upward_compatible_printers = config.option<ConfigOptionStrings>("upward_compatible_machine", true)->values;
                     current_print_compatible_printers  = config.option<ConfigOptionStrings>("print_compatible_printers", true)->values;
+                    current_project_nozzle_sizes       = effective_nozzle_diameters(config);
                     current_different_settings = config.option<ConfigOptionStrings>("different_settings_to_system", true)->values;
 
                     //use Pointfs insteadof Points
@@ -3338,6 +3341,14 @@ int CLI::run(int argc, char **argv)
             record_exit_reson(outfile_dir, CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE, 0, cli_errors[CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE], sliced_info);
             flush_and_exit(CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE);
         }*/
+    }
+
+    // Owner report 2026-12-01: a project whose nozzle sizes mix on a one-size printer preset (H2D 0.4 preset carrying a 0.8 and a
+    // 0.2) keeps the finest nozzle's process on Plate ("0.10mm Standard @BBL H2D 0.2 nozzle"), as the app lists it.
+    if (!process_compatible && new_printer_name.empty() && new_process_name.empty() &&
+        process_fits_finest_project_nozzle(current_print_compatible_printers, current_printer_system_name, current_project_nozzle_sizes)) {
+        BOOST_LOG_TRIVIAL(info) << boost::format("process %1% is for the finest nozzle of this mixed-size project, set to compatible") % current_process_name;
+        process_compatible = true;
     }
 
     if (!process_compatible) {

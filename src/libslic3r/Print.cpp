@@ -4108,7 +4108,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     // TRN %1% support line width, %2% the finest nozzle, %3% the filament on it (all mm / numbers).
                     return {Slic3r::format(_u8L("Support line width %1% mm is too wide for the %2% mm nozzle of filament %3%. Support and support "
                                                 "interface on \"Default\" print with whichever nozzle is active, this one included. Choose the "
-                                                "support filaments (Support > Filament for supports), or use a process for the %2% mm nozzle on Plate."),
+                                                "filaments under Support filament (Support/raft base, Support/raft interface), or use a process for the %2% mm nozzle on Plate."),
                                            buf_w, buf_n, object_min_filament + 1),
                             object, "support_filament"};
                 }

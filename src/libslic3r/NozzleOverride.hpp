@@ -55,6 +55,12 @@ std::vector<double> set_tool_nozzle_diameter(std::vector<double> override_values
 std::vector<double> nozzle_size_choices(const std::vector<double> &current, const std::vector<std::string> &printer_variants);
 // The numbers in a printer_variant ("0.4+0.6" -> 0.4, 0.6); empty when it names none.
 std::vector<double> printer_variant_sizes(const std::string &printer_variant);
+// Owner report 2026-12-01: a project whose sizes mix nozzle sizes on a one-size printer preset (H2D 0.4 preset carrying a 0.8 and
+// a 0.2) takes the finest nozzle's process on Plate. Whether a process listing `compatible_printers` is such a process for the
+// system printer `printer_system_name`: one of them is the same printer by name with the finest size ("Bambu Lab H2D 0.2 nozzle"
+// for "Bambu Lab H2D 0.4 nozzle" with 0.8 / 0.2). `effective_sizes` are the project's (preset with the override).
+bool process_fits_finest_project_nozzle(const std::vector<std::string> &compatible_printers, const std::string &printer_system_name,
+                                        const std::vector<double> &effective_sizes);
 
 // App config text: "0.2,0.4,0.6,0.8" (0 kept for extruders on the preset's size); empty for an unused override.
 std::string serialize_nozzle_diameter_override(const std::vector<double> &values);

@@ -4487,11 +4487,13 @@ void PresetBundle::apply_tool_view_compatibility()
         const Preset     &selected = this->prints.get_selected_preset();
         std::vector<char> fits;
         for (const Preset &preset : this->prints.get_presets())
-            fits.push_back(preset.is_default || &preset == &selected ? (preset.is_compatible ? 1 : 0) :
-                                                                       (nozzle_process_fits_size(preset, nozzle) ? 1 : 0));
+            fits.push_back(preset.is_default ? (preset.is_compatible ? 1 : 0) :
+                           &preset == &selected ? (preset.is_compatible || nozzle_process_fits_size(preset, nozzle) ? 1 : 0) :
+                                                  (nozzle_process_fits_size(preset, nozzle) ? 1 : 0));
         size_t i = 0;
         for (const Preset &preset : this->prints.get_presets())
             const_cast<Preset &>(preset).is_compatible = fits[i++] != 0;
+        this->prints.get_edited_preset().is_compatible = selected.is_compatible;
         return;
     }
     // P9: by the shown tool's size (an extruder's or a rack slot's), worked out once.
@@ -7411,6 +7413,11 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
     // Per-nozzle process P8: while the Process tab shows a tool's profile (often cut for another nozzle size than the
     // printer preset's), it stays selected; a printer switch ends the view before it gets here.
     if (m_tool_view.extruder >= 0)
+        select_other_print_if_incompatible = PresetSelectCompatibleType::Never;
+    // Owner report 2026-12-01: likewise the finest nozzle's process on the Plate of a mixed-size project (H2D 0.4 preset carrying a
+    // 0.8 and a 0.2): the printer preset is cut for another size, but the Plate lists and keeps it (apply_tool_view_compatibility).
+    else if (const double finest = this->plate_process_nozzle();
+             finest > 0. && this->prints.get_selected_idx() != size_t(-1) && nozzle_process_fits_size(this->prints.get_selected_preset(), finest))
         select_other_print_if_incompatible = PresetSelectCompatibleType::Never;
     // ... and its process list keeps offering what fits the tool, whichever way this returns.
     struct ToolViewCompatibility

@@ -6,6 +6,7 @@
 
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -1090,6 +1091,38 @@ TEST_CASE("A mixed H2D plate lists the processes of its finest nozzle", "[Nozzle
     h2d_bundle({ 0.2, 0.2 });
     CHECK(b.plate_process_nozzle() == 0.);
     h2d_bundle({ 0. });
+}
+
+TEST_CASE("The finest nozzle's process picked on a mixed H2D Plate stays selected", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    PresetBundle     &b    = h2d_bundle({ 0.8, 0.2 });
+    const std::string fine = "0.10mm Standard @BBL H2D 0.2 nozzle";
+    REQUIRE(b.prints.select_preset_by_name(fine, true));
+    for (PresetSelectCompatibleType mode : { PresetSelectCompatibleType::Never, PresetSelectCompatibleType::OnlyIfWasCompatible,
+                                             PresetSelectCompatibleType::Always }) {
+        b.update_compatible(mode);
+        CHECK(b.prints.get_selected_preset_name() == fine);
+        CHECK(b.prints.get_selected_preset().is_compatible);
+    }
+    // Back to one size: the printer preset's own processes again (the 0.2 one is no longer kept).
+    b.set_nozzle_diameter_override({ 0. });
+    b.update_compatible(PresetSelectCompatibleType::Always);
+    CHECK(b.prints.get_selected_preset_name() != fine);
+    h2d_bundle({ 0. });
+}
+
+TEST_CASE("The CLI takes the finest nozzle's process of a mixed project by printer name", "[NozzleOverride][PlateProcess]")
+{
+    const std::vector<std::string> fine_h2d = { "Bambu Lab H2D 0.2 nozzle" };
+    const std::vector<std::string> std_h2d  = { "Bambu Lab H2D 0.4 nozzle" };
+    CHECK(process_fits_finest_project_nozzle(fine_h2d, "Bambu Lab H2D 0.4 nozzle", { 0.8, 0.2 }));
+    // Not the 0.8's, not another model's, not on a one-size project.
+    CHECK_FALSE(process_fits_finest_project_nozzle({ "Bambu Lab H2D 0.8 nozzle" }, "Bambu Lab H2D 0.4 nozzle", { 0.8, 0.2 }));
+    CHECK_FALSE(process_fits_finest_project_nozzle({ "Bambu Lab H2D Pro 0.2 nozzle" }, "Bambu Lab H2D 0.4 nozzle", { 0.8, 0.2 }));
+    CHECK_FALSE(process_fits_finest_project_nozzle(fine_h2d, "Bambu Lab H2D 0.4 nozzle", { 0.4, 0.4 }));
+    CHECK_FALSE(process_fits_finest_project_nozzle(std_h2d, "Bambu Lab H2D 0.4 nozzle", { 0.8, 0.2 }));
+    // The U1 naming.
+    CHECK(process_fits_finest_project_nozzle({ "Snapmaker U1 (0.2 nozzle)" }, "Snapmaker U1 (0.4 nozzle)", { 0.2, 0.4, 0.4, 0.6 }));
 }
 
 TEST_CASE("A mixed H2D plate's layer height is held to the finest nozzle's limits", "[NozzleToolProcess][PlateProcess][PresetBundle]")

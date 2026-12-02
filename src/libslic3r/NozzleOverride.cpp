@@ -9,6 +9,7 @@
 #include "NozzleProcess.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <sstream>
 
@@ -140,6 +141,50 @@ std::vector<double> printer_variant_sizes(const std::string &printer_variant)
         pos = end;
     }
     return out;
+}
+
+namespace {
+// "Bambu Lab H2D 0.4 nozzle" -> ("Bambu Lab H2D # nozzle", 0.4); "Snapmaker U1 (0.4 nozzle)" likewise. False without a size.
+bool split_printer_nozzle_name(const std::string &name, std::string &stem, double &size)
+{
+    const size_t word = name.rfind(" nozzle");
+    if (word == std::string::npos || word == 0)
+        return false;
+    size_t start = word;
+    while (start > 0 && (std::isdigit(static_cast<unsigned char>(name[start - 1])) || name[start - 1] == '.'))
+        --start;
+    if (start == word)
+        return false;
+    try {
+        size = string_to_double_decimal_point(name.substr(start, word - start));
+    } catch (...) {
+        return false;
+    }
+    if (!plausible_size(size))
+        return false;
+    stem = name.substr(0, start) + "#" + name.substr(word);
+    return true;
+}
+} // namespace
+
+bool process_fits_finest_project_nozzle(const std::vector<std::string> &compatible_printers, const std::string &printer_system_name,
+                                        const std::vector<double> &effective_sizes)
+{
+    double finest = 0.;
+    for (double d : effective_sizes)
+        if (d > 0. && (finest <= 0. || d < finest))
+            finest = d;
+    std::string own_stem;
+    double      own_size = 0.;
+    if (!(finest > 0.) || !has_mixed_nozzle_diameters(effective_sizes) || !split_printer_nozzle_name(printer_system_name, own_stem, own_size))
+        return false;
+    for (const std::string &name : compatible_printers) {
+        std::string stem;
+        double      size = 0.;
+        if (split_printer_nozzle_name(name, stem, size) && stem == own_stem && same_nozzle_diameter(size, finest))
+            return true;
+    }
+    return false;
 }
 
 std::vector<double> nozzle_size_choices(const std::vector<double> &current, const std::vector<std::string> &printer_variants)
