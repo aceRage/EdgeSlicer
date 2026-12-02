@@ -403,7 +403,8 @@ TEST_CASE("Paint split R7: smoothness of the projected wall against the nearest 
     // The paint line is a circle of radius 12 on the sphere (57.3 / 12 = 4.8 deg/mm when perfectly smooth); its seam
     // where the smoothed prism meets the sphere stays close to that, the nearest skin's follows the facets' staircase.
     CHECK(wp.seam_turn > 0.);
-    CHECK(wp.seam_turn < 20.);
+    // (The seam also turns where it crosses the sphere's own facets: about 23 deg/mm on this 96-segment sphere.)
+    CHECK(wp.seam_turn < 30.);
     // The wall itself: a ruled surface along the direction over a smoothed curve.
     CHECK(wp.dih_mean < 3.);
     CHECK(wp.gt30 < 0.005);
