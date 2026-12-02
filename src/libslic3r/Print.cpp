@@ -7192,6 +7192,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         this->make_object_wipe_towers();
         if (this->has_wipe_tower()) {
             this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
+            this->warn_if_tower_flush_large();
         } else if (this->config().print_sequence != PrintSequence::ByObject) {
         	// Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and filament switches.
         	m_tool_ordering = ToolOrdering(*this, -1, false);
@@ -9571,6 +9572,33 @@ void Print::set_gcode_file_invalidated()
 bool Print::exports_zeroed_flush_volumes() const
 {
     return m_wipe_tower_data.flush_into_tower && flush_into_prime_tower_experimental(m_config.printer_model.value);
+}
+
+void Print::warn_if_tower_flush_large()
+{
+    // D8 (tests/design_tower_only_flush.md): a tower that also holds the flush grows with the flush volumes, the multiplier
+    // and the colours per layer. Warn once it covers more than tower_flush_large_share() of the bed.
+    const WipeTowerData &data = m_wipe_tower_data;
+    if (!data.flush_into_tower || data.width <= 0.f || data.depth <= 0.f)
+        return;
+    const double tower_w   = double(data.width) + 2. * double(data.brim_width);
+    const double tower_d   = double(data.depth) + 2. * double(data.brim_width);
+    const auto  &bed       = m_config.printable_area.values;
+    double       bed_area  = 0.;
+    for (size_t i = 0; i < bed.size(); ++i) {
+        const Vec2d &a = bed[i];
+        const Vec2d &b = bed[(i + 1) % bed.size()];
+        bed_area += a.x() * b.y() - b.x() * a.y();
+    }
+    bed_area = std::abs(bed_area) * 0.5;
+    if (!tower_flush_tower_too_large(tower_w * tower_d, bed_area))
+        return;
+    const std::string text = (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm) because \"Flush into prime "
+                                              "tower\" puts every filament change's flush on it. Lower the flush multiplier or the "
+                                              "flushing volumes, use fewer colours per layer, or turn the option off.")) %
+                              int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
+                                 .str();
+    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingTowerFlushLarge);
 }
 
 bool Print::set_gcode_filament_prices(bool include)
