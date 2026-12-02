@@ -1168,6 +1168,13 @@ BedSlice slice_h2d_08_02(bool fine_on_bed)
     DynamicPrintConfig cfg = b.full_config();
     cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,2" }, { "enable_prime_tower", "0" },
                                  { "enable_arc_fitting", "0" }, { "slow_down_for_layer_cooling", "0,0" } });
+    // A first layer bed temperature that differs from the later one, so the switch shows in the G-code.
+    for (const char *plate : { "hot_plate_temp", "textured_plate_temp", "cool_plate_temp", "eng_plate_temp", "supertack_plate_temp" }) {
+        if (auto *later = cfg.option<ConfigOptionInts>(plate))
+            later->values.assign(later->values.size(), 55);
+        if (auto *first = cfg.option<ConfigOptionInts>(std::string(plate) + "_initial_layer"))
+            first->values.assign(first->values.size(), 65);
+    }
     Model        model;
     ModelObject *object = model.add_object();
     object->name        = "base";
@@ -1271,11 +1278,70 @@ TEST_CASE("Only the 0.8 on the bed: the first layer is sized for it and keeps th
     CHECK(moves.at(1).front().layer > 0);
 }
 
-TEST_CASE("Both nozzles on the bed: the first layer stays the finest nozzle's and the thin one is named",
+TEST_CASE("Both nozzles on the bed: the 0.8 prints a first slab with the first layer settings, the 0.2 its first layer",
           "[AdaptiveLayerMerge][FirstLayer][GCode]")
 {
     const BedSlice slice = slice_h2d_08_02(true);
+    const boost::filesystem::path dump = boost::filesystem::temp_directory_path() / "mixed_bed_slab.gcode";
+    { boost::nowide::ofstream os(dump.string()); os << slice.gcode; }
+    INFO("G-code in " << dump.string());
+    // The plate's first layer stays the 0.2's, and no warning: the slab covers the 0.8.
     CHECK(slice.first_layer == Approx(0.1));
-    CHECK(any_has(slice.warnings, "prints the 0.1 mm first layer with a 0.8 mm nozzle"));
+    CHECK_FALSE(any_has(slice.warnings, "first layer with a 0.8 mm nozzle"));
     CHECK_FALSE(any_has(slice.warnings, "The first layer prints at"));
+    const auto moves = moves_per_tool(slice.gcode);
+    REQUIRE(moves.count(0));
+    REQUIRE(moves.count(1));
+    // The 0.2 prints layer 0 at 0.1.
+    CHECK(moves.at(1).front().layer == 0);
+    CHECK(moves.at(1).front().height == Approx(0.1));
+    // The 0.8 first extrudes the slab: 0.4 mm (4 x 0.1, half its diameter) on layer 3, nothing thinner anywhere.
+    const ToolMove &slab = moves.at(0).front();
+    CHECK(slab.layer == 3);
+    CHECK(slab.height == Approx(0.4));
+    int slab_feed_max = 0, later_feed_max = 0;
+    double thinnest = 1.;
+    for (const ToolMove &mv : moves.at(0)) {
+        thinnest = std::min(thinnest, mv.height);
+        (mv.layer == slab.layer ? slab_feed_max : later_feed_max) =
+            std::max(mv.layer == slab.layer ? slab_feed_max : later_feed_max, mv.feed);
+    }
+    CHECK(thinnest >= 0.16 - EPSILON);
+    // The slab runs at the first layer speeds.
+    CHECK(slab_feed_max < later_feed_max);
+    // The bed keeps its first layer temperature (65) until the slab is down, then goes to 55.
+    std::istringstream in(slice.gcode);
+    std::string        line;
+    int                layer = -1, bed_switch_layer = -1;
+    while (std::getline(in, line)) {
+        if (line.rfind("; CHANGE_LAYER", 0) == 0)
+            ++ layer;
+        else if (layer >= 0 && bed_switch_layer < 0 && line.rfind("M140 S55", 0) == 0)
+            bed_switch_layer = layer;
+    }
+    CHECK(bed_switch_layer == slab.layer + 1);
+}
+
+TEST_CASE("The bed slab is the whole number of layers nearest half the nozzle, inside its range", "[AdaptiveLayerMerge][FirstLayer]")
+{
+    const std::vector<double> at_01(20, 0.1);
+    // 0.8 at 0.1: 4 layers, 0.4 mm.
+    CHECK(adaptive_first_slab_top(at_01, 0.8, adaptive_layer_height_range(0.8)) == 3);
+    // 0.8 at 0.08: 5 layers, 0.4 mm.
+    CHECK(adaptive_first_slab_top(std::vector<double>(20, 0.08), 0.8, adaptive_layer_height_range(0.8)) == 4);
+    // A first layer the nozzle can print as it is: no slab.
+    std::vector<double> first_02 = at_01;
+    first_02.front() = 0.2;
+    CHECK(adaptive_first_slab_top(first_02, 0.8, adaptive_layer_height_range(0.8)) == 0);
+    // Too few layers to reach the range: no slab.
+    CHECK(adaptive_first_slab_top({ 0.05, 0.05 }, 0.8, adaptive_layer_height_range(0.8)) == 0);
+    // The ladder: the slab [0, 3] first, then bands from layer 4 up.
+    const std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(at_01, 4, adaptive_layer_height_range(0.8), {}, 3);
+    REQUIRE(bands.size() >= 2);
+    CHECK(bands[0].bottom_idx == 0);
+    CHECK(bands[0].top_idx == 3);
+    CHECK(bands[0].merged_height == Approx(0.4));
+    CHECK(bands[1].bottom_idx == 4);
+    // Without a slab the ladder starts on layer 1 as before.
+    CHECK(build_adaptive_layer_ladder(at_01, 4, adaptive_layer_height_range(0.8)).front().bottom_idx == 1);
 }

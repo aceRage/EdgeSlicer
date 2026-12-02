@@ -675,15 +675,14 @@ TEST_CASE("The first layer is raised only when the finest nozzle stays off the b
     CHECK(raised.finest_nozzle == Approx(0.2));
     // At 0.3 mm a 0.4 layer would reach it: the highest first layer it clears, 0.3.
     CHECK(bed(0.3, false).height == Approx(0.3));
-    // At 0.1 mm nothing from 0.2 to 0.4 clears it: not raised, and the 0.8 printing the 0.1 first layer is named.
+    // At 0.1 mm nothing from 0.2 to 0.4 clears it: not raised, and the 0.8 prints a bed slab, so nothing to warn about.
     MixedPlateBedFirstLayer low = bed(0.1, false);
     CHECK_FALSE(low.raised());
-    CHECK(low.thin_nozzle == Approx(0.8));
-    // On the bed: not raised, the 0.8 is too thin at 0.1 (its range starts at 0.16).
+    CHECK(low.thin_nozzle == 0.);
+    // On the bed: not raised; the 0.8 is too thin for 0.1 (its range starts at 0.16) but prints a bed slab instead.
     MixedPlateBedFirstLayer both = bed(0., false);
     CHECK_FALSE(both.raised());
-    CHECK(both.thin_nozzle == Approx(0.8));
-    CHECK(both.thin_nozzle_filament == 1);
+    CHECK(both.thin_nozzle == 0.);
     // Support on Default prints with an unknown nozzle: left alone.
     CHECK_FALSE(bed(5., true).raised());
 }
