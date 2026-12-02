@@ -1,5 +1,6 @@
 #include "PluginHostUi.hpp"
 #include "PluginHostUiMarshal.hpp"
+#include "PluginHostBindings.hpp"
 
 #include "slic3r/plugin/OrcaApiVersion.hpp"
 #include "slic3r/plugin/PluginAuditManager.hpp"
@@ -1481,6 +1482,8 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
         return ok_value({{"id", id}});
     }
     if (method == "host.plater.state") {
+        if (wxTheApp == nullptr && host_bindings::live_model_set_for_testing())
+            return ok_value({{"project_dirty", false}, {"presets_dirty", false}, {"inside_snapshot_capture", false}, {"project_path", ""}});
         json state = run_on_ui_blocking([]() -> json {
             GUI::Plater* plater = GUI::wxGetApp().plater();
             if (plater == nullptr)

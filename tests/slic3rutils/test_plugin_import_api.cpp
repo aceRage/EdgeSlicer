@@ -18,6 +18,8 @@
 #include <slic3r/plugin/PythonPluginBridge.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
+#include <slic3r/plugin/HostedPluginImport.hpp>
+#include <slic3r/plugin/ipc/PluginHostProcess.hpp>
 #include <slic3r/plugin/ipc/PluginHostRpc.hpp>
 
 #include "slic3r/plugin/EdgePythonInclude.hpp"
@@ -28,6 +30,8 @@
 #include <boost/filesystem.hpp>
 
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -639,5 +643,141 @@ except PermissionError as e:
     assert "turned off" in str(e), str(e)
 )PY",
              scope);
+    CHECK(fx.ui.asks == asks);
+}
+
+namespace {
+
+const char* const k_hosted_probe = R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Import Hosted"
+# type = "script"
+# ///
+import os
+import orca
+
+def attempt(fn):
+    try:
+        return "ok:" + str(fn())
+    except Exception as e:
+        return type(e).__name__ + ":" + str(e)
+
+class Probe(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "ImportProbe"
+    def execute(self):
+        d = orca.host.plugin.downloads_dir()
+        stl = os.path.join(d, "a.stl")
+        with open(stl, "wb") as f:
+            f.write(b"h" * 80 + (2).to_bytes(4, "little") + b"a" * 100)
+        data = os.path.dirname(os.path.dirname(os.path.dirname(orca.host.plugin.storage())))
+        parts = [
+            "dl=" + os.path.basename(d),
+            "feature=" + str(hasattr(orca.host.Plater, "import_files")),
+            "import=" + attempt(lambda: orca.host.plater().import_files([stl], title="Hosted")["imported"]),
+            "d9=" + attempt(lambda: open(os.path.join(data, "model_downloads", "x.stl"), "wb")),
+        ]
+        return orca.ExecutionResult.success("|".join(parts))
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Probe)
+)PY";
+
+ScriptCompletion run_hosted_probe(PluginManager& manager, const std::string& plugin_key)
+{
+    std::mutex              mutex;
+    std::condition_variable cv;
+    bool                    done = false;
+    ScriptCompletion        completion;
+    auto launch = manager.launch_script_capability(plugin_key, "ImportProbe", [&](const ScriptCompletion& c) {
+        std::lock_guard<std::mutex> lock(mutex);
+        completion = c;
+        done       = true;
+        cv.notify_all();
+    });
+    REQUIRE(launch.launched_async);
+    std::unique_lock<std::mutex> lock(mutex);
+    REQUIRE(cv.wait_for(lock, std::chrono::seconds(90), [&] { return done; }));
+    return completion;
+}
+
+std::string probe_field(const std::string& message, const std::string& key)
+{
+    const std::string text = "|" + message;
+    const std::string tag  = "|" + key + "=";
+    const auto        at   = text.find(tag);
+    if (at == std::string::npos)
+        return "<missing>";
+    const auto end = text.find('|', at + 1);
+    return text.substr(at + tag.size(), end == std::string::npos ? std::string::npos : end - at - tag.size());
+}
+
+} // namespace
+
+TEST_CASE("plugin import API: a hosted plugin downloads into its storage and imports from there", "[PluginImport][PluginIpc][Python][spawn][slow]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    struct ScopedPluginManager
+    {
+        ScopedDataDir python_data_dir{"plugin-import-hosted-python"};
+        bool          initialized = PluginManager::instance().initialize();
+        ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
+    } plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    struct HelperImport
+    {
+        HelperImport() { plugin_import::set_in_process_import_for_testing(false); }
+        ~HelperImport() { plugin_import::set_in_process_import_for_testing(true); }
+    } helper_import;
+
+    Fixture        fx;
+    const fs::path plugin_dir = fx.data.plugins_dir() / "Import_Hosted";
+    write_bytes(plugin_dir / "Import_Hosted.py", k_hosted_probe);
+    fs::create_directories(fx.data.dir / "model_downloads");
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(approve_plugin_for_test("Import_Hosted", error));
+    manager.load_plugin("Import_Hosted", /*skip_deps=*/true);
+    REQUIRE(manager.wait_for_plugin_load("Import_Hosted", std::chrono::seconds(150), error));
+
+    Model model; // answers host.plater.state without a wx application
+    host_bindings::set_live_model_for_testing(&model);
+    struct ResetSeam
+    {
+        ~ResetSeam() { host_bindings::set_live_model_for_testing(nullptr); }
+    } reset_seam;
+
+    fx.ui.answer.import = true;
+    ScriptCompletion probe = run_hosted_probe(manager, "Import_Hosted");
+    INFO(probe.error);
+    INFO(probe.result.message);
+    REQUIRE(probe.error.empty());
+    CHECK(probe_field(probe.result.message, "dl") == "downloads");
+    CHECK(probe_field(probe.result.message, "feature") == "True");
+    CHECK(probe_field(probe.result.message, "import") == "ok:['a.stl']");
+    CHECK(fx.ui.last_request.title == "Hosted");
+    CHECK(fx.ui.loads == 1);
+    // D9: the write outside the storage folder is refused with the hint that names it.
+    const std::string d9 = probe_field(probe.result.message, "d9");
+    CHECK(d9.rfind("PermissionError:", 0) == 0);
+    CHECK(d9.find("orca.host.plugin.storage()") != std::string::npos);
+    CHECK_FALSE(fs::exists(fx.data.dir / "model_downloads" / "x.stl"));
+
+    // Revoked: the helper gets PermissionError (not RuntimeError), and no dialog opens.
+    PluginDescriptor descriptor;
+    REQUIRE(manager.try_get_plugin_descriptor("Import_Hosted", descriptor));
+    REQUIRE(plugin_trust::set_import_access("Import_Hosted", descriptor.version, false, error));
+    pi::ImportGate::instance().reset_for_testing();
+    const int asks = fx.ui.asks;
+    probe          = run_hosted_probe(manager, "Import_Hosted");
+    INFO(probe.result.message);
+    CHECK(probe_field(probe.result.message, "import").rfind("PermissionError:", 0) == 0);
     CHECK(fx.ui.asks == asks);
 }
