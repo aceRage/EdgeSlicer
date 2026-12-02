@@ -4559,11 +4559,43 @@ double Print::skirt_first_layer_height() const
     return m_config.initial_layer_print_height.value;
 }
 
+// Mixed first slab (review S2, owner D2): on a plate with a bed slab the brim and skirt go down with the first layer's
+// filaments, never with a slab's (GCode::process_layer()), so they are sized for a filament that prints on layer 0 and
+// is not a slab's: the first such wall filament (1-based). 0 on a plate without a bed slab, or when every bed contact is
+// a slab, which keeps the sizing as it was.
+static unsigned int bed_slab_plate_first_layer_filament(const PrintObjectPtrs &objects)
+{
+    auto is_slab = [](const LayerRegion *layerm) {
+        return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                           [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0; });
+    };
+    bool         slab     = false;
+    unsigned int filament = 0;
+    for (const PrintObject *object : objects) {
+        if (! object->bed_slab_allowed() || object->layers().empty())
+            continue;
+        for (const LayerRegion *layerm : object->layers().front()->regions()) {
+            if (layerm->slices.empty())
+                continue;
+            if (is_slab(layerm))
+                slab = true;
+            else if (filament == 0)
+                filament = layerm->extruder(frExternalPerimeter);
+        }
+        for (const SupportLayer *layer : object->support_layers())
+            if (layer->id() > 0 && layer->base_slab_height > EPSILON && layer->print_z - layer->base_slab_height <= EPSILON)
+                slab = true;
+    }
+    return slab ? filament : 0;
+}
+
 Flow Print::brim_flow() const
 {
     // Orca #17655: the first object's chosen brim filament, otherwise the first region's wall filament.
     const int          chosen_brim_filament = m_objects.empty() ? 0 : m_objects.front()->config().brim_filament_id.value;
+    const unsigned int slab_plate_filament  = chosen_brim_filament > 0 ? 0u : bed_slab_plate_first_layer_filament(m_objects);
     const unsigned int brim_filament        = chosen_brim_filament > 0 ? unsigned(chosen_brim_filament) :
+                                              slab_plate_filament > 0  ? slab_plate_filament :
                                                                          unsigned(m_print_regions.front()->config().wall_filament.value);
     // Per-nozzle process P6: the first-layer width of the brim filament's nozzle (P5 deferred item).
     ConfigOptionFloatOrPercent width = initial_layer_line_width_for_filament(m_config, brim_filament);
@@ -4591,7 +4623,10 @@ Flow Print::skirt_flow() const
     // Orca: fall back to m_config if no objects are present
     // Per-nozzle process P6: the first-layer / default width of the skirt filament's nozzle (P5 deferred item).
     // Support "0 = current filament" reads the first extruder's nozzle below, which filament 1 prints on.
-    const unsigned int skirt_filament = m_objects.empty() ? 1u : unsigned(std::max(1, m_objects.front()->config().support_filament.value));
+    // Mixed first slab (review S2): on a plate with a bed slab, a filament that prints the first layer.
+    const unsigned int slab_plate_filament = bed_slab_plate_first_layer_filament(m_objects);
+    const unsigned int skirt_filament = slab_plate_filament > 0 ? slab_plate_filament :
+                                        m_objects.empty() ? 1u : unsigned(std::max(1, m_objects.front()->config().support_filament.value));
     ConfigOptionFloatOrPercent width = initial_layer_line_width_for_filament(m_config, skirt_filament);
     if (width.value <= 0)
         width = m_objects.empty() ? m_config.initial_layer_line_width : line_width_for_filament(m_config, m_objects.front()->config().line_width, skirt_filament);
@@ -4604,7 +4639,8 @@ Flow Print::skirt_flow() const
     return Flow::new_from_config_width(frPerimeter,
                                        // Flow::new_from_config_width takes care of the percent to value substitution
                                        width,
-                                       (float) nozzle_diameter_for_filament(m_config, m_objects.empty() ? 1u : unsigned(m_objects.front()->config().support_filament.value)),
+                                       (float) nozzle_diameter_for_filament(m_config, slab_plate_filament > 0 ? slab_plate_filament :
+                                           m_objects.empty() ? 1u : unsigned(m_objects.front()->config().support_filament.value)),
                                        (float) this->skirt_first_layer_height());
 }
 
