@@ -8858,6 +8858,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // U1 multiACE (docs/wiki/U1-multiACE.md, GCode/MultiAcePurge.hpp): ACE_SET_PURGE around each tool change.
+    def = this->add("multiace_purge_from_flush_volumes", coBool);
+    def->label = L("Send flushing volumes to multiACE");
+    def->tooltip = L("For a printer with multiACE: before each tool change that swaps the filament on a head, set multiACE's "
+                     "flush length from the flushing volumes (ACE_SET_PURGE LENGTH=..., up to 200 mm), and reset it after "
+                     "the change. multiACE uses these lengths only when its own purge matrix setting is on. For multiACE's multi mode "
+                     "(slot N of every changer feeds head N); leave it off in head mode. "
+                     "Off: multiACE flushes by its own settings.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     // Orca #12781. Bambu Lab printers always use Type 1 and never show the option; every other
     // printer defaults to Type 2, which is what they sliced with before the option existed.
     def = this->add("wipe_tower_type", coEnum);

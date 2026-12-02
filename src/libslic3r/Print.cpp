@@ -983,6 +983,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "complete_print_exhaust_fan_speed",
         "activate_chamber_temp_control",
         "manual_filament_change",
+        "multiace_purge_from_flush_volumes", // U1 multiACE: ACE_SET_PURGE lines around tool changes
         "enable_power_loss_recovery",
         "disable_m73",
         "bed_leveling_tool", // EdgeSlicer: start G-code placeholder only
