@@ -68,6 +68,7 @@
 #include <fstream>
 #include <string_view>
 #include <thread>
+#include <atomic>
 #include <iomanip>
 #include <sstream>
 #include <cstdlib>
@@ -110,6 +111,7 @@
 #include <wx/stattext.h>
 #include <wx/stdpaths.h>
 #include <atomic>
+#include "../Utils/MoonRaker.hpp"
 #include <slic3r/GUI/CreatePresetsDialog.hpp>
 #include "sentry_wrapper/SentryWrapper.hpp"
 #include "GenericDownloadDialog.hpp"
@@ -753,6 +755,32 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
         }, m_autosave_timer->GetId());
         update_autosave_timer();
+
+        // The Device page's status keep-alive: the work (a publish or two) runs off the UI
+        // thread, one tick at a time, holding the connected host for its duration.
+        m_status_watch_timer = new wxTimer(this);
+        Bind(wxEVT_TIMER, [](wxTimerEvent&) {
+            static std::atomic<bool> busy { false };
+            std::shared_ptr<PrintHost> host;
+            wxGetApp().get_connect_host(host);
+            std::shared_ptr<Moonraker_Mqtt> mqtt = std::dynamic_pointer_cast<Moonraker_Mqtt>(host);
+            if (!mqtt || busy.exchange(true))
+                return;
+            try {
+                std::thread([mqtt]() {
+                    try {
+                        mqtt->status_watch_tick();
+                    } catch (const std::exception& e) {
+                        BOOST_LOG_TRIVIAL(error) << "[MainFrame] status keep-alive: " << e.what();
+                    }
+                    busy.store(false);
+                }).detach();
+            } catch (const std::exception& e) {
+                busy.store(false);
+                BOOST_LOG_TRIVIAL(error) << "[MainFrame] status keep-alive thread: " << e.what();
+            }
+        }, m_status_watch_timer->GetId());
+        m_status_watch_timer->Start(5000);
 ;    }
     this->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent &evt) {
 #ifdef __APPLE__
@@ -1258,6 +1286,8 @@ void MainFrame::shutdown(bool isRecreate)
     Slic3r::set_backup_callback(nullptr);
     if (m_autosave_timer != nullptr)
         m_autosave_timer->Stop();
+    if (m_status_watch_timer != nullptr)
+        m_status_watch_timer->Stop();
 #ifdef _WIN32
 	if (m_hDeviceNotify) {
 		::UnregisterDeviceNotification(HDEVNOTIFY(m_hDeviceNotify));
@@ -1736,6 +1766,8 @@ void MainFrame::init_tabpanel() {
                 wxWebView* printer_webview = m_printer_view->get_browser();
                 wxGetApp().page_state_notify_webview(printer_webview, "active");
             }
+            // The page never re-subscribes on its own once it has: give it a fresh snapshot.
+            Moonraker_Mqtt::request_status_refresh("Device tab shown");
             prev_monitored_tab = tpMonitor;
         } else {
             // Update prev_monitored_tab only when leaving a monitored tab

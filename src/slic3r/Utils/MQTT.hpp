@@ -170,6 +170,16 @@ public:
         connection_failure_callback_ = callback;
     }
 
+    // Called (on Paho's thread) each time the session comes back after it had been up before:
+    // Paho's automatic reconnect or reconnect_now(). Keep it short; it must not block.
+    void SetReconnectedCallback(std::function<void()> callback) {
+        std::lock_guard<std::mutex> lock(cb_mtx_);
+        reconnected_callback_ = std::move(callback);
+    }
+
+    // Connected right now, without CheckConnected()'s error line when it is not.
+    bool IsConnected() const { return connected_.load(std::memory_order_acquire); }
+
     // Callback interface implementations
     void connection_lost(const std::string& cause) override;
     void message_arrived(mqtt::const_message_ptr msg) override;
@@ -263,6 +273,7 @@ private:
     int connect_retry_time_;         // Connection retry counter
     int subscribe_retry_time_;       // Subscription retry counter
     std::function<void()> connection_failure_callback_; 
+    std::function<void()> reconnected_callback_;
 
     // True while a lost-session watcher thread is supervising an outage.
     // Cleared by connected(), by Disconnect() and by reconnect_now() (which

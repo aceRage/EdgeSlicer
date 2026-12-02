@@ -1197,6 +1197,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/LogExport.hpp
     Utils/U1LocalFirst.cpp
     Utils/U1LocalFirst.hpp
+    Utils/StatusResubscribe.cpp
+    Utils/StatusResubscribe.hpp
     Utils/U1MoonrakerProbe.cpp
     Utils/U1MoonrakerProbe.hpp
     Utils/MoonrakerWs.cpp
