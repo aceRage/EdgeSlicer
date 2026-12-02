@@ -1284,6 +1284,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // Per-object prime towers, D13: an object's own opt-out belongs to the object settings only.
     toggle_line("object_prime_tower", !is_global_config && have_prime_tower &&
                                           (!config->has("prime_tower_per_object") || config->opt_bool("prime_tower_per_object")));
+    // Edge (tests/design_tower_only_flush.md): the chute flush on the Type 1 tower. Shown on Bambu Lab printers with the
+    // tower on; editable only on the printers whose flush is slicer G-code (X1 / X1 Carbon / X1E / P1P / P1S), greyed
+    // elsewhere (the tooltip names the printers).
+    if (config->has("flush_into_prime_tower")) {
+        const std::string printer_model = preset_bundle != nullptr ?
+                                              preset_bundle->printers.get_edited_preset().config.opt_string("printer_model") :
+                                              std::string();
+        toggle_line("flush_into_prime_tower", have_prime_tower && is_BBL_Printer);
+        toggle_field("flush_into_prime_tower", have_prime_tower && is_BBL_Printer && flush_into_prime_tower_supported(printer_model));
+    }
 
     // H2 preload (preload_all_filaments): dual-extruder Bambu machines (H2D/H2C/X2D) only - the same
     // DynamicPrintConfig::support_different_extruders() gate ToolOrdering uses - and only meaningful

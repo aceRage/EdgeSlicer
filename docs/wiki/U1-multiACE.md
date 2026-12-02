@@ -106,6 +106,23 @@ The **sync button** on the *Filaments* row of the sidebar (the one that syncs th
 | The file is too large for the multiACE inbox | The size limit is a multiACE setting on the printer (see multiACE's guide). The printer's explanation is shown under the message. |
 | Could not reach multiACE at ... | No answer from that address: check that the printer is on, the address is right and the computer is on the same network. |
 
+## Flush lengths for multiACE
+
+The printer option **Send flushing volumes to multiACE** (*Printer settings > Multimaterial*, shown for this profile only) writes multiACE's documented command `ACE_SET_PURGE` around the tool changes, so each swap flushes by EdgeSlicer's *Flushing volumes* instead of multiACE's own length. **It is off by default.**
+
+- Before a tool change that swaps the filament on a head: `ACE_SET_PURGE LENGTH=<mm>`. After the change: `ACE_SET_PURGE RESET=1`, so the length never carries over to a later swap or another print.
+- The pair is the head's: tool T prints on the head the profile gives it (T0, T4, T8, T12, T16 on head 1, and so on), and the length is the flushing volume from the tool that head printed last to T.
+- The length is the volume (times the *Flushing volume multiplier*) over the cross-section of the incoming filament, in whole millimetres: 100 mm3 of 1.75 mm filament is 42 mm. multiACE takes 1 - 200 mm, so a larger volume is sent as 200 mm (about 481 mm3 of 1.75 mm filament).
+- Nothing is written for a head's first tool in the print (EdgeSlicer does not know what multiACE loaded before), for a change to the tool the head already holds, or for a zero flushing volume: multiACE then uses its own length. EdgeSlicer never sends `LENGTH=0`, which multiACE reads as its stock 80 mm.
+- multiACE uses these lengths only when its own **purge matrix** setting is on (set in multiACE on the printer). EdgeSlicer never changes that setting.
+- **Multi mode only.** The pair follows this profile's wiring, multi mode (slot N of every changer feeds head N). In head mode the tools of one changer all go to one head, so the pairs would be wrong: leave the option off there.
+- Why off by default: multiACE's guide says it already purges per colour pair from the slicer's flush matrix (with its own scaling), and its documents do not say what it does with `ACE_SET_PURGE` lines that are already in an uploaded file. Turn the option on when the printer prints the file as EdgeSlicer wrote it, or once you have checked it with the preflight.
+- The stock U1 profiles never get these lines.
+
+## Testing without a printer
+
+`tools/multiace_fake` in the EdgeSlicer source is a fake multiACE server for this PC only (Python, development use, not installed with EdgeSlicer). Start it and type the address it prints, for example `127.0.0.1:8765`, in the multiACE address box: an address you type keeps its port. Its README lists the scenarios (modes, units, empty slots, a unit switched off, an old or missing multiACE, slow answers).
+
 ## Limits / notes
 
 | Situation | What happens |
@@ -113,7 +130,7 @@ The **sync button** on the *Filaments* row of the sidebar (the one that syncs th
 | More than 20 filaments | Slicing stops with a message: the profile has 20 tools (T0 - T19). |
 | Different nozzle sizes on the heads | Slicing stops with a message. Tools T4 and up can land on any head, so every head needs the same nozzle size (0.4 for this profile). |
 | Head temperatures | EdgeSlicer leaves them to the printer: no standby, "last use" or early preheat lines for the tools, because several tools share one head and multiACE picks the head at print time. Each tool change still heats the incoming tool (`M109 ... T<n>` in the U1 tool change G-code). Heads stay at temperature until they are needed again or the print ends. |
-| Purging | The prime tower primes every tool change as on the stock U1. The colour purge for a filament swap on a head is done by multiACE on the printer, from the flush volumes saved in the G-code (*Flushing volumes* in the slicer). |
+| Purging | The prime tower primes every tool change as on the stock U1. The colour purge for a filament swap on a head is done by multiACE on the printer, by its own settings (multiACE's guide says it can purge per colour pair from the slicer's flush matrix). To send the slicer's flushing volumes with every swap, see *Flush lengths for multiACE* below. |
 | Head mapping in the slicer | Each filament prints with the head the project puts it on (per-tool assignment, as on the stock U1). It does not decide where the printer loads the spool. |
 | Inserting a single swap by hand | Without this profile you can still put `ACE_SWAP_HEAD HEAD=<0-3> ACE=<0-3> SLOT=<0-3>` in *Insert custom G-code* at a layer, as multiACE's own guide describes. |
 | TPU and other flexible filaments | Follow multiACE's own notes; flexible filaments need a head without a changer. |

@@ -2407,15 +2407,17 @@ enum class FilamentSyncTarget { None, BambuAms, SnapmakerDialog, ElegooCanvas, C
 
 // Where multiACE is, best first: the address used last time, the U1 the Device tab is connected to, the U1s on the LAN
 // list, this model's print-host devices, the preset's own print_host. The caller passes them through
-// MultiAce::address_candidates (bare hosts only - a print_host's :7125 is Moonraker's port, multiACE is on the web
-// port - and cloud brokers dropped). Shared by Send to multiACE and Read from multiACE.
+// MultiAce::address_candidates(sources, 1) (bare hosts - a print_host's :7125 is Moonraker's port, multiACE is on the web
+// port - except the typed address first, which keeps a port of its own; cloud brokers dropped). Shared by Send to
+// multiACE, Read from multiACE and the Device tab.
 static std::vector<std::string> multiace_address_sources(const std::vector<PrintHostDevices::Device>& model_devices,
                                                          const DynamicPrintConfig* printer_config)
 {
-    std::vector<std::string> sources;
+    // The first entry is always the address the person typed last (empty when none): it keeps a port of its own.
+    std::vector<std::string> sources{ std::string() };
     AppConfig*               app_cfg = wxGetApp().app_config;
     if (app_cfg != nullptr) {
-        sources.push_back(app_cfg->get("multiace", "host"));
+        sources.front() = app_cfg->get("multiace", "host");
         for (const DeviceInfo& d : app_cfg->get_devices())
             if (d.connected && (d.model_name.empty() || PrintHostDevices::is_snapmaker_u1_model(d.model_name)))
                 sources.push_back(d.ip);
@@ -4634,7 +4636,7 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
             try {
                 model_devices = PrintHostDevices::devices(PrintHostDevices::current_model_key(preset_bundle));
             } catch (...) {}
-            addresses = MultiAce::address_candidates(multiace_address_sources(model_devices, &cfg));
+            addresses = MultiAce::address_candidates(multiace_address_sources(model_devices, &cfg), 1);
         }
         p_mainframe->m_printer_view->set_multiace(multiace, addresses);
     }
@@ -11666,7 +11668,7 @@ void Sidebar::show_multiace_sync_dialog()
     try {
         devices = PrintHostDevices::devices(PrintHostDevices::model_key_for(printer));
     } catch (...) {}
-    const std::vector<std::string> addresses = MultiAce::address_candidates(multiace_address_sources(devices, &printer.config));
+    const std::vector<std::string> addresses = MultiAce::address_candidates(multiace_address_sources(devices, &printer.config), 1);
 
     // The presets a slot can get, as resolve_filament_preset() lists them.
     std::vector<Preset*>                      presets;
@@ -13570,7 +13572,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "brim_width", "wall_loops", "wall_filament", "sparse_infill_density", "sparse_infill_filament", "solid_infill_filament", "top_surface_filament", "bottom_surface_filament", "ironing_filament", "top_shell_layers",
         "enable_support", "support_filament", "support_interface_filament",
         "support_top_z_distance", "support_bottom_z_distance", "raft_layers",
-        "wipe_tower_rotation_angle", "wipe_tower_cone_angle", "wipe_tower_extra_spacing", "wipe_tower_extra_flow", "local_z_wipe_tower_purge_lines", "wipe_tower_max_purge_speed",
+        "wipe_tower_rotation_angle", "wipe_tower_cone_angle", "wipe_tower_extra_spacing", "wipe_tower_extra_flow", "local_z_wipe_tower_purge_lines", "wipe_tower_max_purge_speed", "flush_into_prime_tower",
         "wipe_tower_wall_type", "wipe_tower_extra_rib_length","wipe_tower_rib_width","wipe_tower_fillet_wall",
         "wipe_tower_filament",
         "best_object_pos"
@@ -28298,7 +28300,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         }
         default_output_file = prepare_upload_filename_for_dialog(std::move(default_output_file));
 
-        MultiAceSendDialog mdlg(this, MultiAce::address_candidates(sources), default_output_file.filename().string(),
+        MultiAceSendDialog mdlg(this, MultiAce::address_candidates(sources, 1), default_output_file.filename().string(),
                                 plate_idx == PLATE_ALL_IDX);
         const int choice = mdlg.ShowModal();
         if (choice == wxID_CANCEL)

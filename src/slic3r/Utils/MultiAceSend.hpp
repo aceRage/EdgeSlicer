@@ -39,7 +39,10 @@ std::string preflight_page_url(const std::string& origin);
 // server on the default port, so a remembered port would reach the wrong server and read as "no multiACE".
 // Cloud endpoints (the Device tab records the Snapmaker cloud broker as a cloud-bound U1's "ip") are dropped, and
 // so are duplicates.
-std::vector<std::string> address_candidates(const std::vector<std::string>& sources);
+// The first `typed` sources are addresses the person typed (the remembered [multiace] host): they keep a web port of
+// their own ("127.0.0.1:8765", the fake multiACE server in tools/multiace_fake) and an https scheme; 7125 is dropped
+// there too.
+std::vector<std::string> address_candidates(const std::vector<std::string>& sources, size_t typed = 0);
 
 // ---- the file ----
 

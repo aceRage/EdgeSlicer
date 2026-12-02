@@ -94,16 +94,41 @@ std::string origin_of(const std::string& address_in)
 std::string inbox_url(const std::string& origin) { return origin + INBOX_PATH; }
 std::string preflight_page_url(const std::string& origin) { return origin + PAGE_PATH; }
 
-std::vector<std::string> address_candidates(const std::vector<std::string>& sources)
+namespace {
+
+// An address the person typed, as the address box shows it: "192.168.1.50", "127.0.0.1:8765", "https://u1.local". A web
+// port of their own is kept (a test server, a proxy); Moonraker's 7125 is not, as multiACE is never served there.
+std::string typed_address(const std::string& typed, const std::string& host)
+{
+    std::string origin = origin_of(typed);
+    if (origin.empty())
+        return host;
+    if (boost::istarts_with(origin, "http://"))
+        origin = origin.substr(7);
+    const size_t colon = origin.rfind(':');
+    const size_t close = origin.rfind(']');
+    if (colon == std::string::npos || (close != std::string::npos && colon < close))
+        return origin; // no port
+    const std::string port = origin.substr(colon + 1);
+    if (port == "7125" && origin.find("://") == std::string::npos)
+        return host;
+    return origin;
+}
+
+} // namespace
+
+std::vector<std::string> address_candidates(const std::vector<std::string>& sources, size_t typed)
 {
     std::vector<std::string> out;
-    for (const std::string& s : sources) {
-        const std::string host = GUI::SnapmakerLan::host_of(s);
+    for (size_t i = 0; i < sources.size(); ++i) {
+        const std::string& s    = sources[i];
+        const std::string  host = GUI::SnapmakerLan::host_of(s);
         if (host.empty() || !GUI::SnapmakerLan::is_lan_host(host))
             continue;
-        if (std::find_if(out.begin(), out.end(), [&](const std::string& o) { return boost::iequals(o, host); }) != out.end())
+        const std::string address = i < typed ? typed_address(s, host) : host;
+        if (std::find_if(out.begin(), out.end(), [&](const std::string& o) { return boost::iequals(o, address); }) != out.end())
             continue;
-        out.push_back(host);
+        out.push_back(address);
     }
     return out;
 }

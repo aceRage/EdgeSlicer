@@ -206,6 +206,7 @@ add_executable(${_TEST_NAME}_tests
     multiace_send_tests.cpp
     multiace_loadout_tests.cpp
     multiace_device_tests.cpp
+    multiace_fake_server_tests.cpp
     # Hidden GLFW window + forward-compatible 3.3 core context; skips itself where none can be made.
     gl_core_profile_tests.cpp
     libvgcode_input_tests.cpp

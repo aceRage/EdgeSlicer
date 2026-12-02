@@ -77,7 +77,7 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
     return WipeTower2::cone_base_polygon(width, depth, height, cone ? cone_angle->getFloat() : 0.);
 }
 
-WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_ids, double layer_height, double max_object_height)
+WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_ids, double layer_height, double max_object_height, bool plate_tower)
 {
     WipeTowerFootprint footprint;
     footprint.height = max_object_height;
@@ -186,6 +186,25 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
                 nozzles.insert(int_at("filament_map", id, 1));
                 if (float_at("filament_change_length", id, 0.) > float_at("filament_change_length", filament_ids[longest_ramming], 0.))
                     longest_ramming = i;
+            }
+        }
+        // Edge (flush_into_prime_tower, tests/design_tower_only_flush.md): the plate tower also purges each change's flush,
+        // at most the largest flush into the filament from another one of these filaments, times the multiplier. Flushing
+        // into infill / objects / support is not subtracted, so the estimate errs larger; the sliced depth replaces it.
+        if (plate_tower && bbl_printer && !hotend_rack && !dual_nozzle && flush_into_prime_tower_active(config)) {
+            const auto *matrix_opt = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "flush_volumes_matrix"));
+            const auto *mult_opt   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "flush_multiplier"));
+            const auto *mult_f     = dynamic_cast<const ConfigOptionFloat *>(option_of(config, "flush_multiplier"));
+            const double scale     = mult_opt != nullptr && !mult_opt->values.empty() ? mult_opt->get_at(0) : mult_f != nullptr ? mult_f->value : 1.;
+            const std::vector<float> matrix = matrix_opt != nullptr ? WipeTower2::fold_flush_volumes_matrix(config, matrix_opt->values) :
+                                                                      std::vector<float>();
+            const size_t n = size_t(std::sqrt(double(matrix.size())) + EPSILON);
+            for (size_t j = 0; j < filaments_cnt; ++j) {
+                float most = 0.f;
+                for (size_t i = 0; i < filaments_cnt; ++i)
+                    if (i != j && filament_ids[i] < n && filament_ids[j] < n)
+                        most = std::max(most, float(matrix[filament_ids[i] * n + filament_ids[j]] * scale));
+                purges[j].prime_volume += most;
             }
         }
         if (nozzles.size() > 1)
