@@ -18,6 +18,8 @@
 namespace Slic3r {
 
 class Layer;
+class Model;
+class DynamicPrintConfig;
 class PrintConfig;
 class PrintObject;
 
@@ -262,6 +264,30 @@ struct MixedPlateLayerHeightIssue
 std::vector<MixedPlateLayerHeightIssue> mixed_plate_layer_height_issues(const PrintConfig &print_config,
                                                                         const std::vector<unsigned int> &used_filaments,
                                                                         double base_layer_height);
+
+// Owner hand test 2026-12-02 (H2D 0.8 + 0.2, plate at 0.1): the 0.8 printed the plate's 0.1 mm first layer and it did not
+// stick. When only bigger nozzles print on the bed (the finest nozzle starts above the first layer), the plate's first
+// layer is sized for the finest nozzle that does print there: half its diameter, as Bambu's stock processes do (0.4 for
+// 0.8), or the largest height down to a quarter of it that the finer filaments still clear. Print::apply() writes the
+// result into initial_layer_print_height, so slicing, brim, skirt, the prime tower and the G-code all share it.
+// Anything that cannot be placed before slicing counts as on the bed and leaves the first layer alone: support or raft
+// on Default, a mixed (virtual) filament, a filament on an automatic map of a grouping printer that no per-nozzle chip
+// places. Then nothing is raised and the bigger nozzle prints the plate's first layer.
+struct MixedPlateBedFirstLayer
+{
+    double       height { 0. };          // the raised first layer height, 0 when nothing is raised
+    double       original { 0. };        // initial_layer_print_height before
+    double       nozzle_diameter { 0. }; // the finest nozzle printing on the bed
+    unsigned int filament_id { 0 };      // 1-based, a filament printing on the bed with that nozzle
+    double       finest_nozzle { 0. };   // the finest nozzle on the plate (not on the bed when raised)
+    // Not raised because the finest nozzle prints on the bed too: the widest bed nozzle the first layer is thinner than
+    // its range for (0 when none), and a filament on it. Print::validate() warns.
+    double       thin_nozzle { 0. };
+    unsigned int thin_nozzle_filament { 0 };
+
+    bool raised() const { return height > 0.; }
+};
+MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const DynamicPrintConfig &config);
 
 // Test accessor for PrintObject::compute_adaptive_merge_groups(). The planner runs from PrintObject::make_perimeters()
 // since step 3; this lets a unit test re-run it on a sliced object without the perimeter step.

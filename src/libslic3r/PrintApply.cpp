@@ -1960,6 +1960,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             m_filament_volume_type_input = incoming_types->values;
     }
 
+    // Mixed nozzle sizes (owner hand test 2026-12-02): when only bigger nozzles print on the bed, the first layer is sized
+    // for them, here, so slicing, brim, skirt, the prime tower and the G-code all read one value. Runs after the filament
+    // map is final; the model decides it, so a moved or repainted part changes it and invalidates like any edit.
+    m_mixed_bed_first_layer = mixed_plate_bed_first_layer(model, new_full_config);
+    if (m_mixed_bed_first_layer.raised()) {
+        new_full_config.option<ConfigOptionFloat>("initial_layer_print_height", true)->value = m_mixed_bed_first_layer.height;
+        BOOST_LOG_TRIVIAL(info) << "[adaptive_merge] first layer " << m_mixed_bed_first_layer.original << " -> "
+                                << m_mixed_bed_first_layer.height << " mm: only nozzles of " << m_mixed_bed_first_layer.nozzle_diameter
+                                << " mm and up print on the bed";
+    }
+
     // Find modified keys of the various configs. Resolve overrides extruder retract values by filament profiles.
     DynamicPrintConfig   filament_overrides;
     //BBS: add plate index

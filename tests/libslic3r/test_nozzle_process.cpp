@@ -1144,3 +1144,126 @@ TEST_CASE("A mixed H2D plate's layer height is held to the finest nozzle's limit
     h2d_bundle({ 0. });
 }
 
+
+// ---- 9. Owner hand test 2026-12-02: the 0.8 printed the 0.2 plate's 0.1 mm first layer and it did not stick ----------------
+
+namespace {
+
+struct BedSlice
+{
+    std::string              gcode;
+    std::vector<std::string> warnings;
+    double                   first_layer { 0. };
+};
+
+// H2D 0.8 (filament 1, left map slot 1) + 0.2 (filament 2) at the 0.2's 0.10 process. A 20 mm block on filament 1; on top of
+// it, or beside it on the bed, a 10 mm block on filament 2.
+BedSlice slice_h2d_08_02(bool fine_on_bed)
+{
+    PresetBundle &b = vendor_bundle("BBL");
+    b.end_nozzle_tool_view();
+    prepare_h2d(b);
+    b.set_nozzle_diameter_override({ 0.8, 0.2 });
+    REQUIRE(b.prints.select_preset_by_name("0.10mm Standard @BBL H2D 0.2 nozzle", true));
+    DynamicPrintConfig cfg = b.full_config();
+    cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,2" }, { "enable_prime_tower", "0" },
+                                 { "enable_arc_fitting", "0" }, { "slow_down_for_layer_cooling", "0,0" } });
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "base";
+    TriangleMesh big    = Test::mesh(Test::TestMesh::cube_20x20x20);
+    big.scale(Vec3f(1.f, 1.f, 0.1f));
+    object->add_volume(big)->config.set("extruder", 1);
+    TriangleMesh small = Test::mesh(Test::TestMesh::cube_20x20x20);
+    small.scale(Vec3f(0.5f, 0.5f, 0.1f));
+    ModelVolume *top = object->add_volume(small);
+    top->config.set("extruder", 2);
+    // On top of the 2 mm block, or beside it from the bed up.
+    top->set_offset(fine_on_bed ? Vec3d(30., 0., 0.) : Vec3d(5., 5., 2.));
+    object->config.set("extruder", 1);
+    object->add_instance();
+    object->center_around_origin(false);
+    object->instances.front()->set_offset(Vec3d(150., 150., 0.));
+    object->ensure_on_bed();
+    Print print;
+    print.is_BBL_printer() = true;
+    print.set_status_silent();
+    print.apply(model, cfg);
+    BedSlice out;
+    std::vector<StringObjectException> warnings;
+    print.validate(&warnings);
+    for (const StringObjectException &w : warnings)
+        out.warnings.push_back(w.string);
+    out.first_layer = print.config().initial_layer_print_height.value;
+    out.gcode       = Test::gcode(print);
+    b.set_nozzle_diameter_override({ 0. });
+    return out;
+}
+
+// Per tool, the (layer height, F) of every extruding move outside the config block, with the layer number it is on.
+struct ToolMove { int layer; double height; int feed; };
+std::map<int, std::vector<ToolMove>> moves_per_tool(const std::string &gcode)
+{
+    std::map<int, std::vector<ToolMove>> out;
+    std::istringstream                   in(gcode);
+    std::string                          line;
+    int                                  tool = 0, feed = 0, layer = -1;
+    double                               height = 0.;
+    bool                                 in_cfg = false;
+    static const std::regex t_re(R"(^T([0-9]+)\b)"), f_re(R"(\bF([0-9.]+))"), e_re(R"(\bE[0-9.])"), h_re(R"(^; LAYER_HEIGHT: ([0-9.]+))");
+    while (std::getline(in, line)) {
+        if (line.rfind("; CONFIG_BLOCK_START", 0) == 0) in_cfg = true;
+        if (line.rfind("; CONFIG_BLOCK_END", 0) == 0) { in_cfg = false; continue; }
+        if (in_cfg) continue;
+        std::smatch m;
+        if (line.rfind("; CHANGE_LAYER", 0) == 0) { ++ layer; continue; }
+        if (std::regex_search(line, m, h_re)) { height = std::stod(m[1].str()); continue; }
+        if (std::regex_search(line, m, t_re) && std::stoi(m[1].str()) < 16) { tool = std::stoi(m[1].str()); continue; }
+        if (line.rfind("G1", 0) != 0) continue;
+        if (std::regex_search(line, m, f_re)) feed = int(std::stod(m[1].str()));
+        if (layer >= 0 && std::regex_search(line, e_re)) out[tool].push_back({ layer, height, feed });
+    }
+    return out;
+}
+
+bool any_has(const std::vector<std::string> &messages, const std::string &text)
+{
+    return std::any_of(messages.begin(), messages.end(), [&text](const std::string &m) { return m.find(text) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("Only the 0.8 on the bed: the first layer is sized for it and keeps the first layer settings",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    const BedSlice slice = slice_h2d_08_02(false);
+    INFO(slice.gcode.substr(0, 400));
+    CHECK(slice.first_layer == Approx(0.4));
+    CHECK(any_has(slice.warnings, "The first layer prints at 0.4 mm instead of 0.1 mm: only the 0.8 mm nozzle prints on the bed"));
+    const auto moves = moves_per_tool(slice.gcode);
+    REQUIRE(moves.count(0));
+    REQUIRE(moves.count(1));
+    // Every 0.8 extrusion is inside its range (0.16-0.56), the first layer included.
+    double thinnest = 1.;
+    int    first_feed_max = 0, later_feed_max = 0;
+    for (const ToolMove &mv : moves.at(0)) {
+        thinnest = std::min(thinnest, mv.height);
+        (mv.layer == 0 ? first_feed_max : later_feed_max) = std::max(mv.layer == 0 ? first_feed_max : later_feed_max, mv.feed);
+    }
+    CHECK(thinnest >= 0.16 - EPSILON);
+    // Layer 0 is the 0.8's and runs at the (slower) first layer speeds.
+    CHECK(moves.at(0).front().layer == 0);
+    CHECK(moves.at(0).front().height == Approx(0.4));
+    CHECK(first_feed_max < later_feed_max);
+    // The 0.2 starts above the first layer.
+    CHECK(moves.at(1).front().layer > 0);
+}
+
+TEST_CASE("Both nozzles on the bed: the first layer stays the finest nozzle's and the thin one is named",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    const BedSlice slice = slice_h2d_08_02(true);
+    CHECK(slice.first_layer == Approx(0.1));
+    CHECK(any_has(slice.warnings, "prints the 0.1 mm first layer with a 0.8 mm nozzle"));
+    CHECK_FALSE(any_has(slice.warnings, "The first layer prints at"));
+}

@@ -644,3 +644,44 @@ TEST_CASE("Support on Default with a width too wide for the finest nozzle says h
     CHECK(on_08.string.find("Support line width") == std::string::npos);
     CHECK(on_08.string.find("support_line_width") == std::string::npos);
 }
+
+TEST_CASE("The first layer is raised only when the finest nozzle stays off the bed", "[AdaptiveLayerMerge][FirstLayer]")
+{
+    // A 0.8 (filament 1) and a 0.2 (filament 2) on a toolchanger, first layer 0.1.
+    auto bed = [](double fine_z, bool support_default) {
+        DynamicPrintConfig config = four_tool_config({ 0.8, 0.2 });
+        config.option<ConfigOptionFloat>("layer_height")->value               = 0.1;
+        config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->add_volume(make_cube(20., 20., 5.))->config.set("extruder", 1);
+        ModelVolume *fine = object->add_volume(make_cube(5., 5., 5.));
+        fine->config.set("extruder", 2);
+        fine->set_offset(Vec3d(2., 2., fine_z));
+        object->add_instance();
+        if (support_default)
+            object->config.set("enable_support", true);
+        return mixed_plate_bed_first_layer(model, config);
+    };
+    // The 0.2 starts at 5 mm: the first layer is half the 0.8, 0.4 mm.
+    MixedPlateBedFirstLayer raised = bed(5., false);
+    REQUIRE(raised.raised());
+    CHECK(raised.height == Approx(0.4));
+    CHECK(raised.original == Approx(0.1));
+    CHECK(raised.nozzle_diameter == Approx(0.8));
+    CHECK(raised.filament_id == 1);
+    CHECK(raised.finest_nozzle == Approx(0.2));
+    // At 0.3 mm a 0.4 layer would reach it: the highest first layer it clears, 0.3.
+    CHECK(bed(0.3, false).height == Approx(0.3));
+    // At 0.1 mm nothing from 0.2 to 0.4 clears it: not raised, and the 0.8 printing the 0.1 first layer is named.
+    MixedPlateBedFirstLayer low = bed(0.1, false);
+    CHECK_FALSE(low.raised());
+    CHECK(low.thin_nozzle == Approx(0.8));
+    // On the bed: not raised, the 0.8 is too thin at 0.1 (its range starts at 0.16).
+    MixedPlateBedFirstLayer both = bed(0., false);
+    CHECK_FALSE(both.raised());
+    CHECK(both.thin_nozzle == Approx(0.8));
+    CHECK(both.thin_nozzle_filament == 1);
+    // Support on Default prints with an unknown nozzle: left alone.
+    CHECK_FALSE(bed(5., true).raised());
+}

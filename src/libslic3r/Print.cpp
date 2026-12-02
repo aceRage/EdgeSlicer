@@ -3594,6 +3594,26 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
+    // Owner hand test 2026-12-02: apply() sized the first layer for the bigger nozzle that alone prints on the bed.
+    if (m_mixed_bed_first_layer.raised())
+        // TRN %1% the plate's first layer height, %2% the raised height, %3% nozzle size, %4% the finest nozzle size (all mm).
+        warn(Slic3r::format(_u8L("The first layer prints at %2% mm instead of %1% mm: only the %3% mm nozzle prints on the bed, "
+                                 "and a %1% mm layer is too thin for it to stick. The %4% mm nozzle starts above the first layer."),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.original),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.height),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.nozzle_diameter),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
+             "initial_layer_print_height");
+    else if (m_mixed_bed_first_layer.thin_nozzle > 0.)
+        // TRN %1% first layer height, %2% filament number, %3% its nozzle size, %4% the finest nozzle size (all mm).
+        warn(Slic3r::format(_u8L("Filament %2% prints the %1% mm first layer with a %3% mm nozzle, which is too thin for that "
+                                 "nozzle to stick well. The %4% mm nozzle prints on or just above the bed, so the first layer stays at its height. "
+                                 "Print the bottom of the model with one nozzle size, or raise the first layer height."),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.original), m_mixed_bed_first_layer.thin_nozzle_filament,
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
+             "initial_layer_print_height");
+
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
     // 2) Whether layer height is constant for Organic supports.
@@ -4063,6 +4083,11 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             } else {
                 // if we don't have raft layers, any nozzle diameter of this object is potentially used in first layer
                 first_layer_min_nozzle_diameter = object_min_nozzle_diameter;
+                // Mixed nozzle sizes: apply() raised the first layer because only the bigger nozzles print on the bed.
+                if (m_mixed_bed_first_layer.raised() && m_mixed_bed_first_layer.nozzle_diameter > first_layer_min_nozzle_diameter) {
+                    first_layer_min_nozzle_diameter = m_mixed_bed_first_layer.nozzle_diameter;
+                    first_layer_min_filament        = m_mixed_bed_first_layer.filament_id - 1;
+                }
             }
             // Per-nozzle process P8 (owner design E): the message names the tool, its size and the setting.
             if (initial_layer_print_height > first_layer_min_nozzle_diameter)
