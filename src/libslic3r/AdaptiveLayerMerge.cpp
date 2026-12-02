@@ -627,6 +627,39 @@ static void append_region_filaments(const ConfigBase *scope, const ConfigBase *f
     }
 }
 
+// The 1-based filaments a part's region prints with, resolved the way PrintObject builds its PrintRegionConfig: the
+// plate's process, then the object, then the volume (apply_to_print_region_config()). An "extruder" set on the object
+// or the volume replaces the wall and infill filaments (the plate's defaults of filament 1 among them) and resets the
+// outer wall and surface filaments to follow it; a feature filament set on the same scope then overrides that.
+static std::vector<int> part_region_filaments(const ConfigBase &global, const ConfigBase &object, const ConfigBase &volume,
+                                              int fallback_extruder)
+{
+    // wall, sparse, solid (0 = not set), then outer wall, top, bottom (0 = follow the walls).
+    static const char *const keys[] = { "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+                                        "outer_wall_filament", "top_surface_filament", "bottom_surface_filament" };
+    int value[6] = { 0, 0, 0, 0, 0, 0 };
+    auto apply = [&](const ConfigBase &scope, bool use_extruder) {
+        if (use_extruder)
+            if (const ConfigOption *opt = scope.option("extruder"); opt != nullptr && opt->getInt() > 0) {
+                value[0] = value[1] = value[2] = opt->getInt();
+                value[3] = value[4] = value[5] = 0;
+            }
+        for (size_t i = 0; i < 6; ++ i)
+            if (const ConfigOption *opt = scope.option(keys[i]); opt != nullptr && (i >= 3 || opt->getInt() > 0))
+                value[i] = opt->getInt();
+    };
+    apply(global, false);
+    apply(object, true);
+    apply(volume, true);
+    std::vector<int> out;
+    for (size_t i = 0; i < 3; ++ i)
+        out.emplace_back(value[i] > 0 ? value[i] : fallback_extruder);
+    for (size_t i = 3; i < 6; ++ i)
+        if (value[i] > 0)
+            out.emplace_back(value[i]);
+    return out;
+}
+
 MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const DynamicPrintConfig &config)
 {
     MixedPlateBedFirstLayer result;
@@ -733,11 +766,9 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
                 }
                 if (extruder <= 0)
                     extruder = object_extruder;
-                Use use { {}, min_z };
-                append_region_filaments(&volume->config.get(), &object->config.get(), extruder, use.filaments);
-                // Feature filaments set only on the plate's process apply to every region.
-                append_region_filaments(nullptr, &global, extruder, use.filaments);
-                uses.emplace_back(std::move(use));
+                // The region's filaments as the slicer resolves them: the plate's feature filaments (filament 1 by
+                // default) only where neither the object nor the volume sets an extruder.
+                uses.push_back({ part_region_filaments(global, object->config.get(), volume->config.get(), extruder), min_z });
 
                 if (volume->is_model_part() && volume->is_mm_painted()) {
                     std::vector<indexed_triangle_set> per_state;
