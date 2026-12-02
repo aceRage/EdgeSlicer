@@ -296,6 +296,9 @@ struct MixedPlateBedFirstLayer
     // it. Print::validate() warns.
     double       thin_nozzle { 0. };
     unsigned int thin_nozzle_filament { 0 };
+    // A bed nozzle the first layer is too thin for gets a bed slab instead (the estimate before slicing): the prime tower
+    // then runs in slabs per nozzle on every printer (owner 2026-12-02, option B), and Print::validate() says so.
+    bool         bed_slab { false };
 
     bool raised() const { return height > 0.; }
 };

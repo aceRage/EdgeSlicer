@@ -887,6 +887,7 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
             if (slab_fits) {
                 result.thin_nozzle          = 0.;
                 result.thin_nozzle_filament = 0;
+                result.bed_slab             = true;
             }
         }
         result.original      = first->value;

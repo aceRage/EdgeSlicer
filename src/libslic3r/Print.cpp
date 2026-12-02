@@ -3753,8 +3753,11 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // (AdaptiveLayerMerge), and since PR-C so does the Type 1 tower on a rack printer (H3C; Bambu Studio 2.9.1's merged
         // ladder). The tower still purges every filament at the plate's layer height where that ladder does not run: the
         // Type 2 tower (non-Bambu printers), a printer without the rack (H2D / X2D / H2C, lead decision on review #1072), a
-        // tower whose sparse layers are skipped, and smooth timelapse, which needs the tower on every layer. Warn there when that height is outside the layer height range of a nozzle that purges into the tower.
-        const bool tower_ladder_off = this->wipe_tower_type() == WipeTowerType::Type2 || ! hotend_as_extruder(m_config) ||
+        // tower whose sparse layers are skipped, and smooth timelapse, which needs the tower on every layer. Warn there when that
+        // height is outside the layer height range of a nozzle that purges into the tower. Owner 2026-12-02 (option B): a plate
+        // with a bed slab (as estimated before slicing) runs the slab tower on every printer.
+        const bool tower_ladder_off = this->wipe_tower_type() == WipeTowerType::Type2 ||
+                                      (! hotend_as_extruder(m_config) && ! m_mixed_bed_first_layer.bed_slab) ||
                                       wipe_tower_sparse_layers_skipped(m_config) || m_config.timelapse_type.value == TimelapseType::tlSmooth;
         if (tower_ladder_off && extruders.size() > 1 && has_multiple_used_nozzle_diameters(m_config, extruders)) {
             std::vector<double> tower_heights;
@@ -8808,6 +8811,24 @@ Vec2d Print::plate_wipe_tower_position() const
     return Vec2d(m_config.wipe_tower_x.get_at(m_plate_index), m_config.wipe_tower_y.get_at(m_plate_index));
 }
 
+// Mixed first slab: whether some region or support of the plate prints a bed slab (LayerRegion::bed_slab(), a support
+// slab reaching the bed), the same set GCode::_do_export() keys the first layer rules on.
+static bool plate_has_bed_slab(const Print &print)
+{
+    for (const PrintObject *object : print.objects()) {
+        if (! object->bed_slab_allowed())
+            continue;
+        for (const Layer *layer : object->layers())
+            for (const LayerRegion *layerm : layer->regions())
+                if (layerm->bed_slab())
+                    return true;
+        for (const SupportLayer *layer : object->support_layers())
+            if (layer->id() > 0 && layer->base_slab_height > EPSILON && layer->print_z - layer->base_slab_height <= EPSILON)
+                return true;
+    }
+    return false;
+}
+
 void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos)
 {
     // The plate tower (inst == nullptr) keeps everything it did before this took its data and position as parameters;
@@ -9009,7 +9030,12 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // per-nozzle tower widths are read there. A single-diameter plate is left exactly as before.
         // Review #1072 (e), lead decision: only on the single-extruder rack (handle_hotend_as_extruder, H3C), the printer Bambu
         // Studio has its multi-diameter mode for. An H2D / X2D / H2C with unequal nozzles keeps the tower main prints.
-        if (hotend_as_extruder(m_config) && this->uses_multiple_nozzle_diameters() && tower_object != nullptr) {
+        //
+        // Owner 2026-12-02 (mixed first slab, option B): a non-rack printer runs the same slab tower when some nozzle prints a
+        // bed slab, so that nozzle's first tower layer is a slab too (it never purges at a first layer too thin for it); its
+        // first purge sits on the tower's first layer (#1072 (c)). Plates without a bed slab keep the tower main prints.
+        if ((hotend_as_extruder(m_config) || plate_has_bed_slab(*this)) && this->uses_multiple_nozzle_diameters() &&
+            tower_object != nullptr) {
             std::vector<unsigned int> used_filaments;
             this->used_printing_filaments(used_filaments);
             const double reference  = this->adaptive_merge_reference_nozzle();
