@@ -309,7 +309,7 @@ py::object import_files(const PlaterHandle&, const py::object& paths, const py::
     call.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(plugin_key));
     call.args            = std::move(args);
     call.may_block_on_ui = !plugin_import::ScopedSlicingStep::active();
-    call.wait_for_modal  = wxTheApp == nullptr || !wxIsMainThread();
+    call.during_load     = PluginManager::instance().is_plugin_load_in_progress(plugin_key);
     plugin_import::ImportOutcome outcome;
     {
         plugin_host::ScopedGilReleaseIfHeld nogil;
@@ -422,6 +422,8 @@ void host_bindings::register_app(py::module_& host)
             (void) hosted_plater_state(); // raises when EdgeSlicer has no plater
             return PlaterHandle{};
         }
+        if (g_live_model_for_testing != nullptr)
+            return PlaterHandle{}; // tests: the handle's calls use their own seams
         if (wxTheApp == nullptr)
             throw std::runtime_error("OrcaSlicer application is not initialized");
         plugin_host::run_on_ui_blocking([] { (void) current_plater(); });

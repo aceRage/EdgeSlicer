@@ -19,6 +19,7 @@
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
+#include <wx/thread.h>
 
 #include <cstdio>
 
@@ -172,6 +173,8 @@ public:
             return dlg.answer();
         });
     }
+
+    bool on_ui_thread() const override { return wxTheApp != nullptr && wxIsMainThread(); }
 
     bool project_has_object_settings(const boost::filesystem::path& path) override
     {

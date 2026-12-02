@@ -194,7 +194,8 @@ ImportOutcome run_import(const ImportCall& call)
     // Another dialog of EdgeSlicer may be open (a settings dialog, a question): wait for it, then give up.
     UiState    state    = ui.state();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(modal_wait_ms().load());
-    while (call.wait_for_modal && state.modal_open && state.has_plater && std::chrono::steady_clock::now() < deadline && !(call.cancelled && call.cancelled())) {
+    const bool may_wait = !ui.on_ui_thread();
+    while (may_wait && state.modal_open && state.has_plater && std::chrono::steady_clock::now() < deadline && !(call.cancelled && call.cancelled())) {
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
         state = ui.state();
     }

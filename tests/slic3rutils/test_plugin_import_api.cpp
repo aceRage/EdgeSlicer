@@ -6,6 +6,7 @@
 
 #include "plugin_test_utils.hpp"
 
+#include <libslic3r/Model.hpp>
 #include <libslic3r/PrintConfig.hpp>
 #include <libslic3r/UntrustedInput.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
@@ -14,7 +15,15 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/PythonPluginBridge.hpp>
+#include <slic3r/plugin/host/PluginHostBindings.hpp>
+#include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/ipc/PluginHostRpc.hpp>
+
+#include "slic3r/plugin/EdgePythonInclude.hpp"
+#include <pybind11/embed.h>
+#include <pybind11/gil.h>
+#include <pybind11/pybind11.h>
 
 #include <boost/filesystem.hpp>
 
@@ -28,6 +37,7 @@ using namespace Slic3r;
 using json   = nlohmann::json;
 namespace fs = boost::filesystem;
 namespace pi = Slic3r::plugin_import;
+namespace py = pybind11;
 using plugin_trust::LanAccess;
 
 namespace {
@@ -493,6 +503,17 @@ TEST_CASE("plugin import API: import decisions live next to the network ones and
     CHECK(plugin_trust::import_access("P", "1.0") == LanAccess::Allowed);
 }
 
+TEST_CASE("plugin import API: kept imports are hidden from plugins, even with full access", "[PluginImport]")
+{
+    ScopedDataDir     data("plugin-import-hidden");
+    ScopedImportsRoot imports("hidden");
+    const fs::path    kept = imports.root() / "Import_Api" / "model_20261202" / "a.stl";
+    write_bytes(kept, binary_stl(2));
+    CHECK(PluginAuditManager::instance().is_denied_path(kept));
+    CHECK(PluginHostUi::path_visible_to_plugin("Import_Api", kept.string()).empty());
+    CHECK(PluginAuditManager::instance().is_denied_path(pi::staging_root() / "batch" / "a.stl"));
+}
+
 TEST_CASE("plugin import API: opening a 3MF as the project still meets the untrusted-settings guard", "[PluginImport]")
 {
     // OpenAsProject goes through Plater::load_project, whose LoadConfig path runs
@@ -563,5 +584,60 @@ TEST_CASE("plugin import API: the host RPC route serves a registered plugin", "[
     pi::ImportGate::instance().reset_for_testing();
     const auto refused_step = plugin_ipc::handle_host_call(call);
     CHECK_FALSE(refused_step.ok);
+    // The prefix survives the reply, so the helper raises PermissionError, not RuntimeError.
+    CHECK(refused_step.error.rfind(pi::k_refused_prefix, 0) == 0);
     CHECK(refused_step.error.find("slicing step") != std::string::npos);
+    call.may_block_on_ui = true;
+
+    // The in-process binding: orca.host.plater().import_files, its errors and its reply.
+    Model model; // the plater() test seam: no wx application here
+    host_bindings::set_live_model_for_testing(&model);
+    struct ResetSeam
+    {
+        ~ResetSeam() { host_bindings::set_live_model_for_testing(nullptr); }
+    } reset_seam;
+    py::gil_scoped_acquire gil;
+    (void) PythonPluginBridge::instance();
+    py::dict scope;
+    scope["orca"]   = py::module_::import("orca");
+    scope["a_path"] = a.string();
+    pi::ImportGate::instance().reset_for_testing();
+    py::exec(R"PY(
+import pathlib
+assert hasattr(orca.host.Plater, "import_files")
+p = orca.host.plater()
+r = p.import_files([pathlib.Path(a_path)], title="From Python", source="https://example.com/m/1")
+assert r == {"imported": ["a.stl"], "skipped": [], "cancelled": False}, r
+
+def raises(exc, fn):
+    try:
+        fn()
+    except exc as e:
+        return str(e)
+    raise AssertionError("no " + exc.__name__)
+
+raises(TypeError, lambda: p.import_files(a_path))        # a bare str is not a list of paths
+raises(TypeError, lambda: p.import_files([b"a.stl"]))    # bytes paths are refused
+raises(TypeError, lambda: p.import_files([a_path], title=3))
+assert "empty" in raises(ValueError, lambda: p.import_files([]))
+)PY",
+             scope);
+    CHECK(fx.ui.last_request.title == "From Python");
+    CHECK(fx.ui.last_request.source == "https://example.com/m/1");
+
+    // Revoked on the card: PermissionError with the reason, no dialog.
+    PluginDescriptor descriptor;
+    REQUIRE(PluginManager::instance().try_get_plugin_descriptor("Import_Api", descriptor));
+    REQUIRE(plugin_trust::set_import_access("Import_Api", descriptor.version, false, error));
+    const int asks = fx.ui.asks;
+    pi::ImportGate::instance().reset_for_testing();
+    py::exec(R"PY(
+try:
+    orca.host.plater().import_files([a_path])
+    raise AssertionError("no PermissionError")
+except PermissionError as e:
+    assert "turned off" in str(e), str(e)
+)PY",
+             scope);
+    CHECK(fx.ui.asks == asks);
 }

@@ -93,6 +93,9 @@ public:
     virtual bool         load(const LoadRequest& request, std::string& error)     = 0;
     // True when the 3MF at `path` carries per-object settings (custom_models::project_3mf_has_object_settings).
     virtual bool         project_has_object_settings(const boost::filesystem::path& path) = 0;
+    // True when the call runs on the UI thread (a request served while the UI thread pumps the
+    // helper): then another dialog cannot close while the call waits, so it does not wait.
+    virtual bool         on_ui_thread() const { return false; }
 };
 
 // The GUI's implementation (PluginImportDialog.cpp).
@@ -114,7 +117,6 @@ struct ImportCall
     nlohmann::json        args;
     bool                  may_block_on_ui = true;  // false in a slicing step
     bool                  during_load     = false; // the plugin is being imported
-    bool                  wait_for_modal  = true;  // false on the UI thread: another dialog cannot close while we sleep
     std::function<bool()> cancelled;
 };
 
