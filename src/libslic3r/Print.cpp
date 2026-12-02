@@ -1229,6 +1229,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_wall_gap"
             || opt_key == "wipe_tower_stagger_toolchange_start"
             || opt_key == "wipe_tower_material_blocks"
+            || opt_key == "flush_into_prime_tower"
             || opt_key == "wipe_tower_interface_temp"
             || opt_key == "wipe_tower_interface_run_in"
             || opt_key == "wipe_tower_interface_extra_prime"
@@ -8370,7 +8371,7 @@ ObjectTowerPlan Print::plan_object_towers() const
         const coord_t own_gap = own_gap_of(*copy.object);
         const double height = unscale<double>(copy.object->size().z());
         const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, this->wipe_tower_type(), filaments,
-                                                                           copy.object->config().layer_height.value, height);
+                                                                           copy.object->config().layer_height.value, height, false);
         placement.width      = footprint.width;
         placement.depth      = footprint.depth;
         placement.brim_width = footprint.brim_width;
@@ -8976,6 +8977,19 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                     filament_in_nozzle[nozzle] = int(filament_id);
             };
             load_nozzle(current_extruder_id, 0);
+            // Edge (tests/design_tower_only_flush.md, PR 1): flush into the tower instead of the purge chute, on the plate
+            // tower of an X1 / P1 printer (single nozzle; the change G-code flushes behind {if flush_length_N > 1}). The
+            // tower purges prime + flush (D2); the chute keeps only what the tower does not lay (WipeTower::tool_change_new).
+            // Per-object towers keep the chute (D7).
+            const bool flush_into_tower = plate_tower && is_BBL_printer() && flush_into_prime_tower_active(m_config) &&
+                                          !hotends.active() && !flush_by_held_nozzle;
+            if (flush_into_tower) {
+                std::vector<std::vector<float>> fallback = wipe_volumes;
+                for (std::vector<float> &row : fallback)
+                    for (float &volume : row)
+                        volume *= float(m_config.flush_multiplier.value);
+                wipe_tower.set_flush_into_tower(std::move(fallback));
+            }
             if (! plate_tower) {
                 // A copy's block starts with what every nozzle held after the blocks before it (the by-object plan's
                 // carry), not with empty nozzles: the first change onto another nozzle flushes from what that one holds.
@@ -9106,8 +9120,12 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                             if (grab_extruder >= 0 && size_t(grab_extruder) < m_config.grab_length.values.size())
                                 volume_to_purge = std::max(0.f, volume_to_purge - float(m_config.grab_length.get_at(grab_extruder)) * 2.4f); // (1.75 / 2)^2 * PI
                         }
-                        wipe_tower.plan_toolchange((float) layer_tools.wipe_tower_print_z, (float) layer_tools.wipe_tower_layer_height,
-                                                   current_extruder_id, extruder_id, prime_volume, volume_to_purge, nozzle_change);
+                        if (flush_into_tower && volume_to_purge > 0.f && !nozzle_change.need_ramming)
+                            wipe_tower.plan_toolchange_flush((float) layer_tools.wipe_tower_print_z, (float) layer_tools.wipe_tower_layer_height,
+                                                             current_extruder_id, extruder_id, prime_volume, volume_to_purge, nozzle_change);
+                        else
+                            wipe_tower.plan_toolchange((float) layer_tools.wipe_tower_print_z, (float) layer_tools.wipe_tower_layer_height,
+                                                       current_extruder_id, extruder_id, prime_volume, volume_to_purge, nozzle_change);
                         current_extruder_id = extruder_id;
                     }
                 }

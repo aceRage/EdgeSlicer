@@ -665,6 +665,24 @@ size_t virtual_tool_count(const ConfigBase &config)
     return map->values.size() > nozzle->values.size() ? map->values.size() : 0;
 }
 
+bool flush_into_prime_tower_supported(const std::string &printer_model)
+{
+    static const char *models[] = { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S" };
+    for (const char *model : models)
+        if (printer_model == model)
+            return true;
+    return false;
+}
+
+bool flush_into_prime_tower_active(const ConfigBase &config)
+{
+    const ConfigOption *on = config.option("flush_into_prime_tower");
+    if (on == nullptr || !on->getBool())
+        return false;
+    const auto *model = dynamic_cast<const ConfigOptionString *>(config.option("printer_model"));
+    return model != nullptr && flush_into_prime_tower_supported(model->value);
+}
+
 bool hotend_as_extruder(const PrintConfig &config)
 {
     if (config.handle_hotend_as_extruder.value)
@@ -11194,6 +11212,18 @@ void PrintConfigDef::init_fff_params()
                      "is planned as without this option. "
                      "The tower's outer wall and brim are still printed by one filament per layer, which can change from "
                      "layer to layer.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // Edge (design tests/design_tower_only_flush.md, PR 1): X1 / X1 Carbon / X1E / P1P / P1S only.
+    def = this->add("flush_into_prime_tower", coBool);
+    def->label = L("Flush into prime tower");
+    def->tooltip = L("Flushes the old filament into the prime tower instead of the purge chute at each filament change. "
+                     "The tower prints the filament's prime volume plus the flush volume (flush volumes x multiplier, less what "
+                     "flushing into infill, objects or support takes), so it becomes much larger, and the purge speed is limited by "
+                     "\"Maximum wipe tower print speed\" and the filament's max volumetric speed. A small amount still goes to the "
+                     "chute (the cut, load and nozzle wipe), and any flush the tower cannot fully print stays at the chute. "
+                     "Bambu Lab X1, X1 Carbon, X1E, P1P and P1S only, with a prime tower and without per-object prime towers.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
