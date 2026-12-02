@@ -3607,8 +3607,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     else if (m_mixed_bed_first_layer.thin_nozzle > 0.)
         // TRN %1% first layer height, %2% filament number, %3% its nozzle size, %4% the finest nozzle size (all mm).
         warn(Slic3r::format(_u8L("Filament %2% prints the %1% mm first layer with a %3% mm nozzle, which is too thin for that "
-                                 "nozzle to stick well. The %4% mm nozzle prints on or just above the bed, so the first layer stays at its height. "
-                                 "Print the bottom of the model with one nozzle size, or raise the first layer height."),
+                                 "nozzle to stick well, and no whole number of layers from the bed makes a first slab inside its range. The %4% mm "
+                                 "nozzle prints on or just above the bed, so the first layer stays at its height. Print the bottom of the "
+                                 "model with one nozzle size, or change the layer or first layer height."),
                             float_to_string_decimal_point(m_mixed_bed_first_layer.original), m_mixed_bed_first_layer.thin_nozzle_filament,
                             float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
                             float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),

@@ -816,6 +816,18 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
                         result.thin_nozzle          = d;
                         result.thin_nozzle_filament = unsigned(f);
                     }
+        // Owner go 2026-12-02: that nozzle prints a bed slab instead (adaptive_first_slab_top()) whenever some whole number
+        // of layers from the bed lands in its range. Only a nozzle no slab fits is left to warn about.
+        if (result.thin_nozzle > 0.) {
+            const auto  *layer_height = config.option<ConfigOptionFloat>("layer_height");
+            const double base         = layer_height != nullptr && layer_height->value > EPSILON ? layer_height->value : first->value;
+            std::vector<double> heights(64, base);
+            heights.front() = first->value;
+            if (adaptive_first_slab_top(heights, result.thin_nozzle, adaptive_layer_height_range(result.thin_nozzle)) > 0) {
+                result.thin_nozzle          = 0.;
+                result.thin_nozzle_filament = 0;
+            }
+        }
         result.original      = first->value;
         result.finest_nozzle = finest;
     }

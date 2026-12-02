@@ -288,7 +288,8 @@ struct MixedPlateBedFirstLayer
     unsigned int filament_id { 0 };      // 1-based, a filament printing on the bed with that nozzle
     double       finest_nozzle { 0. };   // the finest nozzle on the plate (not on the bed when raised)
     // Not raised because the finest nozzle prints on the bed too: the widest bed nozzle the first layer is thinner than
-    // its range for (0 when none), and a filament on it. Print::validate() warns.
+    // its range for and that no bed slab fits either (0 when none, the usual case: the slab covers it), and a filament on
+    // it. Print::validate() warns.
     double       thin_nozzle { 0. };
     unsigned int thin_nozzle_filament { 0 };
 
