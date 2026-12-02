@@ -382,12 +382,26 @@ static int run_script(const std::string &script, const std::string &gcode, Scrip
 
 #endif
 
+#ifdef WIN32
+#include <stringapiset.h> // MultiByteToWideChar, also when Windows.h came in earlier with NONLS (unity build)
+#endif
+
 // A script's output for the error dialog and the log: valid UTF-8 (Windows console programs write in the OEM
 // code page), surrounding blank lines trimmed, and at most max_chars from the end (the error is usually last).
 static std::string script_output_text(const ScriptOutput &output, size_t max_chars)
 {
     std::string text = output.data;
 #ifdef WIN32
+    // In the unity build Windows.h may come in earlier without the NLS part; the values are fixed Win32 constants.
+#ifndef CP_UTF8
+#define CP_UTF8 65001
+#endif
+#ifndef CP_OEMCP
+#define CP_OEMCP 1
+#endif
+#ifndef MB_ERR_INVALID_CHARS
+#define MB_ERR_INVALID_CHARS 0x00000008
+#endif
     if (! text.empty() && ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0) == 0) {
         const int wlen = ::MultiByteToWideChar(CP_OEMCP, 0, text.data(), int(text.size()), nullptr, 0);
         std::wstring wide(size_t(std::max(wlen, 0)), L'\0');
