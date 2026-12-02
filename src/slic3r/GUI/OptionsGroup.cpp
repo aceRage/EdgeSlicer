@@ -57,6 +57,11 @@ const t_field& OptionsGroup::build_field(const t_config_option_key& id, const Co
     case ConfigOptionDef::GUIType::one_string:
         m_fields.emplace(id, TextCtrl::Create<TextCtrl>(this->ctrl_parent(), opt, id));
         break;
+#ifdef EDGE_PYTHON_PLUGINS
+    case ConfigOptionDef::GUIType::plugin_picker:
+        m_fields.emplace(id, PluginField::Create<PluginField>(this->ctrl_parent(), opt, id));
+        break;
+#endif
     default:
         switch (opt.type) {
             case coFloatOrPercent:
@@ -1147,6 +1152,12 @@ boost::any ConfigOptionsGroup::get_config_value(const DynamicPrintConfig& config
                 ret = defaults->values;
                 break;
             }
+#ifdef EDGE_PYTHON_PLUGINS
+            if (opt->gui_type == ConfigOptionDef::GUIType::plugin_picker) {
+                ret = defaults->values;
+                break;
+            }
+#endif
             if (opt->gui_flags == "serialized") {
                 for (const auto &el : defaults->values)
                     text_value += from_u8(el) + ";";
@@ -1161,6 +1172,12 @@ boost::any ConfigOptionsGroup::get_config_value(const DynamicPrintConfig& config
 			ret = config.option<ConfigOptionStrings>(opt_key)->values;
 			break;
 		}
+#ifdef EDGE_PYTHON_PLUGINS
+		if (opt->gui_type == ConfigOptionDef::GUIType::plugin_picker) {
+			ret = config.option<ConfigOptionStrings>(opt_key)->values;
+			break;
+		}
+#endif
 		if (config.option<ConfigOptionStrings>(opt_key)->values.empty())
 			ret = text_value;
 		else if (opt->gui_flags == "serialized") {
@@ -1452,6 +1469,12 @@ boost::any ConfigOptionsGroup::get_config_value2(const DynamicPrintConfig& confi
                 ret = defaults->values;
                 break;
             }
+#ifdef EDGE_PYTHON_PLUGINS
+            if (opt->gui_type == ConfigOptionDef::GUIType::plugin_picker) {
+                ret = defaults->values;
+                break;
+            }
+#endif
             if (opt->gui_flags == "serialized")
                 ret = defaults->values;
             else {
@@ -1464,6 +1487,12 @@ boost::any ConfigOptionsGroup::get_config_value2(const DynamicPrintConfig& confi
             ret = config.option<ConfigOptionStrings>(opt_key)->values;
             break;
         }
+#ifdef EDGE_PYTHON_PLUGINS
+        if (opt->gui_type == ConfigOptionDef::GUIType::plugin_picker) {
+            ret = config.option<ConfigOptionStrings>(opt_key)->values;
+            break;
+        }
+#endif
         if (config.option<ConfigOptionStrings>(opt_key)->values.empty())
             ret = std::string();
         else if (opt->gui_flags == "serialized") {

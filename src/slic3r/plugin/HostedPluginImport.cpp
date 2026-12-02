@@ -7,6 +7,7 @@
 #include "PluginManager.hpp"
 #include "PluginPreferences.hpp"
 #include "ipc/PluginHostClient.hpp"
+#include "pluginTypes/pages/PagesPluginCapability.hpp"
 #include "pluginTypes/script/ScriptPluginCapability.hpp"
 #include "pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp"
 
@@ -211,6 +212,10 @@ bool build_hosted_plugin(const PluginDescriptor&                              de
         cap->set_resolved_identity(info.name, info.type);
         cap->set_enabled(enabled);
         cap->set_config_ui_available(info.has_config_ui && !info.config_ui.empty());
+        if (info.type == PluginCapabilityType::Pages)
+            BOOST_LOG_TRIVIAL(warning) << "Plugin " << descriptor.plugin_key << ": page capability '" << info.name
+                                       << "' registered in the helper; " << k_pages_not_supported_message
+                                       << ", so no tab is shown. Its other capabilities still load.";
         built.push_back(std::move(cap));
     }
 

@@ -2684,6 +2684,13 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         return;
     }
 
+#ifdef EDGE_PYTHON_PLUGINS
+    // A plugin picker changed (e.g. slicing_pipeline_plugin): keep this preset's "plugins" manifest
+    // in step now, so slicing without saving finds the resolved "name;uuid;capability" reference.
+    if (const ConfigOptionDef* opt_def = m_config->def()->get(opt_key); opt_def != nullptr && opt_def->is_plugin_backed())
+        m_config->update_plugin_manifest();
+#endif
+
     // EdgeSlicer, Fine detail (D1): choosing Balanced / Fine text writes its values into the raw keys, editing a raw
     // key under a named level makes it Custom (FineDetail::changes_for_edit). Through ConfigManipulation::apply(), so
     // object and modifier settings (TabPrintModel::reload_config) store the written keys too.
@@ -4314,6 +4321,14 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         option.opt.is_code = true;
         option.opt.height = 15;
         optgroup->append_single_option_line(option, "others_settings_post_processing_scripts");
+
+#ifdef EDGE_PYTHON_PLUGINS
+        // Plugin picker (Orca 2.5): the pipeline plugins this process runs; empty = none.
+        optgroup = page->new_optgroup(L("Slicing Pipeline Plugin"), L"param_gcode", 0);
+        option = optgroup->get_option("slicing_pipeline_plugin");
+        option.opt.full_width = true;
+        optgroup->append_single_option_line(option);
+#endif
 
         optgroup = page->new_optgroup(L("Notes"), "note", 0);
         option = optgroup->get_option("notes");
