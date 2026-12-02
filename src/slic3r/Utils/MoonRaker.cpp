@@ -1,8 +1,10 @@
 // Implementation of Moonraker printer host communication
 #include "MoonRaker.hpp"
 #include "MQTT.hpp"
+#include "StatusResubscribe.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <sstream>
 #include <exception>
 #include <boost/format.hpp>
@@ -46,6 +48,25 @@ namespace pt = boost::property_tree;
 namespace Slic3r {
 
 namespace {
+
+// The Device page's status keep-alive: one per process, like the static MQTT clients it serves.
+StatusResubscribe::Resubscriber& status_watch()
+{
+    static StatusResubscribe::Resubscriber watch;
+    return watch;
+}
+
+long long status_watch_now_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void watch_reconnects(const std::shared_ptr<MqttClient>& client)
+{
+    if (client)
+        client->SetReconnectedCallback([] { Moonraker_Mqtt::request_status_refresh("MQTT session reconnected"); });
+}
+
 
 #ifdef WIN32
 // Helper function to extract host and port from URL
@@ -1080,6 +1101,7 @@ bool Moonraker_Mqtt::set_engine(const std::shared_ptr<MqttClient>& engine, std::
         }
         this->on_mqtt_tls_message_arrived(topic, payload);
     });
+    watch_reconnects(engine);
     
     if (auto tsm_now = tsm()) {
         tsm_now->reset();
@@ -1442,6 +1464,7 @@ bool Moonraker_Mqtt::connect(wxString& msg, const nlohmann::json& params) {
         }
         this->on_mqtt_tls_message_arrived(topic, payload);
     });
+    watch_reconnects(new_client);
 
     std::string no_sub_msg              = "success";
     bool notification_subscribed = new_client->Subscribe(tmp_sn + m_notification_topic, 1, no_sub_msg);
@@ -1502,6 +1525,7 @@ bool Moonraker_Mqtt::disconnect(wxString& msg, const nlohmann::json& params) {
         m_status_cbs.clear();
         m_notification_cbs.clear();
     }
+    status_watch().forget();
 
     m_sn_mtx.lock();
     m_sn = "";
@@ -2848,7 +2872,9 @@ bool Moonraker_Mqtt::send_to_request(
     if (!params.empty()) {
         body["params"] = params;
     }
-    
+    // The page's subscribe / filter: remembered, so the status keep-alive can send it again.
+    if (StatusResubscribe::is_subscribe_method(method))
+        status_watch().note_request(body, status_watch_now_ms());
 
     int64_t seq_id = m_seq_generator.generate_seq_id();
     BOOST_LOG_TRIVIAL(info) << "[Moonraker_Mqtt] generated seq id: " << seq_id;
@@ -3132,27 +3158,88 @@ void Moonraker_Mqtt::on_status_arrived(const std::string& payload)
             wcp_loger.add_log("status update contains method: " + body["method"].get<std::string>(), false, "", "Moonraker_Mqtt", "info");
         }
 
-        // Snapshot the callbacks under m_cbs_mtx and invoke the copies:
-        // disconnect()/unsubscribe run on other threads and clear/erase these
-        // maps; iterating them directly raced with that and corrupted the heap.
-        std::unordered_map<std::string, std::function<void(const nlohmann::json&)>> cbs;
-        {
-            std::lock_guard<std::mutex> cbs_lock(m_cbs_mtx);
-            cbs = m_status_cbs;
-        }
-
-        if (cbs.empty()) {
-            BOOST_LOG_TRIVIAL(info) << "[Moonraker_Mqtt] status callback not set";
-            wcp_loger.add_log("status callback not set", false, "", "Moonraker_Mqtt", "info");
-            return;
-        }
-        
-        wcp_loger.add_log("invoking status callback", false, "", "Moonraker_Mqtt", "info");
-        for (const auto& func : cbs) {
-            func.second(data);
-        }
-
+        status_watch().note_status(status_watch_now_ms());
+        push_status_to_pages(data);
     }
+}
+
+void Moonraker_Mqtt::push_status_to_pages(const nlohmann::json& data)
+{
+    auto& wcp_loger = GUI::WCP_Logger::getInstance();
+    // Snapshot the callbacks under m_cbs_mtx and invoke the copies:
+    // disconnect()/unsubscribe run on other threads and clear/erase these
+    // maps; iterating them directly raced with that and corrupted the heap.
+    std::unordered_map<std::string, std::function<void(const nlohmann::json&)>> cbs;
+    {
+        std::lock_guard<std::mutex> cbs_lock(m_cbs_mtx);
+        cbs = m_status_cbs;
+    }
+
+    if (cbs.empty()) {
+        BOOST_LOG_TRIVIAL(info) << "[Moonraker_Mqtt] status callback not set";
+        wcp_loger.add_log("status callback not set", false, "", "Moonraker_Mqtt", "info");
+        return;
+    }
+
+    wcp_loger.add_log("invoking status callback", false, "", "Moonraker_Mqtt", "info");
+    for (const auto& func : cbs) {
+        func.second(data);
+    }
+}
+
+void Moonraker_Mqtt::request_status_refresh(const std::string& why)
+{
+    status_watch().request_refresh(why);
+}
+
+void Moonraker_Mqtt::status_watch_tick()
+{
+    StatusResubscribe::Resubscriber& watch = status_watch();
+    const long long                  now   = status_watch_now_ms();
+    if (watch.due(now).empty())
+        return;
+    {
+        std::lock_guard<std::mutex> cbs_lock(m_cbs_mtx);
+        if (m_status_cbs.empty())
+            return; // no page listens
+    }
+    std::shared_ptr<MqttClient> client    = get_mqtt_client_tls();
+    const bool                  connected = client && client->IsConnected();
+    std::string                 sn;
+    {
+        std::lock_guard<std::mutex> lk(m_sn_mtx);
+        sn = m_sn;
+    }
+    if (!connected || sn.empty())
+        return;
+
+    // The status topic as well, in case the session lost it (subscribing again is harmless).
+    {
+        std::string sub_msg = "success";
+        if (!client->Subscribe(sn + m_status_topic, 1, sub_msg))
+            BOOST_LOG_TRIVIAL(warning) << "[Moonraker_Mqtt] status keep-alive: status topic subscribe failed: " << sub_msg;
+    }
+
+    // Requests go out now, on this thread; answers come back on the MQTT thread and only touch
+    // static state (the page callbacks), so the transport keeps no pointer to this host.
+    auto transport = std::make_shared<StatusResubscribe::FunctionTransport>(
+        [this](const nlohmann::json& request, std::function<void(const nlohmann::json&)> on_result) {
+            const std::string method = request.value("method", std::string());
+            const nlohmann::json params = request.contains("params") ? request["params"] : nlohmann::json::object();
+            return send_to_request(method, params, true,
+                                   [on_result](const nlohmann::json& answer) { if (on_result) on_result(answer); },
+                                   [on_result]() { if (on_result) on_result(nullptr); });
+        },
+        [](const nlohmann::json& note) {
+            nlohmann::json data;
+            data["data"]   = note.contains("params") ? note["params"] : nlohmann::json::array();
+            data["method"] = note.value("method", std::string("notify_status_update"));
+            status_watch().note_status(status_watch_now_ms());
+            push_status_to_pages(data);
+        });
+    const std::string why = watch.tick(now, connected, transport);
+    if (!why.empty())
+        BOOST_LOG_TRIVIAL(warning) << "[Moonraker_Mqtt] status keep-alive: printer objects subscribed again (" << why << ")";
 }
 
 // Handle notification messages
@@ -3169,6 +3256,9 @@ void Moonraker_Mqtt::on_notification_arrived(const std::string& payload)
             BOOST_LOG_TRIVIAL(error) << "[Moonraker_Mqtt] malformed JSON in notification message, ignoring";
             return;
         }
+        // notify_klippy_ready carries no params: note it before the shape check below drops it.
+        if (body.is_object() && body.contains("method") && body["method"].is_string())
+            status_watch().note_notification(body["method"].get<std::string>(), status_watch_now_ms());
         json data;
 
         if (body.count("params")) {
