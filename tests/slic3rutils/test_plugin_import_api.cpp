@@ -740,6 +740,7 @@ TEST_CASE("plugin import API: a hosted plugin downloads into its storage and imp
     const fs::path plugin_dir = fx.data.plugins_dir() / "Import_Hosted";
     write_bytes(plugin_dir / "Import_Hosted.py", k_hosted_probe);
     fs::create_directories(fx.data.dir / "model_downloads");
+    PluginAuditManager::instance().add_global_allowed_root(data_dir()); // as install_hook does in the app
     PluginManager& manager = PluginManager::instance();
     manager.discover_plugins(/*async=*/false, /*clear=*/true);
     std::string error;
