@@ -15294,6 +15294,24 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->cli_params = "option";
     def->set_default_value(new ConfigOptionBool(false));
 
+    // EdgeSlicer: the CLI never ran post-processing. These run only the scripts given on this command line
+    // (--post-process), never ones from a project, preset or settings file, and no plugins.
+    def = this->add("post_process_after_slicing", coBool);
+    def->label = L("Run post-processing after slicing");
+    def->tooltip = L("Run the post-processing scripts given with --post-process on this command line in place on each "
+                     "plate's G-code right after it is exported, as the GUI does with \"Run post-processing after "
+                     "slicing\" on (host File, SLIC3R_PP_OUTPUT_NAME = the output file). Scripts from a project, preset or "
+                     "settings file never run, and neither do plugins. A rename the script asks for is ignored.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("post_process_at_export", coBool);
+    def->label = L("Run post-processing as at export");
+    def->tooltip = L("Like --post-process-after-slicing, but the way the GUI exports with that preference off: the scripts "
+                     "edit a copy of the G-code, which then replaces the output file. For comparing the two paths in tests.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("no_thumbnails", coBool);
     def->label = L("Skip thumbnails");
     def->tooltip = L("Do not render plate thumbnails when exporting 3mf (no OpenGL context needed).");

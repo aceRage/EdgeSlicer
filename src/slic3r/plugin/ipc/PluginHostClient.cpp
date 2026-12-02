@@ -5,6 +5,7 @@
 #include "PluginIpcChannel.hpp"
 #include "PluginIpcProtocol.hpp"
 #include "PluginSandbox.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include <libslic3r/PrintConfig.hpp>
 #include <libslic3r/Utils.hpp>
@@ -480,6 +481,24 @@ struct PluginHostClient::Impl
             }
             spec.allow_lan = lan_allowed;
         }
+        // Localhost (owner 2026-12-01, option 2): the same question for services on this computer,
+        // which the helper reaches only through EdgeSlicer's relay.
+        if (!spec.allow_localhost && spec.localhost_wanted && allow_prompt && !spec.plugin_key.empty() &&
+            plugin_trust::localhost_access(spec.plugin_key, spec.plugin_version) == plugin_trust::LanAccess::Unknown) {
+            io.unlock();
+            std::string localhost_error;
+            const bool  localhost_allowed = request_localhost_access(spec.plugin_key, spec.plugin_version, localhost_error);
+            io.lock();
+            if (!localhost_error.empty())
+                BOOST_LOG_TRIVIAL(info) << "plugin " << spec.plugin_key << ": " << localhost_error;
+            if (stopping.load(std::memory_order_acquire)) {
+                error = "plugin host is shutting down";
+                return false;
+            }
+            spec.allow_localhost = localhost_allowed;
+            if (localhost_allowed)
+                spec.relay_hosts = relay_this_computer_addresses();
+        }
         const std::string current_data = Slic3r::data_dir();
         const std::string current_res  = Slic3r::resources_dir();
         if (cur->host.valid() && (current_data != cur->data_dir || current_res != cur->resources_dir || !sandbox_specs_equal(cur->sandbox_spec, spec)))
@@ -715,11 +734,22 @@ struct PluginHostClient::Impl
                 call.args              = msg.value("args", nlohmann::json::object());
                 call.during_load       = during_load;
                 call.helper_generation = cur->generation;
+                call.cancelled         = [this, expected_id]() {
+                    if (stopping.load(std::memory_order_acquire))
+                        return true;
+                    std::lock_guard<std::mutex> lock(state_mutex);
+                    return is_cancelled_locked(expected_id);
+                };
                 // A host call can wait on the person (a message box, a modal window): that time
-                // is not the plugin's, so the deadline moves by it.
+                // is not the plugin's, so the deadline moves by it. A localhost relay request is
+                // the plugin's own time and does not move it.
+                const bool       plugin_time  = call.method == k_method_localhost_http || call.method == k_method_localhost_stage;
+                if (timeout_ms >= 0)
+                    call.remaining_ms = int(std::max<std::int64_t>(
+                        0, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count()));
                 const auto       call_started = std::chrono::steady_clock::now();
                 const HostResult hr           = handle_host_call(call);
-                if (timeout_ms >= 0)
+                if (timeout_ms >= 0 && !plugin_time)
                     deadline += std::chrono::steady_clock::now() - call_started;
                 nlohmann::json   reply = {
                     {"type", k_type_host_result},

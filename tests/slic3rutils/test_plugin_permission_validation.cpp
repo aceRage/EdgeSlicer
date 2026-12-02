@@ -143,13 +143,15 @@ TEST_CASE("network permission stores the canonical host of a bracketed IPv6 URL"
     CHECK(result.valid);
     CHECK(result.normalized == "http://[2001:db8::1]");
 
+    // A service on this computer keeps its port (owner 2026-12-01: localhost grants name a port),
+    // the scheme's default one when the URL has none.
     result = validate_network("HTTPS://[::1]:443");
     CHECK(result.valid);
-    CHECK(result.normalized == "https://[::1]");
+    CHECK(result.normalized == "https://[::1]:443");
 
     result = validate_network("http://[::1]");
     CHECK(result.valid);
-    CHECK(result.normalized == "http://[::1]");
+    CHECK(result.normalized == "http://[::1]:80");
 }
 
 TEST_CASE("network permission stores only the scheme and canonical host", "[PluginPermissions]")
@@ -175,7 +177,7 @@ TEST_CASE("network permission accepts ports up to 65535", "[PluginPermissions]")
 
     result = validate_network("http://[::1]:65535");
     CHECK(result.valid);
-    CHECK(result.normalized == "http://[::1]");
+    CHECK(result.normalized == "http://[::1]:65535"); // loopback keeps its port
 
     result = validate_network("http://example.com:0");
     CHECK(result.valid);
@@ -183,7 +185,7 @@ TEST_CASE("network permission accepts ports up to 65535", "[PluginPermissions]")
 
     result = validate_network("http://[::1]:0");
     CHECK(result.valid);
-    CHECK(result.normalized == "http://[::1]");
+    CHECK(result.normalized == "http://[::1]:80"); // port 0 is no port: the default
 }
 
 TEST_CASE("network permission refuses userinfo, bad ports, malformed brackets and other schemes", "[PluginPermissions]")

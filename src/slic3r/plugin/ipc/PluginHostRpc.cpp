@@ -1,6 +1,7 @@
 #include "PluginHostRpc.hpp"
 
 #include "PluginIpcProtocol.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include <libslic3r/BoundingBox.hpp>
 #include <libslic3r/Model.hpp>
@@ -36,6 +37,8 @@ const std::unordered_set<std::string>& allowed_methods()
         "host.plugin.storage",
         k_method_capability_config,
         k_method_request_permissions,
+        k_method_localhost_http,
+        k_method_localhost_stage,
     };
     return k;
 }
@@ -96,6 +99,16 @@ HostResult handle_host_call(const HostCall& call)
     // UI bridge: windows, panels, progress, notifications and plater state, performed here.
     if (bridge)
         return PluginHostUi::handle_bridge_call(call);
+
+    // Localhost relay (owner 2026-12-01): HTTP to granted services on this computer, which the
+    // sandboxed helper cannot reach itself on Windows. Checked again in full there.
+    if (call.method == k_method_localhost_http || call.method == k_method_localhost_stage) {
+        try {
+            return handle_localhost_relay(call);
+        } catch (const std::exception& ex) {
+            return deny(ex.what());
+        }
+    }
 
     try {
         HostResult ok;

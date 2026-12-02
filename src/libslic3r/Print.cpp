@@ -25,6 +25,7 @@
 #include "Thread.hpp"
 #include "Time.hpp"
 #include "GCode.hpp"
+#include "GCode/PostProcessor.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
@@ -9574,6 +9575,76 @@ bool Print::set_gcode_filament_prices(bool include)
     m_gcode_filament_prices = include;
     // Only the export writes the prices: slicing results stay valid.
     return this->invalidate_step(psGCodeExport);
+}
+
+bool Print::set_post_process_after_slicing(bool on)
+{
+    std::scoped_lock<std::mutex> lock(this->state_mutex());
+    if (m_post_process_after_slicing == on)
+        return false;
+    m_post_process_after_slicing = on;
+    // Bambu printers post-process after slicing either way, and with nothing to run the G-code is the same.
+    if (m_isBBLPrinter || !has_post_processing(m_full_print_config))
+        return false;
+    // Only where the scripts run changes: slicing results stay valid, the export runs again.
+    return this->invalidate_step(psGCodeExport);
+}
+
+bool Print::post_processes_after_slicing() const
+{
+    return post_process_after_slicing(m_isBBLPrinter, m_post_process_after_slicing);
+}
+
+void Print::record_gcode_post_processed(const std::string &seen_output_name, const std::string &requested_output_name)
+{
+    const PrintStateBase::StateWithTimeStamp state = this->step_state_with_timestamp(psGCodeExport);
+    std::lock_guard<std::mutex> lock(m_gcode_post_process_mutex);
+    if (state.state != PrintStateBase::DONE) {
+        m_gcode_post_process_record = GCodePostProcessRecord();
+        return;
+    }
+    m_gcode_post_process_record.export_timestamp      = state.timestamp;
+    m_gcode_post_process_record.seen_output_name      = seen_output_name;
+    m_gcode_post_process_record.requested_output_name = requested_output_name;
+}
+
+bool Print::gcode_post_processed(std::string *seen_output_name, std::string *requested_output_name) const
+{
+    const PrintStateBase::StateWithTimeStamp state = this->step_state_with_timestamp(psGCodeExport);
+    std::lock_guard<std::mutex> lock(m_gcode_post_process_mutex);
+    // Every change of psGCodeExport's state takes a new timestamp, so a re-export (or an invalidation, or G-code
+    // loaded from a 3MF) never matches the export that was post-processed.
+    if (state.state != PrintStateBase::DONE || m_gcode_post_process_record.export_timestamp == 0 ||
+        state.timestamp != m_gcode_post_process_record.export_timestamp)
+        return false;
+    if (seen_output_name != nullptr)
+        *seen_output_name = m_gcode_post_process_record.seen_output_name;
+    if (requested_output_name != nullptr)
+        *requested_output_name = m_gcode_post_process_record.requested_output_name;
+    return true;
+}
+
+bool Print::post_process_gcode_after_slicing(const std::string &gcode_path, const std::string &seen_output_name,
+                                             GCodeProcessorResult *result, const DynamicPrintConfig *config)
+{
+    const DynamicPrintConfig &pp_config = config != nullptr ? *config : m_full_print_config;
+    if (!has_post_processing(pp_config))
+        return false;
+    std::string requested_output_name;
+    try {
+        if (!run_post_process_after_slicing(gcode_path, seen_output_name, pp_config, [this] { return this->canceled(); },
+                                            requested_output_name))
+            return false;
+    } catch (...) {
+        // A failed script or plugin may have left the G-code half edited, so the next run exports
+        // it again instead of reusing it.
+        this->invalidate_step_from_worker(psGCodeExport);
+        throw;
+    }
+    if (result != nullptr)
+        this->reload_gcode_moves(result);
+    this->record_gcode_post_processed(seen_output_name, requested_output_name);
+    return true;
 }
 
 //BBS: add gcode file preload logic
