@@ -808,6 +808,18 @@ int run_child(Channel& channel)
             break;
         }
         const std::string type = msg.value("type", std::string());
+        // A slow request is named in the helper log (time from receipt to reply).
+        struct SlowRequestNote
+        {
+            std::string                           type;
+            std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
+            ~SlowRequestNote()
+            {
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+                if (ms >= 1000)
+                    child_diag("request " + type + " took " + std::to_string(ms) + " ms");
+            }
+        } slow_note{type};
         if (type == k_type_shutdown) {
             nlohmann::json ok = {{"type", k_type_shutdown_ok}};
             stamp_request_id(ok, msg);
