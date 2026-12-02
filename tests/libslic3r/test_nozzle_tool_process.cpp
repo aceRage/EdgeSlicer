@@ -657,7 +657,8 @@ TEST_CASE("The first layer is raised only when the finest nozzle stays off the b
         object->add_volume(make_cube(20., 20., 5.))->config.set("extruder", 1);
         ModelVolume *fine = object->add_volume(make_cube(5., 5., 5.));
         fine->config.set("extruder", 2);
-        fine->set_offset(Vec3d(2., 2., fine_z));
+        // add_volume() centres the mesh on its offset: the 5 mm cube's bottom is at fine_z.
+        fine->set_offset(Vec3d(5., 5., fine_z + 2.5));
         object->add_instance();
         object->ensure_on_bed();
         if (support_default)
