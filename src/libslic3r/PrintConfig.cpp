@@ -8863,7 +8863,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Send flushing volumes to multiACE");
     def->tooltip = L("For a printer with multiACE: before each tool change that swaps the filament on a head, set multiACE's "
                      "flush length from the flushing volumes (ACE_SET_PURGE LENGTH=..., up to 200 mm), and reset it after "
-                     "the change. multiACE uses these lengths only when its own purge matrix setting is on. "
+                     "the change. multiACE uses these lengths only when its own purge matrix setting is on. For multiACE's multi mode "
+                     "(slot N of every changer feeds head N); leave it off in head mode. "
                      "Off: multiACE flushes by its own settings.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
