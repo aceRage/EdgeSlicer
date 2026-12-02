@@ -8991,6 +8991,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                     for (float &volume : row)
                         volume *= float(m_config.flush_multiplier.value);
                 wipe_tower.set_flush_into_tower(std::move(fallback));
+                data.flush_into_tower = true;
             }
             if (! plate_tower) {
                 // A copy's block starts with what every nozzle held after the blocks before it (the by-object plan's
@@ -9565,6 +9566,11 @@ void Print::set_gcode_file_invalidated()
 {
     this->invalidate_step(psGCodeExport);
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ <<  boost::format(": done");
+}
+
+bool Print::exports_zeroed_flush_volumes() const
+{
+    return m_wipe_tower_data.flush_into_tower && flush_into_prime_tower_experimental(m_config.printer_model.value);
 }
 
 bool Print::set_gcode_filament_prices(bool include)

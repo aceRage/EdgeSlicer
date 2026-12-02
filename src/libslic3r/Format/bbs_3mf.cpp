@@ -3803,6 +3803,18 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 add_error("Error while extract project config file to file " + dest_file);
                 return false;
             }
+            // Tower-only flush on the H2S (StoreParams::tower_flush_real_values): a sliced file of ours carries the flush
+            // volumes as zeros for the printer and the real ones beside them. Opening it here gets the real ones back.
+            DynamicPrintConfig tower_flush_real;
+            try {
+                std::string text;
+                load_string_file(dest_file, text);
+                if (take_tower_flush_real_values(text, tower_flush_real))
+                    save_string_file(dest_file, text);
+            } catch (const std::exception &e) {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": tower flush values not read: " << e.what();
+                tower_flush_real.clear();
+            }
             std::map<std::string, std::string> key_values;
             std::string reason;
             int ret = config.load_from_json(dest_file, config_substitutions, true, key_values, reason);
@@ -3811,6 +3823,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 add_error("Error load config from json:"+reason);
                 return true;
             }
+            for (const std::string &key : tower_flush_real.keys())
+                if (config.option(key) != nullptr)
+                    config.set_key_value(key, tower_flush_real.option(key)->clone());
             // Mixed color sublayer (D3): Bambu Studio 2.9.1 mixed filament slots become Edge mixed rows. Edge does not
             // define filament_is_mixed and friends, so they are read from the raw file.
             m_bambu_mixed_import = BambuMixedImportResult();
@@ -7372,6 +7387,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_from_backup_save{ false };   // the object save is from backup store
         bool m_split_model { false };       // save object per file with Production Extention
         bool m_save_gcode { false };        // whether to save gcode for normal save
+        const DynamicPrintConfig *m_tower_flush_real_values { nullptr }; // StoreParams::tower_flush_real_values
         bool m_skip_model { false };        // skip model when exporting .gcode.3mf
         bool m_skip_auxiliary { false };    // skip normal axuiliary files
         bool m_use_loaded_id { false };        // whether to use loaded id for identify_id
@@ -7505,6 +7521,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_skip_static = store_params.strategy & SaveStrategy::SkipStatic;
         m_split_model = store_params.strategy & SaveStrategy::SplitModel;
         m_save_gcode = store_params.strategy & SaveStrategy::WithGcode;
+        m_tower_flush_real_values = store_params.tower_flush_real_values;
         m_skip_model  = store_params.strategy & SaveStrategy::SkipModel;
         m_skip_auxiliary = store_params.strategy & SaveStrategy::SkipAuxiliary;
         m_share_mesh       = store_params.strategy & SaveStrategy::ShareMesh;
@@ -9676,6 +9693,16 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":" << __LINE__ << " failed to write " << temp_file;
             return false;
         }
+        if (m_save_gcode && m_tower_flush_real_values != nullptr) {
+            try {
+                std::string text;
+                load_string_file(temp_file, text);
+                save_string_file(temp_file, add_tower_flush_real_values(text, *m_tower_flush_real_values));
+            } catch (const std::exception &e) {
+                add_error(std::string("Unable to write project config file: ") + e.what());
+                return false;
+            }
+        }
         return _add_file_to_archive(archive, BBS_PROJECT_CONFIG_FILE, temp_file);
     }
 
@@ -11636,6 +11663,54 @@ std::string slice_info_nozzle_diameters(const PlateData &plate, const DynamicPri
     if (sizes.empty())
         return plate.nozzle_diameters;
     return ConfigOptionFloats(sizes).serialize();
+}
+
+std::string tower_flush_real_value_key(const std::string &key) { return "edge_tower_flush_real_" + key; }
+
+std::string add_tower_flush_real_values(const std::string &json_text, const DynamicPrintConfig &real)
+{
+    // Inserted as text right after the opening brace, so the rest of the file stays as save_to_json() wrote it.
+    std::string entries;
+    for (const std::string &key : tower_flush_zeroed_keys()) {
+        const auto *opt = dynamic_cast<const ConfigOptionFloats *>(real.option(key));
+        if (opt == nullptr)
+            continue;
+        nlohmann::json values = nlohmann::json::array();
+        for (size_t i = 0; i < opt->values.size(); ++i)
+            values.push_back(ConfigOptionFloat(opt->values[i]).serialize());
+        entries += "    " + nlohmann::json(tower_flush_real_value_key(key)).dump() + ": " + values.dump() + ",\n";
+    }
+    const size_t brace = json_text.find('{');
+    if (entries.empty() || brace == std::string::npos)
+        return json_text;
+    return json_text.substr(0, brace + 1) + "\n" + entries + json_text.substr(brace + 1);
+}
+
+bool take_tower_flush_real_values(std::string &json_text, DynamicPrintConfig &real)
+{
+    if (json_text.find(tower_flush_real_value_key("")) == std::string::npos)
+        return false;
+    nlohmann::json j = nlohmann::json::parse(json_text);
+    bool           found = false;
+    for (const std::string &key : tower_flush_zeroed_keys()) {
+        const std::string stored = tower_flush_real_value_key(key);
+        auto              it     = j.find(stored);
+        if (it == j.end())
+            continue;
+        if (it->is_array()) {
+            std::string joined;
+            for (const auto &value : *it)
+                joined += (joined.empty() ? "" : ",") + (value.is_string() ? value.get<std::string>() : value.dump());
+            auto opt = std::make_unique<ConfigOptionFloats>();
+            if (opt->deserialize(joined))
+                real.set_key_value(key, opt.release());
+        }
+        j.erase(stored);
+        found = true;
+    }
+    if (found)
+        json_text = j.dump(4);
+    return found;
 }
 
 bool store_bbs_3mf(StoreParams& store_params)

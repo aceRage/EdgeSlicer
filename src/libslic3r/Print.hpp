@@ -1233,6 +1233,8 @@ struct WipeTowerData
     bool                                                  final_purge_will_ram { false };
     coordf_t                                              final_purge_last_z { 0 };
     coordf_t                                              final_purge_layer_height { 0 };
+    // Edge (tests/design_tower_only_flush.md): this tower took the filament-change flush (flush_into_prime_tower).
+    bool                                                  flush_into_tower { false };
     std::vector<float>                                    used_filament;
     int                                                   number_of_toolchanges;
 
@@ -1280,6 +1282,7 @@ struct WipeTowerData
         final_purge_will_ram = false;
         final_purge_last_z = 0;
         final_purge_layer_height = 0;
+        flush_into_tower = false;
         used_filament.clear();
         number_of_toolchanges = -1;
         depth = 0.f;
@@ -1875,6 +1878,10 @@ public:
     // projects or the G-code itself. Returns true when the change invalidated an exported G-code.
     bool set_gcode_filament_prices(bool include);
     bool gcode_filament_prices() const { return m_gcode_filament_prices; }
+    // Edge (tests/design_tower_only_flush.md, PR 3): the plate tower took the flush on a printer whose firmware also
+    // purges from the flush matrix (the H2S). Its sliced files then carry tower_flush_zeroed_keys() as zeros
+    // (zero_tower_flush_keys()); slicing itself used the real values.
+    bool exports_zeroed_flush_volumes() const;
 
     // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
     // "post_process_after_slicing" (default on), applied by BackgroundSlicingProcess, or the CLI switch; a Print built

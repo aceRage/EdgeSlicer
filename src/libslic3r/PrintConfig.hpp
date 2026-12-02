@@ -3416,6 +3416,12 @@ bool flush_into_prime_tower_supported(const std::string &printer_model);
 bool flush_into_prime_tower_experimental(const std::string &printer_model);
 // flush_into_prime_tower is on and the printer is one of those.
 bool flush_into_prime_tower_active(const ConfigBase &config);
+// The keys a sliced file's settings (the G-code config block and a .gcode.3mf's project_settings.config) write as zeros
+// when the H2S flushed into the tower: its firmware also purges from them after a load, even with M620.10 ... L0
+// (owner test 2026-12-02). Slicing reads the real values; only the export is zeroed.
+const std::vector<std::string> &tower_flush_zeroed_keys();
+// Sets every value of tower_flush_zeroed_keys() in config to 0, keeping the counts. Returns whether a value changed.
+bool zero_tower_flush_keys(DynamicPrintConfig &config);
 
 // Mixed nozzle sizes (Phase 1): map a 1-based FILAMENT index to the 0-based PHYSICAL extruder
 // (nozzle) that filament prints through. nozzle_diameter, min_layer_height / max_layer_height and

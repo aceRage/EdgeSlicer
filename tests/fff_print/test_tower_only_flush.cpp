@@ -3,6 +3,7 @@
 // tower does not lay, so a change is never under-purged; the setting changes nothing on any other printer.
 #include <catch2/catch.hpp>
 
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
@@ -16,6 +17,7 @@
 
 #include <boost/filesystem.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <sstream>
@@ -573,4 +575,104 @@ TEST_CASE("Tower-only flush: the H2S tower estimate grows with the flush", "[Tow
     const WipeTowerFootprint b = estimate_wipe_tower_footprint(machine_config(H2S, 4, true), WipeTowerType::Type1, filaments, 0.2, 20.);
     INFO("off " << a.width << " x " << a.depth << ", on " << b.width << " x " << b.depth);
     CHECK(b.width * b.depth > a.width * a.depth * 1.5);
+}
+
+// ---- PR 3, owner test 2026-12-02: the H2S firmware also purges from the flush volumes in the file's settings after a
+// load, even with M620.10 ... L0. With the tower taking the flush, the sliced file writes them as zeros; slicing (the
+// tower, the moves) still uses the real values.
+namespace {
+
+std::string header_value(const std::string &gcode, const std::string &key)
+{
+    const std::string prefix = "; " + key + " = ";
+    const size_t      pos    = gcode.find("\n" + prefix);
+    if (pos == std::string::npos)
+        return {};
+    const size_t start = pos + 1 + prefix.size();
+    return gcode.substr(start, gcode.find('\n', start) - start);
+}
+
+std::string zeros(size_t n)
+{
+    std::string out;
+    for (size_t i = 0; i < n; ++i)
+        out += i == 0 ? "0" : ",0";
+    return out;
+}
+
+size_t value_count(const std::string &list) { return list.empty() ? 0 : size_t(std::count(list.begin(), list.end(), ',')) + 1; }
+
+} // namespace
+
+TEST_CASE("Tower-only flush: the H2S G-code writes the flush volumes as zeros, the tower keeps them", "[TowerOnlyFlush][GCode]")
+{
+    const size_t      filaments = 2;
+    Print             off_print, on_print;
+    Model             off_model, on_model;
+    const std::string off = slice(off_print, off_model, machine_config(H2S, filaments, false), filaments);
+    const std::string on  = slice(on_print, on_model, machine_config(H2S, filaments, true), filaments);
+
+    CHECK_FALSE(off_print.exports_zeroed_flush_volumes());
+    CHECK(on_print.exports_zeroed_flush_volumes());
+
+    // Off: the real values. On: as many zeros.
+    const std::string off_matrix = header_value(off, "flush_volumes_matrix");
+    const std::string off_vector = header_value(off, "flush_volumes_vector");
+    REQUIRE(value_count(off_matrix) == filaments * filaments);
+    REQUIRE_FALSE(off_vector.empty());
+    CHECK(off_matrix != zeros(filaments * filaments));
+    CHECK(header_value(on, "flush_volumes_matrix") == zeros(value_count(off_matrix)));
+    CHECK(header_value(on, "flush_volumes_vector") == zeros(value_count(off_vector)));
+
+    // The slicing used the real matrix: the tower took prime + the real flush, the chute nothing.
+    CHECK(on_print.full_print_config().opt_serialize("flush_volumes_matrix") == off_matrix);
+    const ChangeCheck before = check_changes(off_print, false);
+    const ChangeCheck after  = check_changes(on_print, true);
+    REQUIRE(before.changes > 0);
+    CHECK(after.chute_flushes == 0);
+    CHECK(after.tower_volume > before.tower_volume + 0.9 * before.chute_volume);
+
+    // The helper zeroes those two keys only, keeping their counts.
+    DynamicPrintConfig cfg = machine_config(H2S, filaments, true);
+    const std::string  layer_height = cfg.opt_serialize("layer_height");
+    CHECK(zero_tower_flush_keys(cfg));
+    CHECK(cfg.opt_serialize("flush_volumes_matrix") == zeros(filaments * filaments));
+    CHECK(cfg.opt_serialize("layer_height") == layer_height);
+    CHECK_FALSE(zero_tower_flush_keys(cfg));
+}
+
+TEST_CASE("Tower-only flush: the X1C G-code keeps the flush volumes", "[TowerOnlyFlush][GCode]")
+{
+    // The X1 / P1 family flushes with slicer G-code; its firmware reads no matrix, so nothing is zeroed there.
+    Print             print;
+    Model             model;
+    const std::string gcode = slice(print, model, machine_config(X1C, 2, true), 2);
+    CHECK_FALSE(print.exports_zeroed_flush_volumes());
+    CHECK(header_value(gcode, "flush_volumes_matrix") == print.full_print_config().opt_serialize("flush_volumes_matrix"));
+}
+
+TEST_CASE("Tower-only flush: a sliced file's real flush volumes come back on opening", "[TowerOnlyFlush]")
+{
+    DynamicPrintConfig real;
+    real.set_deserialize_strict({ { "flush_volumes_matrix", "0,364.5,208,0" }, { "flush_volumes_vector", "140,140,140,140" } });
+    const std::string written = "{\n    \"flush_volumes_matrix\": [\n        \"0\",\n        \"0\"\n    ],\n    \"name\": \"project_settings\"\n}\n";
+
+    std::string with_real = add_tower_flush_real_values(written, real);
+    CHECK(with_real.find(tower_flush_real_value_key("flush_volumes_matrix")) != std::string::npos);
+    // Everything save_to_json() wrote is still there, unchanged.
+    CHECK(with_real.find(written.substr(1)) != std::string::npos);
+
+    DynamicPrintConfig back;
+    REQUIRE(take_tower_flush_real_values(with_real, back));
+    CHECK(back.opt_serialize("flush_volumes_matrix") == real.opt_serialize("flush_volumes_matrix"));
+    CHECK(back.opt_serialize("flush_volumes_vector") == real.opt_serialize("flush_volumes_vector"));
+    CHECK(with_real.find(tower_flush_real_value_key("")) == std::string::npos);
+    CHECK(with_real.find("\"name\": \"project_settings\"") != std::string::npos);
+
+    // A file without them (every other file) is left alone.
+    std::string plain = written;
+    DynamicPrintConfig none;
+    CHECK_FALSE(take_tower_flush_real_values(plain, none));
+    CHECK(plain == written);
+    CHECK(none.empty());
 }

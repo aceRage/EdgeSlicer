@@ -680,6 +680,25 @@ bool flush_into_prime_tower_experimental(const std::string &printer_model)
     return printer_model == "Bambu Lab H2S";
 }
 
+const std::vector<std::string> &tower_flush_zeroed_keys()
+{
+    static const std::vector<std::string> keys{ "flush_volumes_matrix", "flush_volumes_vector" };
+    return keys;
+}
+
+bool zero_tower_flush_keys(DynamicPrintConfig &config)
+{
+    bool changed = false;
+    for (const std::string &key : tower_flush_zeroed_keys())
+        if (auto *opt = dynamic_cast<ConfigOptionFloats *>(config.option(key)); opt != nullptr)
+            for (double &value : opt->values)
+                if (value != 0.) {
+                    value   = 0.;
+                    changed = true;
+                }
+    return changed;
+}
+
 bool flush_into_prime_tower_active(const ConfigBase &config)
 {
     const ConfigOption *on = config.option("flush_into_prime_tower");
