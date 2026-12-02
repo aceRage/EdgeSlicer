@@ -1339,7 +1339,7 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
         }
     }
     // Tests: the plater state under the test model seam, without a wx application.
-    if (!deferred && method == "host.plater.state" && wxTheApp == nullptr && host_bindings::live_model_set_for_testing())
+    if (!deferred && method == "host.plater.state" && wxTheApp == nullptr && host_bindings::plater_set_for_testing())
         return ok_value({{"project_dirty", false}, {"presets_dirty", false}, {"inside_snapshot_capture", false}, {"project_path", ""}});
     if (!deferred && wxTheApp == nullptr)
         return deny("EdgeSlicer has no window to show this in (it runs without its GUI)");
