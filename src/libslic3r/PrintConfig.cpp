@@ -667,8 +667,11 @@ size_t virtual_tool_count(const ConfigBase &config)
 
 bool flush_into_prime_tower_supported(const std::string &printer_model)
 {
+    // PR 2: the A1 and A1 mini, experimental (their flush is slicer G-code like the X1's, but the template also hands the
+    // firmware M620.10 A1 ... L[flush_length], and what it does with it is unknown).
     // PR 3: the H2S, experimental (its flush is the firmware's M620.10 ... L[flush_length]; the tower mode sends L0).
-    static const char *models[] = { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S", "Bambu Lab H2S" };
+    static const char *models[] = { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S",
+                                    "Bambu Lab A1", "Bambu Lab A1 mini", "Bambu Lab H2S" };
     for (const char *model : models)
         if (printer_model == model)
             return true;
@@ -677,7 +680,14 @@ bool flush_into_prime_tower_supported(const std::string &printer_model)
 
 bool flush_into_prime_tower_experimental(const std::string &printer_model)
 {
-    return printer_model == "Bambu Lab H2S";
+    return printer_model == "Bambu Lab H2S" || printer_model == "Bambu Lab A1" || printer_model == "Bambu Lab A1 mini";
+}
+
+double tower_flush_large_share() { return 0.2; }
+
+bool tower_flush_tower_too_large(double tower_area, double bed_area)
+{
+    return bed_area > 0. && tower_area > tower_flush_large_share() * bed_area;
 }
 
 const std::vector<std::string> &tower_flush_zeroed_keys()
@@ -11248,8 +11258,8 @@ void PrintConfigDef::init_fff_params()
                      "flushing into infill, objects or support takes), so it becomes much larger, and the purge speed is limited by "
                      "\"Maximum wipe tower print speed\" and the filament's max volumetric speed. A small amount still goes to the "
                      "chute (the cut, load and nozzle wipe), and any flush the tower cannot fully print stays at the chute. "
-                     "Bambu Lab X1, X1 Carbon, X1E, P1P, P1S and H2S only, with a prime tower and without per-object prime towers. "
-                     "Experimental on the H2S: the printer firmware may still purge during load.");
+                     "Bambu Lab X1, X1 Carbon, X1E, P1P, P1S, A1, A1 mini and H2S only, with a prime tower and without per-object "
+                     "prime towers. Experimental on the A1, A1 mini and H2S: the printer firmware may still purge during load.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 

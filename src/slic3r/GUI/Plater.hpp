@@ -239,6 +239,9 @@ public:
                                                     std::function<void(int /*current*/, int /*total*/)> on_progress = nullptr);
     void add_custom_filament(wxColour new_col);
     void scroll_filament_area_to_bottom();
+    // Sizes the (height-capped, scrollable) filament list to its rows, up to three, and lays the sidebar's scrolled area out
+    // again. Every path that changes the rows, their pixel size or the sidebar this list sits in calls it.
+    void update_filament_list_height();
     void edit_filament();
     // The filament slot the Filament tab edits (0-based), -1 when none was chosen yet.
     int  editing_filament_index() const;
