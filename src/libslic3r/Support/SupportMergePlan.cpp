@@ -470,8 +470,14 @@ void merge_support_layers_multi_diameter(
     };
 
     // Keep raft and bridging-contact geometry fixed. Edge never merges object layer 0, so everything up to the
-    // first object layer stays as generated too.
-    const coordf_t z_frozen_max = std::max(slicing_params.raft_contact_top_z, object.layers().front()->print_z) + EPSILON;
+    // first object layer stays as generated too, except into a nozzle's bed slab (owner go 2026-12-02, D3): the
+    // ladders then hold a band from layer 0, and only such a band can take the first layer's support.
+    bool support_bed_slab = false;
+    for (const auto &entry : plan.fixed_bands_per_filament)
+        if (! entry.second.empty() && entry.second.front().bottom_idx == 0 && entry.second.front().top_idx > 0)
+            support_bed_slab = true;
+    const coordf_t z_frozen_max = support_bed_slab ? slicing_params.raft_contact_top_z + EPSILON :
+                                                     std::max(slicing_params.raft_contact_top_z, object.layers().front()->print_z) + EPSILON;
 
     std::vector<SupportMergeLevel> levels;
     std::multimap<coordf_t, size_t> level_index;
