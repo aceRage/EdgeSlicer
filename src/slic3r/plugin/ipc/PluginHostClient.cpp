@@ -1148,6 +1148,13 @@ struct PluginHostClient::Impl
         // The helper's host calls and audit checks (during the import too) are answered for this
         // plugin only: set its audit context before anything is sent.
         ScopedPluginAuditContext     audit(job.plugin_key, job.capability_name);
+        // The plugin's own storage folder (host.plugin.storage()) is writable in every context:
+        // its import (on_load), a run, a slicing step, as for lifecycle and window events. The
+        // data_dir global root covered it only while data_dir was the one the hook started with.
+        try {
+            PluginAuditManager::instance().add_scoped_allowed_root(
+                boost::filesystem::path(PluginManager::instance().get_storage_dir(job.plugin_key)));
+        } catch (...) {}
         std::unique_lock<std::mutex> io(io_mutex);
         select_slot_locked(job.plugin_key);
         const SandboxSpec            spec = make_sandbox_spec(job.plugin_key, job.write_root);

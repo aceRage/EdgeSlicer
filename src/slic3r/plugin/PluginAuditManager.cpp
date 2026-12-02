@@ -2234,8 +2234,11 @@ int decide_audited_event(PluginAuditManager&             mgr,
 
     // edge-plugin-host has no UI and cannot write the sidecar: EdgeSlicer asks and saves the grant
     // (before, the helper always denied here, silently: 3D Model Search's worker thread never
-    // started, owner hand test 2026-12-01).
-    if (plugin_ipc::in_child_process()) {
+    // started, owner hand test 2026-12-01). Threading, network and processes only: a read
+    // outside the allowed roots stays a local, silent denial (the interpreter lists folders on
+    // sys.path while importing; asking about those would be noise), and writes are already
+    // decided by EdgeSlicer (rpc_audit_check above).
+    if (plugin_ipc::in_child_process() && !is_fs_category(category)) {
         const AuditDecision d = plugin_ipc::rpc_audit_decide(event_name, static_cast<int>(category), by_event ? std::vector<std::string>{}
                                                                                                                 : unresolved);
         if (!d.allowed)
