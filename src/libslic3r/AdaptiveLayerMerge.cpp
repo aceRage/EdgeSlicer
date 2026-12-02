@@ -820,9 +820,19 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
                         result.thin_nozzle          = d;
                         result.thin_nozzle_filament = unsigned(f);
                     }
+        // A region on the bed that mixes that nozzle with another size (0.8 walls, 0.2 infill) is never merged: its fills
+        // would have to be laid at the slab height by the finer nozzle. It prints the thin first layer, so it keeps the warning.
+        bool thin_in_mixed_region = false;
+        for (const Use &use : uses)
+            if (use.min_z < first->value - EPSILON &&
+                std::any_of(use.filaments.begin(), use.filaments.end(),
+                            [&](int f) { return std::abs(nozzle_of(f) - result.thin_nozzle) <= EPSILON; }) &&
+                std::any_of(use.filaments.begin(), use.filaments.end(),
+                            [&](int f) { return std::abs(nozzle_of(f) - result.thin_nozzle) > EPSILON; }))
+                thin_in_mixed_region = true;
         // Owner go 2026-12-02: that nozzle prints a bed slab instead (adaptive_first_slab_top()) whenever some whole number
         // of layers from the bed lands in its range. Only a nozzle no slab fits is left to warn about.
-        if (result.thin_nozzle > 0. && ! no_uniform_slab) {
+        if (result.thin_nozzle > 0. && ! no_uniform_slab && ! thin_in_mixed_region) {
             const auto  *layer_height = config.option<ConfigOptionFloat>("layer_height");
             const double base         = layer_height != nullptr && layer_height->value > EPSILON ? layer_height->value : first->value;
             std::vector<double> heights(64, base);
