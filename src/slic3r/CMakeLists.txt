@@ -1372,6 +1372,9 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginHostProcess.cpp
         plugin/ipc/PluginHostRpc.hpp
         plugin/ipc/PluginHostRpc.cpp
+        plugin/ipc/PluginLocalhostRelay.hpp
+        plugin/ipc/PluginLocalhostRelay.cpp
+        plugin/ipc/PluginLocalhostShim.cpp
         plugin/ipc/PluginHostClient.hpp
         plugin/ipc/PluginHostClient.cpp
         plugin/ipc/PluginHostChild.hpp
@@ -1476,6 +1479,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/ipc/PluginIpcChannel.cpp
     plugin/ipc/PluginHostProcess.cpp
     plugin/ipc/PluginHostRpc.cpp
+    plugin/ipc/PluginLocalhostRelay.cpp
+    plugin/ipc/PluginLocalhostShim.cpp
     plugin/ipc/PluginHostClient.cpp
     plugin/ipc/PluginHostChild.cpp
     plugin/ipc/PluginSandbox.cpp
