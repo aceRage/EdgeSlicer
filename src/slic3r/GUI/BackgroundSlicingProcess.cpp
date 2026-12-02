@@ -195,6 +195,35 @@ std::string BackgroundSlicingProcess::output_filepath_for_project(const boost::f
     return m_print->output_filepath(project_path.parent_path().string(), project_path.stem().string());
 }
 
+// What post-processing scripts see as SLIC3R_PP_OUTPUT_NAME when they run right after slicing (host "File"):
+// - Bambu printers: the plate's temp G-code itself, as since Orca #15005 (unchanged).
+// - An export scheduled with this slice (Export G-code before slicing): its final path, as at export time.
+// - Otherwise the default export file name (filename_format with the project's name, what the Export dialog
+//   proposes) in the folder of the temp G-code: the real folder is not known before the dialog, and a script
+//   that writes a side file next to its output then writes it into the temp folder, not the user's folders.
+// A rename a script asks for is applied when the G-code is exported or uploaded (apply_slice_time_rename()).
+std::string BackgroundSlicingProcess::slice_time_output_name() const
+{
+	if (m_fff_print->is_BBL_printer())
+		return m_temp_output_path;
+	if (! m_export_path.empty())
+		return m_fff_print->print_statistics().finalize_output_path(m_export_path);
+	std::string stem;
+	{
+		std::lock_guard<std::mutex> lock(m_pp_project_stem_mutex);
+		stem = m_pp_project_stem;
+	}
+	try {
+		const std::string name = m_fff_print->output_filename(stem);
+		const boost::filesystem::path file_name = boost::filesystem::path(name).filename();
+		if (! file_name.empty())
+			return (boost::filesystem::path(m_temp_output_path).parent_path() / file_name).string();
+	} catch (const std::exception &ex) {
+		BOOST_LOG_TRIVIAL(warning) << "Post-processing after slicing: no default export name (" << ex.what() << "), using the temp G-code path";
+	}
+	return m_temp_output_path;
+}
+
 // This function may one day be merged into the Print, but historically the print was separated
 // from the G-code generator.
 GUI::Plater *BackgroundSlicingProcess::owner() const
@@ -252,19 +281,25 @@ void BackgroundSlicingProcess::process_fff()
 		//BBS: add plate index into render params
 		m_temp_output_path = this->get_current_plate()->get_tmp_gcode_path();
 		m_fff_print->export_gcode(m_temp_output_path, m_gcode_result, [this](const ThumbnailsParams& params) { return this->render_thumbnails(params); });
-		// BBL printers post-process the g-code in place here, in the file the G-code viewer maps, so
-		// the preview re-reads its moves and line offsets from the edited file. The rest of m_gcode_result
-		// is kept (Edge stores nozzle grouping on Print, not on GCodeProcessorResult).
-		if (m_fff_print->is_BBL_printer()) {
+		// Post-processing after slicing: BBL printers always, other printers with the preference
+		// "post_process_after_slicing" on (latched on the Print in apply()). The scripts and plugins edit the
+		// g-code in place here, in the file the G-code viewer maps, so the preview re-reads its moves and line
+		// offsets from the edited file. The rest of m_gcode_result is kept (Edge stores nozzle grouping on
+		// Print, not on GCodeProcessorResult). The run is recorded on the Print with this export, so the
+		// export, upload and .gcode.3mf packing use the file as it is and never run the scripts again.
+		// A failing script or plugin throws ExportError (shown like an export error, the slice stays) after the
+		// export was invalidated, so the next run exports again instead of reusing a half edited file.
+		if (m_fff_print->post_processes_after_slicing() && has_post_processing(m_fff_print->full_print_config())) {
+			m_print->set_status(95, _u8L("Running post-processing scripts"));
 			try {
-				if (run_post_process_scripts(m_temp_output_path, false, "File", m_temp_output_path, m_fff_print->full_print_config(),
-				                             [this] { return m_fff_print->canceled(); }))
-					m_fff_print->reload_gcode_moves(m_gcode_result);
-			} catch (...) {
-				// A failed script or plugin may have left the G-code half edited, so the next run exports
-				// it again instead of reusing it.
-				m_fff_print->invalidate_gcode_export_from_worker();
-				throw;
+				m_fff_print->post_process_gcode_after_slicing(m_temp_output_path, this->slice_time_output_name(), m_gcode_result);
+			} catch (const Slic3r::ExportError &ex) {
+				if (m_fff_print->is_BBL_printer())
+					throw;
+				// Where to turn it off, for a script that only works at export.
+				throw Slic3r::ExportError(std::string(ex.what()) + "\n\n" +
+					_u8L("Post-processing runs after slicing because of the preference \"Run post-processing after slicing\". "
+					     "Turn it off in Preferences > Slicing & Presets to run the scripts only when you export or upload."));
 			}
 		}
 
@@ -762,6 +797,26 @@ Print::ApplyStatus BackgroundSlicingProcess::apply(const Model &model, const Dyn
 			invalidated = PrintBase::APPLY_STATUS_INVALIDATED;
 	}
 
+	// "Run post-processing after slicing" (Preferences, default on). Not a config key: for a non-Bambu printer with
+	// scripts or plugins a change re-runs only the G-code export (and post-processes where asked). Latched here, on
+	// the UI thread, for process_fff(); the project's name is read here too for the default output name the scripts
+	// see. Left alone in the G-code viewer mode, whose G-code is a file that is never exported again.
+	if (m_print->technology() == ptFFF) {
+		const auto plater = this->owner();
+		if (!(plater && plater->only_gcode_mode())) {
+			if (m_fff_print->set_post_process_after_slicing(GUI::wxGetApp().app_config->get_bool("post_process_after_slicing")))
+				invalidated = PrintBase::APPLY_STATUS_INVALIDATED;
+			std::string stem;
+			if (plater != nullptr) {
+				const wxString project = plater->get_project_filename(".3mf");
+				if (! project.empty())
+					stem = boost::filesystem::path(GUI::into_u8(project)).stem().string();
+			}
+			std::lock_guard<std::mutex> lock(m_pp_project_stem_mutex);
+			m_pp_project_stem = std::move(stem);
+		}
+	}
+
 	// Orca: prevent resetting under gcode viewer mode
     if (invalidated != PrintBase::APPLY_STATUS_UNCHANGED) {
         const auto plater = this->owner();
@@ -862,8 +917,6 @@ bool BackgroundSlicingProcess::invalidate_all_steps()
 // Copy the final G-code to target location (possibly a SD card, if it is a removable media, then verify that the file was written without an error).
 void BackgroundSlicingProcess::finalize_gcode()
 {
-	m_print->set_status(95, _u8L("Running post-processing scripts"));
-
 	// Perform the final post-processing of the export path by applying the print statistics over the file name.
 	std::string export_path = m_fff_print->print_statistics().finalize_output_path(m_export_path);
 	std::string output_path = m_temp_output_path;
@@ -872,8 +925,19 @@ void BackgroundSlicingProcess::finalize_gcode()
 	// collide with the G-code viewer memory mapping of the unprocessed G-code. G-code viewer maps unprocessed G-code, because m_gcode_result 
 	// is calculated for the unprocessed G-code and it references lines in the memory mapped G-code file by line numbers.
 	// export_path may be changed by the post-processing script as well if the post processing script decides so, see GH #6042.
-	bool post_processed = run_post_process_scripts(output_path, true, "File", export_path, m_fff_print->full_print_config(),
-	                                               [this] { return m_fff_print->canceled(); });
+	// Post-processing after slicing (preference on): the temp G-code already is the post-processed one and the preview
+	// shows it, so it is exported as it is, without running the scripts again. A rename a script asked for then is
+	// applied to the export path here.
+	bool post_processed = false;
+	std::string seen_output_name, requested_output_name;
+	if (m_fff_print->gcode_post_processed(&seen_output_name, &requested_output_name)) {
+		export_path = apply_slice_time_rename(export_path, seen_output_name, requested_output_name, true);
+		m_print->set_status(95, _u8L("Exporting the G-code post-processed after slicing"));
+	} else {
+		m_print->set_status(95, _u8L("Running post-processing scripts"));
+		post_processed = run_post_process_scripts(output_path, true, "File", export_path, m_fff_print->full_print_config(),
+		                                          [this] { return m_fff_print->canceled(); });
+	}
 	auto remove_post_processed_temp_file = [post_processed, &output_path]() {
 		if (post_processed)
 			try {
@@ -1015,7 +1079,15 @@ void BackgroundSlicingProcess::prepare_upload()
 		
             // Make a copy of the source path, as run_post_process_scripts() is allowed to change it when making a copy of the source file
             // (not here, but when the final target is a file). 
-            if (!m_fff_print->is_BBL_printer()) {
+            // Post-processing after slicing (preference on): the G-code was post-processed in place with host "File"
+            // and is uploaded as it is; a rename a script asked for then changes only the file name on the host.
+            std::string seen_output_name, requested_output_name;
+            if (m_fff_print->is_BBL_printer()) {
+                // Unchanged: post-processed after slicing, rename not applied.
+            } else if (m_fff_print->gcode_post_processed(&seen_output_name, &requested_output_name)) {
+                m_upload_job.upload_data.upload_path = apply_slice_time_rename(m_upload_job.upload_data.upload_path.string(),
+                                                                               seen_output_name, requested_output_name, false);
+            } else {
                 std::string source_path_str = source_path.string();
                 std::string output_name_str = m_upload_job.upload_data.upload_path.string();
                 if (run_post_process_scripts(source_path_str, false, m_upload_job.printhost->get_name(), output_name_str,

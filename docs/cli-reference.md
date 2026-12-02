@@ -249,6 +249,8 @@ Transforms change the loaded objects. They run in command-line order, so a rotat
 | `--load-custom-gcodes` | `file.json` | string | empty | Load custom G-code (colour-change and similar entries) from JSON and apply it to the plate being sliced (plate 1 when slicing all). |
 | `--enable-timelapse` | | bool | off | Slice as if a timelapse were enabled. |
 | `--no-filament-prices` | | bool | off | Leave prices out of the G-code (`; filament cost`, `; total filament cost`, and `filament_cost`/`time_cost` in the config block) and out of the settings of an exported 3MF. Without it the CLI writes them. |
+| `--post-process-after-slicing` | | bool | off | Run the scripts given with `--post-process` on this command line in place on each plate's G-code right after it is written, as the GUI does with "Run post-processing after slicing" on (`SLIC3R_PP_HOST=File`, `SLIC3R_PP_OUTPUT_NAME` = the output file). Scripts from a project, preset or settings file never run, and neither do plugins; a script's rename request is ignored. Without it (and without the next option) the CLI never runs post-processing. A failing script exits with `-100` (slicing error). |
+| `--post-process-at-export` | | bool | off | The same scripts, run the way the GUI exports with that preference off: on a copy that then replaces the output file. For tests that compare the two paths. |
 
 #### Objects, plates and arranging
 

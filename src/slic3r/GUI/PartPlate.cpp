@@ -3507,6 +3507,9 @@ int PartPlate::load_gcode_from_file(const std::string& filename)
 		// The G-code is taken as it is in the 3MF: match the filament prices switch to the current
 		// preference first, so the next apply does not throw the loaded G-code away over it.
 		m_print->set_gcode_filament_prices(wxGetApp().app_config->get_bool("gcode_include_filament_prices"));
+		// The same for "Run post-processing after slicing". The loaded G-code is never marked as post-processed
+		// after slicing (set_gcode_file_ready() takes a new export timestamp), so exporting it runs the scripts as before.
+		m_print->set_post_process_after_slicing(wxGetApp().app_config->get_bool("post_process_after_slicing"));
 		m_print->set_gcode_file_ready();
 
 		update_slice_result_valid_state(true);

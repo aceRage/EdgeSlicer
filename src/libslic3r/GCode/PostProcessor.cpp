@@ -18,6 +18,7 @@
 #include <iostream>
 #include <new>
 #include <fstream>
+#include <chrono>
 #include <mutex>
 
 namespace {
@@ -409,6 +410,11 @@ static bool run_post_process_scripts_impl(std::string &src_path, bool make_copy,
     return true;
 }
 
+// One run at a time in the whole process: the print config and SLIC3R_PP_* go into the process environment, which
+// every run shares. With post-processing after slicing on every printer, plates and projects (project strip, a hidden
+// project slicing on) can reach this from several background threads at once. A run that waits still honours a cancel.
+static std::timed_mutex s_post_process_run_mutex;
+
 // Orca #17095: post-processing works on G-code that is already generated, so whatever fails in it (a script or
 // plugin, starting the shell, the file work around them) fails the export or upload, not the slice. It is
 // reported as an ExportError, which does not invalidate the plater, so the user can retry (see
@@ -416,6 +422,13 @@ static bool run_post_process_scripts_impl(std::string &src_path, bool make_copy,
 // their own handling.
 bool run_post_process_scripts(std::string &src_path, bool make_copy, const std::string &host, std::string &output_name, const DynamicPrintConfig &config, std::function<bool()> canceled)
 {
+    // Nothing to run (blank lines only count as nothing): no copy, no lock.
+    if (!has_post_processing(config))
+        return false;
+    std::unique_lock<std::timed_mutex> run_lock(s_post_process_run_mutex, std::defer_lock);
+    while (!run_lock.try_lock_for(std::chrono::milliseconds(100)))
+        if (canceled && canceled())
+            throw CanceledException();
     try {
         return run_post_process_scripts_impl(src_path, make_copy, host, output_name, config, canceled);
     } catch (const CanceledException &) {
@@ -429,6 +442,50 @@ bool run_post_process_scripts(std::string &src_path, bool make_copy, const std::
     }
 }
 
+bool has_post_processing(const DynamicPrintConfig &config)
+{
+    if (const auto *post_process = config.opt<ConfigOptionStrings>("post_process"))
+        for (const std::string &value : post_process->values)
+            if (value.find_first_not_of(" \t\r\n") != std::string::npos)
+                return true;
+    const auto *slicing_pipeline_plugin = config.opt<ConfigOptionStrings>("slicing_pipeline_plugin");
+    return slicing_pipeline_plugin != nullptr && !slicing_pipeline_plugin->values.empty() &&
+           static_cast<bool>(gcode_post_process_plugin_fn());
+}
+
+bool run_post_process_after_slicing(const std::string &gcode_path, const std::string &seen_output_name, const DynamicPrintConfig &config,
+                                    std::function<bool()> canceled, std::string &requested_output_name)
+{
+    std::string path        = gcode_path;
+    std::string output_name = seen_output_name.empty() ? gcode_path : seen_output_name;
+    requested_output_name   = output_name;
+    if (!run_post_process_scripts(path, false, "File", output_name, config, std::move(canceled)))
+        return false;
+    requested_output_name = output_name;
+    return true;
+}
+
+std::string apply_slice_time_rename(const std::string &target, const std::string &seen, const std::string &requested, bool target_is_file)
+{
+    namespace fs = boost::filesystem;
+    if (requested.empty() || requested == seen)
+        return target;
+    const fs::path req(requested);
+    if (!req.has_filename())
+        return target;
+    if (target_is_file && req.is_absolute() && !seen.empty() && req.parent_path() != fs::path(seen).parent_path())
+        // The script moved the file to a folder of its own (an absolute path whose folder existed at slice time).
+        return requested;
+    // A new file name in the folder the script saw: keep the folder of the export or upload.
+    if (!target_is_file) {
+        // A name on the print host: keep its own '/' separators.
+        const size_t slash = target.find_last_of('/');
+        return (slash == std::string::npos ? std::string() : target.substr(0, slash + 1)) + req.filename().string();
+    }
+    const fs::path folder = fs::path(target).parent_path();
+    return folder.empty() ? req.filename().string() : (folder / req.filename()).string();
+}
+
 bool should_post_process_packed_gcode(bool with_gcode, bool skip_static, PrinterTechnology tech, bool is_bbl_printer)
 {
     return with_gcode && !skip_static && tech == ptFFF && !is_bbl_printer;
@@ -437,7 +494,7 @@ bool should_post_process_packed_gcode(bool with_gcode, bool skip_static, Printer
 void post_process_packed_gcodes(std::vector<PackedGcodePlate> &plates, const std::string &output_name, std::vector<std::string> &tmp_files)
 {
     for (PackedGcodePlate &plate : plates) {
-        if (plate.gcode_file == nullptr || plate.gcode_file->empty() || plate.config == nullptr)
+        if (plate.gcode_file == nullptr || plate.gcode_file->empty() || plate.config == nullptr || plate.post_processed)
             continue;
         std::string src_path = *plate.gcode_file;
         std::string name     = output_name;

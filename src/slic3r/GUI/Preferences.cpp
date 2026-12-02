@@ -1523,6 +1523,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
         // re-runs only its G-code export (BackgroundSlicingProcess::apply()).
         if (param == "gcode_include_filament_prices" && wxGetApp().plater())
             wxGetApp().plater()->post_slice_state_change_update();
+        // Post-processing after slicing: the same, for plates of non-Bambu printers with scripts or plugins.
+        if (param == "post_process_after_slicing" && wxGetApp().plater())
+            wxGetApp().plater()->post_slice_state_change_update();
 
         // Print-by-object advisory notices: take effect immediately rather than waiting for the
         // next plate switch / slice attempt to re-evaluate.
@@ -2699,6 +2702,17 @@ wxWindow* PreferencesDialog::create_page_slicing()
            "The trade-off: if the PC really runs out of memory, the slicer may freeze or crash and unsaved work can be lost. "
            "Slicing started from the phone or hub is always stopped when memory runs out, regardless of this setting."),
         50, "warn_low_memory_slicing"));
+    add_row(sec, create_item_checkbox(_L("Run post-processing after slicing (the preview shows the result)"), row(sec),
+        _L("Run the process's post-processing scripts and post-processing plugins right after each slice, on the plate's G-code, "
+           "so the preview, its time and filament estimates, and every export, upload or sliced 3MF show exactly what the "
+           "scripts made. The export then uses that G-code as it is and does not run the scripts again.\n"
+           "At slice time the scripts see SLIC3R_PP_HOST=File and, as SLIC3R_PP_OUTPUT_NAME, the default export file name "
+           "in a temporary folder (the real folder and a print host are not known yet). A file name a script asks for "
+           "(the .output_name file) is applied when you export or upload.\n"
+           "Turn this off for a script that misbehaves when run on every slice, needs the print host's name, or needs the "
+           "final export path: the scripts then run when you export or upload, and the preview shows the G-code from before them.\n"
+           "Bambu Lab printers always run post-processing after slicing, whatever this setting says: their send path needs it."),
+        50, "post_process_after_slicing"));
     {
         // Low RAM slicing mode (design_low_memory_slicing.md D1/D2). Applied when the next slice starts.
         std::vector<wxString>    memoryModeOptions       = { _L("Auto"), _L("Normal"), _L("Low RAM") };

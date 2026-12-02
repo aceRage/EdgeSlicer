@@ -27455,7 +27455,8 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     PlateDataPtrs plate_data_list;
     p->partplate_list.store_to_3mf_structure(plate_data_list, (strategy & SaveStrategy::WithGcode || strategy & SaveStrategy::WithSliceInfo), export_plate_idx);
 
-    // Orca #16464: non-BBL G-code is not post-processed in place, so run the scripts on a copy
+    // Orca #16464: non-BBL G-code that was not post-processed in place after slicing (the preference
+    // "Run post-processing after slicing" off, or G-code loaded from a 3MF), so run the scripts on a copy
     // before packing. The original temp file stays mapped by the G-code viewer. BBL printers
     // already processed that mapped file after slicing. Untrusted 3MF scripts were stripped by
     // UntrustedSettingsGuard (Edge #123) from the Print config this reads; they are not re-read
@@ -27488,6 +27489,8 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
                 PackedGcodePlate item;
                 item.gcode_file = &pd->gcode_file;
                 item.config     = &fff_print->full_print_config();
+                // Post-processed after slicing (preference "post_process_after_slicing"): packed as it is.
+                item.post_processed = fff_print->gcode_post_processed();
                 plates.push_back(item);
             }
             post_process_packed_gcodes(plates, path_u8, pp_tmp_files);
