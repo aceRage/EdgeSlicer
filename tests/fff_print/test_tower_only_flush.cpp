@@ -1,4 +1,4 @@
-// Edge: flush into the prime tower instead of the purge chute (flush_into_prime_tower), PR 1: the X1 / P1 family.
+// Edge: flush into the prime tower instead of the purge chute (flush_into_prime_tower), PR 1: the X1 / P1 family; PR 3: the H2S.
 // Design: tests/design_tower_only_flush.md. The tower purges prime + flush per change (D2); the chute keeps only what the
 // tower does not lay, so a change is never under-purged; the setting changes nothing on any other printer.
 #include <catch2/catch.hpp>
@@ -20,6 +20,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;
@@ -56,6 +57,9 @@ struct Machine
 
 const Machine X1C{ "Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C", "Bambu PLA Basic @BBL X1C" };
 const Machine A1{ "Bambu Lab A1 0.4 nozzle", "0.20mm Standard @BBL A1", "Bambu PLA Basic @BBL A1" };
+const Machine H2S{ "Bambu Lab H2S 0.4 nozzle", "0.20mm Standard @BBL H2S", "Bambu PLA Basic @BBL H2S" };
+const Machine P2S{ "Bambu Lab P2S 0.4 nozzle", "0.20mm Standard @BBL P2S", "Bambu PLA Basic @BBL P2S" };
+const Machine H2D{ "Bambu Lab H2D 0.4 nozzle", "0.20mm Standard @BBL H2D", "Bambu PLA Basic @BBL H2D" };
 
 const double MULTIPLIER = 0.5;
 
@@ -264,13 +268,20 @@ TEST_CASE("Tower-only flush: the chute keeps the part of the flush the tower did
     CHECK(WipeTower::chute_flush_remainder(45.f, 0.f, 0.f) == 0.f);
 }
 
-TEST_CASE("Tower-only flush: only the X1 / P1 printers are supported", "[TowerOnlyFlush]")
+TEST_CASE("Tower-only flush: only the X1 / P1 printers and the H2S are supported", "[TowerOnlyFlush]")
 {
-    for (const char *model : { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S" })
+    for (const char *model : { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S" }) {
         CHECK(flush_into_prime_tower_supported(model));
-    for (const char *model : { "Bambu Lab A1", "Bambu Lab A1 mini", "Bambu Lab H2D", "Bambu Lab H2S", "Bambu Lab H2C", "Bambu Lab P2S",
-                               "Bambu Lab X2D", "Bambu Lab X1 Carbon Pro", "Snapmaker U1", "" })
+        CHECK_FALSE(flush_into_prime_tower_experimental(model));
+    }
+    // PR 3: the H2S, experimental (firmware flush M620.10 ... L[flush_length], sent as L0).
+    CHECK(flush_into_prime_tower_supported("Bambu Lab H2S"));
+    CHECK(flush_into_prime_tower_experimental("Bambu Lab H2S"));
+    for (const char *model : { "Bambu Lab A1", "Bambu Lab A1 mini", "Bambu Lab H2D", "Bambu Lab H2D Pro", "Bambu Lab H2C", "Bambu Lab P2S",
+                               "Bambu Lab X2D", "Bambu Lab H3C", "Bambu Lab X1 Carbon Pro", "Snapmaker U1", "" }) {
         CHECK_FALSE(flush_into_prime_tower_supported(model));
+        CHECK_FALSE(flush_into_prime_tower_experimental(model));
+    }
     DynamicPrintConfig cfg;
     cfg.set_key_value("printer_model", new ConfigOptionString("Bambu Lab X1 Carbon"));
     CHECK_FALSE(flush_into_prime_tower_active(cfg));
@@ -411,4 +422,140 @@ TEST_CASE("Tower-only flush: the tower estimate grows with the flush", "[TowerOn
     const WipeTowerFootprint a1_off = estimate_wipe_tower_footprint(machine_config(A1, 4, false), WipeTowerType::Type1, filaments, 0.2, 20.);
     const WipeTowerFootprint a1_on  = estimate_wipe_tower_footprint(machine_config(A1, 4, true), WipeTowerType::Type1, filaments, 0.2, 20.);
     CHECK_THAT(a1_on.width * a1_on.depth, WithinAbs(a1_off.width * a1_off.depth, 1e-6));
+}
+
+// ---- PR 3: the H2S (experimental). Its flush is the firmware's: the change template sends M620.10 A0 / A1 ... L[flush_length]
+// (mm of filament). With the flush on the tower the template is unchanged and L is the chute remainder: L0 for a change the
+// tower took in full.
+
+namespace {
+
+// The L argument of every rendered "M620.10 A<axis> ... L<len> ..." line, in G-code order. The start G-code's M620.10 lines
+// carry no L and are skipped.
+std::vector<double> m620_10_lengths(const std::string &gcode, char axis)
+{
+    const std::string  prefix = std::string("M620.10 A") + axis + " ";
+    std::istringstream ss(gcode);
+    std::vector<double> out;
+    for (std::string line; std::getline(ss, line);) {
+        if (line.rfind(prefix, 0) != 0)
+            continue;
+        const size_t pos = line.find(" L");
+        if (pos == std::string::npos)
+            continue;
+        out.push_back(std::stod(line.substr(pos + 2)));
+    }
+    return out;
+}
+
+// The real changes of the plate tower in print order, as (new filament, chute purge volume).
+std::vector<std::pair<size_t, float>> tower_changes(const Print &print)
+{
+    std::vector<std::pair<size_t, float>> out;
+    for (const auto &layer : print.wipe_tower_data().tool_changes)
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            if (tcr.initial_tool >= 0 && tcr.new_tool >= 0 && tcr.initial_tool != tcr.new_tool)
+                out.emplace_back(size_t(tcr.new_tool), tcr.purge_volume);
+    return out;
+}
+
+// The L GCode::append_tcr hands the template for a chute purge: 0 stays 0, anything else is raised to the 100 mm3 minimum
+// (g_min_purge_volume) and turned into mm of filament.
+double expected_flush_length(const PrintConfig &config, size_t filament, float purge_volume)
+{
+    if (purge_volume < EPSILON)
+        return 0.;
+    return std::max(double(purge_volume), 100.) / filament_area(config, filament);
+}
+
+// Every change's M620.10 A0 and A1 lines carry the L that change's chute purge gives.
+void check_flush_lengths(const Print &print, const std::string &gcode)
+{
+    const std::vector<std::pair<size_t, float>> changes = tower_changes(print);
+    const std::vector<double>                   a0      = m620_10_lengths(gcode, '0');
+    const std::vector<double>                   a1      = m620_10_lengths(gcode, '1');
+    REQUIRE(!changes.empty());
+    REQUIRE(a1.size() == changes.size());
+    REQUIRE(a0.size() == changes.size());
+    for (size_t i = 0; i < changes.size(); ++i) {
+        const double expected = expected_flush_length(print.config(), changes[i].first, changes[i].second);
+        INFO("change " << i << " to filament " << changes[i].first << " chute purge " << changes[i].second << " mm3");
+        CHECK_THAT(a1[i], WithinAbs(expected, 0.01));
+        CHECK_THAT(a0[i], WithinAbs(expected, 0.01));
+    }
+}
+
+} // namespace
+
+TEST_CASE("Tower-only flush: H2S sends the firmware flush as L0 and purges on the tower", "[TowerOnlyFlush][GCode]")
+{
+    const size_t filaments = GENERATE(size_t(2), size_t(4));
+    DYNAMIC_SECTION(filaments << " filaments")
+    {
+        Print             off_print, on_print;
+        Model             off_model, on_model;
+        const std::string off = slice(off_print, off_model, machine_config(H2S, filaments, false), filaments);
+        const std::string on  = slice(on_print, on_model, machine_config(H2S, filaments, true), filaments);
+
+        // Today: the tower primes, the chute (firmware) flushes; the setting on: never under-purged, tower >= prime + flush.
+        const ChangeCheck before = check_changes(off_print, false);
+        const ChangeCheck after  = check_changes(on_print, true);
+        REQUIRE(before.changes > 0);
+        CHECK(after.changes == before.changes);
+        CHECK(after.tower_volume > before.tower_volume + 0.9 * before.chute_volume);
+        CHECK(on_print.wipe_tower_data().depth > off_print.wipe_tower_data().depth + 1.f);
+
+        // L per change: the whole flush today; the remainder with the setting on (L0 where the tower took the flush).
+        check_flush_lengths(off_print, off);
+        check_flush_lengths(on_print, on);
+        CHECK(before.chute_flushes == before.changes);
+        // Every change fits on the tower here: all L0.
+        CHECK(after.chute_flushes == 0);
+        for (const double l : m620_10_lengths(on, '1'))
+            CHECK(l == 0.);
+        for (const double l : m620_10_lengths(off, '1'))
+            CHECK(l > 0.);
+        // The time estimate's flush sync goes to 0 with it.
+        CHECK(count_of(on, "SYNC T0") >= after.changes);
+
+        // Every other step of the change macro stays: the cut, the load, cooling before the tower, the calibration.
+        for (const char *step : { "M620 S", "M620.11 ", "M620.15 ", "M621 S", "M983.3 ", "M1002 set_filament_type:" }) {
+            INFO(step);
+            CHECK(count_of(on, step) == count_of(off, step));
+        }
+    }
+}
+
+TEST_CASE("Tower-only flush: the setting changes nothing on the P2S and H2D", "[TowerOnlyFlush][GCode]")
+{
+    for (const Machine *m : { &P2S, &H2D }) {
+        INFO(m->printer);
+        Print             off_print, on_print;
+        Model             off_model, on_model;
+        const std::string off = slice(off_print, off_model, machine_config(*m, 2, false), 2);
+        const std::string on  = slice(on_print, on_model, machine_config(*m, 2, true), 2);
+        REQUIRE(count_of(off, "; CP TOOLCHANGE WIPE") > 0);
+        CHECK(on.find("; flush_into_prime_tower = 1") != std::string::npos);
+        CHECK(without_setting_lines(on) == without_setting_lines(off));
+    }
+}
+
+TEST_CASE("Tower-only flush: the setting off leaves the H2S G-code as it was", "[TowerOnlyFlush][GCode]")
+{
+    DynamicPrintConfig absent = machine_config(H2S, 2, false);
+    absent.erase("flush_into_prime_tower");
+    Print             a_print, b_print;
+    Model             a_model, b_model;
+    const std::string a = slice(a_print, a_model, absent, 2);
+    const std::string b = slice(b_print, b_model, machine_config(H2S, 2, false), 2);
+    CHECK(without_setting_lines(a) == without_setting_lines(b));
+}
+
+TEST_CASE("Tower-only flush: the H2S tower estimate grows with the flush", "[TowerOnlyFlush]")
+{
+    const std::vector<unsigned int> filaments{ 0, 1, 2, 3 };
+    const WipeTowerFootprint a = estimate_wipe_tower_footprint(machine_config(H2S, 4, false), WipeTowerType::Type1, filaments, 0.2, 20.);
+    const WipeTowerFootprint b = estimate_wipe_tower_footprint(machine_config(H2S, 4, true), WipeTowerType::Type1, filaments, 0.2, 20.);
+    INFO("off " << a.width << " x " << a.depth << ", on " << b.width << " x " << b.depth);
+    CHECK(b.width * b.depth > a.width * a.depth * 1.5);
 }

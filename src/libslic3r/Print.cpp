@@ -8977,8 +8977,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                     filament_in_nozzle[nozzle] = int(filament_id);
             };
             load_nozzle(current_extruder_id, 0);
-            // Edge (tests/design_tower_only_flush.md, PR 1): flush into the tower instead of the purge chute, on the plate
-            // tower of an X1 / P1 printer (single nozzle; the change G-code flushes behind {if flush_length_N > 1}). The
+            // Edge (tests/design_tower_only_flush.md, PR 1 / PR 3): flush into the tower instead of the purge chute, on the
+            // plate tower of an X1 / P1 printer (single nozzle; the change G-code flushes behind {if flush_length_N > 1}) or
+            // an H2S (experimental; the firmware flushes M620.10 ... L[flush_length], which a purge of 0 sends as L0). The
             // tower purges prime + flush (D2); the chute keeps only what the tower does not lay (WipeTower::tool_change_new).
             // Per-object towers keep the chute (D7).
             const bool flush_into_tower = plate_tower && is_BBL_printer() && flush_into_prime_tower_active(m_config) &&

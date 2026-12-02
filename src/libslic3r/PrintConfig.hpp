@@ -3408,9 +3408,12 @@ bool has_nozzle_rack(const PrintConfig &config);
 // and needs no flush. True when the printer sets the key, or for a single extruder with a rack
 // (extruder_max_nozzle_count > 1), which also covers projects saved before the key was read.
 bool hotend_as_extruder(const PrintConfig &config);
-// Edge (tests/design_tower_only_flush.md): the printers whose filament-change flush is plain G-code behind
-// {if flush_length_N > 1} and can move to the prime tower: X1, X1 Carbon, X1E, P1P, P1S (exact printer_model).
+// Edge (tests/design_tower_only_flush.md): the printers whose filament-change flush can move to the prime tower (exact
+// printer_model): X1, X1 Carbon, X1E, P1P, P1S (PR 1; plain G-code behind {if flush_length_N > 1}) and the H2S (PR 3,
+// experimental; the firmware flushes M620.10 ... L[flush_length], which the tower mode sends as L0).
 bool flush_into_prime_tower_supported(const std::string &printer_model);
+// The supported printers where the mode is experimental (H2S: what its firmware does with L0 after a load is unproven).
+bool flush_into_prime_tower_experimental(const std::string &printer_model);
 // flush_into_prime_tower is on and the printer is one of those.
 bool flush_into_prime_tower_active(const ConfigBase &config);
 
