@@ -658,11 +658,17 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
 
         for (const ModelInstance *instance : printable) {
             const Transform3d object_trafo = instance->get_matrix();
+            // Heights are measured from where slicing starts: the object's lowest point, or the bed for a sunk object.
+            double object_min_z = std::numeric_limits<double>::max();
+            for (const ModelVolume *volume : object->volumes)
+                if (volume->is_model_part())
+                    object_min_z = std::min(object_min_z, volume->mesh().transformed_bounding_box(object_trafo * volume->get_matrix()).min.z());
+            const double base_z = std::max(0., object_min_z == std::numeric_limits<double>::max() ? 0. : object_min_z);
             for (const ModelVolume *volume : object->volumes) {
                 if (! volume->is_model_part() && ! volume->is_modifier())
                     continue;
                 const Transform3d trafo   = object_trafo * volume->get_matrix();
-                const double      min_z   = volume->mesh().transformed_bounding_box(trafo).min.z();
+                const double      min_z   = volume->mesh().transformed_bounding_box(trafo).min.z() - base_z;
                 int               extruder = volume->config.has("extruder") ? volume->config.opt_int("extruder") : 0;
                 if (volume->is_modifier() && extruder <= 0) {
                     // A modifier without an extruder may still set feature filaments.
@@ -689,7 +695,7 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
                             continue;
                         double painted_min_z = std::numeric_limits<double>::max();
                         for (const stl_vertex &v : per_state[state].vertices)
-                            painted_min_z = std::min(painted_min_z, (trafo * v.cast<double>()).z());
+                            painted_min_z = std::min(painted_min_z, (trafo * v.cast<double>()).z() - base_z);
                         uses.push_back({ { int(state) }, painted_min_z });
                     }
                 }

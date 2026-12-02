@@ -1250,7 +1250,16 @@ TEST_CASE("Only the 0.8 on the bed: the first layer is sized for it and keeps th
         thinnest = std::min(thinnest, mv.height);
         (mv.layer == 0 ? first_feed_max : later_feed_max) = std::max(mv.layer == 0 ? first_feed_max : later_feed_max, mv.feed);
     }
-    CHECK(thinnest >= 0.16 - EPSILON);
+    if (thinnest < 0.16 - EPSILON) {
+        const boost::filesystem::path dump = boost::filesystem::temp_directory_path() / "mixed_bed_first_layer.gcode";
+        { boost::nowide::ofstream os(dump.string()); os << slice.gcode; }
+        for (const ToolMove &mv : moves.at(0))
+            if (mv.height < 0.16 - EPSILON) {
+                INFO("0.8 at height " << mv.height << " on layer " << mv.layer << "; G-code in " << dump.string());
+                CHECK(mv.height >= 0.16 - EPSILON);
+                break;
+            }
+    }
     // Layer 0 is the 0.8's and runs at the (slower) first layer speeds.
     CHECK(moves.at(0).front().layer == 0);
     CHECK(moves.at(0).front().height == Approx(0.4));
