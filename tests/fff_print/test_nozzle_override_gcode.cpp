@@ -131,7 +131,9 @@ Widths widths_of(const std::string &gcode, std::map<int, FirstExtrusion> *first_
             type = line.substr(6);
             continue;
         }
-        if (line.compare(0, 3, "G1 ") == 0 && line.find(" E") != std::string::npos && layer >= 0 && width > 0.) {
+        // An unretract (G1 E only) is not an extrusion of the feature that follows it.
+        if (line.compare(0, 3, "G1 ") == 0 && line.find(" E") != std::string::npos && layer >= 0 && width > 0. &&
+            (line.find(" X") != std::string::npos || line.find(" Y") != std::string::npos)) {
             if (first_extrusion != nullptr)
                 first_extrusion->emplace(tool, FirstExtrusion{ layer, z - height });
             ++out[{ tool, type, layer == first_layer_of.emplace(tool, layer).first->second }][std::round(width * 1000.) / 1000.];
