@@ -1878,10 +1878,13 @@ public:
     // projects or the G-code itself. Returns true when the change invalidated an exported G-code.
     bool set_gcode_filament_prices(bool include);
     bool gcode_filament_prices() const { return m_gcode_filament_prices; }
-    // Edge (tests/design_tower_only_flush.md, PR 3): the plate tower took the flush on a printer whose firmware also
-    // purges from the flush matrix (the H2S). Its sliced files then carry tower_flush_zeroed_keys() as zeros
-    // (zero_tower_flush_keys()); slicing itself used the real values.
+    // Edge (tests/design_tower_only_flush.md, PR 2 / PR 3): the plate tower took the flush on a printer whose firmware is
+    // handed the flush (flush_into_prime_tower_experimental(): H2S, A1, A1 mini). Its sliced files then carry
+    // tower_flush_zeroed_keys() as zeros (zero_tower_flush_keys()); slicing itself used the real values.
     bool exports_zeroed_flush_volumes() const;
+    // D8: the plate tower holding the flush covers more than tower_flush_large_share() of the bed: a NON_CRITICAL warning
+    // (SlicingTowerFlushLarge) on psWipeTower. Called right after the plate tower is made.
+    void warn_if_tower_flush_large();
 
     // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
     // "post_process_after_slicing" (default on), applied by BackgroundSlicingProcess, or the CLI switch; a Print built

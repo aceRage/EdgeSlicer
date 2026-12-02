@@ -59,6 +59,7 @@ struct Machine
 
 const Machine X1C{ "Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C", "Bambu PLA Basic @BBL X1C" };
 const Machine A1{ "Bambu Lab A1 0.4 nozzle", "0.20mm Standard @BBL A1", "Bambu PLA Basic @BBL A1" };
+const Machine A1M{ "Bambu Lab A1 mini 0.4 nozzle", "0.20mm Standard @BBL A1M", "Bambu PLA Basic @BBL A1M" };
 const Machine H2S{ "Bambu Lab H2S 0.4 nozzle", "0.20mm Standard @BBL H2S", "Bambu PLA Basic @BBL H2S" };
 const Machine P2S{ "Bambu Lab P2S 0.4 nozzle", "0.20mm Standard @BBL P2S", "Bambu PLA Basic @BBL P2S" };
 const Machine H2D{ "Bambu Lab H2D 0.4 nozzle", "0.20mm Standard @BBL H2D", "Bambu PLA Basic @BBL H2D" };
@@ -270,7 +271,7 @@ TEST_CASE("Tower-only flush: the chute keeps the part of the flush the tower did
     CHECK(WipeTower::chute_flush_remainder(45.f, 0.f, 0.f) == 0.f);
 }
 
-TEST_CASE("Tower-only flush: only the X1 / P1 printers and the H2S are supported", "[TowerOnlyFlush]")
+TEST_CASE("Tower-only flush: only the X1 / P1 / A1 printers and the H2S are supported", "[TowerOnlyFlush]")
 {
     for (const char *model : { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S" }) {
         CHECK(flush_into_prime_tower_supported(model));
@@ -279,7 +280,12 @@ TEST_CASE("Tower-only flush: only the X1 / P1 printers and the H2S are supported
     // PR 3: the H2S, experimental (firmware flush M620.10 ... L[flush_length], sent as L0).
     CHECK(flush_into_prime_tower_supported("Bambu Lab H2S"));
     CHECK(flush_into_prime_tower_experimental("Bambu Lab H2S"));
-    for (const char *model : { "Bambu Lab A1", "Bambu Lab A1 mini", "Bambu Lab H2D", "Bambu Lab H2D Pro", "Bambu Lab H2C", "Bambu Lab P2S",
+    // PR 2: the A1 and A1 mini, experimental (slicer G-code flush, plus M620.10 A1 ... L[flush_length] to the firmware).
+    for (const char *model : { "Bambu Lab A1", "Bambu Lab A1 mini" }) {
+        CHECK(flush_into_prime_tower_supported(model));
+        CHECK(flush_into_prime_tower_experimental(model));
+    }
+    for (const char *model : { "Bambu Lab H2D", "Bambu Lab H2D Pro", "Bambu Lab H2C", "Bambu Lab P2S",
                                "Bambu Lab X2D", "Bambu Lab H3C", "Bambu Lab X1 Carbon Pro", "Snapmaker U1", "" }) {
         CHECK_FALSE(flush_into_prime_tower_supported(model));
         CHECK_FALSE(flush_into_prime_tower_experimental(model));
@@ -291,7 +297,7 @@ TEST_CASE("Tower-only flush: only the X1 / P1 printers and the H2S are supported
     CHECK_FALSE(flush_into_prime_tower_active(cfg));
     cfg.set_key_value("flush_into_prime_tower", new ConfigOptionBool(true));
     CHECK(flush_into_prime_tower_active(cfg));
-    cfg.set_key_value("printer_model", new ConfigOptionString("Bambu Lab A1"));
+    cfg.set_key_value("printer_model", new ConfigOptionString("Bambu Lab P2S"));
     CHECK_FALSE(flush_into_prime_tower_active(cfg));
 }
 
@@ -384,12 +390,12 @@ TEST_CASE("Tower-only flush: X1C moves the flush from the chute to the tower", "
     }
 }
 
-TEST_CASE("Tower-only flush: the setting changes nothing on a printer outside the X1 / P1 family", "[TowerOnlyFlush][GCode]")
+TEST_CASE("Tower-only flush: the setting changes nothing on a printer outside the supported ones", "[TowerOnlyFlush][GCode]")
 {
     Print             off_print, on_print;
     Model             off_model, on_model;
-    const std::string off = slice(off_print, off_model, machine_config(A1, 2, false), 2);
-    const std::string on  = slice(on_print, on_model, machine_config(A1, 2, true), 2);
+    const std::string off = slice(off_print, off_model, machine_config(P2S, 2, false), 2);
+    const std::string on  = slice(on_print, on_model, machine_config(P2S, 2, true), 2);
     REQUIRE(count_of(off, "; CP TOOLCHANGE WIPE") > 0);
     CHECK(on.find("; flush_into_prime_tower = 1") != std::string::npos);
     CHECK(without_setting_lines(on) == without_setting_lines(off));
@@ -420,10 +426,10 @@ TEST_CASE("Tower-only flush: the tower estimate grows with the flush", "[TowerOn
     // A copy's own tower (per-object prime towers) keeps the chute, so its estimate does not grow.
     const WipeTowerFootprint copy = estimate_wipe_tower_footprint(on, WipeTowerType::Type1, filaments, 0.2, 20., false);
     CHECK_THAT(copy.width * copy.depth, WithinAbs(a.width * a.depth, 1e-6));
-    // Nor on a printer outside the family.
-    const WipeTowerFootprint a1_off = estimate_wipe_tower_footprint(machine_config(A1, 4, false), WipeTowerType::Type1, filaments, 0.2, 20.);
-    const WipeTowerFootprint a1_on  = estimate_wipe_tower_footprint(machine_config(A1, 4, true), WipeTowerType::Type1, filaments, 0.2, 20.);
-    CHECK_THAT(a1_on.width * a1_on.depth, WithinAbs(a1_off.width * a1_off.depth, 1e-6));
+    // Nor on a printer outside the supported ones.
+    const WipeTowerFootprint p2s_off = estimate_wipe_tower_footprint(machine_config(P2S, 4, false), WipeTowerType::Type1, filaments, 0.2, 20.);
+    const WipeTowerFootprint p2s_on  = estimate_wipe_tower_footprint(machine_config(P2S, 4, true), WipeTowerType::Type1, filaments, 0.2, 20.);
+    CHECK_THAT(p2s_on.width * p2s_on.depth, WithinAbs(p2s_off.width * p2s_off.depth, 1e-6));
 }
 
 // ---- PR 3: the H2S (experimental). Its flush is the firmware's: the change template sends M620.10 A0 / A1 ... L[flush_length]
@@ -675,4 +681,180 @@ TEST_CASE("Tower-only flush: a sliced file's real flush volumes come back on ope
     CHECK_FALSE(take_tower_flush_real_values(plain, none));
     CHECK(plain == written);
     CHECK(none.empty());
+}
+
+// ---- PR 2: the A1 and A1 mini (experimental). Their flush is slicer G-code like the X1's: four blocks behind
+// {if flush_length_N > 1}, with wiper passes between them. The template also hands the firmware M620.10 A1 ... L[flush_length]
+// (mm of filament) and, as on the H2S, the sliced file carries the flush volumes as zeros.
+namespace {
+
+DynamicPrintConfig a1_config(const Machine &m, size_t filaments, bool flush_into_tower)
+{
+    DynamicPrintConfig cfg = machine_config(m, filaments, flush_into_tower);
+    // The A1 mini's bed is 180 mm: keep the 60 mm tower on it.
+    cfg.set_deserialize_strict({ { "wipe_tower_x", 100. }, { "wipe_tower_y", 20. } });
+    return cfg;
+}
+
+// The L of every "M620.10 A1 ..." line the plate tower's changes rendered (the last changes.size() of them; the first
+// filament's load may run the template once more before them).
+std::vector<double> a1_change_lengths(const Print &print, const std::string &gcode)
+{
+    const std::vector<std::pair<size_t, float>> changes = tower_changes(print);
+    const std::vector<double>                   a1      = m620_10_lengths(gcode, '1');
+    REQUIRE(!changes.empty());
+    REQUIRE(a1.size() >= changes.size());
+    std::vector<double> out(a1.end() - changes.size(), a1.end());
+    for (size_t i = 0; i < changes.size(); ++i) {
+        INFO("change " << i << " to filament " << changes[i].first << " chute purge " << changes[i].second << " mm3");
+        CHECK_THAT(out[i], WithinAbs(expected_flush_length(print.config(), changes[i].first, changes[i].second), 0.01));
+    }
+    return out;
+}
+
+std::string uniform_matrix(size_t n, double volume)
+{
+    std::ostringstream ss;
+    for (size_t from = 0; from < n; ++from)
+        for (size_t to = 0; to < n; ++to)
+            ss << (from == 0 && to == 0 ? "" : ",") << (from == to ? 0. : volume);
+    return ss.str();
+}
+
+std::vector<std::string> tower_flush_warnings(const Print &print)
+{
+    std::vector<std::string> out;
+    for (const PrintStateBase::Warning &w : print.step_state_with_warnings(psWipeTower).warnings)
+        if (w.message_id == int(PrintStateBase::SlicingTowerFlushLarge))
+            out.push_back(w.message);
+    return out;
+}
+
+double tower_area(const Print &print)
+{
+    const WipeTowerData &d = print.wipe_tower_data();
+    return (double(d.width) + 2. * d.brim_width) * (double(d.depth) + 2. * d.brim_width);
+}
+
+} // namespace
+
+TEST_CASE("Tower-only flush: A1 / A1 mini drop the chute flush blocks and send L0", "[TowerOnlyFlush][GCode]")
+{
+    const Machine *m         = GENERATE(&A1, &A1M);
+    const size_t   filaments = GENERATE(size_t(2), size_t(4));
+    DYNAMIC_SECTION(m->printer << ", " << filaments << " filaments")
+    {
+        Print             off_print, on_print;
+        Model             off_model, on_model;
+        const std::string off = slice(off_print, off_model, a1_config(*m, filaments, false), filaments);
+        const std::string on  = slice(on_print, on_model, a1_config(*m, filaments, true), filaments);
+
+        const ChangeCheck before = check_changes(off_print, false);
+        const ChangeCheck after  = check_changes(on_print, true);
+        REQUIRE(before.changes > 0);
+        CHECK(after.changes == before.changes);
+        CHECK(after.chute_flushes == 0);
+        CHECK(after.tower_volume > before.tower_volume + 0.9 * before.chute_volume);
+        CHECK(on_print.wipe_tower_data().depth > off_print.wipe_tower_data().depth + 1.f);
+
+        // The four flush blocks ({if flush_length_N > 1}, each "; FLUSH_START") and the wiper passes between them
+        // ("; WIPE") drop out; the high-temperature flush M109 goes with them.
+        CHECK(lines_equal_to(off, "; FLUSH_START") > 0);
+        CHECK(lines_equal_to(on, "; FLUSH_START") == 0);
+        CHECK(lines_equal_to(on, "; WIPE") == 0);
+        CHECK(lines_equal_to(on, "; always use highest temperature to flush") == 0);
+
+        // M620.10 A1 ... L: the whole flush today, L0 with the tower taking it.
+        for (const double l : a1_change_lengths(off_print, off))
+            CHECK(l > 0.);
+        for (const double l : a1_change_lengths(on_print, on))
+            CHECK(l == 0.);
+
+        // Everything else of the change macro stays: cut, load, long retraction, the spillage extrusion, the
+        // calibration and the wiper passes after it.
+        for (const char *step : { "M620 S", "M620.1 E", "M620.10 A0 ", "M620.11 ", "M621 S", "M9833 ", "M628 S0", "M629" }) {
+            INFO(step);
+            CHECK(count_of(on, step) == count_of(off, step));
+        }
+        const char *spill = m == &A1 ? "G1 E6 " : "G1 E5 ";
+        CHECK(count_of(on, spill) == count_of(off, spill));
+        CHECK(count_of(on, spill) >= after.changes);
+
+        // The sliced file carries the flush volumes as zeros (as on the H2S); the tower used the real ones.
+        CHECK_FALSE(off_print.exports_zeroed_flush_volumes());
+        CHECK(on_print.exports_zeroed_flush_volumes());
+        const std::string off_matrix = header_value(off, "flush_volumes_matrix");
+        REQUIRE(value_count(off_matrix) == filaments * filaments);
+        CHECK(header_value(on, "flush_volumes_matrix") == zeros(filaments * filaments));
+        CHECK(header_value(on, "flush_volumes_vector") == zeros(value_count(header_value(off, "flush_volumes_vector"))));
+        CHECK(on_print.full_print_config().opt_serialize("flush_volumes_matrix") == off_matrix);
+    }
+}
+
+TEST_CASE("Tower-only flush: the setting off leaves the A1 / A1 mini G-code as it was", "[TowerOnlyFlush][GCode]")
+{
+    for (const Machine *m : { &A1, &A1M }) {
+        INFO(m->printer);
+        DynamicPrintConfig absent = a1_config(*m, 2, false);
+        absent.erase("flush_into_prime_tower");
+        Print             a_print, b_print;
+        Model             a_model, b_model;
+        const std::string a = slice(a_print, a_model, absent, 2);
+        const std::string b = slice(b_print, b_model, a1_config(*m, 2, false), 2);
+        CHECK(without_setting_lines(a) == without_setting_lines(b));
+        CHECK(lines_equal_to(b, "; FLUSH_START") > 0);
+        CHECK(tower_flush_warnings(b_print).empty());
+    }
+}
+
+TEST_CASE("Tower-only flush: the large-tower threshold is 20 % of the bed", "[TowerOnlyFlush]")
+{
+    CHECK_THAT(tower_flush_large_share(), WithinAbs(0.2, 1e-12));
+    const double a1_bed = 256. * 256.;
+    CHECK_FALSE(tower_flush_tower_too_large(0.2 * a1_bed, a1_bed));
+    CHECK(tower_flush_tower_too_large(0.2 * a1_bed + 1., a1_bed));
+    CHECK_FALSE(tower_flush_tower_too_large(60. * 60., a1_bed));
+    CHECK(tower_flush_tower_too_large(120. * 120., a1_bed));
+    CHECK_FALSE(tower_flush_tower_too_large(1000., 0.));
+}
+
+TEST_CASE("Tower-only flush: a tower over 20 % of the bed raises one warning", "[TowerOnlyFlush][GCode]")
+{
+    const size_t filaments = 4;
+    // The usual test flush: a small tower, no warning.
+    {
+        Print print;
+        Model model;
+        slice(print, model, a1_config(A1, filaments, true), filaments);
+        REQUIRE(print.wipe_tower_data().flush_into_tower);
+        CHECK_FALSE(tower_flush_tower_too_large(tower_area(print), 256. * 256.));
+        CHECK(tower_flush_warnings(print).empty());
+    }
+    // A big flush on a wide tower: over 20 % of the 256 x 256 bed.
+    DynamicPrintConfig big = a1_config(A1, filaments, true);
+    big.set_deserialize_strict({ { "flush_volumes_matrix", uniform_matrix(filaments, 900.) },
+                                 { "flush_multiplier", 1. },
+                                 { "prime_tower_width", 100 },
+                                 { "wipe_tower_x", 10. },
+                                 { "wipe_tower_y", 5. } });
+    {
+        Print print;
+        Model model;
+        slice(print, model, big, filaments);
+        INFO("tower " << print.wipe_tower_data().width << " x " << print.wipe_tower_data().depth);
+        REQUIRE(tower_flush_tower_too_large(tower_area(print), 256. * 256.));
+        const std::vector<std::string> w = tower_flush_warnings(print);
+        REQUIRE(w.size() == 1);
+        CHECK(w[0].find("Flush into prime tower") != std::string::npos);
+        CHECK(w[0].find("% of the bed") != std::string::npos);
+    }
+    // The same flush with the setting off: the tower primes only, no warning.
+    big.set_deserialize_strict({ { "flush_into_prime_tower", "0" } });
+    {
+        Print print;
+        Model model;
+        slice(print, model, big, filaments);
+        CHECK_FALSE(print.wipe_tower_data().flush_into_tower);
+        CHECK(tower_flush_warnings(print).empty());
+    }
 }
