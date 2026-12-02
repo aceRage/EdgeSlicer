@@ -213,6 +213,18 @@ public:
             if (request.mode == pi::ProjectMode::OpenAsProject && projects.size() == 1 && request.files.size() == 1) {
                 // The normal Open path: unsaved-changes question, then the untrusted-settings guard.
                 plater->load_project(from_path(projects.front()));
+                // Did it become the project (the user may cancel the unsaved-changes question)?
+                bool became_project = false;
+                if (!plater->get_project_filename().IsEmpty()) {
+                    boost::system::error_code ec;
+                    became_project = fs::equivalent(into_path(plater->get_project_filename()).parent_path(), projects.front().parent_path(), ec) && !ec;
+                }
+                if (!became_project)
+                    return {false, std::string("the project was not opened")};
+                // As for a project opened from a ZIP: the next Save is a Save As, so the user's
+                // project never stays in the imports folder the clean-up empties.
+                plater->set_opened_from_zip(true);
+                PluginImportCleanup::start(PluginImportCleanup::Mode::Auto);
                 return {true, std::string()};
             }
 

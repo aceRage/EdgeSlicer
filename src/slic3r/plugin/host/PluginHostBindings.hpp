@@ -28,6 +28,8 @@ pybind11::object hosted_preset_bundle();
 
 // Test seam: host.model() / host.preset_bundle() copy this pointer instead of the live Plater.
 void set_live_model_for_testing(Model* model);
+// True while a test model is set: host.plater.state then answers without a wx application.
+bool live_model_set_for_testing();
 void set_live_preset_bundle_for_testing(PresetBundle* bundle);
 
 // JSON snapshots for the out-of-process host. No raw pointers leave the Edge process.

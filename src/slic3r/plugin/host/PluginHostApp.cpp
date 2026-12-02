@@ -324,6 +324,8 @@ py::object import_files(const PlaterHandle&, const py::object& paths, const py::
 
 void host_bindings::set_live_model_for_testing(Model* model) { g_live_model_for_testing = model; }
 
+bool host_bindings::live_model_set_for_testing() { return g_live_model_for_testing != nullptr; }
+
 void host_bindings::set_live_preset_bundle_for_testing(PresetBundle* bundle)
 {
     g_live_bundle_for_testing = bundle;
