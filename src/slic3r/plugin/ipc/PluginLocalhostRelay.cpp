@@ -8,6 +8,10 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 
+#include <libslic3r/Utils.hpp>
+
+#include <fstream>
+
 #include <boost/beast/core/detail/base64.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
@@ -756,6 +760,7 @@ bool relay_parse_target(const std::string& url, RelayTarget& out, std::string& e
 
 bool relay_grant_allows(const PluginPermissions& permissions, const RelayTarget& target, std::string& error)
 {
+    std::string portless;
     for (const auto* bucket : {&permissions.network_http, &permissions.network_socket}) {
         for (const std::string& entry : *bucket) {
             HostPort grant;
@@ -770,12 +775,91 @@ bool relay_grant_allows(const PluginPermissions& permissions, const RelayTarget&
                 host_ok = canonical_ip(grant.host) == target.host;
             if (!host_ok)
                 continue;
-            if (grant.port > 0 && grant.port != target.port)
+            if (grant.port <= 0) {
+                if (portless.empty())
+                    portless = entry;
+                continue;
+            }
+            if (grant.port != target.port)
                 continue;
             return true;
         }
     }
-    error = "no network grant of this plugin names " + target.scheme + "://" + target.host + ":" + std::to_string(target.port);
+    if (!portless.empty())
+        error = "grants for services on this computer must name a port (" + portless.substr(0, 200) + " has none); ask for " +
+                target.scheme + "://" + target.host + ":" + std::to_string(target.port);
+    else
+        error = "no network grant of this plugin names " + target.scheme + "://" + target.host + ":" + std::to_string(target.port);
+    return false;
+}
+
+std::vector<std::string> relay_localhost_grant_targets(const PluginPermissions& permissions)
+{
+    std::vector<std::string> out;
+    for (const auto* bucket : {&permissions.network_http, &permissions.network_socket}) {
+        for (const std::string& entry : *bucket) {
+            HostPort grant;
+            if (!split_host_port(entry, grant) || grant.port <= 0 || !relay_is_this_computer(entry))
+                continue;
+            const bool        v6   = grant.host.find(':') != std::string::npos;
+            const std::string text = (v6 ? "[" + grant.host + "]" : grant.host) + ":" + std::to_string(grant.port);
+            if (std::find(out.begin(), out.end(), text) == out.end())
+                out.push_back(text);
+        }
+    }
+    return out;
+}
+
+bool relay_port_reserved_for_edgeslicer(int port, std::string& what)
+{
+    // Defaults of the phone hub (RemoteHub.cpp HUB_PORT and the 20 ports it may step to) and of
+    // go2rtc's WebRTC media range.
+    if (port >= 13640 && port < 13660) {
+        what = "the EdgeSlicer phone hub";
+        return true;
+    }
+    if (port >= 8555 && port <= 8574) {
+        what = "EdgeSlicer's camera video (WebRTC)";
+        return true;
+    }
+    // Ports this data folder's hub and slicer windows actually use (admin page, go2rtc, camera
+    // relay, the windows' own APIs). Only the numbers are read.
+    const std::string data = Slic3r::data_dir();
+    if (data.empty())
+        return false;
+    const fs::path hub = fs::path(data) / "hub";
+    std::vector<fs::path> files{hub / "hub.json"};
+    boost::system::error_code ec;
+    for (fs::directory_iterator it(hub / "instances", ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".json")
+            files.push_back(it->path());
+    for (const fs::path& file : files) {
+        std::ifstream in(file.string(), std::ios::binary);
+        if (!in)
+            continue;
+        const json j = json::parse(in, nullptr, /*allow_exceptions=*/false);
+        if (!j.is_object())
+            continue;
+        for (auto it = j.begin(); it != j.end(); ++it) {
+            const std::string& key = it.key();
+            if ((key == "port" || ends_with(key, "_port")) && it->is_number_integer() && it->get<int>() == port) {
+                what = "EdgeSlicer's own service (" + file.filename().string() + " " + key + ")";
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool relay_owner_chain_is_edgeslicer(const std::vector<std::pair<unsigned long, std::string>>& chain, unsigned long self_pid)
+{
+    for (const auto& link : chain) {
+        if (link.first == self_pid)
+            return true;
+        const std::string name = ascii_lower(link.second);
+        if (name == "edgeslicer.exe" || name == "edge-plugin-host.exe")
+            return true;
+    }
     return false;
 }
 
@@ -916,17 +1000,20 @@ bool relay_port_owned_by_edgeslicer(int port, std::string& owner)
         ::CloseHandle(snap);
     }
     for (DWORD pid : pids) {
-        DWORD cur = pid;
+        // The listener and its parents, up to eight levels (go2rtc under a hub under a slicer).
+        std::vector<std::pair<unsigned long, std::string>> chain;
+        DWORD                                              cur = pid;
         for (int depth = 0; depth < 8 && cur != 0; ++depth) {
-            if (cur == self) {
-                const auto it = parents.find(pid);
-                owner         = it == parents.end() ? std::string("EdgeSlicer") : fs::path(it->second.second).string();
-                return true;
-            }
             const auto it = parents.find(cur);
+            chain.emplace_back(cur, it == parents.end() ? std::string() : fs::path(it->second.second).string());
             if (it == parents.end() || it->second.first == cur)
                 break;
             cur = it->second.first;
+        }
+        if (relay_owner_chain_is_edgeslicer(chain, self)) {
+            const auto it = parents.find(pid);
+            owner         = it == parents.end() ? std::string("EdgeSlicer") : fs::path(it->second.second).string();
+            return true;
         }
     }
     return false;
@@ -993,6 +1080,10 @@ bool relay_prepare(const std::string&       plugin_key,
     if (!relay_grant_allows(permissions, out.target, error))
         return false;
     std::string owner;
+    if (relay_port_reserved_for_edgeslicer(out.target.port, owner)) {
+        error = "port " + std::to_string(out.target.port) + " belongs to EdgeSlicer (" + owner + "); plugins cannot reach it";
+        return false;
+    }
     if (relay_port_owned_by_edgeslicer(out.target.port, owner)) {
         error = "port " + std::to_string(out.target.port) + " belongs to EdgeSlicer (" + owner + "); plugins cannot reach it";
         return false;

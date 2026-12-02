@@ -238,7 +238,8 @@ TEST_CASE("Localhost relay: this computer is loopback names, loopback literals a
         CHECK_FALSE(plugin_ipc::relay_is_this_computer(t));
 
     // The PC's own LAN address is a localhost question, not a LAN one (Windows blocks it either way).
-    CHECK(plugin_ipc::permissions_want_localhost(grants({"http://127.0.0.1"})));
+    CHECK(plugin_ipc::permissions_want_localhost(grants({"http://127.0.0.1:8000"})));
+    CHECK_FALSE(plugin_ipc::permissions_want_localhost(grants({"http://127.0.0.1"}))); // no port: nothing to relay
     CHECK(plugin_ipc::permissions_want_localhost(grants({}, {"192.168.7.20:7125"})));
     CHECK_FALSE(plugin_ipc::permissions_want_lan(grants({"http://192.168.7.20"})));
     CHECK(plugin_ipc::permissions_want_lan(grants({"http://192.168.7.21"})));
@@ -292,14 +293,23 @@ TEST_CASE("Localhost relay: only hosts and ports named by the plugin's grants", 
         REQUIRE(plugin_ipc::relay_parse_target(url, t, error));
         return plugin_ipc::relay_grant_allows(p, t, error);
     };
-    // The usual stored grant (scheme://host, no port): every port on this computer's loopback.
-    const PluginPermissions loop = grants({"http://127.0.0.1"});
+    // A grant for this computer without a port allows nothing (owner 2026-12-01), and says why.
+    const PluginPermissions portless = grants({"http://127.0.0.1"});
+    CHECK_FALSE(allows(portless, "http://127.0.0.1:5000/"));
+    CHECK(error.find("must name a port") != std::string::npos);
+    CHECK_FALSE(allows(grants({}, {"localhost"}), "http://localhost:80/"));
+    CHECK(error.find("must name a port") != std::string::npos);
+
+    // The stored form of orca.request_permissions(network=["http://127.0.0.1:5000"]).
+    const PluginPermissions loop = grants({"http://127.0.0.1:5000"});
     CHECK(allows(loop, "http://127.0.0.1:5000/"));
-    CHECK(allows(loop, "http://localhost:7912/")); // every loopback spelling is one host
-    CHECK(allows(loop, "http://[::1]:80/"));
+    CHECK(allows(loop, "http://localhost:5000/")); // every loopback spelling is one host
+    CHECK(allows(loop, "http://[::1]:5000/"));
+    CHECK_FALSE(allows(loop, "http://127.0.0.1:5001/"));
+    CHECK(error.find("no network grant") != std::string::npos);
     CHECK_FALSE(allows(loop, "https://127.0.0.1:5000/")); // scheme is part of an http grant
     CHECK_FALSE(allows(loop, "http://192.168.7.20:5000/")); // the PC's LAN address must be named
-    CHECK(error.find("no network grant") != std::string::npos);
+    CHECK(allows(grants({"http://localhost:80"}), "http://127.0.0.1/"));
 
     // A grant with a port allows that port only.
     const PluginPermissions port = grants({}, {"127.0.0.1:7125"});
@@ -309,9 +319,15 @@ TEST_CASE("Localhost relay: only hosts and ports named by the plugin's grants", 
     CHECK(allows(grants({"('localhost', 5000)"}), "http://127.0.0.1:5000/"));
     CHECK_FALSE(allows(grants({"('localhost', 5000)"}), "http://127.0.0.1:5001/"));
 
-    const PluginPermissions own_lan = grants({"http://192.168.7.20"});
+    const PluginPermissions own_lan = grants({"http://192.168.7.20:7125"});
     CHECK(allows(own_lan, "http://192.168.7.20:7125/"));
     CHECK_FALSE(allows(own_lan, "http://127.0.0.1:7125/"));
+    CHECK_FALSE(allows(grants({"http://192.168.7.20"}), "http://192.168.7.20:7125/"));
+
+    // The consent question lists exactly the grants the relay can use.
+    CHECK(plugin_ipc::relay_localhost_grant_targets(grants({"http://127.0.0.1:8000", "http://localhost", "https://example.com:443"},
+                                                           {"localhost:7912", "[::1]:9000", "127.0.0.1:8000"})) ==
+          std::vector<std::string>{"127.0.0.1:8000", "localhost:7912", "[::1]:9000"});
 
     CHECK_FALSE(allows(grants({"https://example.com", "http://192.168.7.21"}), "http://127.0.0.1/"));
     CHECK_FALSE(allows(grants({}), "http://127.0.0.1/"));
@@ -423,8 +439,8 @@ TEST_CASE("Localhost relay: first use asks once, default deny, a dialog that can
     CHECK_FALSE(plugin_ipc::request_localhost_access("Fresh", "1", error));
     CHECK_FALSE(error.empty());
     CHECK(plugin_trust::localhost_access("Fresh", "1") == LanAccess::Unknown);
-    CHECK(plugin_ipc::localhost_consent_message("Spoolman Sync").find("Spoolman Sync") != std::string::npos);
-    CHECK(plugin_ipc::localhost_consent_message("X").find("localhost") != std::string::npos);
+    const std::string text = plugin_ipc::localhost_consent_message("Spoolman Sync", {"127.0.0.1:8000", "localhost:7912"});
+    CHECK(text.find("\"Spoolman Sync\" wants to talk to services on this computer: 127.0.0.1:8000, localhost:7912") == 0);
 }
 
 TEST_CASE("Localhost relay: the helper spec carries the stored decision and restarts on change", "[PluginLocalhost][PluginSandbox]")
@@ -434,7 +450,7 @@ TEST_CASE("Localhost relay: the helper spec carries the stored decision and rest
     PluginDescriptor descriptor;
     descriptor.plugin_key = "Local_Spec";
     descriptor.version    = "2.0";
-    const PluginPermissions perms = grants({"http://127.0.0.1"});
+    const PluginPermissions perms = grants({"http://127.0.0.1:8080"});
 
     auto spec = plugin_ipc::make_sandbox_spec(descriptor, perms, {});
     CHECK(spec.localhost_wanted);
@@ -466,8 +482,8 @@ TEST_CASE("Localhost relay: requests reach a local server with exactly the plugi
     TestHttpServer   server;
     const fs::path   storage = data.dir / "storage";
     fs::create_directories(storage);
-    const auto       perms = grants({"http://127.0.0.1"});
     const std::string base = "http://127.0.0.1:" + std::to_string(server.port());
+    const auto       perms = grants({base});
     json             reply;
     std::string      error;
 
@@ -533,6 +549,7 @@ TEST_CASE("Localhost relay: refusals", "[PluginLocalhost][relay]")
     const std::string storage = (data.dir / "storage").string();
     fs::create_directories(storage);
     const std::string base = "http://127.0.0.1:" + std::to_string(server.port());
+    const auto        granted = grants({base});
     json              reply;
     std::string       error;
 
@@ -541,11 +558,11 @@ TEST_CASE("Localhost relay: refusals", "[PluginLocalhost][relay]")
 #ifdef _WIN32
         std::string owner;
         CHECK(plugin_ipc::relay_port_owned_by_edgeslicer(server.port(), owner));
-        CHECK_FALSE(relay(grants({"http://127.0.0.1"}), {{"method", "GET"}, {"url", base + "/echo"}}, storage, reply, error));
+        CHECK_FALSE(relay(granted, {{"method", "GET"}, {"url", base + "/echo"}}, storage, reply, error));
         CHECK(error.find("belongs to EdgeSlicer") != std::string::npos);
 #endif
         NoOwnPorts no_own;
-        CHECK(relay(grants({"http://127.0.0.1"}), {{"method", "GET"}, {"url", base + "/echo"}}, storage, reply, error));
+        CHECK(relay(granted, {{"method", "GET"}, {"url", base + "/echo"}}, storage, reply, error));
     }
     NoOwnPorts no_own;
     SECTION("no grant, wrong port, wrong method")
@@ -553,9 +570,9 @@ TEST_CASE("Localhost relay: refusals", "[PluginLocalhost][relay]")
         CHECK_FALSE(relay(grants({"https://example.com"}), {{"method", "GET"}, {"url", base + "/echo"}}, storage, reply, error));
         CHECK(error.find("no network grant") != std::string::npos);
         CHECK_FALSE(relay(grants({}, {"127.0.0.1:1"}), {{"method", "GET"}, {"url", base + "/echo"}}, storage, reply, error));
-        CHECK_FALSE(relay(grants({"http://127.0.0.1"}), {{"method", "TRACE"}, {"url", base + "/echo"}}, storage, reply, error));
+        CHECK_FALSE(relay(granted, {{"method", "TRACE"}, {"url", base + "/echo"}}, storage, reply, error));
         CHECK(error.find("not relayed") != std::string::npos);
-        CHECK_FALSE(relay(grants({"http://127.0.0.1"}), {{"url", base + "/echo"}}, storage, reply, error));
+        CHECK_FALSE(relay(granted, {{"url", base + "/echo"}}, storage, reply, error));
         CHECK(server.requests() == 0);
     }
     SECTION("nothing listening")
@@ -564,21 +581,80 @@ TEST_CASE("Localhost relay: refusals", "[PluginLocalhost][relay]")
         asio::ip::tcp::acceptor probe(io, asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
         const int               closed = probe.local_endpoint().port();
         probe.close();
-        CHECK_FALSE(relay(grants({"http://127.0.0.1"}), {{"method", "GET"}, {"url", "http://127.0.0.1:" + std::to_string(closed) + "/"}},
-                          storage, reply, error));
+        CHECK_FALSE(relay(grants({"http://127.0.0.1:" + std::to_string(closed)}),
+                          {{"method", "GET"}, {"url", "http://127.0.0.1:" + std::to_string(closed) + "/"}}, storage, reply, error));
         CHECK(error == "connection refused");
     }
     SECTION("timeout and cancel")
     {
-        CHECK_FALSE(relay(grants({"http://127.0.0.1"}), {{"method", "GET"}, {"url", base + "/slow"}, {"timeout_ms", 300}}, storage, reply,
+        CHECK_FALSE(relay(granted, {{"method", "GET"}, {"url", base + "/slow"}, {"timeout_ms", 300}}, storage, reply,
                           error));
         CHECK(error == "timed out");
         const auto started = std::chrono::steady_clock::now();
-        CHECK_FALSE(relay(grants({"http://127.0.0.1"}), {{"method", "GET"}, {"url", base + "/slow"}}, storage, reply, error,
+        CHECK_FALSE(relay(granted, {{"method", "GET"}, {"url", base + "/slow"}}, storage, reply, error,
                           [] { return true; }));
         CHECK(error == "cancelled");
         CHECK(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(2500));
     }
+}
+
+TEST_CASE("Localhost relay: EdgeSlicer's own services are refused even when granted", "[PluginLocalhost][relay]")
+{
+    NoOwnPorts     no_own; // the process probe is checked separately below
+    ScopedDataDir  data("plugin-localhost-reserved");
+    TestHttpServer server;
+    std::string    what, error;
+    // Default hub and WebRTC ranges.
+    for (int port : {13640, 13659, 8555, 8574})
+        CHECK(plugin_ipc::relay_port_reserved_for_edgeslicer(port, what));
+    for (int port : {13639, 13660, 8554, 8575, 8000, 7912})
+        CHECK_FALSE(plugin_ipc::relay_port_reserved_for_edgeslicer(port, what));
+    json reply;
+    CHECK_FALSE(relay(grants({"http://127.0.0.1:13640"}), {{"method", "GET"}, {"url", "http://127.0.0.1:13640/api/info"}},
+                      data.dir.string(), reply, error));
+    CHECK(error.find("phone hub") != std::string::npos);
+
+    // The ports this data folder's hub wrote to hub.json (here: the test server's), and a slicer
+    // window's instance file.
+    const std::string base = "http://127.0.0.1:" + std::to_string(server.port());
+    CHECK(relay(grants({base}), {{"method", "GET"}, {"url", base + "/echo"}}, data.dir.string(), reply, error));
+    fs::create_directories(data.dir / "hub" / "instances");
+    std::ofstream((data.dir / "hub" / "hub.json").string()) << R"({"port":13640,"admin_port":45001,"go2rtc_port":)"
+                                                           << server.port() << R"(,"token":"x"})";
+    std::ofstream((data.dir / "hub" / "instances" / "1234.json").string()) << R"({"pid":1234,"port":45777})";
+    CHECK(plugin_ipc::relay_port_reserved_for_edgeslicer(45001, what));
+    CHECK(plugin_ipc::relay_port_reserved_for_edgeslicer(45777, what));
+    CHECK(what.find("1234.json") != std::string::npos);
+    CHECK_FALSE(relay(grants({base}), {{"method", "GET"}, {"url", base + "/echo"}}, data.dir.string(), reply, error));
+    CHECK(error.find("belongs to EdgeSlicer") != std::string::npos);
+    CHECK(server.requests() == 1); // only the request before hub.json named its port
+
+    // Any EdgeSlicer process (another install's hub, its go2rtc), not only this one.
+    using Chain = std::vector<std::pair<unsigned long, std::string>>;
+    CHECK(plugin_ipc::relay_owner_chain_is_edgeslicer(Chain{{500, "go2rtc.exe"}, {400, "EdgeSlicer.exe"}, {4, "explorer.exe"}}, 99));
+    CHECK(plugin_ipc::relay_owner_chain_is_edgeslicer(Chain{{400, "EDGESLICER.EXE"}}, 99));
+    CHECK(plugin_ipc::relay_owner_chain_is_edgeslicer(Chain{{700, "edge-plugin-host.exe"}}, 99));
+    CHECK(plugin_ipc::relay_owner_chain_is_edgeslicer(Chain{{500, "python.exe"}, {99, "slic3rutils_tests.exe"}}, 99));
+    CHECK_FALSE(plugin_ipc::relay_owner_chain_is_edgeslicer(Chain{{500, "python.exe"}, {400, "cmd.exe"}, {4, "explorer.exe"}}, 99));
+    CHECK_FALSE(plugin_ipc::relay_owner_chain_is_edgeslicer(Chain{{500, "EdgeSlicerHelper.exe"}}, 99));
+}
+
+TEST_CASE("Localhost relay: grants for this computer are stored and checked with their port", "[PluginLocalhost][Audit]")
+{
+    FakeAddresses own({"192.168.7.20"});
+    using Slic3r::PluginAuditManager;
+    CHECK(PluginAuditManager::normalize_network_url("http://127.0.0.1:8000/api?x=1") == "http://127.0.0.1:8000");
+    CHECK(PluginAuditManager::normalize_network_url("http://LOCALHOST/") == "http://localhost:80");
+    CHECK(PluginAuditManager::normalize_network_url("https://[::1]/") == "https://[::1]:443");
+    CHECK(PluginAuditManager::normalize_network_url("http://192.168.7.20:7125") == "http://192.168.7.20:7125");
+    CHECK(PluginAuditManager::normalize_network_url("https://api.example.com:8443/v1") == "https://api.example.com"); // unchanged
+    const std::vector<std::string> grant{"http://127.0.0.1:8000"};
+    CHECK(PluginAuditManager::network_permission_matches(grant, "http://127.0.0.1:8000/a"));
+    CHECK(PluginAuditManager::network_permission_matches(grant, "http://localhost:8000/b")); // same local service
+    CHECK_FALSE(PluginAuditManager::network_permission_matches(grant, "http://127.0.0.1:8001/a"));
+    CHECK_FALSE(PluginAuditManager::network_permission_matches(grant, "https://127.0.0.1:8000/a"));
+    CHECK(PluginAuditManager::network_permission_matches(grant, "127.0.0.1")); // bare host events compare the host
+    CHECK_FALSE(PluginAuditManager::network_permission_matches({"http://127.0.0.1"}, "http://127.0.0.1:8000/a"));
 }
 
 TEST_CASE("Localhost relay: size caps and staged bodies", "[PluginLocalhost][relay]")
@@ -588,8 +664,8 @@ TEST_CASE("Localhost relay: size caps and staged bodies", "[PluginLocalhost][rel
     TestHttpServer    server;
     const fs::path    storage = data.dir / "storage";
     fs::create_directories(storage);
-    const auto        perms = grants({"http://127.0.0.1"});
     const std::string base  = "http://127.0.0.1:" + std::to_string(server.port());
+    const auto        perms = grants({base});
     RelayLimits       limits;
     limits.inline_body_bytes  = 1024;
     limits.max_request_bytes  = 8000;
@@ -842,8 +918,8 @@ TEST_CASE("Localhost relay: a hosted plugin reaches a local server through EdgeS
         state.installed_from             = "local";
         state.plugin_name                = "Localhost Relay Probe";
         state.enabled                    = true;
-        state.permissions.network_http   = {"http://127.0.0.1"};
-        state.permissions.network_socket = {"127.0.0.1"};
+        state.permissions.network_http   = {"http://127.0.0.1:" + std::to_string(server.port())};
+        state.permissions.network_socket = {"127.0.0.1:" + std::to_string(server.port())};
         state.permissions.threading      = true;
         REQUIRE(write_install_state(dir, state));
     }
@@ -898,7 +974,7 @@ TEST_CASE("Localhost relay: a hosted plugin reaches a local server through EdgeS
             CHECK(requests_result == "ok:200/True");
         // A thread the plugin starts and waits for inside its run is relayed.
         CHECK(field(msg, "thread") == "ok:ok:200/True/text/plain");
-        // Port 1: granted (host-wide grant) but nothing listens there.
+        // Port 1: not granted, so the relay refuses it.
         CHECK(field(msg, "other").find("ok:") != 0);
         if (test_os_sandbox_will_apply())
             CHECK(field(msg, "direct").find("ok:") != 0);
@@ -1000,7 +1076,7 @@ class Pkg(orca.base):
     PluginInstallState state;
     REQUIRE(manager.get_install_state(key, state));
     INFO("network_http: " << (state.permissions.network_http.empty() ? std::string("<none>") : state.permissions.network_http.front()));
-    REQUIRE(state.permissions.network_http == std::vector<std::string>{"http://127.0.0.1"});
+    REQUIRE(state.permissions.network_http == std::vector<std::string>{"http://127.0.0.1:" + port});
 
     for (int run = 0; run < 2; ++run) {
         const ScriptCompletion probe = run_relay_probe(manager, key);

@@ -130,7 +130,7 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b);
 enum class NetworkTargetKind { Internet, Lan, Loopback, Invalid };
 NetworkTargetKind sandbox_network_target_kind(const std::string& target);
 bool              permissions_want_lan(const PluginPermissions& permissions);
-// The grants name localhost / 127.0.0.0/8 / ::1 or this PC's own address (relay_is_this_computer).
+// The grants name localhost / 127.0.0.0/8 / ::1 or this PC's own address WITH a port.
 bool              permissions_want_localhost(const PluginPermissions& permissions);
 
 // The AppContainer network capabilities a helper for this spec gets (Windows): internetClient
@@ -300,6 +300,9 @@ std::string lan_consent_message(const std::string& plugin_name);
 // computer (localhost)". Same rules as the LAN question; its own seam.
 void        set_localhost_consent_prompt_for_testing(LanConsentPrompt prompt);
 bool        request_localhost_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error);
-std::string localhost_consent_message(const std::string& plugin_name);
+// The question lists each granted host:port ("127.0.0.1:8000, localhost:7912").
+std::string localhost_consent_message(const std::string& plugin_name, const std::vector<std::string>& targets);
+// Those host:port entries for a registered plugin (relay_localhost_grant_targets of its grants).
+std::vector<std::string> localhost_consent_targets(const std::string& plugin_key);
 
 } // namespace Slic3r::plugin_ipc

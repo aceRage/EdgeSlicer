@@ -342,11 +342,8 @@ bool permissions_want_lan(const PluginPermissions& permissions)
 
 bool permissions_want_localhost(const PluginPermissions& permissions)
 {
-    for (const auto* bucket : {&permissions.network_http, &permissions.network_socket})
-        for (const std::string& target : *bucket)
-            if (relay_is_this_computer(target))
-                return true;
-    return false;
+    // Only grants with a port can be relayed, so only they are worth the question.
+    return !relay_localhost_grant_targets(permissions).empty();
 }
 
 std::vector<std::string> sandbox_network_capability_names(const SandboxSpec& spec)
@@ -774,13 +771,26 @@ std::string lan_consent_message(const std::string& plugin_name)
                        plugin_name);
 }
 
-std::string localhost_consent_message(const std::string& plugin_name)
+std::string localhost_consent_message(const std::string& plugin_name, const std::vector<std::string>& targets)
 {
-    return GUI::format(_u8L("\"%1%\" wants to talk to services on this computer (localhost).\n\n"
-                            "EdgeSlicer passes its web requests on to the programs it names, for example a local Spoolman, "
-                            "Moonraker or OctoPrint. Allow it only if you trust this plugin with the services running on this PC. "
+    std::string list;
+    for (const std::string& t : targets)
+        list += (list.empty() ? "" : ", ") + t;
+    if (list.empty())
+        list = "localhost";
+    return GUI::format(_u8L("\"%1%\" wants to talk to services on this computer: %2%\n\n"
+                            "EdgeSlicer passes its web requests on to these ports only, for example a local Spoolman, "
+                            "Moonraker or OctoPrint. Allow it only if you trust this plugin with those services. "
                             "You can change this later in Home > Plugins."),
-                       plugin_name);
+                       plugin_name, list);
+}
+
+std::vector<std::string> localhost_consent_targets(const std::string& plugin_key)
+{
+    PluginInstallState state;
+    if (plugin_key.empty() || !PluginManager::instance().get_install_state(plugin_key, state))
+        return {};
+    return relay_localhost_grant_targets(state.permissions);
 }
 
 void set_localhost_consent_prompt_for_testing(LanConsentPrompt prompt)
@@ -825,7 +835,8 @@ bool request_network_consent(plugin_trust::NetworkScope scope, const std::string
         choice   = prompt(plugin_key, plugin_name);
         answered = true;
     } else {
-        const wxString body  = wxString::FromUTF8((localhost ? localhost_consent_message(plugin_name) : lan_consent_message(plugin_name)).c_str());
+        const wxString body = wxString::FromUTF8(
+            (localhost ? localhost_consent_message(plugin_name, localhost_consent_targets(plugin_key)) : lan_consent_message(plugin_name)).c_str());
         const wxString title = localhost ? _L("Localhost access") : _L("Local network access");
         // Returns 1 Allow, 0 Don't allow, -1 not shown (nothing is stored then).
         auto show = [](const wxString& message, const wxString& caption) -> int {

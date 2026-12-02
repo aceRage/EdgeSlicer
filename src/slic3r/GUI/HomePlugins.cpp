@@ -370,7 +370,8 @@ void HomePlugins::set_network_access(bool localhost, const std::string& key, boo
         // Same question as at first use, so Allow is never a single stray click.
         const std::string name = descriptor.name.empty() ? key : descriptor.name;
         MessageDialog     dlg(nullptr,
-                              from_u8(localhost ? plugin_ipc::localhost_consent_message(name) : plugin_ipc::lan_consent_message(name)),
+                              from_u8(localhost ? plugin_ipc::localhost_consent_message(name, plugin_ipc::localhost_consent_targets(key)) :
+                                                  plugin_ipc::lan_consent_message(name)),
                               localhost ? _L("Localhost access") : _L("Local network access"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
         dlg.SetButtonLabel(wxID_NO, _L("Don't allow"), /*set_focus=*/true);
         dlg.SetButtonLabel(wxID_YES, _L("Allow"));

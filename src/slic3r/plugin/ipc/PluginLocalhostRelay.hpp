@@ -82,11 +82,22 @@ struct RelayTarget
 // control characters, and any name other than localhost / *.localhost (no DNS lookups).
 bool relay_parse_target(const std::string& url, RelayTarget& out, std::string& error);
 
-// True when one of the plugin's network grants names this target. Every loopback spelling
-// (localhost, 127.x, ::1) counts as one host; one of the PC's other addresses must be named
-// exactly. A grant with a port allows only that port; the usual scheme://host grant (EdgeSlicer's
-// permission prompt stores no port) allows every port on that host except EdgeSlicer's own.
+// True when one of the plugin's network grants names this target's host AND port (owner
+// 2026-12-01: localhost grants must name a port). Every loopback spelling (localhost, 127.x, ::1)
+// counts as one host; one of the PC's other addresses must be named exactly. A grant for this
+// computer without a port allows nothing here, with an error that says so.
 bool relay_grant_allows(const PluginPermissions& permissions, const RelayTarget& target, std::string& error);
+// The plugin's grants for services on this computer that name a port, as "host:port" (the list
+// the consent question shows). Grants without a port are left out: the relay refuses them.
+std::vector<std::string> relay_localhost_grant_targets(const PluginPermissions& permissions);
+
+// EdgeSlicer's own local services, refused whatever the grants say: the phone hub's port range
+// (13640-13659), the WebRTC media range (8555-8574), and the ports the hub and this data
+// folder's slicer windows wrote to <data_dir>/hub (hub.json, instances/*.json).
+bool relay_port_reserved_for_edgeslicer(int port, std::string& what);
+// Windows: listener process chains (listener first, then its parents) belong to EdgeSlicer when
+// one of them is this process or an EdgeSlicer.exe / edge-plugin-host.exe (any install).
+bool relay_owner_chain_is_edgeslicer(const std::vector<std::pair<unsigned long, std::string>>& chain, unsigned long self_pid);
 
 // Request headers from the plugin -> "Name: value" lines for curl. Refuses bad names, CR/LF/NUL
 // in values and too many or too large headers. Drops Host, Content-Length, Transfer-Encoding,
@@ -100,8 +111,9 @@ bool relay_rate_allows(const std::string& plugin_key);
 void set_relay_rate_for_testing(double burst, double per_second);
 void reset_relay_rate_for_testing();
 
-// Windows: true when the TCP listener on this port belongs to EdgeSlicer itself or to a program
-// it started (the phone hub, camera relays, go2rtc...). Elsewhere: false. Tests replace it.
+// Windows: true when the TCP listener on this port belongs to this EdgeSlicer, any other
+// EdgeSlicer.exe (another install's hub) or a program one of them started (go2rtc, camera
+// relays...). Elsewhere: false. Tests replace it.
 bool relay_port_owned_by_edgeslicer(int port, std::string& owner);
 void set_own_port_probe_for_testing(std::function<bool(int)> probe);
 
