@@ -659,6 +659,7 @@ TEST_CASE("The first layer is raised only when the finest nozzle stays off the b
         fine->config.set("extruder", 2);
         fine->set_offset(Vec3d(2., 2., fine_z));
         object->add_instance();
+        object->ensure_on_bed();
         if (support_default)
             object->config.set("enable_support", true);
         return mixed_plate_bed_first_layer(model, config);

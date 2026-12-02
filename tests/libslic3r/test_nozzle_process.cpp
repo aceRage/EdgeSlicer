@@ -1200,7 +1200,8 @@ BedSlice slice_h2d_08_02(bool fine_on_bed)
     return out;
 }
 
-// Per tool, the (layer height, F) of every extruding move outside the config block, with the layer number it is on.
+// Per tool, the (layer height, F) of every extruding move of a print feature, with the layer number it is on. Moves of the
+// tool change macro (its purge) are not a feature and are skipped.
 struct ToolMove { int layer; double height; int feed; };
 std::map<int, std::vector<ToolMove>> moves_per_tool(const std::string &gcode)
 {
@@ -1209,19 +1210,21 @@ std::map<int, std::vector<ToolMove>> moves_per_tool(const std::string &gcode)
     std::string                          line;
     int                                  tool = 0, feed = 0, layer = -1;
     double                               height = 0.;
-    bool                                 in_cfg = false;
+    bool                                 in_cfg = false, in_feature = false;
     static const std::regex t_re(R"(^T([0-9]+)\b)"), f_re(R"(\bF([0-9.]+))"), e_re(R"(\bE[0-9.])"), h_re(R"(^; LAYER_HEIGHT: ([0-9.]+))");
     while (std::getline(in, line)) {
         if (line.rfind("; CONFIG_BLOCK_START", 0) == 0) in_cfg = true;
         if (line.rfind("; CONFIG_BLOCK_END", 0) == 0) { in_cfg = false; continue; }
         if (in_cfg) continue;
         std::smatch m;
-        if (line.rfind("; CHANGE_LAYER", 0) == 0) { ++ layer; continue; }
+        if (line.rfind("; CHANGE_LAYER", 0) == 0) { ++ layer; in_feature = false; continue; }
+        if (line.rfind("; FEATURE:", 0) == 0) { in_feature = true; continue; }
+        if (line.rfind("M620 S", 0) == 0) { in_feature = false; continue; }
         if (std::regex_search(line, m, h_re)) { height = std::stod(m[1].str()); continue; }
-        if (std::regex_search(line, m, t_re) && std::stoi(m[1].str()) < 16) { tool = std::stoi(m[1].str()); continue; }
+        if (std::regex_search(line, m, t_re) && std::stoi(m[1].str()) < 16) { tool = std::stoi(m[1].str()); in_feature = false; continue; }
         if (line.rfind("G1", 0) != 0) continue;
         if (std::regex_search(line, m, f_re)) feed = int(std::stod(m[1].str()));
-        if (layer >= 0 && std::regex_search(line, e_re)) out[tool].push_back({ layer, height, feed });
+        if (layer >= 0 && in_feature && std::regex_search(line, e_re)) out[tool].push_back({ layer, height, feed });
     }
     return out;
 }
