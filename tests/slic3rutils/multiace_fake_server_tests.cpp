@@ -72,7 +72,7 @@ struct FakeServer
     ~FakeServer()
     {
         if (!origin.empty())
-            Http::post(origin + "/_fake/quit").timeout_max(5).perform_sync();
+            Http::post(origin + "/_fake/quit").set_post_body(std::string()).timeout_max(5).perform_sync(); // a POST needs a body source
         boost::system::error_code ec;
         for (int i = 0; i < 20; ++i) { // the server removes nothing here; its log may still be open for a moment
             fs::remove_all(dir, ec);

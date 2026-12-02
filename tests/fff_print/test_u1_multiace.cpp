@@ -273,6 +273,7 @@ TEST_CASE("U1 multiACE purge: the pair is the head's last tool", "[U1MultiAce][M
     using namespace MultiAcePurge;
     PrintConfig cfg;
     cfg.nozzle_diameter.values       = { 0.4, 0.4, 0.4, 0.4 };
+    cfg.single_extruder_multi_material.value = false; // a tool changer, not one nozzle with an MMU
     cfg.physical_extruder_map.values = { 0, 1, 2, 3, 0, 1, 2, 3 };
     cfg.filament_diameter.values     = std::vector<double>(8, 1.75);
     cfg.flush_multiplier.value       = 1.;
