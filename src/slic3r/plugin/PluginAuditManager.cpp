@@ -2832,6 +2832,12 @@ int PluginAuditManager::audit_hook(const char* event, PyObject* args, void* user
     const AuditEventCategory event_type = event_name == "open" ? PluginAuditDetail::open_category(args) : event_category(event_name);
     if (event_type == AuditEventCategory::None)
         return 0;
+    // A thread with no audit context of its own in edge-plugin-host (one the plugin started, or
+    // the interpreter's own work between requests) runs as the hosted plugin for what needs a
+    // decision: writes, threads, network, processes. Its reads stay unchecked as before (checking
+    // every stdlib file the import machinery opens made a helper start seconds slower).
+    if (m_current_plugin_key.empty() && event_type == AuditEventCategory::FsRead)
+        return 0;
 
     // Root frames whose operation has returned are let go once this event is decided, so that a
     // finalizer they run re-enters a hook whose held frames are already consistent.
