@@ -1037,3 +1037,77 @@ TEST_CASE("Switching an H3C project to an H2C resets its rack pins and map, a no
     CHECK(b.project_config.option<ConfigOptionInts>("filament_side_pin")->values == std::vector<int>{ 2 });
     b.project_config.option<ConfigOptionInts>("filament_side_pin", true)->values = { 0 };
 }
+
+// ---- 8. Owner report 2026-12-01: an H2D carrying a 0.8 and a 0.2 on the 0.4 printer preset ----------------------------
+
+namespace {
+
+// The H2D 0.4 printer and its 0.20 Standard process with this project's sizes.
+PresetBundle &h2d_bundle(const std::vector<double> &sizes)
+{
+    PresetBundle &b = vendor_bundle("BBL");
+    b.end_nozzle_tool_view();
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2D 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H2D", true));
+    b.project_config.option<ConfigOptionStrings>("nozzle_process_presets", true)->values.clear();
+    b.set_nozzle_diameter_override(sizes);
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    return b;
+}
+
+bool print_listed(const PresetBundle &b, const std::string &name)
+{
+    const Preset *p = b.prints.find_preset(name, false);
+    REQUIRE(p != nullptr);
+    return p->is_compatible;
+}
+
+} // namespace
+
+TEST_CASE("A mixed H2D plate lists the processes of its finest nozzle", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    PresetBundle &b = h2d_bundle({ 0.8, 0.2 });
+    CHECK(b.plate_process_nozzle() == Approx(0.2));
+    CHECK(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    CHECK(print_listed(b, "0.08mm Extra Fine @BBL H2D 0.2 nozzle"));
+    // Not the printer preset's 0.4 processes, nor the 0.8 nozzle's (that one is chosen on its chip).
+    CHECK_FALSE(print_listed(b, "0.16mm Standard @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.08mm Extra Fine @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.40mm Standard @BBL H2D 0.8 nozzle"));
+    // Nothing is reselected: the plate's 0.4 process stays selected and listed.
+    CHECK(b.prints.get_selected_preset_name() == "0.20mm Standard @BBL H2D");
+    CHECK(print_listed(b, "0.20mm Standard @BBL H2D"));
+    // The 0.8 chip still lists the 0.8 processes.
+    const std::vector<std::string> chip = b.nozzle_process_candidates(0);
+    CHECK(std::find(chip.begin(), chip.end(), "0.40mm Standard @BBL H2D 0.8 nozzle") != chip.end());
+
+    // One size again: the printer preset's list, untouched.
+    h2d_bundle({ 0. });
+    CHECK(b.plate_process_nozzle() == 0.);
+    CHECK(print_listed(b, "0.16mm Standard @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    // Both 0.2: one size, the printer preset's list as well (the project's sizes are not mixed).
+    h2d_bundle({ 0.2, 0.2 });
+    CHECK(b.plate_process_nozzle() == 0.);
+    h2d_bundle({ 0. });
+}
+
+TEST_CASE("A mixed H2D plate's layer height is held to the finest nozzle's limits", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    PresetBundle            &b       = h2d_bundle({ 0.8, 0.2 });
+    const DynamicPrintConfig printer = b.printer_config_with_project_sizes();
+    double                   lo = 0., hi = 0.;
+    // Both nozzles print: the 0.2's limits (the 0.4 preset's 0.08 floor, its 0.28 ceiling scaled to 0.14).
+    layer_height_limits_for_nozzles(printer, { 0, 1 }, lo, hi);
+    CHECK(lo == Approx(0.08));
+    CHECK(hi == Approx(0.14));
+    // Only the 0.8 prints: its own, the ceiling scaled to 0.56 (0.1 or 0.08 is still allowed).
+    layer_height_limits_for_nozzles(printer, { 0 }, lo, hi);
+    CHECK(lo == Approx(0.08));
+    CHECK(hi == Approx(0.56));
+    // The printer preset alone (what the Process tab read before): the uniform 0.4's 0.08-0.28.
+    layer_height_limits_for_nozzles(b.printers.get_edited_preset().config, { 0, 1 }, lo, hi);
+    CHECK(hi == Approx(0.28));
+    h2d_bundle({ 0. });
+}
+

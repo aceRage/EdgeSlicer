@@ -4458,10 +4458,42 @@ void PresetBundle::apply_plate_keys_to_tool_view()
             }
 }
 
+double PresetBundle::plate_process_nozzle() const
+{
+    // Only where this project's sizes made the mix: a printer preset cut for mixed sizes (U1 0.4+0.6) has processes of its own.
+    const std::vector<double> preset = this->preset_nozzle_diameters();
+    if (preset.empty() || has_mixed_nozzle_diameters(preset) || !supports_nozzle_processes(this->nozzle_tool_config()))
+        return 0.;
+    const std::vector<double> sizes = this->effective_nozzle_diameters();
+    if (!has_mixed_nozzle_diameters(sizes))
+        return 0.;
+    double smallest = 0.;
+    for (double d : sizes)
+        if (d > 0. && (smallest <= 0. || d < smallest))
+            smallest = d;
+    return smallest;
+}
+
 void PresetBundle::apply_tool_view_compatibility()
 {
-    if (m_tool_view.extruder < 0)
+    if (m_tool_view.extruder < 0) {
+        // Owner report 2026-12-01 (H2D 0.8 + 0.2 on the 0.4 printer preset): the Plate's process list offered the 0.4 processes.
+        // With several nozzle sizes the Plate's layer height is the finest nozzle's base layer and each bigger nozzle takes its
+        // own process (auto-picked or chosen on its chip), so the Plate lists what fits the finest nozzle. The selected
+        // process stays listed; nothing is reselected here.
+        const double nozzle = this->plate_process_nozzle();
+        if (!(nozzle > 0.))
+            return;
+        const Preset     &selected = this->prints.get_selected_preset();
+        std::vector<char> fits;
+        for (const Preset &preset : this->prints.get_presets())
+            fits.push_back(preset.is_default || &preset == &selected ? (preset.is_compatible ? 1 : 0) :
+                                                                       (nozzle_process_fits_size(preset, nozzle) ? 1 : 0));
+        size_t i = 0;
+        for (const Preset &preset : this->prints.get_presets())
+            const_cast<Preset &>(preset).is_compatible = fits[i++] != 0;
         return;
+    }
     // P9: by the shown tool's size (an extruder's or a rack slot's), worked out once.
     const NozzleToolRef ref = this->nozzle_tool_ref(size_t(m_tool_view.extruder));
     std::vector<char> fits;

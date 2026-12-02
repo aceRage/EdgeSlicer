@@ -259,7 +259,10 @@ void ConfigManipulation::check_chamber_minimal_temperature(DynamicPrintConfig* c
 void ConfigManipulation::layer_height_limits(double& min_layer_height, double& max_layer_height, wxString* rack_nozzle) const
 {
     PresetBundle*             bundle         = GUI::wxGetApp().preset_bundle;
-    const DynamicPrintConfig& printer_config = bundle->printers.get_edited_preset().config;
+    // Owner report 2026-12-01 (H2D 0.8 + 0.2 on a 0.4 printer preset): the nozzle sizes of this project (nozzle_diameter_override)
+    // and the limits that come with them, not the printer preset's uniform 0.4. The plate is held to the finest nozzle it prints
+    // with; the bigger nozzles merge whole layers into slabs inside their own ranges (Print::validate warns where they cannot).
+    const DynamicPrintConfig  printer_config = bundle->printer_config_with_project_sizes();
     std::vector<size_t>       used_nozzles;
     Plater*                   plater         = GUI::wxGetApp().plater();
     PartPlate*                plate          = plater != nullptr ? plater->get_partplate_list().get_curr_plate() : nullptr;

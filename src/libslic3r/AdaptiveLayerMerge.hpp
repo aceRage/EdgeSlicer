@@ -244,6 +244,25 @@ bool rack_nozzle_layer_height_limits(const PrintConfig &print_config, const std:
 AdaptiveLayerHeightRange adaptive_ladder_height_range(const AdaptiveLayerHeightRange &clamp, double nozzle_diameter,
                                                       double min_nozzle_diameter, double base_layer_height);
 
+// Owner report 2026-12-01 (H2D 0.8 + 0.2): on a plate with several nozzle sizes the plate's layer height is the base layer.
+// The finest nozzle prints it as it is; every bigger nozzle merges whole base layers into slabs. The thinnest slab of
+// `range` on that grid (k * base_layer_height, k >= 1), or 0 when no whole number of base layers lands inside it.
+double adaptive_first_reachable_slab(const AdaptiveLayerHeightRange &range, double base_layer_height);
+
+// What Print::validate warns about on a mixed plate's layer height (warnings only, no G-code change). `finest`: the base
+// layer is outside the finest nozzle's range. Otherwise a bigger nozzle that no whole number of base layers fits.
+struct MixedPlateLayerHeightIssue
+{
+    unsigned int             filament_id { 0 }; // 1-based, the first used filament on that nozzle size
+    double                   nozzle_diameter { 0. };
+    AdaptiveLayerHeightRange range;
+    bool                     finest { false };
+};
+// `used_filaments` 0-based (Print::extruders()). Empty when the plate prints one nozzle size only.
+std::vector<MixedPlateLayerHeightIssue> mixed_plate_layer_height_issues(const PrintConfig &print_config,
+                                                                        const std::vector<unsigned int> &used_filaments,
+                                                                        double base_layer_height);
+
 // Test accessor for PrintObject::compute_adaptive_merge_groups(). The planner runs from PrintObject::make_perimeters()
 // since step 3; this lets a unit test re-run it on a sliced object without the perimeter step.
 struct AdaptiveMergePlanAccess

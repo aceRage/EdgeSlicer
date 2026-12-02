@@ -855,6 +855,9 @@ public:
     // The edited printer's config with this project's nozzle sizes applied (nozzle_diameter and the layer-height limits,
     // apply_nozzle_diameter_override) and nozzle_diameter_override set: what the Tabs list nozzle sizes and widths from.
     DynamicPrintConfig          printer_config_with_project_sizes() const;
+    // Owner report 2026-12-01: the nozzle size the Plate's process list is cut for when this project's sizes mix nozzle sizes on a
+    // printer preset of one size (H2D 0.4 preset carrying a 0.8 and a 0.2): the finest one. 0 = the printer preset's list.
+    double                      plate_process_nozzle() const;
     // Whether this project overrides any extruder's size.
     bool                        has_nozzle_diameter_override() const;
     // Set 0-based extruder `tool` to `diameter` (0 = the preset's size). Returns true when the override changed.

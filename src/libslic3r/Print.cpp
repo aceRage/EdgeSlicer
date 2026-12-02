@@ -3556,6 +3556,43 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (object->config().layer_height.value < EPSILON)
             return {L("Layer height must be greater than zero."), object, "layer_height"};
 
+    // Owner report 2026-12-01 (H2D 0.8 + 0.2): with several nozzle sizes the layer height is the base layer. The finest nozzle
+    // prints it as it is, so it belongs in that nozzle's range; a bigger nozzle merges whole base layers into slabs inside its
+    // own range (AdaptiveLayerMerge). Warn where either does not hold. Nothing here changes the G-code.
+    {
+        std::vector<double> base_heights;
+        for (const PrintObject *object : m_objects)
+            base_heights.push_back(object->config().layer_height.value);
+        sort_remove_duplicates(base_heights);
+        for (double base : base_heights) {
+            bool warned = false;
+            for (const MixedPlateLayerHeightIssue &issue : mixed_plate_layer_height_issues(m_config, extruders, base)) {
+                const std::string height = float_to_string_decimal_point(base);
+                const std::string nozzle = float_to_string_decimal_point(issue.nozzle_diameter);
+                const std::string lo     = float_to_string_decimal_point(issue.range.min_height);
+                const std::string hi     = float_to_string_decimal_point(issue.range.max_height);
+                if (issue.finest)
+                    // TRN %1% layer height, %2% filament number, %3% nozzle size, %4%-%5% its layer height range (all mm).
+                    warn(Slic3r::format(_u8L("The layer height %1% mm is outside the range of the finest nozzle on this plate: filament %2% "
+                                             "prints with a %3% mm nozzle, whose layer height range is %4%-%5% mm. With several nozzle sizes "
+                                             "the plate's layer height is the finest nozzle's, and the bigger nozzles print whole multiples of it. "
+                                             "Set the plate's layer height inside %4%-%5% mm (a process for the %3% mm nozzle)."),
+                                        height, issue.filament_id, nozzle, lo, hi),
+                         "layer_height");
+                else
+                    // TRN %1% filament number, %2% nozzle size, %3%-%4% its layer height range, %5% the plate's layer height (all mm).
+                    warn(Slic3r::format(_u8L("Filament %1% prints with a %2% mm nozzle, whose layer height range is %3%-%4% mm, but no whole "
+                                             "number of %5% mm layers fits in it, so that nozzle prints outside its range. Choose a plate "
+                                             "layer height that divides into %3%-%4% mm."),
+                                        issue.filament_id, nozzle, lo, hi, height),
+                         "layer_height");
+                warned = true;
+            }
+            if (warned)
+                break;
+        }
+    }
+
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
     // 2) Whether layer height is constant for Organic supports.

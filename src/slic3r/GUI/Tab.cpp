@@ -10625,6 +10625,11 @@ bool Tab::may_discard_current_dirty_preset(PresetCollection* presets /*= nullptr
     else if (dlg.transfer_changes()) // move selected changes
     {
         std::vector<std::string> selected_options = dlg.get_selected_options();
+        // Owner report 2026-12-01: another process is picked for its own layer height; an edited one is not carried over.
+        if (m_type == Preset::TYPE_PRINT && presets->type() == Preset::TYPE_PRINT)
+            selected_options.erase(std::remove_if(selected_options.begin(), selected_options.end(),
+                                                  [](const std::string &opt) { return !process_switch_carries_option(opt); }),
+                                   selected_options.end());
         if (m_type == presets->type()) // move changes for the current preset from this tab
         {
             if (m_type == Preset::TYPE_PRINTER) {

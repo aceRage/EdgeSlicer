@@ -5750,6 +5750,10 @@ void Sidebar::on_nozzle_sizes_changed()
             tab_printer->update_project_nozzle_sizes();
     if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
         if (auto *tab_print = dynamic_cast<TabPrint *>(tab)) {
+            // Owner report 2026-12-01: the Plate's process list follows the finest nozzle of a mixed project
+            // (PresetBundle::plate_process_nozzle); refresh it for the new sizes without reselecting anything.
+            bundle->update_compatible(PresetSelectCompatibleType::Never);
+            tab_print->update_tab_ui(false);
             tab_print->refresh_nozzle_header();
             tab_print->show_tool_by_id(shown_tool);
         }

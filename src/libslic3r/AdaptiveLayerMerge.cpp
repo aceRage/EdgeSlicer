@@ -524,4 +524,50 @@ AdaptiveLayerHeightRange adaptive_ladder_height_range(const AdaptiveLayerHeightR
     return tiles(relaxed) ? relaxed : adaptive_layer_height_range(nozzle_diameter);
 }
 
+double adaptive_first_reachable_slab(const AdaptiveLayerHeightRange &range, double base_layer_height)
+{
+    if (!(base_layer_height > EPSILON) || range.max_height < range.min_height - EPSILON)
+        return 0.;
+    for (size_t k = 1; double(k) * base_layer_height <= range.max_height + EPSILON; ++ k)
+        if (range.contains(double(k) * base_layer_height))
+            return double(k) * base_layer_height;
+    return 0.;
+}
+
+std::vector<MixedPlateLayerHeightIssue> mixed_plate_layer_height_issues(const PrintConfig &print_config,
+                                                                        const std::vector<unsigned int> &used_filaments,
+                                                                        double base_layer_height)
+{
+    std::vector<MixedPlateLayerHeightIssue> out;
+    if (!(base_layer_height > EPSILON) || !has_multiple_used_nozzle_diameters(print_config, used_filaments))
+        return out;
+    // One entry per nozzle size, read through its first used filament (the tightest clamp of the filaments sharing it).
+    std::vector<MixedPlateLayerHeightIssue> sizes;
+    for (unsigned int filament : used_filaments) {
+        const double diameter = nozzle_diameter_for_filament(print_config, filament + 1);
+        if (!(diameter > EPSILON))
+            continue;
+        if (std::any_of(sizes.begin(), sizes.end(), [diameter](const MixedPlateLayerHeightIssue &s) { return std::abs(s.nozzle_diameter - diameter) < EPSILON; }))
+            continue;
+        MixedPlateLayerHeightIssue size;
+        size.filament_id     = filament + 1;
+        size.nozzle_diameter = diameter;
+        size.range           = adaptive_layer_height_range_for_nozzle(print_config, filament + 1, used_filaments);
+        sizes.push_back(size);
+    }
+    if (sizes.size() < 2)
+        return out;
+    std::sort(sizes.begin(), sizes.end(), [](const MixedPlateLayerHeightIssue &a, const MixedPlateLayerHeightIssue &b) {
+        return a.nozzle_diameter < b.nozzle_diameter;
+    });
+    if (!sizes.front().range.contains(base_layer_height)) {
+        sizes.front().finest = true;
+        out.push_back(sizes.front());
+    }
+    for (size_t i = 1; i < sizes.size(); ++ i)
+        if (adaptive_first_reachable_slab(sizes[i].range, base_layer_height) <= 0.)
+            out.push_back(sizes[i]);
+    return out;
+}
+
 } // namespace Slic3r

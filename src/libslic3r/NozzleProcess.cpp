@@ -1726,6 +1726,12 @@ bool is_per_tool_process_option(const std::string &key)
            key == "line_width_nozzle_diameter" || key == "process_nozzle_line_widths";
 }
 
+bool process_switch_carries_option(const std::string &key)
+{
+    // A process is picked for its layer height: carrying the old edited one over would keep the plate where it was.
+    return key.substr(0, key.find('#')) != "layer_height";
+}
+
 bool is_plate_process_option(const std::string &key)
 {
     if (is_per_tool_process_option(key) || is_process_meta_key(key))

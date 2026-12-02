@@ -271,6 +271,10 @@ bool                            is_nozzle_region_option(const std::string &key);
 bool                            is_per_tool_process_option(const std::string &key);
 // Whether a process key is plate-wide: one value for the whole plate, edited on Plate.
 bool                            is_plate_process_option(const std::string &key);
+// Owner report 2026-12-01: whether a changed process value is carried over when another process is picked (the automatic
+// "transfer" of unsaved changes). The layer height is not: the new process is picked for its own, and carrying an edited
+// 0.2 over kept a mixed H2D plate at 0.2 whichever finer process was chosen.
+bool                            process_switch_carries_option(const std::string &key);
 // Every plate-wide process key, sorted (the PR's list; tests).
 std::vector<std::string>        plate_process_option_keys();
 
