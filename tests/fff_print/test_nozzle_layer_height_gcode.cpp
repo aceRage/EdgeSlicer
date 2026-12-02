@@ -125,6 +125,10 @@ std::set<double> object_heights(const PrintObject &object)
     std::set<double> out;
     for (size_t idx = 1; idx < object.layers().size(); ++idx)
         for (const LayerRegion *layerm : object.layers()[idx]->regions()) {
+            // The bed contact is not the nozzle's process height: layer 0, or the bed slab that replaces it when the
+            // first layer is too thin for the nozzle (half its diameter, LayerRegion::bed_slab()).
+            if (layerm->bed_slab())
+                continue;
             for (const ExtrusionEntity *e : layerm->perimeters.entities)
                 add_heights(*e, out);
             for (const ExtrusionEntity *e : layerm->fills.entities)

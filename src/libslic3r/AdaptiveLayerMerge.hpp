@@ -156,7 +156,7 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
 // Owner go 2026-12-02 (mixed first slab): the top layer of the bed slab a nozzle prints when the first layer is too thin
 // for it (layer_heights[0] below range.min_height): the whole number of layers from the bed whose total is nearest half
 // the nozzle diameter, inside `range` (a tie takes the thinner slab). 0 when the first layer is printable as it is, or
-// when no such total exists.
+// when no such total exists. Callers pass the nozzle's own range (adaptive_layer_height_range()), not a ladder window.
 size_t adaptive_first_slab_top(const std::vector<double> &layer_heights, double nozzle_diameter, const AdaptiveLayerHeightRange &range);
 
 // Edge: one nozzle's fixed ladder over a whole object layer stack, the way the live planner builds it. Layer 0 prints

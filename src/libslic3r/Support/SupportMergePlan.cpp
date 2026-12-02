@@ -281,7 +281,7 @@ SupportMergePlan make_support_merge_plan(const PrintObject &object)
         if (candidate.band_size > 1 && plan.fixed_bands_per_filament.find(candidate.filament_id) == plan.fixed_bands_per_filament.end())
             plan.fixed_bands_per_filament.emplace(candidate.filament_id,
                 build_adaptive_layer_ladder(plan.layer_heights, candidate.band_size, candidate.window, {},
-                                            bed_slab ? adaptive_first_slab_top(plan.layer_heights, candidate.nozzle_diameter, candidate.window) : 0));
+                                            bed_slab ? adaptive_first_slab_top(plan.layer_heights, candidate.nozzle_diameter, adaptive_layer_height_range(candidate.nozzle_diameter)) : 0));
     };
     auto add_candidate = [&](std::vector<SupportMergePlan::Candidate> &candidates, int filament_id, bool allow_soluble) {
         if (filament_id <= 0 || (! allow_soluble && is_soluble(filament_id)))

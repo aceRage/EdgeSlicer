@@ -7108,9 +7108,17 @@ void PrintObject::compute_adaptive_merge_groups()
         // prints a bed slab of about half its diameter (adaptive_first_slab_top()), Bambu's first band anchored at
         // the object base; the ladder starts above it. The slab takes the first layer settings
         // (LayerRegion::bed_slab()). The support merge plan (SupportMergePlan.cpp) builds its fixed ladders through
-        // the same helper, so a support slab only ever ends on a band top the walls of that nozzle use.
-        const size_t first_slab_top = has_material[0] && this->bed_slab_allowed() ?
-            adaptive_first_slab_top(layer_heights, nozzle, range) : 0;
+        // the same helper, so a support slab only ever ends on a band top the walls of that nozzle use. "Too thin" and
+        // the slab height are read against what the nozzle can extrude (adaptive_layer_height_range()), not against the
+        // ladder window: a configured min layer height above the first layer is no reason to merge it.
+        // The slab never reaches above the region's own material from the bed up: a part shorter than the slab would grow
+        // to the slab height (a part thinner than the nozzle's minimum keeps its as-sliced first layer, and the warning).
+        size_t bed_run = 0;
+        while (bed_run < layer_count && has_material[bed_run])
+            ++ bed_run;
+        const size_t first_slab_top = bed_run > 1 && this->bed_slab_allowed() ?
+            adaptive_first_slab_top(std::vector<double>(layer_heights.begin(), layer_heights.begin() + bed_run), nozzle,
+                                    adaptive_layer_height_range(nozzle)) : 0;
         std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops, first_slab_top);
 
         std::vector<AdaptiveLayerBand> live_bands;

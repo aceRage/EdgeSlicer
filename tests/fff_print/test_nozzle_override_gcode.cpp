@@ -96,6 +96,9 @@ Widths widths_of(const std::string &gcode)
     int                tool = 0, layer = -1;
     double             width = 0.;
     std::string        type;
+    // A tool's first layer is the first layer it extrudes on: layer 0, or the bed slab on top of the layers it merges when
+    // the plate's first layer is too thin for it (0.12 here, under the 0.8).
+    std::map<int, int> first_layer_of;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
@@ -116,7 +119,7 @@ Widths widths_of(const std::string &gcode)
             continue;
         }
         if (line.compare(0, 3, "G1 ") == 0 && line.find(" E") != std::string::npos && layer >= 0 && width > 0.)
-            ++out[{ tool, type, layer == 0 }][std::round(width * 1000.) / 1000.];
+            ++out[{ tool, type, layer == first_layer_of.emplace(tool, layer).first->second }][std::round(width * 1000.) / 1000.];
     }
     return out;
 }

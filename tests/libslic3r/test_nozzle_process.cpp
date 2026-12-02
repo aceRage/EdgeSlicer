@@ -1158,7 +1158,7 @@ struct BedSlice
 
 // H2D 0.8 (filament 1, left map slot 1) + 0.2 (filament 2) at the 0.2's 0.10 process. A 20 mm block on filament 1; on top of
 // it, or beside it on the bed, a 10 mm block on filament 2.
-BedSlice slice_h2d_08_02(bool fine_on_bed)
+BedSlice slice_h2d_08_02(bool fine_on_bed, double base_height = 2.)
 {
     PresetBundle &b = vendor_bundle("BBL");
     b.end_nozzle_tool_view();
@@ -1179,14 +1179,19 @@ BedSlice slice_h2d_08_02(bool fine_on_bed)
     ModelObject *object = model.add_object();
     object->name        = "base";
     TriangleMesh big    = Test::mesh(Test::TestMesh::cube_20x20x20);
-    big.scale(Vec3f(1.f, 1.f, 0.1f));
+    big.scale(Vec3f(1.f, 1.f, float(base_height / 20.)));
     object->add_volume(big)->config.set("extruder", 1);
     TriangleMesh small = Test::mesh(Test::TestMesh::cube_20x20x20);
     small.scale(Vec3f(0.5f, 0.5f, 0.1f));
     ModelVolume *top = object->add_volume(small);
     top->config.set("extruder", 2);
-    // On top of the 2 mm block, or beside it from the bed up.
-    top->set_offset(fine_on_bed ? Vec3d(30., 0., 0.) : Vec3d(5., 5., 2.));
+    // On top of the 2 mm block, or beside it from the bed up. add_volume() centres a mesh and keeps its place through the
+    // volume offset, so the heights are read from the placed volumes.
+    const ModelVolume *base = object->volumes.front();
+    const double base_min = base->mesh().bounding_box().min.z() + base->get_offset().z();
+    const double base_max = base->mesh().bounding_box().max.z() + base->get_offset().z();
+    const double top_min  = top->mesh().bounding_box().min.z();
+    top->set_offset(fine_on_bed ? Vec3d(30., 0., base_min - top_min) : Vec3d(5., 5., base_max - top_min));
     object->config.set("extruder", 1);
     object->add_instance();
     object->center_around_origin(false);
@@ -1320,6 +1325,21 @@ TEST_CASE("Both nozzles on the bed: the 0.8 prints a first slab with the first l
             bed_switch_layer = layer;
     }
     CHECK(bed_switch_layer == slab.layer + 1);
+}
+
+TEST_CASE("Both nozzles on the bed: a 0.8 part shorter than half its diameter prints one slab of its own height",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    // A 0.2 mm block on the 0.8 beside the 0.2's cube: the slab stops at the block's top (two 0.1 layers) instead of
+    // growing it to 0.4.
+    const BedSlice slice = slice_h2d_08_02(true, 0.2);
+    CHECK(slice.first_layer == Approx(0.1));
+    const auto moves = moves_per_tool(slice.gcode);
+    REQUIRE(moves.count(0));
+    for (const ToolMove &mv : moves.at(0)) {
+        CHECK(mv.layer == 1);
+        CHECK(mv.height == Approx(0.2));
+    }
 }
 
 TEST_CASE("The bed slab is the whole number of layers nearest half the nozzle, inside its range", "[AdaptiveLayerMerge][FirstLayer]")
