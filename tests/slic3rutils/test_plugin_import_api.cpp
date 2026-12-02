@@ -498,12 +498,17 @@ TEST_CASE("plugin import API: opening a 3MF as the project still meets the untru
     // OpenAsProject goes through Plater::load_project, whose LoadConfig path runs
     // guard_untrusted_settings: post-processing from a downloaded 3MF is listed there.
     DynamicPrintConfig cfg;
+    // A downloaded project must not switch on a pipeline plugin either (SettingRisk::RunsPlugins).
     cfg.set_key_value("post_process", new ConfigOptionStrings({"C:/evil/run.exe"}));
+    cfg.set_key_value("slicing_pipeline_plugin", new ConfigOptionStrings({"Import_Api:Step"}));
     const auto found = untrusted::find_untrusted_settings(cfg, "model.3mf", untrusted::TrustedValues{});
-    bool       listed = false;
-    for (const auto& f : found)
-        listed = listed || f.key == "post_process";
-    CHECK(listed);
+    bool       post = false, plugin = false;
+    for (const auto& f : found) {
+        post   = post || f.key == "post_process";
+        plugin = plugin || (f.key == "slicing_pipeline_plugin" && f.risk == untrusted::SettingRisk::RunsPlugins);
+    }
+    CHECK(post);
+    CHECK(plugin);
 }
 
 TEST_CASE("plugin import API: the host RPC route serves a registered plugin", "[PluginImport][PluginIpc][Python]")
