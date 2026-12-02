@@ -215,7 +215,10 @@ bool HomePlugins::handle(const json& msg)
     else if (is_inspector_home_command(command)) {
         if (!listed(key))
             return true;
-        PluginsInspectorDialog::show_for(m_parent, key, inspector_tab_from_command(command));
+        // A capability's Config button (Orca 2.5 Plugins > Config > <capability>) names it.
+        const bool one_capability = command == "plugin_configure" && !name.empty() && listed_capability(key, name, type);
+        PluginsInspectorDialog::show_for(m_parent, key, inspector_tab_from_command(command), one_capability ? name : std::string(),
+                                         one_capability ? type : std::string());
     }
     else if (command == "plugin_update" || command == "plugin_catalog")
         stub(_u8L("The Edge catalog lands in a later phase."));

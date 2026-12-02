@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Plugin configuration</title>
+  <link rel="stylesheet" href="../PluginsInspector/styles.css" />
+  <script src="../PluginsInspector/plugin-config-ui.js"></script>
+  <script src="./index.js"></script>
+</head>
+<body>
+  <!-- A process preset's Plugin Configuration (Orca 2.5 PluginsConfigDialog): the plugin
+       capabilities this preset uses, each with its preset override or, without one, the global
+       configuration. Nothing is written until the preset is saved. -->
+  <div class="app">
+    <div class="tabs" role="presentation">
+      <span id="pagePresetName" class="tab" aria-selected="true"></span>
+    </div>
+    <main class="panels">
+      <section class="detail-tab-panel">
+        <div id="configEmpty" class="detail-empty">This preset does not use any plugin capabilities</div>
+        <div id="configLayout" class="config-layout" hidden>
+          <div id="configSidebar" class="config-sidebar thin-scroll" role="listbox" aria-label="Capabilities used by this preset"></div>
+          <div class="config-view">
+            <div id="configScope" class="config-scope" role="status" aria-live="polite"></div>
+            <div id="configError" class="config-error" role="status" aria-live="polite" hidden></div>
+            <div id="configEditor" class="config-editor" hidden>
+              <textarea id="configText" class="config-textarea thin-scroll" spellcheck="false"
+                autocomplete="off" autocapitalize="off" aria-label="Capability configuration (JSON)"></textarea>
+            </div>
+            <iframe id="configCustom" class="config-custom" title="Plugin configuration"
+              sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
+            <div id="configFooter" class="config-view-footer" hidden>
+              <span id="configValidation" class="config-validation" role="status" aria-live="polite"></span>
+              <div class="config-actions">
+                <button id="configRestoreBtn" type="button"
+                  title="Discard this preset's override and use the global configuration again">Restore defaults</button>
+                <button id="configSaveBtn" class="ButtonStyleConfirm" type="button">Save</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="statusBar" class="status-bar is-empty" role="status" aria-live="polite">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="statusText" class="status-text"></span>
+    </div>
+  </div>
+</body>
+</html>

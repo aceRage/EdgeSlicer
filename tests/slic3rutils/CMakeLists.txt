@@ -49,6 +49,7 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_picker_pages.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lan_access.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_localhost_relay.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config_ui.cpp>
     camera_module_tests.cpp
     plugin_load_diagnostics_tests.cpp
     device_model_code_tests.cpp
@@ -204,6 +205,7 @@ add_executable(${_TEST_NAME}_tests
     u1_ws_route_tests.cpp
     multiace_send_tests.cpp
     multiace_loadout_tests.cpp
+    multiace_device_tests.cpp
     # Hidden GLFW window + forward-compatible 3.3 core context; skips itself where none can be made.
     gl_core_profile_tests.cpp
     libvgcode_input_tests.cpp

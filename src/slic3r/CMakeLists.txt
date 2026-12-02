@@ -1228,6 +1228,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/MultiAceSyncDialog.hpp
     Utils/MultiAceLoadout.cpp
     Utils/MultiAceLoadout.hpp
+    GUI/MultiAceDevicePanel.cpp
+    GUI/MultiAceDevicePanel.hpp
+    Utils/MultiAceDevice.cpp
+    Utils/MultiAceDevice.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)
@@ -1312,6 +1316,8 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginsInspectorLogic.hpp
         GUI/PluginsInspectorDialog.cpp
         GUI/PluginsInspectorDialog.hpp
+        GUI/PluginsConfigDialog.cpp
+        GUI/PluginsConfigDialog.hpp
         plugin/PluginResolver.cpp
         plugin/PluginResolver.hpp
         plugin/PyPluginTrampoline.hpp
@@ -1446,6 +1452,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/PluginPermissionValidation.cpp
     GUI/PluginsInspectorLogic.cpp
     GUI/PluginsInspectorDialog.cpp
+    GUI/PluginsConfigDialog.cpp
     plugin/PluginResolver.cpp
     plugin/host/PluginHost.cpp
     plugin/host/PluginHostGeometry.cpp

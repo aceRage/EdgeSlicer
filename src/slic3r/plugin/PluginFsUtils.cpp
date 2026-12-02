@@ -407,6 +407,8 @@ bool is_valid_plugin_id(const std::string& id)
         return false;
     if (id == "." || id == ".." || id[0] == '.' || id.rfind("__", 0) == 0)
         return false;
+    if (is_reserved_plugin_directory_name(id))
+        return false;
     // `test.` is reserved for the sandbox test harness (EdgeSlicer.t.* monikers).
     if (id.size() >= 5 && id[4] == '.' && std::tolower(static_cast<unsigned char>(id[0])) == 't' &&
         std::tolower(static_cast<unsigned char>(id[1])) == 'e' && std::tolower(static_cast<unsigned char>(id[2])) == 's' &&
@@ -723,10 +725,19 @@ void parse_metadata_rfc822(const std::string&        content,
 
 } // namespace
 
+bool is_reserved_plugin_directory_name(const std::string& name)
+{
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return lower == PLUGIN_SUBSCRIBED_DIR || lower == PLUGIN_DATA_DIR || lower == PLUGIN_DEPENDENCY_LOCKS_DIR;
+}
+
 bool is_ignored_plugin_directory(const boost::filesystem::path& path)
 {
+    // Owner log 2026-12-01: dependency_locks (#1261) was reported as an invalid plugin package
+    // at every start.
     const std::string name = path.filename().string();
-    return name.empty() || name[0] == '.' || name.rfind("__", 0) == 0 || name == PLUGIN_SUBSCRIBED_DIR || name == PLUGIN_DATA_DIR;
+    return name.empty() || name[0] == '.' || name.rfind("__", 0) == 0 || is_reserved_plugin_directory_name(name);
 }
 
 bool is_safe_relative_path(const boost::filesystem::path& path)
