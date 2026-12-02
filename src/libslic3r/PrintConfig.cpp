@@ -667,11 +667,36 @@ size_t virtual_tool_count(const ConfigBase &config)
 
 bool flush_into_prime_tower_supported(const std::string &printer_model)
 {
-    static const char *models[] = { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S" };
+    // PR 3: the H2S, experimental (its flush is the firmware's M620.10 ... L[flush_length]; the tower mode sends L0).
+    static const char *models[] = { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S", "Bambu Lab H2S" };
     for (const char *model : models)
         if (printer_model == model)
             return true;
     return false;
+}
+
+bool flush_into_prime_tower_experimental(const std::string &printer_model)
+{
+    return printer_model == "Bambu Lab H2S";
+}
+
+const std::vector<std::string> &tower_flush_zeroed_keys()
+{
+    static const std::vector<std::string> keys{ "flush_volumes_matrix", "flush_volumes_vector" };
+    return keys;
+}
+
+bool zero_tower_flush_keys(DynamicPrintConfig &config)
+{
+    bool changed = false;
+    for (const std::string &key : tower_flush_zeroed_keys())
+        if (auto *opt = dynamic_cast<ConfigOptionFloats *>(config.option(key)); opt != nullptr)
+            for (double &value : opt->values)
+                if (value != 0.) {
+                    value   = 0.;
+                    changed = true;
+                }
+    return changed;
 }
 
 bool flush_into_prime_tower_active(const ConfigBase &config)
@@ -11215,7 +11240,7 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
-    // Edge (design tests/design_tower_only_flush.md, PR 1): X1 / X1 Carbon / X1E / P1P / P1S only.
+    // Edge (design tests/design_tower_only_flush.md): X1 / X1 Carbon / X1E / P1P / P1S (PR 1) and the H2S, experimental (PR 3).
     def = this->add("flush_into_prime_tower", coBool);
     def->label = L("Flush into prime tower");
     def->tooltip = L("Flushes the old filament into the prime tower instead of the purge chute at each filament change. "
@@ -11223,7 +11248,8 @@ void PrintConfigDef::init_fff_params()
                      "flushing into infill, objects or support takes), so it becomes much larger, and the purge speed is limited by "
                      "\"Maximum wipe tower print speed\" and the filament's max volumetric speed. A small amount still goes to the "
                      "chute (the cut, load and nozzle wipe), and any flush the tower cannot fully print stays at the chute. "
-                     "Bambu Lab X1, X1 Carbon, X1E, P1P and P1S only, with a prime tower and without per-object prime towers.");
+                     "Bambu Lab X1, X1 Carbon, X1E, P1P, P1S and H2S only, with a prime tower and without per-object prime towers. "
+                     "Experimental on the H2S: the printer firmware may still purge during load.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 

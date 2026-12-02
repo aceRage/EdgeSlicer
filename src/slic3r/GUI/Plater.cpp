@@ -27361,6 +27361,33 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     // the preset's own list; PresetBundle::load_config_file ignores a list that is only this name.
     if ((strategy & SaveStrategy::WithGcode) || bambu_report != nullptr)
         wxGetApp().preset_bundle->fill_print_compatible_printers_for_export(cfg);
+    // Tower-only flush on the H2S (tests/design_tower_only_flush.md, PR 3): a sliced file whose every sliced plate flushed
+    // into the tower writes the flush volumes as zeros, as its G-code's config block does (Print::exports_zeroed_flush_volumes()),
+    // or the firmware purges them at the chute as well. The real values travel along for our own re-open
+    // (StoreParams::tower_flush_real_values). Project saves and backups keep the real values.
+    DynamicPrintConfig tower_flush_real_values;
+    if ((strategy & SaveStrategy::WithGcode) && !(strategy & SaveStrategy::Backup)) {
+        std::vector<int> plate_indices;
+        if (export_plate_idx == PLATE_ALL_IDX)
+            for (int i = 0; i < p->partplate_list.get_plate_count(); ++i)
+                plate_indices.push_back(i);
+        else
+            plate_indices.push_back(export_plate_idx == PLATE_CURRENT_IDX ? p->partplate_list.get_curr_plate_index() : export_plate_idx);
+        bool any_sliced = false, all_zeroed = true;
+        for (int idx : plate_indices) {
+            PartPlate *plate = p->partplate_list.get_plate(idx);
+            if (plate == nullptr || !plate->is_slice_result_valid() || plate->fff_print() == nullptr)
+                continue;
+            any_sliced = true;
+            all_zeroed = all_zeroed && plate->fff_print()->exports_zeroed_flush_volumes();
+        }
+        if (any_sliced && all_zeroed) {
+            for (const std::string &key : tower_flush_zeroed_keys())
+                if (const ConfigOption *opt = cfg.option(key); opt != nullptr)
+                    tower_flush_real_values.set_key_value(key, opt->clone());
+            zero_tower_flush_keys(cfg);
+        }
+    }
     const std::string path_u8 = into_u8(path);
     wxBusyCursor wait;
 
@@ -27523,6 +27550,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     store_params.strategy = strategy | SaveStrategy::Zip64;
     store_params.bambu_compat = bambu_report != nullptr;
     store_params.bambu_report = bambu_report;
+    store_params.tower_flush_real_values = tower_flush_real_values.empty() ? nullptr : &tower_flush_real_values;
     // A sliced-plate file (exported .gcode.3mf, a send to a printer, the config 3MF of a cloud print)
     // follows "Include filament prices in exported G-code": with it off the prices stay out of the
     // archive's settings too. Project saves and backups keep the preset prices, as always.
