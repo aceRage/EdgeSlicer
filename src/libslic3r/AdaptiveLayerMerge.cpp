@@ -629,7 +629,9 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
         const ConfigOption *opt = object.config.option(key);
         if (opt == nullptr)
             opt = global.option(key);
-        return opt != nullptr && opt->getInt() > 0;
+        if (opt == nullptr)
+            return false;
+        return opt->type() == coBool ? opt->getBool() : opt->getInt() > 0;
     };
     for (const ModelObject *object : model.objects) {
         std::vector<const ModelInstance *> printable;
