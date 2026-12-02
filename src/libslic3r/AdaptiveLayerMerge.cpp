@@ -302,22 +302,58 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     return bands;
 }
 
+size_t adaptive_first_slab_top(const std::vector<double> &layer_heights, double nozzle_diameter, const AdaptiveLayerHeightRange &range)
+{
+    if (layer_heights.size() < 2 || layer_heights.front() >= range.min_height - EPSILON)
+        return 0;
+    const double target = 0.5 * nozzle_diameter;
+    size_t       best   = 0;
+    double       best_d = std::numeric_limits<double>::max();
+    double       height = layer_heights.front();
+    for (size_t top = 1; top < layer_heights.size(); ++ top) {
+        height += layer_heights[top];
+        if (height > range.max_height + EPSILON)
+            break;
+        if (! range.contains(height))
+            continue;
+        const double d = std::abs(height - target);
+        if (d < best_d - EPSILON) {
+            best   = top;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
 std::vector<AdaptiveLayerBand> build_adaptive_layer_ladder(
     const std::vector<double>      &layer_heights,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
-    const std::vector<uint8_t>     &band_tops)
+    const std::vector<uint8_t>     &band_tops,
+    size_t                          first_slab_top)
 {
-    if (layer_heights.size() < 2)
+    if (layer_heights.size() < 2 || first_slab_top >= layer_heights.size())
         return {};
-    // band_tops is handed through as the step-3 planner did (it is relative to the cut stack); it is always
-    // empty on the live path, see compute_adaptive_merge_groups().
-    std::vector<AdaptiveLayerBand> bands =
-        build_adaptive_layer_bands(std::vector<double>(layer_heights.begin() + 1, layer_heights.end()),
-                                   band_size, height_range, band_tops);
-    for (AdaptiveLayerBand &band : bands) {
-        ++ band.bottom_idx;
-        ++ band.top_idx;
+    std::vector<AdaptiveLayerBand> bands;
+    if (first_slab_top > 0) {
+        AdaptiveLayerBand slab { 0, first_slab_top, 0. };
+        for (size_t idx = 0; idx <= first_slab_top; ++ idx)
+            slab.merged_height += layer_heights[idx];
+        bands.emplace_back(slab);
+    }
+    // The ladder proper starts above the bed slab, or on layer 1 when layer 0 prints as sliced.
+    const size_t start = first_slab_top + 1;
+    if (start + 1 < layer_heights.size()) {
+        // band_tops is handed through as the step-3 planner did (it is relative to the cut stack); it is always
+        // empty on the live path, see compute_adaptive_merge_groups().
+        std::vector<AdaptiveLayerBand> above =
+            build_adaptive_layer_bands(std::vector<double>(layer_heights.begin() + start, layer_heights.end()),
+                                       band_size, height_range, band_tops);
+        for (AdaptiveLayerBand &band : above) {
+            band.bottom_idx += start;
+            band.top_idx    += start;
+            bands.emplace_back(band);
+        }
     }
     return bands;
 }

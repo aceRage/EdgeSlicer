@@ -153,15 +153,22 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     const AdaptiveLayerHeightRange &height_range,
     const std::vector<uint8_t>     &band_tops = {});
 
-// Edge: one nozzle's fixed ladder over a whole object layer stack, the way the live planner builds it. Layer 0 is
-// never merged (it prints as sliced), so the bands are cut from layer 1 up and the returned indices refer to the
-// full stack. compute_adaptive_merge_groups() and the support merge plan both go through this, which is what keeps
+// Owner go 2026-12-02 (mixed first slab): the top layer of the bed slab a nozzle prints when the first layer is too thin
+// for it (layer_heights[0] below range.min_height): the whole number of layers from the bed whose total is nearest half
+// the nozzle diameter, inside `range` (a tie takes the thinner slab). 0 when the first layer is printable as it is, or
+// when no such total exists.
+size_t adaptive_first_slab_top(const std::vector<double> &layer_heights, double nozzle_diameter, const AdaptiveLayerHeightRange &range);
+
+// Edge: one nozzle's fixed ladder over a whole object layer stack, the way the live planner builds it. Layer 0 prints
+// as sliced and the bands are cut from layer 1 up, unless `first_slab_top` > 0: then the first band is the bed slab
+// [0, first_slab_top] (adaptive_first_slab_top()) and the ladder continues above it. Indices refer to the full stack. compute_adaptive_merge_groups() and the support merge plan both go through this, which is what keeps
 // a support slab on a band top the walls of the same nozzle use.
 std::vector<AdaptiveLayerBand> build_adaptive_layer_ladder(
     const std::vector<double>      &layer_heights,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
-    const std::vector<uint8_t>     &band_tops = {});
+    const std::vector<uint8_t>     &band_tops = {},
+    size_t                          first_slab_top = 0);
 
 // Tail recovery may pin a band top on a layer this nozzle never owns (the geometric stack top after
 // a colour disappears). Pull top_idx down to the last layer in the band that still has material,

@@ -934,6 +934,10 @@ public:
 
     static PrintObjectConfig object_config_from_model_object(const PrintObjectConfig &default_object_config, const ModelObject &object, size_t num_extruders);
 
+    // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
+    // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
+    bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
+
 private:
     void make_perimeters();
     // Mixed-layer-height band merge (BambuStudio v02.09.01.70 PrintObject::compute_adaptive_merge_groups()).

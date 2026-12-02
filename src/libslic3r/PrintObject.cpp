@@ -7103,16 +7103,20 @@ void PrintObject::compute_adaptive_merge_groups()
         }
 
         // One diameter owns one ladder. Region/colour start layers do not create a new phase.
-        // Edge: the ladder starts on layer 1; layer 0 is the bed contact and prints as sliced (a fixed-grid
-        // event below), so no band is anchored at the object base and Bambu's first-band path never runs.
-        // The support merge plan (SupportMergePlan.cpp) builds its fixed ladders through the same helper, so a
-        // support slab only ever ends on a band top the walls of that nozzle use.
-        std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops);
+        // Edge: layer 0 is the bed contact and prints as sliced (a fixed-grid event below), and the ladder starts on
+        // layer 1. Owner go 2026-12-02: a nozzle that prints on layer 0 when that layer is too thin for it instead
+        // prints a bed slab of about half its diameter (adaptive_first_slab_top()), Bambu's first band anchored at
+        // the object base; the ladder starts above it. The slab takes the first layer settings
+        // (LayerRegion::bed_slab()). The support merge plan (SupportMergePlan.cpp) builds its fixed ladders through
+        // the same helper, so a support slab only ever ends on a band top the walls of that nozzle use.
+        const size_t first_slab_top = has_material[0] && this->bed_slab_allowed() ?
+            adaptive_first_slab_top(layer_heights, nozzle, range) : 0;
+        std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops, first_slab_top);
 
         std::vector<AdaptiveLayerBand> live_bands;
         std::vector<unsigned char>     covered(layer_count, 0);
         covered[0] = 1;
-        if (has_material[0])
+        if (has_material[0] && first_slab_top == 0)
             events.push_back({ region_id, nozzle, range, { 0, 0, layer_heights[0] }, 0, false });
         for (const AdaptiveLayerBand &band : bands) {
             AdaptiveLayerBand live = band;

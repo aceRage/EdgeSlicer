@@ -220,7 +220,7 @@ static void expand_slabs(SupportMergePlan &plan, const std::vector<std::vector<i
 //   * each candidate's window is the per-nozzle clamp adaptive_layer_height_range_for_nozzle(), widened by
 //     adaptive_ladder_height_range() exactly as the walls' is, and its band size walks into that window (the
 //     four-argument adaptive_layer_band_size());
-//   * the ladders come from build_adaptive_layer_ladder(), so layer 0 is never part of a slab;
+//   * the ladders come from build_adaptive_layer_ladder(): layer 0 is part of a slab only as a nozzle's bed slab;
 //   * the "whatever the object prints with" fallback collects the object's region filaments, not its model
 //     volumes' extruders (Edge has no GlobalFeatureFilaments), and the per-layer extruded filaments use the raw
 //     region ids (ToolOrdering's mixed-filament resolution is not applied, as Bambu does not apply its override).
@@ -275,10 +275,13 @@ SupportMergePlan make_support_merge_plan(const PrintObject &object)
                                                            candidate.window.max_height);
         return candidate;
     };
-    auto ensure_fixed_grid = [&plan](const SupportMergePlan::Candidate &candidate) {
+    // Owner go 2026-12-02 (D3): support printed by a nozzle too coarse for the first layer gets the bed slab its walls get.
+    const bool bed_slab = object.bed_slab_allowed();
+    auto ensure_fixed_grid = [&plan, bed_slab](const SupportMergePlan::Candidate &candidate) {
         if (candidate.band_size > 1 && plan.fixed_bands_per_filament.find(candidate.filament_id) == plan.fixed_bands_per_filament.end())
             plan.fixed_bands_per_filament.emplace(candidate.filament_id,
-                build_adaptive_layer_ladder(plan.layer_heights, candidate.band_size, candidate.window));
+                build_adaptive_layer_ladder(plan.layer_heights, candidate.band_size, candidate.window, {},
+                                            bed_slab ? adaptive_first_slab_top(plan.layer_heights, candidate.nozzle_diameter, candidate.window) : 0));
     };
     auto add_candidate = [&](std::vector<SupportMergePlan::Candidate> &candidates, int filament_id, bool allow_soluble) {
         if (filament_id <= 0 || (! allow_soluble && is_soluble(filament_id)))
