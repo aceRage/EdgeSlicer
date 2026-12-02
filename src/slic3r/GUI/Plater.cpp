@@ -4239,6 +4239,8 @@ Sidebar::Sidebar(Plater *parent)
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(p->scrolled, 1, wxEXPAND);
     SetSizer(sizer);
+    // The filament list's height from the start: a project tab opened with "+" never reaches on_filaments_change().
+    update_filament_list_height();
 }
 
 Sidebar::~Sidebar() {}
@@ -4287,8 +4289,9 @@ void Sidebar::attach_params_panel()
         else
             m_scrolled_sizer->Add(params, 3, wxEXPAND);
     }
-    m_scrolled_sizer->Layout();
-    Layout();
+    // Every project tab switch lands here: the tab's filament list is sized again and its section laid out, whatever changed
+    // while the tab was hidden (it may have been built or loaded while another tab was on screen).
+    update_filament_list_height();
 }
 
 void Sidebar::create_printer_preset()
@@ -5048,6 +5051,8 @@ void Sidebar::msw_rescale()
     p->btn_reslice     ->SetMinSize(wxSize(-1, scaled_height));
 #endif
     p->scrolled->Layout();
+    // The filament rows' pixel height changed with the DPI: the list's cached height follows.
+    update_filament_list_height();
 
     p->searcher.dlg_msw_rescale();
 }
@@ -5175,8 +5180,7 @@ void Sidebar::update_filament_nozzle_summary()
     const bool show = !text.empty();
     if (p->filament_nozzle_summary->IsShown() != show || show) {
         p->filament_nozzle_summary->Show(show);
-        p->m_panel_filament_content->Layout();
-        Layout();
+        update_filament_list_height();
     }
     update_filament_tool_buttons();
 }
@@ -5576,10 +5580,8 @@ void Sidebar::update_filament_tool_buttons()
             changed = true;
         }
     }
-    if (changed) {
-        p->m_panel_filament_content->Layout();
-        Layout();
-    }
+    if (changed)
+        update_filament_list_height();
     // The strip's used state and dots follow the filament assignment.
     request_nozzle_strip_refresh();
 }
@@ -6058,18 +6060,7 @@ void Sidebar::on_filaments_change(size_t num_filaments)
         update_dynamic_filament_list();
         update_mixed_filament_panel(sync_manager);
 
-        // Recalc scrolled filament window height (max 3 rows, matches color mix)
-        if (p->m_scrolled_filaments && p->m_panel_scrolled_filament_content) {
-            p->m_panel_scrolled_filament_content->Layout();
-            const wxSize content_best = p->m_panel_scrolled_filament_content->GetBestSize();
-            const int row_count = ((int)num_filaments + 1) / 2; // 2-column grid
-            const int desired_h = row_count > 3
-                ? (content_best.GetHeight() * 3) / std::max(1, row_count)
-                : content_best.GetHeight();
-            p->m_scrolled_filaments->SetMinSize({-1, desired_h});
-            p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
-        }
-        Layout();
+        update_filament_list_height();
         return;
     }
 
@@ -6118,19 +6109,7 @@ void Sidebar::on_filaments_change(size_t num_filaments)
         }
     }
 
-    // Recalc scrolled filament window height (max 3 rows, matches color mix)
-    if (p->m_scrolled_filaments && p->m_panel_scrolled_filament_content) {
-        p->m_panel_scrolled_filament_content->Layout();
-        const wxSize content_best = p->m_panel_scrolled_filament_content->GetBestSize();
-        const int row_count = ((int)num_filaments + 1) / 2; // 2-column grid
-        const int desired_h = row_count > 3
-            ? (content_best.GetHeight() / std::max(1, row_count)) * 3
-            : content_best.GetHeight();
-        p->m_scrolled_filaments->SetMinSize({-1, desired_h});
-        p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
-    }
-
-    Layout();
+    update_filament_list_height();
     wxWeakRef<Sidebar> weak_this(this);
     wxTheApp->CallAfter([weak_this]() {
         Sidebar* sidebar = weak_this.get();
@@ -8590,6 +8569,9 @@ void Sidebar::update_color_mix_panel()
     p->m_panel_color_mix_title->Show(show);
     p->m_scrolled_color_mix->Show(show);
     if (!show) {
+        // The Color Mixing header went away (fewer than two filaments): the section is shorter.
+        if (m_scrolled_sizer != nullptr)
+            m_scrolled_sizer->Layout();
         return;
     }
 
@@ -10161,6 +10143,33 @@ void Sidebar::add_filament() {
     scroll_filament_area_to_bottom();
 }
 
+void Sidebar::update_filament_list_height()
+{
+    if (p->m_scrolled_filaments == nullptr || p->m_panel_scrolled_filament_content == nullptr)
+        return;
+    // Owner report 2026-12-02: one project tab showed a sliver of its first filament row, with Color Mixing and the Process
+    // bar where the rest of the list belongs. Two causes, both fixed by sizing the list in this one place:
+    //  - The list's min height was only ever set by on_filaments_change() / on_filaments_delete(). A wxScrolledWindow without
+    //    one reports a best height of about a scroll bar, and a project tab started with "+" never runs either of them.
+    //  - Sidebar::Layout() does not reach the rows: the sidebar's scrolled area keeps its size, so wx does not lay it out
+    //    again, and the filament section kept its old height.
+    p->m_panel_scrolled_filament_content->Layout();
+    const int content_h = p->m_panel_scrolled_filament_content->GetBestSize().GetHeight();
+    const int row_count = std::max(1, (int(p->combos_filament.size()) + 1) / 2); // 2-column grid
+    // Up to three rows show, more scroll (matches the Color Mixing list).
+    const int desired_h = row_count > 3 ? (content_h / row_count) * 3 : content_h;
+    p->m_scrolled_filaments->SetMinSize({-1, desired_h});
+    p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
+    p->m_scrolled_filaments->FitInside();
+    // The scrolled area first (it gives the section its new height), then the section itself: a panel whose size did not
+    // change is not laid out by its parent.
+    if (m_scrolled_sizer != nullptr)
+        m_scrolled_sizer->Layout();
+    if (p->m_panel_filament_content != nullptr)
+        p->m_panel_filament_content->Layout();
+    Layout();
+}
+
 void Sidebar::scroll_filament_area_to_bottom()
 {
     auto* sw = p->m_scrolled_filaments;
@@ -10238,19 +10247,7 @@ void Sidebar::on_filaments_delete(size_t filament_id)
         p->combos_filament[idx]->update();
     }
 
-    // Recalc scrolled filament window height (max 3 rows)
-    if (p->m_scrolled_filaments && p->m_panel_scrolled_filament_content) {
-        p->m_panel_scrolled_filament_content->Layout();
-        const wxSize content_best = p->m_panel_scrolled_filament_content->GetBestSize();
-        const int row_count = ((int)p->combos_filament.size() + 1) / 2;
-        const int desired_h = row_count > 3
-            ? (content_best.GetHeight() / std::max(1, row_count)) * 3
-            : content_best.GetHeight();
-        p->m_scrolled_filaments->SetMinSize({-1, desired_h});
-        p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
-    }
-
-    Layout();
+    update_filament_list_height();
     wxWeakRef<Sidebar> weak_this(this);
     wxTheApp->CallAfter([weak_this]() {
         Sidebar* sidebar = weak_this.get();
@@ -11249,6 +11246,7 @@ void Sidebar::sync_ams_list()
     // Expand filament list
     p->m_panel_filament_content->SetMaxSize({-1, -1});
     p->update_section_chevrons();
+    update_filament_list_height();
     if (!snapshot_as_of.empty())
         wxGetApp().plater()->get_notification_manager()->push_notification(
             NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
