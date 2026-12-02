@@ -590,7 +590,9 @@ std::unique_lock<std::recursive_mutex> lock_child_request(bool& active)
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
 {
     // A message box waits on the person, not on EdgeSlicer.
-    return call_host(method, args, method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms);
+    // An import waits on the person too (the import question, then the load).
+    const bool waits_on_person = method == "host.ui.message" || method == "host.plater.import_files";
+    return call_host(method, args, waits_on_person ? k_blocking_ui_timeout_ms : k_default_timeout_ms);
 }
 
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args, int timeout)

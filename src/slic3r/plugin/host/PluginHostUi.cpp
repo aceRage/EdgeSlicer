@@ -1508,6 +1508,8 @@ std::string PluginHostUi::path_visible_to_plugin(const std::string& plugin_key, 
     return project_path_for(plugin_key, path);
 }
 
+bool PluginHostUi::is_plugin_window(const wxWindow* window) { return dynamic_cast<const PluginHtmlWindow*>(window) != nullptr; }
+
 bool PluginHostUi::is_bridge_method(const std::string& method)
 {
     static const char* const k_methods[] = {"host.ui.message",  "host.ui.create_window", "host.ui.create_dock_panel",

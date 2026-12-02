@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+class wxWindow;
+
 namespace Slic3r {
 
 // When a plugin page goes into its web view, and where a hosted page may navigate. wx-free so it
@@ -71,6 +73,8 @@ public:
     // call; each argument is checked (types, lengths, enums, the window belongs to the caller).
     // Never throws.
     static bool                   is_bridge_method(const std::string& method);
+    // True for a plugin's own HTML window or dialog (an import question may stack on it).
+    static bool                   is_plugin_window(const wxWindow* window);
     // `path` when the hosted plugin may see it (its grants cover it and it is no secret store),
     // else "". Used for the project path and for the paths in model / preset snapshots.
     static std::string            path_visible_to_plugin(const std::string& plugin_key, const std::string& path);

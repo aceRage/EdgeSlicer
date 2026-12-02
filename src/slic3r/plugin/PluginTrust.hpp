@@ -60,6 +60,9 @@ struct TrustStore
     std::vector<LanDecision>         lan;
     // Owner 2026-12-01 (localhost relay): services on this computer, same shape as lan.
     std::vector<LanDecision>         localhost;
+    // Plugin imports (tests/design_plugin_downloads.md D5): "Always allow imports from this
+    // plugin", per plugin and version, same shape as lan ("imports" in trust.json).
+    std::vector<LanDecision>         imports;
     bool                             user_file_corrupt{false};
 };
 
@@ -169,8 +172,16 @@ LanAccess localhost_access(const std::string& plugin_key, const std::string& ver
 bool      set_localhost_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
 bool      clear_localhost_access(const std::string& plugin_key, std::string& error);
 
-// The two network decisions share one implementation.
-enum class NetworkScope { Lan, Localhost };
+// Plugin imports (D5): Allowed after "Always allow imports from this plugin", Denied after
+// "Revoke import access" on the card (refused without a dialog until allowed again there),
+// Unknown otherwise (a dialog every time). Per plugin and version, like the LAN decision.
+LanAccess import_access(const std::string& plugin_key, const std::string& version);
+bool      set_import_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
+bool      clear_import_access(const std::string& plugin_key, std::string& error);
+
+// The per-plugin decisions share one implementation (Imports is not a network scope; it only
+// shares the storage shape).
+enum class NetworkScope { Lan, Localhost, Imports };
 LanAccess network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version);
 bool      set_network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
 bool      clear_network_access(NetworkScope scope, const std::string& plugin_key, std::string& error);

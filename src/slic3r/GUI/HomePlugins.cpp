@@ -73,6 +73,11 @@ static HomeTab::PluginView view_of(PluginManager& mgr, const PluginDescriptor& d
     case plugin_trust::LanAccess::Denied: v.localhost_access = "denied"; break;
     case plugin_trust::LanAccess::Unknown: break;
     }
+    switch (plugin_trust::import_access(d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.import_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.import_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
     v.types            = d.display_types;
 
     if (v.loaded) {
@@ -211,6 +216,9 @@ bool HomePlugins::handle(const json& msg)
     } else if (command == "plugin_localhost_allow" || command == "plugin_localhost_revoke") {
         if (listed(key))
             set_localhost_access(key, command == "plugin_localhost_allow");
+    } else if (command == "plugin_import_revoke" || command == "plugin_import_ask") {
+        if (listed(key))
+            set_import_access(key, command == "plugin_import_revoke");
     }
     else if (is_inspector_home_command(command)) {
         if (!listed(key))
@@ -403,6 +411,26 @@ void HomePlugins::set_network_access(bool localhost, const std::string& key, boo
     else
         notice(allowed ? _u8L("The plugin may now talk to devices on your local network.")
                        : _u8L("Local network access was revoked. The plugin's helper was stopped."));
+    send_state();
+}
+
+void HomePlugins::set_import_access(const std::string& key, bool revoke)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
+        send_state();
+        return;
+    }
+    // Revoke stores Denied: import_files is refused without a question until "Ask before
+    // imports" clears it (no single click turns "always allow" back on).
+    std::string error;
+    const bool  saved = revoke ? plugin_trust::set_import_access(key, descriptor.version, false, error) :
+                                 plugin_trust::clear_import_access(key, error);
+    if (!saved)
+        notice(error.empty() ? _u8L("The import setting could not be saved.") : error, true);
+    else
+        notice(revoke ? _u8L("Imports from this plugin are turned off.") :
+                        _u8L("EdgeSlicer will ask before each import from this plugin."));
     send_state();
 }
 
