@@ -517,12 +517,13 @@ void ProjectStrip::new_project()
         m_sessions.select(id);
         // On the printer of the project it was started from, without that project's unsaved preset edits (they stay with it).
         fresh->new_project(true, false, from_u8(name));
-        // A new tab's sidebar is built with one filament row, and starting a project does not run on_filaments_change():
-        // the rows follow the filaments it starts with, as a project load and startup do.
+        // A new tab's sidebar is built with one filament row, and starting a project does not run on_filaments_change(): if
+        // the project starts with a different number of filaments, the sidebar's rows follow. The Sidebar's own pass only:
+        // the Plater's one can ask about auto-generated gradients, which a "+" click must not.
         if (PresetBundle *bundle = wxGetApp().preset_bundle;
             bundle != nullptr && !bundle->filament_presets.empty() &&
             fresh->sidebar().combos_filament().size() != bundle->filament_presets.size())
-            fresh->on_filaments_change(bundle->filament_presets.size());
+            fresh->sidebar().on_filaments_change(bundle->filament_presets.size());
     }
     if (ProjectSlot *slot = m_sessions.find(id))
         slot->main_tab = int(MainTabs::Editor3D);
