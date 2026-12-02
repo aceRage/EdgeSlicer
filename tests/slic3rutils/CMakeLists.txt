@@ -202,6 +202,7 @@ add_executable(${_TEST_NAME}_tests
     u1_local_first_tests.cpp
     u1_moonraker_probe_tests.cpp
     u1_ws_route_tests.cpp
+    status_resubscribe_tests.cpp
     multiace_send_tests.cpp
     multiace_loadout_tests.cpp
     multiace_device_tests.cpp
