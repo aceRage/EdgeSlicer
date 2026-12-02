@@ -368,6 +368,23 @@ public:
 	{
 	    plan_toolchange(z_par, layer_height_par, old_tool, new_tool, wipe_volume, prime_volume, NozzleChangePlan());
 	}
+    // Edge (tests/design_tower_only_flush.md): flush into the tower instead of the purge chute. The tower purges
+    // prime_volume + flush_volume for this change (design D2), and the change keeps at the chute only what the tower does
+    // not lay (tool_change_new() measures it). A change that adds no plan (a tower too narrow to plan) keeps nothing either:
+    // set_flush_into_tower()'s fallback then gives the chute the whole flush.
+    void plan_toolchange_flush(float z_par, float layer_height_par, unsigned int old_tool, unsigned int new_tool, float prime_volume,
+                               float flush_volume, const NozzleChangePlan &nozzle_change);
+    // Turns the mode on; flush_fallback[old][new] (the flush matrix times the multiplier) is the chute flush of a change the
+    // tower never planned.
+    void set_flush_into_tower(std::vector<std::vector<float>> flush_fallback)
+    {
+        m_flush_into_tower = true;
+        m_flush_fallback   = std::move(flush_fallback);
+    }
+    bool flush_into_tower() const { return m_flush_into_tower; }
+    // What a change whose flush moved to the tower still purges at the chute: the part of prime + flush the tower did not
+    // lay, never more than the flush, and 0 below a cubic millimetre (float noise; GCode raises any purge to 100 mm3).
+    static float chute_flush_remainder(float prime_volume, float flush_volume, float laid_volume);
     // Bambu Studio 2.9.1 (set_toolchange): path length of the ramming lines old_tool lays before a nozzle change
     // (filament_change_length(_nc) over a ramming line's extrusion per mm), and the depth whole lines of it take
     // in a tower of this width. Public for the tests.
@@ -659,6 +676,13 @@ private:
     // Bambu Studio 2.9.1 prime_tower_line_width; 0 = the nozzle diameter x Width_To_Nozzle_Ratio.
     float        m_tower_line_width          = 0.f;
     unsigned int m_tower_travel_acceleration = 0;
+    // Edge: flush into the tower (set_flush_into_tower()).
+    bool                            m_flush_into_tower = false;
+    std::vector<std::vector<float>> m_flush_fallback;
+    float                           flush_fallback(size_t old_tool, size_t new_tool) const
+    {
+        return old_tool < m_flush_fallback.size() && new_tool < m_flush_fallback[old_tool].size() ? m_flush_fallback[old_tool][new_tool] : 0.f;
+    }
     unsigned int writer_tower_acceleration() const { return is_first_layer() ? 0 : m_tower_acceleration; }
 public:
     // Travel acceleration between the tower's extrusions when prime_tower_acceleration is set.
@@ -896,6 +920,10 @@ private:
             NozzleChangePlan nozzle_change;
             float nozzle_change_length = 0.f; // mm of ramming path
             float nozzle_change_depth  = 0.f;
+            // Edge (plan_toolchange_flush()): the flush moved onto the tower (0: none) and the prime volume in front of it.
+            // wipe_volume starts as their sum; the first-layer re-plan may change wipe_volume, never these.
+            float tower_flush_volume = 0.f;
+            float tower_prime_volume = 0.f;
             ToolChange(size_t old, size_t newtool, float depth=0.f, float ramming_depth=0.f, float fwl=0.f, float wv=0.f, float wl = 0, float pv = 0)
 				: old_tool{ old }, new_tool{ newtool }, required_depth{ depth }, ramming_depth{ ramming_depth }, first_wipe_line{ fwl }, wipe_volume{ wv }, wipe_length{ wl }, purge_volume{ pv } {}
 		};

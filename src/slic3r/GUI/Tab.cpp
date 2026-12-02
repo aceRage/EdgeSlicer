@@ -4129,6 +4129,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("wipe_tower_material_blocks", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_extra_flow", "multimaterial_settings_prime_tower#extra-flow-for-purge");
         optgroup->append_single_option_line("wipe_tower_max_purge_speed", "multimaterial_settings_prime_tower#maximum-wipe-tower-print-speed");
+        // Edge (tests/design_tower_only_flush.md): the chute flush on the tower; X1 / P1 family only (ConfigManipulation).
+        optgroup->append_single_option_line("flush_into_prime_tower", "multimaterial_settings_prime_tower");
         // Bambu Studio 2.9.1 (Tab.cpp:3415-3419).
         optgroup->append_single_option_line("prime_tower_acceleration", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_tower_line_width", "multimaterial_settings_prime_tower");
@@ -8453,6 +8455,8 @@ if (is_marlin_flavor)
             });
         };
         optgroup->append_single_option_line("manual_filament_change", "semm#manual-filament-change");
+        // U1 multiACE (docs/wiki/U1-multiACE.md): shown for a printer with virtual tools only.
+        optgroup->append_single_option_line("multiace_purge_from_flush_volumes");
 
         optgroup = page->new_optgroup(L("Wipe tower"), "param_tower");
         optgroup->append_single_option_line("wipe_tower_type", "semm#wipe-tower-type");
@@ -9596,6 +9600,7 @@ void TabPrinter::toggle_options()
         }
         toggle_option("extruders_count", !bSEMM);
         toggle_option("manual_filament_change", bSEMM);
+        toggle_line("multiace_purge_from_flush_volumes", has_virtual_tools(*m_config));
         toggle_option("purge_in_prime_tower", bSEMM && supports_wipe_tower_2);
 
         // Orca #13703: "Tool change on wipe tower" only makes sense for multi-extruder (multi-toolhead) printers

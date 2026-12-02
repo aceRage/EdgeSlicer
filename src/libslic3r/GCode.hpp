@@ -13,6 +13,7 @@
 #include "GCode/FanMover.hpp"
 #include "GCode/LayerTimeSpeedSmoothingFilter.hpp"
 #include "GCode/MinLayerTimePause.hpp"
+#include "GCode/MultiAcePurge.hpp"
 #include "GCode/RetractWhenCrossingPerimeters.hpp"
 #include "GCode/SpiralVase.hpp"
 #include "GCode/ToolOrdering.hpp"
@@ -949,6 +950,8 @@ private:
     // the other extruder prints, so a change back into it has to purge THAT filament, which is what
     // Bambu Studio's switch_to_nozzle() does (GCode.cpp:8180). Key: nozzle_key_for_filament().
     std::map<int, int> m_filament_in_nozzle;
+    // U1 multiACE: the tool each head printed last, for the ACE_SET_PURGE flush lengths (GCode/MultiAcePurge.hpp).
+    MultiAcePurge::Tracker m_multiace_purge;
     // The nozzle a filament prints from: the logical nozzle id on a rack machine (H2C), else the
     // 1-based extruder from filament_map; -1 on a printer with one extruder.
     int  nozzle_key_for_filament(int filament_id) const;

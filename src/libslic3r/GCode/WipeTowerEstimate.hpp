@@ -52,11 +52,13 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
 //
 // A raft is deliberately not a reason: normalize_fdm_2 clears enable_prime_tower for a plate
 // purging one filament unless smooth timelapse or wrapping detection is on.
+// plate_tower:   false for a per-object (copy's) tower, which never takes the flush (flush_into_prime_tower, D7).
 WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase                &config,
                                                  WipeTowerType                    tower_type,
                                                  const std::vector<unsigned int> &filament_ids,
                                                  double                           layer_height,
-                                                 double                           max_object_height);
+                                                 double                           max_object_height,
+                                                 bool                             plate_tower = true);
 
 // The tower's first-layer footprint, brim included, at plate position `pos` (its front left corner,
 // wipe_tower_x / wipe_tower_y), rotated by wipe_tower_rotation_angle: the polygon Print::validate()

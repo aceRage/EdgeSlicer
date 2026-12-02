@@ -70,6 +70,8 @@ const std::vector<std::string>& excluded_tower_keys()
         "object_prime_tower",
         // Type 2 material bands: WipeTower2 only (a Bambu Lab tower always separates categories).
         "wipe_tower_material_blocks",
+        // Edge-only: moves the chute flush onto the tower (not a Bambu Studio option).
+        "flush_into_prime_tower",
     };
     return keys;
 }

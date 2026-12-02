@@ -2873,6 +2873,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     // EdgeSlicer Bed leveling tool (printer key; here for the same C1009 reason): 0 = Auto, N = tool N, read by the
     // start G-code through the bed_leveling_extruder placeholder.
     ((ConfigOptionInt,                 bed_leveling_tool))
+    // U1 multiACE: ACE_SET_PURGE flush lengths around tool changes (printer key; here for the same C1009 reason).
+    ((ConfigOptionBool,                multiace_purge_from_flush_volumes))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
@@ -3087,6 +3089,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_stagger_toolchange_start))
     // Edge: Type 2 prime tower material-category bands (tests/design_type2_tower_material_blocks.md).
     ((ConfigOptionBool,               wipe_tower_material_blocks))
+    // Edge: flush into the Type 1 prime tower instead of the purge chute (tests/design_tower_only_flush.md).
+    ((ConfigOptionBool,               flush_into_prime_tower))
     // Tower interface options (GCode/WipeTowerInterface.hpp), each off by default.
     ((ConfigOptionBool,               wipe_tower_interface_temp))
     ((ConfigOptionBool,               wipe_tower_interface_run_in))
@@ -3404,6 +3408,11 @@ bool has_nozzle_rack(const PrintConfig &config);
 // and needs no flush. True when the printer sets the key, or for a single extruder with a rack
 // (extruder_max_nozzle_count > 1), which also covers projects saved before the key was read.
 bool hotend_as_extruder(const PrintConfig &config);
+// Edge (tests/design_tower_only_flush.md): the printers whose filament-change flush is plain G-code behind
+// {if flush_length_N > 1} and can move to the prime tower: X1, X1 Carbon, X1E, P1P, P1S (exact printer_model).
+bool flush_into_prime_tower_supported(const std::string &printer_model);
+// flush_into_prime_tower is on and the printer is one of those.
+bool flush_into_prime_tower_active(const ConfigBase &config);
 
 // Mixed nozzle sizes (Phase 1): map a 1-based FILAMENT index to the 0-based PHYSICAL extruder
 // (nozzle) that filament prints through. nozzle_diameter, min_layer_height / max_layer_height and
