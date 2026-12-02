@@ -10770,6 +10770,41 @@ LayerResult GCode::process_layer(const Print& print,
         if (by_extruder.find(extruder_id) == by_extruder.end())
             gcode += emit_chosen_filament_brims(nullptr);
 
+        // Mixed first slab (review S1, owner D2): an object whose bed contact is a slab extruded on a later layer has
+        // nothing on the first layers, so no pass visits it there and its brim and per-object skirt were never printed.
+        // The layer's first filament prints them. Only plates with a bed slab.
+        if (! m_bed_slab_top_z.empty() && extruder_id == layer_extruders.front() && (first_layer || layer_tools.has_skirt)) {
+            const Vec2d saved_origin = m_origin;
+            for (size_t layer_to_print_idx = 0; layer_to_print_idx < layers.size(); ++ layer_to_print_idx) {
+                const LayerToPrint &ltp    = layers[layer_to_print_idx];
+                const PrintObject  *object = ltp.original_object;
+                if (object == nullptr || ltp.layer() == nullptr)
+                    continue;
+                const bool visited = std::any_of(by_extruder.begin(), by_extruder.end(), [layer_to_print_idx](const auto &entry) {
+                    if (layer_to_print_idx >= entry.second.size())
+                        return false;
+                    const ObjectByExtruder &obe = entry.second[layer_to_print_idx];
+                    return ! obe.islands.empty() || (obe.support != nullptr && ! obe.support->empty());
+                });
+                if (visited)
+                    continue;
+                const size_t i_begin = single_object_instance_idx == size_t(-1) ? 0 : single_object_instance_idx;
+                const size_t i_end   = single_object_instance_idx == size_t(-1) ? object->instances().size() : single_object_instance_idx + 1;
+                for (size_t i = i_begin; i < i_end && i < object->instances().size(); ++ i) {
+                    m_config.apply(print.default_region_config());
+                    m_config.apply(object->config(), true);
+                    m_layer                  = ltp.layer();
+                    m_object_layer_over_raft = false;
+                    gcode += generate_object_skirt_group(print, *object, i, layer_tools, layer, extruder_id);
+                    if (object->config().brim_filament_id.value <= 0) {
+                        gcode += generate_object_brim(print, *object, i, first_layer, true, extruder_id);
+                        gcode += generate_object_brim(print, *object, i, first_layer, false, extruder_id);
+                    }
+                }
+            }
+            this->set_origin(saved_origin);
+        }
+
         // Chameleon P2.1: print this extruder's matched support-interface AND matched
         // base partitions - interface_by_extruder (T1 storage) now holds BOTH roles (v2.1
         // Task 3: Print.cpp's chameleon_assign_support_interfaces calls
