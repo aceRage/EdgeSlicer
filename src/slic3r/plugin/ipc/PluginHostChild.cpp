@@ -812,7 +812,8 @@ int run_child(Channel& channel)
             break;
         }
         const std::string type = msg.value("type", std::string());
-        child_diag("request " + type);
+        if (type != k_type_event && type != k_type_ui_event) // those can come many times a second
+            child_diag("request " + type);
         // A slow request is named in the helper log (time from receipt to reply).
         struct SlowRequestNote
         {
