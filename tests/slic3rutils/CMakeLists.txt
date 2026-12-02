@@ -47,6 +47,7 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_layer_api.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_host_app_rpc.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_picker_pages.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lan_access.cpp>
     camera_module_tests.cpp
     plugin_load_diagnostics_tests.cpp
     device_model_code_tests.cpp

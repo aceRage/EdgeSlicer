@@ -734,6 +734,9 @@ void HomePanel::send_init()
     s["in_process_pipeline"]  = _u8L("Early slicing steps run unsandboxed in-process");
     s["running_unsandboxed"]  = _u8L("Running unsandboxed");
     s["revoke_unsandboxed"]   = _u8L("Revoke unsandboxed run");
+    s["lan_allowed"]          = _u8L("Local network allowed");
+    s["lan_allow"]            = _u8L("Allow local network access");
+    s["lan_revoke"]           = _u8L("Revoke local network access");
     s["host_fallback"]        = _u8L("The plugin helper (edge-plugin-host) is missing or not signed, so plugins do not run. Reinstall EdgeSlicer.");
     s["plugin_deleted"]       = _u8L("Plugin deleted.");
 #endif
