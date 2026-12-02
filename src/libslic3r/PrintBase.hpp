@@ -203,7 +203,10 @@ public:
         SlicingBedLevelingToolIgnored,
         // Wipe tower Type 1 with a wipe tower, but the printer's change filament G-code never reads flush_length
         // (GCode/RequiredPlaceholders.hpp). Own id.
-        SlicingTowerType1NoFlushLength
+        SlicingTowerType1NoFlushLength,
+        // Flush into prime tower (tests/design_tower_only_flush.md, D8): the plate tower that holds the flush covers more
+        // than tower_flush_large_share() of the bed. Raised in psWipeTower; appended, own id.
+        SlicingTowerFlushLarge
     };
 
     typedef size_t TimeStamp;
