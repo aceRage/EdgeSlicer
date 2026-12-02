@@ -2704,8 +2704,9 @@ wxWindow* PreferencesDialog::create_page_slicing()
         50, "warn_low_memory_slicing"));
     add_row(sec, create_item_checkbox(_L("Run post-processing after slicing (the preview shows the result)"), row(sec),
         _L("Run the process's post-processing scripts and post-processing plugins right after each slice, on the plate's G-code, "
-           "so the preview, its time and filament estimates, and every export, upload or sliced 3MF show exactly what the "
-           "scripts made. The export then uses that G-code as it is and does not run the scripts again.\n"
+           "so the preview's toolpaths and G-code view, and every export, upload or sliced 3MF, show exactly what the "
+           "scripts made (the time and filament estimates stay those of the slice). The export then uses that G-code as it "
+           "is and does not run the scripts again.\n"
            "At slice time the scripts see SLIC3R_PP_HOST=File and, as SLIC3R_PP_OUTPUT_NAME, the default export file name "
            "in a temporary folder (the real folder and a print host are not known yet). A file name a script asks for "
            "(the .output_name file) is applied when you export or upload.\n"
