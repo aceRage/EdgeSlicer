@@ -158,6 +158,7 @@ add_executable(${_TEST_NAME}_tests
     page_server_security_tests.cpp
     login_result_page_tests.cpp
     sentry_scrub_tests.cpp
+    log_export_tests.cpp
     local_minidump_tests.cpp
     login_diagnostics_tests.cpp
     login_ticket_gate_tests.cpp
@@ -203,6 +204,7 @@ add_executable(${_TEST_NAME}_tests
     u1_local_first_tests.cpp
     u1_moonraker_probe_tests.cpp
     u1_ws_route_tests.cpp
+    status_resubscribe_tests.cpp
     multiace_send_tests.cpp
     multiace_loadout_tests.cpp
     multiace_device_tests.cpp
