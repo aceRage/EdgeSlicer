@@ -185,7 +185,12 @@ public:
     // allowed roots still shortcut. A miss with "outside allowed root" then consults the
     // sidecar the same way decide_audited_event does (fs_read vs fs_readwrite, including
     // <dir>/*), without prompting — a grant that is not already stored is denied.
+    // D9: a write that only the data_dir() global root allows (outside the plugin's storage folder
+    // and other scoped roots, its write pin and its saved fs_readwrite grants) is denied with
+    // hosted_write_outside_storage_reason(), matching what the helper's OS sandbox allows.
     AuditDecision check_hosted_path_access(const boost::filesystem::path& candidate, bool is_write);
+    // The PermissionError reason of that denial; it names orca.host.plugin.storage().
+    static const std::string& hosted_write_outside_storage_reason();
 
     // Parent handler for the helper's audit decide RPC (rpc_audit_decide): an audited event of the
     // current plugin (threading, network, a file outside the allowed roots) that its saved grants
