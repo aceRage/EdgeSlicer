@@ -304,7 +304,7 @@ The plugin post-process step is called from `run_post_process_scripts` (`GCodePo
 
 ### Errors and cancel
 
-A failing script or plugin at slice time throws `ExportError` after invalidating the export (the file may be half edited), as on Bambu printers before: the error is shown, the slicing steps stay, and the next slice re-exports. For non-Bambu printers the message adds where to turn the preference off. Cancel: the `canceled` callback is passed as before (checked before plugins; a running classic script still can't be stopped, D12 is not part of this change). A process-wide lock now serialises post-processing runs (the environment variables are process-wide); a run waiting for it gives up on cancel.
+A failing script or plugin at slice time throws `ExportError` after invalidating the export (the file may be half edited), as on Bambu printers before: the error is shown, the slicing steps stay, and the next slice re-exports. For non-Bambu printers the message adds where to turn the preference off. Cancel (D12, owner approved 2026-12-01): a classic script is polled every 50 ms with the cancel callback and, on cancel, ended with every process it started (Windows: a job object with KILL_ON_JOB_CLOSE, the process created suspended and assigned before it runs; macOS/Linux: its own process group, killed). A canceled run removes its copy and rename file; an in-place run invalidates the export. An edit during a script (stop_internal() cancels the print and waits for the worker) now ends it within about 0.1 s instead of freezing the UI. A script that finishes normally keeps any program it started on purpose (the job limit is dropped before closing; the process group is detached). Output: stdout and stderr are captured (Windows: one pipe read while waiting, PeekNamedPipe, no window; POSIX: a temp file), the last 64 KB kept, logged, and the last 4000 characters shown in the error with the exit code (Windows OEM output converted to UTF-8). Plugins: unchanged (the callback is checked before the plugin step). A process-wide lock now serialises post-processing runs (the environment variables are process-wide); a run waiting for it gives up on cancel.
 
 ### CLI
 
@@ -322,4 +322,5 @@ The CLI still never runs scripts by default. `--post-process-after-slicing` runs
 
 - Scripts and plugins now run on every slice, including auto-slice and slices started from the phone, for every non-Bambu printer with scripts. Slow or side-effecting scripts (uploads, notifications) fire more often; the preference is the way out.
 - Upload-time scripts used to see the print host's name and the upload name; with the preference on they see `File` and the default name.
-- The run lock: a hung script blocks other projects' post-processing until it ends (cancel releases a waiter, not the script).
+- The run lock: a hung script blocks other projects' post-processing until it ends or its own slice is canceled; a waiter gives up on cancel. Packing a .gcode.3mf (UI thread, no cancel callback) can wait on a background plate's script.
+- Scripts now run with no console window and stdin from NUL: a script that waits for keyboard input hangs until canceled.

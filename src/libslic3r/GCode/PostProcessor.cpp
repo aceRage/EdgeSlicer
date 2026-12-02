@@ -18,6 +18,7 @@
 #include <iostream>
 #include <new>
 #include <fstream>
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 
@@ -40,6 +41,22 @@ void Slic3r::set_gcode_post_process_plugin_fn(Slic3r::GCodePostProcessPluginFn f
     std::lock_guard<std::mutex> lock(s_gcode_post_process_plugin_mutex);
     s_gcode_post_process_plugin_fn = std::move(fn);
 }
+
+// The output (stdout and stderr) of a post-processing script: the last k_script_output_cap bytes.
+static constexpr size_t k_script_output_cap = 64 * 1024;
+struct ScriptOutput
+{
+    std::string data;
+    bool        truncated { false };
+    void append(const char *p, size_t n)
+    {
+        data.append(p, n);
+        if (data.size() > k_script_output_cap) {
+            data.erase(0, data.size() - k_script_output_cap);
+            truncated = true;
+        }
+    }
+};
 
 #ifdef WIN32
 
@@ -85,7 +102,33 @@ static void quote_argv_winapi(const std::wstring &argument, std::wstring &commma
 	}
 }
 
-static DWORD execute_process_winapi(const std::wstring &command_line)
+// EdgeSlicer (owner D12, 2026-12-01): a script runs with its stdout and stderr captured (the last
+// k_script_output_cap bytes), its console window hidden, and in a job object, so a cancel ends it and every
+// process it started. The output is read while the script runs (PeekNamedPipe in the wait loop), so a chatty
+// script never blocks on a full pipe, and a process the script leaves running in the background with the pipe
+// open never blocks the slicer either.
+static void close_handle(HANDLE &h)
+{
+	if (h != nullptr && h != INVALID_HANDLE_VALUE)
+		::CloseHandle(h);
+	h = nullptr;
+}
+
+static void drain_pipe(HANDLE pipe, ScriptOutput &output)
+{
+	char buffer[4096];
+	for (;;) {
+		DWORD available = 0;
+		if (! ::PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) || available == 0)
+			return;
+		DWORD read = 0;
+		if (! ::ReadFile(pipe, buffer, std::min<DWORD>(available, DWORD(sizeof(buffer))), &read, nullptr) || read == 0)
+			return;
+		output.append(buffer, read);
+	}
+}
+
+static DWORD execute_process_winapi(const std::wstring &command_line, ScriptOutput &output, const std::function<bool()> &canceled)
 {
     // Extract the current environment to be passed to the child process.
 	std::wstring envstr;
@@ -103,30 +146,124 @@ static DWORD execute_process_winapi(const std::wstring &command_line)
 		FreeEnvironmentStrings(env);
 	}
 
-	STARTUPINFOW startup_info;
-	memset(&startup_info, 0, sizeof(startup_info));
-	startup_info.cb			 = sizeof(STARTUPINFO);
-#if 0
-	startup_info.dwFlags	 = STARTF_USESHOWWINDOW;
-	startup_info.wShowWindow = SW_HIDE;
-#endif
+	// One pipe for stdout and stderr (the child's end inheritable), stdin from NUL.
+	SECURITY_ATTRIBUTES inheritable;
+	memset(&inheritable, 0, sizeof(inheritable));
+	inheritable.nLength        = sizeof(inheritable);
+	inheritable.bInheritHandle = TRUE;
+	HANDLE pipe_read = nullptr, pipe_write = nullptr, null_in = nullptr, job = nullptr;
 	PROCESS_INFORMATION process_info;
+	memset(&process_info, 0, sizeof(process_info));
+	LPPROC_THREAD_ATTRIBUTE_LIST attributes = nullptr;
+	auto cleanup = [&]() {
+		if (attributes != nullptr) {
+			::DeleteProcThreadAttributeList(attributes);
+			::HeapFree(::GetProcessHeap(), 0, attributes);
+			attributes = nullptr;
+		}
+		close_handle(process_info.hThread);
+		close_handle(process_info.hProcess);
+		close_handle(pipe_write);
+		close_handle(pipe_read);
+		close_handle(null_in);
+		close_handle(job);
+	};
+	auto fail = [&](const std::string &what) {
+		const DWORD err = ::GetLastError();
+		cleanup();
+		throw Slic3r::RuntimeError("Failed starting the script " + boost::nowide::narrow(command_line) + ": " + what + ", Win32 error: " + std::to_string(int(err)));
+	};
+	if (! ::CreatePipe(&pipe_read, &pipe_write, &inheritable, 64 * 1024))
+		fail("CreatePipe");
+	::SetHandleInformation(pipe_read, HANDLE_FLAG_INHERIT, 0);
+	null_in = ::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable, OPEN_EXISTING, 0, nullptr);
+	if (null_in == INVALID_HANDLE_VALUE) {
+		null_in = nullptr;
+		fail("open NUL");
+	}
+
+	// A job object that kills the script and everything it started when the job is closed on cancel.
+	job = ::CreateJobObjectW(nullptr, nullptr);
+	if (job == nullptr)
+		fail("CreateJobObject");
+	JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+	memset(&limits, 0, sizeof(limits));
+	limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+	if (! ::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+		fail("SetInformationJobObject");
+
+	// Only the two standard handles are inherited, not every inheritable handle of the slicer.
+	SIZE_T attributes_size = 0;
+	::InitializeProcThreadAttributeList(nullptr, 1, 0, &attributes_size);
+	attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(::HeapAlloc(::GetProcessHeap(), 0, attributes_size));
+	if (attributes == nullptr || ! ::InitializeProcThreadAttributeList(attributes, 1, 0, &attributes_size)) {
+		if (attributes != nullptr)
+			::HeapFree(::GetProcessHeap(), 0, attributes);
+		attributes = nullptr;
+		fail("InitializeProcThreadAttributeList");
+	}
+	HANDLE inherit[2] = { pipe_write, null_in };
+	if (! ::UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof(inherit), nullptr, nullptr))
+		fail("UpdateProcThreadAttribute");
+
+	STARTUPINFOEXW startup_info;
+	memset(&startup_info, 0, sizeof(startup_info));
+	startup_info.StartupInfo.cb         = sizeof(startup_info);
+	startup_info.StartupInfo.dwFlags    = STARTF_USESTDHANDLES;
+	startup_info.StartupInfo.hStdInput  = null_in;
+	startup_info.StartupInfo.hStdOutput = pipe_write;
+	startup_info.StartupInfo.hStdError  = pipe_write;
+	startup_info.lpAttributeList        = attributes;
+	// Suspended until it is in the job, so nothing it starts escapes the job.
 	if (! ::CreateProcessW(
-            nullptr /* lpApplicationName */, (LPWSTR)command_line.c_str(), nullptr /* lpProcessAttributes */, nullptr /* lpThreadAttributes */, false /* bInheritHandles */,
-			CREATE_UNICODE_ENVIRONMENT /* | CREATE_NEW_CONSOLE */ /* dwCreationFlags */, (LPVOID)envstr.c_str(), nullptr /* lpCurrentDirectory */, &startup_info, &process_info))
-		throw Slic3r::RuntimeError(std::string("Failed starting the script ") + boost::nowide::narrow(command_line) + ", Win32 error: " + std::to_string(int(::GetLastError())));
-	::WaitForSingleObject(process_info.hProcess, INFINITE);
+            nullptr /* lpApplicationName */, (LPWSTR)command_line.c_str(), nullptr /* lpProcessAttributes */, nullptr /* lpThreadAttributes */, TRUE /* bInheritHandles */,
+			CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, (LPVOID)envstr.c_str(), nullptr /* lpCurrentDirectory */,
+			&startup_info.StartupInfo, &process_info))
+		fail("CreateProcess");
+	if (! ::AssignProcessToJobObject(job, process_info.hProcess)) {
+		// Should not happen on Windows 8 and later (nested jobs); a cancel then ends the script process only.
+		BOOST_LOG_TRIVIAL(warning) << "Post-processing script not in a job object, Win32 error " << ::GetLastError();
+		close_handle(job);
+	}
+	::ResumeThread(process_info.hThread);
+	// The child has its copies; close ours, so the pipe ends when the script (and what it started) closes it.
+	close_handle(pipe_write);
+	close_handle(null_in);
+
+	for (;;) {
+		const DWORD wait = ::WaitForSingleObject(process_info.hProcess, 50);
+		drain_pipe(pipe_read, output);
+		if (wait == WAIT_OBJECT_0)
+			break;
+		if (canceled && canceled()) {
+			// Kill the script and every process it started, then hand the cancel on.
+			if (job != nullptr)
+				::TerminateJobObject(job, 1);
+			else
+				::TerminateProcess(process_info.hProcess, 1);
+			::WaitForSingleObject(process_info.hProcess, 5000);
+			drain_pipe(pipe_read, output);
+			BOOST_LOG_TRIVIAL(info) << "Post-processing script canceled: " << boost::nowide::narrow(command_line);
+			cleanup();
+			throw Slic3r::CanceledException();
+		}
+	}
 	ULONG rc = 0;
 	::GetExitCodeProcess(process_info.hProcess, &rc);
-	::CloseHandle(process_info.hThread);
-	::CloseHandle(process_info.hProcess);
+	// A finished script may have started a program on purpose (an uploader, a viewer): closing the job must not
+	// kill it, so drop KILL_ON_JOB_CLOSE first.
+	if (job != nullptr) {
+		limits.BasicLimitInformation.LimitFlags = 0;
+		::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+	}
+	cleanup();
 	return rc;
 }
 
 // Run the script. If it is a perl script, run it through the bundled perl interpreter.
 // If it is a batch file, run it through the cmd.exe.
 // Otherwise run it directly.
-static int run_script(const std::string &script, const std::string &gcode, std::string &/*std_err*/)
+static int run_script(const std::string &script, const std::string &gcode, ScriptOutput &output, const std::function<bool()> &canceled)
 {
     // Unpack the argument list provided by the user.
     int     nArgs;
@@ -166,7 +303,7 @@ static int run_script(const std::string &script, const std::string &gcode, std::
     }
     LocalFree(szArglist);
 	quote_argv_winapi(boost::nowide::widen(gcode), command_line);
-    return (int)execute_process_winapi(command_line);
+    return (int)execute_process_winapi(command_line, output, canceled);
 }
 
 #else
@@ -175,10 +312,14 @@ static int run_script(const std::string &script, const std::string &gcode, std::
 #include <cstdlib>   // getenv()
 #include <sstream>
 #include <boost/process.hpp>
+#include <thread>
 
 namespace process = boost::process;
 
-static int run_script(const std::string &script, const std::string &gcode, std::string &std_err)
+// EdgeSlicer (owner D12, 2026-12-01): the script runs in its own process group with stdout and stderr going to a
+// temp file (no pipe a background process could keep open), polled for its end; a cancel kills the whole group.
+// The last k_script_output_cap bytes of its output are kept.
+static int run_script(const std::string &script, const std::string &gcode, ScriptOutput &output, const std::function<bool()> &canceled)
 {
     // Try to obtain user's default shell
     const char *shell = ::getenv("SHELL");
@@ -195,22 +336,82 @@ static int run_script(const std::string &script, const std::string &gcode, std::
 
     BOOST_LOG_TRIVIAL(debug) << boost::format("Executing script, shell: %1%, command: %2%") % shell % command;
 
-    process::ipstream istd_err;
-    process::child child(shell, "-c", command, process::std_err > istd_err);
+    const boost::filesystem::path log_path = boost::filesystem::temp_directory_path() /
+        boost::filesystem::unique_path("edgeslicer_pp_%%%%-%%%%-%%%%.log");
+    auto read_log = [&log_path, &output]() {
+        boost::system::error_code ec;
+        const uintmax_t size = boost::filesystem::file_size(log_path, ec);
+        if (ec)
+            return;
+        boost::nowide::ifstream in(log_path.string().c_str(), std::ios::binary);
+        if (size > k_script_output_cap) {
+            in.seekg(std::streamoff(size - k_script_output_cap));
+            output.truncated = true;
+        }
+        std::string tail((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        output.append(tail.data(), tail.size());
+    };
+    auto remove_log = [&log_path]() {
+        boost::system::error_code ec;
+        boost::filesystem::remove(log_path, ec);
+    };
 
-    std_err.clear();
-    std::string line;
-
-    while (child.running() && std::getline(istd_err, line)) {
-        std_err.append(line);
-        std_err.push_back('\n');
+    process::group  group;
+    process::child  child(shell, "-c", command, process::std_in < process::null,
+                          (process::std_out & process::std_err) > log_path, group);
+    while (child.running()) {
+        if (canceled && canceled()) {
+            // Kill the script and every process it started, then hand the cancel on.
+            std::error_code ec;
+            group.terminate(ec);
+            child.wait(ec);
+            read_log();
+            remove_log();
+            BOOST_LOG_TRIVIAL(info) << "Post-processing script canceled: " << command;
+            throw Slic3r::CanceledException();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-
     child.wait();
+    // A finished script may have started a program on purpose; the group is detached, not killed.
+    group.detach();
+    read_log();
+    remove_log();
     return child.exit_code();
 }
 
 #endif
+
+// A script's output for the error dialog and the log: valid UTF-8 (Windows console programs write in the OEM
+// code page), surrounding blank lines trimmed, and at most max_chars from the end (the error is usually last).
+static std::string script_output_text(const ScriptOutput &output, size_t max_chars)
+{
+    std::string text = output.data;
+#ifdef WIN32
+    if (! text.empty() && ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0) == 0) {
+        const int wlen = ::MultiByteToWideChar(CP_OEMCP, 0, text.data(), int(text.size()), nullptr, 0);
+        std::wstring wide(size_t(std::max(wlen, 0)), L'\0');
+        if (wlen > 0)
+            ::MultiByteToWideChar(CP_OEMCP, 0, text.data(), int(text.size()), wide.data(), wlen);
+        text = boost::nowide::narrow(wide);
+    }
+#endif
+    boost::replace_all(text, "\r\n", "\n");
+    boost::trim(text);
+    bool cut = output.truncated;
+    if (text.size() > max_chars) {
+        size_t start = text.size() - max_chars;
+        // Not in the middle of a UTF-8 sequence, and at a line start when one is near.
+        while (start < text.size() && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80)
+            ++start;
+        const size_t nl = text.find('\n', start);
+        if (nl != std::string::npos && nl - start < 200)
+            start = nl + 1;
+        text = text.substr(start);
+        cut = true;
+    }
+    return cut ? "...\n" + text : text;
+}
 
 namespace Slic3r {
 
@@ -337,9 +538,17 @@ static bool run_post_process_scripts_impl(std::string &src_path, bool make_copy,
                     boost::trim(script);
                     if (script.empty())
                         continue;
+                    if (canceled && canceled())
+                        throw CanceledException();
                     BOOST_LOG_TRIVIAL(info) << "Executing script " << script << " on file " << path;
-                    std::string std_err;
-                    const int result = run_script(script, gcode_file.string(), std_err);
+                    // A cancel ends the script and its children and throws CanceledException (the copy and the
+                    // rename file are removed below; the caller of an in-place run invalidates the export).
+                    ScriptOutput output;
+                    const int    result = run_script(script, gcode_file.string(), output, canceled);
+                    if (! output.data.empty())
+                        BOOST_LOG_TRIVIAL(info) << "Post-processing script " << script << " exited with " << result << ", output:\n"
+                                                << script_output_text(output, 8192);
+                    const std::string std_err = result != 0 ? script_output_text(output, 4000) : std::string();
                     if (result != 0) {
                         const std::string msg = std_err.empty() ? (boost::format("Post-processing script %1% on file %2% failed.\nError code: %3%") % script % path % result).str()
                             : (boost::format("Post-processing script %1% on file %2% failed.\nError code: %3%\nOutput:\n%4%") % script % path % result % std_err).str();

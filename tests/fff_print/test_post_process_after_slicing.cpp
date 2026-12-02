@@ -11,6 +11,8 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include <chrono>
+#include <thread>
 
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -75,6 +77,17 @@ std::string write_fail_script(const boost::filesystem::path &dir)
     return write_file(dir / "ppafter_fail.bat", "@echo off\r\nexit /b 4\r\n");
 #else
     const std::string path = write_file(dir / "ppafter_fail.sh", "#!/bin/sh\nexit 4\n");
+    REQUIRE(::chmod(path.c_str(), 0755) == 0);
+    return path;
+#endif
+}
+
+std::string write_sleep_script(const boost::filesystem::path &dir)
+{
+#ifdef _WIN32
+    return write_file(dir / "ppafter_sleep.bat", "@echo off\r\nping -n 31 127.0.0.1 >nul\r\n");
+#else
+    const std::string path = write_file(dir / "ppafter_sleep.sh", "#!/bin/sh\nsleep 30\n");
     REQUIRE(::chmod(path.c_str(), 0755) == 0);
     return path;
 #endif
@@ -246,5 +259,26 @@ TEST_CASE("Without scripts post-processing after slicing does nothing", "[PostPr
     const std::string raw = read_file(cube.path);
     CHECK_FALSE(cube.print.post_process_gcode_after_slicing(cube.path, cube.path, &cube.result));
     CHECK(read_file(cube.path) == raw);
+    CHECK_FALSE(cube.print.gcode_post_processed());
+}
+
+TEST_CASE("Canceling the print during a script after slicing ends it promptly and invalidates the export",
+          "[PostProcessor][PPAfterSlicing][D12]")
+{
+    // What an edit during a running script does (BackgroundSlicingProcess::stop_internal() cancels the print and
+    // waits for the worker): the script is killed, the export is redone by the next slice.
+    const boost::filesystem::path dir = Test::scratch_dir();
+    SlicedCube cube({ write_sleep_script(dir) });
+    std::thread canceler([&cube]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        cube.print.cancel();
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_THROWS_AS(cube.print.post_process_gcode_after_slicing(cube.path, cube.path, &cube.result), Slic3r::CanceledException);
+    canceler.join();
+    const long long ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms < 4000); // the script would have slept 30 s
+    cube.print.restart();
+    CHECK_FALSE(cube.print.is_step_done(psGCodeExport));
     CHECK_FALSE(cube.print.gcode_post_processed());
 }
