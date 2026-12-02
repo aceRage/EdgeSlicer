@@ -241,20 +241,24 @@ bool win_env_entry_allowed(const wchar_t* entry)
 // so every HTTPS request from urllib failed with CERTIFICATE_VERIFY_FAILED (hosted plugin fixture,
 // 2026-12-01). EdgeSlicer writes the current user's ROOT and CA certificates as one PEM file into
 // the shared packages folder (read-only to the helper, so no plugin can change it for another)
-// and points SSL_CERT_FILE at it. Rewritten once per EdgeSlicer run. Empty on failure.
+// and points SSL_CERT_FILE at it (Python also reads it next to the Windows stores). Written once
+// per data folder. Empty on failure. Note: a root Windows fetches only on demand (not yet in the
+// local store) is in neither, for the helper as for any Python on this PC.
 std::wstring helper_ca_bundle_path()
 {
     static std::mutex   mutex;
     static std::wstring path;
-    static bool         tried = false;
     std::lock_guard<std::mutex> lock(mutex);
-    if (tried)
-        return path;
-    tried = true;
     try {
         const std::string packages = Slic3r::PythonInterpreter::shared_packages_dir();
         if (packages.empty())
+            return path = std::wstring();
+        // Once per data folder: written again only when it is gone or the data folder changed.
+        boost::system::error_code exists_ec;
+        const boost::filesystem::path wanted = boost::filesystem::path(packages) / "edgeslicer-ca-bundle.pem";
+        if (!path.empty() && path == wanted.wstring() && boost::filesystem::exists(wanted, exists_ec))
             return path;
+        path.clear();
         boost::system::error_code ec;
         boost::filesystem::create_directories(packages, ec);
         const boost::filesystem::path out = boost::filesystem::path(packages) / "edgeslicer-ca-bundle.pem";

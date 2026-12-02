@@ -250,7 +250,7 @@ class Fetch(orca.script.ScriptPluginCapabilityBase):
         return "RtFix Fetch"
     def execute(self):
         try:
-            req = urllib.request.Request("https://www.example.com/", headers={"User-Agent": "EdgeSlicer-plugin-test"})
+            req = urllib.request.Request("https://www.google.com/generate_204", headers={"User-Agent": "EdgeSlicer-plugin-test"})
             with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context()) as r:
                 return orca.ExecutionResult.success("status=%d bytes=%d" % (r.status, len(r.read())))
         except Exception as e:
@@ -499,12 +499,12 @@ TEST_CASE("Runtime fixes: a hosted plugin reaches an HTTPS site once network acc
     INFO(first.result.message);
     REQUIRE(first.error.empty());
     const bool asked = first.result.message.find("starts again") != std::string::npos;
-    CHECK((asked || first.result.message.find("status=200") != std::string::npos));
+    CHECK((asked || first.result.message.find("status=204") != std::string::npos));
 
     // Next run: a new helper with the network capability (and DNS, TLS through the bundled Python).
     const ScriptCompletion second = run_script(manager, key, "RtFix Fetch");
     INFO(second.result.message);
     REQUIRE(second.error.empty());
-    CHECK(second.result.message.find("status=200") != std::string::npos);
+    CHECK(second.result.message.find("status=204") != std::string::npos);
     manager.unload_plugin(key);
 }

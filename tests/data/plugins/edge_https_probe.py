@@ -4,7 +4,7 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "Edge HTTPS Probe"
-# description = "Fetches https://www.example.com/ from a worker thread and shows the result in its window (plugin runtime hand test)."
+# description = "Fetches https://www.google.com/generate_204 from a worker thread and shows the result in its window (plugin runtime hand test)."
 # author = "EdgeSlicer test"
 # version = "1.0"
 # type = "script"
@@ -24,7 +24,7 @@ import urllib.request
 
 import orca
 
-URL = "https://www.example.com/"
+URL = "https://www.google.com/generate_204"
 
 PAGE = """<!doctype html><html><body style="font-family:sans-serif">
 <h3>HTTPS probe</h3>
