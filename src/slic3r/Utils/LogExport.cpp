@@ -4,6 +4,7 @@
 #include "sentry_wrapper/SentryScrub.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -71,7 +72,7 @@ bool version_context(const std::string& s, size_t start)
         return true;
     const size_t from = start > 18 ? start - 18 : 0;
     const std::string before = lower(s.substr(from, start - from));
-    for (const char* w : {"version", "ver ", "ver:", "firmware", "fw", "edgeslicer", "slicer", "build", "release", "plugin"})
+    for (const char* w : {"version", "ver ", "ver:", "_ver", "\"ver", "firmware", "fw", "edgeslicer", "slicer", "build", "release", "plugin"})
         if (before.find(w) != std::string::npos)
             return true;
     return false;
@@ -100,7 +101,8 @@ std::string tokenize_ipv4(const std::string& s, MaskState& st)
                 v = v * 10 + (s[q] - '0');
                 ++q;
             }
-            if (q == p || v > 255) {
+            // 01.08.02.00 is a firmware version, not an address: no octet of a real address has a leading zero
+            if (q == p || v > 255 || (q - p > 1 && s[p] == '0')) {
                 ok = false;
                 break;
             }
@@ -131,7 +133,7 @@ std::string tokenize_ipv4(const std::string& s, MaskState& st)
         auto              it   = st.ips.find(addr);
         if (it == st.ips.end())
             it = st.ips.emplace(addr, int(st.ips.size()) + 1).first;
-        out += "ip#" + std::to_string(it->second);
+        out += "ipx" + std::to_string(it->second) + "x"; // no # here: the scrubber reads # as a URL fragment; swapped for ip#N afterwards
         i = p;
     }
     return out;
@@ -142,7 +144,7 @@ std::string tokenize_ipv4(const std::string& s, MaskState& st)
 std::string read_file_limited(const fs::path& p, std::uintmax_t max_bytes, bool& cut)
 {
     cut = false;
-    std::ifstream f(p.string(), std::ios::binary);
+    boost::nowide::ifstream f(p.string().c_str(), std::ios::binary);
     if (!f.is_open())
         return {};
     f.seekg(0, std::ios::end);
@@ -346,7 +348,47 @@ std::string mask_line(const std::string& line, MaskState& state)
     for (const std::string& n : state.host_names)
         s = replace_word_ci(s, n, "<computer>");
     s = tokenize_ipv4(s, state);
-    s = scrub_for_crash_report(s, 0);
+    // std::regex recurses per character and overflows the stack on very long lines (a one-line JSON
+    // dump of 200 KB did), so a long line goes through the scrubber in pieces cut at a space, comma
+    // or quote. A secret is never longer than a piece.
+    constexpr size_t kPiece = 2000;
+    if (s.size() <= kPiece) {
+        s = scrub_for_crash_report(s, 0);
+    } else {
+        std::string joined;
+        joined.reserve(s.size());
+        size_t pos = 0;
+        while (pos < s.size()) {
+            size_t end = std::min(s.size(), pos + kPiece);
+            if (end < s.size()) {
+                const size_t cut = s.find_last_of(" ,\"", end - 1);
+                if (cut != std::string::npos && cut > pos + kPiece / 2)
+                    end = cut + 1;
+            }
+            joined += scrub_for_crash_report(s.substr(pos, end - pos), 0);
+            pos = end;
+        }
+        s = std::move(joined);
+    }
+    // ipx<N>x -> ip#<N>
+    {
+        std::string out;
+        out.reserve(s.size());
+        for (size_t i = 0; i < s.size();) {
+            if (s.compare(i, 3, "ipx") == 0 && (i == 0 || !is_word_char(s[i - 1]))) {
+                size_t q = i + 3;
+                while (q < s.size() && is_digit(s[q]))
+                    ++q;
+                if (q > i + 3 && q < s.size() && s[q] == 'x' && (q + 1 >= s.size() || !is_word_char(s[q + 1]))) {
+                    out += "ip#" + s.substr(i + 3, q - i - 3);
+                    i = q + 1;
+                    continue;
+                }
+            }
+            out += s[i++];
+        }
+        s = std::move(out);
+    }
     if (cr)
         s += '\r';
     return s;
@@ -470,12 +512,29 @@ ExportResult build_export_zip(const ExportOptions& opt)
 
         constexpr std::uintmax_t kReadLimit = 24ull * 1024 * 1024; // per file, before masking
         std::vector<Packed>      packed;
-        for (const SourceFile& f : selected) {
-            Packed p;
-            p.zip_name      = f.zip_name;
-            p.original_size = f.size;
-            p.masked        = mask_text(read_file_limited(f.path, kReadLimit, p.pre_cut), mask);
-            packed.push_back(std::move(p));
+        {
+            // Read, then cut the raw text to a first budget (masking is the slow part, so mask only what
+            // can possibly fit: a log compresses at most about 8:1 and the cap is on the compressed ZIP).
+            std::vector<std::string> raws;
+            std::vector<size_t>      raw_sizes;
+            for (const SourceFile& f : selected) {
+                Packed p;
+                p.zip_name      = f.zip_name;
+                p.original_size = f.size;
+                raws.push_back(read_file_limited(f.path, kReadLimit, p.pre_cut));
+                raw_sizes.push_back(raws.back().size());
+                packed.push_back(std::move(p));
+            }
+            const size_t raw_limit = per_file_limit(raw_sizes, size_t(opt.zip_cap) * 8);
+            for (size_t i = 0; i < packed.size(); ++i) {
+                TrimInfo ti;
+                if (raw_limit != std::numeric_limits<size_t>::max())
+                    raws[i] = trim_to_budget(raws[i], raw_limit, &ti);
+                if (ti.bytes_removed > 0)
+                    packed[i].pre_cut = true;
+                packed[i].masked = mask_text(raws[i], mask);
+                std::string().swap(raws[i]);
+            }
         }
         for (const auto& ex : opt.extra_files) {
             boost::system::error_code ec;

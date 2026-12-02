@@ -5492,6 +5492,7 @@ void MainFrame::export_logs()
         sizer->Add(hint, 0, wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, FromDIP(12));
         sizer->Add(choice.CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, FromDIP(12));
         choice.SetSizerAndFit(sizer);
+        wxGetApp().UpdateDlgDarkUI(&choice);
         choice.CentreOnParent();
         if (choice.ShowModal() != wxID_OK)
             return;
@@ -5588,8 +5589,9 @@ void MainFrame::export_logs()
         msg += "\n\n" + _L("Some logs were trimmed to keep the ZIP small; NOTE.txt inside the ZIP says what was cut.");
     if (result.zip_size > le::kDefaultZipCap)
         msg += "\n\n" + _L("The ZIP is still larger than 9.5 MB. Choose \"Last session\" or send it by another route.");
-    wxMessageDialog done_dlg(this, msg, _L("Export Logs"), wxYES_NO | wxICON_INFORMATION);
-    done_dlg.SetYesNoLabels(_L("Open folder"), _L("Close"));
+    MessageDialog done_dlg(this, msg, _L("Export Logs"), wxYES_NO | wxICON_INFORMATION);
+    done_dlg.SetButtonLabel(wxID_YES, _L("Open folder"));
+    done_dlg.SetButtonLabel(wxID_NO, _L("Close"));
     if (done_dlg.ShowModal() == wxID_YES)
         desktop_open_any_folder(into_u8(zip_path));
 }

@@ -220,6 +220,35 @@ TEST_CASE("LogExport: masking rules", "[LogExport]")
         const std::string d = mask_line("subscribe device/01P00A451601234/report", st);
         CHECK_FALSE(contains(d, "01P00A451601234"));
     }
+    SECTION("addresses inside URLs and key=value: credentials gone, port and path stay")
+    {
+        const std::string a = mask_line("ssl://bblp:12345678@192.0.2.10:8883 and rtsp://bblp:12345678@192.0.2.10:322/streaming/live/1", st);
+        CHECK_FALSE(contains(a, "12345678"));
+        CHECK_FALSE(contains(a, "192.0.2.10"));
+        CHECK(contains(a, ":8883"));
+        CHECK(contains(a, ":322/streaming/live/1"));
+        const std::string b = mask_line("GET http://192.0.2.10:7125/printer/info?token=abcSECRET1 ip=192.0.2.10 \"dev_ip\":\"192.0.2.10\"", st);
+        CHECK_FALSE(contains(b, "abcSECRET1"));
+        CHECK_FALSE(contains(b, "192.0.2.10"));
+        CHECK(contains(b, ":7125/printer/info"));
+    }
+    SECTION("firmware versions with leading zeros are not addresses")
+    {
+        CHECK(contains(mask_line("{\"sw_ver\":\"01.08.02.00\",\"hw_ver\":\"AP05\"}", st), "01.08.02.00"));
+    }
+    SECTION("a very long line is masked without overflowing the regex stack")
+    {
+        std::string line = "{\"items\":[";
+        for (int i = 0; i < 8000; ++i)
+            line += "{\"id\":" + std::to_string(i) + ",\"n\":\"abc\"},";
+        line += "],\"blob\":\"" + std::string(40000, 'A') + "\",\"access_code\":\"87654321\",\"host\":\"192.0.2.99\"}";
+        REQUIRE(line.size() > 200000);
+        const std::string out = mask_line(line, st);
+        CHECK_FALSE(contains(out, "87654321"));
+        CHECK_FALSE(contains(out, "192.0.2.99"));
+        CHECK_FALSE(contains(out, "unscrubbable"));
+        CHECK(out.rfind("{\"items\":[{\"id\":0", 0) == 0);
+    }
     SECTION("whole text keeps its lines and line endings")
     {
         const std::string in  = "one 192.0.2.50\r\ntwo\n\nthree";
