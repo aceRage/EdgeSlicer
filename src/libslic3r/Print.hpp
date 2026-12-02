@@ -483,6 +483,10 @@ private: // Prevents erroneous use by other classes.
     typedef PrintObjectBaseWithState<Print, PrintObjectStep, posCount> Inherited;
 
 public:
+    // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
+    // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
+    bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
+
     // Size of an object: XYZ in scaled coordinates. The size might not be quite snug in XY plane.
     const Vec3crd&               size() const			{ return m_size; }
     const PrintObjectConfig&     config() const         { return m_config; }
@@ -933,10 +937,6 @@ public:
     void                    update_slicing_parameters();
 
     static PrintObjectConfig object_config_from_model_object(const PrintObjectConfig &default_object_config, const ModelObject &object, size_t num_extruders);
-
-    // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
-    // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
-    bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
 
 private:
     void make_perimeters();
