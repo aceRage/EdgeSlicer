@@ -11,6 +11,8 @@
 
 #define PLUGIN_SUBSCRIBED_DIR "_subscribed"
 #define PLUGIN_DATA_DIR "plugin_data"
+// EdgeSlicer's own per-plugin dependency locks (#1261): never a plugin package.
+#define PLUGIN_DEPENDENCY_LOCKS_DIR "dependency_locks"
 
 namespace Slic3r {
 
@@ -89,9 +91,14 @@ std::vector<std::string> get_plugin_directories(const std::string& cloud_user_id
 std::vector<PluginDescriptor> discover_plugin_packages(const std::vector<std::string>& dirs, std::string& error);
 
 bool is_ignored_plugin_directory(const boost::filesystem::path& path);
+// Folder names under orca_plugins that EdgeSlicer keeps for itself (_subscribed, plugin_data,
+// dependency_locks), compared case-insensitively. The scanner skips them and an install never
+// uses one as its folder or plugin id.
+bool is_reserved_plugin_directory_name(const std::string& name);
 bool is_safe_relative_path(const boost::filesystem::path& path);
 // Filesystem-safe plugin id: [A-Za-z0-9_.-], no leading '.', no '..', no '__' prefix.
-// The `test.` prefix (case-insensitive) is reserved for the test harness and is rejected.
+// The `test.` prefix (case-insensitive) is reserved for the test harness and is rejected, as are
+// the reserved folder names (is_reserved_plugin_directory_name).
 bool is_valid_plugin_id(const std::string& id);
 bool extract_zip_to_directory(const boost::filesystem::path& zip_path, const boost::filesystem::path& destination, std::string& error);
 

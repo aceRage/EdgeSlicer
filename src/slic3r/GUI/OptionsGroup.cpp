@@ -61,6 +61,9 @@ const t_field& OptionsGroup::build_field(const t_config_option_key& id, const Co
     case ConfigOptionDef::GUIType::plugin_picker:
         m_fields.emplace(id, PluginField::Create<PluginField>(this->ctrl_parent(), opt, id));
         break;
+    case ConfigOptionDef::GUIType::plugin_config:
+        m_fields.emplace(id, PluginConfigField::Create<PluginConfigField>(this->ctrl_parent(), opt, id));
+        break;
 #endif
     default:
         switch (opt.type) {
