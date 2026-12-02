@@ -1321,8 +1321,10 @@ TEST_CASE("Both nozzles on the bed: the 0.8 prints a first slab with the first l
         while (std::getline(in, line)) {
             if (line.rfind("; CHANGE_LAYER", 0) == 0) ++ layer;
             else if (line.rfind("; FEATURE: ", 0) == 0) feature = line.substr(11);
-            else if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1])) tool = std::atoi(line.c_str() + 1);
-            else if (layer == slab.layer && tool == 0 && line.rfind("G1", 0) == 0 && line.find(" E") != std::string::npos)
+            // The tool change macro's purge is not a feature: forget the last one until the next feature starts.
+            else if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1])) { tool = std::atoi(line.c_str() + 1); feature.clear(); }
+            else if (line.rfind("M620 S", 0) == 0) feature.clear();
+            else if (layer == slab.layer && ! feature.empty() && tool == 0 && line.rfind("G1", 0) == 0 && line.find(" E") != std::string::npos)
                 slab_features.insert(feature);
         }
         CHECK(slab_features.count("Bottom surface") == 1);
