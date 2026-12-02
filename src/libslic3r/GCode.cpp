@@ -703,8 +703,9 @@ int OozePrevention::_get_temp(const GCode& gcodegen) const
 {
     // First layer temperature should be used when on the first layer (obviously) and when
     // "other layers" is set to zero (which means it should not be used).
+    // Mixed first slab (review S3): also while the filament's bed slab is still to be extruded.
     const unsigned int filament_id = gcodegen.writer().extruder()->id();
-    return (gcodegen.layer() == nullptr || gcodegen.layer()->id() == 0 ||
+    return (gcodegen.layer() == nullptr || gcodegen.layer()->id() == 0 || gcodegen.filament_in_first_layer_phase(filament_id) ||
             get_value_at(gcodegen.config(), gcodegen.config().nozzle_temperature, ConfigFlowDomain::Filament, filament_id) == 0) ?
                get_value_at(gcodegen.config(), gcodegen.config().nozzle_temperature_initial_layer, ConfigFlowDomain::Filament,
                             filament_id) :
@@ -3848,6 +3849,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     }
 
     log_memory_step("export: before GCodeProcessor::finalize");
+    m_processor.set_first_layer_phase_layers(m_first_layer_phase_gcode_layers);
     m_processor.finalize(true);
     // EdgeSlicer: check-only head clearance pass. Returns at once unless an object is Z contoured or
     // has curved tops on. On a curved-tops print a contact is an error: no G-code file is left behind.
@@ -5574,6 +5576,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     m_bed_slab_top_z.clear();
     m_nozzle_temp_transition_done.clear();
     m_bed_temp_transition_done = false;
+    m_first_layer_phase_gcode_layers.clear();
+    m_gcode_layer_count = 0;
     for (const PrintObject *object : print.objects()) {
         if (! object->bed_slab_allowed())
             continue;
@@ -8373,6 +8377,7 @@ LayerResult GCode::process_layer(const Print& print,
 
     // add tag for processor
     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
+    ++ m_gcode_layer_count;
     // export layer z
     char buf[64];
     sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", print_z);
@@ -8464,6 +8469,12 @@ LayerResult GCode::process_layer(const Print& print,
     gcode += this->change_layer(print_z); // this will increase m_layer_index
     m_layer                  = &layer;
     m_object_layer_over_raft = false;
+    // Mixed first slab (review S3): note the G-code layers a filament is still in its first layer phase on, for the
+    // processor's tool change pre-heat. Nothing without a bed slab.
+    if (! first_layer)
+        for (const auto &[filament, top_z] : m_bed_slab_top_z)
+            if (this->filament_in_first_layer_phase(filament))
+                m_first_layer_phase_gcode_layers[filament].insert(m_gcode_layer_count);
     if (is_BBL_Printer()) {
         if (printer_structure == PrinterStructure::psI3 && !need_insert_timelapse_gcode_for_traditional && !m_spiral_vase &&
             print.config().print_sequence == PrintSequence::ByLayer) {
@@ -8744,21 +8755,26 @@ LayerResult GCode::process_layer(const Print& print,
         // Mark the temperature transition from 1st to 2nd layer to be finished.
         m_second_layer_things_done = true;
     } else if (! first_layer && ! m_bed_slab_top_z.empty()) {
-        // Mixed first slab: a filament leaves its first layer once the layer its bed slab is extruded on is done. The
-        // printing hotend switches now; another one gets its temperature at its next tool change (set_extruder() asks
-        // filament_in_first_layer_phase()).
+        // Mixed first slab: a filament leaves its first layer once the layer its bed slab is extruded on is done. Same
+        // rule as the layer 2 switch above: the Bambu dual-nozzle printers, single extruder multi material, ooze
+        // prevention and virtual tools set the printing tool only (the others get theirs at their tool change, which
+        // asks filament_in_first_layer_phase()); any other multi-tool printer sets every tool leaving the phase, as
+        // Bambu Studio does (review S3).
+        const bool bbl_dual_nozzle = is_bbl_multi_extruder() && ! print.config().single_extruder_multi_material.value;
+        const bool printing_tool_only = bbl_dual_nozzle || print.config().single_extruder_multi_material.value ||
+                                        m_ooze_prevention.enable || has_virtual_tools(print.config());
         for (const auto &[filament, top_z] : m_bed_slab_top_z) {
             if (m_nozzle_temp_transition_done.count(filament) != 0 || this->filament_in_first_layer_phase(filament))
                 continue;
             m_nozzle_temp_transition_done.insert(filament);
-            if (m_writer.extruder() == nullptr || m_writer.extruder()->id() != filament)
+            const bool printing = m_writer.extruder() != nullptr && m_writer.extruder()->id() == filament;
+            if (! printing && (printing_tool_only || m_writer.extruder() == nullptr))
                 continue;
             const int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, filament);
             if (temperature > 0 &&
                 temperature != get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament))
                 gcode += m_writer.set_temperature(temperature, false,
-                                                  is_bbl_multi_extruder() && ! print.config().single_extruder_multi_material.value ?
-                                                      temperature_tool_for_filament(int(filament)) : int(filament));
+                                                  bbl_dual_nozzle ? temperature_tool_for_filament(int(filament)) : int(filament));
         }
         if (! m_bed_temp_transition_done && ! this->any_filament_in_first_layer_phase()) {
             gcode += m_writer.set_bed_temperature(get_bed_temperature_max(print, false));

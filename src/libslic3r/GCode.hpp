@@ -858,6 +858,11 @@ private:
     // Filaments whose layer-change temperature switch waits for their bed slab, and the bed's.
     std::set<unsigned int>              m_nozzle_temp_transition_done;
     bool                                m_bed_temp_transition_done { false };
+    // Mixed first slab (review S3): per filament, the G-code layers (1-based, counted by the layer change tag as the
+    // processor counts them) after the first on which it is still in its first layer phase. The processor's tool
+    // change pre-heat reads it. Empty without a bed slab.
+    std::map<unsigned int, std::set<unsigned int>> m_first_layer_phase_gcode_layers;
+    unsigned int                        m_gcode_layer_count { 0 };
     // Index of a last object copy extruded.
     std::pair<const PrintObject*, Point> m_last_obj_copy;
 
