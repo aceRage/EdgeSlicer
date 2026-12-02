@@ -1804,6 +1804,15 @@ int CLI::run(int argc, char **argv)
     bool gcode_filament_prices = true;
     if (auto* opt = m_config.option<ConfigOptionBool>("no_filament_prices"))
         gcode_filament_prices = !opt->value;
+    // Post-processing: the CLI never ran it. --post-process-after-slicing / --post-process-at-export run only the
+    // scripts given on this command line (--post-process), so a project, preset or settings file never starts one.
+    const auto *cli_pp_after_opt  = m_config.option<ConfigOptionBool>("post_process_after_slicing");
+    const auto *cli_pp_export_opt = m_config.option<ConfigOptionBool>("post_process_at_export");
+    const bool  cli_pp_after_slicing = cli_pp_after_opt != nullptr && cli_pp_after_opt->value;
+    const bool  cli_pp_at_export     = !cli_pp_after_slicing && cli_pp_export_opt != nullptr && cli_pp_export_opt->value;
+    std::vector<std::string> cli_pp_scripts;
+    if (const auto *opt = m_config.option<ConfigOptionStrings>("post_process"))
+        cli_pp_scripts = opt->values;
     // Presets by name are turned into flat JSON files that join the --load-settings /
     // --load-filaments lists, so everything downstream stays as it was.
     std::vector<std::string> load_configs_all(load_configs.begin(), load_configs.end());
@@ -6911,6 +6920,34 @@ int CLI::run(int argc, char **argv)
                                     print_fff->set_gcode_filament_prices(gcode_filament_prices);
                                     outfile = print_fff->export_gcode(outfile, gcode_result, nullptr);
                                     log_memory_step("cli: after G-code export");
+                                    // --post-process-after-slicing: the GUI's after-slicing path (in place, preview
+                                    // moves re-read, recorded on the Print). --post-process-at-export: the GUI's
+                                    // export path with the preference off (a copy that replaces the output).
+                                    if (cli_pp_after_slicing || cli_pp_at_export) {
+                                        DynamicPrintConfig pp_config = print_fff->full_print_config();
+                                        pp_config.set_key_value("post_process", new ConfigOptionStrings(cli_pp_scripts));
+                                        pp_config.set_key_value("slicing_pipeline_plugin", new ConfigOptionStrings());
+                                        try {
+                                            if (cli_pp_after_slicing) {
+                                                print_fff->post_process_gcode_after_slicing(outfile, outfile, gcode_result, &pp_config);
+                                            } else {
+                                                std::string pp_path = outfile, pp_name = outfile;
+                                                if (run_post_process_scripts(pp_path, true, "File", pp_name, pp_config)) {
+                                                    std::string copy_error;
+                                                    const CopyFileResult copied = copy_file(pp_path, outfile, copy_error, false);
+                                                    boost::system::error_code ec;
+                                                    boost::filesystem::remove(pp_path, ec);
+                                                    if (copied != SUCCESS)
+                                                        throw Slic3r::ExportError("Copying the post-processed G-code failed: " + copy_error);
+                                                }
+                                            }
+                                        } catch (const std::exception &ex) {
+                                            boost::nowide::cerr << "ERROR: plate " << (index + 1) << ": post-processing failed: " << ex.what() << std::endl;
+                                            BOOST_LOG_TRIVIAL(error) << "plate " << index + 1 << ": post-processing failed: " << ex.what();
+                                            record_exit_reson(outfile_dir, CLI_SLICING_ERROR, index+1, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                                            flush_and_exit(CLI_SLICING_ERROR);
+                                        }
+                                    }
                                     time_using_cache = time_using_cache + ((long long)Slic3r::Utils::get_current_time_utc() - temp_time);
                                     BOOST_LOG_TRIVIAL(info) << "export_gcode finished: time_using_cache update to " << time_using_cache << " secs.";
 

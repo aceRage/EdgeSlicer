@@ -1193,8 +1193,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/MQTT.cpp
     Utils/MqttReconnectPolicy.hpp
     Utils/MqttLogRedact.hpp
+    Utils/LogExport.cpp
+    Utils/LogExport.hpp
     Utils/U1LocalFirst.cpp
     Utils/U1LocalFirst.hpp
+    Utils/StatusResubscribe.cpp
+    Utils/StatusResubscribe.hpp
     Utils/U1MoonrakerProbe.cpp
     Utils/U1MoonrakerProbe.hpp
     Utils/MoonrakerWs.cpp
@@ -1368,6 +1372,9 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginHostProcess.cpp
         plugin/ipc/PluginHostRpc.hpp
         plugin/ipc/PluginHostRpc.cpp
+        plugin/ipc/PluginLocalhostRelay.hpp
+        plugin/ipc/PluginLocalhostRelay.cpp
+        plugin/ipc/PluginLocalhostShim.cpp
         plugin/ipc/PluginHostClient.hpp
         plugin/ipc/PluginHostClient.cpp
         plugin/ipc/PluginHostChild.hpp
@@ -1472,6 +1479,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/ipc/PluginIpcChannel.cpp
     plugin/ipc/PluginHostProcess.cpp
     plugin/ipc/PluginHostRpc.cpp
+    plugin/ipc/PluginLocalhostRelay.cpp
+    plugin/ipc/PluginLocalhostShim.cpp
     plugin/ipc/PluginHostClient.cpp
     plugin/ipc/PluginHostChild.cpp
     plugin/ipc/PluginSandbox.cpp

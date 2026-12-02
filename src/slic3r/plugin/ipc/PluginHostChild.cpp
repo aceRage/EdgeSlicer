@@ -1,4 +1,5 @@
 #include "PluginHostChild.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include "PluginIpcChannel.hpp"
 #include "PluginIpcProtocol.hpp"
@@ -58,6 +59,9 @@ FILE*                       g_diag_log = nullptr;
 Channel*                    g_channel  = nullptr;
 std::recursive_mutex*       g_io_mutex = nullptr;
 std::atomic<std::uint64_t>* g_next_id  = nullptr;
+// True from reading a request until its reply is written (under g_io_mutex). Only then is
+// EdgeSlicer reading this channel, so only then may a plugin thread use it (localhost relay).
+bool                        g_request_active = false;
 
 nlohmann::json rpc_roundtrip(nlohmann::json request, int timeout_ms = k_default_timeout_ms)
 {
@@ -401,7 +405,24 @@ ExecutionResult run_layer_geometry(const nlohmann::json& msg, std::string& error
 
 } // namespace
 
+std::unique_lock<std::recursive_mutex> lock_child_request(bool& active)
+{
+    if (g_io_mutex == nullptr) {
+        active = false;
+        return {};
+    }
+    std::unique_lock<std::recursive_mutex> lock(*g_io_mutex);
+    active = g_request_active;
+    return lock;
+}
+
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
+{
+    // A message box waits on the person, not on EdgeSlicer.
+    return call_host(method, args, method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms);
+}
+
+nlohmann::json call_host(const std::string& method, const nlohmann::json& args, int timeout)
 {
     nlohmann::json request = {
         {"type", k_type_host_call},
@@ -410,9 +431,7 @@ nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
         {"capability", PluginAuditManager::instance().current_capability()},
         {"args", args},
     };
-    // A message box waits on the person, not on EdgeSlicer.
-    const int            timeout = method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms;
-    const nlohmann::json reply   = rpc_roundtrip(std::move(request), timeout);
+    const nlohmann::json reply = rpc_roundtrip(std::move(request), timeout);
     if (reply.value("type", std::string()) != k_type_host_result)
         throw std::runtime_error("unexpected host RPC reply");
     if (!reply.value("ok", false))
@@ -588,29 +607,50 @@ int run_child(Channel& channel)
             child_diag("shared packages not on sys.path: " + packages_error);
     }
 
+    // Localhost relay (owner 2026-12-01): only for a plugin the user allowed localhost for.
+    // EdgeSlicer checks every relayed request again; this only routes them.
+    if (spec.allow_localhost) {
+        std::string shim_error;
+        if (install_localhost_shim(spec.relay_hosts, shim_error))
+            child_diag("localhost relay shim installed");
+        else
+            child_diag("localhost relay shim not installed: " + shim_error);
+    }
+
     nlohmann::json hello_ok = {{"type", k_type_hello_ok},
                                {"protocol_version", k_protocol_version},
                                {"sandbox", sandbox_report_to_json(report)}};
     if (!channel.write_json(hello_ok, k_handshake_timeout_ms, error))
         return 2;
 
+    // Writes a reply and ends the request: from here on EdgeSlicer is not reading this channel
+    // until it sends the next one.
+    const auto finish_request = [&channel, &io_mutex](const nlohmann::json& reply, int timeout_ms, std::string& err) {
+        std::lock_guard<std::recursive_mutex> lock(io_mutex);
+        g_request_active = false;
+        return channel.write_json(reply, timeout_ms, err);
+    };
     for (;;) {
         nlohmann::json msg;
         if (!channel.read_json(msg, -1, error)) {
             BOOST_LOG_TRIVIAL(info) << "edge-plugin-host channel closed: " << error;
             break;
         }
+        {
+            std::lock_guard<std::recursive_mutex> lock(io_mutex);
+            g_request_active = true;
+        }
         const std::string type = msg.value("type", std::string());
         if (type == k_type_shutdown) {
             nlohmann::json ok = {{"type", k_type_shutdown_ok}};
             stamp_request_id(ok, msg);
-            (void) channel.write_json(ok, 1000, error);
+            (void) finish_request(ok, 1000, error);
             break;
         }
         if (type == k_type_cancel) {
             nlohmann::json reply = {{"type", k_type_error}, {"message", "cancelled"}, {"cancelled", true}};
             stamp_request_id(reply, msg);
-            if (!channel.write_json(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -627,7 +667,7 @@ int run_child(Channel& channel)
             } else
                 reply = {{"type", k_type_error}, {"message", load_error}};
             stamp_request_id(reply, msg);
-            if (!channel.write_json(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -646,7 +686,7 @@ int run_child(Channel& channel)
                 }
             }
             stamp_request_id(reply, msg);
-            if (!channel.write_json(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -666,7 +706,7 @@ int run_child(Channel& channel)
                 }
             }
             stamp_request_id(reply, msg);
-            if (!channel.write_json(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -674,7 +714,7 @@ int run_child(Channel& channel)
             PluginManager::instance().unload_plugin(msg.value("plugin_key", std::string()));
             nlohmann::json reply = {{"type", k_type_unload_ok}};
             stamp_request_id(reply, msg);
-            if (!channel.write_json(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
@@ -723,13 +763,13 @@ int run_child(Channel& channel)
                     reply = execution_result_json(completion.result, completion.cancelled, msg);
             }
             stamp_request_id(reply, msg);
-            if (!channel.write_json(reply, k_default_timeout_ms, error))
+            if (!finish_request(reply, k_default_timeout_ms, error))
                 break;
             continue;
         }
         nlohmann::json unknown = {{"type", k_type_error}, {"message", "unknown message type: " + type}};
         stamp_request_id(unknown, msg);
-        if (!channel.write_json(unknown, k_default_timeout_ms, error))
+        if (!finish_request(unknown, k_default_timeout_ms, error))
             break;
     }
 

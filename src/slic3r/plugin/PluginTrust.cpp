@@ -786,9 +786,12 @@ TrustStore load_trust_store()
             store.unsandboxed.push_back(UnsandboxedOverride{key, hash});
         }
     }
-    const auto lan_it = user.find("lan");
-    if (lan_it != user.end() && lan_it->is_array()) {
-        for (const nlohmann::json& entry : *lan_it) {
+    // Network decisions (LAN 2026-12-01, localhost relay 2026-12-01): same shape, one list each.
+    const auto read_decisions = [&user](const char* name, std::vector<LanDecision>& out) {
+        const auto list_it = user.find(name);
+        if (list_it == user.end() || !list_it->is_array())
+            return;
+        for (const nlohmann::json& entry : *list_it) {
             if (!entry.is_object())
                 continue;
             const auto key_it     = entry.find("plugin_key");
@@ -801,9 +804,11 @@ TrustStore load_trust_store()
             const std::string key = key_it->get<std::string>();
             if (key.empty())
                 continue;
-            store.lan.push_back(LanDecision{key, version_it->get<std::string>(), allowed_it->get<bool>()});
+            out.push_back(LanDecision{key, version_it->get<std::string>(), allowed_it->get<bool>()});
         }
-    }
+    };
+    read_decisions("lan", store.lan);
+    read_decisions("localhost", store.localhost);
     return store;
 }
 
@@ -865,18 +870,24 @@ bool save_trust_store(const TrustStore& store, std::string& error)
         if (!seen)
             unsandboxed.push_back(std::move(entry));
     }
-    nlohmann::json lan = nlohmann::json::array();
-    for (const LanDecision& item : store.lan) {
-        if (item.plugin_key.empty())
-            continue;
-        lan.push_back({{"plugin_key", item.plugin_key}, {"version", item.version}, {"allowed", item.allowed}});
-    }
+    const auto write_decisions = [](const std::vector<LanDecision>& items) {
+        nlohmann::json list = nlohmann::json::array();
+        for (const LanDecision& item : items) {
+            if (item.plugin_key.empty())
+                continue;
+            list.push_back({{"plugin_key", item.plugin_key}, {"version", item.version}, {"allowed", item.allowed}});
+        }
+        return list;
+    };
+    nlohmann::json lan       = write_decisions(store.lan);
+    nlohmann::json localhost = write_decisions(store.localhost);
     const nlohmann::json root = {
         {"version", 1},
         {"publishers", std::move(publishers)},
         {"pins", std::move(pins)},
         {"unsandboxed", std::move(unsandboxed)},
         {"lan", std::move(lan)},
+        {"localhost", std::move(localhost)},
     };
 
     if (!atomic_replace_file(path, root.dump(2) + "\n", error))
@@ -1071,24 +1082,35 @@ bool clear_unsandboxed(const std::string& plugin_key, std::string& error)
     return save_trust_store(store, error);
 }
 
-LanAccess lan_access(const std::string& plugin_key, const std::string& version)
+namespace {
+
+using DecisionList = std::vector<LanDecision> TrustStore::*;
+
+DecisionList network_list(NetworkScope scope)
+{
+    return scope == NetworkScope::Localhost ? &TrustStore::localhost : &TrustStore::lan;
+}
+
+} // namespace
+
+LanAccess network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version)
 {
     if (plugin_key.empty())
         return LanAccess::Unknown;
     const TrustStore store = load_trust_store();
     if (store.user_file_corrupt)
         return LanAccess::Unknown;
-    for (const LanDecision& item : store.lan)
+    for (const LanDecision& item : store.*network_list(scope))
         if (item.plugin_key == plugin_key)
             return item.version == version ? (item.allowed ? LanAccess::Allowed : LanAccess::Denied) : LanAccess::Unknown;
     return LanAccess::Unknown;
 }
 
-bool set_lan_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error)
+bool set_network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version, bool allowed, std::string& error)
 {
     error.clear();
     if (plugin_key.empty()) {
-        error = "local-network decision requires a plugin_key";
+        error = scope == NetworkScope::Localhost ? "localhost decision requires a plugin_key" : "local-network decision requires a plugin_key";
         return false;
     }
     std::lock_guard<std::mutex> lock(trust_mutex());
@@ -1097,14 +1119,15 @@ bool set_lan_access(const std::string& plugin_key, const std::string& version, b
         error = "trust.json is corrupt; reset it before saving";
         return false;
     }
+    std::vector<LanDecision>& list = store.*network_list(scope);
     // One entry per plugin: a decision for a new version replaces the old one.
-    store.lan.erase(std::remove_if(store.lan.begin(), store.lan.end(), [&plugin_key](const LanDecision& item) { return item.plugin_key == plugin_key; }),
-                    store.lan.end());
-    store.lan.push_back(LanDecision{plugin_key, version, allowed});
+    list.erase(std::remove_if(list.begin(), list.end(), [&plugin_key](const LanDecision& item) { return item.plugin_key == plugin_key; }),
+               list.end());
+    list.push_back(LanDecision{plugin_key, version, allowed});
     return save_trust_store(store, error);
 }
 
-bool clear_lan_access(const std::string& plugin_key, std::string& error)
+bool clear_network_access(NetworkScope scope, const std::string& plugin_key, std::string& error)
 {
     error.clear();
     std::lock_guard<std::mutex> lock(trust_mutex());
@@ -1113,9 +1136,37 @@ bool clear_lan_access(const std::string& plugin_key, std::string& error)
         error = "trust.json is corrupt; reset it before saving";
         return false;
     }
-    store.lan.erase(std::remove_if(store.lan.begin(), store.lan.end(), [&plugin_key](const LanDecision& item) { return item.plugin_key == plugin_key; }),
-                    store.lan.end());
+    std::vector<LanDecision>& list = store.*network_list(scope);
+    list.erase(std::remove_if(list.begin(), list.end(), [&plugin_key](const LanDecision& item) { return item.plugin_key == plugin_key; }),
+               list.end());
     return save_trust_store(store, error);
+}
+
+LanAccess lan_access(const std::string& plugin_key, const std::string& version)
+{
+    return network_access(NetworkScope::Lan, plugin_key, version);
+}
+
+bool set_lan_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error)
+{
+    return set_network_access(NetworkScope::Lan, plugin_key, version, allowed, error);
+}
+
+bool clear_lan_access(const std::string& plugin_key, std::string& error) { return clear_network_access(NetworkScope::Lan, plugin_key, error); }
+
+LanAccess localhost_access(const std::string& plugin_key, const std::string& version)
+{
+    return network_access(NetworkScope::Localhost, plugin_key, version);
+}
+
+bool set_localhost_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error)
+{
+    return set_network_access(NetworkScope::Localhost, plugin_key, version, allowed, error);
+}
+
+bool clear_localhost_access(const std::string& plugin_key, std::string& error)
+{
+    return clear_network_access(NetworkScope::Localhost, plugin_key, error);
 }
 
 bool reset_corrupt_trust_store(std::string& error)

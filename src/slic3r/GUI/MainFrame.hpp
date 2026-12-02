@@ -107,6 +107,8 @@ class MainFrame : public DPIFrame
     // One-shot, armed by on_system_resume(): coalesces the wake messages and
     // gives the network a moment before the MQTT sessions are bounced.
     wxTimer* m_resume_reconnect_timer{ nullptr };
+    // Device page status keep-alive (Moonraker_Mqtt::status_watch_tick), every few seconds.
+    wxTimer* m_status_watch_timer{ nullptr };
 
     wxString    m_qs_last_input_file = wxEmptyString;
     wxString    m_qs_last_output_file = wxEmptyString;
