@@ -2921,7 +2921,15 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
         // Check that there are extrusions on the very first layer. The case with empty
         // first layer may result in skirt/brim in the air and maybe other issues.
         if (layers_to_print.size() == 1u) {
-            if (!has_extrusions)
+            // Mixed first slab: a bed slab leaves the first layer empty on purpose; it is extruded on its group top and
+            // reaches down to the bed.
+            const bool bed_slab_below = layer_to_print.object_layer != nullptr && object.bed_slab_allowed() &&
+                std::any_of(layer_to_print.object_layer->regions().begin(), layer_to_print.object_layer->regions().end(),
+                            [](const LayerRegion *layerm) {
+                                return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                                                   [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && ! patch.area().empty(); });
+                            });
+            if (!has_extrusions && !bed_slab_below)
                 throw Slic3r::SlicingError(
                     _(L("One object has empty initial layer and can't be printed. Please Cut the bottom or enable supports.")),
                     object.id().id);
