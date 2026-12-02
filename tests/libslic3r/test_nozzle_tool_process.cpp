@@ -603,3 +603,42 @@ TEST_CASE("A bigger nozzle that no whole number of base layers fits is named", "
     // One nozzle size used: nothing to say.
     CHECK(mixed_plate_layer_height_issues(pc, { 0 }, 0.14).empty());
 }
+
+TEST_CASE("Support on Default with a width too wide for the finest nozzle says how to fix it", "[NozzleToolProcess][PlateProcess][Validate]")
+{
+    auto support_error = [](int support_filament) {
+        DynamicPrintConfig config = four_tool_config({ 0.8, 0.2 });
+        config.option<ConfigOptionFloat>("layer_height")->value               = 0.1;
+        config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+        // The 0.4 process's absolute support width (the owner's Plate), the other widths fit both nozzles.
+        auto *support    = config.option<ConfigOptionFloatOrPercent>("support_line_width");
+        support->value   = 0.42;
+        support->percent = false;
+        config.option<ConfigOptionBool>("enable_support")->value = true;
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->add_volume(make_cube(20., 20., 20.));
+        object->add_instance();
+        object->ensure_on_bed();
+        object->config.set_key_value("wall_filament", new ConfigOptionInt(1));
+        for (const char *key : { "sparse_infill_filament", "solid_infill_filament" })
+            object->config.set_key_value(key, new ConfigOptionInt(2));
+        object->config.set_key_value("support_filament", new ConfigOptionInt(support_filament));
+        object->config.set_key_value("support_interface_filament", new ConfigOptionInt(support_filament));
+        Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+        print.apply(model, config);
+        return print.validate();
+    };
+    const StringObjectException on_default = support_error(0);
+    INFO(on_default.string);
+    CHECK(on_default.string.find("Support line width 0.42 mm is too wide for the 0.2 mm nozzle of filament 2") != std::string::npos);
+    CHECK(on_default.string.find("filament 0") == std::string::npos);
+    CHECK(on_default.opt_key == "support_filament");
+    // Support on the 0.8's filament: 0.42 is fine there.
+    const StringObjectException on_08 = support_error(1);
+    INFO(on_08.string);
+    CHECK(on_08.string.find("Support line width") == std::string::npos);
+    CHECK(on_08.string.find("support_line_width") == std::string::npos);
+}

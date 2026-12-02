@@ -4035,12 +4035,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 object_filaments = extruders;
 
             double object_min_nozzle_diameter = std::numeric_limits<double>::max();
+            double object_max_nozzle_diameter = 0.;
             unsigned int object_min_filament  = object_filaments.empty() ? 0 : object_filaments.front(); // 0-based
-            for (unsigned int filament_id : object_filaments)
-                if (const double d = nozzle_dmr_of_filament0(filament_id); d < object_min_nozzle_diameter) {
+            for (unsigned int filament_id : object_filaments) {
+                const double d = nozzle_dmr_of_filament0(filament_id);
+                object_max_nozzle_diameter = std::max(object_max_nozzle_diameter, d);
+                if (d < object_min_nozzle_diameter) {
                     object_min_nozzle_diameter = d;
                     object_min_filament        = filament_id;
                 }
+            }
 
             double initial_layer_print_height = m_config.initial_layer_print_height.value;
             double first_layer_min_nozzle_diameter;
@@ -4093,6 +4097,21 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     return {width_error(err_msg, "support_line_width", unsigned(std::max(sup, supi)), support_width, support_nozzle_diameter,
                                         layer_height),
                             object, tool_opt_key("support_line_width", unsigned(std::max(sup, supi)))};
+                // Owner report 2026-12-01 (H2D 0.8 + 0.2, Plate on a 0.4 process): support on "Default" (filament 0) is printed by
+                // whichever nozzle is active, the finest one included, with the Plate's support width. Say so, instead of naming
+                // "filament 0" and the first tool.
+                if ((sup == 0 || supi == 0) && support_nozzle_diameter < object_max_nozzle_diameter - EPSILON &&
+                    support_width > support_nozzle_diameter * MAX_FEATURE_WIDTH_TO_NOZZLE_RATIO + EPSILON) {
+                    char buf_w[32], buf_n[32];
+                    snprintf(buf_w, sizeof(buf_w), "%g", std::round(support_width * 1000.) / 1000.);
+                    snprintf(buf_n, sizeof(buf_n), "%g", std::round(support_nozzle_diameter * 1000.) / 1000.);
+                    // TRN %1% support line width, %2% the finest nozzle, %3% the filament on it (all mm / numbers).
+                    return {Slic3r::format(_u8L("Support line width %1% mm is too wide for the %2% mm nozzle of filament %3%. Support and support "
+                                                "interface on \"Default\" print with whichever nozzle is active, this one included. Choose the "
+                                                "support filaments (Support > Filament for supports), or use a process for the %2% mm nozzle on Plate."),
+                                           buf_w, buf_n, object_min_filament + 1),
+                            object, "support_filament"};
+                }
                 if (!validate_feature_width_vs_nozzle("support_line_width", unsigned(std::max(sup, supi)), support_width,
                                                       support_nozzle_diameter, err_msg))
                     return {err_msg, object, tool_opt_key("support_line_width", unsigned(std::max(sup, supi)))};
