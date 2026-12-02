@@ -348,3 +348,73 @@ TEST_CASE("Network hosts: an Allow given to a hosted plugin applies at once, per
     CHECK(asked == std::vector<std::string>{"socket.getaddrinfo:rebind.example.com", "socket.connect:('192.168.1.20', 80)",
                                             "socket.connect:('127.0.0.1', 13640)"});
 }
+
+TEST_CASE("Network hosts: registrable domain of a granted host", "[PluginNetHosts][csp]")
+{
+    CHECK(plugin_net::registrable_domain("api.printables.com") == "printables.com");
+    CHECK(plugin_net::registrable_domain("Media.Printables.com.") == "printables.com");
+    CHECK(plugin_net::registrable_domain("printables.com") == "printables.com");
+    CHECK(plugin_net::registrable_domain("api.bambulab.com") == "bambulab.com");
+    CHECK(plugin_net::registrable_domain("img.shop.example.co.uk") == "example.co.uk");
+    CHECK(plugin_net::registrable_domain("example.co.uk") == "example.co.uk");
+    CHECK(plugin_net::registrable_domain("cdn.example.com.au") == "example.com.au");
+    CHECK(plugin_net::registrable_domain("alice.github.io") == "alice.github.io");
+    CHECK(plugin_net::registrable_domain("bucket.s3.amazonaws.com") == "bucket.s3.amazonaws.com");
+    // A public suffix alone, IPs, local and malformed names: nothing.
+    CHECK(plugin_net::registrable_domain("co.uk").empty());
+    CHECK(plugin_net::registrable_domain("github.io").empty());
+    CHECK(plugin_net::registrable_domain("com").empty());
+    CHECK(plugin_net::registrable_domain("104.18.26.143").empty());
+    CHECK(plugin_net::registrable_domain("2606:4700::1").empty());
+    CHECK(plugin_net::registrable_domain("localhost").empty());
+    CHECK(plugin_net::registrable_domain("printer.local").empty());
+    CHECK(plugin_net::registrable_domain("spoolman.lan").empty());
+    CHECK(plugin_net::registrable_domain("nas").empty());
+    CHECK(plugin_net::registrable_domain("bad host.com").empty());
+    CHECK(plugin_net::registrable_domain("a..com").empty());
+}
+
+TEST_CASE("Network hosts: a hosted page's image sources come from the plugin's public grants only", "[PluginNetHosts][csp]")
+{
+    PluginPermissions permissions;
+    permissions.network_socket = {"api.printables.com", "('104.18.26.143', 443)", "192.168.1.20", "spoolman.local",
+                                  "('127.0.0.1', 8000)"};
+    permissions.network_http   = {"https://api.bambulab.com", "http://www.makeronline.com", "http://127.0.0.1:7912",
+                                  "https://cdn.example.co.uk/x?y=1"};
+    const std::vector<std::string> sources = plugin_net::image_sources_for_grants(permissions);
+    CHECK(sources == std::vector<std::string>{"https://*.bambulab.com", "https://*.example.co.uk", "https://*.makeronline.com",
+                                              "https://*.printables.com", "https://bambulab.com", "https://example.co.uk",
+                                              "https://makeronline.com", "https://printables.com"});
+    for (const std::string& s : sources) {
+        CHECK(s.rfind("https://", 0) == 0);
+        CHECK(s.find("192.168") == std::string::npos);
+        CHECK(s.find("127.0.0.1") == std::string::npos);
+    }
+
+    // This computer's own public address never becomes an image source.
+    plugin_ipc::set_this_computer_addresses_for_testing(std::vector<std::string>{"203.0.113.77"});
+    PluginPermissions own;
+    own.network_http = {"https://203.0.113.77:8443"};
+    CHECK(plugin_net::image_sources_for_grants(own).empty());
+    plugin_ipc::set_this_computer_addresses_for_testing(std::nullopt);
+    CHECK(plugin_net::image_sources_for_grants(PluginPermissions{}).empty());
+}
+
+TEST_CASE("Network hosts: the hosted page CSP string", "[PluginNetHosts][csp]")
+{
+    const std::string locked =
+        "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; "
+        "font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; "
+        "form-action 'none'; base-uri 'none'";
+    // No grants: the policy is exactly the earlier fixed one.
+    CHECK(plugin_net::hosted_page_csp({}) == locked);
+
+    const std::string with = plugin_net::hosted_page_csp({"https://*.printables.com", "https://printables.com"});
+    CHECK(with.find("img-src data: blob: https://*.printables.com https://printables.com; ") != std::string::npos);
+    CHECK(with.find("connect-src 'none'") != std::string::npos);
+    CHECK(with.find("default-src 'none'") != std::string::npos);
+
+    // Anything that is not a plain https source is dropped (no injection into the policy).
+    const std::string odd = plugin_net::hosted_page_csp({"http://printables.com", "https://a.com; script-src *", "https:", "*"});
+    CHECK(odd == locked);
+}

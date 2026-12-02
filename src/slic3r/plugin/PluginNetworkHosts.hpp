@@ -26,7 +26,9 @@
 #include <string>
 #include <vector>
 
-namespace Slic3r { namespace plugin_net {
+namespace Slic3r {
+struct PluginPermissions;
+namespace plugin_net {
 
 // Splits a socket address target as the audit hook prints it: "('1.2.3.4', 443)",
 // "('2606:4700::1', 443, 0, 0)", "1.2.3.4:443", "[::1]:443" or a bare address. `host` is
@@ -120,5 +122,24 @@ private:
     std::chrono::milliseconds                                    m_deny_ttl{std::chrono::minutes(2)};
     std::size_t                                                  m_asks = 0;
 };
+
+// --- Images in a hosted plugin's pages (owner 2026-12-02, Model Search thumbnails) ---
+
+// The registrable domain (eTLD+1) of a public host name: "api.printables.com" -> "printables.com",
+// "img.example.co.uk" -> "example.co.uk". A built-in list of multi-part public suffixes (co.uk,
+// com.au, co.jp, github.io ...) is used, not the full Public Suffix List. Empty for an IP literal,
+// a single-label or local-network name (.local, .lan ...), localhost, or a name that is itself a
+// public suffix.
+std::string registrable_domain(const std::string& host);
+
+// The https image sources a plugin's pages may load from: for each network grant (declared or
+// allowed, URL, bare host or legacy address) on a public host name, "https://<domain>" and
+// "https://*.<domain>" of its registrable domain. Never http, IP literals, LAN, loopback or this
+// computer. Sorted, no duplicates.
+std::vector<std::string> image_sources_for_grants(const PluginPermissions& permissions);
+
+// The Content-Security-Policy of a hosted plugin's page: nothing from anywhere except inline
+// script/style and data:/blob: images, fonts and media, plus `image_sources` for img-src.
+std::string hosted_page_csp(const std::vector<std::string>& image_sources);
 
 }} // namespace Slic3r::plugin_net

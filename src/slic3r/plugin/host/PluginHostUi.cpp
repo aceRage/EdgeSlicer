@@ -5,6 +5,7 @@
 #include "slic3r/plugin/PluginAuditManager.hpp"
 #include "slic3r/plugin/PluginJsonPy.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
+#include "slic3r/plugin/PluginNetworkHosts.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
 #include "slic3r/plugin/ipc/PluginHostChild.hpp"
 #include "slic3r/plugin/ipc/PluginHostClient.hpp"
@@ -483,11 +484,18 @@ constexpr const char* ORCA_BRIDGE_JS = R"JS(
 )JS";
 
 // A hosted plugin's page loads nothing from anywhere: no network, no files, no frames, no form
-// posts. Inline script and style (the page itself) and data: images and fonts only.
-constexpr const char* HOSTED_PAGE_CSP =
-    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; "
-    "font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; "
-    "form-action 'none'; base-uri 'none'";
+// posts. Inline script and style (the page itself) and data: images and fonts only, plus https
+// images from the registrable domains of the plugin's network grants (owner 2026-12-02: Model
+// Search thumbnails; api.printables.com allows https://*.printables.com). Built when the page
+// loads, so an Allow given while it is open applies from the next page load.
+std::string hosted_page_csp_for(const std::string& plugin_key)
+{
+    std::vector<std::string> images;
+    PluginInstallState       state;
+    if (!plugin_key.empty() && PluginManager::instance().get_install_state(plugin_key, state))
+        images = plugin_net::image_sources_for_grants(state.permissions);
+    return plugin_net::hosted_page_csp(images);
+}
 
 std::string css_color(const wxColour& c) { return c.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(); }
 
@@ -513,11 +521,11 @@ std::string theme_vars_css()
 
 // What goes in front of the plugin's HTML: the hosted page policy, the theme and the bridge. In
 // front of <html> the parser puts them in the document head.
-std::string page_prefix(bool hosted)
+std::string page_prefix(bool hosted, const std::string& plugin_key)
 {
     std::string out;
     if (hosted)
-        out += std::string("<meta http-equiv=\"Content-Security-Policy\" content=\"") + HOSTED_PAGE_CSP + "\">";
+        out += "<meta http-equiv=\"Content-Security-Policy\" content=\"" + hosted_page_csp_for(plugin_key) + "\">";
     out += "<style id=\"orca-host-theme-vars\">" + theme_vars_css() + "</style>";
     out += std::string("<script>") + ORCA_BRIDGE_JS + "</script>";
     return out;
@@ -526,6 +534,7 @@ std::string page_prefix(bool hosted)
 struct WindowOptions
 {
     bool        hosted{false}; // the page belongs to a plugin in edge-plugin-host: locked down
+    std::string plugin_key;    // hosted: whose network grants decide the page's image sources
     std::string dock;          // "" = a window; left / right / bottom / float = a panel beside the 3D view
 };
 
@@ -573,7 +582,7 @@ public:
 
         // The page goes in once the web view's backend exists: wxWebViewEdge creates WebView2
         // asynchronously and drops a SetPage() made before that, which left the window blank.
-        m_page = page_prefix(m_options.hosted) + html;
+        m_page = page_prefix(m_options.hosted, m_options.plugin_key) + html;
         m_page_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { issue_page_when_ready(); });
         issue_page_when_ready();
         if (!m_gate.page_issued)
@@ -780,6 +789,8 @@ int open_html_window(const std::string& plugin_key,
                      std::uint64_t      hosted_generation,
                      bool               defer_until_loaded = false)
 {
+    if (options.hosted && options.plugin_key.empty())
+        options.plugin_key = plugin_key;
     const int new_id = UiRegistry::instance().reserve_id();
     UiRegistry::instance().bind(new_id, nullptr, plugin_key);
     if (options.hosted)

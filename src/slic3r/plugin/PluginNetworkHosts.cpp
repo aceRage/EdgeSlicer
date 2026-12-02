@@ -12,6 +12,7 @@
 
 #include "PluginNetworkHosts.hpp"
 
+#include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/ipc/PluginLocalhostRelay.hpp>
 #include <slic3r/plugin/ipc/PluginSandbox.hpp>
 
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <set>
 
 
 namespace Slic3r { namespace plugin_net {
@@ -410,6 +412,142 @@ std::size_t PromptGate::asks_for_testing() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_asks;
+}
+
+namespace {
+
+// Public suffixes of more than one label that matter in practice. Not the full Public Suffix
+// List: an unknown multi-part suffix falls back to the last two labels, which for a second-level
+// registry (e.g. "foo.example" under an unlisted "xx.yy") is wider than the real eTLD+1, so the
+// list carries the common country registries and shared hosting platforms.
+const std::set<std::string>& multi_part_suffixes()
+{
+    static const std::set<std::string> suffixes{
+        // United Kingdom
+        "co.uk", "org.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "sch.uk", "ac.uk", "gov.uk", "nhs.uk", "police.uk",
+        // Australia, New Zealand
+        "com.au", "net.au", "org.au", "edu.au", "gov.au", "asn.au", "id.au", "co.nz", "net.nz", "org.nz", "govt.nz", "ac.nz",
+        // Asia
+        "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp", "gr.jp", "ad.jp", "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+        "com.hk", "net.hk", "org.hk", "com.tw", "net.tw", "org.tw", "co.kr", "or.kr", "ne.kr", "co.in", "net.in", "org.in",
+        "firm.in", "gen.in", "ind.in", "com.sg", "net.sg", "org.sg", "com.my", "net.my", "org.my", "co.id", "or.id",
+        "web.id", "co.th", "in.th", "com.vn", "net.vn", "com.ph", "net.ph", "com.pk", "co.il", "org.il", "ac.il",
+        "com.tr", "net.tr", "org.tr", "com.sa", "com.ae",
+        // Europe
+        "com.pl", "net.pl", "org.pl", "com.ua", "org.ua", "co.at", "or.at", "com.es", "org.es", "com.pt", "com.gr",
+        "co.hu", "com.ru", "net.ru", "org.ru",
+        // Americas, Africa
+        "com.br", "net.br", "org.br", "com.mx", "org.mx", "com.ar", "com.co", "com.pe", "com.ve", "com.ec", "com.uy",
+        "co.za", "org.za", "com.ng", "co.ke", "com.eg",
+        // Shared hosting: every customer is its own site
+        "github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app", "herokuapp.com",
+        "appspot.com", "web.app", "firebaseapp.com", "blogspot.com", "azurewebsites.net", "cloudfront.net",
+        "s3.amazonaws.com", "onrender.com", "fly.dev", "glitch.me", "repl.co", "ngrok.io", "ngrok-free.app",
+    };
+    return suffixes;
+}
+
+std::vector<std::string> split_labels(const std::string& host)
+{
+    std::vector<std::string> labels;
+    size_t                   start = 0;
+    for (;;) {
+        const size_t dot = host.find('.', start);
+        labels.push_back(host.substr(start, dot == std::string::npos ? std::string::npos : dot - start));
+        if (dot == std::string::npos)
+            break;
+        start = dot + 1;
+    }
+    return labels;
+}
+
+std::string join_tail(const std::vector<std::string>& labels, size_t count)
+{
+    std::string out;
+    for (size_t i = labels.size() - count; i < labels.size(); ++i)
+        out += (out.empty() ? "" : ".") + labels[i];
+    return out;
+}
+
+// Host name of a grant entry: a URL (http/https), a bare host, host:port or a legacy address tuple.
+std::string grant_host(const std::string& grant)
+{
+    std::string rest = grant;
+    const auto  scheme = rest.find("://");
+    if (scheme != std::string::npos) {
+        rest = rest.substr(scheme + 3);
+        rest = rest.substr(0, rest.find_first_of("/?#"));
+        const auto at = rest.rfind('@');
+        if (at != std::string::npos)
+            rest = rest.substr(at + 1);
+    }
+    std::string host;
+    int         port = -1;
+    if (!parse_socket_address(rest, host, port))
+        return {};
+    return host;
+}
+
+} // namespace
+
+std::string registrable_domain(const std::string& raw_host)
+{
+    std::string host = lower_ascii(trim(raw_host));
+    while (!host.empty() && host.back() == '.')
+        host.pop_back();
+    if (host.empty() || is_ip_literal(host) || host.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") != std::string::npos)
+        return {};
+    if (plugin_ipc::sandbox_network_target_kind(host) != plugin_ipc::NetworkTargetKind::Internet)
+        return {}; // single label, .local/.lan/..., localhost
+    const std::vector<std::string> labels = split_labels(host);
+    for (const std::string& label : labels)
+        if (label.empty() || label.front() == '-' || label.back() == '-')
+            return {};
+    if (labels.size() < 2)
+        return {};
+    // The longest listed suffix that ends the name (s3.amazonaws.com before amazonaws.com).
+    size_t suffix_labels = 1;
+    for (size_t n = (std::min)(labels.size(), size_t(3)); n >= 2; --n) {
+        if (multi_part_suffixes().count(join_tail(labels, n))) {
+            suffix_labels = n;
+            break;
+        }
+    }
+    if (labels.size() <= suffix_labels)
+        return {}; // the name is itself a public suffix
+    return join_tail(labels, suffix_labels + 1);
+}
+
+std::vector<std::string> image_sources_for_grants(const PluginPermissions& permissions)
+{
+    std::set<std::string> sources;
+    for (const auto* bucket : {&permissions.network_http, &permissions.network_socket}) {
+        for (const std::string& grant : *bucket) {
+            const std::string host = grant_host(grant);
+            if (host.empty() || is_ip_literal(host) || plugin_ipc::relay_is_this_computer(host))
+                continue;
+            const std::string domain = registrable_domain(host);
+            if (domain.empty())
+                continue;
+            sources.insert("https://" + domain);
+            sources.insert("https://*." + domain);
+        }
+    }
+    return {sources.begin(), sources.end()};
+}
+
+std::string hosted_page_csp(const std::vector<std::string>& image_sources)
+{
+    std::string img = "img-src data: blob:";
+    for (const std::string& source : image_sources) {
+        // Only what image_sources_for_grants makes: https://[*.]domain, no quotes, spaces or ';'.
+        if (source.rfind("https://", 0) != 0 || source.find_first_of(" ;,'\"\t\r\n") != std::string::npos)
+            continue;
+        img += " " + source;
+    }
+    return "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; " + img +
+           "; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; "
+           "form-action 'none'; base-uri 'none'";
 }
 
 }} // namespace Slic3r::plugin_net
