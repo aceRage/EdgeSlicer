@@ -1875,6 +1875,32 @@ public:
     // projects or the G-code itself. Returns true when the change invalidated an exported G-code.
     bool set_gcode_filament_prices(bool include);
     bool gcode_filament_prices() const { return m_gcode_filament_prices; }
+
+    // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
+    // "post_process_after_slicing" (default on), applied by BackgroundSlicingProcess, or the CLI switch; a Print built
+    // any other way keeps the old split (only Bambu printers post-process after slicing). Not a config key. A change
+    // invalidates the exported G-code only when it changes where this print post-processes (not a Bambu printer)
+    // and there is something to run, so the next slice re-exports and post-processes as asked. Returns true then.
+    bool set_post_process_after_slicing(bool on);
+    // Whether this print post-processes its G-code in place right after exporting it (post_process_after_slicing()).
+    bool post_processes_after_slicing() const;
+    // Called by whoever ran the scripts and plugins in place on the exported G-code (BackgroundSlicingProcess, the CLI):
+    // ties the run to this G-code export, with the SLIC3R_PP_OUTPUT_NAME the scripts saw and the output name they
+    // asked for (the same when nothing asked for a rename).
+    void record_gcode_post_processed(const std::string &seen_output_name, const std::string &requested_output_name);
+    // True when the current exported G-code (psGCodeExport done, same export) was post-processed in place: exports,
+    // uploads and packed .gcode.3mf files use it as it is and never run the scripts again. Any re-export or
+    // invalidation of the G-code (a post_process or plugin change, a re-slice) makes it false. G-code loaded from a
+    // 3MF is never marked. The names are filled when given and the result is true.
+    bool gcode_post_processed(std::string *seen_output_name = nullptr, std::string *requested_output_name = nullptr) const;
+    // The run itself, shared by the GUI (BackgroundSlicingProcess::process_fff()) and the CLI: runs the scripts and
+    // plugins of `config` (full_print_config() when null) in place on the exported G-code at gcode_path with host "File"
+    // and SLIC3R_PP_OUTPUT_NAME = seen_output_name, re-reads result's moves from the edited file when result is given
+    // (the preview), and records the run with this export. False when there was nothing to run. When a script or plugin
+    // fails (ExportError) or the run is canceled, the export is invalidated (the file may be half edited) and the
+    // exception goes on.
+    bool post_process_gcode_after_slicing(const std::string &gcode_path, const std::string &seen_output_name,
+                                          GCodeProcessorResult *result, const DynamicPrintConfig *config = nullptr);
     //BBS: add modify_count logic
     int get_modified_count() const {return m_modified_count;}
     //BBS: add status for whether support used
@@ -2045,6 +2071,16 @@ private:
     bool m_isBBLPrinter = false;
     // See set_gcode_filament_prices().
     bool m_gcode_filament_prices = true;
+    // See set_post_process_after_slicing() and record_gcode_post_processed().
+    bool m_post_process_after_slicing = false;
+    struct GCodePostProcessRecord
+    {
+        size_t      export_timestamp { 0 }; // psGCodeExport's timestamp of the export that was post-processed
+        std::string seen_output_name;
+        std::string requested_output_name;
+    };
+    GCodePostProcessRecord m_gcode_post_process_record;
+    mutable std::mutex     m_gcode_post_process_mutex;
 
     // Ordered collections of extrusion paths to build skirt loops and brim.
     ExtrusionEntityCollection               m_skirt;
