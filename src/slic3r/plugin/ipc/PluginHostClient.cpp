@@ -236,6 +236,13 @@ struct PluginHostClient::Impl
         }
         return PluginHostUi::hosted_window_count(key) > 0;
     }
+    // Parked rather than stopped when another plugin needs the helper: a window or panel open,
+    // or a notification action not clicked yet (its on_click lives only in this helper). Only
+    // real windows make background work (lifecycle events) give way, as before.
+    bool slot_is_parkable(const std::string& key, const Slot& slot) const
+    {
+        return slot_has_windows(key, slot) || (slot.host.valid() && PluginHostUi::hosted_pending_click_count(key) > 0);
+    }
 
     bool select_slot_locked(const std::string& plugin_key, bool background = false, bool evict = true)
     {
@@ -248,14 +255,14 @@ struct PluginHostClient::Impl
         // The other helpers, least recently used first: those without windows go while the
         // target plus them would exceed k_max_helpers, those with windows (parked) only past
         // k_max_parked_helpers.
-        const bool target_windowed = it != slots.end() && slot_has_windows(it->first, *it->second);
+        const bool target_windowed = it != slots.end() && slot_is_parkable(it->first, *it->second);
         for (int pass = 0; evict && pass < 2; ++pass) {
             for (;;) {
                 std::size_t plain = target_windowed ? 0 : 1, windowed = target_windowed ? 1 : 0;
                 for (const auto& [key, slot] : slots) {
                     if (key == plugin_key)
                         continue;
-                    if (slot_has_windows(key, *slot))
+                    if (slot_is_parkable(key, *slot))
                         ++windowed;
                     else
                         ++plain;
@@ -264,7 +271,7 @@ struct PluginHostClient::Impl
                     break;
                 auto victim = slots.end();
                 for (auto s = slots.begin(); s != slots.end(); ++s) {
-                    if (s->first == plugin_key || slot_has_windows(s->first, *s->second) != (pass == 1))
+                    if (s->first == plugin_key || slot_is_parkable(s->first, *s->second) != (pass == 1))
                         continue;
                     if (victim == slots.end() || s->second->last_used < victim->second->last_used)
                         victim = s;
@@ -449,11 +456,29 @@ struct PluginHostClient::Impl
         return ok;
     }
 
-    bool ensure_started_locked(std::unique_lock<std::mutex>& io, const SandboxSpec& spec, std::string& error, bool allow_prompt = true)
+    bool ensure_started_locked(std::unique_lock<std::mutex>& io, const SandboxSpec& requested_spec, std::string& error, bool allow_prompt = true)
     {
         if (stopping.load(std::memory_order_acquire)) {
             error = "plugin host is shutting down";
             return false;
+        }
+        // Local network (owner 2026-12-01): a plugin whose network grants name a local-network
+        // host is asked about once per version, at its first use, before its helper starts.
+        // Background work never asks; without a stored Allow the helper gets no LAN capability.
+        SandboxSpec spec = requested_spec;
+        if (!spec.allow_lan && spec.lan_wanted && allow_prompt && !spec.plugin_key.empty() &&
+            plugin_trust::lan_access(spec.plugin_key, spec.plugin_version) == plugin_trust::LanAccess::Unknown) {
+            io.unlock();
+            std::string lan_error;
+            const bool  lan_allowed = request_lan_access(spec.plugin_key, spec.plugin_version, lan_error);
+            io.lock();
+            if (!lan_error.empty())
+                BOOST_LOG_TRIVIAL(info) << "plugin " << spec.plugin_key << ": " << lan_error;
+            if (stopping.load(std::memory_order_acquire)) {
+                error = "plugin host is shutting down";
+                return false;
+            }
+            spec.allow_lan = lan_allowed;
         }
         const std::string current_data = Slic3r::data_dir();
         const std::string current_res  = Slic3r::resources_dir();
@@ -935,14 +960,24 @@ struct PluginHostClient::Impl
         const std::uint64_t          generation = existing == slots.end() || !existing->second->host.valid() ? 0 : existing->second->generation;
         nlohmann::json               events     = nlohmann::json::array();
         std::set<std::uint64_t>      stale;
+        std::size_t                  stale_clicks = 0;
         for (const PluginHostClient::UiEvent& e : batch) {
+            if (e.kind == k_ui_kind_click)
+                PluginHostUi::clear_pending_click(e.window); // delivered now or never
             if (generation != 0 && e.generation == generation)
                 events.push_back({{"window", e.window}, {"kind", e.kind}, {"data", e.data}});
-            else
+            else {
                 stale.insert(e.generation);
+                if (e.kind == k_ui_kind_click)
+                    ++stale_clicks;
+            }
         }
         for (const std::uint64_t g : stale)
             PluginHostUi::close_hosted_windows(job.plugin_key, g);
+        if (!stale.empty())
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << (batch.size() - events.size())
+                                       << " window event(s) dropped (" << stale_clicks
+                                       << " notification click(s)): the plugin helper that opened them has stopped";
         if (events.empty())
             return;
         select_slot_locked(job.plugin_key);
@@ -1731,6 +1766,24 @@ void PluginHostClient::unload(const std::string& plugin_key)
         i.ensure_worker_locked();
         i.cv.notify_one();
     }
+}
+
+void PluginHostClient::drop_helper(const std::string& plugin_key)
+{
+    if (plugin_key.empty())
+        return;
+    Impl& i         = impl();
+    auto  job       = std::make_shared<Job>();
+    job->kind       = Job::Kind::Unload;
+    job->plugin_key = plugin_key;
+    std::lock_guard<std::mutex> lock(i.state_mutex);
+    if (i.stopping.load(std::memory_order_acquire))
+        return;
+    // Unlike unload(), also while a run is active: the queue runs this after it, and the plugin's
+    // next request imports it again in a fresh helper.
+    i.queue.push_back(job);
+    i.ensure_worker_locked();
+    i.cv.notify_one();
 }
 
 void PluginHostClient::cancel(const std::string& plugin_key)

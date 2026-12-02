@@ -54,6 +54,16 @@ struct SandboxSpec
     std::string              data_dir;
     std::vector<SandboxPath> extra_paths;
     bool                     allow_network = false;
+    // Owner 2026-12-01: local-network access, only for a plugin the user allowed (per plugin and
+    // version, trust.json). Windows: the AppContainer also gets privateNetworkClientServer, which
+    // internetClient alone does not include. Part of the spec, so a helper is restarted whenever
+    // it changes and a LAN-allowed and a non-LAN plugin never share a helper's grants.
+    bool                     allow_lan     = false;
+    // The plugin's network grants name a local-network host (sandbox_network_target_kind == Lan):
+    // the first use asks the user when no decision exists yet. Not sent to the helper.
+    bool                     lan_wanted    = false;
+    // Version the LAN decision is bound to (descriptor version). Not sent to the helper.
+    std::string              plugin_version;
     bool                     allow_exec    = false;
     // Parent-gated EDGE_PLUGIN_SANDBOX_SEATBELT_PROBE. Carried in hello so the child can apply
     // the labelled probe without honouring raw env (that would be reachable in release).
@@ -101,6 +111,18 @@ nlohmann::json sandbox_report_to_json(const SandboxReport& report);
 SandboxReport  sandbox_report_from_json(const nlohmann::json& json);
 
 bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b);
+
+// Where a network grant points. Lan: RFC 1918 / link-local / CGNAT / IPv6 ULA and link-local
+// addresses, and names that only resolve on a local network (no dot, .local, .lan, .home,
+// .home.arpa, .internal). Loopback: localhost, 127.0.0.0/8, ::1 (a different mechanism on
+// Windows, not covered by the LAN permission). A target is a URL, host, host:port or [v6]:port.
+enum class NetworkTargetKind { Internet, Lan, Loopback, Invalid };
+NetworkTargetKind sandbox_network_target_kind(const std::string& target);
+bool              permissions_want_lan(const PluginPermissions& permissions);
+
+// The AppContainer network capabilities a helper for this spec gets (Windows): internetClient
+// when the plugin holds a network grant, privateNetworkClientServer only when allow_lan.
+std::vector<std::string> sandbox_network_capability_names(const SandboxSpec& spec);
 
 // Probe this OS. Landlock ABI 0 on Linux means unavailable (fail closed, never a silent skip).
 SandboxProbe probe_os_sandbox();
@@ -197,6 +219,10 @@ std::wstring win_appcontainer_profile_name(const std::string& plugin_key);
 bool win_build_pipe_security_descriptor(void* container_sid, void** out_sd, std::string& error);
 // Paths that received a package-SID ACE during the current prepare (skipped RO grants omitted).
 std::vector<std::string> win_granted_paths_for_testing();
+// True when the process (a HANDLE) runs with the named AppContainer capability (e.g.
+// "privateNetworkClientServer") in its token. Tests check the helper's grants with it.
+bool                     win_process_has_capability_for_testing(void* process, const std::string& capability_name,
+                                                                std::string* why = nullptr);
 std::wstring             win_current_package_sid_string_for_testing();
 // Last package SID from prepare. Survives close_parent_sandbox (current is cleared).
 std::wstring             win_last_package_sid_string_for_testing();
@@ -244,5 +270,17 @@ bool allow_unsandboxed_run(const std::string& plugin_key, const std::string& rea
 bool unsandboxed_run_already_allowed(const std::string& plugin_key);
 
 std::string sandbox_unavailable_message(const std::string& plugin_key, const std::string& reason);
+
+// Local-network consent (owner 2026-12-01): "<plugin> wants to talk to devices on your local
+// network". Default button is Don't allow. The answer is stored per plugin and version
+// (plugin_trust::set_lan_access); a dialog that cannot be shown (shutdown, abort) denies without
+// storing anything. Tests install a seam; an unset seam in a test run shows nothing and denies.
+enum class LanConsentChoice { Deny, Allow };
+using LanConsentPrompt = std::function<LanConsentChoice(const std::string& plugin_key, const std::string& plugin_name)>;
+void set_lan_consent_prompt_for_testing(LanConsentPrompt prompt);
+// Returns true when the plugin may use the local network. Asks only when no decision exists for
+// this version; a stored Allow/Deny is returned without a dialog.
+bool request_lan_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error);
+std::string lan_consent_message(const std::string& plugin_name);
 
 } // namespace Slic3r::plugin_ipc

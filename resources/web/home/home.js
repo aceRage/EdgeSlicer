@@ -1523,6 +1523,7 @@
     if (p.update_available) badges.push({ text: t('update_available', 'Update available'), cls: 'warn' });
     if (p.in_process_pipeline) badges.push({ text: t('in_process_pipeline', 'Early slicing steps run unsandboxed in-process'), cls: 'warn' });
     if (p.running_unsandboxed) badges.push({ text: t('running_unsandboxed', 'Running unsandboxed'), cls: 'warn' });
+    if (p.lan_access === 'allowed') badges.push({ text: t('lan_allowed', 'Local network allowed'), cls: 'warn' });
     for (const typ of p.types || []) badges.push({ text: typ });
     badges.push({ text: p.source === 'catalog' ? t('source_catalog', 'Catalog') : t('source_local', 'Local file') });
 
@@ -1539,6 +1540,19 @@
       }));
       lab.appendChild(cb);
       lab.appendChild(el('span', '', (cap.type ? cap.type + ': ' : '') + (cap.name || '')));
+      // Orca 2.5 Plugins > Config > <capability>: the capability's own config page (or the JSON
+      // editor), saved as its global defaults. Loaded capabilities only (the type is known then).
+      if (p.loaded && cap.type && cap.name) {
+        const cfg = el('button', 'btn plug-cap-config', t('plugin_config', 'Config'));
+        cfg.type = 'button';
+        cfg.title = t('plugin_config_tip', "Open this capability's configuration");
+        cfg.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          post('plugin_configure', { key: p.plugin_key, name: cap.name, type: cap.type });
+        });
+        lab.appendChild(cfg);
+      }
       meta.appendChild(lab);
     }
 
@@ -1552,6 +1566,10 @@
     if (p.can_run) menu.push({ label: t('run_script', 'Run'), run: () => post('plugin_run', { key: p.plugin_key }) });
     if (p.running_unsandboxed) menu.push({ label: t('revoke_unsandboxed', 'Revoke unsandboxed run'),
       run: () => post('plugin_clear_unsandboxed', { key: p.plugin_key }) });
+    if (p.lan_access === 'allowed') menu.push({ label: t('lan_revoke', 'Revoke local network access'),
+      run: () => post('plugin_lan_revoke', { key: p.plugin_key }) });
+    else menu.push({ label: t('lan_allow', 'Allow local network access'),
+      run: () => post('plugin_lan_allow', { key: p.plugin_key }) });
     menu.push({ label: t('configure', 'Configure'), run: () => post('plugin_configure', { key: p.plugin_key }) });
     menu.push({ label: t('permissions', 'Permissions'), run: () => post('plugin_permissions', { key: p.plugin_key }) });
     if (p.update_available) menu.push({ label: t('update_available', 'Update available'), run: () => post('plugin_update', { key: p.plugin_key }) });

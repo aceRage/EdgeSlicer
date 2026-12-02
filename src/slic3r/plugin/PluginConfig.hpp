@@ -18,6 +18,7 @@
 namespace Slic3r {
 
 class DynamicConfig;
+class PresetBundle;
 struct CapabilityConfigEntry
 {
     PluginCapabilityId id;
@@ -123,8 +124,23 @@ private:
     bool m_dirty = false;
 };
 
+// In the sandboxed helper (edge-plugin-host) these three go to EdgeSlicer as the host call
+// k_method_capability_config: the helper has neither config.json nor the edited preset, so a
+// hosted capability used to read "{}" whatever the Config tab or the preset said.
 nlohmann::json capability_get_config(const PluginCapabilityInterface& capability);
 std::string capability_get_config_version(const PluginCapabilityInterface& capability);
 bool capability_save_config(const PluginCapabilityInterface& capability, const nlohmann::json& config);
+
+// EdgeSlicer: the host call behind a hosted capability's get_config() / get_config_version() /
+// save_config(). args: {"op": "get" | "save", "name", "type", "config" (save)}. The plugin key is
+// the caller's (the audit context), never taken from args, so a plugin reaches only its own
+// capabilities' config, and only for a capability EdgeSlicer has registered for it.
+inline constexpr const char* k_method_capability_config = "host.capability.config";
+// Throws std::invalid_argument / std::runtime_error with the refusal text.
+nlohmann::json handle_capability_config_call(const std::string& plugin_key, const nlohmann::json& args);
+
+// Test seam: the preset bundle active_capability_config() reads the edited presets from when the
+// GUI app is not running (nullptr = none, the default).
+void set_active_preset_bundle_for_testing(const PresetBundle* bundle);
 
 } // namespace Slic3r

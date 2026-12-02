@@ -1680,6 +1680,12 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
                                    ";" + PreCooling::FilamentChangeGCodeEndMarker + "\n";
         if (!toolchange_gcode_str.empty())
             toolchange_gcode_str = "; custom gcode start\n" + toolchange_gcode_str + "; custom gcode end\n";
+        // U1 multiACE (GCode/MultiAcePurge.hpp), as in GCode::set_extruder: the swap's flush length around the change.
+        if (MultiAcePurge::enabled(gcodegen.m_config) && new_extruder_id >= 0) {
+            const std::string purge = gcodegen.m_multiace_purge.before_toolchange(gcodegen.m_config, new_extruder_id);
+            if (!purge.empty())
+                toolchange_gcode_str = purge + toolchange_gcode_str + MultiAcePurge::reset_line();
+        }
 
         // retract before toolchange
         toolchange_gcode_str = toolchange_retract_str + toolchange_gcode_str;
@@ -5441,6 +5447,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     m_writer.set_current_position_clear(false);
     m_start_gcode_filament = GCodeProcessor::get_gcode_last_filament(machine_start_gcode);
     m_filament_in_nozzle.clear();
+    m_multiace_purge.clear();
     if (m_start_gcode_filament < 0 && is_bbl_multi_extruder()) {
         // The Bambu two-extruder start G-code loads the first filament with
         // "T[initial_no_support_filament_id] H[initial_no_support_hotend]", which the plain parser above
@@ -14697,6 +14704,12 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     dyn_config.set_key_value("next_wipe_x", new ConfigOptionFloat(m_next_wipe_x));
     dyn_config.set_key_value("next_wipe_y", new ConfigOptionFloat(m_next_wipe_y));
 
+    // U1 multiACE (GCode/MultiAcePurge.hpp): the swap's flush length goes to multiACE before the tool change G-code (the
+    // T command in it makes the swap) and is reset after it.
+    const std::string multiace_purge = MultiAcePurge::enabled(m_config) ? m_multiace_purge.before_toolchange(m_config, int(extruder_id)) :
+                                                                         std::string();
+    gcode += multiace_purge;
+
     // Process the custom change_filament_gcode.
     const std::string& change_filament_gcode = m_config.change_filament_gcode.value;
     std::string        toolchange_gcode_parsed;
@@ -14768,6 +14781,8 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         // user provided his own toolchange gcode, no need to do anything
     }
     note_filament_loaded(int(extruder_id));
+    if (!multiace_purge.empty())
+        gcode += MultiAcePurge::reset_line();
 
     // Set the temperature if the wipe tower didn't (not needed for non-single extruder MM)
     if (m_config.single_extruder_multi_material && !this->prime_tower_takes_changes()) {

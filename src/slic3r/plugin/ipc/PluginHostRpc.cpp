@@ -6,6 +6,7 @@
 #include <libslic3r/Model.hpp>
 #include <libslic3r/TriangleMesh.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/PluginConfig.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
@@ -33,6 +34,7 @@ const std::unordered_set<std::string>& allowed_methods()
         "host.app_info",
         "host.gl_info",
         "host.plugin.storage",
+        k_method_capability_config,
         k_method_request_permissions,
     };
     return k;
@@ -133,6 +135,12 @@ HostResult handle_host_call(const HostCall& call)
             if (PluginAuditManager::instance().is_ultranet_plugins_path(boost::filesystem::path(path)))
                 return deny("plugin storage must not be the UltraNet plugins folder");
             ok.value = nlohmann::json{{"path", path}};
+            return ok;
+        }
+        if (call.method == k_method_capability_config) {
+            // get_config()/save_config() of a hosted capability: the global store and the edited
+            // preset's override live here (PluginConfig.hpp), for the caller's own capabilities.
+            ok.value = handle_capability_config_call(call.plugin_key, call.args);
             return ok;
         }
         if (call.method == k_method_request_permissions) {

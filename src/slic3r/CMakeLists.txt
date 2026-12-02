@@ -1316,6 +1316,8 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginsInspectorLogic.hpp
         GUI/PluginsInspectorDialog.cpp
         GUI/PluginsInspectorDialog.hpp
+        GUI/PluginsConfigDialog.cpp
+        GUI/PluginsConfigDialog.hpp
         plugin/PluginResolver.cpp
         plugin/PluginResolver.hpp
         plugin/PyPluginTrampoline.hpp
@@ -1351,6 +1353,13 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginSort.hpp
         plugin/pluginTypes/script/ScriptPluginCapability.cpp
         plugin/pluginTypes/script/ScriptPluginCapabilityTrampoline.hpp
+        plugin/pluginTypes/pages/PagesPluginCapability.hpp
+        plugin/pluginTypes/pages/PagesPluginCapability.cpp
+        plugin/pluginTypes/pages/PagesPluginCapabilityTrampoline.hpp
+        plugin/PluginPickerLogic.cpp
+        plugin/PluginPickerLogic.hpp
+        GUI/PluginPickerDialog.cpp
+        GUI/PluginPickerDialog.hpp
         plugin/ipc/PluginIpcProtocol.hpp
         plugin/ipc/PluginIpcProtocol.cpp
         plugin/ipc/PluginIpcChannel.hpp
@@ -1440,6 +1449,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/PluginPermissionValidation.cpp
     GUI/PluginsInspectorLogic.cpp
     GUI/PluginsInspectorDialog.cpp
+    GUI/PluginsConfigDialog.cpp
     plugin/PluginResolver.cpp
     plugin/host/PluginHost.cpp
     plugin/host/PluginHostGeometry.cpp
@@ -1454,7 +1464,10 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/host/PluginHostSlicing.cpp
     plugin/host/PluginHostLayers.cpp
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
+    plugin/pluginTypes/pages/PagesPluginCapability.cpp
     plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.cpp
+    plugin/PluginPickerLogic.cpp
+    GUI/PluginPickerDialog.cpp
     plugin/ipc/PluginIpcProtocol.cpp
     plugin/ipc/PluginIpcChannel.cpp
     plugin/ipc/PluginHostProcess.cpp

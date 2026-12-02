@@ -786,6 +786,24 @@ TrustStore load_trust_store()
             store.unsandboxed.push_back(UnsandboxedOverride{key, hash});
         }
     }
+    const auto lan_it = user.find("lan");
+    if (lan_it != user.end() && lan_it->is_array()) {
+        for (const nlohmann::json& entry : *lan_it) {
+            if (!entry.is_object())
+                continue;
+            const auto key_it     = entry.find("plugin_key");
+            const auto version_it = entry.find("version");
+            const auto allowed_it = entry.find("allowed");
+            // Anything but the exact shape is ignored (fail closed: no decision = ask, default deny).
+            if (key_it == entry.end() || !key_it->is_string() || version_it == entry.end() || !version_it->is_string() ||
+                allowed_it == entry.end() || !allowed_it->is_boolean())
+                continue;
+            const std::string key = key_it->get<std::string>();
+            if (key.empty())
+                continue;
+            store.lan.push_back(LanDecision{key, version_it->get<std::string>(), allowed_it->get<bool>()});
+        }
+    }
     return store;
 }
 
@@ -847,11 +865,18 @@ bool save_trust_store(const TrustStore& store, std::string& error)
         if (!seen)
             unsandboxed.push_back(std::move(entry));
     }
+    nlohmann::json lan = nlohmann::json::array();
+    for (const LanDecision& item : store.lan) {
+        if (item.plugin_key.empty())
+            continue;
+        lan.push_back({{"plugin_key", item.plugin_key}, {"version", item.version}, {"allowed", item.allowed}});
+    }
     const nlohmann::json root = {
         {"version", 1},
         {"publishers", std::move(publishers)},
         {"pins", std::move(pins)},
         {"unsandboxed", std::move(unsandboxed)},
+        {"lan", std::move(lan)},
     };
 
     if (!atomic_replace_file(path, root.dump(2) + "\n", error))
@@ -1043,6 +1068,53 @@ bool clear_unsandboxed(const std::string& plugin_key, std::string& error)
     store.unsandboxed.erase(std::remove_if(store.unsandboxed.begin(), store.unsandboxed.end(),
                                            [&plugin_key](const UnsandboxedOverride& item) { return item.plugin_key == plugin_key; }),
                             store.unsandboxed.end());
+    return save_trust_store(store, error);
+}
+
+LanAccess lan_access(const std::string& plugin_key, const std::string& version)
+{
+    if (plugin_key.empty())
+        return LanAccess::Unknown;
+    const TrustStore store = load_trust_store();
+    if (store.user_file_corrupt)
+        return LanAccess::Unknown;
+    for (const LanDecision& item : store.lan)
+        if (item.plugin_key == plugin_key)
+            return item.version == version ? (item.allowed ? LanAccess::Allowed : LanAccess::Denied) : LanAccess::Unknown;
+    return LanAccess::Unknown;
+}
+
+bool set_lan_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error)
+{
+    error.clear();
+    if (plugin_key.empty()) {
+        error = "local-network decision requires a plugin_key";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(trust_mutex());
+    TrustStore                  store = load_trust_store();
+    if (store.user_file_corrupt) {
+        error = "trust.json is corrupt; reset it before saving";
+        return false;
+    }
+    // One entry per plugin: a decision for a new version replaces the old one.
+    store.lan.erase(std::remove_if(store.lan.begin(), store.lan.end(), [&plugin_key](const LanDecision& item) { return item.plugin_key == plugin_key; }),
+                    store.lan.end());
+    store.lan.push_back(LanDecision{plugin_key, version, allowed});
+    return save_trust_store(store, error);
+}
+
+bool clear_lan_access(const std::string& plugin_key, std::string& error)
+{
+    error.clear();
+    std::lock_guard<std::mutex> lock(trust_mutex());
+    TrustStore                  store = load_trust_store();
+    if (store.user_file_corrupt) {
+        error = "trust.json is corrupt; reset it before saving";
+        return false;
+    }
+    store.lan.erase(std::remove_if(store.lan.begin(), store.lan.end(), [&plugin_key](const LanDecision& item) { return item.plugin_key == plugin_key; }),
+                    store.lan.end());
     return save_trust_store(store, error);
 }
 

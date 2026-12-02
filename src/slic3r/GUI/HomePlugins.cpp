@@ -17,6 +17,7 @@
 #include "slic3r/plugin/PluginTrust.hpp"
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 #include "slic3r/plugin/ipc/PluginHostClient.hpp"
+#include "slic3r/plugin/ipc/PluginSandbox.hpp"
 
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
@@ -62,6 +63,11 @@ static HomeTab::PluginView view_of(PluginManager& mgr, const PluginDescriptor& d
     v.update_available = false; // catalog updates are Phase 11
     v.trust            = plugin_trust::evaluate(d).label;
     v.running_unsandboxed = plugin_trust::is_unsandboxed(d.plugin_key);
+    switch (plugin_trust::lan_access(d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.lan_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.lan_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
     v.types            = d.display_types;
 
     if (v.loaded) {
@@ -194,11 +200,17 @@ bool HomePlugins::handle(const json& msg)
     } else if (command == "plugin_clear_unsandboxed") {
         if (listed(key))
             clear_unsandboxed(key);
+    } else if (command == "plugin_lan_allow" || command == "plugin_lan_revoke") {
+        if (listed(key))
+            set_lan_access(key, command == "plugin_lan_allow");
     }
     else if (is_inspector_home_command(command)) {
         if (!listed(key))
             return true;
-        PluginsInspectorDialog::show_for(m_parent, key, inspector_tab_from_command(command));
+        // A capability's Config button (Orca 2.5 Plugins > Config > <capability>) names it.
+        const bool one_capability = command == "plugin_configure" && !name.empty() && listed_capability(key, name, type);
+        PluginsInspectorDialog::show_for(m_parent, key, inspector_tab_from_command(command), one_capability ? name : std::string(),
+                                         one_capability ? type : std::string());
     }
     else if (command == "plugin_update" || command == "plugin_catalog")
         stub(_u8L("The Edge catalog lands in a later phase."));
@@ -335,6 +347,41 @@ void HomePlugins::remove(const std::string& key)
         return;
     }
     PluginManager::instance().rescan_plugins();
+    send_state();
+}
+
+void HomePlugins::set_lan_access(const std::string& key, bool allowed)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
+        send_state();
+        return;
+    }
+    if (allowed) {
+        // Same question as at first use, so Allow is never a single stray click.
+        const std::string name = descriptor.name.empty() ? key : descriptor.name;
+        MessageDialog     dlg(nullptr, from_u8(plugin_ipc::lan_consent_message(name)), _L("Local network access"),
+                              wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+        dlg.SetButtonLabel(wxID_NO, _L("Don't allow"), /*set_focus=*/true);
+        dlg.SetButtonLabel(wxID_YES, _L("Allow"));
+        if (dlg.ShowModal() != wxID_YES) {
+            send_state();
+            return;
+        }
+    }
+    std::string error;
+    // Revoke stores Denied (not "forget"), so the plugin is not asked about again until it is
+    // updated or allowed here.
+    if (!plugin_trust::set_lan_access(key, descriptor.version, allowed, error)) {
+        notice(error.empty() ? _u8L("The local-network setting could not be saved.") : error, true);
+        send_state();
+        return;
+    }
+    // The helper's network capabilities are fixed when it starts: stop it (live or parked) so
+    // the next use starts one with the new setting, and a revoked plugin keeps nothing.
+    plugin_ipc::PluginHostClient::instance().drop_helper(key);
+    notice(allowed ? _u8L("The plugin may now talk to devices on your local network.")
+                   : _u8L("Local network access was revoked. The plugin's helper was stopped."));
     send_state();
 }
 

@@ -22,6 +22,7 @@
 #include <boost/system/error_code.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -37,6 +38,7 @@ std::mutex               g_prompt_mutex;
 SandboxUnavailablePrompt g_prompt_for_testing;
 std::atomic<bool>        g_abort_sandbox_prompt{false};
 GUI::MessageDialog*      g_sandbox_dialog = nullptr;
+LanConsentPrompt         g_lan_prompt_for_testing;
 
 std::string unsandboxed_bind_hash(const std::string& plugin_key)
 {
@@ -145,6 +147,7 @@ nlohmann::json sandbox_spec_to_json(const SandboxSpec& spec)
         {"plugin_key", spec.plugin_key},       {"python_home", spec.python_home}, {"plugin_root", spec.plugin_root},
         {"write_root", spec.write_root},       {"data_dir", spec.data_dir},       {"extra_paths", std::move(extra)},
         {"allow_network", spec.allow_network}, {"allow_exec", spec.allow_exec},   {"dev_seatbelt_probe", spec.dev_seatbelt_probe},
+        {"allow_lan", spec.allow_lan},
     };
 }
 
@@ -162,6 +165,7 @@ bool sandbox_spec_from_json(const nlohmann::json& json, SandboxSpec& spec, std::
     spec.data_dir           = json.value("data_dir", std::string());
     spec.allow_network      = json.value("allow_network", false);
     spec.allow_exec         = json.value("allow_exec", false);
+    spec.allow_lan          = json.value("allow_lan", false);
     spec.dev_seatbelt_probe = json.value("dev_seatbelt_probe", false);
     if (json.contains("extra_paths") && json["extra_paths"].is_array()) {
         for (const auto& item : json["extra_paths"]) {
@@ -209,7 +213,7 @@ SandboxReport sandbox_report_from_json(const nlohmann::json& json)
 bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
 {
     if (a.plugin_key != b.plugin_key || a.python_home != b.python_home || a.plugin_root != b.plugin_root || a.write_root != b.write_root ||
-        a.data_dir != b.data_dir || a.allow_network != b.allow_network || a.allow_exec != b.allow_exec ||
+        a.data_dir != b.data_dir || a.allow_network != b.allow_network || a.allow_lan != b.allow_lan || a.allow_exec != b.allow_exec ||
         a.dev_seatbelt_probe != b.dev_seatbelt_probe)
         return false;
     if (a.extra_paths.size() != b.extra_paths.size())
@@ -221,6 +225,118 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
             return false;
     }
     return true;
+}
+
+namespace {
+
+// Host part of a URL, host, host:port or [v6]:port, lowercased, without brackets. Empty if none.
+std::string network_target_host(const std::string& target)
+{
+    std::string rest = target;
+    const auto  scheme = rest.find("://");
+    if (scheme != std::string::npos)
+        rest = rest.substr(scheme + 3);
+    rest = rest.substr(0, rest.find_first_of("/?#"));
+    const auto at = rest.rfind('@');
+    if (at != std::string::npos)
+        rest = rest.substr(at + 1);
+    std::string host;
+    if (!rest.empty() && rest.front() == '[') {
+        const auto close = rest.find(']');
+        if (close == std::string::npos)
+            return {};
+        host = rest.substr(1, close - 1);
+    } else if (std::count(rest.begin(), rest.end(), ':') > 1) {
+        host = rest; // bare IPv6 without a port
+    } else {
+        host = rest.substr(0, rest.find(':'));
+    }
+    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    while (!host.empty() && host.back() == '.')
+        host.pop_back();
+    return host;
+}
+
+bool parse_ipv4(const std::string& host, unsigned (&octets)[4])
+{
+    int  part = 0;
+    long value = -1;
+    for (size_t i = 0; i <= host.size(); ++i) {
+        const char c = i < host.size() ? host[i] : '.';
+        if (c == '.') {
+            if (value < 0 || value > 255 || part > 3)
+                return false;
+            octets[part++] = unsigned(value);
+            value          = -1;
+        } else if (c >= '0' && c <= '9') {
+            value = (value < 0 ? 0 : value * 10) + (c - '0');
+            if (value > 255)
+                return false;
+        } else {
+            return false;
+        }
+    }
+    return part == 4;
+}
+
+bool lan_host_ends_with(const std::string& s, const std::string& suffix)
+{
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+} // namespace
+
+NetworkTargetKind sandbox_network_target_kind(const std::string& target)
+{
+    const std::string host = network_target_host(target);
+    if (host.empty())
+        return NetworkTargetKind::Invalid;
+    if (host == "localhost" || lan_host_ends_with(host, ".localhost"))
+        return NetworkTargetKind::Loopback;
+    unsigned v4[4];
+    if (parse_ipv4(host, v4)) {
+        if (v4[0] == 127)
+            return NetworkTargetKind::Loopback;
+        if (v4[0] == 10 || (v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31) || (v4[0] == 192 && v4[1] == 168) ||
+            (v4[0] == 169 && v4[1] == 254) || (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127))
+            return NetworkTargetKind::Lan;
+        if (v4[0] == 0)
+            return NetworkTargetKind::Invalid;
+        return NetworkTargetKind::Internet;
+    }
+    if (host.find(':') != std::string::npos) { // IPv6 literal
+        if (host == "::1")
+            return NetworkTargetKind::Loopback;
+        if (host.rfind("fc", 0) == 0 || host.rfind("fd", 0) == 0 || host.rfind("fe8", 0) == 0 || host.rfind("fe9", 0) == 0 ||
+            host.rfind("fea", 0) == 0 || host.rfind("feb", 0) == 0)
+            return NetworkTargetKind::Lan;
+        return NetworkTargetKind::Internet;
+    }
+    if (host.find('.') == std::string::npos)
+        return NetworkTargetKind::Lan; // single-label name: only a local resolver knows it
+    for (const char* suffix : {".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain"})
+        if (lan_host_ends_with(host, suffix))
+            return NetworkTargetKind::Lan;
+    return NetworkTargetKind::Internet;
+}
+
+bool permissions_want_lan(const PluginPermissions& permissions)
+{
+    for (const auto* bucket : {&permissions.network_http, &permissions.network_socket})
+        for (const std::string& target : *bucket)
+            if (sandbox_network_target_kind(target) == NetworkTargetKind::Lan)
+                return true;
+    return false;
+}
+
+std::vector<std::string> sandbox_network_capability_names(const SandboxSpec& spec)
+{
+    std::vector<std::string> names;
+    if (spec.allow_network)
+        names.emplace_back("internetClient");
+    if (spec.allow_lan)
+        names.emplace_back("privateNetworkClientServer");
+    return names;
 }
 
 bool running_inside_flatpak()
@@ -312,6 +428,12 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     spec.allow_network      = !permissions.network_http.empty() || !permissions.network_socket.empty();
     spec.allow_exec         = !permissions.process.empty();
     spec.dev_seatbelt_probe = sandbox_env_seatbelt_probe();
+    // Local network: only on the user's stored Allow for this plugin version (default deny). The
+    // first-use question is asked by the plugin host client before it spawns (lan_wanted).
+    spec.plugin_version = descriptor.version;
+    spec.lan_wanted     = permissions_want_lan(permissions);
+    spec.allow_lan      = !descriptor.plugin_key.empty() &&
+                     plugin_trust::lan_access(descriptor.plugin_key, descriptor.version) == plugin_trust::LanAccess::Allowed;
 
     // write_root is an owned scratch folder (tests, post-process staging). Create it so
     // Windows SetNamedSecurityInfoW has a real object; Linux add_req still needs the path.
@@ -606,6 +728,122 @@ std::string sandbox_unavailable_message(const std::string& plugin_key, const std
                                                     "access. The default is not to run it.\n\n%2%"),
                                          name, reason);
     return body;
+}
+
+void set_lan_consent_prompt_for_testing(LanConsentPrompt prompt)
+{
+    std::lock_guard<std::mutex> lock(g_prompt_mutex);
+    g_lan_prompt_for_testing = std::move(prompt);
+    g_abort_sandbox_prompt.store(false, std::memory_order_release);
+}
+
+std::string lan_consent_message(const std::string& plugin_name)
+{
+    return GUI::format(_u8L("\"%1%\" wants to talk to devices on your local network.\n\n"
+                            "Allow it only if you trust this plugin with your printers and other devices at home "
+                            "or at work. You can change this later in Home > Plugins."),
+                       plugin_name);
+}
+
+bool request_lan_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error)
+{
+    error.clear();
+    if (plugin_key.empty())
+        return false;
+    switch (plugin_trust::lan_access(plugin_key, plugin_version)) {
+    case plugin_trust::LanAccess::Allowed: return true;
+    case plugin_trust::LanAccess::Denied: return false;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
+
+    std::string plugin_name = plugin_key;
+    {
+        PluginDescriptor descriptor;
+        if (PluginManager::instance().try_get_plugin_descriptor(plugin_key, descriptor) && !descriptor.name.empty())
+            plugin_name = descriptor.name;
+    }
+
+    LanConsentPrompt prompt;
+    {
+        std::lock_guard<std::mutex> lock(g_prompt_mutex);
+        prompt = g_lan_prompt_for_testing;
+    }
+    bool answered = false;
+    LanConsentChoice choice = LanConsentChoice::Deny;
+    if (prompt) {
+        choice   = prompt(plugin_key, plugin_name);
+        answered = true;
+    } else {
+        const wxString body = wxString::FromUTF8(lan_consent_message(plugin_name).c_str());
+        // Returns 1 Allow, 0 Don't allow, -1 not shown (nothing is stored then).
+        auto show = [](const wxString& message) -> int {
+            GUI::MessageDialog dialog(nullptr, message, _L("Local network access"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+            dialog.SetButtonLabel(wxID_NO, _L("Don't allow"), /*set_focus=*/true);
+            dialog.SetButtonLabel(wxID_YES, _L("Allow"));
+            {
+                std::lock_guard<std::mutex> lock(g_prompt_mutex);
+                if (g_abort_sandbox_prompt.load(std::memory_order_acquire))
+                    return -1;
+                g_sandbox_dialog = &dialog;
+            }
+            const int rc = dialog.ShowModal();
+            {
+                std::lock_guard<std::mutex> lock(g_prompt_mutex);
+                g_sandbox_dialog = nullptr;
+                if (g_abort_sandbox_prompt.load(std::memory_order_acquire))
+                    return -1;
+            }
+            return rc == wxID_YES ? 1 : 0;
+        };
+        int result = -1;
+        if (wxTheApp == nullptr || GUI::wxGetApp().is_closing() || g_abort_sandbox_prompt.load(std::memory_order_acquire)) {
+            result = -1;
+        } else if (wxIsMainThread()) {
+            result = show(body);
+        } else {
+            auto promise = std::make_shared<std::promise<int>>();
+            auto future  = promise->get_future();
+            GUI::wxGetApp().CallAfter([promise, body, show]() {
+                try {
+                    if (wxTheApp == nullptr || GUI::wxGetApp().is_closing() || g_abort_sandbox_prompt.load(std::memory_order_acquire))
+                        promise->set_value(-1);
+                    else
+                        promise->set_value(show(body));
+                } catch (const std::future_error&) {}
+            });
+            for (;;) {
+                if (future.wait_for(std::chrono::milliseconds(100)) == std::future_status::ready)
+                    break;
+                if (g_abort_sandbox_prompt.load(std::memory_order_acquire) || wxTheApp == nullptr || GUI::wxGetApp().is_closing()) {
+                    try {
+                        promise->set_value(-1);
+                    } catch (const std::future_error&) {}
+                    break;
+                }
+            }
+            try {
+                result = future.get();
+            } catch (const std::future_error&) {
+                result = -1;
+            }
+        }
+        answered = result >= 0;
+        choice   = result == 1 ? LanConsentChoice::Allow : LanConsentChoice::Deny;
+    }
+
+    if (!answered) {
+        error = "the local-network question could not be shown; the plugin runs without local-network access";
+        return false;
+    }
+    const bool  allowed = choice == LanConsentChoice::Allow;
+    std::string save_error;
+    if (!plugin_trust::set_lan_access(plugin_key, plugin_version, allowed, save_error)) {
+        // Not stored: this run still follows the answer, the next first use asks again.
+        BOOST_LOG_TRIVIAL(warning) << "Local-network decision for " << plugin_key << " not saved: " << save_error;
+    }
+    BOOST_LOG_TRIVIAL(info) << "Local-network access for plugin " << plugin_key << " " << plugin_version << ": "
+                            << (allowed ? "allowed" : "denied") << " by the user";
+    return allowed;
 }
 
 bool unsandboxed_run_already_allowed(const std::string& plugin_key)
