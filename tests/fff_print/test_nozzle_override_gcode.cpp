@@ -88,22 +88,35 @@ std::string slice(const DynamicPrintConfig &config, std::string *error = nullptr
 // has no multiline and is slow on a whole G-code file).
 using Widths = std::map<std::tuple<int, std::string, bool>, std::map<double, int>>;
 
-Widths widths_of(const std::string &gcode)
+// Per tool, where it first extrudes: the layer, and how far that extrusion's bottom is above the bed (its Z less its
+// height; 0 for a first layer or a bed slab).
+struct FirstExtrusion { int layer; double bottom; };
+
+Widths widths_of(const std::string &gcode, std::map<int, FirstExtrusion> *first_extrusion = nullptr)
 {
     Widths             out;
     std::istringstream in(gcode);
     std::string        line;
     int                tool = 0, layer = -1;
-    double             width = 0.;
+    double             width = 0., z = 0., height = 0.;
     std::string        type;
     // A tool's first layer is the first layer it extrudes on: layer 0, or the bed slab on top of the layers it merges when
-    // the plate's first layer is too thin for it (0.12 here, under the 0.8).
+    // the plate's first layer is too thin for it (0.12 here, under the 0.8). Review S8: the caller pins which layer that
+    // is per tool through first_extrusion.
     std::map<int, int> first_layer_of;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
         if (line.rfind(";LAYER_CHANGE", 0) == 0) {
             ++layer;
+            continue;
+        }
+        if (line.rfind(";Z:", 0) == 0) {
+            z = std::atof(line.c_str() + 3);
+            continue;
+        }
+        if (line.rfind(";HEIGHT:", 0) == 0) {
+            height = std::atof(line.c_str() + 8);
             continue;
         }
         if (line.size() >= 2 && line[0] == 'T' && std::isdigit((unsigned char) line[1])) {
@@ -118,8 +131,11 @@ Widths widths_of(const std::string &gcode)
             type = line.substr(6);
             continue;
         }
-        if (line.compare(0, 3, "G1 ") == 0 && line.find(" E") != std::string::npos && layer >= 0 && width > 0.)
+        if (line.compare(0, 3, "G1 ") == 0 && line.find(" E") != std::string::npos && layer >= 0 && width > 0.) {
+            if (first_extrusion != nullptr)
+                first_extrusion->emplace(tool, FirstExtrusion{ layer, z - height });
             ++out[{ tool, type, layer == first_layer_of.emplace(tool, layer).first->second }][std::round(width * 1000.) / 1000.];
+        }
     }
     return out;
 }
@@ -177,7 +193,18 @@ TEST_CASE("U1 T1-T4 at 0.2 / 0.4 / 0.6 / 0.8: every tool prints at its own size'
     const std::string gcode = slice(config, &error);
     INFO(error);
     REQUIRE(!gcode.empty());
-    const Widths w = widths_of(gcode);
+    std::map<int, FirstExtrusion> first_extrusion;
+    const Widths w = widths_of(gcode, &first_extrusion);
+    // Review S8: T1-T3 print the first layer; the 0.8 (T4) first extrudes its bed slab, on a later layer, down to the bed.
+    for (int t = 0; t < 4; ++t) {
+        INFO("tool T" << t);
+        REQUIRE(first_extrusion.count(t));
+        if (t < 3)
+            CHECK(first_extrusion[t].layer == 0);
+        else
+            CHECK(first_extrusion[t].layer > 0);
+        CHECK(std::abs(first_extrusion[t].bottom) < 0.002);
+    }
     const double outer[] = { 0.21, 0.42, 0.63, 0.84 };
     const double inner[] = { 0.225, 0.45, 0.675, 0.9 };
     const double first[] = { 0.25, 0.5, 0.75, 1.0 };

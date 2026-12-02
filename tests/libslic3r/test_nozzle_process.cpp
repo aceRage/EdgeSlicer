@@ -1156,9 +1156,25 @@ struct BedSlice
     double                   first_layer { 0. };
 };
 
+// Review S8: the plate variants the live slab tests slice.
+struct BedSliceOptions
+{
+    bool   fine_on_bed { false };      // the 0.2 block beside the 0.8 block on the bed (else on top of it)
+    double base_height { 2. };         // height of the 0.8 block
+    bool   tower { false };            // prime tower on
+    bool   brim { false };             // a 3 mm outer brim
+    bool   separate_objects { false }; // the 0.2 block is an object of its own
+    bool   by_object { false };        // print by object
+    bool   coarse_on_fine { false };   // a second 0.8 region (other wall count) on top of the 0.2 block, off the bed
+    bool   floating_coarse { false };  // a 0.8 block from z 3 to 5 beside the others, held by support on the 0.8
+    bool   owner_eye { false };        // the owner's plate: a 10 mm 0.8 body with a 0.2 part inside it from z 5
+    double eye_z { 5. };               // where the owner's 0.2 part starts
+};
+
 // H2D 0.8 (filament 1, left map slot 1) + 0.2 (filament 2) at the 0.2's 0.10 process. A 20 mm block on filament 1; on top of
-// it, or beside it on the bed, a 10 mm block on filament 2.
-BedSlice slice_h2d_08_02(bool fine_on_bed, double base_height = 2.)
+// it, or beside it on the bed, a 10 mm block on filament 2. First layer temperatures differ from the later ones (filament 1
+// 230 then 220, filament 2 225 then 215) and the first layer acceleration is 500, so their switches show in the G-code.
+BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
 {
     PresetBundle &b = vendor_bundle("BBL");
     b.end_nozzle_tool_view();
@@ -1166,8 +1182,14 @@ BedSlice slice_h2d_08_02(bool fine_on_bed, double base_height = 2.)
     b.set_nozzle_diameter_override({ 0.8, 0.2 });
     REQUIRE(b.prints.select_preset_by_name("0.10mm Standard @BBL H2D 0.2 nozzle", true));
     DynamicPrintConfig cfg = b.full_config();
-    cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,2" }, { "enable_prime_tower", "0" },
-                                 { "enable_arc_fitting", "0" }, { "slow_down_for_layer_cooling", "0,0" } });
+    cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,2" },
+                                 { "enable_prime_tower", opt.tower ? "1" : "0" },
+                                 { "enable_arc_fitting", "0" }, { "slow_down_for_layer_cooling", "0,0" },
+                                 { "brim_type", opt.brim ? "outer_only" : "no_brim" }, { "brim_width", "3" },
+                                 { "print_sequence", opt.by_object ? "by object" : "by layer" } });
+    if (opt.floating_coarse)
+        cfg.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_filament", "1" },
+                                     { "support_interface_filament", "1" }, { "support_on_build_plate_only", "1" } });
     // A first layer bed temperature that differs from the later one, so the switch shows in the G-code.
     for (const char *plate : { "hot_plate_temp", "textured_plate_temp", "cool_plate_temp", "eng_plate_temp", "supertack_plate_temp" }) {
         if (auto *later = cfg.option<ConfigOptionInts>(plate))
@@ -1175,28 +1197,75 @@ BedSlice slice_h2d_08_02(bool fine_on_bed, double base_height = 2.)
         if (auto *first = cfg.option<ConfigOptionInts>(std::string(plate) + "_initial_layer"))
             first->values.assign(first->values.size(), 65);
     }
-    Model        model;
+    if (auto *t = cfg.option<ConfigOptionInts>("nozzle_temperature"))
+        for (size_t i = 0; i < t->values.size(); ++ i)
+            t->values[i] = i % 2 == 0 ? 220 : 215;
+    if (auto *t = cfg.option<ConfigOptionInts>("nozzle_temperature_initial_layer"))
+        for (size_t i = 0; i < t->values.size(); ++ i)
+            t->values[i] = i % 2 == 0 ? 230 : 225;
+    if (auto *a = cfg.option<ConfigOptionFloats>("initial_layer_acceleration"))
+        a->values.assign(a->values.size(), 500.);
+
+    Model model;
+    // add_volume() centres a mesh and keeps its place through the volume offset, so heights come from the placed volumes.
+    auto place = [](ModelVolume *v, double x, double y, double z_min) {
+        const double mesh_min = v->mesh().bounding_box().min.z();
+        v->set_offset(Vec3d(x, y, z_min - mesh_min));
+    };
+    auto block = [](float sx, float sy, float sz) {
+        TriangleMesh m = Test::mesh(Test::TestMesh::cube_20x20x20);
+        m.scale(Vec3f(sx / 20.f, sy / 20.f, sz / 20.f));
+        return m;
+    };
+    auto finish = [](ModelObject *object, double x, double y) {
+        object->config.set("extruder", 1);
+        object->add_instance();
+        object->center_around_origin(false);
+        object->instances.front()->set_offset(Vec3d(x, y, 0.));
+        object->ensure_on_bed();
+    };
     ModelObject *object = model.add_object();
     object->name        = "base";
-    TriangleMesh big    = Test::mesh(Test::TestMesh::cube_20x20x20);
-    big.scale(Vec3f(1.f, 1.f, float(base_height / 20.)));
-    object->add_volume(big)->config.set("extruder", 1);
-    TriangleMesh small = Test::mesh(Test::TestMesh::cube_20x20x20);
-    small.scale(Vec3f(0.5f, 0.5f, 0.1f));
-    ModelVolume *top = object->add_volume(small);
-    top->config.set("extruder", 2);
-    // On top of the 2 mm block, or beside it from the bed up. add_volume() centres a mesh and keeps its place through the
-    // volume offset, so the heights are read from the placed volumes.
-    const ModelVolume *base = object->volumes.front();
-    const double base_min = base->mesh().bounding_box().min.z() + base->get_offset().z();
-    const double base_max = base->mesh().bounding_box().max.z() + base->get_offset().z();
-    const double top_min  = top->mesh().bounding_box().min.z();
-    top->set_offset(fine_on_bed ? Vec3d(30., 0., base_min - top_min) : Vec3d(5., 5., base_max - top_min));
-    object->config.set("extruder", 1);
-    object->add_instance();
-    object->center_around_origin(false);
-    object->instances.front()->set_offset(Vec3d(150., 150., 0.));
-    object->ensure_on_bed();
+    if (opt.owner_eye) {
+        ModelVolume *body = object->add_volume(block(20.f, 20.f, 10.f));
+        body->config.set("extruder", 1);
+        place(body, 0., 0., 0.);
+        ModelVolume *eye = object->add_volume(block(6.f, 6.f, 3.f));
+        eye->config.set("extruder", 2);
+        place(eye, 0., 0., opt.eye_z);
+        finish(object, 150., 150.);
+    } else {
+        ModelVolume *base = object->add_volume(block(20.f, 20.f, float(opt.base_height)));
+        base->config.set("extruder", 1);
+        place(base, 0., 0., 0.);
+        ModelObject *fine_object = object;
+        if (opt.separate_objects) {
+            fine_object       = model.add_object();
+            fine_object->name = "fine";
+        }
+        ModelVolume *fine = fine_object->add_volume(block(10.f, 10.f, 2.f));
+        fine->config.set("extruder", 2);
+        if (opt.separate_objects)
+            place(fine, 0., 0., 0.);
+        else
+            place(fine, opt.fine_on_bed ? 30. : 5., opt.fine_on_bed ? 0. : 5., opt.fine_on_bed ? 0. : opt.base_height);
+        if (opt.coarse_on_fine) {
+            // Another wall count makes it a region of its own on the same 0.8 filament.
+            ModelVolume *cap = fine_object->add_volume(block(10.f, 10.f, 2.f));
+            cap->config.set("extruder", 1);
+            cap->config.set("wall_loops", 3);
+            place(cap, opt.separate_objects ? 0. : 30., 0., 2.);
+        }
+        if (opt.floating_coarse) {
+            ModelVolume *floating = object->add_volume(block(10.f, 10.f, 2.f));
+            floating->config.set("extruder", 1);
+            place(floating, -30., 0., 3.);
+        }
+        finish(object, 150., 150.);
+        if (opt.separate_objects)
+            // By object, clear of the printer's extruder clearance.
+            finish(fine_object, opt.by_object ? 260. : 185., 150.);
+    }
     Print print;
     print.is_BBL_printer() = true;
     print.set_status_silent();
@@ -1208,8 +1277,91 @@ BedSlice slice_h2d_08_02(bool fine_on_bed, double base_height = 2.)
         out.warnings.push_back(w.string);
     out.first_layer = print.config().initial_layer_print_height.value;
     out.gcode       = Test::gcode(print);
+    // The planner's slicing warnings (review S5, S6).
+    for (const PrintObject *po : print.objects())
+        for (const PrintStateBase::Warning &w : po->step_state_with_warnings(posPerimeters).warnings)
+            out.warnings.push_back(w.message);
     b.set_nozzle_diameter_override({ 0. });
     return out;
+}
+
+BedSlice slice_h2d_08_02(bool fine_on_bed, double base_height = 2.)
+{
+    BedSliceOptions opt;
+    opt.fine_on_bed = fine_on_bed;
+    opt.base_height = base_height;
+    return slice_h2d_08_02(opt);
+}
+
+// Review N7: a dump file name of its own, as the test executables run in parallel.
+std::string dump_gcode(const std::string &gcode, const char *stem)
+{
+    const boost::filesystem::path dump = boost::filesystem::temp_directory_path() /
+        boost::filesystem::unique_path(std::string(stem) + "_%%%%%%%%.gcode");
+    boost::nowide::ofstream os(dump.string());
+    os << gcode;
+    return dump.string();
+}
+
+// Review S8: every extruding move with what the tests ask of it.
+struct SlabMove
+{
+    int         tool { 0 };
+    int         layer { -1 };
+    double      height { 0. };
+    int         accel { 0 };
+    bool        tower { false };
+    std::string feature;
+    double      x { 0. }, y { 0. };
+};
+std::vector<SlabMove> slab_moves(const std::string &gcode)
+{
+    std::vector<SlabMove> out;
+    std::istringstream    in(gcode);
+    std::string           line;
+    SlabMove              cur;
+    bool                  in_cfg = false;
+    static const std::regex t_re(R"(^T([0-9]+)\b)"), x_re(R"(\bX(-?[0-9.]+))"), y_re(R"(\bY(-?[0-9.]+))"),
+        e_re(R"(\bE[0-9.])"), a_re(R"(^M204 S([0-9.]+))");
+    while (std::getline(in, line)) {
+        if (line.rfind("; CONFIG_BLOCK_START", 0) == 0) in_cfg = true;
+        if (line.rfind("; CONFIG_BLOCK_END", 0) == 0) { in_cfg = false; continue; }
+        if (in_cfg) continue;
+        std::smatch m;
+        if (line.rfind("; CHANGE_LAYER", 0) == 0) { ++ cur.layer; cur.feature.clear(); continue; }
+        if (line.rfind("; FEATURE: ", 0) == 0) { cur.feature = line.substr(11); continue; }
+        if (line.rfind("; WIPE_TOWER_START", 0) == 0) { cur.tower = true; continue; }
+        if (line.rfind("; WIPE_TOWER_END", 0) == 0) { cur.tower = false; continue; }
+        if (line.rfind("; LAYER_HEIGHT: ", 0) == 0) { cur.height = std::stod(line.substr(16)); continue; }
+        if (line.rfind("M620 S", 0) == 0) { cur.feature.clear(); continue; }
+        if (std::regex_search(line, m, a_re)) { cur.accel = int(std::stod(m[1].str())); continue; }
+        if (std::regex_search(line, m, t_re) && std::stoi(m[1].str()) < 16) { cur.tool = std::stoi(m[1].str()); cur.feature.clear(); continue; }
+        if (line.rfind("G1", 0) != 0 && line.rfind("G2", 0) != 0 && line.rfind("G3", 0) != 0) continue;
+        if (std::regex_search(line, m, x_re)) cur.x = std::stod(m[1].str());
+        if (std::regex_search(line, m, y_re)) cur.y = std::stod(m[1].str());
+        if (cur.layer >= 0 && std::regex_search(line, e_re))
+            out.push_back(cur);
+    }
+    return out;
+}
+
+// The layer of the first nozzle temperature command (M104 / M109 S, or a tool change's M620.10 P) holding `value`.
+int first_layer_with_temperature(const std::string &gcode, int value)
+{
+    std::istringstream in(gcode);
+    std::string        line;
+    int                layer = -1;
+    bool               in_cfg = false;
+    const std::regex   s_re("^M10[49] .*S" + std::to_string(value) + "\\b"), p_re("^M620\\.10 .*P" + std::to_string(value) + "\\b");
+    while (std::getline(in, line)) {
+        if (line.rfind("; CONFIG_BLOCK_START", 0) == 0) in_cfg = true;
+        if (line.rfind("; CONFIG_BLOCK_END", 0) == 0) { in_cfg = false; continue; }
+        if (in_cfg) continue;
+        if (line.rfind("; CHANGE_LAYER", 0) == 0) { ++ layer; continue; }
+        if (layer >= 0 && (std::regex_search(line, s_re) || std::regex_search(line, p_re)))
+            return layer;
+    }
+    return -1;
 }
 
 // Per tool, the (layer height, F) of every extruding move of a print feature, with the layer number it is on. Moves of the
@@ -1253,7 +1405,7 @@ TEST_CASE("Only the 0.8 on the bed: the first layer is sized for it and keeps th
 {
     const BedSlice slice = slice_h2d_08_02(false);
     INFO(slice.gcode.substr(0, 400));
-    CHECK(slice.first_layer == Approx(0.4));
+    CHECK_THAT(slice.first_layer, Catch::Matchers::WithinAbs(0.4, 1e-6));
     CHECK(any_has(slice.warnings, "The first layer prints at 0.4 mm instead of 0.1 mm: only the 0.8 mm nozzle prints on the bed"));
     const auto moves = moves_per_tool(slice.gcode);
     REQUIRE(moves.count(0));
@@ -1266,18 +1418,17 @@ TEST_CASE("Only the 0.8 on the bed: the first layer is sized for it and keeps th
         (mv.layer == 0 ? first_feed_max : later_feed_max) = std::max(mv.layer == 0 ? first_feed_max : later_feed_max, mv.feed);
     }
     if (thinnest < 0.16 - EPSILON) {
-        const boost::filesystem::path dump = boost::filesystem::temp_directory_path() / "mixed_bed_first_layer.gcode";
-        { boost::nowide::ofstream os(dump.string()); os << slice.gcode; }
+        const std::string dump = dump_gcode(slice.gcode, "mixed_bed_first_layer");
         for (const ToolMove &mv : moves.at(0))
             if (mv.height < 0.16 - EPSILON) {
-                INFO("0.8 at height " << mv.height << " on layer " << mv.layer << "; G-code in " << dump.string());
+                INFO("0.8 at height " << mv.height << " on layer " << mv.layer << "; G-code in " << dump);
                 CHECK(mv.height >= 0.16 - EPSILON);
                 break;
             }
     }
     // Layer 0 is the 0.8's and runs at the (slower) first layer speeds.
     CHECK(moves.at(0).front().layer == 0);
-    CHECK(moves.at(0).front().height == Approx(0.4));
+    CHECK_THAT(moves.at(0).front().height, Catch::Matchers::WithinAbs(0.4, 1e-6));
     CHECK(first_feed_max < later_feed_max);
     // The 0.2 starts above the first layer.
     CHECK(moves.at(1).front().layer > 0);
@@ -1286,12 +1437,11 @@ TEST_CASE("Only the 0.8 on the bed: the first layer is sized for it and keeps th
 TEST_CASE("Both nozzles on the bed: the 0.8 prints a first slab with the first layer settings, the 0.2 its first layer",
           "[AdaptiveLayerMerge][FirstLayer][GCode]")
 {
+    using Catch::Matchers::WithinAbs;
     const BedSlice slice = slice_h2d_08_02(true);
-    const boost::filesystem::path dump = boost::filesystem::temp_directory_path() / "mixed_bed_slab.gcode";
-    { boost::nowide::ofstream os(dump.string()); os << slice.gcode; }
-    INFO("G-code in " << dump.string());
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab"));
     // The plate's first layer stays the 0.2's, and no warning: the slab covers the 0.8.
-    CHECK(slice.first_layer == Approx(0.1));
+    CHECK_THAT(slice.first_layer, WithinAbs(0.1, 1e-6));
     CHECK_FALSE(any_has(slice.warnings, "first layer with a 0.8 mm nozzle"));
     CHECK_FALSE(any_has(slice.warnings, "The first layer prints at"));
     const auto moves = moves_per_tool(slice.gcode);
@@ -1299,11 +1449,11 @@ TEST_CASE("Both nozzles on the bed: the 0.8 prints a first slab with the first l
     REQUIRE(moves.count(1));
     // The 0.2 prints layer 0 at 0.1.
     CHECK(moves.at(1).front().layer == 0);
-    CHECK(moves.at(1).front().height == Approx(0.1));
+    CHECK_THAT(moves.at(1).front().height, Catch::Matchers::WithinAbs(0.1, 1e-6));
     // The 0.8 first extrudes the slab: 0.4 mm (4 x 0.1, half its diameter) on layer 3, nothing thinner anywhere.
     const ToolMove &slab = moves.at(0).front();
     CHECK(slab.layer == 3);
-    CHECK(slab.height == Approx(0.4));
+    CHECK_THAT(slab.height, Catch::Matchers::WithinAbs(0.4, 1e-6));
     int slab_feed_max = 0, later_feed_max = 0;
     double thinnest = 1.;
     for (const ToolMove &mv : moves.at(0)) {
@@ -1333,6 +1483,31 @@ TEST_CASE("Both nozzles on the bed: the 0.8 prints a first slab with the first l
     }
     // The slab runs at the first layer speeds.
     CHECK(slab_feed_max < later_feed_max);
+    // Review S8: and at the first layer acceleration (500), which the 0.8 leaves above its slab.
+    {
+        bool slab_seen = false, later_other = false;
+        for (const SlabMove &mv : slab_moves(slice.gcode)) {
+            if (mv.tool != 0 || mv.tower || mv.feature.empty())
+                continue;
+            if (mv.layer == slab.layer) {
+                slab_seen = true;
+                INFO("slab move on layer " << mv.layer << " " << mv.feature);
+                CHECK(mv.accel == 500);
+            } else if (mv.layer > slab.layer && mv.accel != 500)
+                later_other = true;
+        }
+        CHECK(slab_seen);
+        CHECK(later_other);
+    }
+    // Review S8: the 0.8's filament keeps its first layer nozzle temperature (230) through its slab: its later temperature
+    // (220) is first asked for above the slab. The 0.2's (215) comes from layer 1 on.
+    {
+        const int later_08 = first_layer_with_temperature(slice.gcode, 220);
+        CHECK(later_08 > slab.layer);
+        const int later_02 = first_layer_with_temperature(slice.gcode, 215);
+        CHECK(later_02 >= 1);
+        CHECK(later_02 <= slab.layer);
+    }
     // The bed keeps its first layer temperature (65) until the slab is down, then goes to 55.
     std::istringstream in(slice.gcode);
     std::string        line;
@@ -1352,12 +1527,12 @@ TEST_CASE("Both nozzles on the bed: a 0.8 part shorter than half its diameter pr
     // A 0.2 mm block on the 0.8 beside the 0.2's cube: the slab stops at the block's top (two 0.1 layers) instead of
     // growing it to 0.4.
     const BedSlice slice = slice_h2d_08_02(true, 0.2);
-    CHECK(slice.first_layer == Approx(0.1));
+    CHECK_THAT(slice.first_layer, Catch::Matchers::WithinAbs(0.1, 1e-6));
     const auto moves = moves_per_tool(slice.gcode);
     REQUIRE(moves.count(0));
     for (const ToolMove &mv : moves.at(0)) {
         CHECK(mv.layer == 1);
-        CHECK(mv.height == Approx(0.2));
+        CHECK_THAT(mv.height, Catch::Matchers::WithinAbs(0.2, 1e-6));
     }
 }
 
@@ -1379,8 +1554,165 @@ TEST_CASE("The bed slab is the whole number of layers nearest half the nozzle, i
     REQUIRE(bands.size() >= 2);
     CHECK(bands[0].bottom_idx == 0);
     CHECK(bands[0].top_idx == 3);
-    CHECK(bands[0].merged_height == Approx(0.4));
+    CHECK_THAT(bands[0].merged_height, Catch::Matchers::WithinAbs(0.4, 1e-6));
     CHECK(bands[1].bottom_idx == 4);
     // Without a slab the ladder starts on layer 1 as before.
     CHECK(build_adaptive_layer_ladder(at_01, 4, adaptive_layer_height_range(0.8)).front().bottom_idx == 1);
+    // Review S4: a region of the same nozzle with a shorter slab, or none, keeps the nozzle's ladder above its slab.
+    const std::vector<AdaptiveLayerBand> capped = build_adaptive_layer_ladder(at_01, 4, adaptive_layer_height_range(0.8), {}, 1, 3);
+    REQUIRE(capped.size() >= 2);
+    CHECK(capped[0].top_idx == 1);
+    CHECK(capped[1].bottom_idx == 4);
+    const std::vector<AdaptiveLayerBand> off_bed = build_adaptive_layer_ladder(at_01, 4, adaptive_layer_height_range(0.8), {}, 0, 3);
+    REQUIRE_FALSE(off_bed.empty());
+    CHECK(off_bed.front().bottom_idx == 4);
+}
+
+// ---- Review S8 (2026-12-02): the bed slab with a tower, a brim, two objects, support, by object, the owner's plate -----------
+
+TEST_CASE("Two objects with a tower and a brim: the all-slab object keeps its brim, the 0.8 joins the tower at its slab",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    BedSliceOptions opt;
+    opt.separate_objects = true;
+    opt.tower            = true;
+    opt.brim             = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_tower"));
+    CHECK_THAT(slice.first_layer, Catch::Matchers::WithinAbs(0.1, 1e-6));
+    const std::vector<SlabMove> moves = slab_moves(slice.gcode);
+    // S1: the 0.8 object (x 140-160) prints nothing on layer 0 and still gets its brim, left of it; the 0.2 object
+    // (x 180-190) gets its own.
+    bool brim_08 = false, brim_02 = false;
+    for (const SlabMove &mv : moves)
+        if (mv.feature == "Brim" && mv.layer == 0) {
+            brim_08 = brim_08 || mv.x < 140.;
+            brim_02 = brim_02 || mv.x > 190.;
+        }
+    CHECK(brim_08);
+    CHECK(brim_02);
+    // The 0.8 extrudes nothing thinner than its range, in the tower or out of it, and nothing in the tower below its slab.
+    int first_tower_08 = -1, first_object_08 = -1;
+    for (const SlabMove &mv : moves) {
+        if (mv.tool != 0)
+            continue;
+        if (mv.tower && first_tower_08 < 0)
+            first_tower_08 = mv.layer;
+        if (! mv.tower && ! mv.feature.empty() && first_object_08 < 0)
+            first_object_08 = mv.layer;
+    }
+    CHECK(first_object_08 == 3);
+    CHECK(first_tower_08 >= 3);
+}
+
+TEST_CASE("One ladder per nozzle: a 0.8 region that starts above the bed takes the band tops of the 0.8's slab",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    // The 0.8 block and the 0.2 block on the bed, a 0.8 cap of another wall count on the 0.2 block from z 2. With the slab on
+    // layers 0-3 and four 0.1 layers a band, every 0.8 extrusion is on layer 3, 7, 11 ...
+    BedSliceOptions opt;
+    opt.fine_on_bed    = true;
+    opt.coarse_on_fine = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_ladder"));
+    std::set<int> layers_08;
+    for (const SlabMove &mv : slab_moves(slice.gcode))
+        if (mv.tool == 0 && ! mv.feature.empty() && ! mv.tower)
+            layers_08.insert(mv.layer);
+    REQUIRE_FALSE(layers_08.empty());
+    CHECK(*layers_08.begin() == 3);
+    CHECK(*layers_08.rbegin() > 20);
+    for (int layer : layers_08) {
+        INFO("0.8 extrudes on layer " << layer);
+        CHECK(layer % 4 == 3);
+    }
+}
+
+TEST_CASE("Support printed by the 0.8 gets a bed slab on the walls' band tops", "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    // A 0.8 block from z 3 to 5 beside the others, held by support on the 0.8 (owner D3).
+    BedSliceOptions opt;
+    opt.fine_on_bed     = true;
+    opt.floating_coarse = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_support"));
+    int    first_support = -1;
+    double thinnest      = 1.;
+    for (const SlabMove &mv : slab_moves(slice.gcode))
+        if (mv.tool == 0 && ! mv.tower && mv.feature.find("Support") != std::string::npos) {
+            if (first_support < 0)
+                first_support = mv.layer;
+            thinnest = std::min(thinnest, mv.height);
+        }
+    REQUIRE(first_support >= 0);
+    CHECK(first_support == 3);
+    CHECK(thinnest >= 0.16 - EPSILON);
+}
+
+TEST_CASE("By object: the all-slab object prints its slab and its brim", "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    BedSliceOptions opt;
+    opt.separate_objects = true;
+    opt.by_object        = true;
+    opt.brim             = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_by_object"));
+    const std::vector<SlabMove> moves = slab_moves(slice.gcode);
+    bool   brim_08   = false;
+    double thinnest  = 1.;
+    bool   slab_seen = false;
+    for (const SlabMove &mv : moves) {
+        if (mv.feature == "Brim" && mv.x < 140.)
+            brim_08 = true;
+        if (mv.tool == 0 && ! mv.feature.empty() && ! mv.tower) {
+            thinnest  = std::min(thinnest, mv.height);
+            slab_seen = slab_seen || std::abs(mv.height - 0.4) < 1e-6;
+        }
+    }
+    CHECK(brim_08);
+    CHECK(slab_seen);
+    CHECK(thinnest >= 0.16 - EPSILON);
+}
+
+TEST_CASE("The owner's plate: a 0.8 body with a 0.2 part inside it from z 5 prints a 0.4 first layer, tower on",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    BedSliceOptions opt;
+    opt.owner_eye = true;
+    opt.tower     = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_owner_eye"));
+    CHECK_THAT(slice.first_layer, Catch::Matchers::WithinAbs(0.4, 1e-6));
+    CHECK(any_has(slice.warnings, "The first layer prints at 0.4 mm instead of 0.1 mm"));
+    int first_02 = -1, first_tower_08 = -1;
+    for (const SlabMove &mv : slab_moves(slice.gcode)) {
+        if (mv.tool == 1 && ! mv.tower && ! mv.feature.empty() && first_02 < 0)
+            first_02 = mv.layer;
+        if (mv.tool == 0 && mv.tower && first_tower_08 < 0)
+            first_tower_08 = mv.layer;
+    }
+    // The 0.2 part starts at z 5, the 0.8 prints the first layer and the tower's from layer 0.
+    CHECK(first_02 > 0);
+    CHECK(first_tower_08 == 0);
+}
+
+TEST_CASE("A one layer 0.8 part on the bed beside the 0.2 is too thin for a slab, and the slicer says so",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    // Review S5: the plate check before slicing sees a slab fit on the uniform stack; the planner finds a one layer run.
+    const BedSlice slice = slice_h2d_08_02(true, 0.1);
+    CHECK(any_has(slice.warnings, "prints the 0.1 mm first layer with a 0.8 mm nozzle"));
+}
+
+TEST_CASE("A 0.2 part that starts inside the 0.8's bed slab, just above the bed, is named in a warning",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    // Review S6 (lead decision): Bambu's rule stays, the slab keeps the layer-0 outline and fills over the part's lowest
+    // layers; the slicer names the object and the filament.
+    BedSliceOptions opt;
+    opt.owner_eye = true;
+    opt.eye_z     = 0.1;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    CHECK_THAT(slice.first_layer, Catch::Matchers::WithinAbs(0.1, 1e-6));
+    CHECK(any_has(slice.warnings, "Object base: filament 2 starts just above the bed, inside the first slab of a larger nozzle"));
 }
