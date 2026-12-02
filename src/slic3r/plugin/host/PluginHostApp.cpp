@@ -23,6 +23,7 @@
 #include <slic3r/GUI/OpenGLManager.hpp>
 #include <slic3r/GUI/Plater.hpp>
 
+#include <atomic>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -324,7 +325,11 @@ py::object import_files(const PlaterHandle&, const py::object& paths, const py::
 
 void host_bindings::set_live_model_for_testing(Model* model) { g_live_model_for_testing = model; }
 
-bool host_bindings::live_model_set_for_testing() { return g_live_model_for_testing != nullptr; }
+namespace {
+std::atomic<bool> g_plater_for_testing{false};
+}
+void host_bindings::set_plater_for_testing(bool on) { g_plater_for_testing = on; }
+bool host_bindings::plater_set_for_testing() { return g_plater_for_testing.load(); }
 
 void host_bindings::set_live_preset_bundle_for_testing(PresetBundle* bundle)
 {
@@ -424,7 +429,7 @@ void host_bindings::register_app(py::module_& host)
             (void) hosted_plater_state(); // raises when EdgeSlicer has no plater
             return PlaterHandle{};
         }
-        if (g_live_model_for_testing != nullptr)
+        if (host_bindings::plater_set_for_testing())
             return PlaterHandle{}; // tests: the handle's calls use their own seams
         if (wxTheApp == nullptr)
             throw std::runtime_error("OrcaSlicer application is not initialized");

@@ -594,11 +594,11 @@ TEST_CASE("plugin import API: the host RPC route serves a registered plugin", "[
     call.may_block_on_ui = true;
 
     // The in-process binding: orca.host.plater().import_files, its errors and its reply.
-    Model model; // the plater() test seam: no wx application here
-    host_bindings::set_live_model_for_testing(&model);
+    // orca.host.plater() and host.plater.state without a wx application.
+    host_bindings::set_plater_for_testing(true);
     struct ResetSeam
     {
-        ~ResetSeam() { host_bindings::set_live_model_for_testing(nullptr); }
+        ~ResetSeam() { host_bindings::set_plater_for_testing(false); }
     } reset_seam;
     py::gil_scoped_acquire gil;
     (void) PythonPluginBridge::instance();
@@ -748,11 +748,11 @@ TEST_CASE("plugin import API: a hosted plugin downloads into its storage and imp
     manager.load_plugin("Import_Hosted", /*skip_deps=*/true);
     REQUIRE(manager.wait_for_plugin_load("Import_Hosted", std::chrono::seconds(150), error));
 
-    Model model; // answers host.plater.state without a wx application
-    host_bindings::set_live_model_for_testing(&model);
+    // orca.host.plater() and host.plater.state without a wx application.
+    host_bindings::set_plater_for_testing(true);
     struct ResetSeam
     {
-        ~ResetSeam() { host_bindings::set_live_model_for_testing(nullptr); }
+        ~ResetSeam() { host_bindings::set_plater_for_testing(false); }
     } reset_seam;
 
     fx.ui.answer.import = true;
