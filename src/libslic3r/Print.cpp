@@ -3604,6 +3604,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                             float_to_string_decimal_point(m_mixed_bed_first_layer.nozzle_diameter),
                             float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
              "initial_layer_print_height");
+    else if (m_mixed_bed_first_layer.thin_nozzle > 0. && m_mixed_bed_first_layer.thin_shared_region)
+        // TRN %1% first layer height, %2% filament number, %3% its nozzle size, %4% the other nozzle size (all mm).
+        warn(Slic3r::format(_u8L("Filament %2% prints the %1% mm first layer with a %3% mm nozzle, which is too thin for that "
+                                 "nozzle to stick well. It shares a part on the bed with a %4% mm nozzle (walls on one, infill on the "
+                                 "other), so that part gets no thicker first slab. Print the bottom of that part with one nozzle size, "
+                                 "or change the layer or first layer height."),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.original), m_mixed_bed_first_layer.thin_nozzle_filament,
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
+             "initial_layer_print_height");
     else if (m_mixed_bed_first_layer.thin_nozzle > 0.)
         // TRN %1% first layer height, %2% filament number, %3% its nozzle size, %4% the finest nozzle size (all mm).
         warn(Slic3r::format(_u8L("Filament %2% prints the %1% mm first layer with a %3% mm nozzle, which is too thin for that "

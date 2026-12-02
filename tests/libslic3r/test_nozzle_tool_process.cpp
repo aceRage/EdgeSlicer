@@ -575,6 +575,9 @@ TEST_CASE("A mixed plate warns when its layer height is outside the finest nozzl
     // 0.1: the 0.2 prints it, the 0.8 merges 2-5 of them into 0.2-0.5 mm slabs. No layer height warning.
     const std::vector<std::string> at_01 = mixed_plate_warnings(0.1);
     CHECK_FALSE(any_contains(at_01, "finest nozzle"));
+    // The 0.8 walls share their region with the 0.2 infill, so that region gets no bed slab: the 0.8 prints the 0.1 first
+    // layer and the thin first layer warning stays (mixed first slab, c21e6c3681).
+    CHECK(any_contains(at_01, "shares a part on the bed with a 0.2 mm nozzle"));
     CHECK_FALSE(any_contains(at_01, "no whole number"));
 }
 
@@ -706,4 +709,5 @@ TEST_CASE("A bed region mixing the 0.8 with the 0.2 keeps the thin first layer w
     CHECK_FALSE(mixed.raised());
     CHECK(mixed.thin_nozzle == Approx(0.8));
     CHECK(mixed.thin_nozzle_filament == 1);
+    CHECK(mixed.thin_shared_region);
 }

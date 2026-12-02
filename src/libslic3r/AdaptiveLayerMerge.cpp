@@ -875,6 +875,7 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
                 thin_in_mixed_region = true;
         // Owner go 2026-12-02: that nozzle prints a bed slab instead (adaptive_first_slab_top()) whenever some whole number
         // of layers from the bed lands in its range. Only a nozzle no slab fits is left to warn about.
+        result.thin_shared_region = result.thin_nozzle > 0. && thin_in_mixed_region;
         if (result.thin_nozzle > 0. && ! no_uniform_slab && ! thin_in_mixed_region) {
             // Every object's layer height has to give a slab (review S5).
             if (object_layer_heights.empty())
