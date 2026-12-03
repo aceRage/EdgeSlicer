@@ -418,3 +418,33 @@ TEST_CASE("Network hosts: the hosted page CSP string", "[PluginNetHosts][csp]")
     const std::string odd = plugin_net::hosted_page_csp({"http://printables.com", "https://a.com; script-src *", "https:", "*"});
     CHECK(odd == locked);
 }
+
+TEST_CASE("Network hosts: an open page's image rule follows grants and revokes, not full access", "[PluginNetHosts][csp]")
+{
+    // Owner hand test 2026-12-02: the rule was built once at page load. The window now compares the
+    // rule from the plugin's current grants with the one the page carries and reloads on a change.
+    PluginPermissions p;
+    const std::string none = plugin_net::hosted_page_csp_for_grants(p);
+    CHECK(none == plugin_net::hosted_page_csp({}));
+
+    // An Allow while the page is open: the rule gains the host.
+    p.network_http = {"https://api.printables.com"};
+    const std::string allowed = plugin_net::hosted_page_csp_for_grants(p);
+    CHECK(allowed != none);
+    CHECK(allowed.find("https://*.printables.com") != std::string::npos);
+
+    // A second grant on the same registrable domain changes nothing: no reload.
+    p.network_socket = {"media.printables.com"};
+    CHECK(plugin_net::hosted_page_csp_for_grants(p) == allowed);
+
+    // Full access, threading and file grants do not touch the image rule.
+    p.full_access = true;
+    p.threading   = true;
+    p.fs_read     = {"C:/Temp/x"};
+    CHECK(plugin_net::hosted_page_csp_for_grants(p) == allowed);
+
+    // A revoke: the rule shrinks back to the earlier one.
+    p.network_http.clear();
+    p.network_socket.clear();
+    CHECK(plugin_net::hosted_page_csp_for_grants(p) == none);
+}
