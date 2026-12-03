@@ -270,9 +270,10 @@ std::vector<MixedPlateLayerHeightIssue> mixed_plate_layer_height_issues(const Pr
 // layer is sized for the finest nozzle that does print there: half its diameter, as Bambu's stock processes do (0.4 for
 // 0.8), or the largest height down to a quarter of it that the finer filaments still clear. Print::apply() writes the
 // result into initial_layer_print_height, so slicing, brim, skirt, the prime tower and the G-code all share it.
-// Anything that cannot be placed before slicing counts as on the bed and leaves the first layer alone: support or raft
-// on Default, a mixed (virtual) filament, a filament on an automatic map of a grouping printer that no per-nozzle chip
-// places. Then nothing is raised and the bigger nozzle prints the plate's first layer.
+// Anything that cannot be placed before slicing counts as on the bed and leaves the first layer alone: a raft on
+// Default, a mixed (virtual) filament, a filament on an automatic map of a grouping printer that no per-nozzle chip
+// places. Then nothing is raised and the bigger nozzle prints the plate's first layer. Support on Default prints its first
+// layer with a nozzle already on the bed, so it leaves the decision to the parts.
 struct MixedPlateBedFirstLayer
 {
     double       height { 0. };          // the raised first layer height, 0 when nothing is raised
