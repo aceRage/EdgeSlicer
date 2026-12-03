@@ -7229,6 +7229,13 @@ void TabFilament::rebuild_size_view()
 
 void TabFilament::after_flow_variant_view_refresh() { rebuild_size_view(); }
 
+#ifdef EDGE_PYTHON_PLUGINS
+bool TabFilament::shows_nozzle_size_view() const
+{
+    return m_size_view && m_flow_variant_view && m_flow_variant_view->selected_size > 0.;
+}
+#endif
+
 bool TabFilament::on_nozzle_size_value_change(const std::string& opt_key)
 {
     if (!m_size_view || !m_flow_variant_view || m_config == nullptr || !(m_flow_variant_view->selected_size > 0.))

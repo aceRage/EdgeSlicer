@@ -11,6 +11,7 @@
 #include <slic3r/plugin/PluginImportApi.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginOpenApi.hpp>
+#include <slic3r/plugin/PluginPresetWriteApi.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
 #include <slic3r/plugin/host/PluginHostSnapshot.hpp>
@@ -43,6 +44,8 @@ const std::unordered_set<std::string>& allowed_methods()
         plugin_open::k_method_open_url,
         plugin_open::k_method_open_path,
         plugin_open::k_method_reveal_path,
+        plugin_preset::k_method_begin,
+        plugin_preset::k_method_commit,
         k_method_capability_config,
         k_method_request_permissions,
         k_method_localhost_http,
@@ -122,8 +125,7 @@ HostResult handle_host_call(const HostCall& call)
         HostResult ok;
         ok.ok = true;
         // Read-only snapshots of the app, built on EdgeSlicer's GUI thread (PluginHostSnapshot.hpp).
-        // Nothing here changes the model or the presets: the write calls of orca.host stay refused
-        // in the helper exactly as in-process.
+        // Nothing here changes the model; preset writes go through PluginPresetWriteApi below.
         if (call.method == "host.model") {
             ok.value = host_bindings::snapshot_model_json();
             filter_paths(ok.value, call.plugin_key);
@@ -219,6 +221,26 @@ HostResult handle_host_call(const HostCall& call)
                 return outcome.ok;
             };
             const plugin_open::OpenOutcome outcome = plugin_open::run_open(oc);
+            if (!outcome.ok)
+                return deny(outcome.error);
+            ok.value = outcome.value;
+            return ok;
+        }
+        if (call.method == plugin_preset::k_method_begin || call.method == plugin_preset::k_method_commit) {
+            // Preset writes (PluginPresetWriteApi.hpp): consent, key/value checks and the normal
+            // selection and edit path, all here; the helper only stages the values.
+            PluginDescriptor descriptor;
+            if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
+                return deny("plugin is not registered");
+            plugin_preset::PresetCall pc;
+            pc.method          = call.method;
+            pc.plugin_key      = call.plugin_key;
+            pc.plugin_name     = descriptor.name;
+            pc.plugin_version  = descriptor.version;
+            pc.args            = call.args;
+            pc.may_block_on_ui = call.may_block_on_ui;
+            pc.during_load     = call.during_load;
+            const plugin_preset::PresetOutcome outcome = plugin_preset::run_preset_call(pc);
             if (!outcome.ok)
                 return deny(outcome.error);
             ok.value = outcome.value;
