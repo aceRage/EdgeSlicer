@@ -47,6 +47,7 @@ private:
     void set_lan_access(const std::string& key, bool allowed);
     void set_localhost_access(const std::string& key, bool allowed);
     void set_network_access(bool localhost, const std::string& key, bool allowed);
+    void set_import_access(const std::string& key, bool revoke);
     void stub(const std::string& text);
 
     struct RunState

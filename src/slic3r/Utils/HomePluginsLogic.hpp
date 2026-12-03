@@ -49,6 +49,9 @@ struct PluginView
     std::string lan_access;
     // Owner 2026-12-01 (localhost relay): the same for services on this computer.
     std::string localhost_access;
+    // Plugin imports (tests/design_plugin_downloads.md D5): "allowed" (always allow), "denied"
+    // (revoked on the card), or "" (asked every time).
+    std::string import_access;
     // Phase 3: Home > Plugins Run. Empty, "running", "success", or "failure".
     std::string run_state;
     std::string run_message;
