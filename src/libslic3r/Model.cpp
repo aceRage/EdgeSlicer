@@ -2142,10 +2142,10 @@ void ModelObject::center_around_origin(bool include_modifiers)
     this->origin_translation += shift;
 }
 
-void ModelObject::ensure_on_bed(bool allow_negative_z)
+void ModelObject::ensure_on_bed(bool allow_negative_z, bool force)
 {
-    // Orca #15465: an object with Auto-Drop off keeps its Z.
-    if (!auto_drop)
+    // Orca #15465: an object with Auto-Drop off keeps its Z, unless the caller asks for the drop (D10).
+    if (!auto_drop && !force)
         return;
 
     double z_offset = 0.0;
@@ -2605,6 +2605,9 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
             }
             new_object->config.assign_config(this->config);
             new_object->config.apply(volume->config, true);
+            // Auto-Drop (D12): the pieces inherit the parent's flag. Plater asks once before keeping a floating
+            // piece of a parent that has it on (split_needs_auto_drop_question).
+            new_object->auto_drop = this->auto_drop;
 
             assert(new_object->config.id().valid());
             assert(new_object->config.id() != this->config.id());

@@ -621,8 +621,10 @@ public:
     Polygon       convex_hull_2d(const Transform3d &trafo_instance) const;
 
     void center_around_origin(bool include_modifiers = true);
-    // Brings the instances to rest on the bed. Does nothing for an object with auto_drop off.
-    void ensure_on_bed(bool allow_negative_z = false);
+    // Brings the instances to rest on the bed. Does nothing for an object with auto_drop off, unless
+    // `force`: an explicit "put this on the bed" action (Drop, the sinking icon, auto-orient; D10) drops
+    // it once and leaves the flag as it is.
+    void ensure_on_bed(bool allow_negative_z = false, bool force = false);
 
     void translate_instances(const Vec3d& vector);
     void translate_instance(size_t instance_idx, const Vec3d& vector);
