@@ -187,6 +187,54 @@ bool process_fits_finest_project_nozzle(const std::vector<std::string> &compatib
     return false;
 }
 
+double finest_nozzle_plate_process_size(const ConfigBase &config)
+{
+    const auto *variant = dynamic_cast<const ConfigOptionString *>(config.option("printer_variant"));
+    if (variant == nullptr)
+        return 0.;
+    const std::vector<double> variant_sizes = printer_variant_sizes(variant->value);
+    if (variant_sizes.size() != 1)
+        return 0.; // a printer preset cut for mixed sizes (U1 0.4+0.6) has processes of its own
+    const std::vector<double> sizes = effective_nozzle_diameters(config);
+    if (!has_mixed_nozzle_diameters(sizes))
+        return 0.;
+    double finest = 0.;
+    for (double d : sizes)
+        if (d > 0. && (finest <= 0. || d < finest))
+            finest = d;
+    if (!(finest > 0.) || same_nozzle_diameter(finest, variant_sizes.front()))
+        return 0.;
+    // The size every named printer gives, 0 when they name none or disagree.
+    auto named_size = [](const std::vector<std::string> &names) {
+        double size = 0.;
+        for (const std::string &name : names) {
+            std::string stem;
+            double      s = 0.;
+            if (!split_printer_nozzle_name(name, stem, s))
+                continue;
+            if (size > 0. && !same_nozzle_diameter(size, s))
+                return 0.;
+            size = s;
+        }
+        return size;
+    };
+    double size = 0.;
+    if (const auto *compatible = dynamic_cast<const ConfigOptionStrings *>(config.option("print_compatible_printers")))
+        size = named_size(compatible->values);
+    if (!(size > 0.)) {
+        // A process that lists no printers (a user preset relying on its parent): its name, else its parent's.
+        std::vector<std::string> names;
+        if (const auto *id = dynamic_cast<const ConfigOptionString *>(config.option("print_settings_id")))
+            names.push_back(id->value);
+        size = named_size(names);
+        if (!(size > 0.))
+            if (const auto *inherits = dynamic_cast<const ConfigOptionStrings *>(config.option("inherits_group"));
+                inherits != nullptr && !inherits->values.empty())
+                size = named_size({ inherits->values.front() });
+    }
+    return size > 0. && same_nozzle_diameter(size, finest) ? finest : 0.;
+}
+
 std::vector<double> nozzle_size_choices(const std::vector<double> &current, const std::vector<std::string> &printer_variants)
 {
     std::vector<double> out;

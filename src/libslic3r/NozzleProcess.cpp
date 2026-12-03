@@ -1224,6 +1224,10 @@ double line_width_reference_diameter(const ConfigBase &config)
 {
     if (const auto *opt = dynamic_cast<const ConfigOptionFloat *>(config.option("line_width_nozzle_diameter")); opt != nullptr && opt->value > 0.)
         return opt->value;
+    // A mixed-size project on a one-size printer preset whose Plate carries the finest nozzle's process: its mm widths are
+    // for the finest nozzle. Reading printer_variant's 0.4 here halved a 0.22 width on the 0.2 tool to 0.11.
+    if (const double finest = finest_nozzle_plate_process_size(config); finest > 0.)
+        return finest;
     if (const auto *variant = dynamic_cast<const ConfigOptionString *>(config.option("printer_variant")); variant != nullptr) {
         // "0.4", "0.4+0.6": the first number.
         const std::string &v     = variant->value;
