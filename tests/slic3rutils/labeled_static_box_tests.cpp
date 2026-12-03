@@ -2,7 +2,7 @@
 
 // Ported from OrcaSlicer #18008. Windows only: the group-box painting over its child controls is an
 // MSW artefact (LabeledStaticBox::PickDC replaces wxStaticBox::OnPaint there).
-#ifdef __WXMSW__
+#ifdef _WIN32 // not __WXMSW__: no wx header is included yet, so that would compile the test out
 #include "slic3r/GUI/Widgets/LabeledStaticBox.hpp"
 
 #include <wx/app.h>
