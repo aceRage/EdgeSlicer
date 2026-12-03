@@ -39,6 +39,7 @@
 #include <cmath>
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <unordered_set>
@@ -1402,12 +1403,73 @@ void Print::append_model_object_extruders(const ModelObject &mo, std::vector<uns
     }
 }
 
+// Edge: whether the colour paint takes over every feature filament of the object's regions. The painted regions
+// (generate_print_object_regions(), PrintApply.cpp) take the paint for the walls, the solid infill and the surfaces,
+// and for the sparse infill when the paint depth is unlimited, but keep:
+// - an outer wall filament of its own (outer_wall_filament > 0),
+// - an ironing filament of its own,
+// - an explicit sparse infill filament (Orca #17314); any sparse_infill_filament set on the object, a volume, a
+//   material or a height range counts here, which may also catch one that a later "extruder" clears,
+// - an Image Row bound to the walls or the solid infill; any mixed slot there counts here,
+// - the whole region of a part, modifier or height range with "Override paint".
+// Any of them prints a filament besides the paint, so the object is judged on all of its filaments as before.
+static bool paint_replaces_every_feature_filament(const PrintRegionConfig &default_region_config, const ModelObject &mo,
+                                                  const MixedFilamentManager &mixed_mgr, size_t num_physical, size_t num_filaments)
+{
+    const auto sets_sparse_infill_filament = [](const DynamicPrintConfig &config) {
+        const auto *opt = config.opt<ConfigOptionInt>("sparse_infill_filament");
+        return opt != nullptr && opt->value > 0;
+    };
+    // Edge's process default is filament 1, so a process value of 1 is not an explicit choice.
+    bool explicit_sparse_infill = default_region_config.sparse_infill_filament.value > 1 || sets_sparse_infill_filament(mo.config.get());
+    for (const ModelVolume *volume : mo.volumes) {
+        explicit_sparse_infill = explicit_sparse_infill || sets_sparse_infill_filament(volume->config.get());
+        if (! volume->material_id().empty() && volume->material() != nullptr)
+            explicit_sparse_infill = explicit_sparse_infill || sets_sparse_infill_filament(volume->material()->config.get());
+    }
+    for (const auto &[range, range_config] : mo.layer_config_ranges)
+        explicit_sparse_infill = explicit_sparse_infill || sets_sparse_infill_filament(range_config.get());
+
+    const auto paint_replaces = [&](const PrintRegionConfig &config) {
+        if (config.override_paint.value)
+            return false;
+        if (config.wall_loops.value > 0 && config.outer_wall_filament.value > 0)
+            return false;
+        if (config.ironing_type.value != IroningType::NoIroning && config.ironing_filament.value > 0)
+            return false;
+        for (int id : { config.wall_filament.value, config.solid_infill_filament.value })
+            if (id > 0 && mixed_mgr.is_mixed(unsigned(id), num_physical))
+                return false;
+        return ! (config.sparse_infill_density.value > 0 && explicit_sparse_infill);
+    };
+    // The same region configs update_shrinkage_compensation() reads: every part, alone and in every height range,
+    // and every modifier over each of those.
+    std::vector<const ModelVolume*> modifiers;
+    std::copy_if(mo.volumes.begin(), mo.volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_modifier(); });
+    for (const ModelVolume *part : mo.volumes) {
+        if (! part->is_model_part())
+            continue;
+        std::vector<PrintRegionConfig> parents { region_config_from_model_volume(default_region_config, nullptr, *part, num_filaments) };
+        for (const auto &[range, range_config] : mo.layer_config_ranges)
+            parents.emplace_back(region_config_from_model_volume(default_region_config, &range_config.get(), *part, num_filaments));
+        for (const PrintRegionConfig &parent : parents) {
+            if (! paint_replaces(parent))
+                return false;
+            for (const ModelVolume *modifier : modifiers)
+                if (! paint_replaces(region_config_from_model_volume(parent, nullptr, *modifier, num_filaments)))
+                    return false;
+        }
+    }
+    return true;
+}
+
 // Orca #18065: painted all over, the object prints only its painted filaments, unless the paint is limited to a
 // band and the rest is filled with its own filament. Appends the 0-based painted ids, mixed slots unexpanded, and
 // returns true then; returns false and appends nothing otherwise.
 // Edge: the band is a bounded paint_depth_mode (mmu_segmented_region_max_width is only migrated on load), refused
 // with beam interlocking too, since a bounded depth also keeps the sparse infill on the object's filament. Painting
-// that slicing ignores (one physical filament, a painted state past the filament count) returns false.
+// that slicing ignores (one physical filament, a painted state past the filament count) returns false, and so does
+// a feature that keeps a filament of its own over the paint (paint_replaces_every_feature_filament()).
 bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders) const
 {
     const size_t num_physical  = m_config.filament_diameter.size();
@@ -1425,7 +1487,7 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
                     return false;
                 painted.push_back(static_cast<unsigned int>(filament_id));
             }
-    if (painted.empty())
+    if (painted.empty() || ! paint_replaces_every_feature_filament(m_default_region_config, mo, m_mixed_filament_mgr, num_physical, num_filaments))
         return false;
     append(extruders, painted);
     return true;
