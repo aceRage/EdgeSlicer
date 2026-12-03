@@ -2,6 +2,7 @@
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/Gizmos/GizmoObjectManipulation.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
@@ -180,13 +181,36 @@ void GLGizmoAssembly::on_render_input_window(float x, float y, float bottom_limi
 
 void GLGizmoAssembly::render_input_window_warning(bool same_model_object)
 {
-    if (wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasView3D) {
-        if (m_hit_different_volumes.size() == 2) {
-            if (same_model_object == false) {
-                m_imgui->warning_text(_L("Warning") + ": " +
-               _L("It is recommended to assemble the objects first,\nbecause the objects is restriced to bed \nand only parts can be lifted."));
-            }
+    if (wxGetApp().plater()->canvas3D()->get_canvas_type() != GLCanvas3D::ECanvasType::CanvasView3D || same_model_object ||
+        m_hit_different_volumes.size() != 2 || m_hit_different_volumes[1] == nullptr)
+        return;
+    // Auto-Drop (D15): the second pick is the object that moves. With its Auto-Drop on it goes back to the bed when it
+    // is assembled onto a raised face; the checkbox (or the button in the warning) turns it off for that object only.
+    Model    &model   = wxGetApp().plater()->model();
+    const int obj_idx = m_hit_different_volumes[1]->object_idx();
+    if (obj_idx < 0 || obj_idx >= int(model.objects.size()))
+        return;
+    ModelObject *moving    = model.objects[obj_idx];
+    bool         auto_drop = moving->auto_drop;
+    Selection   &selection = m_parent.get_selection();
+    if (m_imgui->checkbox(format_wxstr(_L("Auto-Drop for \"%1%\""), moving->name), auto_drop)) {
+        selection.set_auto_drop({ obj_idx }, auto_drop);
+        if (auto_drop) {
+            // Turned on, the object drops and the scene is reloaded (D9): the picked GLVolumes are gone, so pick again.
+            reset_all_feature();
+            return;
         }
+    }
+    if (ImGui::IsItemHovered())
+        m_imgui->tooltip(_L("With Auto-Drop on, the moving object always rests on the bed. Turn it off to assemble it onto "
+                            "a raised face and keep it there."),
+                         ImGui::GetFontSize() * 20.f);
+    if (moving->auto_drop) {
+        m_imgui->warning_text(_L("Warning") + ": " +
+                              format_wxstr(_L("\"%1%\" has Auto-Drop on, so it goes back to the bed\nwhen it is assembled onto a raised face."),
+                                           moving->name));
+        if (m_imgui->button(_L("Turn off Auto-Drop")))
+            selection.set_auto_drop({ obj_idx }, false);
     }
 }
 

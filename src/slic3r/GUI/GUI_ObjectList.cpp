@@ -3338,6 +3338,10 @@ void ObjectList::assemble_separately()
     // BBS init assemble transformation
     Geometry::Transformation t = new_object->instances[0]->get_transformation();
     new_object->instances[0]->set_assemble_transformation(t);
+    // Auto-Drop (D14): extracted parts that float keep their place only with Auto-Drop off, inside this undo step.
+    new_object->auto_drop = mo->auto_drop;
+    if (auto_drop_floats(*new_object))
+        wxGetApp().plater()->turn_off_auto_drop_after_lift(*new_object, _u8L("Assemble Separately"));
     notify_instance_updated(m_objects->size() - 1);
 
     paste_objects_into_list({ model.objects.size() - 1 });
