@@ -285,6 +285,83 @@ std::size_t record_resolution(const std::string& plugin_key, const std::string& 
     return addresses.size();
 }
 
+namespace {
+
+bool is_public_ipv4(const unsigned char b[4])
+{
+    if (b[0] == 0 || b[0] == 10 || b[0] == 127)
+        return false; // "this network", RFC 1918, loopback
+    if (b[0] == 100 && b[1] >= 64 && b[1] <= 127)
+        return false; // CGNAT 100.64/10
+    if (b[0] == 169 && b[1] == 254)
+        return false; // link-local
+    if (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+        return false; // RFC 1918
+    if (b[0] == 192 && b[1] == 168)
+        return false; // RFC 1918
+    if (b[0] >= 224)
+        return false; // multicast 224/4, reserved 240/4, broadcast
+    return true;
+}
+
+} // namespace
+
+bool is_public_address(const std::string& address)
+{
+    const std::string text = lower_ascii(trim(address));
+    const std::string bare = text.substr(0, text.find('%'));
+    if (bare.empty())
+        return false;
+    unsigned char v4[4] = {};
+    if (::inet_pton(AF_INET, bare.c_str(), v4) == 1)
+        return is_public_ipv4(v4);
+    unsigned char v6[16] = {};
+    if (::inet_pton(AF_INET6, bare.c_str(), v6) != 1)
+        return false;
+    // ::ffff:a.b.c.d is that IPv4 address.
+    static const unsigned char mapped_prefix[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+    if (std::memcmp(v6, mapped_prefix, sizeof(mapped_prefix)) == 0)
+        return is_public_ipv4(v6 + 12);
+    // Only global unicast 2000::/3 is routed on the internet; ::, ::1, ULA fc00::/7, link-local
+    // fe80::/10 and multicast ff00::/8 all fall outside it.
+    return (v6[0] & 0xe0) == 0x20;
+}
+
+bool is_public_host(const std::string& raw_host, const std::vector<std::string>& resolved)
+{
+    std::string host = lower_ascii(trim(raw_host));
+    if (host.size() >= 2 && host.front() == '[' && host.back() == ']')
+        host = host.substr(1, host.size() - 2);
+    while (!host.empty() && host.back() == '.')
+        host.pop_back();
+    if (host.empty())
+        return false;
+    if (is_ip_literal(host))
+        return is_public_address(host);
+    // A name that only a local resolver knows (single label, .local, .lan, localhost ...).
+    if (plugin_ipc::sandbox_network_target_kind(host) != plugin_ipc::NetworkTargetKind::Internet)
+        return false;
+    if (resolved.empty())
+        return false;
+    return std::all_of(resolved.begin(), resolved.end(), [](const std::string& address) { return is_public_address(address); });
+}
+
+bool public_https_allows(const HttpsDestination& destination)
+{
+    if (!destination.https || destination.port != 443 || destination.host.empty())
+        return false;
+    const std::string host = lower_ascii(trim(destination.host));
+    if (is_ip_literal(host))
+        return is_public_address(host) && !plugin_ipc::relay_is_this_computer(host);
+    if (plugin_ipc::sandbox_network_target_kind(host) != plugin_ipc::NetworkTargetKind::Internet)
+        return false; // before resolving: a local-looking name never needs the lookup
+    const std::vector<std::string> addresses = resolve_host(host);
+    if (!is_public_host(host, addresses))
+        return false;
+    return std::none_of(addresses.begin(), addresses.end(),
+                        [](const std::string& address) { return plugin_ipc::relay_is_this_computer(address); });
+}
+
 PromptGate& PromptGate::instance()
 {
     static PromptGate gate;

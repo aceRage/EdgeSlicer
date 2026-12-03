@@ -1549,6 +1549,8 @@ bool PluginManager::mutate_plugin_permissions(const std::string&              pl
         state.permissions.threading = *mutation.threading;
     if (mutation.full_access)
         state.permissions.full_access = *mutation.full_access;
+    if (mutation.network_public_https)
+        state.permissions.network_public_https = *mutation.network_public_https;
 
     if (!write_install_state(root, state)) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": Failed to write install state for " << plugin_key;

@@ -637,7 +637,10 @@ AuditDecision rpc_audit_check(const std::string&              event_name,
     }
 }
 
-AuditDecision rpc_audit_decide(const std::string& event_name, int category, const std::vector<std::string>& targets)
+AuditDecision rpc_audit_decide(const std::string&                  event_name,
+                               int                                 category,
+                               const std::vector<std::string>&     targets,
+                               const plugin_net::HttpsDestination& destination)
 {
     nlohmann::json request = {
         {"type", k_type_audit_check},
@@ -650,6 +653,8 @@ AuditDecision rpc_audit_decide(const std::string& event_name, int category, cons
         {"plugin_key", PluginAuditManager::instance().current_plugin()},
         {"capability", PluginAuditManager::instance().current_capability()},
     };
+    if (!destination.host.empty())
+        request["destination"] = {{"host", destination.host}, {"port", destination.port}, {"https", destination.https}};
     try {
         // The answer can wait on the person (a permission question in EdgeSlicer).
         const nlohmann::json reply = rpc_roundtrip(std::move(request), k_blocking_ui_timeout_ms);

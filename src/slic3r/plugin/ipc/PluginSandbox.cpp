@@ -439,7 +439,7 @@ bool sandbox_internet_at_start(const PluginPermissions& permissions)
 #else
     // Linux seccomp / macOS: network is all or nothing at the OS level, local network included, so
     // it stays off until the plugin holds a network grant (a new grant applies on the next start).
-    return !permissions.network_http.empty() || !permissions.network_socket.empty();
+    return !permissions.network_http.empty() || !permissions.network_socket.empty() || permissions.network_public_https;
 #endif
 }
 

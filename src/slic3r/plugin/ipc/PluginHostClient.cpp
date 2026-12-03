@@ -739,9 +739,24 @@ struct PluginHostClient::Impl
             allowed = false;
             reason  = "audit_check plugin_key does not match the active Edge audit context";
         } else if (msg.value("decide", false)) {
-            const int           category = msg.value("category", 0);
-            const AuditDecision d        = PluginAuditManager::instance().decide_hosted_event(event_name, category, targets,
-                                                                                               job_may_block_on_ui);
+            const int category = msg.value("category", 0);
+            // Where the event goes, for the "all public HTTPS" grant. Malformed fields leave it empty
+            // (not covered), and EdgeSlicer still resolves and judges the host itself.
+            plugin_net::HttpsDestination destination;
+            const auto                   dest = msg.find("destination");
+            if (dest != msg.end() && dest->is_object()) {
+                const auto host  = dest->find("host");
+                const auto port  = dest->find("port");
+                const auto https = dest->find("https");
+                if (host != dest->end() && host->is_string() && host->get_ref<const std::string&>().size() <= 255 &&
+                    port != dest->end() && port->is_number_integer() && https != dest->end() && https->is_boolean()) {
+                    destination.host  = host->get<std::string>();
+                    destination.port  = port->get<int>();
+                    destination.https = https->get<bool>();
+                }
+            }
+            const AuditDecision d = PluginAuditManager::instance().decide_hosted_event(event_name, category, targets, job_may_block_on_ui,
+                                                                                      destination);
             allowed = d.allowed;
             reason  = d.reason;
             // The OS sandbox of a running helper is fixed at its start. On Windows every helper

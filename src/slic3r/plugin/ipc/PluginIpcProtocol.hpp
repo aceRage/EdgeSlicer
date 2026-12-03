@@ -4,6 +4,7 @@
 
 #include <libslic3r/LifecycleEvents.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
+#include <slic3r/plugin/PluginNetworkHosts.hpp>
 
 #include <cstdint>
 #include <mutex>
@@ -223,8 +224,12 @@ AuditDecision rpc_audit_check(const std::string& event_name,
 // Child-only: an audited event (threading, network, a read outside the allowed roots) that the
 // plugin's saved grants do not cover. The helper cannot ask the user; EdgeSlicer decides it with
 // the same rules and question as for an in-process plugin, saves a Yes, and answers.
-// `category` is an AuditEventCategory value. Denied on any transport failure.
-AuditDecision rpc_audit_decide(const std::string& event_name, int category, const std::vector<std::string>& targets);
+// `category` is an AuditEventCategory value. `destination` is what the "all public HTTPS" grant
+// judges (EdgeSlicer decides it too). Denied on any transport failure.
+AuditDecision rpc_audit_decide(const std::string&                  event_name,
+                               int                                 category,
+                               const std::vector<std::string>&     targets,
+                               const plugin_net::HttpsDestination& destination = {});
 
 // Child-only (D3): a permission request a plugin made while the helper imported it. EdgeSlicer
 // asks the user (it owns the install-state sidecar and the UI) and answers. False on denial or
