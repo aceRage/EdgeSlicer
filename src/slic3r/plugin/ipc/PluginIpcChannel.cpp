@@ -97,6 +97,22 @@ void Channel::close()
     }
 }
 
+bool Channel::has_pending_data() const
+{
+    if (!m_handle)
+        return false;
+    DWORD avail = 0;
+    if (!::PeekNamedPipe(static_cast<HANDLE>(m_handle), nullptr, 0, nullptr, &avail, nullptr))
+        return false;
+    return avail > 0;
+}
+
+void Channel::cancel_pending_io()
+{
+    if (m_handle)
+        ::CancelIoEx(static_cast<HANDLE>(m_handle), nullptr);
+}
+
 bool Channel::write_all(const uint8_t* data, size_t size, int timeout_ms, std::string& error)
 {
     if (!valid()) {
@@ -240,6 +256,22 @@ void Channel::close()
         ::close(m_fd);
         m_fd = -1;
     }
+}
+
+bool Channel::has_pending_data() const
+{
+    if (m_fd < 0)
+        return false;
+    pollfd p{};
+    p.fd     = m_fd;
+    p.events = POLLIN;
+    return ::poll(&p, 1, 0) > 0 && (p.revents & POLLIN) != 0;
+}
+
+void Channel::cancel_pending_io()
+{
+    if (m_fd >= 0)
+        ::shutdown(m_fd, SHUT_RD);
 }
 
 namespace {

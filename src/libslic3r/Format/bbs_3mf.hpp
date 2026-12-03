@@ -188,6 +188,10 @@ enum class LoadStrategy
     // presets or the plates of the current project. Read by Plater::load_files; "Add Custom
     // Models" uses it for the 3MFs of the library.
     KeepObjectSettings = 128,
+    // Auto-Drop (D8): an object that stores no auto_drop flag and floats above the bed loads with Auto-Drop
+    // off. Plater::load_files passes it for a project opened while "Auto-Drop imported models" is off, which
+    // used to keep such objects floating.
+    AutoDropKeepFloating = 256,
 
     Restore = 0x10000 | LoadModel | LoadConfig | LoadAuxiliary | Silence,
 };
@@ -292,11 +296,23 @@ struct StoreParams
     // embedded printer presets (CostOverrides::strip_prices()).
     // Project saves never set it.
     bool strip_filament_prices = false;
+    // Tower-only flush on the H2S (tests/design_tower_only_flush.md, PR 3): config carries the flush volumes as zeros for
+    // the printer; these are the real ones (tower_flush_zeroed_keys()), written beside them under
+    // tower_flush_real_value_key() so that opening the file here gets them back (take_tower_flush_real_values()).
+    const DynamicPrintConfig* tower_flush_real_values = nullptr;
     // Output: the exporter's error text when store_bbs_3mf() returns false.
     std::string error;
 
     StoreParams() {}
 };
+
+// The project_settings.config key that keeps the real value of a zeroed tower_flush_zeroed_keys() key.
+std::string tower_flush_real_value_key(const std::string &key);
+// Adds real's tower_flush_zeroed_keys() values to a project_settings.config text under tower_flush_real_value_key().
+std::string add_tower_flush_real_values(const std::string &json_text, const DynamicPrintConfig &real);
+// Removes those keys from json_text and puts their values into real under the plain key names; false (and json_text
+// untouched) when the text has none.
+bool take_tower_flush_real_values(std::string &json_text, DynamicPrintConfig &real);
 
 
 //BBS: add plate data list related logic

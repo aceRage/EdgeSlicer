@@ -239,6 +239,9 @@ public:
                                                     std::function<void(int /*current*/, int /*total*/)> on_progress = nullptr);
     void add_custom_filament(wxColour new_col);
     void scroll_filament_area_to_bottom();
+    // Sizes the (height-capped, scrollable) filament list to its rows, up to three, and lays the sidebar's scrolled area out
+    // again. Every path that changes the rows, their pixel size or the sidebar this list sits in calls it.
+    void update_filament_list_height();
     void edit_filament();
     // The filament slot the Filament tab edits (0-based), -1 when none was chosen yet.
     int  editing_filament_index() const;
@@ -716,6 +719,10 @@ public:
 
     void changed_object(ModelObject &object);
     void changed_object(int obj_idx);
+    // Auto-Drop (D14): a tool that lifts an object on purpose (snap to surface, Z align, auto-fit, assemble separately)
+    // turns the object's Auto-Drop off so later moves keep it where the tool put it, and says so. Call it inside the
+    // tool's undo snapshot. Returns false when the flag was already off.
+    bool turn_off_auto_drop_after_lift(ModelObject &object, const std::string &tool_name);
     void changed_objects(const std::vector<size_t>& object_idxs);
     void schedule_background_process(bool schedule = true);
     bool is_background_process_update_scheduled() const;

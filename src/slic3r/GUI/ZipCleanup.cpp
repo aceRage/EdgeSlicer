@@ -10,6 +10,10 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/ZipOpen.hpp"
 
+#ifdef EDGE_PYTHON_PLUGINS
+#include "PluginImportCleanup.hpp"
+#endif
+
 #include <memory>
 #include <set>
 #include <vector>
@@ -86,6 +90,8 @@ void run_pass(const Request& req)
     }
 }
 
+} // namespace
+
 std::vector<fs::path> paths_in_use()
 {
     std::vector<fs::path> out(s_sessions.begin(), s_sessions.end());
@@ -110,8 +116,6 @@ std::vector<fs::path> paths_in_use()
     }
     return out;
 }
-
-} // namespace
 
 fs::path work_root()
 {
@@ -160,6 +164,9 @@ void shutdown()
     // GUI_App::OnExit() both call it.
     s_worker.shutdown();
     s_listener = {};
+#ifdef EDGE_PYTHON_PLUGINS
+    PluginImportCleanup::shutdown(); // its worker too, at the same exits
+#endif
 }
 
 } // namespace ZipCleanup

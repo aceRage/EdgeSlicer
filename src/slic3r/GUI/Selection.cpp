@@ -13,6 +13,7 @@
 #include "Plater.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/LayOnFace.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
@@ -559,6 +560,12 @@ void Selection::drop()
     if (std::abs(min_z) < -SINKING_Z_THRESHOLD)
         return; // already on the bed, see can_drop()
     this->move_to_center(Vec3d(0, 0, -min_z));
+#if !DISABLE_INSTANCES_SYNCH
+    // Orca #16501: the instances of an object share their Z, so a dropped instance takes the others along. do_move()
+    // no longer grounds them itself when the object has Auto-Drop off.
+    if (m_mode == Instance)
+        synchronize_unselected_instances(SyncRotationType::NONE);
+#endif // !DISABLE_INSTANCES_SYNCH
     wxGetApp().plater()->get_view3D_canvas3D()->do_move(L("Move Object"));
 }
 
@@ -607,6 +614,71 @@ void Selection::set_printable(bool printable)
     }
 
     // update scene
+    wxGetApp().plater()->update();
+}
+
+std::set<int> Selection::get_selected_model_object_idxs_for_auto_drop() const
+{
+    std::set<int> object_idxs;
+    for (const auto &[obj_idx, inst_list] : m_cache.content)
+        if (obj_idx >= 0 && obj_idx < int(m_model->objects.size())) // not the wipe tower (synthetic id 1000 + plate)
+            object_idxs.insert(obj_idx);
+    return object_idxs;
+}
+
+bool Selection::get_auto_drop() const
+{
+    // Orca #13243: the wipe tower is not a ModelObject and has no Auto-Drop; never index m_model->objects with its id.
+    if (!m_valid || is_wipe_tower())
+        return true;
+    for (int obj_idx : get_selected_model_object_idxs_for_auto_drop())
+        if (!m_model->objects[obj_idx]->auto_drop)
+            return false;
+    return true;
+}
+
+void Selection::set_auto_drop(bool enabled)
+{
+    if (!m_valid)
+        return;
+    set_auto_drop(get_selected_model_object_idxs_for_auto_drop(), enabled);
+}
+
+void Selection::set_auto_drop(const std::set<int> &object_idxs_in, bool enabled)
+{
+    std::set<int> object_idxs;
+    for (int obj_idx : object_idxs_in)
+        if (obj_idx >= 0 && obj_idx < int(m_model->objects.size()))
+            object_idxs.insert(obj_idx);
+    if (object_idxs.empty())
+        return;
+
+    wxGetApp().plater()->take_snapshot(enabled ? "Turn Auto-Drop on" : "Turn Auto-Drop off");
+
+    const bool sla = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA;
+    for (int obj_idx : object_idxs) {
+        ModelObject *object = m_model->objects[obj_idx];
+        object->auto_drop   = enabled;
+        if (!enabled)
+            continue;
+        // D9: turned back on, the object comes down at once, by the rule of an ordinary move (a sinking object
+        // stays sinking), in the same undo step.
+        AutoDropRule rule;
+        rule.sla = sla;
+        for (size_t i = 0; i < object->instances.size(); ++i)
+            if (const double shift = auto_drop_shift(*object, i, rule); shift != 0.)
+                object->translate_instance(i, shift * Vec3d::UnitZ());
+        object->invalidate_bounding_box();
+    }
+
+    GLCanvas3D *canvas = wxGetApp().plater()->get_view3D_canvas3D();
+    if (enabled)
+        canvas->reload_scene(true, true);
+    for (int obj_idx : object_idxs) {
+        wxGetApp().obj_list()->update_info_items(size_t(obj_idx));
+        if (enabled)
+            wxGetApp().obj_list()->notify_instance_updated(obj_idx);
+    }
     wxGetApp().plater()->update();
 }
 
@@ -2126,8 +2198,12 @@ void Selection::render(float scale_factor)
     m_scale_factor = scale_factor;
     // render cumulative bounding box of selected volumes
     const auto& [box, trafo] = get_bounding_box_in_current_reference_system();
-    render_bounding_box(box, trafo, 
-        wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasAssembleView ? ColorRGB::YELLOW(): ColorRGB::WHITE());
+    const bool assemble_view = wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasAssembleView;
+    // Auto-Drop (D17): arrows under the box of a selection with Auto-Drop off, in the Prepare view, when the box's Z is the
+    // world's (World coordinates, or a frame turned only about Z).
+    const bool auto_drop_arrows = !assemble_view && !is_wipe_tower() && !get_auto_drop() &&
+                                  (trafo.linear() * Vec3d::UnitZ()).normalized().z() > 0.999;
+    render_bounding_box(box, trafo, assemble_view ? ColorRGB::YELLOW() : ColorRGB::WHITE(), auto_drop_arrows);
     render_synchronized_volumes();
 }
 
@@ -2784,12 +2860,15 @@ void Selection::render_synchronized_volumes()
     }
 }
 
-void Selection::render_bounding_box(const BoundingBoxf3& box, const Transform3d& trafo, const ColorRGB& color)
+void Selection::render_bounding_box(const BoundingBoxf3& box, const Transform3d& trafo, const ColorRGB& color, bool auto_drop_arrows)
 {
-    const BoundingBoxf3& curr_box = m_box.get_bounding_box();
+    const BoundingBoxf3& curr_box = m_box_source;
 
-    if (!m_box.is_initialized() || !is_approx(box.min, curr_box.min) || !is_approx(box.max, curr_box.max)) {
+    if (!m_box.is_initialized() || !is_approx(box.min, curr_box.min) || !is_approx(box.max, curr_box.max) ||
+        m_box_auto_drop_arrows != auto_drop_arrows) {
         m_box.reset();
+        m_box_auto_drop_arrows = auto_drop_arrows;
+        m_box_source           = box;
 
         const Vec3f b_min = box.min.cast<float>();
         const Vec3f b_max = box.max.cast<float>();
@@ -2857,8 +2936,29 @@ void Selection::render_bounding_box(const BoundingBoxf3& box, const Transform3d&
         init_data.add_vertex(Vec3f(b_min.x(), b_max.y(), b_max.z()));
         init_data.add_vertex(Vec3f(b_min.x(), b_max.y(), b_max.z() - size.z()));
 
+        // Orca #11801 (D17): Auto-Drop off is shown by a down arrow under each bottom corner, pointing at the bed.
+        if (auto_drop_arrows) {
+            const float head_s  = 2.0f * m_scale_factor; // arrowhead wings
+            const float z_gap   = 1.0f * m_scale_factor; // gap between the box and the arrow tip
+            const float arrow_h = 5.0f * m_scale_factor; // stem
+            const Vec3f corners[4] = { { b_min.x(), b_min.y(), b_min.z() }, { b_max.x(), b_min.y(), b_min.z() },
+                                       { b_max.x(), b_max.y(), b_min.z() }, { b_min.x(), b_max.y(), b_min.z() } };
+            for (const Vec3f &pt : corners) {
+                const Vec3f tip(pt.x(), pt.y(), pt.z() - z_gap);
+                const Vec3f base(pt.x(), pt.y(), tip.z() - arrow_h);
+                const float dir_x = pt.x() == b_min.x() ? head_s : -head_s; // wings point into the footprint
+                const float dir_y = pt.y() == b_min.y() ? head_s : -head_s;
+                init_data.add_vertex(base);
+                init_data.add_vertex(tip);
+                init_data.add_vertex(tip);
+                init_data.add_vertex(Vec3f(tip.x() + dir_x, tip.y(), tip.z() - head_s));
+                init_data.add_vertex(tip);
+                init_data.add_vertex(Vec3f(tip.x(), tip.y() + dir_y, tip.z() - head_s));
+            }
+        }
+
         // indices
-        for (unsigned int i = 0; i < 48; ++i) {
+        for (unsigned int i = 0; i < (unsigned int) init_data.vertices_count(); ++i) {
             init_data.add_index(i);
         }
 
@@ -3235,6 +3335,11 @@ void Selection::ensure_on_bed()
 
     for (size_t i = 0; i < m_volumes->size(); ++i) {
         GLVolume* volume = (*m_volumes)[i];
+        // Orca #11801 / #15465: an object with Auto-Drop off keeps its Z during a scale drag too, so the preview and the
+        // commit (do_scale) agree. The wipe tower's synthetic id is not an index into m_model->objects (Orca #13243).
+        const int obj_idx = volume->object_idx();
+        if (!volume->is_wipe_tower && obj_idx >= 0 && obj_idx < int(m_model->objects.size()) && !m_model->objects[obj_idx]->auto_drop)
+            continue;
         if (!volume->is_wipe_tower && !volume->is_modifier &&
             std::find(m_cache.sinking_volumes.begin(), m_cache.sinking_volumes.end(), i) == m_cache.sinking_volumes.end()) {
             const double min_z = volume->transformed_convex_hull_bounding_box().min.z();

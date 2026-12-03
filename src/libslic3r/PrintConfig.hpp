@@ -3408,11 +3408,27 @@ bool has_nozzle_rack(const PrintConfig &config);
 // and needs no flush. True when the printer sets the key, or for a single extruder with a rack
 // (extruder_max_nozzle_count > 1), which also covers projects saved before the key was read.
 bool hotend_as_extruder(const PrintConfig &config);
-// Edge (tests/design_tower_only_flush.md): the printers whose filament-change flush is plain G-code behind
-// {if flush_length_N > 1} and can move to the prime tower: X1, X1 Carbon, X1E, P1P, P1S (exact printer_model).
+// Edge (tests/design_tower_only_flush.md): the printers whose filament-change flush can move to the prime tower (exact
+// printer_model): X1, X1 Carbon, X1E, P1P, P1S (PR 1; plain G-code behind {if flush_length_N > 1}), A1 and A1 mini (PR 2,
+// experimental; the same G-code flush, plus M620.10 A1 ... L[flush_length] to the firmware) and the H2S (PR 3, experimental;
+// the firmware flushes M620.10 ... L[flush_length], which the tower mode sends as L0).
 bool flush_into_prime_tower_supported(const std::string &printer_model);
+// The supported printers where the mode is experimental: their firmware is handed the flush (M620.10 ... L) and may purge
+// from the file's flush volumes after a load (H2S, owner test 2026-12-02; A1 / A1 mini untested). Their sliced files
+// carry the flush volumes as zeros (Print::exports_zeroed_flush_volumes()).
+bool flush_into_prime_tower_experimental(const std::string &printer_model);
 // flush_into_prime_tower is on and the printer is one of those.
 bool flush_into_prime_tower_active(const ConfigBase &config);
+// D8: the share of the bed (0.2) above which a plate tower holding the flush raises a warning (SlicingTowerFlushLarge).
+double tower_flush_large_share();
+// tower_area (mm2, brim included) is more than tower_flush_large_share() of bed_area (mm2).
+bool tower_flush_tower_too_large(double tower_area, double bed_area);
+// The keys a sliced file's settings (the G-code config block and a .gcode.3mf's project_settings.config) write as zeros
+// when an experimental printer (H2S, A1, A1 mini) flushed into the tower: the H2S firmware also purges from them after a
+// load, even with M620.10 ... L0 (owner test 2026-12-02). Slicing reads the real values; only the export is zeroed.
+const std::vector<std::string> &tower_flush_zeroed_keys();
+// Sets every value of tower_flush_zeroed_keys() in config to 0, keeping the counts. Returns whether a value changed.
+bool zero_tower_flush_keys(DynamicPrintConfig &config);
 
 // Mixed nozzle sizes (Phase 1): map a 1-based FILAMENT index to the 0-based PHYSICAL extruder
 // (nozzle) that filament prints through. nozzle_diameter, min_layer_height / max_layer_height and

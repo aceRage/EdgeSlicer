@@ -355,6 +355,15 @@ ZipWorkCleaner::Result ZipWorkCleaner::clean(const Options& opt)
     const std::time_t now = opt.now > 0 ? opt.now : std::time(nullptr);
     const std::time_t max_age = static_cast<std::time_t>(opt.max_age_days) * 24 * 60 * 60;
 
+    // Sessions kept only for their age: what the size cap may still remove, oldest first.
+    struct Young
+    {
+        std::time_t created;
+        fs::path    session;
+        fs::path    rec_file;
+    };
+    std::vector<Young> young;
+
     std::vector<fs::path>     records;
     boost::system::error_code ec;
     for (fs::directory_iterator it(index, ec), end; !ec && it != end; it.increment(ec)) {
@@ -410,6 +419,8 @@ ZipWorkCleaner::Result ZipWorkCleaner::clean(const Options& opt)
         // is never removed, even by Clean now.
         if (rec.created >= now || (opt.max_age_days > 0 && now - rec.created < max_age)) {
             ++r.kept_young;
+            if (rec.created < now)
+                young.push_back({rec.created, session, rec_file});
             continue;
         }
         DeleteStats stats;
@@ -423,6 +434,28 @@ ZipWorkCleaner::Result ZipWorkCleaner::clean(const Options& opt)
         }
         ++r.removed;
         zip_fs_retry([&](boost::system::error_code& e) { fs::remove(rec_file, e); }, ec);
+    }
+    if (opt.max_total_bytes > 0 && !young.empty() && !cancelled(opt.cancelled)) {
+        std::uint64_t total = usage(root, opt.cancelled).bytes;
+        std::stable_sort(young.begin(), young.end(), [](const Young& a, const Young& b) { return a.created < b.created; });
+        for (const Young& y : young) {
+            if (total <= opt.max_total_bytes || cancelled(opt.cancelled))
+                break;
+            DeleteStats         stats;
+            delete_tree(y.session, y.session, 0, stats, opt.cancelled);
+            r.bytes_freed += stats.bytes;
+            total -= std::min(total, stats.bytes);
+            if (stats.errors > 0 || fs::exists(fs::symlink_status(y.session, ec))) {
+                ++r.failed;
+                if (!stats.first_error.empty())
+                    r.errors.push_back(stats.first_error);
+                continue;
+            }
+            --r.kept_young;
+            ++r.removed;
+            ++r.removed_for_size;
+            zip_fs_retry([&](boost::system::error_code& e) { fs::remove(y.rec_file, e); }, ec);
+        }
     }
     if (r.removed > 0 || r.failed > 0)
         BOOST_LOG_TRIVIAL(info) << "ZIP work folder clean-up in " << path_utf8(root) << ": removed " << r.removed << " session(s), "

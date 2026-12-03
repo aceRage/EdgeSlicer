@@ -4,6 +4,7 @@
 // Via pybind11 so this file requests the same python3xx.lib as everything else.
 #include <boost/filesystem/path.hpp>
 #include "slic3r/plugin/EdgePythonInclude.hpp"
+#include "slic3r/plugin/PluginNetworkHosts.hpp"
 #include <functional>
 #include <mutex>
 #include <string>
@@ -185,7 +186,25 @@ public:
     // allowed roots still shortcut. A miss with "outside allowed root" then consults the
     // sidecar the same way decide_audited_event does (fs_read vs fs_readwrite, including
     // <dir>/*), without prompting — a grant that is not already stored is denied.
+    // D9: a write that only the data_dir() global root allows (outside the plugin's storage folder
+    // and other scoped roots, its write pin and its saved fs_readwrite grants) is denied with
+    // hosted_write_outside_storage_reason(), matching what the helper's OS sandbox allows.
     AuditDecision check_hosted_path_access(const boost::filesystem::path& candidate, bool is_write);
+    // The PermissionError reason of that denial; it names orca.host.plugin.storage().
+    static const std::string& hosted_write_outside_storage_reason();
+
+    // Parent handler for the helper's audit decide RPC (rpc_audit_decide): an audited event of the
+    // current plugin (threading, network, a file outside the allowed roots) that its saved grants
+    // do not cover. Same rules and question as for an in-process plugin; a Yes is saved. With
+    // may_wait the question is answered before this returns; without (a slicing step, which the
+    // UI thread may wait on) it is posted and this call denied. `category` is an
+    // AuditEventCategory value. Never throws.
+    // `destination` is what the "all public HTTPS" grant judges (see plugin_net::public_https_allows).
+    AuditDecision decide_hosted_event(const std::string&                  event_name,
+                                      int                                 category,
+                                      const std::vector<std::string>&     targets,
+                                      bool                                may_wait,
+                                      const plugin_net::HttpsDestination& destination = {});
 
     // Ask the user to grant the requested permissions. The request may originate on a plugin
     // load worker, so the implementation marshals the modal dialog to the wx main thread.
@@ -261,6 +280,9 @@ public:
     // Answers permission prompts in place of the dialog, for tests. Production never sets it.
     using PermissionPrompt = std::function<bool(const std::string& event_name, const std::vector<std::string>& targets)>;
     static void set_permission_prompt_for_testing(PermissionPrompt prompt);
+    // With `ticked`, a Yes from the testing prompt on a network prompt that names a host also
+    // ticks "Allow all public HTTPS requests for this plugin". Production never sets it.
+    static void set_public_https_checkbox_for_testing(bool ticked);
 
     // Answers the combined permission-request prompt in place of the dialog, receiving the message
     // it would show. Tests run without a wxApp, so this seam also stands in for the app check.

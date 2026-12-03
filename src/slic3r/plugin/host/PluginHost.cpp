@@ -7,7 +7,10 @@
 #include "slic3r/plugin/EdgePythonInclude.hpp"
 #include <pybind11/pybind11.h>
 #include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/PluginImportApi.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+
+#include <boost/filesystem/operations.hpp>
 #include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
 
 #include <stdexcept>
@@ -35,6 +38,26 @@ void register_plugin(pybind11::module_& host)
             return PluginManager::instance().get_storage_dir(plugin_key);
         },
         "Return the per-plugin storage folder under orca_plugins/plugin_data.");
+
+    // Edge extension (tests/design_plugin_downloads.md): <storage>/downloads, created. Files a plugin
+    // saves there (or anywhere in its storage) can be handed to orca.host.plater().import_files().
+    plugin_host.def(
+        "downloads_dir",
+        []() -> std::string {
+            const std::string plugin_key = PluginAuditManager::instance().current_plugin();
+            if (plugin_key.empty())
+                throw std::runtime_error("plugin.downloads_dir() must be called from a plugin callback");
+            if (plugin_ipc::in_child_process()) {
+                const nlohmann::json result = plugin_ipc::call_host(plugin_import::k_method_downloads_dir,
+                                                                    nlohmann::json{{"plugin_key", plugin_key}});
+                return result.at("path").get<std::string>();
+            }
+            const boost::filesystem::path dir = boost::filesystem::path(PluginManager::instance().get_storage_dir(plugin_key)) / "downloads";
+            boost::filesystem::create_directories(dir);
+            return dir.string();
+        },
+        "Edge extension: the plugin's downloads folder, <storage>/downloads (created). Save files there and pass them to "
+        "orca.host.plater().import_files().");
 }
 } // namespace host_bindings
 

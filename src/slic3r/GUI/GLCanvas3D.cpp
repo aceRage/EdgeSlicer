@@ -13,6 +13,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Geometry/ConvexHull.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/LayOnFace.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Layer.hpp"
@@ -4367,6 +4368,10 @@ void GLCanvas3D::ensure_on_bed(unsigned int object_idx, bool allow_negative_z)
     typedef std::map<std::pair<int, int>, double> InstancesToZMap;
     InstancesToZMap instances_min_z;
 
+    // Orca #11801 / #15465: deleting a part of an object with Auto-Drop off does not move the object.
+    if (m_model != nullptr && object_idx < m_model->objects.size() && !m_model->objects[object_idx]->auto_drop)
+        return;
+
     for (GLVolume* volume : m_volumes.volumes) {
         if (volume->object_idx() == (int)object_idx && !volume->is_modifier) {
             double min_z = volume->transformed_convex_hull_bounding_box().min.z();
@@ -7253,13 +7258,15 @@ void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_mov
         }
     }
 
-    // Fixes flying instances (skipped when the caller wants an instance to stay where it was put)
+    // Fixes flying instances (skipped when the caller wants an instance to stay where it was put, and for objects with
+    // Auto-Drop off: Orca #11801 / #15465, the rule in libslic3r/AutoDrop.hpp)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
-        const double shift_z = m->get_instance_min_z(i.second);
+        AutoDropRule rule;
+        rule.sla = current_printer_technology() == ptSLA;
         //BBS: don't call translate if the z is zero
-        if (fix_flying_instances && (current_printer_technology() == ptSLA || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-            const Vec3d shift(0.0, 0.0, -shift_z);
+        if (const double shift_z = fix_flying_instances ? auto_drop_shift(*m, size_t(i.second), rule) : 0.; shift_z != 0.) {
+            const Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list
@@ -7393,15 +7400,19 @@ void GLCanvas3D::do_rotate(const std::string& snapshot_type)
     //BBS: notify instance updates to part plater list
     m_selection.notify_instance_update(-1, -1);
     if (m_canvas_type != CanvasAssembleView) {
-        // Fixes sinking/flying instances
+        // Fixes sinking/flying instances. Objects with Auto-Drop off keep their Z (Orca #11801 / #15465), except when
+        // laid on a face, an explicit drop (D10).
+        const bool lay_on_face = snapshot_type == L("Gizmo-Place on Face");
         for (const std::pair<int, int> &i : done) {
             ModelObject *m = m_model->objects[i.first];
 
-            // BBS: don't call translate if the z is zero
-            const double shift_z = m->get_instance_min_z(i.second);
-            // leave sinking instances as sinking
-            if ((min_zs.find({i.first, i.second})->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-                const Vec3d shift(0.0, 0.0, -shift_z);
+            AutoDropRule rule;
+            if (const auto it = min_zs.find({ i.first, i.second }); it != min_zs.end())
+                rule.min_z_before = it->second;
+            rule.force = lay_on_face && m_selection.get_object_idx() == i.first;
+            // BBS: don't call translate if the z is zero; leave sinking instances as sinking
+            if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+                const Vec3d shift(0.0, 0.0, shift_z);
                 m_selection.translate(i.first, i.second, shift);
                 m->translate_instance(i.second, shift);
                 // BBS: notify instance updates to part plater list
@@ -7519,15 +7530,16 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
                         BOOST_LOG_TRIVIAL(info) << "Airbrush: re-baked '" << mv->name << "' at its new scale";
     }
 
-    // Fixes sinking/flying instances
+    // Fixes sinking/flying instances; objects with Auto-Drop off keep their Z (Orca #11801 / #15465)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
 
-        //BBS: don't call translate if the z is zero
-        double shift_z = m->get_instance_min_z(i.second);
-        // leave sinking instances as sinking
-        if ((min_zs.empty() || min_zs.find({ i.first, i.second })->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-            Vec3d shift(0.0, 0.0, -shift_z);
+        AutoDropRule rule;
+        const auto   it = min_zs.find({ i.first, i.second });
+        rule.min_z_before = it != min_zs.end() ? it->second : 0.;
+        //BBS: don't call translate if the z is zero; leave sinking instances as sinking
+        if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+            Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list
@@ -7627,15 +7639,16 @@ void GLCanvas3D::do_mirror(const std::string& snapshot_type)
     //BBS: notify instance updates to part plater list
     m_selection.notify_instance_update(-1, -1);
 
-    // Fixes sinking/flying instances
+    // Fixes sinking/flying instances; objects with Auto-Drop off keep their Z (Orca #11801 / #15465)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
 
-        //BBS: don't call translate if the z is zero
-        double shift_z = m->get_instance_min_z(i.second);
-        // leave sinking instances as sinking
-        if ((min_zs.empty() || min_zs.find({ i.first, i.second })->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD)&&(shift_z != 0.0f)) {
-            Vec3d shift(0.0, 0.0, -shift_z);
+        AutoDropRule rule;
+        const auto   it = min_zs.find({ i.first, i.second });
+        rule.min_z_before = it != min_zs.end() ? it->second : 0.;
+        //BBS: don't call translate if the z is zero; leave sinking instances as sinking
+        if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+            Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list

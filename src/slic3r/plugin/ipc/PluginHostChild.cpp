@@ -27,6 +27,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <deque>
+#include <unordered_map>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -63,6 +65,158 @@ std::atomic<std::uint64_t>* g_next_id  = nullptr;
 // EdgeSlicer reading this channel, so only then may a plugin thread use it (localhost relay).
 bool                        g_request_active = false;
 
+// After the handshake one thread reads the channel (2026-12-01). A plugin's own threads call
+// EdgeSlicer too (3D Model Search posts its results from a worker thread, Spoolman tests its
+// server from one), so a reply to one of them and EdgeSlicer's next request can arrive in any
+// order. Before, the main loop and the calling thread both read the channel: the reply could go
+// to the wrong reader and the page stayed at "searching...". Now replies (host_result,
+// audit_result) go to the caller waiting for that id, everything else to the main loop, and
+// writes are serialized.
+class ChildMux
+{
+public:
+    explicit ChildMux(Channel& channel) : m_channel(channel) {}
+    ~ChildMux() { stop(); }
+
+    void start()
+    {
+        m_reader = std::thread([this] { read_loop(); });
+    }
+
+    bool write(const nlohmann::json& msg, int timeout_ms, std::string& error)
+    {
+        std::lock_guard<std::mutex> lock(m_write_mutex);
+        return m_channel.write_json(msg, timeout_ms, error);
+    }
+
+    // The main loop: EdgeSlicer's next request. False once the channel is closed.
+    bool next_request(nlohmann::json& msg, std::string& error)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_cv.wait(lock, [&] { return !m_requests.empty() || m_closed; });
+        if (!m_requests.empty()) {
+            msg = std::move(m_requests.front());
+            m_requests.pop_front();
+            return true;
+        }
+        error = m_close_error.empty() ? std::string("closed pipe") : m_close_error;
+        return false;
+    }
+
+    // Any thread: writes request (its "id" set) and waits for the reply with that id.
+    bool roundtrip(const nlohmann::json& request, std::uint64_t id, int timeout_ms, nlohmann::json& reply, std::string& error)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_closed) {
+                error = m_close_error.empty() ? std::string("closed pipe") : m_close_error;
+                return false;
+            }
+            m_waiting.insert(id);
+        }
+        if (!write(request, k_default_timeout_ms, error)) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_waiting.erase(id);
+            return false;
+        }
+        std::unique_lock<std::mutex> lock(m_mutex);
+        const auto                   ready = [&] { return m_replies.count(id) != 0 || m_closed; };
+        if (timeout_ms < 0)
+            m_cv.wait(lock, ready);
+        else
+            m_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), ready);
+        m_waiting.erase(id);
+        const auto it = m_replies.find(id);
+        if (it == m_replies.end()) {
+            error = m_closed ? (m_close_error.empty() ? std::string("closed pipe") : m_close_error) : std::string("host RPC timed out");
+            return false;
+        }
+        reply = std::move(it->second);
+        m_replies.erase(it);
+        return true;
+    }
+
+    void stop()
+    {
+        if (!m_reader.joinable())
+            return;
+        m_stopping.store(true, std::memory_order_release);
+        // The reader may sit in a blocking read: cancel it until it has gone (it can start a new
+        // read just after a cancel).
+        for (int i = 0; i < 40; ++i) {
+            m_channel.cancel_pending_io();
+            std::unique_lock<std::mutex> lock(m_mutex);
+            if (m_cv.wait_for(lock, std::chrono::milliseconds(50), [&] { return m_reader_done; }))
+                break;
+        }
+        bool done = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            done = m_reader_done;
+        }
+        if (done)
+            m_reader.join();
+        else
+            m_reader.detach(); // the process exits next; never block the shutdown on it
+    }
+
+private:
+    void read_loop()
+    {
+        for (;;) {
+            if (m_stopping.load(std::memory_order_acquire))
+                break;
+            nlohmann::json msg;
+            std::string    error;
+            if (!m_channel.read_json(msg, -1, error)) {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_closed      = true;
+                m_close_error = error;
+                break;
+            }
+            std::string type;
+            try {
+                type = msg.value("type", std::string());
+            } catch (...) {}
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (type == k_type_host_result || type == k_type_audit_result) {
+                std::uint64_t id = 0;
+                try {
+                    id = msg.value("id", static_cast<std::uint64_t>(0));
+                } catch (...) {}
+                if (m_waiting.count(id) != 0) {
+                    m_replies[id] = std::move(msg);
+                    m_cv.notify_all();
+                } else {
+                    child_diag("dropped a reply from EdgeSlicer nobody waits for any more (id " + std::to_string(id) + ", " + type + ")");
+                }
+                continue;
+            }
+            m_requests.push_back(std::move(msg));
+            m_cv.notify_all();
+        }
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_closed      = true;
+        m_reader_done = true;
+        m_cv.notify_all();
+    }
+
+    Channel&                                           m_channel;
+    std::thread                                        m_reader;
+    std::mutex                                         m_write_mutex;
+    std::mutex                                         m_mutex;
+    std::condition_variable                            m_cv;
+    std::deque<nlohmann::json>                         m_requests;
+    std::set<std::uint64_t>                            m_waiting;
+    std::unordered_map<std::uint64_t, nlohmann::json>  m_replies;
+    bool                                               m_closed{false};
+    bool                                               m_reader_done{false};
+    std::string                                        m_close_error;
+    std::atomic<bool>                                  m_stopping{false};
+};
+
+ChildMux* g_mux = nullptr;
+
 nlohmann::json rpc_roundtrip(nlohmann::json request, int timeout_ms = k_default_timeout_ms)
 {
     if (g_channel == nullptr || g_io_mutex == nullptr || g_next_id == nullptr)
@@ -72,6 +226,13 @@ nlohmann::json rpc_roundtrip(nlohmann::json request, int timeout_ms = k_default_
     std::string    error;
     nlohmann::json reply;
     const auto     exchange = [&]() {
+        if (g_mux != nullptr) {
+            if (!g_mux->roundtrip(request, id, timeout_ms, reply, error)) {
+                child_diag("host RPC " + request.value("method", request.value("type", std::string())) + " failed: " + error);
+                throw std::runtime_error(error.empty() ? "host RPC failed" : error);
+            }
+            return;
+        }
         std::lock_guard<std::recursive_mutex> lock(*g_io_mutex);
         if (!g_channel->write_json(request, k_default_timeout_ms, error))
             throw std::runtime_error(error.empty() ? "host RPC write failed" : error);
@@ -144,6 +305,10 @@ bool load_plugin(const nlohmann::json& msg, std::string& error)
         error = "plugin not discovered: " + plugin_key;
         return false;
     }
+    // One helper per plugin: threads the plugin starts itself run as this plugin (audit context,
+    // host calls). Set before the import so on_load's own threads have it too.
+    if (helper_plugin_key().empty())
+        set_helper_plugin_key(plugin_key);
     if (manager.is_plugin_loaded(plugin_key))
         return true;
     manager.load_plugin(plugin_key, /*skip_deps=*/true);
@@ -194,6 +359,7 @@ nlohmann::json deliver_lifecycle_events(const nlohmann::json& msg)
 
     std::uint64_t delivered = 0;
     std::uint64_t failed    = 0;
+    std::string   first_error;
     if (msg.contains("events") && msg["events"].is_array()) {
         for (const auto& value : msg["events"]) {
             LifecycleEventSnapshot snapshot;
@@ -210,13 +376,18 @@ nlohmann::json deliver_lifecycle_events(const nlohmann::json& msg)
                 } catch (const std::exception& ex) {
                     ++failed;
                     child_diag("on_lifecycle_event raised in " + plugin_key + "/" + cap->name() + ": " + ex.what());
+                    if (first_error.empty())
+                        first_error = ex.what();
                 } catch (...) {
                     ++failed;
                 }
             }
         }
     }
-    return nlohmann::json{{"type", k_type_event_ok}, {"delivered", delivered}, {"failed", failed}};
+    nlohmann::json reply{{"type", k_type_event_ok}, {"delivered", delivered}, {"failed", failed}};
+    if (!first_error.empty())
+        reply["first_error"] = first_error.substr(0, 2000);
+    return reply;
 }
 
 // D3: what EdgeSlicer needs to know about a plugin this helper imported. Every capability the
@@ -419,7 +590,9 @@ std::unique_lock<std::recursive_mutex> lock_child_request(bool& active)
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args)
 {
     // A message box waits on the person, not on EdgeSlicer.
-    return call_host(method, args, method == "host.ui.message" ? k_blocking_ui_timeout_ms : k_default_timeout_ms);
+    // An import waits on the person too (the import question, then the load).
+    const bool waits_on_person = method == "host.ui.message" || method == "host.plater.import_files";
+    return call_host(method, args, waits_on_person ? k_blocking_ui_timeout_ms : k_default_timeout_ms);
 }
 
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args, int timeout)
@@ -460,6 +633,39 @@ AuditDecision rpc_audit_check(const std::string&              event_name,
         d.reason  = reply.value("reason", std::string());
         return d;
     } catch (const std::exception& ex) {
+        return {false, ex.what()};
+    }
+}
+
+AuditDecision rpc_audit_decide(const std::string&                  event_name,
+                               int                                 category,
+                               const std::vector<std::string>&     targets,
+                               const plugin_net::HttpsDestination& destination)
+{
+    nlohmann::json request = {
+        {"type", k_type_audit_check},
+        {"event", event_name},
+        {"event_type", std::to_string(category)},
+        {"category", category},
+        {"decide", true},
+        {"is_write", false},
+        {"targets", targets},
+        {"plugin_key", PluginAuditManager::instance().current_plugin()},
+        {"capability", PluginAuditManager::instance().current_capability()},
+    };
+    if (!destination.host.empty())
+        request["destination"] = {{"host", destination.host}, {"port", destination.port}, {"https", destination.https}};
+    try {
+        // The answer can wait on the person (a permission question in EdgeSlicer).
+        const nlohmann::json reply = rpc_roundtrip(std::move(request), k_blocking_ui_timeout_ms);
+        AuditDecision        d;
+        d.allowed = reply.value("ok", false);
+        d.reason  = reply.value("reason", std::string());
+        if (!d.allowed)
+            child_diag("EdgeSlicer denied " + event_name + (d.reason.empty() ? std::string() : ": " + d.reason));
+        return d;
+    } catch (const std::exception& ex) {
+        child_diag("permission question for " + event_name + " failed: " + ex.what());
         return {false, ex.what()};
     }
 }
@@ -508,7 +714,10 @@ void set_child_diag_log_path(const std::string& path)
 void child_diag(const std::string& msg)
 {
     // After set_child_diag_log_path, stderr is the log file (and CPython fatal/faulthandler).
-    std::fprintf(stderr, "edge-plugin-host: %s\n", msg.c_str());
+    // Milliseconds since the helper started, so a slow step shows.
+    static const auto start = std::chrono::steady_clock::now();
+    const long long   ms    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    std::fprintf(stderr, "edge-plugin-host: [%lld ms] %s\n", ms, msg.c_str());
     std::fflush(stderr);
 }
 
@@ -620,20 +829,31 @@ int run_child(Channel& channel)
     nlohmann::json hello_ok = {{"type", k_type_hello_ok},
                                {"protocol_version", k_protocol_version},
                                {"sandbox", sandbox_report_to_json(report)}};
-    if (!channel.write_json(hello_ok, k_handshake_timeout_ms, error))
+    ChildMux mux(channel);
+    mux.start();
+    g_mux = &mux;
+    struct MuxReset
+    {
+        ~MuxReset() { g_mux = nullptr; }
+    } mux_reset;
+    if (!mux.write(hello_ok, k_handshake_timeout_ms, error))
         return 2;
+    child_diag("ready");
 
     // Writes a reply and ends the request: from here on EdgeSlicer is not reading this channel
     // until it sends the next one.
-    const auto finish_request = [&channel, &io_mutex](const nlohmann::json& reply, int timeout_ms, std::string& err) {
+    // Written through the mux (its single writer); the request ends under the channel lock the
+    // localhost relay checks.
+    const auto finish_request = [&mux, &io_mutex](const nlohmann::json& reply, int timeout_ms, std::string& err) {
         std::lock_guard<std::recursive_mutex> lock(io_mutex);
         g_request_active = false;
-        return channel.write_json(reply, timeout_ms, err);
+        return mux.write(reply, timeout_ms, err);
     };
     for (;;) {
         nlohmann::json msg;
-        if (!channel.read_json(msg, -1, error)) {
+        if (!mux.next_request(msg, error)) {
             BOOST_LOG_TRIVIAL(info) << "edge-plugin-host channel closed: " << error;
+            child_diag("channel closed: " + error);
             break;
         }
         {
@@ -641,6 +861,20 @@ int run_child(Channel& channel)
             g_request_active = true;
         }
         const std::string type = msg.value("type", std::string());
+        if (type != k_type_event && type != k_type_ui_event) // those can come many times a second
+            child_diag("request " + type);
+        // A slow request is named in the helper log (time from receipt to reply).
+        struct SlowRequestNote
+        {
+            std::string                           type;
+            std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
+            ~SlowRequestNote()
+            {
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+                if (ms >= 1000)
+                    child_diag("request " + type + " took " + std::to_string(ms) + " ms");
+            }
+        } slow_note{type};
         if (type == k_type_shutdown) {
             nlohmann::json ok = {{"type", k_type_shutdown_ok}};
             stamp_request_id(ok, msg);
@@ -699,8 +933,12 @@ int run_child(Channel& channel)
                 reply = {{"type", k_type_error}, {"message", "plugin not loaded in this helper: " + plugin_key}};
             } else {
                 try {
-                    const auto counts = PluginHostUi::deliver_hosted_events(plugin_key, msg.value("events", nlohmann::json::array()));
+                    std::string first_error;
+                    const auto  counts = PluginHostUi::deliver_hosted_events(plugin_key, msg.value("events", nlohmann::json::array()),
+                                                                             &first_error);
                     reply = {{"type", k_type_ui_event_ok}, {"delivered", counts.first}, {"failed", counts.second}};
+                    if (!first_error.empty())
+                        reply["first_error"] = first_error.substr(0, 2000);
                 } catch (const std::exception& ex) {
                     reply = {{"type", k_type_error}, {"message", std::string("window events failed: ") + ex.what()}};
                 }
@@ -773,7 +1011,11 @@ int run_child(Channel& channel)
             break;
     }
 
+    child_diag("stopping");
     PluginManager::instance().shutdown();
+    g_mux = nullptr;
+    mux.stop();
+    child_diag("stopped");
     g_channel  = nullptr;
     g_io_mutex = nullptr;
     g_next_id  = nullptr;

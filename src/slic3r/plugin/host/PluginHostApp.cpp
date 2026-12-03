@@ -14,11 +14,16 @@
 #include <libslic3r/AppConfig.hpp>
 #include "common_func/common_func.hpp"
 #include <slic3r/plugin/OrcaApiVersion.hpp>
+#include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/PluginImportApi.hpp>
+#include <slic3r/plugin/PluginJsonPy.hpp>
+#include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
 #include <slic3r/GUI/OpenGLManager.hpp>
 #include <slic3r/GUI/Plater.hpp>
 
+#include <atomic>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -240,9 +245,91 @@ void export_3mf_copy(PlaterHandle&, const std::string&)
     throw edge_plugin_api_unavailable("orca.host.Plater.export_3mf_copy");
 }
 
+// Raises the outcome of an import refusal as PermissionError, a bad call as ValueError.
+[[noreturn]] void raise_import_error(const std::string& error)
+{
+    const std::string prefix = plugin_import::k_refused_prefix;
+    if (error.compare(0, prefix.size(), prefix) == 0) {
+        PyErr_SetString(PyExc_PermissionError, error.substr(prefix.size()).c_str());
+        throw py::error_already_set();
+    }
+    if (error.rfind("bad import_files call:", 0) == 0)
+        throw py::value_error(error);
+    throw std::runtime_error(error);
+}
+
+// orca.host.plater().import_files(paths, title=None, source=None) (Edge extension,
+// tests/design_plugin_downloads.md): files in the plugin's storage folder go onto the plate after
+// EdgeSlicer's own checks and question. Returns {"imported": [...], "skipped": [...], "cancelled": bool}.
+py::object import_files(const PlaterHandle&, const py::object& paths, const py::object& title, const py::object& source)
+{
+    if (py::isinstance<py::str>(paths) || py::isinstance<py::bytes>(paths) || !py::isinstance<py::iterable>(paths))
+        throw py::type_error("import_files: paths must be a list of file paths");
+    nlohmann::json args = {{"paths", nlohmann::json::array()}};
+    const py::object fspath = py::module_::import("os").attr("fspath");
+    for (const py::handle item : paths) {
+        const py::object p = fspath(item);
+        if (!py::isinstance<py::str>(p))
+            throw py::type_error("import_files: every path must be a str or os.PathLike of str");
+        args["paths"].push_back(p.cast<std::string>());
+        if (args["paths"].size() > plugin_import::limits().max_files)
+            break; // parse_import_args reports the cap
+    }
+    if (!title.is_none()) {
+        if (!py::isinstance<py::str>(title))
+            throw py::type_error("import_files: title must be a str");
+        args["title"] = title.cast<std::string>();
+    }
+    if (!source.is_none()) {
+        if (!py::isinstance<py::str>(source))
+            throw py::type_error("import_files: source must be a str");
+        args["source"] = source.cast<std::string>();
+    }
+
+    nlohmann::json value;
+    if (plugin_ipc::in_child_process()) {
+        try {
+            // call_host's round trip releases the GIL while EdgeSlicer asks the user.
+            value = plugin_ipc::call_host(plugin_import::k_method_import_files, args);
+        } catch (const std::runtime_error& e) {
+            raise_import_error(e.what());
+        }
+        return json_to_py(value);
+    }
+
+    const std::string plugin_key = PluginAuditManager::instance().current_plugin();
+    if (plugin_key.empty())
+        throw std::runtime_error("import_files must be called from a plugin callback");
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(plugin_key, descriptor))
+        throw std::runtime_error("plugin is not registered");
+    plugin_import::ImportCall call;
+    call.plugin_key      = plugin_key;
+    call.plugin_name     = descriptor.name;
+    call.plugin_version  = descriptor.version;
+    call.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(plugin_key));
+    call.args            = std::move(args);
+    call.may_block_on_ui = !plugin_import::ScopedSlicingStep::active();
+    call.during_load     = PluginManager::instance().is_plugin_load_in_progress(plugin_key);
+    plugin_import::ImportOutcome outcome;
+    {
+        plugin_host::ScopedGilReleaseIfHeld nogil;
+        outcome = plugin_import::run_import(call);
+    }
+    if (!outcome.ok)
+        raise_import_error(outcome.error);
+    return json_to_py(outcome.value);
+}
+
 } // namespace
 
 void host_bindings::set_live_model_for_testing(Model* model) { g_live_model_for_testing = model; }
+
+namespace {
+std::atomic<bool> g_plater_for_testing{false};
+}
+void host_bindings::set_plater_for_testing(bool on) { g_plater_for_testing = on; }
+bool host_bindings::plater_set_for_testing() { return g_plater_for_testing.load(); }
 
 void host_bindings::set_live_preset_bundle_for_testing(PresetBundle* bundle)
 {
@@ -330,13 +417,20 @@ void host_bindings::register_app(py::module_& host)
             });
         })
         .def("export_3mf_copy", &export_3mf_copy, py::arg("path"),
-             "Not available in this Edge build (needs the 3D view thumbnail path).");
+             "Not available in this Edge build (needs the 3D view thumbnail path).")
+        .def("import_files", &import_files, py::arg("paths"), py::arg("title") = py::none(), py::arg("source") = py::none(),
+             "Edge extension: add files from the plugin's storage folder (see orca.host.plugin.downloads_dir()) to the plate. "
+             "EdgeSlicer checks them, copies them out and asks the user first. Returns a dict with \"imported\" (names), "
+             "\"skipped\" ([{name, reason}]) and \"cancelled\". Raises PermissionError when imports are refused here. "
+             "Feature test: hasattr(orca.host.Plater, \"import_files\").");
 
     host.def("plater", [] {
         if (plugin_ipc::in_child_process()) {
             (void) hosted_plater_state(); // raises when EdgeSlicer has no plater
             return PlaterHandle{};
         }
+        if (host_bindings::plater_set_for_testing())
+            return PlaterHandle{}; // tests: the handle's calls use their own seams
         if (wxTheApp == nullptr)
             throw std::runtime_error("OrcaSlicer application is not initialized");
         plugin_host::run_on_ui_blocking([] { (void) current_plater(); });

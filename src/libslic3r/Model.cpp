@@ -1,5 +1,6 @@
 #include "Model.hpp"
 #include "libslic3r.h"
+#include "AutoDrop.hpp"
 #include "BuildVolume.hpp"
 #include "Exception.hpp"
 #include "Model.hpp"
@@ -1082,6 +1083,8 @@ void Model::convert_multipart_object(unsigned int max_extruders)
     object->input_file = this->objects.front()->input_file;
     object->name = boost::filesystem::path(this->objects.front()->input_file).stem().string();
     //FIXME copy the config etc?
+    // Auto-Drop (D13): off only when every object put together has it off.
+    object->auto_drop = merged_auto_drop(std::vector<const ModelObject*>(this->objects.begin(), this->objects.end()));
 
     unsigned int extruder_counter = 0;
 
@@ -1466,6 +1469,7 @@ ModelObject& ModelObject::assign_copy(const ModelObject &rhs)
     this->image_object_recipe         = rhs.image_object_recipe;
     this->layer_height_profile        = rhs.layer_height_profile;
     this->printable                   = rhs.printable;
+    this->auto_drop                   = rhs.auto_drop;
     this->origin_translation          = rhs.origin_translation;
     this->cut_id.copy(rhs.cut_id);
     // RE-EDITABLE CUTS: the recipe describes the cut this object came out of, so a
@@ -1512,6 +1516,7 @@ ModelObject& ModelObject::assign_copy(ModelObject &&rhs)
     this->image_object_recipe         = std::move(rhs.image_object_recipe);
     this->layer_height_profile        = std::move(rhs.layer_height_profile);
     this->printable                   = std::move(rhs.printable);
+    this->auto_drop                   = rhs.auto_drop;
     this->origin_translation          = std::move(rhs.origin_translation);
     this->copy_transformation_caches(rhs);
 
@@ -2140,8 +2145,12 @@ void ModelObject::center_around_origin(bool include_modifiers)
     this->origin_translation += shift;
 }
 
-void ModelObject::ensure_on_bed(bool allow_negative_z)
+void ModelObject::ensure_on_bed(bool allow_negative_z, bool force)
 {
+    // Orca #15465: an object with Auto-Drop off keeps its Z, unless the caller asks for the drop (D10).
+    if (!auto_drop && !force)
+        return;
+
     double z_offset = 0.0;
 
     if (allow_negative_z) {
@@ -2599,6 +2608,9 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
             }
             new_object->config.assign_config(this->config);
             new_object->config.apply(volume->config, true);
+            // Auto-Drop (D12): the pieces inherit the parent's flag. Plater asks once before keeping a floating
+            // piece of a parent that has it on (split_needs_auto_drop_question).
+            new_object->auto_drop = this->auto_drop;
 
             assert(new_object->config.id().valid());
             assert(new_object->config.id() != this->config.id());

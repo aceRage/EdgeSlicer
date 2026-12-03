@@ -204,6 +204,8 @@ void PluginsInspectorDialog::mutate_permission(const nlohmann::json& payload)
         return;
     }
     finish(true);
+    // A grant or a revoke (also of full access) changes what an open hosted page may load.
+    PluginHostUi::refresh_hosted_page_rules(m_plugin_key);
     PluginDescriptor descriptor;
     const wxString plugin_name =
         PluginManager::instance().try_get_plugin_descriptor(m_plugin_key, descriptor) && !descriptor.name.empty() ?

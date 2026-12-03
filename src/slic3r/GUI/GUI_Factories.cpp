@@ -2505,6 +2505,7 @@ void MenuFactory::create_extra_object_menu()
     // Set filament insert menu item here
     // Set Printable
     wxMenuItem* menu_item_printable = append_menu_item_printable(&m_object_menu);
+    append_menu_item_auto_drop(&m_object_menu);
     append_menu_item_per_object_process(&m_object_menu);
     // Enter per object parameters
     append_menu_item_per_object_settings(&m_object_menu);
@@ -3163,6 +3164,7 @@ wxMenu* MenuFactory::multi_selection_menu()
         menu->AppendSeparator();
 
         append_menu_item_set_printable(menu);
+        append_menu_item_auto_drop(menu);
         append_menu_item_per_object_process(menu);
         // Ultra: visibility for multi-object selections
         append_menu_items_visibility(menu);
@@ -3450,6 +3452,23 @@ void MenuFactory::append_menu_item_change_filament(wxMenu* menu)
             [is_active_extruder]() { return !is_active_extruder; }, m_parent);
     }
     menu->Append(wxID_ANY, name, extruder_selection_menu, _L("Change Filament"));
+}
+
+wxMenuItem* MenuFactory::append_menu_item_auto_drop(wxMenu* menu)
+{
+    // Checked when every selected object has Auto-Drop on; a click sets all of them to the opposite, in one undo step.
+    wxMenuItem* item = append_menu_check_item(menu, wxID_ANY, _L("Auto-Drop"),
+        _L("Keep the object on the build plate: it drops back onto the plate after every move, rotation or scale. "
+           "Turn it off to keep the object at its height."),
+        [](wxCommandEvent&) {
+            Selection& selection = plater()->canvas3D()->get_selection();
+            selection.set_auto_drop(!selection.get_auto_drop());
+        }, menu);
+    m_parent->Bind(wxEVT_UPDATE_UI, [](wxUpdateUIEvent& evt) {
+        evt.Check(plater()->canvas3D()->get_selection().get_auto_drop());
+        plater()->set_current_canvas_as_dirty();
+    }, item->GetId());
+    return item;
 }
 
 void MenuFactory::append_menu_item_set_printable(wxMenu* menu)

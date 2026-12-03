@@ -80,7 +80,12 @@ std::string strip_tree_wildcard(std::string path)
     return path;
 }
 
-void add_unique_path(std::vector<SandboxPath>& paths, std::string path, bool write, bool low_label = false, bool fail_closed_low = false)
+void add_unique_path(std::vector<SandboxPath>& paths,
+                     std::string               path,
+                     bool                      write,
+                     bool                      low_label       = false,
+                     bool                      fail_closed_low = false,
+                     bool                      own_storage     = false)
 {
     path = strip_tree_wildcard(std::move(path));
     if (path.empty())
@@ -90,10 +95,11 @@ void add_unique_path(std::vector<SandboxPath>& paths, std::string path, bool wri
             existing.write           = existing.write || write;
             existing.low_label       = existing.low_label || low_label;
             existing.fail_closed_low = existing.fail_closed_low || fail_closed_low;
+            existing.own_storage     = existing.own_storage || own_storage;
             return;
         }
     }
-    paths.push_back(SandboxPath{std::move(path), write, low_label, fail_closed_low});
+    paths.push_back(SandboxPath{std::move(path), write, low_label, fail_closed_low, own_storage});
 }
 
 bool path_exists(const std::string& path)
@@ -144,7 +150,11 @@ nlohmann::json sandbox_spec_to_json(const SandboxSpec& spec)
 {
     nlohmann::json extra = nlohmann::json::array();
     for (const SandboxPath& p : spec.extra_paths)
-        extra.push_back({{"path", p.path}, {"write", p.write}, {"low_label", p.low_label}, {"fail_closed_low", p.fail_closed_low}});
+        extra.push_back({{"path", p.path},
+                         {"write", p.write},
+                         {"low_label", p.low_label},
+                         {"fail_closed_low", p.fail_closed_low},
+                         {"own_storage", p.own_storage}});
     return {
         {"plugin_key", spec.plugin_key},       {"python_home", spec.python_home}, {"plugin_root", spec.plugin_root},
         {"write_root", spec.write_root},       {"data_dir", spec.data_dir},       {"extra_paths", std::move(extra)},
@@ -182,7 +192,7 @@ bool sandbox_spec_from_json(const nlohmann::json& json, SandboxSpec& spec, std::
             if (!item.is_object() || !item.contains("path") || !item["path"].is_string())
                 continue;
             add_unique_path(spec.extra_paths, item["path"].get<std::string>(), item.value("write", false), item.value("low_label", false),
-                            item.value("fail_closed_low", false));
+                            item.value("fail_closed_low", false), item.value("own_storage", false));
         }
     }
     return true;
@@ -232,7 +242,7 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
     for (size_t i = 0; i < a.extra_paths.size(); ++i) {
         if (a.extra_paths[i].path != b.extra_paths[i].path || a.extra_paths[i].write != b.extra_paths[i].write ||
             a.extra_paths[i].low_label != b.extra_paths[i].low_label ||
-            a.extra_paths[i].fail_closed_low != b.extra_paths[i].fail_closed_low)
+            a.extra_paths[i].fail_closed_low != b.extra_paths[i].fail_closed_low || a.extra_paths[i].own_storage != b.extra_paths[i].own_storage)
             return false;
     }
     return true;
@@ -415,6 +425,24 @@ std::string host_child_log_path(const SandboxSpec& spec)
     return (boost::filesystem::path(dir) / "edge-plugin-host.log").string();
 }
 
+bool sandbox_internet_at_start(const PluginPermissions& permissions)
+{
+#ifdef _WIN32
+    // Owner hand test 2026-12-02 (3D Model Search): an AppContainer's capabilities are fixed when
+    // the helper starts, so a network Allow given while the plugin runs reached it only after a
+    // restart ("close its window and run it again"). Every helper now starts with internetClient
+    // and the audit hook asks per host, so an Allow works at once. Local network
+    // (privateNetworkClientServer, only on the LAN Allow) and loopback (never granted) stay
+    // blocked by the OS as before.
+    (void) permissions;
+    return true;
+#else
+    // Linux seccomp / macOS: network is all or nothing at the OS level, local network included, so
+    // it stays off until the plugin holds a network grant (a new grant applies on the next start).
+    return !permissions.network_http.empty() || !permissions.network_socket.empty() || permissions.network_public_https;
+#endif
+}
+
 SandboxSpec make_sandbox_spec(const std::string& plugin_key, const std::string& write_root)
 {
     PluginDescriptor  descriptor;
@@ -442,7 +470,7 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     }
     spec.write_root         = strip_tree_wildcard(write_root);
     spec.data_dir           = Slic3r::data_dir();
-    spec.allow_network      = !permissions.network_http.empty() || !permissions.network_socket.empty();
+    spec.allow_network      = sandbox_internet_at_start(permissions);
     spec.allow_exec         = !permissions.process.empty();
     spec.dev_seatbelt_probe = sandbox_env_seatbelt_probe();
     // Local network: only on the user's stored Allow for this plugin version (default deny). The
@@ -492,7 +520,8 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
 
     if (!descriptor.plugin_key.empty()) {
         try {
-            add_unique_path(spec.extra_paths, PluginManager::instance().get_storage_dir(descriptor.plugin_key), true, true);
+            add_unique_path(spec.extra_paths, PluginManager::instance().get_storage_dir(descriptor.plugin_key), true, true, false,
+                            /*own_storage=*/true);
         } catch (...) {}
     }
 
@@ -570,7 +599,7 @@ void narrow_grants_around_secret_stores(SandboxSpec& spec)
         BOOST_LOG_TRIVIAL(info) << "Plugin sandbox: grant narrowed around EdgeSlicer secret stores: " << grant.path << " -> "
                                 << children.size() << " entries";
         for (SandboxPath& c : children)
-            add_unique_path(narrowed, c.path, c.write, c.low_label, c.fail_closed_low);
+            add_unique_path(narrowed, c.path, c.write, c.low_label, c.fail_closed_low, c.own_storage);
     }
     spec.extra_paths = std::move(narrowed);
     for (std::string* root : {&spec.plugin_root, &spec.write_root})
