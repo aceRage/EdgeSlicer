@@ -86,6 +86,8 @@ struct ObjectTools
 {
     std::set<int> all;
     std::set<int> walls;
+    // Every T command of the whole G-code, start G-code included.
+    std::set<int> tool_changes;
 };
 
 ObjectTools object_tools(const std::string &gcode, const DynamicPrintConfig &config)
@@ -104,8 +106,11 @@ ObjectTools object_tools(const std::string &gcode, const DynamicPrintConfig &con
             type = raw.substr(6);
         else if (raw.rfind("; FEATURE: ", 0) == 0)
             type = raw.substr(11);
-        else if (cmd.size() > 1 && cmd[0] == 'T' && std::isdigit(static_cast<unsigned char>(cmd[1])))
+        else if (cmd.size() > 1 && cmd[0] == 'T' && std::isdigit(static_cast<unsigned char>(cmd[1]))) {
             tool = std::atoi(cmd.data() + 1);
+            if (tool < 64) // not the T255 / T1000 style machine commands
+                out.tool_changes.insert(tool);
+        }
         else if (line.extruding(self) && line.dist_XY(self) > 0) {
             std::string lower = type;
             for (char &c : lower)
@@ -310,6 +315,8 @@ TEST_CASE("Spiral vase accepts a painted model only when it prints one physical 
                 const ObjectTools tools = object_tools(Test::gcode(print), config);
                 CHECK(tools.walls == std::set<int>{ c.tool });
                 CHECK(tools.all == std::set<int>{ c.tool });
+                // Nor is the part's own filament loaded anywhere else, the start G-code included.
+                CHECK(tools.tool_changes == std::set<int>{ c.tool });
             } else
                 CHECK(refused_for_materials(error));
         }
@@ -357,7 +364,7 @@ TEST_CASE("Filament shrinkage of painted models follows the physical filaments t
         { Paint::Half,                  "100%,90%,90%", 0. },   // as before: filaments 1 and 2 differ
         { Paint::AllOverFilament2,      "100%,90%,90%", 90. },  // new: filament 2 only
         { Paint::AllOverFilaments2And3, "100%,90%,95%", 0. },   // as before: filaments 2 and 3 differ
-        { Paint::AllOverFilaments2And3, "100%,90%,90%", 90. },  // upstream rule: 2 and 3 agree, 1 never prints
+        { Paint::AllOverFilaments2And3, "100%,90%,90%", 0. },   // as before: Edge keeps filament 1 for two painted filaments
         { Paint::AllOverMixedSlot,      "100%,90%,95%", 0. },   // the slot's components differ
         { Paint::AllOverMixedSlot,      "100%,90%,90%", 90. },  // the slot's components agree
     };

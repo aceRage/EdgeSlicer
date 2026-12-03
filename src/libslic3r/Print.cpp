@@ -1469,7 +1469,8 @@ static bool paint_replaces_every_feature_filament(const PrintRegionConfig &defau
 // Edge: the band is a bounded paint_depth_mode (mmu_segmented_region_max_width is only migrated on load), refused
 // with beam interlocking too, since a bounded depth also keeps the sparse infill on the object's filament. Painting
 // that slicing ignores (one physical filament, a painted state past the filament count) returns false, and so does
-// a feature that keeps a filament of its own over the paint (paint_replaces_every_feature_filament()).
+// a feature that keeps a filament of its own over the paint (paint_replaces_every_feature_filament()), and so does
+// paint with more than one painted state.
 bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders) const
 {
     const size_t num_physical  = m_config.filament_diameter.size();
@@ -1487,7 +1488,10 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
                     return false;
                 painted.push_back(static_cast<unsigned int>(filament_id));
             }
-    if (painted.empty() || ! paint_replaces_every_feature_filament(m_default_region_config, mo, m_mixed_filament_mgr, num_physical, num_filaments))
+    // Edge: only one painted state (a mixed slot counts as one). Painted with two or more, the object stays judged on
+    // its own filament too, so its shrinkage is as before; spiral vase refuses two filaments either way.
+    sort_remove_duplicates(painted);
+    if (painted.size() != 1 || ! paint_replaces_every_feature_filament(m_default_region_config, mo, m_mixed_filament_mgr, num_physical, num_filaments))
         return false;
     append(extruders, painted);
     return true;
