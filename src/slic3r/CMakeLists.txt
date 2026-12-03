@@ -1396,6 +1396,8 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/HomePlugins.cpp
         GUI/PluginImportDialog.cpp
         GUI/PluginImportDialog.hpp
+        GUI/PluginImportCleanup.cpp
+        GUI/PluginImportCleanup.hpp
         GUI/HomePlugins.hpp
     )
 endif ()
@@ -1463,6 +1465,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginImportStaging.cpp                # windows.h with WIN32_LEAN_AND_MEAN before anything else
     plugin/PluginImportApi.cpp                    # file-local helpers next to PluginImportStaging.cpp's
     GUI/PluginImportDialog.cpp                    # namespace alias pi and file-local helpers
+    GUI/PluginImportCleanup.cpp                   # windows.h and file-local statics like ZipCleanup.cpp's
     plugin/PluginTrust.cpp
     plugin/HostedPluginImport.cpp
     GUI/PluginPermissionValidation.cpp

@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_HomePlugins_hpp_
 #define slic3r_GUI_HomePlugins_hpp_
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -48,6 +49,8 @@ private:
     void set_localhost_access(const std::string& key, bool allowed);
     void set_network_access(bool localhost, const std::string& key, bool allowed);
     void set_import_access(const std::string& key, bool revoke);
+    void open_imports(const std::string& key);
+    void clear_data(const std::string& key);
     void stub(const std::string& text);
 
     struct RunState
@@ -62,6 +65,9 @@ private:
     std::map<std::string, std::vector<HomeTab::PluginCapabilityView>> m_listed_caps;
     std::unordered_map<std::string, RunState>  m_run;
     std::shared_ptr<bool>                      m_alive { std::make_shared<bool>(true) };
+    // PR 3: storage / kept-imports sizes from the clean-up worker, by plugin key.
+    std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> m_sizes;
+    int                                        m_size_listener = 0;
 };
 
 } // namespace GUI

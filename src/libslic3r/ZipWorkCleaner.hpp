@@ -63,6 +63,10 @@ public:
         // Paths in use: a session that is, or contains, one of these is kept.
         std::vector<boost::filesystem::path> in_use;
         std::function<bool()>                cancelled;
+        // 0: no cap. Otherwise, after the age pass, the oldest remaining sessions (same trust rules,
+        // never one in use or made at or after `now`) are removed until everything under the root
+        // fits (plugin imports: 2 GiB per plugin).
+        std::uint64_t                        max_total_bytes = 0;
     };
 
     struct Result
@@ -74,6 +78,7 @@ public:
         unsigned                 untrusted      = 0;     // record with another id, bad name, or link
         unsigned                 failed         = 0;
         unsigned                 orphan_records = 0;     // records whose folder is gone (removed)
+        unsigned                 removed_for_size = 0;   // of `removed`: by the max_total_bytes cap
         std::uint64_t            bytes_freed    = 0;
         std::vector<std::string> errors;
     };

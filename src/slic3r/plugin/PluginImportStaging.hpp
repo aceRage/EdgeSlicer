@@ -12,7 +12,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -151,6 +153,48 @@ private:
     std::mutex                   m_mutex;
     std::map<std::string, State> m_state;
 };
+
+// ---- retention and housekeeping (PR 3, D8, D14) ----------------------------------------------------
+
+// The install id session records carry (the ZIP cleaner's zip_work_install_id, set by the GUI).
+// Without one, commit_batch writes no record and the session is never cleaned automatically.
+void        set_install_id(const std::string& id);
+std::string install_id();
+
+struct CleanOptions
+{
+    unsigned                             max_age_days = 30; // 0: every session not in use (Clean now)
+    std::time_t                          now          = 0;  // 0 = time(nullptr)
+    std::vector<boost::filesystem::path> in_use;            // files on the plate (Reload from disk)
+    std::function<bool()>                cancelled;
+    std::uint64_t                        max_bytes_per_plugin = 0; // 0: limits().max_kept_bytes
+};
+
+struct CleanResult
+{
+    unsigned      removed          = 0;
+    unsigned      removed_for_size = 0;
+    unsigned      kept             = 0;
+    unsigned      failed           = 0;
+    std::uint64_t bytes_freed      = 0;
+};
+
+// One ZipWorkCleaner pass per plugin folder below imports_root(): only sessions with this
+// install's record, never through a link, never in use; then the oldest until the plugin's
+// folder fits max_bytes_per_plugin. The staging folder and anything that is not a plugin folder
+// are left alone.
+CleanResult clean_imports(const CleanOptions& options);
+
+// Size of everything below `dir`, links not followed (0 when missing).
+std::uint64_t folder_bytes(const boost::filesystem::path& dir, const std::function<bool()>& cancelled = {});
+
+// "Clear plugin data" (D14): removes everything inside the plugin's storage folder, keeping the
+// folder. Links are removed as links, never followed. False (error set) when the folder is a link
+// or not a folder. The caller stops the plugin's helper first.
+bool clear_storage(const boost::filesystem::path& storage_dir, std::size_t& removed, std::string& error);
+
+// Removes <imports root>/<plugin_key> (plugin removal). Links removed as links.
+bool remove_plugin_imports(const std::string& plugin_key, std::string& error);
 
 }} // namespace Slic3r::plugin_import
 

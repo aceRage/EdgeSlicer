@@ -52,6 +52,9 @@ struct PluginView
     // Plugin imports (tests/design_plugin_downloads.md D5): "allowed" (always allow), "denied"
     // (revoked on the card), or "" (asked every time).
     std::string import_access;
+    // PR 3 (D14): sizes measured off the UI thread; -1 while unknown.
+    long long storage_bytes{-1};
+    long long imports_bytes{-1};
     // Phase 3: Home > Plugins Run. Empty, "running", "success", or "failure".
     std::string run_state;
     std::string run_message;
