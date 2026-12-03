@@ -6962,13 +6962,17 @@ static unsigned int adaptive_merge_region_filament(const Print &print, unsigned 
     return components.front().extruder;
 }
 
-void PrintObject::compute_adaptive_merge_groups()
+void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_nozzles)
 {
-    for (Layer *layer : m_layers)
-        for (LayerRegion *layerm : layer->regions())
-            layerm->adaptive_merge_patches.clear();
-    m_bed_slab_thin_first_layers.clear();
-    m_bed_slab_covered_filaments.clear();
+    // Re-review R2: the probe (bed_slab_nozzles set) only reads the sliced layers.
+    if (bed_slab_nozzles == nullptr) {
+        for (Layer *layer : m_layers)
+            for (LayerRegion *layerm : layer->regions())
+                layerm->adaptive_merge_patches.clear();
+        m_bed_slab_thin_first_layers.clear();
+        m_bed_slab_covered_filaments.clear();
+        m_plate_bed_slab_nozzles_used = this->print()->plate_bed_slab_nozzles();
+    }
 
     // Only meaningful when different nozzle diameters are present. Plate-wide is the right gate:
     // a single-diameter plate never merges, even if one object could invent a finer reference.
@@ -7138,15 +7142,35 @@ void PrintObject::compute_adaptive_merge_groups()
     // (a shorter part on the bed, a part that starts above the bed) and its support (SupportMergePlan.cpp, which takes
     // the slab over the whole stack the same way) continue the ladder above the nozzle's full slab. A nozzle without a
     // bed slab keeps its ladder from layer 1, as before.
+    // Re-review R2: one ladder per nozzle for the whole plate. Print::process() collects the nozzles any object gives a
+    // bed slab (the probe below) before the first object plans, and every object without a raft takes the slab phase
+    // for those nozzles too, with its walls here and its support (SupportMergePlan.cpp) alike.
     std::vector<std::pair<double, size_t>> nozzle_slab_tops;
-    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
-        const double nozzle = region_nozzles[region_id];
-        if (nozzle <= EPSILON || region_first_slab_top(region_id, region_band_size(region_id)) == 0 ||
-            std::any_of(nozzle_slab_tops.begin(), nozzle_slab_tops.end(),
-                        [nozzle](const std::pair<double, size_t> &v) { return std::abs(v.first - nozzle) < EPSILON; }))
-            continue;
+    auto add_slab_nozzle = [&](double nozzle) {
+        if (nozzle <= EPSILON || std::any_of(nozzle_slab_tops.begin(), nozzle_slab_tops.end(),
+                                             [nozzle](const std::pair<double, size_t> &v) { return std::abs(v.first - nozzle) < EPSILON; }))
+            return;
         nozzle_slab_tops.emplace_back(nozzle, adaptive_first_slab_top(layer_heights, nozzle, adaptive_layer_height_range(nozzle)));
+    };
+    for (size_t region_id = 0; region_id < region_count; ++ region_id)
+        if (region_first_slab_top(region_id, region_band_size(region_id)) > 0)
+            add_slab_nozzle(region_nozzles[region_id]);
+    if (bed_slab_nozzles != nullptr) {
+        // Support set to a filament whose nozzle the first layer is too thin for slabs from the bed (D3).
+        if (this->bed_slab_allowed() && (m_config.enable_support.value || m_config.enforce_support_layers.value > 0) &&
+            m_config.support_filament.value > 0) {
+            const double nozzle = nozzle_diameter_for_filament(print_config, (unsigned int) m_config.support_filament.value);
+            if (nozzle > EPSILON && adaptive_first_slab_top(layer_heights, nozzle, adaptive_layer_height_range(nozzle)) > 0)
+                add_slab_nozzle(nozzle);
+        }
+        for (const auto &[nozzle, top] : nozzle_slab_tops)
+            if (top > 0)
+                bed_slab_nozzles->emplace_back(nozzle);
+        return;
     }
+    if (this->bed_slab_allowed())
+        for (double nozzle : this->print()->plate_bed_slab_nozzles())
+            add_slab_nozzle(nozzle);
     auto nozzle_slab_top = [&nozzle_slab_tops](double nozzle) -> size_t {
         for (const auto &[n, top] : nozzle_slab_tops)
             if (std::abs(n - nozzle) < EPSILON)

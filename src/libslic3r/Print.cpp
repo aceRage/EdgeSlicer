@@ -3624,6 +3624,14 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                             float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
                             float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
              "initial_layer_print_height");
+    // Re-review R4: by object, an object that touches the bed only through a bed slab prints its brim at the plate's first
+    // layer with the first filament on the bed, sized for the plate's first layer filament: a thin line for that nozzle.
+    if (m_mixed_bed_first_layer.bed_slab && m_config.print_sequence == PrintSequence::ByObject && m_objects.size() > 1 &&
+        std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().brim_type.value != btNoBrim; }))
+        warn(_u8L("Printing by object with a thicker first slab for a bigger nozzle: the brim of an object that touches the bed "
+                  "only with that nozzle is printed by it at the plate's first layer height, too thin to hold well. Print by layer, "
+                  "or turn the brim off for that object."),
+             "print_sequence");
 
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
@@ -7077,6 +7085,32 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 run_pipeline_hook(sstep, obj);
         };
 
+        // Mixed first slab, re-review R2: one ladder per nozzle for the whole plate. Slice every object first and ask each
+        // which nozzles it gives a bed slab, so every object plans its walls and support above the same slab. An object
+        // whose ladders were planned with another set plans again. Plates with one nozzle size skip all of this.
+        m_plate_bed_slab_nozzles.clear();
+        if (! m_pipeline_plugin_active && this->uses_multiple_nozzle_diameters()) {
+            for (PrintObject *obj : m_objects)
+                if (need_slicing_objects.count(obj) != 0)
+                    obj->slice();
+            for (PrintObject *obj : m_objects) {
+                if (! obj->is_step_done(posSlice))
+                    continue;
+                std::vector<double> nozzles;
+                obj->compute_adaptive_merge_groups(&nozzles);
+                for (double nozzle : nozzles)
+                    if (! this->plate_nozzle_has_bed_slab(nozzle))
+                        m_plate_bed_slab_nozzles.emplace_back(nozzle);
+            }
+            std::sort(m_plate_bed_slab_nozzles.begin(), m_plate_bed_slab_nozzles.end());
+            for (PrintObject *obj : m_objects)
+                if (need_slicing_objects.count(obj) != 0 && obj->is_step_done(posPerimeters) &&
+                    obj->m_plate_bed_slab_nozzles_used != m_plate_bed_slab_nozzles)
+                    for (PrintObjectStep step : { posPerimeters, posPrepareInfill, posInfill, posIroning, posContouring, posSupportMaterial,
+                                                  posSimplifyPath, posSimplifyInfill, posSimplifySupportPath })
+                        obj->invalidate_step_from_worker(step);
+        }
+
         for (PrintObject *obj : m_objects) {
             if (need_slicing_objects.count(obj) != 0) {
                 if (m_pipeline_plugin_active) {
@@ -9044,8 +9078,33 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // Owner 2026-12-02 (mixed first slab, option B): a non-rack printer runs the same slab tower when some nozzle prints a
         // bed slab, so that nozzle's first tower layer is a slab too (it never purges at a first layer too thin for it); its
         // first purge sits on the tower's first layer (#1072 (c)). Plates without a bed slab keep the tower main prints.
-        if ((hotend_as_extruder(m_config) || plate_has_bed_slab(*this)) && this->uses_multiple_nozzle_diameters() &&
-            tower_object != nullptr) {
+        // Re-review R3: Print::validate() leaves out its tower warning when the plate check expected a bed slab. Where slicing
+        // then found none (a one layer part on the bed, a part thinner than its nozzle prints), the tower keeps main's
+        // layout, so the warning is raised here instead.
+        const bool mixed_tower = this->uses_multiple_nozzle_diameters() && tower_object != nullptr;
+        const bool slab_tower  = mixed_tower && (hotend_as_extruder(m_config) || plate_has_bed_slab(*this));
+        if (mixed_tower && ! slab_tower && inst == nullptr && m_mixed_bed_first_layer.bed_slab &&
+            this->wipe_tower_type() != WipeTowerType::Type2) {
+            std::vector<unsigned int> used_filaments;
+            this->used_printing_filaments(used_filaments);
+            const double height = m_default_object_config.layer_height.value;
+            for (unsigned int filament : used_filaments) {
+                const AdaptiveLayerHeightRange range = adaptive_layer_height_range_for_nozzle(m_config, filament + 1, used_filaments);
+                if (range.max_height <= EPSILON || range.contains(height))
+                    continue;
+                // TRN %1% layer height, %2% filament number, %3% its nozzle size, %4%-%5% that nozzle's layer height range (mm).
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("No nozzle got the thicker first slab the plate check expected, so the prime tower prints every "
+                                        "filament at the layer height of %1% mm. Filament %2% prints with a %3% mm nozzle, whose layer "
+                                        "height range is %4%-%5% mm. Its prime tower lines may be weak and the tower may lean or fall."),
+                                   float_to_string_decimal_point(height), filament + 1,
+                                   float_to_string_decimal_point(nozzle_diameter_for_filament(m_config, filament + 1)),
+                                   float_to_string_decimal_point(range.min_height), float_to_string_decimal_point(range.max_height)),
+                    PrintStateBase::SlicingObjectPrimeTower);
+                break;
+            }
+        }
+        if (slab_tower) {
             std::vector<unsigned int> used_filaments;
             this->used_printing_filaments(used_filaments);
             const double reference  = this->adaptive_merge_reference_nozzle();

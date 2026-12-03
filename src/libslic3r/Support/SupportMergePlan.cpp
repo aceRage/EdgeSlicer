@@ -276,12 +276,15 @@ SupportMergePlan make_support_merge_plan(const PrintObject &object)
         return candidate;
     };
     // Owner go 2026-12-02 (D3): support printed by a nozzle too coarse for the first layer gets the bed slab its walls get.
+    // Re-review R2: only for a nozzle the plate gives a bed slab (Print::plate_bed_slab_nozzles(), which counts support set
+    // to that nozzle's filament), so the support ladder is the one the walls of every object run on.
     const bool bed_slab = object.bed_slab_allowed();
-    auto ensure_fixed_grid = [&plan, bed_slab](const SupportMergePlan::Candidate &candidate) {
+    auto ensure_fixed_grid = [&plan, bed_slab, print](const SupportMergePlan::Candidate &candidate) {
         if (candidate.band_size > 1 && plan.fixed_bands_per_filament.find(candidate.filament_id) == plan.fixed_bands_per_filament.end())
             plan.fixed_bands_per_filament.emplace(candidate.filament_id,
                 build_adaptive_layer_ladder(plan.layer_heights, candidate.band_size, candidate.window, {},
-                                            bed_slab ? adaptive_first_slab_top(plan.layer_heights, candidate.nozzle_diameter, adaptive_layer_height_range(candidate.nozzle_diameter)) : 0));
+                                            bed_slab && print->plate_nozzle_has_bed_slab(candidate.nozzle_diameter) ?
+                                                adaptive_first_slab_top(plan.layer_heights, candidate.nozzle_diameter, adaptive_layer_height_range(candidate.nozzle_diameter)) : 0));
     };
     auto add_candidate = [&](std::vector<SupportMergePlan::Candidate> &candidates, int filament_id, bool allow_soluble) {
         if (filament_id <= 0 || (! allow_soluble && is_soluble(filament_id)))

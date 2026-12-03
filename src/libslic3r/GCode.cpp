@@ -5598,7 +5598,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 }
         for (const SupportLayer *layer : object->support_layers())
             if (layer->id() > 0 && layer->base_slab_height > EPSILON && layer->print_z - layer->base_slab_height <= EPSILON)
-                note(object->config().support_filament.value, layer->print_z);
+                // Re-review R1: support on Default extrudes the slab with the filament the merge plan picked for it.
+                note(object->config().support_filament.value > 0 ? object->config().support_filament.value : layer->planned_filament_id,
+                     layer->print_z);
     }
     // Review S7: the fans count a filament's slab layers as its first layer. The cooling buffer gets the layer ids
     // (Layer::id(), as process_layer() hands them on) of every layer up to the slab top.
