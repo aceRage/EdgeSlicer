@@ -1314,6 +1314,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginImportStaging.hpp
         plugin/PluginImportApi.cpp
         plugin/PluginImportApi.hpp
+        plugin/PluginOpenApi.cpp
+        plugin/PluginOpenApi.hpp
         plugin/PluginTrust.cpp
         plugin/PluginTrust.hpp
         plugin/PluginPreferences.cpp
@@ -1385,6 +1387,7 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginLocalhostRelay.hpp
         plugin/ipc/PluginLocalhostRelay.cpp
         plugin/ipc/PluginLocalhostShim.cpp
+        plugin/ipc/PluginOpenShim.cpp
         plugin/ipc/PluginHostClient.hpp
         plugin/ipc/PluginHostClient.cpp
         plugin/ipc/PluginHostChild.hpp
@@ -1400,6 +1403,7 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/HomePlugins.cpp
         GUI/PluginImportDialog.cpp
         GUI/PluginImportDialog.hpp
+        GUI/PluginOpenDialog.cpp
         GUI/PluginImportCleanup.cpp
         GUI/PluginImportCleanup.hpp
         GUI/HomePlugins.hpp
@@ -1469,6 +1473,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginImportStaging.cpp                # windows.h with WIN32_LEAN_AND_MEAN before anything else
     plugin/PluginImportApi.cpp                    # file-local helpers next to PluginImportStaging.cpp's
     GUI/PluginImportDialog.cpp                    # namespace alias pi and file-local helpers
+    GUI/PluginOpenDialog.cpp                      # namespace alias po and file-local helpers; windows.h
+    plugin/PluginOpenApi.cpp                      # file-local utf8_of / lower like PluginImportStaging.cpp
     GUI/PluginImportCleanup.cpp                   # windows.h and file-local statics like ZipCleanup.cpp's
     plugin/PluginTrust.cpp
     plugin/HostedPluginImport.cpp
@@ -1502,6 +1508,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/ipc/PluginHostRpc.cpp
     plugin/ipc/PluginLocalhostRelay.cpp
     plugin/ipc/PluginLocalhostShim.cpp
+    plugin/ipc/PluginOpenShim.cpp
     plugin/ipc/PluginHostClient.cpp
     plugin/ipc/PluginHostChild.cpp
     plugin/ipc/PluginSandbox.cpp

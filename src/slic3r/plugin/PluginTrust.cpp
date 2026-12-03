@@ -810,6 +810,7 @@ TrustStore load_trust_store()
     read_decisions("lan", store.lan);
     read_decisions("localhost", store.localhost);
     read_decisions("imports", store.imports);
+    read_decisions("links", store.links);
     return store;
 }
 
@@ -883,6 +884,7 @@ bool save_trust_store(const TrustStore& store, std::string& error)
     nlohmann::json lan       = write_decisions(store.lan);
     nlohmann::json localhost = write_decisions(store.localhost);
     nlohmann::json imports   = write_decisions(store.imports);
+    nlohmann::json links     = write_decisions(store.links);
     const nlohmann::json root = {
         {"version", 1},
         {"publishers", std::move(publishers)},
@@ -891,6 +893,7 @@ bool save_trust_store(const TrustStore& store, std::string& error)
         {"lan", std::move(lan)},
         {"localhost", std::move(localhost)},
         {"imports", std::move(imports)},
+        {"links", std::move(links)},
     };
 
     if (!atomic_replace_file(path, root.dump(2) + "\n", error))
@@ -1094,6 +1097,7 @@ DecisionList network_list(NetworkScope scope)
     switch (scope) {
     case NetworkScope::Localhost: return &TrustStore::localhost;
     case NetworkScope::Imports: return &TrustStore::imports;
+    case NetworkScope::Links: return &TrustStore::links;
     case NetworkScope::Lan: break;
     }
     return &TrustStore::lan;
@@ -1120,6 +1124,7 @@ bool set_network_access(NetworkScope scope, const std::string& plugin_key, const
     if (plugin_key.empty()) {
         error = scope == NetworkScope::Localhost ? "localhost decision requires a plugin_key" :
                 scope == NetworkScope::Imports   ? "import decision requires a plugin_key" :
+                scope == NetworkScope::Links     ? "link decision requires a plugin_key" :
                                                    "local-network decision requires a plugin_key";
         return false;
     }
