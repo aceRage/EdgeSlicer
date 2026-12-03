@@ -112,6 +112,7 @@
 #include "BlenderBridge.hpp"
 #include "FreeCADBridge.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"   // get_instance_arrange_poly, for the Fill bed dialog's defaults
 #include "libslic3r/Measure.hpp"
@@ -14723,6 +14724,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             strategy = strategy | LoadStrategy::LoadAuxiliary;
         }
         if (load_config) strategy = strategy | LoadStrategy::CheckVersion;
+        // Auto-Drop (D7, D8): with "Auto-Drop imported models" off, a project made before Auto-Drop keeps its floating
+        // objects where they are, as that preference did; the importer reads them as Auto-Drop off.
+        const bool import_auto_drop = wxGetApp().app_config->get("auto_drop_on_import") == "true";
+        if (load_model && !import_auto_drop)
+            strategy = strategy | LoadStrategy::AutoDropKeepFloating;
         bool is_project_file = false;
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": is_project_file %1%, type_3mf %2%") % is_project_file % type_3mf;
         try {
@@ -15685,8 +15691,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 return empty_result;
             }
 
-            // Ultra: optional - keep imported Z positions instead of dropping to the bed
-            if (!model_object->instances.empty() && wxGetApp().app_config->get("auto_drop_on_import") == "true")
+            // Auto-Drop (D7): "Auto-Drop imported models" off gives imported models Auto-Drop off, so they keep their Z.
+            // A project's objects keep the flag they were saved with (D8); ensure_on_bed() honours it.
+            if (!is_project_file && !import_auto_drop)
+                model_object->auto_drop = false;
+            if (!model_object->instances.empty())
                 model_object->ensure_on_bed(is_project_file);
         }
 
@@ -15994,9 +16003,16 @@ std::vector<size_t> Plater::priv::load_model_objects(const ModelObjectPtrs& mode
             }
         }
 
-        // Ultra: optional - keep imported Z positions instead of dropping to the bed
-        if (wxGetApp().app_config->get("auto_drop_on_import") == "true")
+        // Auto-Drop (D7): the object's own flag decides, not the import preference (which set the flag of imported
+        // models in load_files). Split, cut and assembled objects carry the flag of their source.
+        if (object->auto_drop)
             object->ensure_on_bed(allow_negative_z);
+        else if (!allow_negative_z) {
+            // Orca #11801: an object that keeps its Z still never starts under the bed.
+            const double dist_to_bed = std::min(object->min_z(), 0.);
+            if (dist_to_bed < 0.)
+                object->translate_instances(Vec3d(0., 0., -dist_to_bed));
+        }
         if (!split_object) {
             //BBS initial assemble transformation
             for (ModelObject* model_object : model.objects) {
@@ -16630,6 +16646,16 @@ void Plater::priv::split_object()
         //    notification_manager->push_notification(NotificationType::CustomNotification,
         //        NotificationManager::NotificationLevel::PrintInfoNotificationLevel,
         //        _u8L("All non-solid parts (modifiers) were deleted"));
+
+        // Auto-Drop (D12, Orca #11801): the pieces carry the parent's flag (ModelObject::split). When the parent has it
+        // on and a piece floats, ask once, before anything changes, whether the pieces keep their height.
+        if (split_needs_auto_drop_question(*current_model_object, new_objects)) {
+            MessageDialog dlg(q, _L("Disable Auto-Drop to preserve Z positioning?\n"), _L("Object with floating parts was detected"),
+                              wxICON_QUESTION | wxYES_NO);
+            if (dlg.ShowModal() == wxID_YES)
+                for (ModelObject* piece : new_objects)
+                    piece->auto_drop = false;
+        }
 
         Plater::TakeSnapshot snapshot(q, "Split to Objects");
 

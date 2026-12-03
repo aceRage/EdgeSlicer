@@ -1,5 +1,6 @@
 #include "Model.hpp"
 #include "libslic3r.h"
+#include "AutoDrop.hpp"
 #include "BuildVolume.hpp"
 #include "Exception.hpp"
 #include "Model.hpp"
@@ -1082,6 +1083,8 @@ void Model::convert_multipart_object(unsigned int max_extruders)
     object->input_file = this->objects.front()->input_file;
     object->name = boost::filesystem::path(this->objects.front()->input_file).stem().string();
     //FIXME copy the config etc?
+    // Auto-Drop (D13): off only when every object put together has it off.
+    object->auto_drop = merged_auto_drop(std::vector<const ModelObject*>(this->objects.begin(), this->objects.end()));
 
     unsigned int extruder_counter = 0;
 

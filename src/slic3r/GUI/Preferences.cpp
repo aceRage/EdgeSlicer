@@ -2610,8 +2610,8 @@ wxWindow* PreferencesDialog::create_page_projects()
                                       "project_strip_shell_open", shellOpenOptions, shellOpenConfigOptions));
     add_row(sec, create_item_checkbox(_L("Keep my printer when opening project files"), row(sec),
         _L("When opening a project made for another printer, switch back to the last printer you selected or sliced with, instead of the printer embedded in the file."), 50, "keep_printer_on_open"));
-    add_row(sec, create_item_checkbox(_L("Drop imported models to the bed"), row(sec),
-        _L("When off, imported models keep the Z position stored in the file instead of being dropped onto the build plate."), 50, "auto_drop_on_import"));
+    add_row(sec, create_item_checkbox(_L("Auto-Drop imported models"), row(sec),
+        _L("Imported models start with Auto-Drop on, so they rest on the build plate. When off, they start with Auto-Drop off and keep the Z position stored in the file. Each object's Auto-Drop can be changed later from its right-click menu."), 50, "auto_drop_on_import"));
     add_row(sec, create_item_checkbox(_L("Show the step mesh parameter setting dialog."), row(sec), _L("If enabled,a parameter settings dialog will appear during STEP file import."), 50, "enable_step_mesh_setting"));
 
     sec = begin_section(page, "projects.warnings", _L("Warnings when loading"));
