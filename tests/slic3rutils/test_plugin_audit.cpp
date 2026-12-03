@@ -1217,6 +1217,7 @@ struct PublicHttpsFixture
         {"cdn.example.net", {"2001:db8::10"}},
         {"rebind.example.com", {"192.168.1.5"}},
         {"mixed.example.com", {"203.0.113.11", "10.0.0.2"}},
+        {"other.example.org", {"203.0.113.30"}},
     };
 
     PublicHttpsFixture()
@@ -1341,13 +1342,14 @@ TEST_CASE("Ticking the public HTTPS checkbox saves the grant, and revoking it br
     PythonSide             python(harness);
     python.exec(PUBLIC_HTTPS_SETUP);
 
-    // A Yes without the checkbox grants the host only.
+    // A Yes without the checkbox grants the host only. (An address no name resolved to, so the
+    // connect is not judged as a name an earlier test looked up on this thread.)
     harness.approve = [](const Prompt&) { return true; };
-    python.run_as(PLUGIN, "first = audited('socket.connect', None, ('203.0.113.10', 443))");
+    python.run_as(PLUGIN, "first = audited('socket.connect', None, ('203.0.113.20', 443))");
     CHECK(python.str("first") == "ok");
     CHECK(harness.prompts.size() == 1);
     CHECK_FALSE(harness.saved_permissions(PLUGIN).network_public_https);
-    CHECK(harness.saved_permissions(PLUGIN).network_socket == std::vector<std::string>{"('203.0.113.10', 443)"});
+    CHECK(harness.saved_permissions(PLUGIN).network_socket == std::vector<std::string>{"('203.0.113.20', 443)"});
 
     // A No with the checkbox ticked saves nothing.
     PluginAuditManager::set_public_https_checkbox_for_testing(true);
@@ -1361,12 +1363,12 @@ TEST_CASE("Ticking the public HTTPS checkbox saves the grant, and revoking it br
     // A Yes with it ticked grants the host as before and saves the boolean.
     harness.approve = [](const Prompt&) { return true; };
     harness.prompts.clear();
-    python.run_as(PLUGIN, "ticked = audited('socket.getaddrinfo', 'api.example.com', 443, 0, 1, 0, 0)");
+    python.run_as(PLUGIN, "ticked = audited('socket.getaddrinfo', 'other.example.org', 443, 0, 1, 0, 0)");
     CHECK(python.str("ticked") == "ok");
-    CHECK(describe(harness.prompts) == "socket.getaddrinfo: api.example.com\n");
+    CHECK(describe(harness.prompts) == "socket.getaddrinfo: other.example.org\n");
     CHECK(harness.saved_permissions(PLUGIN).network_public_https);
     CHECK(harness.saved_permissions(PLUGIN).network_socket ==
-          std::vector<std::string>{"('203.0.113.10', 443)", "api.example.com"});
+          std::vector<std::string>{"('203.0.113.20', 443)", "other.example.org"});
     PluginAuditManager::set_public_https_checkbox_for_testing(false);
 
     // Another public https host now loads without a question.
@@ -1382,6 +1384,7 @@ TEST_CASE("Ticking the public HTTPS checkbox saves the grant, and revoking it br
     REQUIRE(PluginManager::instance().mutate_plugin_permissions(PLUGIN, revoke));
     CHECK_FALSE(harness.saved_permissions(PLUGIN).network_public_https);
     plugin_net::PromptGate::instance().forget({});
+    harness.prompts.clear();
     python.run_as(PLUGIN, "after_revoke = audited('urllib.Request', 'https://cdn.example.net/x.png', None, {}, 'GET')");
     CHECK(python.str("after_revoke") == "denied");
     CHECK(describe(harness.prompts) == "urllib.Request: https://cdn.example.net/x.png\n");
