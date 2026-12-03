@@ -2385,6 +2385,12 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
     if (is_loopback_probe_bind(event_name, targets))
         return 0;
 
+    // Creating a socket reaches nothing: connect, bind, sendto and name lookups are still judged
+    // with their host. Asking about socket.__new__ was a question with nothing to show (owner
+    // 2026-12-03: too esoteric for a prompt).
+    if (event_name == "socket.__new__")
+        return 0;
+
     // A connect to a public address the plugin got from a name lookup is judged, asked about and
     // saved as that name (owner 2026-12-02: one question per site, not per address).
     std::vector<std::string> connect_hosts;

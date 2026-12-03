@@ -1130,15 +1130,12 @@ sendto_outcome = attempt(lambda: udp.sendto(b"x", ("127.0.0.1", 9)))
 udp.close()
 )PY");
 
-    // The socket is asked for once, without a target to show; the datagram's address is a target.
+    // Creating a socket is not asked about (it reaches nothing); the datagram's address is a target.
     CHECK(python.str("sendto_outcome") == "denied");
-    CHECK(describe(harness.prompts) == "socket.__new__:\nsocket.sendto: ('127.0.0.1', 9)\n");
-    CHECK(harness.saved_permissions(PLUGIN).events == std::vector<std::string>{"Socket:socket.__new__"});
+    CHECK(describe(harness.prompts) == "socket.sendto: ('127.0.0.1', 9)\n");
+    CHECK(harness.saved_permissions(PLUGIN).events.empty());
     CHECK(harness.saved_permissions(PLUGIN).network_socket.empty());
-
     harness.prompts.clear();
-    python.run_as(PLUGIN, "socket.socket().close()");
-    CHECK(describe(harness.prompts).empty());
 
     // A grant for an event with no target covers nothing else: a library's approved
     // gethostname() does not carry the connection it makes next.
@@ -1146,7 +1143,12 @@ udp.close()
     python.run_as(PLUGIN, "connect_outcome = attempt(lambda: netlib.connect_from_host(PORT))");
     CHECK(python.str("connect_outcome") == "denied");
     CHECK(describe(harness.prompts) == "socket.gethostname:\nsocket.getaddrinfo: 127.0.0.1\n");
+    CHECK(harness.saved_permissions(PLUGIN).events == std::vector<std::string>{"Socket:socket.gethostname"});
+
+    // The targetless grant is remembered: asking again shows no prompt.
     harness.prompts.clear();
+    python.run_as(PLUGIN, "socket.gethostname()");
+    CHECK(describe(harness.prompts).empty());
     harness.approve = [](const Prompt&) { return true; };
 
 #ifndef _WIN32
@@ -1159,7 +1161,7 @@ right.close()
 )PY");
     CHECK(describe(harness.prompts) == "socket.sendmsg:\n");
     CHECK(harness.saved_permissions(PLUGIN).events ==
-          std::vector<std::string>{"Socket:socket.__new__", "Socket:socket.gethostname", "Socket:socket.sendmsg"});
+          std::vector<std::string>{"Socket:socket.gethostname", "Socket:socket.sendmsg"});
 #endif
 }
 
