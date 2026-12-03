@@ -627,4 +627,9 @@ std::string hosted_page_csp(const std::vector<std::string>& image_sources)
            "form-action 'none'; base-uri 'none'";
 }
 
+std::string hosted_page_csp_for_grants(const PluginPermissions& permissions)
+{
+    return hosted_page_csp(image_sources_for_grants(permissions));
+}
+
 }} // namespace Slic3r::plugin_net

@@ -225,6 +225,19 @@ public:
         }
         return out;
     }
+    // The live windows a hosted plugin has open (not taken from the registry). UI thread.
+    std::vector<wxWindow*> hosted_windows(const std::string& plugin_key)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        std::vector<wxWindow*>      out;
+        for (const auto& [id, generation] : m_hosted) {
+            const auto owner = m_owners.find(id);
+            const auto res   = m_resources.find(id);
+            if (owner != m_owners.end() && owner->second == plugin_key && res != m_resources.end() && res->second != nullptr)
+                out.push_back(res->second);
+        }
+        return out;
+    }
     std::size_t hosted_count(const std::string& plugin_key)
     {
         std::lock_guard<std::mutex> lk(m_mtx);
@@ -488,14 +501,16 @@ constexpr const char* ORCA_BRIDGE_JS = R"JS(
 // posts. Inline script and style (the page itself) and data: images and fonts only, plus https
 // images from the registrable domains of the plugin's network grants (owner 2026-12-02: Model
 // Search thumbnails; api.printables.com allows https://*.printables.com). Built when the page
-// loads, so an Allow given while it is open applies from the next page load.
+// loads and again whenever the plugin's grants change while it is open (a grant or a revoke, an
+// audit prompt or the permission section): PluginHtmlWindow::refresh_page_rule reloads the page
+// with the new rule.
 std::string hosted_page_csp_for(const std::string& plugin_key)
 {
-    std::vector<std::string> images;
-    PluginInstallState       state;
+    PluginPermissions  permissions;
+    PluginInstallState state;
     if (!plugin_key.empty() && PluginManager::instance().get_install_state(plugin_key, state))
-        images = plugin_net::image_sources_for_grants(state.permissions);
-    return plugin_net::hosted_page_csp(images);
+        permissions = state.permissions;
+    return plugin_net::hosted_page_csp_for_grants(permissions);
 }
 
 std::string css_color(const wxColour& c) { return c.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(); }
@@ -522,11 +537,11 @@ std::string theme_vars_css()
 
 // What goes in front of the plugin's HTML: the hosted page policy, the theme and the bridge. In
 // front of <html> the parser puts them in the document head.
-std::string page_prefix(bool hosted, const std::string& plugin_key)
+std::string page_prefix(bool hosted, const std::string& csp)
 {
     std::string out;
     if (hosted)
-        out += "<meta http-equiv=\"Content-Security-Policy\" content=\"" + hosted_page_csp_for(plugin_key) + "\">";
+        out += "<meta http-equiv=\"Content-Security-Policy\" content=\"" + csp + "\">";
     out += "<style id=\"orca-host-theme-vars\">" + theme_vars_css() + "</style>";
     out += std::string("<script>") + ORCA_BRIDGE_JS + "</script>";
     return out;
@@ -583,7 +598,10 @@ public:
 
         // The page goes in once the web view's backend exists: wxWebViewEdge creates WebView2
         // asynchronously and drops a SetPage() made before that, which left the window blank.
-        m_page = page_prefix(m_options.hosted, m_options.plugin_key) + html;
+        m_html = html;
+        if (m_options.hosted)
+            m_csp = hosted_page_csp_for(m_options.plugin_key);
+        m_page = page_prefix(m_options.hosted, m_csp) + m_html;
         m_page_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { issue_page_when_ready(); });
         issue_page_when_ready();
         if (!m_gate.page_issued)
@@ -611,6 +629,27 @@ public:
         if (window != nullptr)
             window->post_message(data);
     }
+    // The plugin's grants changed: when the image rule they give differs from the one this page
+    // was loaded with, load the page again with the new rule (a meta policy cannot be changed or
+    // lifted in place, so a revoke needs a fresh document). The page's own state is lost, as on
+    // any reload. UI thread.
+    void refresh_page_rule()
+    {
+        if (!m_options.hosted || m_browser == nullptr || !m_open)
+            return;
+        const std::string csp = hosted_page_csp_for(m_options.plugin_key);
+        if (csp == m_csp)
+            return;
+        m_csp = csp;
+        if (!m_gate.page_issued) {
+            m_page = page_prefix(true, m_csp) + m_html; // not shown yet: the pending page gets the new rule
+            return;
+        }
+        BOOST_LOG_TRIVIAL(info) << "orca.host.ui: the image rule of a hosted plugin page changed; reloading it";
+        m_gate.begin_reload();
+        m_browser->SetPage(wxString::FromUTF8(page_prefix(true, m_csp) + m_html), wxString("about:blank"));
+    }
+
     static void request_close(PluginHtmlWindow* window)
     {
         if (window != nullptr)
@@ -771,6 +810,8 @@ private:
     static constexpr int  k_page_max_polls{400};
     PluginPageGate        m_gate;
     std::string           m_page;
+    std::string           m_html; // the plugin's own HTML, kept to rebuild the page
+    std::string           m_csp;  // the policy the current page was built with (hosted)
     wxTimer               m_page_timer;
     int                   m_page_polls{0};
 };
@@ -1542,6 +1583,21 @@ plugin_ipc::HostResult PluginHostUi::handle_bridge_call(const plugin_ipc::HostCa
     if (!result.ok)
         BOOST_LOG_TRIVIAL(warning) << "orca.host.ui: " << call.method << " from " << call.plugin_key << " refused: " << result.error;
     return result;
+}
+
+void PluginHostUi::refresh_hosted_page_rules(const std::string& plugin_key)
+{
+    if (plugin_key.empty() || in_helper() || wxTheApp == nullptr)
+        return;
+    auto refresh = [plugin_key]() {
+        for (wxWindow* window : UiRegistry::instance().hosted_windows(plugin_key))
+            if (auto* dialog = dynamic_cast<PluginHtmlWindow*>(window))
+                dialog->refresh_page_rule();
+    };
+    if (wxIsMainThread())
+        refresh();
+    else
+        GUI::wxGetApp().CallAfter(refresh);
 }
 
 void PluginHostUi::close_hosted_windows(const std::string& plugin_key, std::uint64_t generation)

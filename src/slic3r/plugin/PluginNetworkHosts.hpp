@@ -170,4 +170,9 @@ std::vector<std::string> image_sources_for_grants(const PluginPermissions& permi
 // script/style and data:/blob: images, fonts and media, plus `image_sources` for img-src.
 std::string hosted_page_csp(const std::vector<std::string>& image_sources);
 
+// hosted_page_csp(image_sources_for_grants(permissions)): the rule an open page is compared with
+// when the plugin's grants change. Only the network grants matter (full access and the file and
+// process grants do not change it).
+std::string hosted_page_csp_for_grants(const PluginPermissions& permissions);
+
 }} // namespace Slic3r::plugin_net
