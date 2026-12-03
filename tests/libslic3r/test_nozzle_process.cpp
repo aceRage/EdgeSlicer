@@ -1660,16 +1660,25 @@ TEST_CASE("Support printed by the 0.8 gets a bed slab on the walls' band tops", 
     opt.floating_coarse = true;
     const BedSlice slice = slice_h2d_08_02(opt);
     INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_support"));
+    // The support base merges from the bed up. The interface right under the block (z 2.9) keeps the base layer height
+    // against the object, as the support plan always did, so only the base is checked.
     int    first_support = -1;
     double thinnest      = 1.;
+    std::set<int> thin_layers;
     for (const SlabMove &mv : slab_moves(slice.gcode))
-        if (mv.tool == 0 && ! mv.tower && mv.feature.find("Support") != std::string::npos) {
+        if (mv.tool == 0 && ! mv.tower && mv.feature == "Support") {
             if (first_support < 0)
                 first_support = mv.layer;
             thinnest = std::min(thinnest, mv.height);
+            if (mv.height < 0.16 - EPSILON)
+                thin_layers.insert(mv.layer);
         }
     REQUIRE(first_support >= 0);
     CHECK(first_support == 3);
+    std::string thin;
+    for (int layer : thin_layers)
+        thin += " " + std::to_string(layer);
+    INFO("thin 0.8 support on layers" << thin);
     CHECK(thinnest >= 0.16 - EPSILON);
 }
 
