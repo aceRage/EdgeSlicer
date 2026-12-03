@@ -1413,6 +1413,11 @@ std::vector<unsigned int> Print::support_material_extruders() const
     auto num_extruders = (unsigned int)m_mixed_filament_mgr.total_filaments(num_physical);
 
     for (PrintObject *object : m_objects) {
+        // Support groups: a filament only a group's interface prints with is used too. Without it a
+        // group-only filament (a PETG interface under a PLA object) was missing from extruders(), so
+        // the tower footprint, the multi-filament checks and the filament map never saw it.
+        if (object->has_support_material())
+            append(extruders, object->support_group_interface_extruders_in_range(num_extruders));
         if (object->has_support_material() && append_support_extruders(object->config(), num_extruders, extruders))
             support_uses_current_extruder = true;
         else if (object->has_support_addons()) {
@@ -8308,8 +8313,11 @@ ObjectTowerPlan Print::plan_object_towers() const
         for (const PrintRegion &region : object.all_regions())
             region.collect_object_printing_extruders(*this, filaments);
         append_model_object_extruders(*object.model_object(), filaments);
-        if (object.has_support_material())
+        if (object.has_support_material()) {
             append_support_extruders(object.config(), num_filaments, filaments);
+            // Support groups: a group's own interface filament changes tools on this copy too.
+            append(filaments, object.support_group_interface_extruders_in_range(num_filaments));
+        }
         // Orca #17655: the chosen brim filament changes tools on the object's first layer too.
         if (const int brim_filament = object.config().brim_filament_id.value;
             brim_filament > 0 && unsigned(brim_filament) <= num_physical && object.has_brim())

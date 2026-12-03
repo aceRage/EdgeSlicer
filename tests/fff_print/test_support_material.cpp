@@ -24,6 +24,9 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Support/SupportCommon.hpp"
+#include "libslic3r/Support/SupportParameters.hpp"
 
 #include "test_data.hpp" // get access to init_print, etc
 
@@ -1614,4 +1617,317 @@ TEST_CASE("Support filament matching off: no support layer is touched", "[Suppor
         CHECK_FALSE(layer->chameleon_residual_all_roles);
         CHECK_FALSE(layer->chameleon_interface_visited);
     }
+}
+
+
+// ============================================================================================
+// Modifier support groups (tests/design_modifier_support_groups.md, PR 1).
+//
+// A plain modifier with a support_group label becomes one more CLAIM in the claim system part
+// groups use. The fixture is the floating two-part one above: part A at x 0..20, part B at
+// x 40..60, both 20 mm deep and floating 10 mm above the bed on a leg. A modifier box is laid over
+// B's underside (or part of it); the interface under A must not move.
+// ============================================================================================
+
+namespace {
+
+// A box modifier spanning [x0, x1] x [y0, y1] x [z0, z1] in the fixture's object frame.
+ModelVolume* add_box_modifier(ModelObject &object, double x0, double x1, double y0, double y1, double z0, double z1,
+                              const char *label)
+{
+    TriangleMesh box = Slic3r::make_cube(x1 - x0, y1 - y0, z1 - z0);
+    box.translate(float(x0), float(y0), float(z0));
+    ModelVolume *modifier = object.add_volume(box);
+    modifier->set_type(ModelVolumeType::PARAMETER_MODIFIER);
+    if (label != nullptr)
+        modifier->config.set_key_value("support_group", new ConfigOptionString(label));
+    return modifier;
+}
+
+// The dense, deep interface the per-group tests ask for, on a modifier.
+void make_dense(ModelVolume &volume)
+{
+    volume.config.set_key_value("support_interface_top_layers", new ConfigOptionInt(5));
+    volume.config.set_key_value("support_interface_spacing", new ConfigOptionFloat(0.));
+}
+
+// The object layer of part B's (and A's) underside: the first layer above z = 10.
+size_t underside_layer(const PrintObject &object)
+{
+    for (size_t i = 0; i < object.layers().size(); ++ i)
+        if (object.layers()[i]->print_z > 10. + EPSILON)
+            return i;
+    return size_t(-1);
+}
+
+double area_mm2(const Polygons &polygons)
+{
+    double a = 0.;
+    for (const Polygon &p : polygons)
+        a += p.area();
+    return a * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+size_t group_with_modifier(const std::vector<PrintObject::SupportGroup> &groups, const ModelVolume *volume)
+{
+    for (size_t g = 0; g < groups.size(); ++ g)
+        for (const ModelVolume *v : groups[g].modifier_volumes)
+            if (v == volume)
+                return g;
+    return size_t(-1);
+}
+
+} // namespace
+
+TEST_CASE("Modifier support groups: a labelled modifier over one part acts like a part group",
+          "[SupportMaterial][support_groups][modifier_groups]")
+{
+    double control_a = 0., control_b = 0.;
+    {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, group_fixture_config(), nullptr);
+        std::tie(control_a, control_b) = interface_lengths(*print.objects().front());
+        REQUIRE(control_a > 1.);
+        REQUIRE(control_b > 1.);
+    }
+
+    SECTION("labelled: B's interface follows the modifier, A's does not move") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, group_fixture_config(), [](ModelObject &object) {
+            make_dense(*add_box_modifier(object, 38., 62., -2., 22., 8., 12., "M"));
+        });
+        const PrintObject &object = *print.objects().front();
+        REQUIRE(object.support_groups().size() == 2);
+        CHECK(object.support_groups()[1].modifier_volumes.size() == 1);
+        const auto [a, b] = interface_lengths(object);
+        CHECK(b > control_b * 1.30);
+        CHECK(std::abs(a - control_a) <= control_a * 0.01);
+    }
+    SECTION("unlabelled (D8): the same keys change nothing at all") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, group_fixture_config(), [](ModelObject &object) {
+            make_dense(*add_box_modifier(object, 38., 62., -2., 22., 8., 12., nullptr));
+        });
+        const PrintObject &object = *print.objects().front();
+        REQUIRE(object.support_groups().size() == 1);
+        const auto [a, b] = interface_lengths(object);
+        CHECK(a == control_a);
+        CHECK(b == control_b);
+    }
+    SECTION("window (D2): a modifier just under the surface still claims it") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, group_fixture_config(), [](ModelObject &object) {
+            // Stops 0.1 mm short of B's underside at z = 10.
+            make_dense(*add_box_modifier(object, 38., 62., -2., 22., 9.2, 9.9, "M"));
+        });
+        const auto [a, b] = interface_lengths(*print.objects().front());
+        CHECK(b > control_b * 1.30);
+        CHECK(std::abs(a - control_a) <= control_a * 0.01);
+    }
+    SECTION("volume rule (D2): a modifier far below the surface claims nothing") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, group_fixture_config(), [](ModelObject &object) {
+            make_dense(*add_box_modifier(object, 38., 62., -2., 22., 2., 5., "M"));
+        });
+        const auto [a, b] = interface_lengths(*print.objects().front());
+        CHECK(std::abs(b - control_b) <= control_b * 0.01);
+        CHECK(std::abs(a - control_a) <= control_a * 0.01);
+    }
+}
+
+TEST_CASE("Modifier support groups: claims - modifier beats part group, later modifier wins, claims stay disjoint",
+          "[SupportMaterial][support_groups][modifier_groups]")
+{
+    DynamicPrintConfig config = group_fixture_config();
+    SECTION("modifier beats the part's own group (D3)") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            ModelVolume *part_b = object.volumes.back();
+            part_b->config.set_key_value("support_group", new ConfigOptionString("B"));
+            part_b->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(4));
+            ModelVolume *m = add_box_modifier(object, 38., 50., -2., 22., 8., 12., "M");
+            m->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(3));
+        });
+        const PrintObject &object = *print.objects().front();
+        const ModelVolume *mod = object.model_object()->volumes.back();
+        std::vector<PrintObject::SupportGroup> groups = object.support_groups();
+        REQUIRE(groups.size() == 3);
+        const size_t gm = group_with_modifier(groups, mod);
+        REQUIRE(gm != size_t(-1));
+        const size_t gb = 3 - gm; // groups 1 and 2
+        SupportParameters params(object);
+        const auto claims = support_group_claims(object, groups, params);
+        const size_t i = underside_layer(object);
+        REQUIRE(i != size_t(-1));
+        const Polygons &parts = groups[gb].mask[i]; // part B at its underside
+        REQUIRE(area_mm2(parts) > 350.);
+        // The modifier covers x 40..50 of B: 10 x 20 = 200 mm2 of B's underside.
+        CHECK(area_mm2(intersection(claims[gm][i], parts)) > 190.);
+        CHECK(area_mm2(intersection(claims[gm][i], parts)) < 210.);
+        // B's group keeps the other half and nothing of the modifier's.
+        CHECK(area_mm2(intersection(claims[gb][i], parts)) > 190.);
+        CHECK(area_mm2(intersection(claims[gb][i], claims[gm][i])) < 0.01);
+        // claims[0] is the union of the others: group 0 gets exactly the rest.
+        CHECK(std::abs(area_mm2(claims[0][i]) - area_mm2(union_(claims[gb][i], claims[gm][i]))) < 0.5);
+    }
+    SECTION("the later modifier in the list wins where two overlap (D4)") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            ModelVolume *m1 = add_box_modifier(object, 38., 52., -2., 22., 8., 12., "M1");
+            m1->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(3));
+            ModelVolume *m2 = add_box_modifier(object, 46., 62., -2., 22., 8., 12., "M2");
+            m2->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(4));
+        });
+        const PrintObject &object = *print.objects().front();
+        const auto &volumes = object.model_object()->volumes;
+        std::vector<PrintObject::SupportGroup> groups = object.support_groups();
+        REQUIRE(groups.size() == 3);
+        const size_t g1 = group_with_modifier(groups, volumes[volumes.size() - 2]);
+        const size_t g2 = group_with_modifier(groups, volumes.back());
+        REQUIRE(g1 != size_t(-1));
+        REQUIRE(g2 != size_t(-1));
+        SupportParameters params(object);
+        const auto claims = support_group_claims(object, groups, params);
+        const size_t i = underside_layer(object);
+        const Polygons &parts = groups[0].mask[i]; // A and B, both in the default group
+        // M2 (later) takes x 46..60 of B = 280 mm2; M1 keeps only x 40..46 = 120 mm2.
+        CHECK(area_mm2(intersection(claims[g2][i], parts)) > 270.);
+        CHECK(area_mm2(intersection(claims[g2][i], parts)) < 290.);
+        CHECK(area_mm2(intersection(claims[g1][i], parts)) > 110.);
+        CHECK(area_mm2(intersection(claims[g1][i], parts)) < 130.);
+        CHECK(area_mm2(intersection(claims[g1][i], claims[g2][i])) < 0.01);
+        // Together they claim all of B (400 mm2) and nothing of A.
+        CHECK(area_mm2(intersection(claims[0][i], parts)) > 390.);
+        CHECK(area_mm2(intersection(claims[0][i], parts)) < 410.);
+    }
+    SECTION("a modifier in group 0 hands its area back to the object's own settings (core of D7)") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            ModelVolume *part_b = object.volumes.back();
+            part_b->config.set_key_value("support_group", new ConfigOptionString("B"));
+            part_b->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(4));
+            // Values equal to the object's: resolves to group 0.
+            add_box_modifier(object, 38., 50., -2., 22., 8., 12., "object here");
+        });
+        const PrintObject &object = *print.objects().front();
+        std::vector<PrintObject::SupportGroup> groups = object.support_groups();
+        REQUIRE(groups.size() == 2);
+        REQUIRE(groups[0].modifier_volumes.size() == 1);
+        SupportParameters params(object);
+        const auto claims = support_group_claims(object, groups, params);
+        const size_t i = underside_layer(object);
+        const Polygons &b = groups[1].mask[i];
+        // B's group keeps only x 50..60 of B.
+        CHECK(area_mm2(intersection(claims[1][i], b)) > 190.);
+        CHECK(area_mm2(intersection(claims[1][i], b)) < 210.);
+    }
+}
+
+TEST_CASE("Modifier support groups: the modifier's interface filament is printed under it",
+          "[SupportMaterial][support_groups][modifier_groups]")
+{
+    DynamicPrintConfig config = group_fixture_config();
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4,0.4" },
+        { "filament_diameter",          "1.75,1.75" },
+        { "filament_type",              "PLA;PETG" },
+        { "filament_soluble",           "0,0" },
+        { "support_filament_matching",  "0" },
+        { "flush_into_support",         "1" },
+    });
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+        add_box_modifier(object, 38., 62., -2., 22., 8., 12., "PETG")
+            ->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+    });
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.support_groups().size() == 2);
+    CHECK(object.has_support_group_interface_filament());
+    const double split_x = split_x_between_parts(object);
+    double under_b = 0., under_a = 0.;
+    for (const SupportLayer *support_layer : object.support_layers()) {
+        for (const auto &kv : support_layer->interface_by_extruder) {
+            CHECK(kv.first == 1u);
+            for (const ExtrusionEntity *ee : kv.second.entities) {
+                CHECK(ee->role() == erSupportMaterialInterface);
+                (unscale<double>(ee->first_point().x()) < split_x ? under_a : under_b) += unscale<double>(ee->length());
+            }
+        }
+    }
+    CHECK(under_b > 1.);
+    CHECK(under_a == 0.);
+    // The PETG slot is a used filament (design risk 2) ...
+    const std::vector<unsigned int> used = print.extruders();
+    CHECK(std::find(used.begin(), used.end(), 1u) != used.end());
+    // ... and D10: the user is told flush into support is off for the object.
+    CHECK(has_warning_containing(object, "Flush into support is off"));
+}
+
+TEST_CASE("Modifier support groups: organic tree, a modifier cutting through one roof island",
+          "[SupportMaterial][support_groups][modifier_groups][tree]")
+{
+    double control_a = 0., control_b = 0.;
+    {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, tree_fixture_config("organic"), nullptr);
+        std::tie(control_a, control_b) = interface_lengths_all(*print.objects().front());
+        REQUIRE(control_b > 1.);
+    }
+    double half_b = 0., half_a = 0., full_b = 0.;
+    {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        // Covers only x 40..50 of B: the claim cuts B's single roof island in two.
+        make_floating_two_part_print(print, model, tree_fixture_config("organic"), [](ModelObject &object) {
+            make_dense(*add_box_modifier(object, 38., 50., -2., 22., 8., 12., "M"));
+        });
+        REQUIRE(print.objects().front()->support_groups().size() == 2);
+        std::tie(half_a, half_b) = interface_lengths_all(*print.objects().front());
+    }
+    {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, tree_fixture_config("organic"), [](ModelObject &object) {
+            make_dense(*add_box_modifier(object, 38., 62., -2., 22., 8., 12., "M"));
+        });
+        full_b = interface_lengths_all(*print.objects().front()).second;
+    }
+    CHECK(full_b > control_b * 1.30);
+    // Half the island changes: more than the control, less than the whole modifier.
+    CHECK(half_b > control_b * 1.08);
+    CHECK(half_b < full_b);
+    CHECK(std::abs(half_a - control_a) <= control_a * 0.10);
+}
+
+TEST_CASE("Modifier support groups: classic tree roof fill follows the modifier",
+          "[SupportMaterial][support_groups][modifier_groups][tree]")
+{
+    double control_a = 0., control_b = 0.;
+    {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, tree_fixture_config("tree_slim"), nullptr);
+        std::tie(control_a, control_b) = interface_lengths_all(*print.objects().front());
+        REQUIRE(control_b > 1.);
+    }
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_floating_two_part_print(print, model, tree_fixture_config("tree_slim"), [](ModelObject &object) {
+        add_box_modifier(object, 38., 62., -2., 22., 8., 12., "M")
+            ->config.set_key_value("support_interface_spacing", new ConfigOptionFloat(0.));
+    });
+    REQUIRE(print.objects().front()->support_groups().size() == 2);
+    const auto [a, b] = interface_lengths_all(*print.objects().front());
+    CHECK(b > control_b * 1.20);
+    CHECK(std::abs(a - control_a) <= control_a * 0.01);
 }
