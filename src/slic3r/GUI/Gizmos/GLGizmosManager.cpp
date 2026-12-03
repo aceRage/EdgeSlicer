@@ -393,6 +393,12 @@ bool GLGizmosManager::init_icon_textures()
         { IC_VIEW_OPTIONS_HOVER,      "view_options_hover" },
         { IC_VIEW_OPTIONS_DARK,       "view_options_dark" },
         { IC_VIEW_OPTIONS_DARK_HOVER, "view_options_dark_hover" },
+        { IC_STREAMER_MODE,            "streamer_mode" },
+        { IC_STREAMER_MODE_HOVER,      "streamer_mode_hover" },
+        { IC_STREAMER_MODE_DARK,       "streamer_mode_dark" },
+        { IC_STREAMER_MODE_DARK_HOVER, "streamer_mode_dark_hover" },
+        { IC_STREAMER_MODE_ON,         "streamer_mode_on" },
+        { IC_STREAMER_MODE_DARK_ON,    "streamer_mode_dark_on" },
     };
     for (const auto& [id, name] : view_options_icons)
         if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/" + name + ".svg", 64, 64, texture_id))
