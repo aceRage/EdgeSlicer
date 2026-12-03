@@ -679,18 +679,29 @@ TEST_CASE("Z contouring of an object floating above the bed matches the same obj
     for (size_t layer_idx = 0; layer_idx < gap; ++layer_idx)
         CHECK(heights[layer_idx].empty());
 
-    // The slicing planes sit 5 mm higher in the mesh's float coordinates, so the contour points land at slightly
-    // different XY (about 30 % stay bit-identical) and a layer may gain or lose one; every point found at the same XY
-    // must have the same height.
-    size_t matched = 0, lifted = 0, total = 0;
+    // The slicing planes sit 5 mm higher in the mesh's float coordinates, so a contour point may land a few nanometres
+    // away from its on-bed twin, and a layer may gain or lose one where a plane grazes an edge. Each reference point is
+    // matched to the nearest point within 2 um of it on the same layer; its height must agree.
+    const coord_t tol     = coord_t(scale_(0.002));
+    size_t        matched = 0, lifted = 0, total = 0;
     for (size_t layer_idx = 0; layer_idx < reference.size(); ++layer_idx) {
+        const auto &layer = heights[layer_idx + gap];
         total += reference[layer_idx].size();
         for (const auto &[xy, z] : reference[layer_idx]) {
-            const auto it = heights[layer_idx + gap].find(xy);
-            if (it == heights[layer_idx + gap].end())
+            const float *found = nullptr;
+            double       best  = std::numeric_limits<double>::max();
+            for (auto it = layer.lower_bound({ xy.first - tol, std::numeric_limits<coord_t>::lowest() });
+                 it != layer.end() && it->first.first <= xy.first + tol; ++it) {
+                const double dx = double(it->first.first - xy.first), dy = double(it->first.second - xy.second);
+                if (std::abs(dy) <= double(tol) && dx * dx + dy * dy < best) {
+                    best  = dx * dx + dy * dy;
+                    found = &it->second;
+                }
+            }
+            if (found == nullptr)
                 continue;
             INFO("layer " << layer_idx);
-            CHECK(std::abs(z - it->second) <= 0.001f);
+            CHECK(std::abs(z - *found) <= 0.001f);
             ++matched;
             if (std::abs(z) > 0.01f)
                 ++lifted;
@@ -698,6 +709,7 @@ TEST_CASE("Z contouring of an object floating above the bed matches the same obj
     }
     INFO("matched " << matched << " of " << total);
     CHECK(matched > 100);
+    CHECK(matched * 100 >= total * 95);
     CHECK(lifted > 0);
 }
 
