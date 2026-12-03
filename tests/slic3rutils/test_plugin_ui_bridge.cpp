@@ -279,6 +279,21 @@ TEST_CASE("UI bridge: a plugin page waits for the web view backend, then loads o
     CHECK(gate.allow_hosted_navigation("about:blank"));
 }
 
+TEST_CASE("UI bridge: a reload for a changed image rule allows its page navigation once", "[PluginUiBridge]")
+{
+    PluginPageGate gate;
+    gate.begin_reload(); // nothing issued yet: no effect
+    CHECK_FALSE(gate.allow_hosted_navigation("data:text/html;base64,PGgxPg=="));
+
+    gate.mark_issued();
+    CHECK(gate.allow_hosted_navigation("data:text/html;base64,PGgxPg=="));
+    CHECK_FALSE(gate.allow_hosted_navigation("data:text/html;base64,PGgyPg=="));
+    gate.begin_reload();
+    CHECK(gate.allow_hosted_navigation("data:text/html;base64,PGgyPg=="));
+    CHECK_FALSE(gate.allow_hosted_navigation("data:text/html;base64,PGgzPg=="));
+    CHECK_FALSE(gate.allow_hosted_navigation("https://example.com/"));
+}
+
 namespace {
 // Counts its runs in module state and tries one write to its own storage folder.
 std::string parked_plugin_source(const std::string& name, const std::string& cap)

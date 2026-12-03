@@ -34,6 +34,12 @@ struct PluginPageGate
     bool page_started{false};
 
     bool should_issue(bool backend_ready) const { return !page_issued && backend_ready; }
+    // The page is set again (a changed image rule): allow its one data: navigation once more.
+    void begin_reload()
+    {
+        if (page_issued)
+            page_started = false;
+    }
     void mark_issued() { page_issued = true; }
 
     bool allow_hosted_navigation(const std::string& url)
@@ -83,6 +89,9 @@ public:
     // helper `generation` or an earlier one opened. Any thread.
     static void        close_hosted_windows(const std::string& plugin_key, std::uint64_t generation);
     static std::size_t hosted_window_count(const std::string& plugin_key);
+    // The plugin's network grants changed (granted or revoked): every open hosted page of it whose
+    // image rule differs from the new grants reloads with the new rule. Any thread.
+    static void        refresh_hosted_page_rules(const std::string& plugin_key);
     // Notifications with an action (hyper_text + on_click) a hosted plugin pushed whose click has
     // not happened yet and that are younger than k_pending_click_park (OrcaBricks "Show bricks",
     // owner hand test 2026-12-01). Their helper is parked like one with a window open, so the

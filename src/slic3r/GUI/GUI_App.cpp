@@ -152,6 +152,7 @@
 #include "HomePanel.hpp"
 #ifdef EDGE_PYTHON_PLUGINS
 #include "PluginsInspectorDialog.hpp"
+#include "slic3r/plugin/host/PluginHostUi.hpp"
 #endif
 #include "PresetMirror.hpp"
 #include "PresetMirrorCore.hpp"
@@ -2882,6 +2883,7 @@ void GUI_App::notify_plugin_permissions_changed(const std::string& plugin_key)
     if (mainframe != nullptr && mainframe->m_home != nullptr)
         mainframe->m_home->refresh_plugins();
     PluginsInspectorDialog::notify_permissions_changed(plugin_key);
+    PluginHostUi::refresh_hosted_page_rules(plugin_key); // open pages get the new image rule
 #else
     (void) plugin_key;
 #endif
