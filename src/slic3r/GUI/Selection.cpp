@@ -641,7 +641,15 @@ void Selection::set_auto_drop(bool enabled)
 {
     if (!m_valid)
         return;
-    const std::set<int> object_idxs = get_selected_model_object_idxs_for_auto_drop();
+    set_auto_drop(get_selected_model_object_idxs_for_auto_drop(), enabled);
+}
+
+void Selection::set_auto_drop(const std::set<int> &object_idxs_in, bool enabled)
+{
+    std::set<int> object_idxs;
+    for (int obj_idx : object_idxs_in)
+        if (obj_idx >= 0 && obj_idx < int(m_model->objects.size()))
+            object_idxs.insert(obj_idx);
     if (object_idxs.empty())
         return;
 

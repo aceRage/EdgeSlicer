@@ -30541,6 +30541,24 @@ void Plater::changed_mesh(int obj_idx)
     p->schedule_background_process();
 }
 
+bool Plater::turn_off_auto_drop_after_lift(ModelObject &object, const std::string &tool_name)
+{
+    if (!object.auto_drop)
+        return false;
+    object.auto_drop = false;
+    for (size_t i = 0; i < p->model.objects.size(); ++i)
+        if (p->model.objects[i] == &object) {
+            wxGetApp().obj_list()->update_info_items(i);
+            break;
+        }
+    get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                  NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                                  format(_u8L("Auto-Drop is now off for \"%1%\", so it stays where %2% put it. "
+                                                              "Turn it back on from the right-click menu to put it on the bed."),
+                                                         object.name, tool_name));
+    return true;
+}
+
 void Plater::changed_object(ModelObject &object){
     assert(object.get_model() == &p->model); // is object from same model?
     object.invalidate_bounding_box();

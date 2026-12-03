@@ -719,6 +719,10 @@ public:
 
     void changed_object(ModelObject &object);
     void changed_object(int obj_idx);
+    // Auto-Drop (D14): a tool that lifts an object on purpose (snap to surface, Z align, auto-fit, assemble separately)
+    // turns the object's Auto-Drop off so later moves keep it where the tool put it, and says so. Call it inside the
+    // tool's undo snapshot. Returns false when the flag was already off.
+    bool turn_off_auto_drop_after_lift(ModelObject &object, const std::string &tool_name);
     void changed_objects(const std::vector<size_t>& object_idxs);
     void schedule_background_process(bool schedule = true);
     bool is_background_process_update_scheduled() const;
