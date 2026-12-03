@@ -28,6 +28,9 @@
 #include <slic3r/GUI/BindDialog.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
 #include <slic3r/GUI/MsgDialog.hpp>
+#include <slic3r/GUI/Widgets/CheckBox.hpp>
+#include <slic3r/GUI/Widgets/Label.hpp>
+#include <slic3r/GUI/Widgets/StateColor.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PluginImportStaging.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
@@ -40,7 +43,8 @@
 #include <utility>
 #include <vector>
 #include <wx/app.h>
-#include <wx/checkbox.h>
+#include <wx/cursor.h>
+#include <wx/stattext.h>
 #include <wx/colour.h>
 #include <wx/event.h>
 #include <wx/dcclient.h>
@@ -521,23 +525,41 @@ public:
         content_sizer->Add(html, 1, wxEXPAND | wxRIGHT, 8);
         GUI::wxGetApp().UpdateDarkUIWin(html);
         // Unchecked by default; only a Yes with it ticked saves the plugin's public-HTTPS grant.
+        // The app's themed checkbox and a clickable label, on their own row in the text column
+        // under the message (same left edge as the prose: the html window's 2 px border), above
+        // the button row.
         if (offer_public_https) {
-            m_public_https = new wxCheckBox(this, wxID_ANY, _L("Allow all public HTTPS requests for this plugin"));
+            const wxString tooltip = _L("HTTPS requests to public internet hosts will no longer be asked about. Plain http, "
+                                        "other ports, devices on your local network and this computer are still asked about. "
+                                        "You can turn this off again under the plugin's permissions.");
+            m_public_https = new ::CheckBox(this);
             m_public_https->SetValue(false);
-            m_public_https->SetToolTip(_L("HTTPS requests to public internet hosts will no longer be asked about. Plain http, "
-                                          "other ports, devices on your local network and this computer are still asked about. "
-                                          "You can turn this off again under the plugin's permissions."));
-            content_sizer->Add(m_public_https, 0, wxTOP | wxRIGHT, 8);
-            GUI::wxGetApp().UpdateDarkUIWin(m_public_https);
+            m_public_https->SetToolTip(tooltip);
+            auto* label = new wxStaticText(this, wxID_ANY, _L("Allow all public HTTPS requests for this plugin"));
+            label->SetFont(::Label::Body_13);
+            label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3D")));
+            label->SetToolTip(tooltip);
+            label->SetCursor(wxCursor(wxCURSOR_HAND));
+            label->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) { m_public_https->SetValue(!m_public_https->GetValue()); });
+            auto* row = new wxBoxSizer(wxHORIZONTAL);
+            row->Add(m_public_https, 0, wxALIGN_CENTER_VERTICAL);
+            row->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+            content_sizer->Add(row, 0, wxTOP | wxBOTTOM | wxLEFT, FromDIP(2));
+            content_sizer->InsertSpacer(content_sizer->GetItemCount() - 1, FromDIP(10));
+            content_sizer->AddSpacer(FromDIP(12));
         }
         if (show_tip)
             show_dsa_button(_L("Don't show this tip again"));
+        GetSizer()->SetSizeHints(this);
+        Layout();
         finalize();
     }
 
     void on_dpi_changed(const wxRect& suggested_rect) override
     {
         GUI::MsgDialog::on_dpi_changed(suggested_rect);
+        if (m_public_https != nullptr)
+            m_public_https->Rescale();
         m_html->SetMinSize(FromDIP(m_content_dip));
         GetSizer()->SetSizeHints(this);
         Layout();
@@ -548,7 +570,7 @@ public:
 
 private:
     wxHtmlWindow* m_html         = nullptr;
-    wxCheckBox*   m_public_https = nullptr;
+    ::CheckBox*   m_public_https = nullptr;
     wxSize        m_content_dip;
 };
 
