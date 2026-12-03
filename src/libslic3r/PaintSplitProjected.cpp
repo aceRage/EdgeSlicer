@@ -885,7 +885,7 @@ PaintSplitClaim paint_split_projected_cutter(const indexed_triangle_set& mesh, c
                 own[size_t(shell[best])] = 1;
             }
             const manifold::Box        cb = C.BoundingBox();
-            std::vector<BoundingBoxf3> sb(size_t(nshells));
+            std::vector<BoundingBoxf3> sb(static_cast<size_t>(nshells));
             for (size_t k = 0; k < mesh.vertices.size(); ++k)
                 sb[size_t(shell[k])].merge(mesh.vertices[k].cast<double>());
             indexed_triangle_set others;
