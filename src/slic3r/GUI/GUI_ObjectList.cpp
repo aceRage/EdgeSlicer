@@ -735,7 +735,9 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
             tooltip = _(L("Click the icon to edit color painting of the object"));
     }
     else if (col->GetModelColumn() == (unsigned int)colSinking) {
-        if (node->HasSinking())
+        if (node->HasAutoDropOff())
+            tooltip = _(L("Auto-Drop is off, so this object keeps its height. Click the icon to turn Auto-Drop on and put it on the bed"));
+        else if (node->HasSinking())
             tooltip = _(L("Click the icon to shift this object to the bed"));
     }
     else if (col->GetModelColumn() == (unsigned int)colName && (pt.x >= 2 * wxGetApp().em_unit() && pt.x <= 4 * wxGetApp().em_unit()))
@@ -1601,7 +1603,10 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
             GLCanvas3D *cnv    = plater->canvas3D();
             int obj_idx, vol_idx;
             get_selected_item_indexes(obj_idx, vol_idx, item);
-            if (obj_idx != -1) {
+            if (obj_idx != -1 && !(*m_objects)[obj_idx]->auto_drop) {
+                // Auto-Drop (D16): the icon of an object with Auto-Drop off turns it on, which drops the object (D9).
+                cnv->get_selection().set_auto_drop({ obj_idx }, true);
+            } else if (obj_idx != -1) {
                 Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
                 // Orca #16501: shift on request also when Auto-Drop is off (D10), which keeps the flag.
                 (*m_objects)[obj_idx]->ensure_on_bed(false, true);
@@ -4383,6 +4388,10 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
         }
     }
 
+    // Auto-Drop (D16): objects with Auto-Drop off are marked in the sinking column.
+    if (m_objects_model->IsAutoDropOff(item_obj) != !model_object->auto_drop)
+        m_objects_model->SetAutoDropOffState(!model_object->auto_drop, item_obj);
+
     {
         bool shows = this->GetColumn(colSupportPaint)->IsShown();
         bool should_show = false;
@@ -4431,7 +4440,7 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
         bool shows = this->GetColumn(colSinking)->IsShown();
         bool should_show = false;
         for (int i = 0; i < m_objects->size(); ++i) {
-            if (wxGetApp().plater()->canvas3D()->is_object_sinking(i)) {
+            if (!(*m_objects)[i]->auto_drop || wxGetApp().plater()->canvas3D()->is_object_sinking(i)) {
                 should_show = true;
                 break;
             }
@@ -7647,9 +7656,16 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
     else if (col == colSinking) {
         Plater *    plater = wxGetApp().plater();
         GLCanvas3D *cnv    = plater->canvas3D();
-        Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
         int obj_idx, vol_idx;
         get_selected_item_indexes(obj_idx, vol_idx, item);
+        if (obj_idx < 0 || obj_idx >= int(m_objects->size()))
+            return;
+        if (!(*m_objects)[obj_idx]->auto_drop) {
+            // Auto-Drop (D16): the icon of an object with Auto-Drop off turns it on, which drops the object (D9).
+            cnv->get_selection().set_auto_drop({ obj_idx }, true);
+            return;
+        }
+        Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
         // Orca #16501: shift on request also when Auto-Drop is off (D10), which keeps the flag.
         (*m_objects)[obj_idx]->ensure_on_bed(false, true);
         cnv->reload_scene(true, true);
