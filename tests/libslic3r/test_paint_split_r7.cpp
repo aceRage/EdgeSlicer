@@ -394,7 +394,7 @@ TEST_CASE("Paint split R7: the projected badge is a straight-walled closed piece
     // The walls run along the direction (draft 0); the rest of the cut is the floor, 2 mm behind the skin.
     const indexed_triangle_set walls = r7_walls(b.mesh, claim);
     REQUIRE(!walls.indices.empty());
-    size_t wall = 0, floor = 0, off = 0, near = 0;
+    size_t wall = 0, floor = 0, off = 0, at_two = 0;
     for (size_t f = 0; f < walls.indices.size(); ++f) {
         const Vec3i32& t = walls.indices[f];
         const Vec3d    c = (walls.vertices[t[1]] - walls.vertices[t[0]]).cast<double>().cross((walls.vertices[t[2]] - walls.vertices[t[0]]).cast<double>());
@@ -408,16 +408,16 @@ TEST_CASE("Paint split R7: the projected badge is a straight-walled closed piece
         for (int k = 0; k < 3; ++k) {
             const double d = behind(walls.vertices[t[k]]);
             off += d > 2.15;
-            near += std::abs(d - 2.) < 0.15;
+            at_two += std::abs(d - 2.) < 0.15;
         }
     }
     // (Just outside the painted rim, where the smoothed outline overhangs the staircase, the floor carries the rim's
     // depth while the sphere drops away: shallower there, never deeper.)
-    CAPTURE(wall, floor, off, near);
+    CAPTURE(wall, floor, off, at_two);
     CHECK(wall > 0);
     CHECK(floor > 0);
     CHECK(off == 0);
-    CHECK(near > 3 * floor * 8 / 10);
+    CHECK(at_two > 3 * floor * 8 / 10);
 }
 
 TEST_CASE("Paint split R7: smoothness of the projected wall against the nearest skin (regression thresholds)", "[PaintSplit][PaintSplitR7]")
