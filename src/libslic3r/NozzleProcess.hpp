@@ -206,6 +206,9 @@ const std::vector<std::string> &nozzle_width_option_keys();
 // The nozzle diameter a process's absolute widths were made for: line_width_nozzle_diameter when set (> 0), else the
 // first number of the printer's printer_variant ("0.4", "0.4+0.6": the nozzle the printer preset, and so the
 // processes made for it, is for), else the first extruder's nozzle_diameter. 0 when none is known.
+// Owner hand test 2026-12-03 (H2D 0.8 + 0.2 on the 0.4 printer preset): the finest nozzle's process on Plate
+// (process_fits_finest_project_nozzle) is made for the finest size, not the printer_variant's, so that size is the
+// reference then (finest_nozzle_plate_process_size).
 double line_width_reference_diameter(const ConfigBase &config);
 // The value process_nozzle_line_widths gives `key` on 1-based tool `tool` (0 = unknown) with a `diameter` nozzle;
 // false when no entry matches.

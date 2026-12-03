@@ -32,6 +32,9 @@ struct HostCall
     // limit). A lifecycle or window event allows 10 s; the localhost relay stays inside it so a
     // slow local service fails that request instead of getting the helper reset.
     int                   remaining_ms = -1;
+    // False while a slicing step runs (the UI thread may be waiting for it): a call that would
+    // wait on the person (host.plater.import_files) is refused instead.
+    bool                  may_block_on_ui = true;
 };
 
 struct HostResult

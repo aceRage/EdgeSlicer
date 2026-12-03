@@ -234,7 +234,7 @@ orientation::OrientMesh OrientJob::get_orient_mesh(ModelInstance* instance)
     om.setter = [instance](const OrientMesh& p) {
         instance->rotate(p.rotation_matrix);
         instance->get_object()->invalidate_bounding_box();
-        instance->get_object()->ensure_on_bed();
+        instance->get_object()->ensure_on_bed(false, true); // D10: auto-orient puts it on the bed
     };
     return om;
 }

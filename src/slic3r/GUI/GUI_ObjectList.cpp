@@ -15,6 +15,7 @@
 #include "OptionsGroup.hpp"
 #include "Tab.hpp"
 #include "wxExtensions.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintTransfer.hpp"
 #include "libslic3r/MeshRepair.hpp"
@@ -734,7 +735,9 @@ void ObjectList::set_tooltip_for_item(const wxPoint& pt)
             tooltip = _(L("Click the icon to edit color painting of the object"));
     }
     else if (col->GetModelColumn() == (unsigned int)colSinking) {
-        if (node->HasSinking())
+        if (node->HasAutoDropOff())
+            tooltip = _(L("Auto-Drop is off, so this object keeps its height. Click the icon to turn Auto-Drop on and put it on the bed"));
+        else if (node->HasSinking())
             tooltip = _(L("Click the icon to shift this object to the bed"));
     }
     else if (col->GetModelColumn() == (unsigned int)colName && (pt.x >= 2 * wxGetApp().em_unit() && pt.x <= 4 * wxGetApp().em_unit()))
@@ -1600,9 +1603,13 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
             GLCanvas3D *cnv    = plater->canvas3D();
             int obj_idx, vol_idx;
             get_selected_item_indexes(obj_idx, vol_idx, item);
-            if (obj_idx != -1) {
+            if (obj_idx != -1 && !(*m_objects)[obj_idx]->auto_drop) {
+                // Auto-Drop (D16): the icon of an object with Auto-Drop off turns it on, which drops the object (D9).
+                cnv->get_selection().set_auto_drop({ obj_idx }, true);
+            } else if (obj_idx != -1) {
                 Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
-                (*m_objects)[obj_idx]->ensure_on_bed();
+                // Orca #16501: shift on request also when Auto-Drop is off (D10), which keeps the flag.
+                (*m_objects)[obj_idx]->ensure_on_bed(false, true);
                 cnv->reload_scene(true, true);
                 update_info_items(obj_idx);
                 notify_instance_updated(obj_idx);
@@ -3211,6 +3218,14 @@ void ObjectList::merge(bool to_multipart_object)
                 new_object->layer_config_ranges.emplace(range);
         }
 
+        // Auto-Drop (D13): the assembly keeps its Z only when every merged object had Auto-Drop off. A lid floated over
+        // its box and merged sits on the bed as one object.
+        {
+            std::vector<const ModelObject*> sources;
+            for (int obj_idx : obj_idxs)
+                sources.push_back((*m_objects)[obj_idx]);
+            new_object->auto_drop = merged_auto_drop(sources);
+        }
         //BBS: ensure on bed, and no need to center around origin
         new_object->ensure_on_bed();
         new_object->center_around_origin();
@@ -3328,6 +3343,10 @@ void ObjectList::assemble_separately()
     // BBS init assemble transformation
     Geometry::Transformation t = new_object->instances[0]->get_transformation();
     new_object->instances[0]->set_assemble_transformation(t);
+    // Auto-Drop (D14): extracted parts that float keep their place only with Auto-Drop off, inside this undo step.
+    new_object->auto_drop = mo->auto_drop;
+    if (auto_drop_floats(*new_object))
+        wxGetApp().plater()->turn_off_auto_drop_after_lift(*new_object, _u8L("Assemble Separately"));
     notify_instance_updated(m_objects->size() - 1);
 
     paste_objects_into_list({ model.objects.size() - 1 });
@@ -3447,6 +3466,8 @@ void ObjectList::boolean()
         new_object->add_instance(*instance);
     if (new_object->instances.empty())
         new_object->add_instance();
+    // Auto-Drop: the result keeps the source's flag, and with it off, its Z.
+    new_object->auto_drop = object->auto_drop;
 
     new_object->ensure_on_bed();
 
@@ -4367,6 +4388,10 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
         }
     }
 
+    // Auto-Drop (D16): objects with Auto-Drop off are marked in the sinking column.
+    if (m_objects_model->IsAutoDropOff(item_obj) != !model_object->auto_drop)
+        m_objects_model->SetAutoDropOffState(!model_object->auto_drop, item_obj);
+
     {
         bool shows = this->GetColumn(colSupportPaint)->IsShown();
         bool should_show = false;
@@ -4415,7 +4440,7 @@ void ObjectList::update_info_items(size_t obj_idx, wxDataViewItemArray* selectio
         bool shows = this->GetColumn(colSinking)->IsShown();
         bool should_show = false;
         for (int i = 0; i < m_objects->size(); ++i) {
-            if (wxGetApp().plater()->canvas3D()->is_object_sinking(i)) {
+            if (!(*m_objects)[i]->auto_drop || wxGetApp().plater()->canvas3D()->is_object_sinking(i)) {
                 should_show = true;
                 break;
             }
@@ -7631,10 +7656,18 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
     else if (col == colSinking) {
         Plater *    plater = wxGetApp().plater();
         GLCanvas3D *cnv    = plater->canvas3D();
-        Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
         int obj_idx, vol_idx;
         get_selected_item_indexes(obj_idx, vol_idx, item);
-        (*m_objects)[obj_idx]->ensure_on_bed();
+        if (obj_idx < 0 || obj_idx >= int(m_objects->size()))
+            return;
+        if (!(*m_objects)[obj_idx]->auto_drop) {
+            // Auto-Drop (D16): the icon of an object with Auto-Drop off turns it on, which drops the object (D9).
+            cnv->get_selection().set_auto_drop({ obj_idx }, true);
+            return;
+        }
+        Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
+        // Orca #16501: shift on request also when Auto-Drop is off (D10), which keeps the flag.
+        (*m_objects)[obj_idx]->ensure_on_bed(false, true);
         cnv->reload_scene(true, true);
         update_info_items(obj_idx);
         notify_instance_updated(obj_idx);

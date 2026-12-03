@@ -61,6 +61,25 @@ TEST_CASE("home plugins: enabled-not-loaded is distinct from loaded", "[HomePlug
     CHECK(err_card["error"] == "This plugin is untrusted.");
 }
 
+TEST_CASE("home plugins: import access and the storage sizes reach the card", "[HomePlugins][PluginImport]")
+{
+    PluginView v = sample_view();
+    json       card = plugin_card(v);
+    CHECK(card["import_access"] == "");
+    CHECK(card["storage_bytes"].is_null()); // not measured yet
+    CHECK(card["imports_bytes"].is_null());
+
+    v.import_access = "allowed";
+    v.storage_bytes = 12345;
+    v.imports_bytes = 0;
+    card            = plugin_card(v);
+    CHECK(card["import_access"] == "allowed");
+    CHECK(card["storage_bytes"] == 12345);
+    CHECK(card["imports_bytes"] == 0);
+    v.import_access = "maybe";
+    CHECK(plugin_card(v)["import_access"] == "");
+}
+
 TEST_CASE("home plugins: a card carries display fields only", "[HomePlugins]")
 {
     const json card = plugin_card(sample_view());

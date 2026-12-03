@@ -133,7 +133,7 @@ std::string field(const std::string& message, const std::string& key)
 
 } // namespace
 
-TEST_CASE("UI bridge: only the bridge methods are routed, and never while a plugin loads", "[PluginUiBridge]")
+TEST_CASE("UI bridge: only the bridge methods are routed, and queued while a plugin loads", "[PluginUiBridge]")
 {
     for (const char* m : {"host.ui.message", "host.ui.create_window", "host.ui.create_dock_panel", "host.ui.post", "host.ui.close",
                           "host.ui.show", "host.ui.hide", "host.ui.is_open", "host.ui.progress", "host.ui.notify", "host.plater.state"})
@@ -146,7 +146,9 @@ TEST_CASE("UI bridge: only the bridge methods are routed, and never while a plug
     call.method     = "host.ui.create_window";
     call.args       = json{{"html", "<p/>"}};
     call.during_load = true;
-    CHECK_FALSE(PluginHostUi::handle_bridge_call(call).ok);
+    // During a load a window is queued until the load ends (test_plugin_runtime_fixes.cpp).
+    CHECK(PluginHostUi::handle_bridge_call(call).ok);
+    CHECK(PluginHostUi::finish_hosted_load("Anything", false, false).empty());
 
     call.method = "host.ui.exec";
     call.during_load = false;
@@ -275,6 +277,21 @@ TEST_CASE("UI bridge: a plugin page waits for the web view backend, then loads o
     CHECK_FALSE(gate.allow_hosted_navigation("https://example.com/"));
     CHECK_FALSE(gate.allow_hosted_navigation("file:///C:/Windows/win.ini"));
     CHECK(gate.allow_hosted_navigation("about:blank"));
+}
+
+TEST_CASE("UI bridge: a reload for a changed image rule allows its page navigation once", "[PluginUiBridge]")
+{
+    PluginPageGate gate;
+    gate.begin_reload(); // nothing issued yet: no effect
+    CHECK_FALSE(gate.allow_hosted_navigation("data:text/html;base64,PGgxPg=="));
+
+    gate.mark_issued();
+    CHECK(gate.allow_hosted_navigation("data:text/html;base64,PGgxPg=="));
+    CHECK_FALSE(gate.allow_hosted_navigation("data:text/html;base64,PGgyPg=="));
+    gate.begin_reload();
+    CHECK(gate.allow_hosted_navigation("data:text/html;base64,PGgyPg=="));
+    CHECK_FALSE(gate.allow_hosted_navigation("data:text/html;base64,PGgzPg=="));
+    CHECK_FALSE(gate.allow_hosted_navigation("https://example.com/"));
 }
 
 namespace {

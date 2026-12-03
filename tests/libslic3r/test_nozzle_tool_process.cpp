@@ -497,6 +497,70 @@ TEST_CASE("A width error on a mixed printer names the tool and jumps to its proc
     CHECK(err.opt_key == "outer_wall_line_width@T2");
 }
 
+namespace {
+
+// Owner hand test 2026-12-03: an H2D 0.4 printer preset carrying a 0.8 (T1) and a 0.2 (T2), the Plate on the 0.2 nozzle's
+// "0.12mm Balanced Quality" (every width 0.22 mm), plate layer 0.12, first layer 0.1.
+DynamicPrintConfig h2d_fine_plate_config(bool plate_process_names_fine_nozzle)
+{
+    DynamicPrintConfig config = four_tool_config({ 0.4, 0.4 });
+    config.set_key_value("printer_variant", new ConfigOptionString("0.4"));
+    config.set_key_value(NOZZLE_DIAMETER_OVERRIDE_KEY, new ConfigOptionFloats({ 0.8, 0.2 }));
+    if (plate_process_names_fine_nozzle)
+        config.set_key_value("print_compatible_printers", new ConfigOptionStrings({ "Bambu Lab H2D 0.2 nozzle" }));
+    config.option<ConfigOptionFloat>("layer_height")->value               = 0.12;
+    config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+    for (const char *key : { "line_width", "inner_wall_line_width", "outer_wall_line_width", "sparse_infill_line_width",
+                             "internal_solid_infill_line_width", "top_surface_line_width", "support_line_width", "initial_layer_line_width" }) {
+        auto *opt    = config.option<ConfigOptionFloatOrPercent>(key);
+        opt->value   = 0.22;
+        opt->percent = false;
+    }
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("The finest nozzle's process on Plate keeps its widths on that nozzle", "[NozzleToolProcess][PlateProcess][Validate]")
+{
+    // The widths each filament resolves to, as Print::apply() does it.
+    auto resolved = [](DynamicPrintConfig config) {
+        apply_nozzle_diameter_override(config);
+        resolve_nozzle_line_widths(config);
+        std::vector<double> out;
+        if (const auto *inner = config.option<ConfigOptionFloatsOrPercents>("nozzle_inner_wall_line_width"))
+            for (const FloatOrPercent &w : inner->values)
+                out.push_back(w.value);
+        return out;
+    };
+
+    // The process is for the 0.2: its 0.22 stays 0.22 on T2, and T1's 0.8 gets 0.88.
+    const std::vector<double> fine = resolved(h2d_fine_plate_config(true));
+    REQUIRE(fine.size() == 2);
+    CHECK(fine[0] == Approx(0.88));
+    CHECK(fine[1] == Approx(0.22));
+    const std::string message = validate_message(h2d_fine_plate_config(true), 2);
+    INFO(message);
+    // The bare test config may trip an unrelated check later on; nothing about the widths or the layer height is refused.
+    CHECK(message.find("not wider than the layer height") == std::string::npos);
+    CHECK(message.find("line width") == std::string::npos);
+    CHECK(message.find("layer height") == std::string::npos);
+
+    // A user copy that lists no printers is read by its name.
+    DynamicPrintConfig by_name = h2d_fine_plate_config(false);
+    by_name.set_key_value("print_settings_id", new ConfigOptionString("0.12mm Balanced Quality @BBL H2D 0.2 nozzle - mine"));
+    CHECK(resolved(by_name)[1] == Approx(0.22));
+
+    // Control: a process for the printer preset's 0.4 still scales its mm widths to each nozzle.
+    DynamicPrintConfig std_process = h2d_fine_plate_config(false);
+    std_process.set_key_value("print_compatible_printers", new ConfigOptionStrings({ "Bambu Lab H2D 0.4 nozzle" }));
+    const std::vector<double> scaled = resolved(std_process);
+    REQUIRE(scaled.size() == 2);
+    CHECK(scaled[0] == Approx(0.44));
+    CHECK(scaled[1] == Approx(0.11));
+    CHECK(validate_message(std_process, 2).find("is not wider than the layer height 0.12 mm") != std::string::npos);
+}
+
 // ---- 7. An older project's per-nozzle width table -------------------------------------------------------------
 
 TEST_CASE("An older project's per-nozzle width table is still read", "[NozzleToolProcess][Legacy]")

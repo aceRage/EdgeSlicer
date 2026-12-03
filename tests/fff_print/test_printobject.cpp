@@ -11,6 +11,7 @@
 #include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Exception.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Geometry.hpp"
@@ -633,6 +634,83 @@ TEST_CASE("Z contouring follows the surface of each instance as it is turned", "
         CHECK(matched > 100);
         CHECK(lifted > 0);
     }
+}
+
+// Per-object Auto-Drop (D5, section 3): contouring takes the ground from the object's lowest point
+// (PrintObject::contour_z), so an object lifted off the bed with Auto-Drop off is contoured as it is on the bed,
+// shifted up by the gap.
+static void slice_tilted_box_lifted(double lift, Print &print, Model &model)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "zaa_enabled", "1" }, { "layer_height", "0.2" }, { "initial_layer_print_height", "0.2" } });
+
+    TriangleMesh box = make_cube(20., 20., 10.);
+    box.rotate_x(float(PI / 12.));
+    ModelObject *object = model.add_object();
+    object->add_volume(std::move(box));
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    object->translate_instances(Vec3d(0., 0., lift));
+    object->auto_drop = lift == 0.;
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.set_status_silent();
+    // Supports off: a lifted object stops at the empty first layer (psSkirtBrim), after contouring has run.
+    try {
+        print.process();
+    } catch (const SlicingErrors &) {
+    }
+}
+
+TEST_CASE("Z contouring of an object floating above the bed matches the same object on the bed", "[PrintObject][FloatingObject]")
+{
+    Print on_bed, floating;
+    Model on_bed_model, floating_model;
+    slice_tilted_box_lifted(0., on_bed, on_bed_model);
+    slice_tilted_box_lifted(5., floating, floating_model);
+    REQUIRE(on_bed.objects().size() == 1);
+    REQUIRE(floating.objects().size() == 1);
+    REQUIRE(floating.objects().front()->is_step_done(posContouring));
+
+    const auto   reference = contoured_heights(*on_bed.objects().front());
+    const auto   heights   = contoured_heights(*floating.objects().front());
+    const size_t gap       = 25; // 5 mm of 0.2 mm layers
+    REQUIRE(heights.size() == reference.size() + gap);
+    for (size_t layer_idx = 0; layer_idx < gap; ++layer_idx)
+        CHECK(heights[layer_idx].empty());
+
+    // The slicing planes sit 5 mm higher in the mesh's float coordinates, so a contour point may land a few nanometres
+    // away from its on-bed twin, and a layer may gain or lose one where a plane grazes an edge. Each reference point is
+    // matched to the nearest point within 2 um of it on the same layer; its height must agree.
+    const coord_t tol     = coord_t(scale_(0.002));
+    size_t        matched = 0, lifted = 0, total = 0;
+    for (size_t layer_idx = 0; layer_idx < reference.size(); ++layer_idx) {
+        const auto &layer = heights[layer_idx + gap];
+        total += reference[layer_idx].size();
+        for (const auto &[xy, z] : reference[layer_idx]) {
+            const float *found = nullptr;
+            double       best  = std::numeric_limits<double>::max();
+            for (auto it = layer.lower_bound({ xy.first - tol, std::numeric_limits<coord_t>::lowest() });
+                 it != layer.end() && it->first.first <= xy.first + tol; ++it) {
+                const double dx = double(it->first.first - xy.first), dy = double(it->first.second - xy.second);
+                if (std::abs(dy) <= double(tol) && dx * dx + dy * dy < best) {
+                    best  = dx * dx + dy * dy;
+                    found = &it->second;
+                }
+            }
+            if (found == nullptr)
+                continue;
+            INFO("layer " << layer_idx);
+            CHECK(std::abs(z - *found) <= 0.001f);
+            ++matched;
+            if (std::abs(z) > 0.01f)
+                ++lifted;
+        }
+    }
+    INFO("matched " << matched << " of " << total);
+    CHECK(matched > 100);
+    CHECK(matched * 100 >= total * 95);
+    CHECK(lifted > 0);
 }
 
 // OD2 review: options read by prepare_infill() (bridge_over_infill(), the separated-infill bodies) must

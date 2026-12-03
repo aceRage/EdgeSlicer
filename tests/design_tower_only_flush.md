@@ -133,7 +133,7 @@ With all four colours on a layer there are 3 changes; the cheapest orders give a
 
 - **PR 1 (X1C family, behind the setting):** key + UI + planner change at Print.cpp:9050 + estimate. Tests: unit test that purge volume is 0 and tower wipe volume is the flush; gcode-gate identical with the setting off.
 - **PR 2:** A1/A1 mini (same mechanism; check the wiper passes still make sense with no flush).
-- **PR 3 (only after the owner test):** H2S/P2S, then same-nozzle changes on H2D/H2C/X2D.
+- **PR 3 (only after the owner test):** H2S/P2S, then same-nozzle changes on H2D/H2C/X2D. Built 2026-12-01 as H2S-only, experimental, with the `L0` test as its hand test (section 6).
 - **PR 4 (optional):** per-object towers, Local-Z changes, raised purge speed, template variant without the leftover extrusions.
 
 ### Decisions for the owner
@@ -154,3 +154,23 @@ With all four colours on a layer there are 3 changes; the cheapest orders give a
 - **G-code inspection (agent):** X1C cube set, 2 and 4 colours. Setting off: identical to baseline. Setting on: no `; FLUSH_START` block with `flush_length` extrusion, no `M109 S[range high]`, cut/load/`G1 E2`/wipe still present, tower `CP TOOLCHANGE WIPE` length matches matrix x multiplier, tower inside the plate, estimate footprint matches the sliced tower.
 - **Owner test print (X1C):** two-colour black/white 20 mm cube, about 20 layers, multiplier 1.0. Check: what still lands in the chute, colour bleed on the white part's first rows after each change, stringing between chute and tower, tower first-layer adhesion, real time against the same print with the setting off.
 - **H2 `L0` test (PR 3 gate):** same model on the H2S; watch whether the firmware still purges, and whether it reports an error.
+
+
+## 6. PR 3: H2S (experimental, built 2026-12-01)
+
+Owner go 2026-12-01: H2S only, experimental, before the `L0` test print (the test print is the PR's hand test).
+
+- **Code:** `flush_into_prime_tower_supported()` adds `Bambu Lab H2S`; `flush_into_prime_tower_experimental()` is true for it only. PR 1's planner path is reused unchanged: the tower purges prime + flush, and `ToolChangeResult::purge_volume` (the chute remainder) becomes `flush_length` in `GCode::append_tcr`. The tooltip adds "Experimental on the H2S: the printer firmware may still purge during load."
+- **No template edit.** `Bambu Lab H2S 0.4 nozzle template change_filament_gcode` (date 2026/01/28; the 0.2/0.6/0.8 presets inherit it) uses `flush_length` in these lines only. Rendered from the gate's 2-colour cube (CLI default matrix 280 x 0.3 = 84 mm3, raised to the 100 mm3 minimum = 41.5752 mm):
+
+| Template line | Setting off | Setting on (tower took the flush) |
+|---|---|---|
+| `M620.10 A0 F.. L[flush_length] H.. T.. P[old_filament_temp] S1` | `M620.10 A0 F498.898 L41.5752 H0.4 T240 P220 S1` | `M620.10 A0 F498.898 L0 H0.4 T240 P220 S1` |
+| `M620.10 A1 F.. L[flush_length] H.. T.. P[new_filament_temp] S1` | `M620.10 A1 F498.898 L41.5752 H0.4 T240 P220 S1` | `M620.10 A1 F498.898 L0 H0.4 T240 P220 S1` |
+| `;VG1 E..` (time-estimate comment, `{if flush_length>41.5}` picks the two-line form) | `;VG1 E41.5 F623` + `;VG1 E0.0751686 F623` | `;VG1 E0 F623` |
+| `SYNC T{ceil(flush_length / 125) * 5}` | `SYNC T5` | `SYNC T0` |
+
+  Nothing else in the macro reads `flush_length`: `M620.11` (cut / long retraction), `M620.15` (cooling before the tower), `T`, `M620.10 R`, `M628`/`M629`, `M620.13` (interface purge), `M983.3`, `M1015.4`, wipe moves all render the same (counts equal on/off in the gate and in the tests). A change the tower does not fully lay keeps the remainder in `L` (PR 1's rule); the first filament's load at the start already renders `L0` and is untouched. Checked by diffing every `M620 S..A` to `M621 S..A` block off vs on (H2S 2- and 4-colour, `L`/`;VG1`/`SYNC T` masked): the only other differences are `M73` progress lines and, in 2 of 52 / 3 of 257 blocks, the part-fan `M106 S` value the slicer carries into the block (layer-time cooling: tower layers take longer). No macro argument besides `L` changes.
+- **Other H2-family templates (not enabled):** P2S, H2D, H2D Pro, H2C and X2D flush the same way (`M620.10 A0/A1 ... L[flush_length]`), but their text is not identical: they index by `current_filament_id` / `nozzle_diameter_at_nozzle_id[...]` and carry extra `F74.8347` variants (and per-nozzle branches on the dual-nozzle models). The setting stays greyed out and does nothing on them (gate: CONFIG-ONLY with the setting on).
+- **Unproven, for the owner test:** whether the firmware still purges a fixed amount after an AMS load with `L0`, and whether `M983.3` flow calibration / `M1015.4` air-printing detection need a purged nozzle. Two tower details not exercised before: the purge now starts on a nozzle `M620.15` cooled by `filament_cooling_before_tower` and reheats during the much longer wipe; on tower-interface changes `M620.13` stays a firmware purge.
+- **D8 (large-tower warning):** not in this PR (left for PR 2).

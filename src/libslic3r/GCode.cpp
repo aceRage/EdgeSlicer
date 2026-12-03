@@ -11476,6 +11476,13 @@ void GCode::append_full_config(const Print& print, std::string& str)
         filament_values_to_tool_space(per_tool, print.full_print_config(), output_tools);
         tool_space_cfg.apply(per_tool, true);
     }
+    // Tower-only flush on the H2S (tests/design_tower_only_flush.md, PR 3): the flush volumes are written as zeros, or its
+    // firmware purges them at the chute after the load as well. Only this block changes; the moves used the real values.
+    if (print.exports_zeroed_flush_volumes()) {
+        if (tool_space_cfg.empty())
+            tool_space_cfg = print.full_print_config();
+        zero_tower_flush_keys(tool_space_cfg);
+    }
     const DynamicPrintConfig& cfg = tool_space_cfg.empty() ? print.full_print_config() : tool_space_cfg;
     std::vector<int> grouped_nozzle_map, grouped_volume_map;
     const bool       use_grouped_maps = grouping_header_maps(print, grouped_nozzle_map, grouped_volume_map);

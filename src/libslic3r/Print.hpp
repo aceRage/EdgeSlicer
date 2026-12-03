@@ -656,6 +656,9 @@ public:
     static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
+    // Per-object Auto-Drop (D6): the height of the first object layer that has slices when the object floats above the bed
+    // (its first layer is empty and its lowest point is at least AUTO_DROP_FLOATING_Z up), otherwise nothing. Needs posSlice.
+    std::optional<double>       floating_gap() const;
     bool                        has_support_material()  const { return has_support_material(m_config); }
     // Side stabilizers (Support/Stabilizers.hpp) are configured for this object. They do NOT need
     // Enable supports: they print as support-role extrusions of their own, so with supports off the
@@ -1247,6 +1250,8 @@ struct WipeTowerData
     bool                                                  final_purge_will_ram { false };
     coordf_t                                              final_purge_last_z { 0 };
     coordf_t                                              final_purge_layer_height { 0 };
+    // Edge (tests/design_tower_only_flush.md): this tower took the filament-change flush (flush_into_prime_tower).
+    bool                                                  flush_into_tower { false };
     std::vector<float>                                    used_filament;
     int                                                   number_of_toolchanges;
 
@@ -1294,6 +1299,7 @@ struct WipeTowerData
         final_purge_will_ram = false;
         final_purge_last_z = 0;
         final_purge_layer_height = 0;
+        flush_into_tower = false;
         used_filament.clear();
         number_of_toolchanges = -1;
         depth = 0.f;
@@ -1899,6 +1905,13 @@ public:
     // projects or the G-code itself. Returns true when the change invalidated an exported G-code.
     bool set_gcode_filament_prices(bool include);
     bool gcode_filament_prices() const { return m_gcode_filament_prices; }
+    // Edge (tests/design_tower_only_flush.md, PR 2 / PR 3): the plate tower took the flush on a printer whose firmware is
+    // handed the flush (flush_into_prime_tower_experimental(): H2S, A1, A1 mini). Its sliced files then carry
+    // tower_flush_zeroed_keys() as zeros (zero_tower_flush_keys()); slicing itself used the real values.
+    bool exports_zeroed_flush_volumes() const;
+    // D8: the plate tower holding the flush covers more than tower_flush_large_share() of the bed: a NON_CRITICAL warning
+    // (SlicingTowerFlushLarge) on psWipeTower. Called right after the plate tower is made.
+    void warn_if_tower_flush_large();
 
     // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
     // "post_process_after_slicing" (default on), applied by BackgroundSlicingProcess, or the CLI switch; a Print built

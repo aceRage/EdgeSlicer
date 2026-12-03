@@ -8,6 +8,7 @@
 #include <libslic3r/TriangleMesh.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginConfig.hpp>
+#include <slic3r/plugin/PluginImportApi.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
@@ -15,6 +16,7 @@
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
 
+#include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/log/trivial.hpp>
 
@@ -35,6 +37,8 @@ const std::unordered_set<std::string>& allowed_methods()
         "host.app_info",
         "host.gl_info",
         "host.plugin.storage",
+        plugin_import::k_method_downloads_dir,
+        plugin_import::k_method_import_files,
         k_method_capability_config,
         k_method_request_permissions,
         k_method_localhost_http,
@@ -148,6 +152,34 @@ HostResult handle_host_call(const HostCall& call)
             if (PluginAuditManager::instance().is_ultranet_plugins_path(boost::filesystem::path(path)))
                 return deny("plugin storage must not be the UltraNet plugins folder");
             ok.value = nlohmann::json{{"path", path}};
+            return ok;
+        }
+        if (call.method == plugin_import::k_method_downloads_dir) {
+            // <storage>/downloads, created: where a plugin is expected to save what it fetches.
+            const boost::filesystem::path dir = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key)) / "downloads";
+            boost::filesystem::create_directories(dir);
+            ok.value = nlohmann::json{{"path", dir.string()}};
+            return ok;
+        }
+        if (call.method == plugin_import::k_method_import_files) {
+            // Files in the plugin's own storage folder onto the plate (tests/design_plugin_downloads.md):
+            // checked, copied out, asked about and loaded here; the helper only names them.
+            PluginDescriptor descriptor;
+            if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
+                return deny("plugin is not registered");
+            plugin_import::ImportCall ic;
+            ic.plugin_key      = call.plugin_key;
+            ic.plugin_name     = descriptor.name;
+            ic.plugin_version  = descriptor.version;
+            ic.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key));
+            ic.args            = call.args;
+            ic.may_block_on_ui = call.may_block_on_ui;
+            ic.during_load     = call.during_load;
+            ic.cancelled       = call.cancelled;
+            const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
+            if (!outcome.ok)
+                return deny(outcome.error);
+            ok.value = outcome.value;
             return ok;
         }
         if (call.method == k_method_capability_config) {

@@ -1030,6 +1030,8 @@ InstallStateReadStatus read_install_state_status(const boost::filesystem::path& 
             // key, a "true" string, a number or any other type leaves it off.
             if (permissions.contains("full_access") && permissions["full_access"].is_boolean())
                 parsed.permissions.full_access = permissions["full_access"].get<bool>();
+            if (permissions.contains("network_public_https") && permissions["network_public_https"].is_boolean())
+                parsed.permissions.network_public_https = permissions["network_public_https"].get<bool>();
         }
 
         if (state.contains("enabled") && state["enabled"].is_boolean())
@@ -1183,6 +1185,7 @@ bool write_install_state(const boost::filesystem::path& plugin_dir, const Plugin
         {"threading", state.permissions.threading},
         {"events", state.permissions.events},
         {"full_access", state.permissions.full_access},
+        {"network_public_https", state.permissions.network_public_https},
     };
 
     nlohmann::json capabilities = nlohmann::json::array();

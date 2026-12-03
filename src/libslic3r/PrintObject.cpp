@@ -1,4 +1,5 @@
 #include "AdaptiveLayerMerge.hpp"
+#include "AutoDrop.hpp"
 #include "Exception.hpp"
 #include "Print.hpp"
 #include "DeterminismDump.hpp"
@@ -809,6 +810,19 @@ void PrintObject::infill()
         this->warn_if_first_layer_prints_nothing(*this);
         this->set_done(posInfill);
     }
+}
+
+std::optional<double> PrintObject::floating_gap() const
+{
+    if (m_layers.empty() || m_model_object == nullptr || m_model_object->instances.empty() || !m_layers.front()->lslices.empty())
+        return std::nullopt;
+    // A sliver of an object resting on the bed can leave the first layer empty too; that is not floating.
+    if (m_model_object->min_z() < AUTO_DROP_FLOATING_Z)
+        return std::nullopt;
+    for (const Layer *layer : m_layers)
+        if (!layer->lslices.empty())
+            return layer->bottom_z();
+    return std::nullopt;
 }
 
 // An object whose bed contact is narrower than the first-layer wall gets no first-layer extrusion

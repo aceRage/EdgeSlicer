@@ -14,6 +14,7 @@
 #include "OrcaApiVersion.hpp"
 #include "PluginFsUtils.hpp"
 #include "PluginHooks.hpp"
+#include "PluginImportStaging.hpp"
 #include "HostedPluginImport.hpp"
 #include "PluginAuditManager.hpp"
 #include "PluginTrust.hpp"
@@ -148,6 +149,12 @@ bool PluginManager::initialize(bool install_hooks)
     if (install_hooks) {
         plugin_hooks::install();
         m_hooks_installed = true;
+        // Plugin imports that never finished (a crash, a closed app) leave copies in staging.
+        try {
+            plugin_import::remove_staging_leftovers();
+        } catch (const std::exception& ex) {
+            BOOST_LOG_TRIVIAL(warning) << "plugin imports: staging cleanup failed: " << ex.what();
+        }
     }
 
     // Persist auto-load / capability state to each plugin's .install_state.json sidecar.
@@ -1542,6 +1549,8 @@ bool PluginManager::mutate_plugin_permissions(const std::string&              pl
         state.permissions.threading = *mutation.threading;
     if (mutation.full_access)
         state.permissions.full_access = *mutation.full_access;
+    if (mutation.network_public_https)
+        state.permissions.network_public_https = *mutation.network_public_https;
 
     if (!write_install_state(root, state)) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": Failed to write install state for " << plugin_key;

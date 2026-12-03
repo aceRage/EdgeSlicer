@@ -1288,8 +1288,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("object_prime_tower", !is_global_config && have_prime_tower &&
                                           (!config->has("prime_tower_per_object") || config->opt_bool("prime_tower_per_object")));
     // Edge (tests/design_tower_only_flush.md): the chute flush on the Type 1 tower. Shown on Bambu Lab printers with the
-    // tower on; editable only on the printers whose flush is slicer G-code (X1 / X1 Carbon / X1E / P1P / P1S), greyed
-    // elsewhere (the tooltip names the printers).
+    // tower on; editable only on the supported printers (X1 / X1 Carbon / X1E / P1P / P1S, and the A1 / A1 mini / H2S,
+    // experimental), greyed elsewhere (the tooltip names the printers and the experimental caveat).
     if (config->has("flush_into_prime_tower")) {
         const std::string printer_model = preset_bundle != nullptr ?
                                               preset_bundle->printers.get_edited_preset().config.opt_string("printer_model") :

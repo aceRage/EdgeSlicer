@@ -256,7 +256,23 @@ void ObjectDataViewModelNode::set_sinking_icon(bool enable)
     if (m_sink_enable == enable)
         return;
     m_sink_enable = enable;
-    if ((m_type & itObject) && enable)
+    update_sinking_column_icon();
+}
+
+void ObjectDataViewModelNode::set_auto_drop_off_icon(bool enable)
+{
+    if (m_auto_drop_off == enable)
+        return;
+    m_auto_drop_off = enable;
+    update_sinking_column_icon();
+}
+
+// Auto-Drop (D16): the sinking column shows Auto-Drop off first (its click turns Auto-Drop on), then sinking.
+void ObjectDataViewModelNode::update_sinking_column_icon()
+{
+    if ((m_type & itObject) && m_auto_drop_off)
+        m_sinking_icon = create_scaled_bitmap("objlist_auto_drop_off");
+    else if ((m_type & itObject) && m_sink_enable)
         m_sinking_icon = create_scaled_bitmap("objlist_sinking");
     else
         m_sinking_icon = create_scaled_bitmap("dot");
@@ -2445,6 +2461,21 @@ void ObjectDataViewModel::SetSupportPaintState(const bool painted, wxDataViewIte
         return;
 
     node->set_support_icon(painted);
+    ItemChanged(obj_item);
+}
+
+bool ObjectDataViewModel::IsAutoDropOff(wxDataViewItem &item) const
+{
+    ObjectDataViewModelNode *node = static_cast<ObjectDataViewModelNode *>(item.GetID());
+    return node != nullptr && node->m_auto_drop_off;
+}
+
+void ObjectDataViewModel::SetAutoDropOffState(const bool off, wxDataViewItem obj_item)
+{
+    ObjectDataViewModelNode *node = static_cast<ObjectDataViewModelNode *>(obj_item.GetID());
+    if (!node) return;
+
+    node->set_auto_drop_off_icon(off);
     ItemChanged(obj_item);
 }
 

@@ -32,6 +32,11 @@ public:
     bool write_json(const nlohmann::json& message, int timeout_ms, std::string& error);
     bool read_json(nlohmann::json& message, int timeout_ms, std::string& error);
 
+    // At least one byte can be read now (never blocks, never consumes).
+    bool has_pending_data() const;
+    // Wakes a read blocked on another thread (it fails); used to stop a reader thread.
+    void cancel_pending_io();
+
     // Closed-pipe / peer-gone after a successful open.
     bool peer_closed() const { return m_peer_closed; }
 

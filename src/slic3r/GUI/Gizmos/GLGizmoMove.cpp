@@ -8,6 +8,7 @@
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/CameraUtils.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -953,25 +954,24 @@ void GLGizmoMove3D::snap_commit()
         return;
     }
 
-    // Written straight to the ModelInstance rather than through GLCanvas3D::do_move(): its
-    // "fix flying instances" pass would drop an object snapped onto another one back to the bed.
-    // Same approach as the Measure gizmo's assembly fit.
-    const int object_idx   = first->object_idx();
-    const int instance_idx = first->instance_idx();
-    Model&    model        = wxGetApp().plater()->model();
+    const int object_idx = first->object_idx();
+    Model&    model      = wxGetApp().plater()->model();
     if (object_idx < 0 || object_idx >= (int) model.objects.size())
         return;
     ModelObject* model_object = model.objects[object_idx];
-    if (instance_idx < 0 || instance_idx >= (int) model_object->instances.size())
-        return;
 
+    // Auto-Drop (D14): an object snapped onto another one is lifted on purpose. Its Auto-Drop goes off in the same
+    // undo step, so do_move() and later moves keep it there. One snapped onto the bed keeps the flag.
     wxGetApp().plater()->take_snapshot(L("Snap to surface"));
-    model_object->instances[instance_idx]->set_transformation(first->get_instance_transformation());
-    model_object->invalidate_bounding_box();
-    selection.notify_instance_update(object_idx, instance_idx);
-    wxGetApp().obj_list()->update_info_items(size_t(object_idx));
-    wxGetApp().obj_list()->update_plate_values_for_items();
-    m_parent.post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_MOVED));
+    double min_z = std::numeric_limits<double>::max();
+    for (unsigned int idx : selection.get_volume_idxs()) {
+        const GLVolume* v = selection.get_volume(idx);
+        if (v != nullptr && !v->is_modifier && !v->is_wipe_tower)
+            min_z = std::min(min_z, v->transformed_convex_hull_bounding_box().min.z());
+    }
+    if (min_z != std::numeric_limits<double>::max() && min_z >= AUTO_DROP_FLOATING_Z)
+        wxGetApp().plater()->turn_off_auto_drop_after_lift(*model_object, _u8L("snap to surface"));
+    m_parent.do_move("");
 }
 
 void GLGizmoMove3D::snap_spin_in_place(double angle)
@@ -1125,7 +1125,7 @@ void GLGizmoMove3D::render_snap_to_surface_ui(ImGuiWrapper* imgui, float wrap_wi
     if (ImGui::IsItemHovered())
         imgui->tooltip(_L("Pick a face of the selected object or part, then drag it onto another object. The face stays flush "
                           "with the surface under the cursor and the selection turns to follow it. An object snapped onto another "
-                          "one is not dropped back to the bed; merge them into one object to keep them together."),
+                          "one gets Auto-Drop turned off, so it stays there when moved later."),
                        wrap_width);
     if (!m_snap_enabled)
         return;
