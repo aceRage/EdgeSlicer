@@ -3634,7 +3634,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     // different diameters slices like any mixed job, but whether its firmware accepts such a third-party slice is
     // not documented and not yet confirmed on hardware. Say so plainly instead of refusing.
     // The H2D (and H2D Pro) prints such jobs without a firmware block (owner hand test 2026-12-03), so it is not warned.
-    const bool h2d_family = boost::starts_with(m_config.printer_model.value, "Bambu Lab H2D");
+    const bool h2d_family = m_config.printer_model.value.rfind("Bambu Lab H2D", 0) == 0;
     if (this->is_BBL_printer() && ! h2d_family && ! m_objects.empty() && nozzles >= 2) {
         double first_used = -1.;
         bool   mixed_used = false;
