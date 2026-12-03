@@ -57,8 +57,8 @@ TabVisibilityPopup::TabVisibilityPopup(wxWindow*                                
         name->SetForegroundColour(row.locked ? grey : text);
         line->Add(box, 0, wxALIGN_CENTER_VERTICAL);
         line->Add(name, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
-        sizer->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(4));
-        sizer->Last()->SetBorder(FromDIP(12));
+        sizer->AddSpacer(FromDIP(4));
+        sizer->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
         m_boxes.push_back(box);
 
         if (row.locked)
