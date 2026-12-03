@@ -1602,7 +1602,8 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
             get_selected_item_indexes(obj_idx, vol_idx, item);
             if (obj_idx != -1) {
                 Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
-                (*m_objects)[obj_idx]->ensure_on_bed();
+                // Orca #16501: shift on request also when Auto-Drop is off (D10), which keeps the flag.
+                (*m_objects)[obj_idx]->ensure_on_bed(false, true);
                 cnv->reload_scene(true, true);
                 update_info_items(obj_idx);
                 notify_instance_updated(obj_idx);
@@ -7634,7 +7635,8 @@ void ObjectList::OnEditingStarted(wxDataViewEvent &event)
         Plater::TakeSnapshot snapshot(plater, "Shift objects to bed");
         int obj_idx, vol_idx;
         get_selected_item_indexes(obj_idx, vol_idx, item);
-        (*m_objects)[obj_idx]->ensure_on_bed();
+        // Orca #16501: shift on request also when Auto-Drop is off (D10), which keeps the flag.
+        (*m_objects)[obj_idx]->ensure_on_bed(false, true);
         cnv->reload_scene(true, true);
         update_info_items(obj_idx);
         notify_instance_updated(obj_idx);

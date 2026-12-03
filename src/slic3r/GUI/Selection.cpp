@@ -560,6 +560,12 @@ void Selection::drop()
     if (std::abs(min_z) < -SINKING_Z_THRESHOLD)
         return; // already on the bed, see can_drop()
     this->move_to_center(Vec3d(0, 0, -min_z));
+#if !DISABLE_INSTANCES_SYNCH
+    // Orca #16501: the instances of an object share their Z, so a dropped instance takes the others along. do_move()
+    // no longer grounds them itself when the object has Auto-Drop off.
+    if (m_mode == Instance)
+        synchronize_unselected_instances(SyncRotationType::NONE);
+#endif // !DISABLE_INSTANCES_SYNCH
     wxGetApp().plater()->get_view3D_canvas3D()->do_move(L("Move Object"));
 }
 
