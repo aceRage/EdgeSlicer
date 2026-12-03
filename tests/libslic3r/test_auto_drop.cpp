@@ -84,7 +84,7 @@ TEST_CASE("Auto-Drop: the flag survives copies", "[AutoDrop]")
     object->clone_for_cut(&cut);
     REQUIRE(cut != nullptr);
     CHECK_FALSE(cut->auto_drop);
-    delete cut;
+    model.objects.push_back(cut); // the model frees it (ModelObject's destructor is private)
 
     // A new object is born with the flag on.
     CHECK(model.add_object()->auto_drop);
