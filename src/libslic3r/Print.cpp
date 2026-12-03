@@ -4184,6 +4184,27 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 if (!validate_feature_width_vs_nozzle("support_line_width", support_filament, support_width,
                                                       support_nozzle_diameter, err_msg))
                     return {err_msg, object, tool_opt_key("support_line_width", support_filament)};
+                // Owner decision 2026-12-03: support filament matching picks the support filament per wall from the model's
+                // filaments. One whose nozzle cannot print the support layer height is named in a warning; it is not swapped
+                // for another filament.
+                if (object->config().support_filament_matching.value && object->has_support_material() &&
+                    this->uses_multiple_nozzle_diameters()) {
+                    std::vector<unsigned int> used_filaments;
+                    this->used_printing_filaments(used_filaments);
+                    for (unsigned int filament : object->object_extruders()) {
+                        const AdaptiveLayerHeightRange range = adaptive_layer_height_range_for_nozzle(m_config, filament + 1, used_filaments);
+                        if (range.max_height <= EPSILON || range.contains(layer_height))
+                            continue;
+                        // TRN %1% filament number, %2% its nozzle size, %3% support layer height, %4%-%5% that nozzle's layer height range (mm).
+                        warn(Slic3r::format(_u8L("Support filament matching can pick filament %1% for the support, but its %2% mm nozzle cannot "
+                                                 "print the %3% mm support layers (its range is %4%-%5% mm). That support may print badly. "
+                                                 "Pick the support filaments under Support filament, or use a layer height this nozzle can print."),
+                                            filament + 1, float_to_string_decimal_point(nozzle_diameter_for_filament(m_config, filament + 1)),
+                                            float_to_string_decimal_point(layer_height), float_to_string_decimal_point(range.min_height),
+                                            float_to_string_decimal_point(range.max_height)),
+                             "support_filament_matching", object);
+                    }
+                }
             }
             // Each width option is bounded against the nozzle of the filament its own FlowRole is
             // routed to (PrintRegion::extruder), the same mapping PrintRegion::flow() uses to size

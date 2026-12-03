@@ -1241,6 +1241,8 @@ struct BedSliceOptions
     bool   by_object { false };        // print by object
     bool   coarse_on_fine { false };   // a second 0.8 region (other wall count) from z 1 to 3, off the bed beside the others
     bool   floating_coarse { false };  // a 0.8 block from z 3 to 5 beside the others, held by support on the 0.8
+    bool   low_overhang { false };     // two 0.8 blocks off the bed beside the others (from z 0.2 and z 1), support on Default
+    bool   support_matching { false }; // support filament matching on
     bool   owner_eye { false };        // the owner's plate: a 10 mm 0.8 body with a 0.2 part inside it from z 5
     double eye_z { 5. };               // where the owner's 0.2 part starts
 };
@@ -1264,6 +1266,11 @@ BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
     if (opt.floating_coarse)
         cfg.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_filament", "1" },
                                      { "support_interface_filament", "1" }, { "support_on_build_plate_only", "1" } });
+    if (opt.low_overhang)
+        cfg.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_filament", "0" },
+                                     { "support_interface_filament", "0" }, { "support_on_build_plate_only", "1" } });
+    if (opt.support_matching)
+        cfg.set_deserialize_strict({ { "support_filament_matching", "1" } });
     // A first layer bed temperature that differs from the later one, so the switch shows in the G-code.
     for (const char *plate : { "hot_plate_temp", "textured_plate_temp", "cool_plate_temp", "eng_plate_temp", "supertack_plate_temp" }) {
         if (auto *later = cfg.option<ConfigOptionInts>(plate))
@@ -1339,6 +1346,16 @@ BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
             ModelVolume *floating = object->add_volume(block(10.f, 10.f, 2.f));
             floating->config.set("extruder", 1);
             place(floating, -30., 0., 3.);
+        }
+        if (opt.low_overhang) {
+            // One just above the bed, so its support contact lies on the bed inside the 0.8's slab (plate 4), and one
+            // higher up with a whole support column under it.
+            ModelVolume *low = object->add_volume(block(10.f, 10.f, 2.f));
+            low->config.set("extruder", 1);
+            place(low, -30., 0., 0.2);
+            ModelVolume *high = object->add_volume(block(10.f, 10.f, 2.f));
+            high->config.set("extruder", 1);
+            place(high, -30., 25., 1.);
         }
         finish(object, 150., 150.);
         if (opt.separate_objects)
@@ -1782,6 +1799,76 @@ TEST_CASE("Support printed by the 0.8 gets a bed slab on the walls' band tops", 
         thin += " " + std::to_string(layer);
     INFO("thin 0.8 support on layers" << thin);
     CHECK(thinnest >= 0.16 - EPSILON);
+}
+
+// Owner hand test 2026-12-03 (plate 4, H2D 0.8 + 0.2, support on Default): with nothing of the 0.2 on the bed, a support
+// contact on the bed under a low 0.8 overhang printed with the 0.8 at the 0.1 mm first layer, and the tower's first layer
+// with it. Owner rule: the fine nozzle's first layer governs the whole first layer only when it prints something there;
+// otherwise the bed-reaching support is folded into the 0.8's slab.
+TEST_CASE("Support on Default with no fine nozzle on the bed folds into the 0.8's bed slab: nothing at 0.1 by the 0.8",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    BedSliceOptions opt;
+    opt.low_overhang = true;
+    opt.tower        = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_default_support"));
+    bool   first_layer_08 = false;
+    bool   support_08     = false;
+    double thinnest       = 1.;
+    for (const SlabMove &mv : slab_moves(slice.gcode))
+        if (mv.layer == 0 && mv.tool == 0) {
+            first_layer_08 = true;
+            thinnest       = std::min(thinnest, mv.height);
+            if (! mv.tower && mv.feature.find("Support") != std::string::npos)
+                support_08 = true;
+        }
+    REQUIRE(first_layer_08);
+    // The support column under the higher block reaches the bed and prints in the slab.
+    CHECK(support_08);
+    // Nothing the 0.8 prints on the first layer, tower and support included, is thinner than its range.
+    CHECK(thinnest >= 0.3 - EPSILON);
+}
+
+TEST_CASE("Support on Default with the 0.2 on the bed: the whole first layer is the 0.2's 0.1 mm layer, tower included",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    BedSliceOptions opt;
+    opt.low_overhang = true;
+    opt.tower        = true;
+    opt.fine_on_bed  = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_fine_first_layer_default_support"));
+    bool   fine_on_first = false;
+    bool   tower_first   = false;
+    double thickest      = 0.;
+    for (const SlabMove &mv : slab_moves(slice.gcode))
+        if (mv.layer == 0) {
+            fine_on_first |= mv.tool == 1;
+            tower_first   |= mv.tower;
+            thickest       = std::max(thickest, mv.height);
+        }
+    REQUIRE(fine_on_first);
+    CHECK(tower_first);
+    CHECK(thickest <= slice.first_layer + EPSILON);
+}
+
+// Owner decision 2026-12-03: support filament matching keeps its pick; a matched filament whose nozzle cannot print the
+// support layers is named in a warning, with no automatic fallback.
+TEST_CASE("Support filament matching on a 0.1 mm plate names the 0.8's filament it can pick", "[AdaptiveLayerMerge][Support]")
+{
+    BedSliceOptions opt;
+    opt.low_overhang     = true;
+    opt.support_matching = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    bool named_08 = false, named_02 = false;
+    for (const std::string &w : slice.warnings)
+        if (w.find("Support filament matching") != std::string::npos) {
+            named_08 |= w.find("filament 1 for") != std::string::npos;
+            named_02 |= w.find("filament 2 for") != std::string::npos;
+        }
+    CHECK(named_08);
+    CHECK_FALSE(named_02);
 }
 
 TEST_CASE("By object: the all-slab object prints its slab and its brim", "[AdaptiveLayerMerge][FirstLayer][GCode]")

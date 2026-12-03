@@ -717,6 +717,132 @@ void merge_support_layers_multi_diameter(
         return true;
     };
 
+    auto fold_bed_slab_support = [&]() {
+        if (! support_bed_slab || slicing_params.has_raft())
+            return;
+        const SupportMergePlan::Slab *bed_slab = nullptr;
+        for (const SupportMergePlan::Slab &slab : plan.slabs)
+            if (slab.bottom_idx == 0 && slab.top_idx > 0) {
+                bed_slab = &slab;
+                break;
+            }
+        if (bed_slab == nullptr)
+            return;
+        // Owner rule 2026-12-03: when a nozzle that can print the plate's first layer height prints anything on the first
+        // layer (any object's part on the bed, and with it its brim and skirt), that first layer governs the whole layer:
+        // support stays on it at that height. Only a plate whose first layer has no such nozzle folds it into the slab.
+        {
+            const Print *print = object.print();
+            std::vector<unsigned int> used_filaments;
+            print->used_printing_filaments(used_filaments);
+            for (const PrintObject *other : print->objects()) {
+                if (other->layers().empty())
+                    continue;
+                const Layer *first = other->layers().front();
+                for (const LayerRegion *layerm : first->regions()) {
+                    if (layerm->slices.empty())
+                        continue;
+                    const PrintRegionConfig &region_config = layerm->region().config();
+                    for (int filament : { region_config.wall_filament.value, region_config.sparse_infill_filament.value,
+                                          region_config.solid_infill_filament.value })
+                        if (filament > 0 && nozzle_diameter_for_filament(print->config(), (unsigned int) filament) > EPSILON &&
+                            adaptive_layer_height_range_for_nozzle(print->config(), (unsigned int) filament, used_filaments)
+                                .contains(first->height))
+                            return;
+                }
+            }
+        }
+        const coordf_t slab_top_z = bed_slab->top_z;
+        const coordf_t slab_bottom_z = 0.;
+        const coordf_t slab_height = slab_top_z - slab_bottom_z;
+
+        // A level some nozzle there can print at its own height stays where it is (a 0.2 part on the bed keeps it).
+        auto printable_in_place = [&plan](const SupportGeneratorLayer &layer, bool interface) {
+            const std::vector<SupportMergePlan::Candidate> candidates = interface ?
+                interface_candidates_for_slab(plan, layer.print_z, layer.height) : plan.candidates_for_slab(layer.print_z, layer.height);
+            for (const SupportMergePlan::Candidate &candidate : candidates)
+                if (candidate.window.contains(layer.height) ||
+                    std::abs(plan.fixed_band_height_at(candidate, layer.print_z) - layer.height) < EPSILON)
+                    return true;
+            return false;
+        };
+        auto slab_candidate = [&plan, bed_slab, slab_top_z, slab_height](bool interface) {
+            SupportMergePlan::Candidate candidate = interface ? plan.finest_interface_for_slab(slab_top_z, slab_height) :
+                                                                plan.coarsest_for_slab(slab_top_z, slab_height);
+            if (! candidate.valid())
+                for (const SupportMergePlan::Candidate &c : plan.candidates_per_layer[bed_slab->top_idx])
+                    if (c.filament_id == bed_slab->filament_id)
+                        candidate = c;
+            return candidate;
+        };
+
+        int slab_level = -1;
+        for (int i = 0; i < int(levels.size()); ++ i)
+            if (std::abs(levels[i].print_z - slab_top_z) < EPSILON)
+                slab_level = i;
+        const Polygons clearance = object_clearance(slab_bottom_z, slab_top_z);
+        const Polygons gap_zone  = top_gap_zone(slab_top_z);
+
+        // Interface kinds first, so the base folded after them can be kept out of the interface slab.
+        static constexpr int fold_order[] { smaTopContact, smaInterface, smaBottomContact, smaBaseInterface, smaIntermediate };
+        Polygons interface_area;
+        for (int array_id : fold_order) {
+            const bool interface = array_id != smaIntermediate && array_id != smaBaseInterface;
+            SupportGeneratorLayer *target = slab_level < 0 ? nullptr : layer_of(levels[slab_level], array_id);
+            bool folded = false;
+            for (int i = 0; i < int(levels.size()) && levels[i].print_z < slab_top_z - EPSILON; ++ i) {
+                if (levels[i].has_raft)
+                    continue;
+                SupportGeneratorLayer *layer = layer_of(levels[i], array_id);
+                if (layer == nullptr || layer->polygons.empty() || ! layer->interlock_parts.empty() || layer == target)
+                    continue;
+                if (printable_in_place(*layer, interface))
+                    continue;
+                if (! gap_zone.empty())
+                    layer->polygons = diff(layer->polygons, gap_zone);
+                if (target == nullptr) {
+                    // Nothing of this kind at the slab top yet: the lowest folded layer is lifted there.
+                    target = layer;
+                } else {
+                    target->merge(std::move(*layer));
+                    (*arrays[array_id])[levels[i].layer_idx[array_id]] = nullptr;
+                }
+                levels[i].layer_idx[array_id] = -1;
+                folded = true;
+            }
+            if (! folded)
+                continue;
+            target->print_z  = slab_top_z;
+            target->bottom_z = slab_bottom_z;
+            target->height   = slab_height;
+            target->bridging = false;
+            if (! clearance.empty())
+                target->polygons = diff(target->polygons, clearance);
+            if (! interface && ! interface_area.empty())
+                target->polygons = diff(target->polygons, interface_area);
+            if (target->polygons.empty()) {
+                // All of it lay under the object, which prints that height as part of its own slab.
+                std::replace((*arrays[array_id]).begin(), (*arrays[array_id]).end(), target, (SupportGeneratorLayer *) nullptr);
+                if (slab_level >= 0)
+                    levels[slab_level].layer_idx[array_id] = -1;
+                continue;
+            }
+            if (interface)
+                polygons_append(interface_area, target->polygons);
+            const SupportMergePlan::Candidate candidate = slab_candidate(interface);
+            if (interface) {
+                if (candidate.valid())
+                    planned_interface_filaments[slab_top_z] = candidate;
+                coordf_t &planned_height = planned_interface_heights[slab_top_z];
+                planned_height = std::max(planned_height, slab_height);
+            } else {
+                if (candidate.valid())
+                    planned_filaments[slab_top_z] = candidate;
+                planned_base_heights[slab_top_z] = slab_height;
+            }
+        }
+    };
+
     for (int top = int(levels.size()) - 1; top >= 0; -- top) {
         SupportGeneratorLayer *interface_top = first_top_interface(levels[top]);
         if (interface_top == nullptr || levels[top].frozen)
@@ -973,7 +1099,17 @@ void merge_support_layers_multi_diameter(
         }
     }
 
+    // Owner decision 2026-12-03 (thicken): a coarse nozzle's bed slab prints everything up to its top as one bead, so
+    // support left below that top on a height no nozzle there can print - an interface column reaching the bed under a
+    // low overhang, the base kept fine under it - is folded into the slab. Without this the 0.8 laid it at the plate's
+    // 0.1 mm first layer, and the prime tower's first layer followed.
+    fold_bed_slab_support();
+
     compact_arrays();
+    // Folding lifts a layer to the slab top, past layers of its array that stay on the fine grid.
+    for (int array_id = 0; array_id < smaCount; ++ array_id)
+        std::stable_sort(arrays[array_id]->begin(), arrays[array_id]->end(),
+            [](const SupportGeneratorLayer *lhs, const SupportGeneratorLayer *rhs) { return lhs->print_z < rhs->print_z; });
 }
 
 void apply_support_merge_result(PrintObject &object, const SupportMergeResult &result)
