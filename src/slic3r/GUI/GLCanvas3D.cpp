@@ -7507,7 +7507,10 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
                 // Done here, after the snapshot is taken, so that undo reverts it.
                 const Transform3d change = instance->get_transformation().get_matrix_no_offset().inverse() *
                                            v->get_instance_transformation().get_matrix_no_offset();
-                if (instance->is_assemble_initialized() && !change.isApprox(Transform3d::Identity()))
+                // Edge: only on the plate canvas, where the GLVolume holds the plate pose. The assembly view has no scale
+                // tool today; if it ever calls do_scale(), its GLVolumes hold the assembly pose and this would apply twice.
+                if (m_canvas_type != ECanvasType::CanvasAssembleView && instance->is_assemble_initialized() &&
+                    !change.isApprox(Transform3d::Identity()))
                     instance->set_assemble_from_transform(instance->get_assemble_transformation().get_matrix() * change);
                 instance->set_transformation(v->get_instance_transformation());
             }
