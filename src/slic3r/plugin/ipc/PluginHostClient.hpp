@@ -113,8 +113,9 @@ public:
     // opened it (`generation`, HostCall::helper_generation of the call that made the window).
     // kind: k_ui_kind_message / _submit / _close / _click. Fire-and-forget like lifecycle events:
     // returns at once on any thread, never throws. At most k_max_ui_event_queue wait per plugin
-    // (the oldest page message goes first). Never starts a helper: events for a helper that is
-    // gone are dropped and its windows closed.
+    // (the oldest page message goes first). Never starts a helper for a window: events for a
+    // helper that is gone are dropped and its windows closed. k_ui_kind_page (a plugin page tab's
+    // message, generation 0) goes to whichever helper the plugin has, started if needed.
     struct UiEvent
     {
         std::uint64_t  generation{0};

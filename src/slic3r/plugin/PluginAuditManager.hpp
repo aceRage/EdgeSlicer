@@ -190,6 +190,10 @@ public:
     // and other scoped roots, its write pin and its saved fs_readwrite grants) is denied with
     // hosted_write_outside_storage_reason(), matching what the helper's OS sandbox allows.
     AuditDecision check_hosted_path_access(const boost::filesystem::path& candidate, bool is_write);
+    // Open shim (host.open.path / reveal): the current plugin's saved fs_read or fs_readwrite
+    // grant covers `path` and it is not a denied path. EdgeSlicer's own allowed roots (data_dir(),
+    // the plugin's storage folder) do not count here.
+    bool saved_grant_covers_path(const boost::filesystem::path& path) const;
     // The PermissionError reason of that denial; it names orca.host.plugin.storage().
     static const std::string& hosted_write_outside_storage_reason();
 
