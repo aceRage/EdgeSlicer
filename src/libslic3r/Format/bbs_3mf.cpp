@@ -9851,8 +9851,12 @@ static void add_texture_displacement(std::stringstream &stream, const ModelVolum
             if (obj != nullptr) {
                 // Output of instances count added because of github #3435, currently not used by PrusaSlicer
                 //stream << "  <"  << OBJECT_TAG << " " << ID_ATTR << "=\"" << obj_metadata.first << "\" " << INSTANCESCOUNT_ATTR << "=\"" << obj->instances.size() << "\">\n";
-                stream << "  <" << OBJECT_TAG << " " << ID_ATTR << "=\"" << object_data.object_id
-                       << "\" " << AUTO_DROP_ATTR << "=\"" << obj->auto_drop << "\">\n";
+                // EdgeSlicer (D4): auto_drop is written only when it is off. A missing attribute reads as on
+                // (here and in Orca), so a project that never turns it off stays byte-identical.
+                stream << "  <" << OBJECT_TAG << " " << ID_ATTR << "=\"" << object_data.object_id;
+                if (!obj->auto_drop)
+                    stream << "\" " << AUTO_DROP_ATTR << "=\"0";
+                stream << "\">\n";
 
                 // stores object's name
                 if (!obj->name.empty())

@@ -3321,3 +3321,59 @@ TEST_CASE("Auto-Drop: a project in the Orca 2.4.x layout keeps auto drop off fro
     REQUIRE(model.objects.size() == 1);
     CHECK_FALSE(model.objects.front()->auto_drop);
 }
+
+TEST_CASE("Auto-Drop: the flag round-trips and is written only when off", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_round_trip.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {true, false}, 5.);
+
+    // D4: the attribute is written for the object that has it off, and only for that one.
+    const std::string settings = extract_zip_entry(path, "Metadata/model_settings.config");
+    REQUIRE_FALSE(settings.empty());
+    size_t count = 0;
+    for (size_t pos = settings.find("auto_drop="); pos != std::string::npos; pos = settings.find("auto_drop=", pos + 1))
+        ++count;
+    CHECK(count == 1);
+    CHECK(settings.find("auto_drop=\"0\"") != std::string::npos);
+    CHECK(settings.find("auto_drop=\"1\"") == std::string::npos);
+    // Never on the build items, which Orca 2.4.0-2.4.2 used.
+    CHECK(extract_zip_entry(path, "3D/3dmodel.model").find("auto_drop") == std::string::npos);
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK_FALSE(model.objects[1]->auto_drop);
+    // The loader itself moves nothing: the lifted cubes keep their Z.
+    CHECK_THAT(model.objects[1]->instance_bounding_box(0).min.z(), Catch::Matchers::WithinAbs(5., 1e-6));
+}
+
+TEST_CASE("Auto-Drop: a project with every flag on has no auto_drop attribute", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_all_on.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {true, true});
+    CHECK(extract_zip_entry(path, "Metadata/model_settings.config").find("auto_drop") == std::string::npos);
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK(model.objects[1]->auto_drop);
+}
+
+TEST_CASE("Auto-Drop: Orca's always-written auto_drop=\"1\" reads as on, \"0\" as off", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_orca_layout.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {false, false});
+    // Orca writes the attribute on every object; make the first one an explicit "1".
+    REQUIRE(replace_in_3mf_entry(path, "model_settings.config", " auto_drop=\"0\"", " auto_drop=\"1\""));
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK_FALSE(model.objects[1]->auto_drop);
+}
