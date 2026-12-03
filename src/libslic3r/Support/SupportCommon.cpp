@@ -2647,6 +2647,10 @@ void generate_support_toolpaths(
                     filler->angle = Geometry::deg2rad(float(config.support_angle.value + 90.));
                     density = float(config.raft_first_layer_density.value * 0.01);
                     flow = support_params.first_layer_flow;
+                    // Mixed first slab (D3): a base merged into a nozzle's bed slab is as high as that slab, not the
+                    // plate's first layer. A plain first layer keeps its height, so nothing else changes.
+                    if (base_layer.layer->height > flow.height() + EPSILON)
+                        flow = flow.with_height(float(base_layer.layer->height));
                     // use the proper spacing for first layer as we don't need to align
                     // its pattern to the other layers
                     //FIXME When paralellizing, each thread shall have its own copy of the fillers.
