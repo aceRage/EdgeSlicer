@@ -326,6 +326,12 @@ struct NozzleProcessCandidate
 // The automatic choice: system presets first, then the plate's quality word ("Standard", "Strength"...), then the layer
 // height nearest the plate's, then "Standard", then by name. Empty when there is no candidate.
 std::string pick_nozzle_process(std::vector<NozzleProcessCandidate> candidates, double plate_layer_height, const std::string &plate_name);
+// Owner hand test 2026-12-03: the process that replaces one made for another nozzle size (a project saved with a 0.4 process
+// on the Plate of a mixed 0.8 + 0.2 H2D). `candidates` fit the nozzle. The one with the old process's layer height, a user
+// preset before a system one (then by name); else `default_name` (the nozzle's printer variant's default process) when it is a
+// candidate; else the automatic choice (pick_nozzle_process). Empty when there is no candidate.
+std::string choose_process_replacement(const std::vector<NozzleProcessCandidate> &candidates, double layer_height,
+                                       const std::string &default_name);
 
 // Writes nozzle_region_values of a full config: for each filament the region settings of its tool's process (nullptr = the
 // plate's) for every region key some tool's process sets differently from the plate; empty when none does. Called by

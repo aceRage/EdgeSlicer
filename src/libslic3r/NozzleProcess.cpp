@@ -1912,6 +1912,24 @@ std::string pick_nozzle_process(std::vector<NozzleProcessCandidate> candidates, 
         ->name;
 }
 
+std::string choose_process_replacement(const std::vector<NozzleProcessCandidate> &candidates, double layer_height,
+                                       const std::string &default_name)
+{
+    const NozzleProcessCandidate *best = nullptr;
+    for (const NozzleProcessCandidate &c : candidates) {
+        if (std::abs(c.layer_height - layer_height) > 0.0005)
+            continue;
+        if (best == nullptr || std::make_tuple(c.system ? 1 : 0, c.name) < std::make_tuple(best->system ? 1 : 0, best->name))
+            best = &c;
+    }
+    if (best != nullptr)
+        return best->name;
+    if (!default_name.empty() &&
+        std::any_of(candidates.begin(), candidates.end(), [&default_name](const NozzleProcessCandidate &c) { return c.name == default_name; }))
+        return default_name;
+    return pick_nozzle_process(candidates, layer_height, std::string());
+}
+
 bool fill_nozzle_region_values(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &sources,
                                const std::vector<const DynamicPrintConfig *> *filament_sources)
 {
