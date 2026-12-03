@@ -11,6 +11,7 @@
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -207,4 +208,194 @@ TEST_CASE("Filament shrinkage applies to a model painted all over with a filamen
     print.set_status_silent();
     print.process();
     CHECK_THAT(middle_layer_width(print), Catch::Matchers::WithinAbs(applied ? 20. * 100. / 90. : 20., 0.01));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Edge regression tests: what the painted-all-over shortcut changes, and what it leaves as it was.
+
+namespace {
+
+// MixedFilamentManager's auto-generated pairs are a process-wide switch: off for a test, restored after it.
+struct PaintedVaseAutoGenerateOff
+{
+    bool saved { MixedFilamentManager::auto_generate_enabled() };
+    PaintedVaseAutoGenerateOff() { MixedFilamentManager::set_auto_generate_enabled(false); }
+    ~PaintedVaseAutoGenerateOff() { MixedFilamentManager::set_auto_generate_enabled(saved); }
+};
+
+enum class Paint { None, Half, AllOverFilament2, AllOverFilaments2And3, AllOverMixedSlot };
+
+const char *paint_name(Paint paint)
+{
+    switch (paint) {
+    case Paint::None:                  return "unpainted";
+    case Paint::Half:                  return "half painted with filament 2";
+    case Paint::AllOverFilament2:      return "painted all over with filament 2";
+    case Paint::AllOverFilaments2And3: return "painted all over with filaments 2 and 3";
+    case Paint::AllOverMixedSlot:      return "painted all over with mixed slot 4";
+    }
+    return "";
+}
+
+// Three filaments on one nozzle; filament 4 is a mixed slot of filaments 2 and 3.
+DynamicPrintConfig painted_vase_config(const std::string &shrink, std::initializer_list<ConfigBase::SetDeserializeItem> extra)
+{
+    auto config = multifilament_config(3, {
+        { "filament_shrink",         shrink },
+        { "enable_prime_tower",      0 },
+        { "skirt_loops",             0 },
+        { "brim_type",               "no_brim" },
+        { "gcode_comments",          1 },
+        { "layer_change_gcode",      "G92 E0" },
+        { "xy_contour_compensation", 0. },
+    });
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(2, 3, 50, { "#FF0000", "#00FF00", "#0000FF" });
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.set_deserialize_strict(extra);
+    return config;
+}
+
+// A 20 mm cube painted as told; init_print() assigns the part filament 1. The caller applies the model again.
+ModelVolume &painted_cube(Print &print, Model &model, const DynamicPrintConfig &config, Paint paint_kind)
+{
+    Test::init_print({ TriangleMesh(make_cube(20., 20., 20.)) }, print, model, config);
+    ModelVolume &volume = *model.objects.front()->volumes.front();
+    const int    all    = facet_count(volume);
+    switch (paint_kind) {
+    case Paint::None:                  break;
+    case Paint::Half:                  paint(volume, all / 2, EnforcerBlockerType::Extruder2); break;
+    case Paint::AllOverFilament2:      paint(volume, all, EnforcerBlockerType::Extruder2); break;
+    case Paint::AllOverFilaments2And3: paint(volume, all / 2, EnforcerBlockerType::Extruder2, EnforcerBlockerType::Extruder3); break;
+    case Paint::AllOverMixedSlot:      paint(volume, all, EnforcerBlockerType::Extruder4); break;
+    }
+    CHECK(volume.is_mm_painted_everywhere() == (paint_kind != Paint::None && paint_kind != Paint::Half));
+    return volume;
+}
+
+// The print's mixed slot 4 (0-based 3) is filaments 2 and 3 (0-based 1 and 2).
+void require_mixed_slot_is_2_and_3(const Print &print)
+{
+    std::vector<unsigned int> ids { 3 };
+    print.mixed_filament_manager().expand_0based_extruder_ids(ids, 3);
+    REQUIRE(ids == std::vector<unsigned int>{ 1, 2 });
+}
+
+} // namespace
+
+TEST_CASE("Spiral vase accepts a painted model only when it prints one physical filament", "[EdgePaintedVase]")
+{
+    const PaintedVaseAutoGenerateOff auto_generate_off;
+    struct Case { Paint paint; bool accepted; int tool; };
+    const Case cases[] = {
+        { Paint::None,                  true,  0 },  // as before: the part's own filament
+        { Paint::Half,                  false, -1 }, // as before: own filament + filament 2
+        { Paint::AllOverFilament2,      true,  1 },  // new: the own filament never prints
+        { Paint::AllOverFilaments2And3, false, -1 }, // as before: two painted filaments
+        { Paint::AllOverMixedSlot,      false, -1 }, // the mixed slot prints filaments 2 and 3
+    };
+    for (const Case &c : cases) {
+        DYNAMIC_SECTION(paint_name(c.paint))
+        {
+            const auto config = painted_vase_config("100%,100%,100%", { { "spiral_mode", 1 } });
+            Print print;
+            Model model;
+            painted_cube(print, model, config, c.paint);
+            print.apply(model, config);
+            require_mixed_slot_is_2_and_3(print);
+            const std::string error = print.validate().string;
+            INFO(error);
+            if (c.accepted) {
+                REQUIRE(error.empty());
+                const ObjectTools tools = object_tools(Test::gcode(print), config);
+                CHECK(tools.walls == std::set<int>{ c.tool });
+                CHECK(tools.all == std::set<int>{ c.tool });
+            } else
+                CHECK(refused_for_materials(error));
+        }
+    }
+}
+
+TEST_CASE("Spiral vase still refuses a painted-all-over model with a filament the paint does not take", "[EdgePaintedVase]")
+{
+    // An outer wall filament of the part's own keeps the outer wall, which is the vase, on filament 1.
+    const PaintedVaseAutoGenerateOff auto_generate_off;
+    const auto config = painted_vase_config("100%,100%,100%", { { "spiral_mode", 1 } });
+    Print print;
+    Model model;
+    ModelVolume &volume = painted_cube(print, model, config, Paint::AllOverFilament2);
+    volume.config.set("outer_wall_filament", 1);
+    print.apply(model, config);
+    const std::string error = print.validate().string;
+    INFO(error);
+    CHECK(refused_for_materials(error));
+}
+
+TEST_CASE("Spiral vase accepts a painted-all-over model with an interlocking depth but no paint depth bound", "[EdgePaintedVase]")
+{
+    // Edge keeps interlocking off while the paint depth is unlimited, so this is no band (upstream refuses it).
+    const PaintedVaseAutoGenerateOff auto_generate_off;
+    const auto config = painted_vase_config("100%,100%,100%", { { "spiral_mode", 1 }, { "mmu_segmented_region_interlocking_depth", 1. } });
+    Print print;
+    Model model;
+    painted_cube(print, model, config, Paint::AllOverFilament2);
+    print.apply(model, config);
+    const std::string error = print.validate().string;
+    INFO(error);
+    REQUIRE(error.empty());
+    const ObjectTools tools = object_tools(Test::gcode(print), config);
+    CHECK(tools.all == std::set<int>{ 1 });
+}
+
+TEST_CASE("Filament shrinkage of painted models follows the physical filaments they print", "[EdgePaintedVase]")
+{
+    const PaintedVaseAutoGenerateOff auto_generate_off;
+    // applied: the shrinkage percentage used, 0 for the "will not be used" mismatch.
+    struct Case { Paint paint; const char *shrink; double applied; };
+    const Case cases[] = {
+        { Paint::None,                  "100%,90%,90%", 100. }, // as before: filament 1 only
+        { Paint::Half,                  "100%,90%,90%", 0. },   // as before: filaments 1 and 2 differ
+        { Paint::AllOverFilament2,      "100%,90%,90%", 90. },  // new: filament 2 only
+        { Paint::AllOverFilaments2And3, "100%,90%,95%", 0. },   // as before: filaments 2 and 3 differ
+        { Paint::AllOverFilaments2And3, "100%,90%,90%", 90. },  // upstream rule: 2 and 3 agree, 1 never prints
+        { Paint::AllOverMixedSlot,      "100%,90%,95%", 0. },   // the slot's components differ
+        { Paint::AllOverMixedSlot,      "100%,90%,90%", 90. },  // the slot's components agree
+    };
+    for (const Case &c : cases) {
+        DYNAMIC_SECTION(paint_name(c.paint) << ", shrinkage " << c.shrink)
+        {
+            const auto config = painted_vase_config(c.shrink, {});
+            Print print;
+            Model model;
+            painted_cube(print, model, config, c.paint);
+            print.apply(model, config);
+            require_mixed_slot_is_2_and_3(print);
+            std::vector<StringObjectException> warnings;
+            const std::string error = print.validate(&warnings).string;
+            INFO(error);
+            REQUIRE(error.empty());
+            CHECK(has_shrinkage_mismatch_warning(warnings) == (c.applied == 0.));
+            print.set_status_silent();
+            print.process();
+            CHECK_THAT(middle_layer_width(print), Catch::Matchers::WithinAbs(c.applied > 0. ? 20. * 100. / c.applied : 20., 0.01));
+        }
+    }
+}
+
+TEST_CASE("Filament shrinkage of a painted-all-over model keeps an explicit sparse infill filament", "[EdgePaintedVase]")
+{
+    // The part's own sparse infill filament 1 outranks the paint (Orca #17314), so filaments 1 and 2 both print.
+    const PaintedVaseAutoGenerateOff auto_generate_off;
+    const auto config = painted_vase_config("100%,90%,90%", {});
+    Print print;
+    Model model;
+    ModelVolume &volume = painted_cube(print, model, config, Paint::AllOverFilament2);
+    volume.config.set("sparse_infill_filament", 1);
+    print.apply(model, config);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string.empty());
+    CHECK(has_shrinkage_mismatch_warning(warnings));
+    print.set_status_silent();
+    print.process();
+    CHECK_THAT(middle_layer_width(print), Catch::Matchers::WithinAbs(20., 0.01));
 }
