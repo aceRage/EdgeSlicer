@@ -781,8 +781,14 @@ TEST_CASE("The first layer is raised only when the finest nozzle stays off the b
     MixedPlateBedFirstLayer both = bed(0., false);
     CHECK_FALSE(both.raised());
     CHECK(both.thin_nozzle == 0.);
-    // Support on Default prints with an unknown nozzle: left alone.
-    CHECK_FALSE(bed(5., true).raised());
+    // Owner hand test 2026-12-03 (plate 4): support on Default prints its first layer with a nozzle already on the bed,
+    // so a 0.8-only bed is still raised to the 0.8's first layer (not an empty 0.1 layer under a slab).
+    MixedPlateBedFirstLayer with_support = bed(5., true);
+    REQUIRE(with_support.raised());
+    CHECK(with_support.height == Approx(0.4));
+    CHECK(with_support.filament_id == 1);
+    // With the 0.2 on the bed too, Default support changes nothing: not raised.
+    CHECK_FALSE(bed(0., true).raised());
 }
 
 TEST_CASE("A bed region mixing the 0.8 with the 0.2 keeps the thin first layer warning", "[AdaptiveLayerMerge][FirstLayer]")

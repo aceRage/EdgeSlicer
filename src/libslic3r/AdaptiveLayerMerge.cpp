@@ -727,16 +727,21 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
             if (opt != nullptr && opt->getFloat() > EPSILON)
                 object_layer_heights.emplace_back(opt->getFloat());
         }
-        // Support and raft rest on the bed. On Default (0) they print with whatever tool is active, which is not known here.
-        if (support_on(*object, "enable_support") || support_on(*object, "raft_layers")) {
+        // Support and raft rest on the bed. On Default (0) they print with whatever tool is active. A raft's is not known
+        // here. Support on Default (no raft) prints its first layer with a tool already on that layer (ToolOrdering's
+        // "don't care" joins a neighbour), so it adds no nozzle to the bed: the bed nozzles of the parts decide (owner hand
+        // test 2026-12-03, plate 4: Default support kept a 0.8-only bed at the 0.2's 0.1 first layer, left empty).
+        const bool raft = support_on(*object, "raft_layers");
+        if (support_on(*object, "enable_support") || raft) {
             for (const char *key : { "support_filament", "support_interface_filament" }) {
                 const ConfigOption *opt = object->config.option(key);
                 if (opt == nullptr)
                     opt = global.option(key);
                 const int value = opt != nullptr ? opt->getInt() : 0;
-                if (value <= 0)
-                    unknown = true;
-                else
+                if (value <= 0) {
+                    if (raft)
+                        unknown = true;
+                } else
                     uses.push_back({ { value }, 0. });
             }
         }
