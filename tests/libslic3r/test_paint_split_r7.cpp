@@ -89,9 +89,10 @@ std::ostream& operator<<(std::ostream& os, const R7Wall& w)
     return os;
 }
 
-// `skip` (optional): triangles whose normal is within 45 degrees of +-skip are left out of the dihedral and the fit (a
-// prism's flat floor, so the designed wall-to-floor edge does not count as roughness). The seam always uses every one.
-R7Wall r7_wall(const indexed_triangle_set& face, const Vec3d* skip = nullptr)
+// `walls_along` (optional, a projected claim's patch directions): only triangles parallel to one of them (the ruled walls,
+// |n.d| under 0.25) count in the dihedral and the fit, so the floor behind the skin and the designed wall-to-floor edge
+// do not count as roughness. The seam always uses every one.
+R7Wall r7_wall(const indexed_triangle_set& face, const std::vector<Vec3d>* walls_along = nullptr)
 {
     R7Wall out;
     const size_t nf = face.indices.size();
@@ -105,7 +106,8 @@ R7Wall r7_wall(const indexed_triangle_set& face, const Vec3d* skip = nullptr)
         const Vec3d    c = (face.vertices[t[1]] - face.vertices[t[0]]).cast<double>().cross((face.vertices[t[2]] - face.vertices[t[0]]).cast<double>());
         a[f]             = 0.5 * c.norm();
         n[f]             = a[f] > 1e-14 ? Vec3d(c.normalized()) : Vec3d::Zero();
-        if (skip != nullptr && std::abs(n[f].dot(*skip)) > 0.7071)
+        if (walls_along != nullptr && !walls_along->empty() &&
+            std::none_of(walls_along->begin(), walls_along->end(), [&](const Vec3d& d) { return std::abs(n[f].dot(d)) < 0.25; }))
             keep[f] = 0;
         out.area += a[f];
     }
@@ -347,39 +349,50 @@ TEST_CASE("Paint split R7: the projected badge is a straight-walled closed piece
     r7_require_closed(m.pieces[0]);
     r7_require_closed(m.body);
     CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
-    // The floor is 2 mm behind the deepest painted point along the direction:
-    // measured along the direction the prism used (the mean normal of a staircase cap is not exactly the axis).
-    const Vec3d dir     = claim.stats.proj_dir;
-    double      sel_max = -std::numeric_limits<double>::max(), piece_max = -std::numeric_limits<double>::max();
-    for (size_t f = 0; f < b.region.surface.indices.size(); ++f)
-        if (b.region.facet_comp[f] == 0)
-            for (int k = 0; k < 3; ++k)
-                sel_max = std::max(sel_max, b.region.surface.vertices[b.region.surface.indices[f][k]].cast<double>().dot(dir));
+    CHECK(claim.stats.proj_patches == 1);
+    CHECK_FALSE(claim.stats.proj_fallback);
+    // R7b: the piece reaches 2 mm behind its own skin along the direction, at every point (not 2 mm behind the
+    // deepest painted point, which on this cap would be 8 mm behind its centre).
+    const Vec3d dir = claim.stats.proj_dir;
+    auto behind = [&dir](const Vec3f& pf) {
+        const Vec3d  p = pf.cast<double>();
+        const Vec3d  q = p - p.dot(dir) * dir;
+        const double r = std::sqrt(std::max(0., 15. * 15. - q.squaredNorm()));
+        return p.dot(dir) + r; // the skin's first hit along dir is at -r
+    };
+    double deepest = 0.;
     for (const Vec3f& p : m.pieces[0].vertices)
-        piece_max = std::max(piece_max, p.cast<double>().dot(dir));
-    CHECK_THAT(piece_max, WithinAbs(sel_max + 2., 1e-3));
+        deepest = std::max(deepest, behind(p));
+    CHECK(deepest < 2.15);
+    CHECK(deepest > 1.85);
 
-    // The walls run along the direction (draft 0): every cut face is either parallel to it or the flat floor.
+    // The walls run along the direction (draft 0); the rest of the cut is the floor, 2 mm behind the skin.
     const indexed_triangle_set walls = r7_walls(b.mesh, claim);
     REQUIRE(!walls.indices.empty());
-    size_t wall = 0, floor = 0, other = 0;
+    size_t wall = 0, floor = 0, off = 0, near = 0;
     for (size_t f = 0; f < walls.indices.size(); ++f) {
         const Vec3i32& t = walls.indices[f];
         const Vec3d    c = (walls.vertices[t[1]] - walls.vertices[t[0]]).cast<double>().cross((walls.vertices[t[2]] - walls.vertices[t[0]]).cast<double>());
         if (0.5 * c.norm() < 1e-4)
             continue; // a sliver's normal says nothing
-        const double d = std::abs(c.normalized().dot(b.axis));
-        if (d < 1e-2)
+        if (std::abs(c.normalized().dot(dir)) < 1e-2) {
             ++wall;
-        else if (d > 1. - 1e-4)
-            ++floor;
-        else
-            ++other;
+            continue;
+        }
+        ++floor;
+        for (int k = 0; k < 3; ++k) {
+            const double d = behind(walls.vertices[t[k]]);
+            off += d > 2.15;
+            near += std::abs(d - 2.) < 0.15;
+        }
     }
-    CAPTURE(wall, floor, other);
+    // (Just outside the painted rim, where the smoothed outline overhangs the staircase, the floor carries the rim's
+    // depth while the sphere drops away: shallower there, never deeper.)
+    CAPTURE(wall, floor, off, near);
     CHECK(wall > 0);
     CHECK(floor > 0);
-    CHECK(other == 0);
+    CHECK(off == 0);
+    CHECK(near > 3 * floor * 8 / 10);
 }
 
 TEST_CASE("Paint split R7: smoothness of the projected wall against the nearest skin (regression thresholds)", "[PaintSplit][PaintSplitR7]")
@@ -393,10 +406,10 @@ TEST_CASE("Paint split R7: smoothness of the projected wall against the nearest 
     REQUIRE(!nsk.mesh.indices.empty());
     REQUIRE(!proj.mesh.indices.empty());
     REQUIRE(!raw.mesh.indices.empty());
-    const Vec3d  v  = proj.stats.proj_dir;
-    const R7Wall wn = r7_wall(r7_walls(b.mesh, nsk));
-    const R7Wall wp = r7_wall(r7_walls(b.mesh, proj), &v);
-    const R7Wall wr = r7_wall(r7_walls(b.mesh, raw), &v);
+    const std::vector<Vec3d> v  = proj.stats.proj_dirs, vr = raw.stats.proj_dirs;
+    const R7Wall             wn = r7_wall(r7_walls(b.mesh, nsk));
+    const R7Wall             wp = r7_wall(r7_walls(b.mesh, proj), &v);
+    const R7Wall             wr = r7_wall(r7_walls(b.mesh, raw), &vr);
     WARN("nearest skin: " << wn);
     WARN("projected, smooth 1 mm: " << wp);
     WARN("projected, raw outline: " << wr);
@@ -440,8 +453,8 @@ TEST_CASE("Paint split R7: draft tilts the walls so the piece pulls out; through
             if (c.norm() < 1e-6)
                 continue;
             const double d = c.normalized().dot(v);
-            if (std::abs(d) > 0.99)
-                continue; // the caps
+            if (std::abs(d) > 0.99 || d > 0.5)
+                continue; // the caps, and the floor behind the skin (R7b), which faces +v
             ++walls;
             drafted += std::abs(d - sin_d) < 0.02;
             under += d < -1e-3;
@@ -467,7 +480,7 @@ TEST_CASE("Paint split R7: draft tilts the walls so the piece pulls out; through
     }
 }
 
-TEST_CASE("Paint split R7: an axis is pushed into the part, a band is refused, a blob in the way is given back", "[PaintSplit][PaintSplitR7]")
+TEST_CASE("Paint split R7: an axis is pushed into the part, a band is cut as patches, another shell is never cut", "[PaintSplit][PaintSplitR7]")
 {
     const R7Badge        b    = r7_badge();
     const PaintSplitPart part = paint_split_prepare_part(b.mesh);
@@ -483,24 +496,38 @@ TEST_CASE("Paint split R7: an axis is pushed into the part, a band is refused, a
         CHECK(a.stats.proj_dir.isApprox(-Vec3d::UnitZ()));
         CHECK(c.stats.proj_dir.isApprox(-Vec3d::UnitZ()));
     }
-    SECTION("a band round a cylinder faces every way")
+    SECTION("a band round a sphere faces every way: it is cut as patches, each along its own direction, 2 mm deep")
     {
-        const indexed_triangle_set cyl = its_make_sphere(15., 2. * R7_PI / 64.); // an equator band on a sphere
-        const PaintSplitRegion     r   = paint_split_region(cyl, r7_mask_where(cyl, [&](int, const Vec3d& g) { return std::abs(g.z()) < 4.; }));
+        const indexed_triangle_set sph = its_make_sphere(15., 2. * R7_PI / 64.); // an equator band on a sphere
+        const PaintSplitRegion     r   = paint_split_region(sph, r7_mask_where(sph, [&](int, const Vec3d& g) { return std::abs(g.z()) < 4.; }));
         REQUIRE(r.error == PaintSplitError::None);
-        const PaintSplitClaim c = paint_split_nearest_cutter(cyl, r, 0, r7_projected());
-        CHECK(c.mesh.indices.empty());
-        CHECK(c.error == PaintSplitError::EdgeOn);
-        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(cyl, r, { 0 }, r7_projected());
-        CHECK(m.error == PaintSplitError::EdgeOn);
+        const PaintSplitClaim c = paint_split_nearest_cutter(sph, r, 0, r7_projected());
+        CHECK(c.error == PaintSplitError::None);
+        REQUIRE(!c.mesh.indices.empty());
+        CHECK_FALSE(c.stats.proj_fallback);
+        CHECK(c.stats.proj_patches >= 3);
+        CHECK(c.stats.proj_patches == c.stats.proj_patches_own);
+        CHECK(c.stats.proj_outline > 0);
+        r7_require_closed(c.mesh);
+        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(sph, r, { 0 }, r7_projected());
+        REQUIRE(m.ok());
+        r7_require_closed(m.pieces[0]);
+        r7_require_closed(m.body);
+        CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
+        // A shell about 2 mm thick under 754 mm2 of band: never deeper than the floor behind the skin.
+        double rmin = 15.;
+        for (const Vec3f& v : m.pieces[0].vertices)
+            rmin = std::min(rmin, double(v.norm()));
+        CHECK(rmin > 12.7);
+        CHECK(m.piece_volume[0] > 600.);
     }
-    SECTION("a separate blob inside the prism stays with the body")
+    SECTION("a separate shell where the prism starts is left whole")
     {
-        // A small sphere floating in front of the badge, on the axis: the prism passes through it.
+        // A small sphere floating just in front of the badge, on the axis: the prism's first millimetre passes through it.
         indexed_triangle_set mesh = b.mesh;
-        indexed_triangle_set blob = its_make_sphere(2., 2. * R7_PI / 32.);
+        indexed_triangle_set blob = its_make_sphere(1.5, 2. * R7_PI / 32.);
         for (Vec3f& p : blob.vertices)
-            p += (b.axis * 20.).cast<float>();
+            p += (b.axis * 17.).cast<float>();
         its_merge(mesh, blob);
         const Vec3d            ax = b.axis;
         const PaintSplitRegion r  = paint_split_region(mesh, r7_mask_where(mesh, [ax](int, const Vec3d& g) {
@@ -513,13 +540,73 @@ TEST_CASE("Paint split R7: an axis is pushed into the part, a band is refused, a
                 comp = c;
         const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(mesh, r, { comp }, r7_projected());
         REQUIRE(m.ok());
-        CHECK(m.returned_components >= 1);
-        // The piece is the badge's alone: the blob went back.
+        CHECK(m.returned_components == 0);
+        // The piece is the badge's alone, and the blob went untouched to the body.
         const PaintSplitMultiPieces alone = paint_split_assign_nearest_multi(b.mesh, b.region, { 0 }, r7_projected());
         REQUIRE(alone.ok());
         CHECK_THAT(m.piece_volume[0], WithinRel(alone.piece_volume[0], 1e-3));
         CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
     }
+}
+
+TEST_CASE("Paint split R7b: a wrapped band seen along one view stays near its skin instead of crossing the part", "[PaintSplit][PaintSplitR7]")
+{
+    // A band round a cylinder (r 10, painted 11..19 mm up), cut along a view looking down +X. Before R7b its silhouette
+    // was the whole band seen side-on, and the prism ran from the front to 2 mm behind the band's far side: through the
+    // cylinder. Now the half facing the view goes along it, the far half along its own directions, each 2 mm deep.
+    const indexed_triangle_set cyl = its_make_cylinder(10., 30., 2. * R7_PI / 90.);
+    const PaintSplitRegion     r   = paint_split_region(cyl, r7_mask_where(cyl, [&](int i, const Vec3d& g) {
+        return std::abs(g.z() - 15.) < 4. && std::abs(its_face_normal(cyl, i).z()) < 0.5;
+    }));
+    REQUIRE(r.error == PaintSplitError::None);
+    REQUIRE(r.num_components() == 1);
+    PaintSplitSkinParams p = r7_projected();
+    p.proj_dir             = Vec3d::UnitX();
+    p.proj_dir_signed      = true;
+    const PaintSplitClaim c = paint_split_nearest_cutter(cyl, r, 0, p);
+    REQUIRE(!c.mesh.indices.empty());
+    CHECK_FALSE(c.stats.proj_fallback);
+    CHECK(c.stats.proj_dir.isApprox(Vec3d::UnitX()));
+    CHECK(c.stats.proj_patches >= 2);
+    CHECK(c.stats.proj_patches_own >= 1);
+    CHECK(c.stats.proj_patches_own < c.stats.proj_patches);
+    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(cyl, r, { 0 }, p);
+    REQUIRE(m.ok());
+    r7_require_closed(m.pieces[0]);
+    r7_require_closed(m.body);
+    CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
+    // Nothing of the piece lies more than the floor (2 mm, measured along a direction at most 60 degrees off the
+    // radius, so less radially) inside the skin: the cylinder's core stays with the body.
+    double rmin = 10.;
+    for (const Vec3f& v : m.pieces[0].vertices)
+        rmin = std::min(rmin, std::hypot(double(v.x()), double(v.y())));
+    CHECK(rmin > 7.7);
+    CHECK(m.body_volume > R7_PI * 7.7 * 7.7 * 30.);
+    // The same with Region: the band is cut as patches along their own directions only.
+    const PaintSplitClaim cr = paint_split_nearest_cutter(cyl, r, 0, r7_projected());
+    REQUIRE(!cr.mesh.indices.empty());
+    CHECK(cr.stats.proj_patches >= 3);
+    CHECK(cr.stats.proj_patches_own == cr.stats.proj_patches);
+}
+
+TEST_CASE("Paint split R7b: a region no projection fits falls back to the nearest skin", "[PaintSplit][PaintSplitR7]")
+{
+    // A band round a sphere needs at least three patches; allowed one, it cannot be projected, and the region is cut by
+    // the nearest skin instead of being refused.
+    const indexed_triangle_set sph = its_make_sphere(15., 2. * R7_PI / 64.);
+    const PaintSplitRegion     r   = paint_split_region(sph, r7_mask_where(sph, [&](int, const Vec3d& g) { return std::abs(g.z()) < 4.; }));
+    REQUIRE(r.error == PaintSplitError::None);
+    PaintSplitSkinParams p = r7_projected();
+    p.proj_max_patches     = 1;
+    const PaintSplitClaim c = paint_split_nearest_cutter(sph, r, 0, p);
+    CHECK(c.error == PaintSplitError::None);
+    REQUIRE(!c.mesh.indices.empty());
+    CHECK(c.stats.proj_fallback);
+    CHECK(c.stats.proj_outline == 0);
+    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(sph, r, { 0 }, p);
+    REQUIRE(m.ok());
+    CHECK(m.claims[0].proj_fallback);
+    CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
 }
 
 TEST_CASE("Paint split R7: the style is part of a claim's key, and the nearest skin's key ignores the projected settings", "[PaintSplit][PaintSplitR7]")
@@ -599,7 +686,7 @@ void r7_measure(const std::string& name, const indexed_triangle_set& mesh, const
     const Vec3d nrm      = paint_split_region_normal(r, comp, &coherence);
     WARN(name << ": " << r.loops[size_t(comp)].size() << " edge(s), area " << r.area[size_t(comp)] << " mm2, normal coherence " << coherence
               << " (" << nrm.transpose() << ")");
-    auto run = [&](const std::string& what, const PaintSplitClaim& c, double secs, const Vec3d* skip) {
+    auto run = [&](const std::string& what, const PaintSplitClaim& c, double secs, const std::vector<Vec3d>* skip) {
         if (c.mesh.indices.empty()) {
             WARN("  " << what << ": no cutter (" << paint_split_error_message(c.error) << ")");
             return;
@@ -623,6 +710,40 @@ void r7_measure(const std::string& name, const indexed_triangle_set& mesh, const
         const PaintSplitClaim c = timed(PaintSplitSkinParams(), secs);
         run("nearest default", c, secs, nullptr);
     }
+    // R7b: Projected end to end (the one-pass cut with the keep-connected rule), by direction. "ok" = the split
+    // succeeded with closed pieces and conserved volume; the old (R7) rule refused Region below coherence 0.25.
+    {
+        WARN("  R7 rule: Region " << (coherence < 0.25 ? "refused (EdgeOn)" : "projected"));
+        auto closed = [](const indexed_triangle_set& its) {
+            std::map<std::pair<int, int>, int> use;
+            for (const Vec3i32& t : its.indices)
+                for (int k = 0; k < 3; ++k)
+                    ++use[{ std::min(t[k], t[(k + 1) % 3]), std::max(t[k], t[(k + 1) % 3]) }];
+            for (const auto& [e, n] : use)
+                if (n != 2)
+                    return false;
+            return true;
+        };
+        struct Dir { const char* name; Vec3d d; bool sign; };
+        for (const Dir& d : { Dir{ "region", Vec3d::Zero(), false }, Dir{ "view +Y", Vec3d::UnitY(), true }, Dir{ "view -Y", -Vec3d::UnitY(), true },
+                              Dir{ "axis X", Vec3d::UnitX(), false }, Dir{ "axis Z", Vec3d::UnitZ(), false } }) {
+            PaintSplitSkinParams p = r7_projected();
+            p.proj_dir             = d.d;
+            p.proj_dir_signed      = d.sign;
+            const PaintSplitClaim c = timed(p, secs);
+            const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(part.mesh, r, { comp }, p);
+            const bool ok = m.ok() && !m.pieces.empty() && closed(m.pieces[0]) && closed(m.body) &&
+                            std::abs(m.piece_volume[0] + m.body_volume + m.loose_volume - m.source_volume) <= 1e-5 * m.source_volume;
+            WARN("  R7b " << d.name << ": " << (ok ? "ok" : "FAILED") << (c.stats.proj_fallback ? " (nearest skin fallback)" : "") << ", "
+                          << c.stats.proj_patches << " patches (" << c.stats.proj_patches_own << " own), " << c.stats.proj_smooth_reduced
+                          << " smoothing lowered, piece " << (m.ok() ? m.piece_volume[0] : 0.) << " mm3, returned " << m.returned_components
+                          << ", error " << paint_split_error_message(m.error));
+            if (!c.stats.proj_fallback)
+                run(std::string("R7b ") + d.name, c, secs, &c.stats.proj_dirs);
+        }
+    }
+    if (std::getenv("PAINT_SPLIT_R7B_ONLY") != nullptr)
+        return;
     {
         PaintSplitSkinParams p;
         p.voxel                 = 0.3;
@@ -656,8 +777,7 @@ void r7_measure(const std::string& name, const indexed_triangle_set& mesh, const
     }
     for (double smooth : { 0.5, 1.0, 0. }) {
         const PaintSplitClaim c = timed(r7_projected(2., smooth), secs);
-        const Vec3d           v = c.stats.proj_dir;
-        run("projected smooth " + std::to_string(smooth).substr(0, 3), c, secs, &v);
+        run("projected smooth " + std::to_string(smooth).substr(0, 3), c, secs, &c.stats.proj_dirs);
     }
 }
 

@@ -621,7 +621,7 @@ PaintSplitSkinParams GLGizmoPaintSplit::skin_params() const
         sp.style = PaintSplitStyle::Projected;
         switch (m_proj_dir) {
         case ProjDir::RegionNormal: sp.proj_dir = Vec3d::Zero(); break;
-        case ProjDir::View: sp.proj_dir = m_proj_view; break;
+        case ProjDir::View: sp.proj_dir = m_proj_view; sp.proj_dir_signed = true; break;
         case ProjDir::AxisX: sp.proj_dir = Vec3d::UnitX(); break;
         case ProjDir::AxisY: sp.proj_dir = Vec3d::UnitY(); break;
         case ProjDir::AxisZ: sp.proj_dir = Vec3d::UnitZ(); break;
@@ -743,6 +743,13 @@ void GLGizmoPaintSplit::on_preview_results()
                         // R7: a prism, not a field.
                         m_show_log.push_back(GUI::format(_u8L("Region %1%: %2% s (projected, %3% outline points, draft %4% deg)"), r.comps[k] + 1,
                                                          secs(t), st.proj_outline, wxString::Format("%.0f", st.proj_draft_used).ToStdString()));
+                        // R7b: a region facing several ways goes as patches, each along its own direction.
+                        if (st.proj_patches > 1)
+                            m_show_log.push_back(GUI::format(_u8L("Region %1%: projected as %2% patches, %3% of them along their own direction"),
+                                                             r.comps[k] + 1, st.proj_patches, st.proj_patches_own));
+                        if (st.proj_smooth_reduced > 0)
+                            m_show_log.push_back(GUI::format(_u8L("Region %1%: the outline smoothing was lowered on %2% narrow patch(es) so it keeps the paint."),
+                                                             r.comps[k] + 1, st.proj_smooth_reduced));
                         if (st.proj_draft_clamped)
                             m_show_log.push_back(GUI::format(_u8L("Region %1%: the draft was reduced so the floor keeps its shape."), r.comps[k] + 1));
                         continue;
@@ -1208,7 +1215,7 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
                                                                   { Style::Projected, _L("Projected") } } };
         const std::array<wxString, 3> tips{ { _L("The nearest skin cut, as in earlier versions."),
                                               _L("The piece is the material nearer to the selected skin than to any other skin of the part. On the skin the cut runs along the paint line; inside it runs where the two skins are equally near. It parts bands, holes and regions fused into a neighbour."),
-                                              _L("The region's outline seen along one direction, smoothed and pushed straight into the part down to a flat floor: straight, smooth walls and a flat back, for badges, faces and other patches on one side of a part. The cut meets the skin on the smoothed outline, not exactly on the paint line, and skin inside the outline goes with the piece.") } };
+                                              _L("The region's outline seen along one direction, smoothed and pushed straight into the part down to a floor behind the paint: straight, smooth walls, for badges, faces and other patches. A band or a wrap is cut as patches, each along its own direction. The cut meets the skin on the smoothed outline, not exactly on the paint line, and skin inside the outline goes with the piece.") } };
         for (size_t i = 0; i < styles.size(); ++i) {
             if (i != 0)
                 ImGui::SameLine();
@@ -1223,7 +1230,7 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         }
     }
     if (projected()) {
-        note(_L("Straight walls along the direction, smoothed outline, flat floor behind the paint. Show cut draws it."));
+        note(_L("Straight walls along the direction, smoothed outline, a floor Floor mm behind the paint. Show cut draws it."));
         m_imgui->text(_L("Direction"));
         const std::array<std::pair<ProjDir, wxString>, 5> dirs{ { { ProjDir::RegionNormal, _L("Region") },
                                                                   { ProjDir::View, _L("View") },
@@ -1240,9 +1247,9 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
                     freeze_view_direction();
             }
             if (ImGui::IsItemHovered())
-                m_imgui->tooltip(i == 0 ? _L("Against the region's average surface direction.") :
-                                 i == 1 ? _L("Along the camera's view when you chose it (frozen; Use this view takes the current one).") :
-                                          _L("Along this axis of the plate, into the part."),
+                m_imgui->tooltip(i == 0 ? _L("Against the region's average surface direction. A region facing several ways (a band, a wrap) is cut as patches, each along its own direction.") :
+                                 i == 1 ? _L("Along the camera's view when you chose it (frozen; Use this view takes the current one). Paint facing away from it is cut along its own direction.") :
+                                          _L("Along this axis of the plate, into the part. Paint facing away from it is cut along its own direction."),
                                  tip_w);
         }
         if (m_proj_dir == ProjDir::View) {
@@ -1252,7 +1259,7 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         {
             const bool through = m_proj_depth <= 0.f;
             cut_changed |= slider("##ps_proj_depth", m_desc.at("proj_floor"), &m_proj_depth, 0.f, 20.f, through ? "Through" : "%.1f mm", 0.1f,
-                                  _L("How far behind the deepest painted point the flat floor lies, in mm. 0 cuts through the whole part."));
+                                  _L("How deep the piece goes behind its painted skin, in mm, measured along the direction. 0 cuts through the whole part."));
         }
         cut_changed |= slider("##ps_proj_smooth", m_desc.at("proj_smooth"), &m_proj_smooth, 0.f, 3.f, "%.2f mm", 0.05f,
                               _L("The outline's smoothing radius, in mm: the painted triangles' steps and anything narrower than twice this go, and the outline becomes a smooth curve. 0 keeps the raw outline."));
@@ -1281,9 +1288,14 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
     } else
         m_advanced_open = false;
     } // the nearest skin's settings
-    // R7: a region Show cut could not project says so (Apply would refuse it the same way).
+    // R7: a region Show cut could not project says so (Apply would refuse it the same way). R7b: one cut by the nearest
+    // skin instead says that.
     for (size_t k = 0; k < m_claims.size() && k < m_claim_comps.size(); ++k)
-        if (m_claims[k] && m_claims[k]->error != PaintSplitError::None) {
+        if (m_claims[k] && m_claims[k]->error == PaintSplitError::None && m_claims[k]->stats.proj_fallback) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
+            m_imgui->warning_text(format_wxstr(_L("Region %1%: no projection fits it, so it is cut by the nearest skin."), m_claim_comps[k] + 1));
+            ImGui::PopTextWrapPos();
+        } else if (m_claims[k] && m_claims[k]->error != PaintSplitError::None) {
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
             m_imgui->warning_text(format_wxstr(_L("Region %1%: %2%"), m_claim_comps[k] + 1, _L(paint_split_error_message(m_claims[k]->error))));
             ImGui::PopTextWrapPos();

@@ -60,7 +60,7 @@ const char* paint_split_error_message(PaintSplitError err)
     case PaintSplitError::EmptyPiece: return L("The cut does not reach the selected region.");
     case PaintSplitError::EmptyBody: return L("The piece would take the whole part.");
     case PaintSplitError::VoxelFailed: return L("The cut could not be computed (the region may be too large, or this build has no voxel support).");
-    case PaintSplitError::EdgeOn: return L("The region faces too many ways to be projected along one direction. Pick a direction, or use the Nearest skin style.");
+    case PaintSplitError::EdgeOn: return L("The region could not be projected: its outline is too thin for the smoothing. Lower Smooth outline, or use the Nearest skin style.");
     }
     return "";
 }
@@ -1465,7 +1465,7 @@ PaintSplitPieces paint_split_assign_nearest(const indexed_triangle_set& mesh, co
         // Marching tetrahedra leave many slivers on a smooth face: collapse what moves the cutter by less than
         // `simplify` (a few microns), so the booleans and the pieces carry far fewer triangles.
         // R7: a Projected prism is already lean, and collapsing its outline would tilt its straight walls.
-        if (!skin.dense && skin.simplify > 0. && skin.style == PaintSplitStyle::NearestSkin) {
+        if (!skin.dense && skin.simplify > 0. && claim.stats.proj_outline == 0) {
             const auto   t_simplify = PsClock2::now();
             const size_t before     = C.NumTri();
             C                       = C.Simplify(skin.simplify);
@@ -1738,7 +1738,7 @@ PaintSplitMultiPieces paint_split_assign_nearest_multi(const indexed_triangle_se
                     C[k] = ColorSplitDetail::to_manifold64(claims[k]->mesh, lctx);
                     if (C[k].Status() != Manifold::Error::NoError || C[k].IsEmpty())
                         bad[k] = 1;
-                    else if (!skin.dense && skin.simplify > 0. && skin.style == PaintSplitStyle::NearestSkin) // R7: keep a prism's walls straight
+                    else if (!skin.dense && skin.simplify > 0. && claims[k]->stats.proj_outline == 0) // R7: keep a prism's walls straight
                         C[k] = C[k].Simplify(skin.simplify);
                 } catch (...) {
                     bad[k] = 1;

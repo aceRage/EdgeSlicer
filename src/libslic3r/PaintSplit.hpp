@@ -250,6 +250,9 @@ struct PaintSplitSkinParams
     // prism always runs INTO the part, against the region's mean normal. Zero: along that mean normal
     // (paint_split_region_normal).
     Vec3d  proj_dir{ Vec3d::Zero() };
+    // The direction's sense is meant (the camera's forward, View): the prism runs along proj_dir as given. Off (an axis):
+    // the sense facing more of the region is taken.
+    bool   proj_dir_signed{ false };
     // The floor: this far (mm) behind the deepest selected point along the direction (D10: 2 mm). 0 or less: through
     // the whole part.
     double proj_depth{ 2. };
@@ -259,6 +262,16 @@ struct PaintSplitSkinParams
     double proj_smooth{ 1.0 };
     // Draft (degrees, 0..30): the walls lean inward going towards the floor, so the piece pulls out along the direction.
     double proj_draft_deg{ 0. };
+    // R7b (wrapped regions): a region facing several ways is projected as patches, each along its own mean direction
+    // (and, with a given direction, the part facing it along that). A patch's facets lie within this angle (degrees) of
+    // its running mean normal; patches under proj_min_patch mm2 join their best-aligned neighbour.
+    double proj_patch_cone{ 55. };
+    double proj_min_patch{ 4. };
+    // With a given direction, the facets within this angle (degrees) of facing it are projected along it.
+    double proj_view_cone{ 75. };
+    // More patches than this is a shredded region (a noisy scan, a crumpled surface): it is not projected, and the nearest
+    // skin cuts it instead.
+    int    proj_max_patches{ 64 };
 };
 
 inline bool paint_split_cone_on(const PaintSplitSkinParams& p) { return !p.dense && p.cone_deg < 180. - 1e-9; }
@@ -279,6 +292,14 @@ struct PaintSplitClaimStats
     double proj_draft_used{ 0. };
     size_t proj_outline{ 0 };
     bool   proj_draft_clamped{ false };
+    // R7b: the patches the region was projected as (1 = one direction), how many of them run along their own direction
+    // rather than the given (or the region's) one, and each patch's direction. proj_smooth_reduced: patches whose outline
+    // smoothing was lowered so it kept the paint. proj_fallback: no projection worked, the claim is the nearest skin's.
+    size_t             proj_patches{ 0 };
+    size_t             proj_patches_own{ 0 };
+    size_t             proj_smooth_reduced{ 0 };
+    std::vector<Vec3d> proj_dirs;
+    bool               proj_fallback{ false };
 };
 
 struct PaintSplitClaim
