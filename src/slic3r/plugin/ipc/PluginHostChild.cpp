@@ -852,6 +852,16 @@ int run_child(Channel& channel)
             child_diag("localhost relay shim not installed: " + shim_error);
     }
 
+    // Open shim (owner 2026-12-03): links, files and folders a plugin opens go to EdgeSlicer,
+    // which checks and asks (PluginOpenApi.hpp). Every plugin: it only routes, it grants nothing.
+    {
+        std::string shim_error;
+        if (install_open_shim(shim_error))
+            child_diag("open shim installed");
+        else
+            child_diag("open shim not installed: " + shim_error);
+    }
+
     nlohmann::json hello_ok = {{"type", k_type_hello_ok},
                                {"protocol_version", k_protocol_version},
                                {"sandbox", sandbox_report_to_json(report)}};
