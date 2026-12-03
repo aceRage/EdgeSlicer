@@ -14,6 +14,7 @@
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/host/PluginHostLayers.hpp>
+#include <slic3r/plugin/pluginTypes/pages/PagesPluginCapability.hpp>
 #include <slic3r/plugin/pluginTypes/script/ScriptPluginCapability.hpp>
 #include <slic3r/plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp>
 
@@ -397,6 +398,9 @@ nlohmann::json deliver_lifecycle_events(const nlohmann::json& msg)
 std::vector<HostedCapabilityInfo> describe_loaded_capabilities(const std::string& plugin_key)
 {
     std::vector<HostedCapabilityInfo> out;
+    // Config and page HTML of this reply together: kept under k_max_load_ui_total_bytes so the
+    // load_ok always fits one message.
+    std::size_t ui_bytes = 0;
     for (const auto& cap : PluginManager::instance().get_plugin_capabilities(plugin_key, PluginCapabilityType::Unknown, false)) {
         if (!cap)
             continue;
@@ -410,10 +414,32 @@ std::vector<HostedCapabilityInfo> describe_loaded_capabilities(const std::string
             } catch (...) {
                 info.config_ui.clear();
             }
-            if (info.config_ui.empty() || info.config_ui.size() > k_max_config_ui_bytes) {
+            if (info.config_ui.empty() || info.config_ui.size() > k_max_config_ui_bytes ||
+                ui_bytes + info.config_ui.size() > k_max_load_ui_total_bytes) {
                 info.has_config_ui = false;
                 info.config_ui.clear();
             }
+            ui_bytes += info.config_ui.size();
+        }
+        // A page's HTML (Orca shows it as a main-window tab). EdgeSlicer shows hosted pages from
+        // this copy, so get_ui() runs here, at import, contained like get_config_ui().
+        if (info.type == PluginCapabilityType::Pages) {
+            if (auto page = std::dynamic_pointer_cast<PagesPluginCapability>(cap)) {
+                try {
+                    info.page_ui = page->get_ui();
+                } catch (const std::exception& ex) {
+                    child_diag("page '" + info.name + "' of " + plugin_key + ": get_ui() raised: " + ex.what());
+                    info.page_ui.clear();
+                } catch (...) {
+                    info.page_ui.clear();
+                }
+            }
+            if (info.page_ui.size() > k_max_page_ui_bytes || ui_bytes + info.page_ui.size() > k_max_load_ui_total_bytes) {
+                child_diag("page '" + info.name + "' of " + plugin_key + ": its HTML (" + std::to_string(info.page_ui.size()) +
+                           " bytes) is too large to show");
+                info.page_ui.clear();
+            }
+            ui_bytes += info.page_ui.size();
         }
         try {
             nlohmann::json defaults = cap->get_default_config();
@@ -824,6 +850,16 @@ int run_child(Channel& channel)
             child_diag("localhost relay shim installed");
         else
             child_diag("localhost relay shim not installed: " + shim_error);
+    }
+
+    // Open shim (owner 2026-12-03): links, files and folders a plugin opens go to EdgeSlicer,
+    // which checks and asks (PluginOpenApi.hpp). Every plugin: it only routes, it grants nothing.
+    {
+        std::string shim_error;
+        if (install_open_shim(shim_error))
+            child_diag("open shim installed");
+        else
+            child_diag("open shim not installed: " + shim_error);
     }
 
     nlohmann::json hello_ok = {{"type", k_type_hello_ok},
