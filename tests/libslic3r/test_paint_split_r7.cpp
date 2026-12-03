@@ -315,6 +315,31 @@ R7Badge r7_badge()
     return b;
 }
 
+// A closed cylinder (radius r, height h, base at z 0) with `rings` rows of side facets, so a band can be painted by facet.
+indexed_triangle_set r7_cylinder(double r, double h, int segs, int rings)
+{
+    indexed_triangle_set its;
+    for (int j = 0; j <= rings; ++j)
+        for (int i = 0; i < segs; ++i) {
+            const double a = 2. * R7_PI * double(i) / double(segs);
+            its.vertices.emplace_back(float(r * std::cos(a)), float(r * std::sin(a)), float(h * double(j) / double(rings)));
+        }
+    const int bottom = int(its.vertices.size()), top = bottom + 1;
+    its.vertices.emplace_back(0.f, 0.f, 0.f);
+    its.vertices.emplace_back(0.f, 0.f, float(h));
+    auto id = [segs](int i, int j) { return j * segs + (i % segs); };
+    for (int j = 0; j < rings; ++j)
+        for (int i = 0; i < segs; ++i) {
+            its.indices.emplace_back(id(i, j), id(i + 1, j), id(i + 1, j + 1));
+            its.indices.emplace_back(id(i, j), id(i + 1, j + 1), id(i, j + 1));
+        }
+    for (int i = 0; i < segs; ++i) {
+        its.indices.emplace_back(bottom, id(i + 1, 0), id(i, 0));
+        its.indices.emplace_back(top, id(i, rings), id(i + 1, rings));
+    }
+    return its;
+}
+
 PaintSplitSkinParams r7_projected(double depth = 2., double smooth = 1.0, double draft = 0.)
 {
     PaintSplitSkinParams p;
@@ -554,7 +579,7 @@ TEST_CASE("Paint split R7b: a wrapped band seen along one view stays near its sk
     // A band round a cylinder (r 10, painted 11..19 mm up), cut along a view looking down +X. Before R7b its silhouette
     // was the whole band seen side-on, and the prism ran from the front to 2 mm behind the band's far side: through the
     // cylinder. Now the half facing the view goes along it, the far half along its own directions, each 2 mm deep.
-    const indexed_triangle_set cyl = its_make_cylinder(10., 30., 2. * R7_PI / 90.);
+    const indexed_triangle_set cyl = r7_cylinder(10., 30., 90, 60);
     const PaintSplitRegion     r   = paint_split_region(cyl, r7_mask_where(cyl, [&](int i, const Vec3d& g) {
         return std::abs(g.z() - 15.) < 4. && std::abs(its_face_normal(cyl, i).z()) < 0.5;
     }));
