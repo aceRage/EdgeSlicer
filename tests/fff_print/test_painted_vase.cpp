@@ -7,7 +7,10 @@
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -16,6 +19,7 @@
 
 #include "test_data.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <initializer_list>
@@ -118,6 +122,21 @@ ObjectTools object_tools(const std::string &gcode, const DynamicPrintConfig &con
 
 bool refused_for_materials(const std::string &error) { return error.find("more than one material") != std::string::npos; }
 
+bool has_shrinkage_mismatch_warning(const std::vector<StringObjectException> &warnings)
+{
+    return std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
+        return w.string.find("Filament shrinkage will not be used") != std::string::npos;
+    });
+}
+
+// X size of the middle layer of the (processed) first object.
+double middle_layer_width(const Print &print)
+{
+    const PrintObject &object  = *print.objects().front();
+    const BoundingBox  extents = get_extents(object.get_layer(int(object.layer_count() / 2))->lslices);
+    return unscale<double>(extents.size().x());
+}
+
 } // namespace
 
 TEST_CASE("Spiral vase mode prints a model painted all over with a filament other than its own", "[MultiFilament][PaintedVase]")
@@ -158,4 +177,34 @@ TEST_CASE("Spiral vase mode prints a model painted all over with a filament othe
     const ObjectTools tools = object_tools(Test::gcode(print), config);
     CHECK(tools.walls == std::set<int>{ 1 });
     CHECK(tools.all == std::set<int>{ 1 });
+}
+
+// Port of OrcaSlicer #18065 (tests/fff_print/test_multifilament.cpp). Upstream's band key
+// mmu_segmented_region_max_width is a bounded paint depth in Edge.
+TEST_CASE("Filament shrinkage applies to a model painted all over with a filament other than its own", "[MultiFilament][PaintedVase]")
+{
+    const bool        all_over   = GENERATE(true, false);
+    const std::string paint_mode = GENERATE(as<std::string>{}, "", "walls");
+    CAPTURE(all_over, paint_mode);
+    auto config = multifilament_config(2, {
+        { "filament_shrink",         "100%,90%" },
+        { "enable_prime_tower",      0 },
+        { "xy_contour_compensation", 0. },
+        { "layer_change_gcode",      "G92 E0" },
+    });
+    set_paint_depth(config, paint_mode);
+    Print print;
+    Model model;
+    Test::init_print({ TriangleMesh(make_cube(20., 20., 20.)) }, print, model, config);
+    ModelVolume *volume = model.objects.front()->volumes.front();
+    paint(*volume, all_over ? facet_count(*volume) : facet_count(*volume) / 2, EnforcerBlockerType::Extruder2);
+    print.apply(model, config);
+
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string.empty());
+    const bool applied = all_over && paint_mode.empty();
+    CHECK(has_shrinkage_mismatch_warning(warnings) == !applied);
+    print.set_status_silent();
+    print.process();
+    CHECK_THAT(middle_layer_width(print), Catch::Matchers::WithinAbs(applied ? 20. * 100. / 90. : 20., 0.01));
 }

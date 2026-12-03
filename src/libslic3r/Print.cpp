@@ -1402,6 +1402,35 @@ void Print::append_model_object_extruders(const ModelObject &mo, std::vector<uns
     }
 }
 
+// Orca #18065: painted all over, the object prints only its painted filaments, unless the paint is limited to a
+// band and the rest is filled with its own filament. Appends the 0-based painted ids, mixed slots unexpanded, and
+// returns true then; returns false and appends nothing otherwise.
+// Edge: the band is a bounded paint_depth_mode (mmu_segmented_region_max_width is only migrated on load), refused
+// with beam interlocking too, since a bounded depth also keeps the sparse infill on the object's filament. Painting
+// that slicing ignores (one physical filament, a painted state past the filament count) returns false.
+bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders) const
+{
+    const size_t num_physical  = m_config.filament_diameter.size();
+    const size_t num_filaments = m_mixed_filament_mgr.total_filaments(num_physical);
+    if (num_physical < 2 || config.paint_depth_mode.value != pdmUnlimited ||
+        ! std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
+            return !volume->is_model_part() || volume->is_mm_painted_everywhere();
+        }))
+        return false;
+    std::vector<unsigned int> painted;
+    for (const ModelVolume *volume : mo.volumes)
+        if (volume->is_model_part())
+            for (size_t filament_id : volume->get_extruders_from_multi_material_painting()) {
+                if (filament_id >= num_filaments)
+                    return false;
+                painted.push_back(static_cast<unsigned int>(filament_id));
+            }
+    if (painted.empty())
+        return false;
+    append(extruders, painted);
+    return true;
+}
+
 // returns 0-based indices of used extruders
 std::vector<unsigned int> Print::support_material_extruders() const
 {
@@ -3528,35 +3557,15 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // expands an Edge mixed (virtual) filament into its physical components, so a mixed filament
         // counts as more than one material here as well.
         for (const PrintObject *object : m_objects) {
-            std::vector<unsigned int> used_filament_ids = object->object_extruders();
-            // Orca #17073: painted all over, the object prints only its painted filaments, not its own one. Edge: the
-            // paint fills the whole object only while the paint depth is unlimited; a bounded paint depth leaves the
-            // inside (and in Edge also the sparse infill) to the object's own filament, beam interlocking or not.
-            // The painting is ignored with a single physical filament or a painted state past the filament count,
-            // and a painted mixed filament counts as its physical components, as object_extruders() counts it.
-            const PrintObjectConfig &object_config = object->config();
-            const ModelVolumePtrs   &volumes       = object->model_object()->volumes;
-            const size_t             num_physical  = m_config.filament_diameter.size();
-            const size_t             num_filaments = m_mixed_filament_mgr.total_filaments(num_physical);
-            if (num_physical > 1 && object_config.paint_depth_mode.value == pdmUnlimited &&
-                std::all_of(volumes.begin(), volumes.end(), [](const ModelVolume *volume) {
-                    return !volume->is_model_part() || volume->is_mm_painted_everywhere();
-                })) {
-                std::vector<unsigned int> painted_filament_ids;
-                bool                      painting_applies = true;
-                for (const ModelVolume *volume : volumes)
-                    if (volume->is_model_part())
-                        for (size_t filament_id : volume->get_extruders_from_multi_material_painting()) {
-                            painting_applies &= filament_id < num_filaments;
-                            painted_filament_ids.push_back(static_cast<unsigned int>(filament_id));
-                        }
-                if (painting_applies && !painted_filament_ids.empty()) {
-                    sort_remove_duplicates(painted_filament_ids);
-                    m_mixed_filament_mgr.expand_0based_extruder_ids(painted_filament_ids, num_physical);
-                    if (!painted_filament_ids.empty())
-                        used_filament_ids = std::move(painted_filament_ids);
-                }
+            // Orca #17073 / #18065: painted all over, the object prints only its painted filaments, not its own one.
+            // A painted mixed filament counts as its physical components, as object_extruders() counts it.
+            std::vector<unsigned int> used_filament_ids;
+            if (this->append_painted_everywhere_extruders(object->config(), *object->model_object(), used_filament_ids)) {
+                sort_remove_duplicates(used_filament_ids);
+                m_mixed_filament_mgr.expand_0based_extruder_ids(used_filament_ids, m_config.filament_diameter.size());
             }
+            if (used_filament_ids.empty())
+                used_filament_ids = object->object_extruders();
             if (used_filament_ids.size() > 1)
                 return {L("The spiral vase mode does not work when an object contains more than one materials."), object, "spiral_mode"};
         }
