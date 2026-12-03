@@ -253,6 +253,14 @@ public:
     double get_drop_min_z() const;
     void center_plate(const int plate_idx);
     void set_printable(bool printable);
+    // Orca #11801: Auto-Drop of the selected objects. On only when every selected object has it on (the wipe tower
+    // alone reads as on, Orca #13243).
+    bool get_auto_drop() const;
+    // Sets Auto-Drop of every selected object in one undo step. Turning it on drops the objects at once (D9).
+    void set_auto_drop(bool enabled);
+private:
+    std::set<int> get_selected_model_object_idxs_for_auto_drop() const;
+public:
 
     void add_all();
     void remove_all();

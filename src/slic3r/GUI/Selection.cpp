@@ -13,6 +13,7 @@
 #include "Plater.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/LayOnFace.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
@@ -607,6 +608,61 @@ void Selection::set_printable(bool printable)
     }
 
     // update scene
+    wxGetApp().plater()->update();
+}
+
+std::set<int> Selection::get_selected_model_object_idxs_for_auto_drop() const
+{
+    std::set<int> object_idxs;
+    for (const auto &[obj_idx, inst_list] : m_cache.content)
+        object_idxs.insert(obj_idx);
+    return object_idxs;
+}
+
+bool Selection::get_auto_drop() const
+{
+    if (!m_valid)
+        return true;
+    for (int obj_idx : get_selected_model_object_idxs_for_auto_drop())
+        if (!m_model->objects[obj_idx]->auto_drop)
+            return false;
+    return true;
+}
+
+void Selection::set_auto_drop(bool enabled)
+{
+    if (!m_valid)
+        return;
+    const std::set<int> object_idxs = get_selected_model_object_idxs_for_auto_drop();
+    if (object_idxs.empty())
+        return;
+
+    wxGetApp().plater()->take_snapshot(enabled ? "Turn Auto-Drop on" : "Turn Auto-Drop off");
+
+    const bool sla = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA;
+    for (int obj_idx : object_idxs) {
+        ModelObject *object = m_model->objects[obj_idx];
+        object->auto_drop   = enabled;
+        if (!enabled)
+            continue;
+        // D9: turned back on, the object comes down at once, by the rule of an ordinary move (a sinking object
+        // stays sinking), in the same undo step.
+        AutoDropRule rule;
+        rule.sla = sla;
+        for (size_t i = 0; i < object->instances.size(); ++i)
+            if (const double shift = auto_drop_shift(*object, i, rule); shift != 0.)
+                object->translate_instance(i, shift * Vec3d::UnitZ());
+        object->invalidate_bounding_box();
+    }
+
+    GLCanvas3D *canvas = wxGetApp().plater()->get_view3D_canvas3D();
+    if (enabled)
+        canvas->reload_scene(true, true);
+    for (int obj_idx : object_idxs) {
+        wxGetApp().obj_list()->update_info_items(size_t(obj_idx));
+        if (enabled)
+            wxGetApp().obj_list()->notify_instance_updated(obj_idx);
+    }
     wxGetApp().plater()->update();
 }
 
@@ -3235,6 +3291,10 @@ void Selection::ensure_on_bed()
 
     for (size_t i = 0; i < m_volumes->size(); ++i) {
         GLVolume* volume = (*m_volumes)[i];
+        // Orca #11801 / #15465: an object with Auto-Drop off keeps its Z during a scale drag too, so the preview and the
+        // commit (do_scale) agree.
+        if (!volume->is_wipe_tower && !m_model->objects[volume->object_idx()]->auto_drop)
+            continue;
         if (!volume->is_wipe_tower && !volume->is_modifier &&
             std::find(m_cache.sinking_volumes.begin(), m_cache.sinking_volumes.end(), i) == m_cache.sinking_volumes.end()) {
             const double min_z = volume->transformed_convex_hull_bounding_box().min.z();
