@@ -349,6 +349,178 @@ TEST_CASE("Network hosts: an Allow given to a hosted plugin applies at once, per
                                             "socket.connect:('127.0.0.1', 13640)"});
 }
 
+TEST_CASE("Network hosts: public addresses for the all public HTTPS grant", "[PluginNetHosts][publichttps]")
+{
+    using plugin_net::is_public_address;
+    // Public IPv4 and IPv6 (global unicast), IPv4-mapped judged as IPv4, scope id ignored.
+    for (const char* address : {"8.8.8.8", "104.18.26.143", "203.0.113.10", "100.63.255.255", "100.128.0.1", "172.15.0.1",
+                                "172.32.0.1", "169.253.1.1", "223.255.255.255", "2606:4700::6812:1a8f", "2001:db8::1",
+                                "::ffff:8.8.8.8", "2a00:1450:4001::200e%3"})
+        CHECK(is_public_address(address));
+    // Loopback, RFC 1918, link-local, CGNAT, ULA, multicast, unspecified, reserved, broadcast.
+    for (const char* address : {"127.0.0.1", "127.255.0.9", "10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255",
+                                "192.168.0.1", "192.168.255.254", "169.254.0.1", "169.254.255.255", "100.64.0.1", "100.127.255.255",
+                                "0.0.0.0", "0.1.2.3", "224.0.0.251", "239.255.255.250", "240.0.0.1", "255.255.255.255", "::",
+                                "::1", "fc00::1", "fd12:3456::1", "fe80::1", "fe80::1%12", "febf::1", "ff02::fb", "ff05::1:3",
+                                "::ffff:192.168.1.5", "::ffff:127.0.0.1", "::ffff:100.64.0.1", "fec0::1", "100::1"})
+        CHECK_FALSE(is_public_address(address));
+    // Not an address at all: fail closed.
+    for (const char* address : {"", "api.printables.com", "1.2.3", "1.2.3.4.5", "999.1.1.1", "localhost", "[2606:4700::1]"})
+        CHECK_FALSE(is_public_address(address));
+
+    using plugin_net::is_public_host;
+    CHECK(is_public_host("8.8.8.8", {}));
+    CHECK(is_public_host("[2606:4700::1]", {}));
+    CHECK_FALSE(is_public_host("192.168.1.5", {}));
+    CHECK_FALSE(is_public_host("[::1]", {}));
+    CHECK(is_public_host("api.printables.com", {"104.18.26.143", "2606:4700::6812:1a8f"}));
+    CHECK(is_public_host("Api.Printables.COM.", {"104.18.26.143"}));
+    // A name is judged on what it resolved to: one private answer is enough to refuse it.
+    CHECK_FALSE(is_public_host("rebind.example.com", {"104.18.26.143", "192.168.1.5"}));
+    CHECK_FALSE(is_public_host("rebind.example.com", {"127.0.0.1"}));
+    CHECK_FALSE(is_public_host("unresolved.example.com", {}));
+    // Local-looking names never count, whatever they resolve to.
+    for (const char* name : {"localhost", "printer.local", "octopi.lan", "nas.home", "router.home.arpa", "svc.internal", "octopi",
+                             "box.localdomain", "app.localhost"})
+        CHECK_FALSE(is_public_host(name, {"104.18.26.143"}));
+}
+
+TEST_CASE("Network hosts: the all public HTTPS grant judges scheme, port and resolved addresses", "[PluginNetHosts][publichttps]")
+{
+    FakeDns dns;
+    dns.answers["api.printables.com"] = {"104.18.26.143"};
+    dns.answers["rebind.example.com"] = {"192.168.1.20"};
+
+    using plugin_net::HttpsDestination;
+    using plugin_net::public_https_allows;
+    CHECK(public_https_allows(HttpsDestination{"api.printables.com", 443, true}));
+    CHECK(public_https_allows(HttpsDestination{"104.18.26.143", 443, true}));
+    CHECK(public_https_allows(HttpsDestination{"2606:4700::6812:1a8f", 443, true}));
+    CHECK_FALSE(public_https_allows(HttpsDestination{"api.printables.com", 443, false})); // not https
+    CHECK_FALSE(public_https_allows(HttpsDestination{"api.printables.com", 8443, true}));
+    CHECK_FALSE(public_https_allows(HttpsDestination{"api.printables.com", -1, true}));
+    CHECK_FALSE(public_https_allows(HttpsDestination{"rebind.example.com", 443, true}));
+    CHECK_FALSE(public_https_allows(HttpsDestination{"nowhere.example.com", 443, true})); // no answer
+    CHECK_FALSE(public_https_allows(HttpsDestination{"192.168.1.20", 443, true}));
+    CHECK_FALSE(public_https_allows(HttpsDestination{"127.0.0.1", 443, true}));
+    CHECK_FALSE(public_https_allows(HttpsDestination{"", 443, true}));
+    // A local-looking name is refused before any lookup.
+    const int lookups = dns.lookups;
+    CHECK_FALSE(public_https_allows(HttpsDestination{"printer.local", 443, true}));
+    CHECK_FALSE(public_https_allows(HttpsDestination{"octopi", 443, true}));
+    CHECK(dns.lookups == lookups);
+}
+
+TEST_CASE("Network hosts: a hosted plugin's public HTTPS grant is applied by EdgeSlicer and can be revoked",
+          "[PluginNetHosts][publichttps][Python]")
+{
+    ScopedDataDir data("plugin-nethosts-public-https");
+    if (!PluginManager::instance().initialize())
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    struct Shutdown
+    {
+        ~Shutdown() { PluginManager::instance().shutdown(); }
+    } shutdown;
+    ScopedGate gate_guard;
+    FakeDns    dns;
+    dns.answers["api.printables.com"] = {"104.18.26.143"};
+    dns.answers["files.printables.com"] = {"104.18.27.143"};
+    dns.answers["rebind.example.com"]   = {"192.168.1.20"};
+
+    const std::string key  = "NetHosts_PublicHttps";
+    const fs::path    root = data.plugins_dir() / key;
+    fs::create_directories(root);
+    std::ofstream((root / (key + ".py")).string(), std::ios::binary) << NET_PLUGIN_SOURCE;
+    PluginInstallState state;
+    state.installed_from    = "local";
+    state.installed_version = "1.0";
+    state.plugin_name       = key;
+    REQUIRE(write_install_state(root, state));
+    PluginManager::instance().discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::vector<std::string> asked;
+    bool                     approve = false;
+    PluginAuditManager::set_permission_prompt_for_testing([&](const std::string& event, const std::vector<std::string>& targets) {
+        asked.push_back(event + ":" + (targets.empty() ? std::string() : targets.front()));
+        return approve;
+    });
+    struct ResetPrompt
+    {
+        ~ResetPrompt()
+        {
+            PluginAuditManager::set_permission_prompt_for_testing(nullptr);
+            PluginAuditManager::set_public_https_checkbox_for_testing(false);
+        }
+    } reset_prompt;
+
+    ScopedPluginAuditContext context(key);
+    PluginAuditManager&      audit  = PluginAuditManager::instance();
+    const int                socket = static_cast<int>(AuditEventCategory::Socket);
+    const int                http   = static_cast<int>(AuditEventCategory::Http);
+    using plugin_net::HttpsDestination;
+
+    // The helper's first question about a site: a Yes with the checkbox ticked grants the name and
+    // saves the boolean.
+    approve = true;
+    PluginAuditManager::set_public_https_checkbox_for_testing(true);
+    CHECK(audit.decide_hosted_event("socket.getaddrinfo", socket, {"api.printables.com"}, true,
+                                    HttpsDestination{"api.printables.com", 443, true})
+              .allowed);
+    PluginAuditManager::set_public_https_checkbox_for_testing(false);
+    CHECK(asked == std::vector<std::string>{"socket.getaddrinfo:api.printables.com"});
+    PluginInstallState saved;
+    REQUIRE(read_install_state(root, saved));
+    CHECK(saved.permissions.network_public_https);
+    CHECK(saved.permissions.network_socket == std::vector<std::string>{"api.printables.com"});
+
+    // Other public https destinations are allowed without a question.
+    approve = false;
+    asked.clear();
+    CHECK(audit.decide_hosted_event("socket.getaddrinfo", socket, {"files.printables.com"}, true,
+                                    HttpsDestination{"files.printables.com", 443, true})
+              .allowed);
+    CHECK(audit.decide_hosted_event("socket.connect", socket, {"('104.18.27.143', 443)"}, true,
+                                    HttpsDestination{"104.18.27.143", 443, true})
+              .allowed);
+    CHECK(audit.decide_hosted_event("urllib.Request", http, {"https://files.printables.com/a.stl"}, true,
+                                    HttpsDestination{"files.printables.com", 443, true})
+              .allowed);
+    CHECK(asked.empty());
+
+    // Plain http, another port, a private or loopback address, a name resolving privately, or an
+    // event the helper sent no destination for: asked as before (and refused here).
+    CHECK_FALSE(audit.decide_hosted_event("urllib.Request", http, {"http://files.printables.com/a.stl"}, true,
+                                          HttpsDestination{"files.printables.com", 80, false})
+                    .allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.connect", socket, {"('104.18.27.143', 8443)"}, true,
+                                          HttpsDestination{"104.18.27.143", 8443, false})
+                    .allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.connect", socket, {"('192.168.1.20', 443)"}, true,
+                                          HttpsDestination{"192.168.1.20", 443, true})
+                    .allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.connect", socket, {"('127.0.0.1', 443)"}, true,
+                                          HttpsDestination{"127.0.0.1", 443, true})
+                    .allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.getaddrinfo", socket, {"rebind.example.com"}, true,
+                                          HttpsDestination{"rebind.example.com", 443, true})
+                    .allowed);
+    CHECK_FALSE(audit.decide_hosted_event("socket.getaddrinfo", socket, {"files.printables.com:443"}, true).allowed);
+    CHECK(asked.size() == 6);
+
+    // Revoked in the plugin's permissions: the sidecar is re-read, so the next event is asked about.
+    PluginPermissionMutation revoke;
+    revoke.network_public_https = false;
+    REQUIRE(PluginManager::instance().mutate_plugin_permissions(key, revoke));
+    asked.clear();
+    CHECK_FALSE(audit.decide_hosted_event("socket.connect", socket, {"('104.18.27.143', 443)"}, true,
+                                          HttpsDestination{"104.18.27.143", 443, true})
+                    .allowed);
+    CHECK(asked == std::vector<std::string>{"socket.connect:('104.18.27.143', 443)"});
+    // The host granted with the Yes stays granted.
+    CHECK(audit.decide_hosted_event("socket.getaddrinfo", socket, {"api.printables.com"}, true).allowed);
+    CHECK(asked.size() == 1);
+}
+
 TEST_CASE("Network hosts: registrable domain of a granted host", "[PluginNetHosts][csp]")
 {
     CHECK(plugin_net::registrable_domain("api.printables.com") == "printables.com");

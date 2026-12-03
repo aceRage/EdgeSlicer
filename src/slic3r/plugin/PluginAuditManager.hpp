@@ -4,6 +4,7 @@
 // Via pybind11 so this file requests the same python3xx.lib as everything else.
 #include <boost/filesystem/path.hpp>
 #include "slic3r/plugin/EdgePythonInclude.hpp"
+#include "slic3r/plugin/PluginNetworkHosts.hpp"
 #include <functional>
 #include <mutex>
 #include <string>
@@ -198,7 +199,12 @@ public:
     // may_wait the question is answered before this returns; without (a slicing step, which the
     // UI thread may wait on) it is posted and this call denied. `category` is an
     // AuditEventCategory value. Never throws.
-    AuditDecision decide_hosted_event(const std::string& event_name, int category, const std::vector<std::string>& targets, bool may_wait);
+    // `destination` is what the "all public HTTPS" grant judges (see plugin_net::public_https_allows).
+    AuditDecision decide_hosted_event(const std::string&                  event_name,
+                                      int                                 category,
+                                      const std::vector<std::string>&     targets,
+                                      bool                                may_wait,
+                                      const plugin_net::HttpsDestination& destination = {});
 
     // Ask the user to grant the requested permissions. The request may originate on a plugin
     // load worker, so the implementation marshals the modal dialog to the wx main thread.
@@ -274,6 +280,9 @@ public:
     // Answers permission prompts in place of the dialog, for tests. Production never sets it.
     using PermissionPrompt = std::function<bool(const std::string& event_name, const std::vector<std::string>& targets)>;
     static void set_permission_prompt_for_testing(PermissionPrompt prompt);
+    // With `ticked`, a Yes from the testing prompt on a network prompt that names a host also
+    // ticks "Allow all public HTTPS requests for this plugin". Production never sets it.
+    static void set_public_https_checkbox_for_testing(bool ticked);
 
     // Answers the combined permission-request prompt in place of the dialog, receiving the message
     // it would show. Tests run without a wxApp, so this seam also stands in for the app check.

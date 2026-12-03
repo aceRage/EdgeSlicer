@@ -77,6 +77,7 @@ nlohmann::json build_permissions_payload(const PluginPermissions& permissions)
     payload["threading"]      = permissions.threading;
     payload["events"]         = permissions.events;
     payload["full_access"]    = permissions.full_access;
+    payload["network_public_https"] = permissions.network_public_https;
     return payload;
 }
 
@@ -124,7 +125,7 @@ PermissionMutationParse parse_permission_mutation(const nlohmann::json& payload,
     const std::vector<std::string>* entries = nullptr;
     const PluginPermissionCategory  bucket  = category_from_name(category, entries, stored);
 
-    if (category == "full_access" || category == "threading") {
+    if (category == "full_access" || category == "threading" || category == "network_public_https") {
         if (operation != "set" || !payload.contains("value") || !payload.at("value").is_boolean()) {
             result.error = _L("Invalid permission save request.");
             return result;
@@ -133,8 +134,10 @@ PermissionMutationParse parse_permission_mutation(const nlohmann::json& payload,
         if (category == "full_access") {
             result.needs_full_access_confirm = enabled;
             result.mutation.full_access      = enabled;
-        } else {
+        } else if (category == "threading") {
             result.mutation.threading = enabled;
+        } else {
+            result.mutation.network_public_https = enabled;
         }
         result.ok = true;
         return result;

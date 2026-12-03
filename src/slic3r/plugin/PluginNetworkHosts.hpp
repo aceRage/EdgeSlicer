@@ -123,6 +123,34 @@ private:
     std::size_t                                                  m_asks = 0;
 };
 
+// --- "Allow all public HTTPS requests" (owner 2026-12-03, PluginPermissions::network_public_https) ---
+
+// True for a numeric address on the public internet: IPv4 outside 0/8, 10/8, 100.64/10, 127/8,
+// 169.254/16, 172.16/12, 192.168/16, multicast 224/4 and reserved 240/4 (broadcast included);
+// IPv6 only in global unicast 2000::/3 (so not ::, ::1, fc00::/7, fe80::/10, ff00::/8), with an
+// IPv4-mapped address (::ffff:a.b.c.d) judged as its IPv4 address. A scope id ("%eth0") is
+// ignored. False for a name or anything that does not parse (fail closed).
+bool is_public_address(const std::string& address);
+
+// True when `host` is public: an address literal by is_public_address(); a name only when it is
+// not local-looking (no dot, localhost, .local, .lan, .home, .internal ...), at least one address
+// was resolved for it, and every resolved address is public (a name with any private answer is
+// not public). Pure: the caller passes what the name resolved to.
+bool is_public_host(const std::string& host, const std::vector<std::string>& resolved);
+
+// The destination of one audited network event, as the public-HTTPS grant judges it.
+struct HttpsDestination
+{
+    std::string host;          // name or address literal, lowercase, no brackets; empty = none
+    int         port  = -1;    // -1 when the event does not say
+    bool        https = false; // an https:// URL, an HTTPS connection, or a connect/lookup on 443
+};
+
+// True when the public-HTTPS grant covers `destination`: https, port 443, and a public host. A
+// name is resolved (resolve_host, so tests can inject answers); an address of this computer is
+// never covered. Never plain http, another port, or a local-network or loopback destination.
+bool public_https_allows(const HttpsDestination& destination);
+
 // --- Images in a hosted plugin's pages (owner 2026-12-02, Model Search thumbnails) ---
 
 // The registrable domain (eTLD+1) of a public host name: "api.printables.com" -> "printables.com",

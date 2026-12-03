@@ -194,13 +194,18 @@ function PrunePermissionDraftBookkeeping(draft) {
 // rows on screen, but keep every unsaved value the user typed and let the draft win a conflict.
 // Edits are keyed by the original source value, so a grant that adds or reorders rows does not
 // move the text to another row.
+// Yes/no grants, shown as a switch rather than a list of values.
+function IsBooleanPermission(category) {
+  return category === "threading" || category === "network_public_https";
+}
+
 function MergePermissionSource(draft, sourcePermissions) {
   const previousValues = draft.values || {};
   const nextValues = {};
   const nextPending = {};
 
   for (const [category, entries] of Object.entries(sourcePermissions || {})) {
-    if (category === "threading" && typeof entries === "boolean") {
+    if (IsBooleanPermission(category) && typeof entries === "boolean") {
       nextValues[category] = entries;
       continue;
     }
@@ -307,6 +312,7 @@ function RenderPermissions(plugin) {
     ["fs_readwrite", "permissions_fs_readwrite", "File system read and write"],
     ["network_http", "permissions_network_http", "HTTP network"],
     ["network_socket", "permissions_network_socket", "Network sockets"],
+    ["network_public_https", "permissions_network_public_https", "All public HTTPS requests"],
     ["process", "permissions_process", "Processes"],
     ["threading", "permissions_threading", "Threading"],
     ["events", "permissions_events", "Events"]
@@ -316,6 +322,7 @@ function RenderPermissions(plugin) {
     fs_readwrite: [T("permissions_filesystem_help", "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."), T("permissions_filesystem_placeholder", "/path/to/directory/*")],
     network_http: [null, "https://example.com"],
     network_socket: [null, "https://example.com"],
+    network_public_https: [T("permissions_network_public_https_help", "Allow HTTPS requests (port 443) to any public internet host without asking for each host. Plain http, other ports, devices on your local network and this computer are still asked about."), ""],
     process: [T("permissions_process_help", "Enter the exact value recorded by the audit. It may be a Python representation of the command."), T("permissions_process_placeholder", "Exact audited value")],
     threading: [T("permissions_threading_help_short", "Allow this plugin to create threads."), ""],
     events: [T("permissions_events_help", "Enter a category and event separated by a colon, such as Socket:socket.__new__."), T("permissions_events_placeholder", "Socket:socket.__new__")]
@@ -395,7 +402,7 @@ function RenderPermissions(plugin) {
   editor.appendChild(rows);
   const groups = [
     { keys: ["fs_read", "fs_readwrite"], title: T("permissions_group_filesystem", "File system") },
-    { keys: ["network_http", "network_socket"], title: T("permissions_network_access_title", "Network access"),
+    { keys: ["network_http", "network_socket", "network_public_https"], title: T("permissions_network_access_title", "Network access"),
       guidance: T("permissions_network_access_guidance", "Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list are checked for HTTP and socket access.") },
     { keys: ["process", "threading"], title: T("permissions_group_execution", "Execution") },
     { keys: ["events"], title: T("permissions_group_events", "Audit events") }
@@ -464,7 +471,7 @@ function RenderPermissions(plugin) {
       description.appendChild(guidance);
     }
     const entries = draft.values[key];
-    const available = key === "threading" ? typeof entries === "boolean" : Array.isArray(entries);
+    const available = IsBooleanPermission(key) ? typeof entries === "boolean" : Array.isArray(entries);
     if (!available) {
       const unavailable = document.createElement("p");
       unavailable.className = "permission-notice";
@@ -474,16 +481,16 @@ function RenderPermissions(plugin) {
       continue;
     }
 
-    const categoryEnabled = installed && (key === "threading"
+    const categoryEnabled = installed && (IsBooleanPermission(key)
       ? typeof plugin.permissions?.[key] === "boolean"
       : Array.isArray(plugin.permissions?.[key]));
-    if (key === "threading") {
+    if (IsBooleanPermission(key)) {
       const threadLabel = document.createElement("label");
       threadLabel.className = "permission-thread-toggle";
       const threadCheckbox = document.createElement("input");
       threadCheckbox.type = "checkbox";
       threadCheckbox.setAttribute("role", "switch");
-      threadCheckbox.id = "permission-thread-toggle";
+      threadCheckbox.id = key === "threading" ? "permission-thread-toggle" : `permission-${key}-toggle`;
       threadCheckbox.checked = entries;
       threadCheckbox.disabled = !categoryEnabled;
       threadCheckbox.setAttribute("aria-labelledby", heading.id);

@@ -17,6 +17,7 @@
 #include <boost/system/error_code.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdlib>
@@ -39,6 +40,7 @@
 #include <utility>
 #include <vector>
 #include <wx/app.h>
+#include <wx/checkbox.h>
 #include <wx/colour.h>
 #include <wx/event.h>
 #include <wx/dcclient.h>
@@ -458,7 +460,7 @@ struct PermissionMessage
 class PermissionDialog : public GUI::MsgDialog
 {
 public:
-    PermissionDialog(const PermissionMessage& message, const wxString& title, bool show_tip)
+    PermissionDialog(const PermissionMessage& message, const wxString& title, bool show_tip, bool offer_public_https = false)
         : MsgDialog(nullptr, title, wxEmptyString, wxYES_NO | wxICON_WARNING)
     {
         auto*        html       = new wxHtmlWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHW_SCROLLBAR_AUTO);
@@ -518,6 +520,16 @@ public:
         m_content_dip = ToDIP(wxSize(width, height));
         content_sizer->Add(html, 1, wxEXPAND | wxRIGHT, 8);
         GUI::wxGetApp().UpdateDarkUIWin(html);
+        // Unchecked by default; only a Yes with it ticked saves the plugin's public-HTTPS grant.
+        if (offer_public_https) {
+            m_public_https = new wxCheckBox(this, wxID_ANY, _L("Allow all public HTTPS requests for this plugin"));
+            m_public_https->SetValue(false);
+            m_public_https->SetToolTip(_L("HTTPS requests to public internet hosts will no longer be asked about. Plain http, "
+                                          "other ports, devices on your local network and this computer are still asked about. "
+                                          "You can turn this off again under the plugin's permissions."));
+            content_sizer->Add(m_public_https, 0, wxTOP | wxRIGHT, 8);
+            GUI::wxGetApp().UpdateDarkUIWin(m_public_https);
+        }
         if (show_tip)
             show_dsa_button(_L("Don't show this tip again"));
         finalize();
@@ -532,8 +544,11 @@ public:
         Fit();
     }
 
+    bool public_https_ticked() const { return m_public_https != nullptr && m_public_https->GetValue(); }
+
 private:
-    wxHtmlWindow* m_html = nullptr;
+    wxHtmlWindow* m_html         = nullptr;
+    wxCheckBox*   m_public_https = nullptr;
     wxSize        m_content_dip;
 };
 
@@ -1281,15 +1296,19 @@ void append_permission_dialog_tip(wxString& message)
 
 // The preference affects only the explanatory tip, never the permission decision.
 // Must run on the GUI thread.
-bool show_permission_dialog(PermissionMessage message, const wxString& title)
+// With `public_https` set, the dialog offers the "Allow all public HTTPS requests" checkbox and
+// stores whether it was ticked (meaningful only for a Yes).
+bool show_permission_dialog(PermissionMessage message, const wxString& title, bool* public_https = nullptr)
 {
     auto*      config   = GUI::wxGetApp().app_config;
     const bool show_tip = config == nullptr || config->get("hide_plugin_permission_tip") != "1";
     if (show_tip)
         append_permission_dialog_tip(message.text);
 
-    PermissionDialog dialog(message, title, show_tip);
+    PermissionDialog dialog(message, title, show_tip, public_https != nullptr);
     const int        result = dialog.ShowModal();
+    if (public_https != nullptr)
+        *public_https = result == wxID_YES && dialog.public_https_ticked();
     if (show_tip && config != nullptr && (result == wxID_YES || result == wxID_NO) && dialog.get_checkbox_state()) {
         config->set("hide_plugin_permission_tip", "1");
         config->save();
@@ -1912,10 +1931,11 @@ bool has_network_permission(const PluginPermissions& permissions, const std::str
 }
 
 // A targetless network event names no host the grant could be matched against: http.client.send
-// writes to a connection that was already opened. Any recorded network grant covers it.
+// writes to a connection that was already opened. Any recorded network grant covers it, the
+// public-HTTPS grant included: the connection itself was judged when it was opened.
 bool has_any_network_permission(const PluginPermissions& permissions)
 {
-    return !permissions.network_http.empty() || !permissions.network_socket.empty();
+    return !permissions.network_http.empty() || !permissions.network_socket.empty() || permissions.network_public_https;
 }
 
 // A sandbox plugin may not have a sidecar yet. Seed the small amount of install metadata the
@@ -1959,8 +1979,8 @@ bool persist_permission(const std::string& plugin_key, AuditEventCategory catego
     return write_install_state(root, state);
 }
 
-// Threading is a boolean grant, so it has no target list to append to.
-bool persist_threading_grant(const std::string& plugin_key)
+// Threading and "all public HTTPS" are boolean grants, so they have no target list to append to.
+bool persist_boolean_grant(const std::string& plugin_key, bool PluginPermissions::*grant)
 {
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
@@ -1974,7 +1994,7 @@ bool persist_threading_grant(const std::string& plugin_key)
     if (read_install_state_status(root, state) == InstallStateReadStatus::Unreadable)
         return false;
     seed_install_metadata(descriptor, state);
-    state.permissions.threading = true;
+    state.permissions.*grant = true;
     return write_install_state(root, state);
 }
 
@@ -2073,11 +2093,21 @@ PermissionMessage formatted_audit_message(
     return message;
 }
 
-// Builds and shows the modal permission prompt. Must run on the GUI thread.
+// The "Allow all public HTTPS requests for this plugin" checkbox is offered on a network prompt
+// that names a host (owner 2026-12-03).
+bool offers_public_https(AuditEventCategory category, const std::vector<std::string>& shown)
+{
+    return is_network_category(category) && !shown.empty();
+}
+
+// Builds and shows the modal permission prompt. Must run on the GUI thread. With `public_https`
+// set (a network prompt with a host), the checkbox is offered and whether a Yes ticked it is
+// stored there.
 bool prompt_for_targets(AuditEventCategory              category,
                         const std::string&              plugin_name,
                         const std::string&              event_name,
-                        const std::vector<std::string>& unresolved)
+                        const std::vector<std::string>& unresolved,
+                        bool*                           public_https = nullptr)
 {
     wxString target_list;
     for (const auto& target : unresolved)
@@ -2085,7 +2115,7 @@ bool prompt_for_targets(AuditEventCategory              category,
 
     PermissionMessage message = formatted_audit_message(category, wxString::FromUTF8(plugin_name.c_str()),
                                                         wxString::FromUTF8(event_name.c_str()), target_list, unresolved.size());
-    return show_permission_dialog(message, _L("Plugin permission request"));
+    return show_permission_dialog(message, _L("Plugin permission request"), public_https);
 }
 
 // Shows a prompt whose body may cover several permission buckets. Must run on the GUI thread.
@@ -2150,7 +2180,7 @@ bool persist_grant(const std::string& plugin_key, AuditEventCategory category, b
 {
     bool persisted = false;
     if (category == AuditEventCategory::Threading) {
-        persisted = persist_threading_grant(plugin_key);
+        persisted = persist_boolean_grant(plugin_key, &PluginPermissions::threading);
     } else {
         for (const auto& key : keys) {
             if (persist_permission(plugin_key, category, by_event, key))
@@ -2163,9 +2193,24 @@ bool persist_grant(const std::string& plugin_key, AuditEventCategory category, b
     return persisted;
 }
 
+// Saves the "all public HTTPS" grant ticked on a prompt the user said Yes to.
+void persist_public_https_grant(const std::string& plugin_key)
+{
+    BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << plugin_key << " allowed all public HTTPS requests";
+    if (persist_boolean_grant(plugin_key, &PluginPermissions::network_public_https))
+        post_permission_changed_notification(plugin_key);
+}
+
 static PluginAuditManager::PermissionPrompt        s_permission_prompt_for_testing;
 static PluginAuditManager::PermissionMessagePrompt s_permission_message_prompt_for_testing;
 static PluginAuditManager::FullAccessPrompt        s_full_access_prompt_for_testing;
+static std::atomic<bool>                           s_public_https_ticked_for_testing{false};
+
+// The testing prompt's stand-in for the checkbox: a Yes on a prompt that offers it saves the grant.
+bool testing_prompt_ticks_public_https(AuditEventCategory category, const std::vector<std::string>& shown)
+{
+    return s_public_https_ticked_for_testing.load() && offers_public_https(category, shown);
+}
 
 static const char* audit_category_name(AuditEventCategory category)
 {
@@ -2219,8 +2264,14 @@ bool request_permission(AuditEventCategory              category,
                             << " category=" << audit_category_name(category) << " targets=[" << targets_text << "]"
                             << (by_event && !keys.empty() ? " grant=" + keys.front() : std::string{});
 
-    if (s_permission_prompt_for_testing)
-        return s_permission_prompt_for_testing(event_name, shown);
+    const bool offer_public_https = offers_public_https(category, shown);
+
+    if (s_permission_prompt_for_testing) {
+        const bool yes = s_permission_prompt_for_testing(event_name, shown);
+        if (yes && testing_prompt_ticks_public_https(category, shown))
+            persist_public_https_grant(plugin_key);
+        return yes;
+    }
 
     if (wxTheApp == nullptr || GUI::wxGetApp().is_closing())
         return false;
@@ -2233,8 +2284,13 @@ bool request_permission(AuditEventCategory              category,
     if (wxIsMainThread()) {
         if (!gated)
             return prompt_for_targets(category, plugin_name, event_name, shown);
-        return plugin_net::PromptGate::instance().ask(
-            gate_key, [&] { return prompt_for_targets(category, plugin_name, event_name, shown); }, {}, /*wait_if_open=*/false);
+        bool       ticked = false;
+        const bool yes    = plugin_net::PromptGate::instance().ask(
+            gate_key, [&] { return prompt_for_targets(category, plugin_name, event_name, shown, offer_public_https ? &ticked : nullptr); },
+            {}, /*wait_if_open=*/false);
+        if (yes && ticked)
+            persist_public_https_grant(plugin_key);
+        return yes;
     }
 
     if (is_create_delete_category(category)) {
@@ -2249,28 +2305,58 @@ bool request_permission(AuditEventCategory              category,
     // Already on screen (or just answered No): do not post a second dialog.
     if (!plugin_net::PromptGate::instance().begin_posted(gate_key))
         return false;
-    GUI::wxGetApp().CallAfter([category, plugin_key, plugin_name, event_name, by_event, keys, shown, gate_key]() {
+    GUI::wxGetApp().CallAfter([category, plugin_key, plugin_name, event_name, by_event, keys, shown, gate_key, offer_public_https]() {
         bool yes = false;
         if (wxTheApp != nullptr && !GUI::wxGetApp().is_closing()) {
-            yes = prompt_for_targets(category, plugin_name, event_name, shown);
+            bool ticked = false;
+            yes         = prompt_for_targets(category, plugin_name, event_name, shown, offer_public_https ? &ticked : nullptr);
             if (yes)
                 persist_grant(plugin_key, category, by_event, keys);
+            if (yes && ticked)
+                persist_public_https_grant(plugin_key);
         }
         plugin_net::PromptGate::instance().finish_posted(gate_key, yes);
     });
     return false;
 }
 
+// True when the plugin's "all public HTTPS" grant covers a network event that names a host. A
+// host name is resolved here; with `release_gil` the GIL is let go meanwhile (in-process audit
+// hook: a DNS answer can take a while).
+bool public_https_grant_covers(const PluginPermissions&            permissions,
+                               AuditEventCategory                  category,
+                               bool                                by_event,
+                               const plugin_net::HttpsDestination& destination,
+                               bool                                release_gil)
+{
+    if (!permissions.network_public_https || !is_network_category(category) || by_event || !destination.https || destination.port != 443)
+        return false;
+    bool covered = false;
+    if (release_gil) {
+        Py_BEGIN_ALLOW_THREADS
+        try {
+            covered = plugin_net::public_https_allows(destination);
+        } catch (...) {}
+        Py_END_ALLOW_THREADS
+    } else {
+        try {
+            covered = plugin_net::public_https_allows(destination);
+        } catch (...) {}
+    }
+    return covered;
+}
+
 // Decides an event that no allowed root or running operation covers: a saved grant allows it,
 // otherwise the user is asked. A Yes is saved when the category has a persistent grant list;
 // create/delete has none and off the main thread only reports the denial.
-int decide_audited_event(PluginAuditManager&             mgr,
-                         PluginInstallState&             state,
-                         const std::string&              plugin_key,
-                         const std::string&              plugin_name,
-                         const std::string&              event_name,
-                         AuditEventCategory              category,
-                         const std::vector<std::string>& targets)
+int decide_audited_event(PluginAuditManager&                 mgr,
+                         PluginInstallState&                 state,
+                         const std::string&                  plugin_key,
+                         const std::string&                  plugin_name,
+                         const std::string&                  event_name,
+                         AuditEventCategory                  category,
+                         const std::vector<std::string>&     targets,
+                         const plugin_net::HttpsDestination& destination = {})
 {
     // Full access turns permission auditing off for this plugin, so no grant or prompt applies.
     // This is reached only after audit_plugin_event's unconditional denied-path loop: the
@@ -2316,6 +2402,12 @@ int decide_audited_event(PluginAuditManager&             mgr,
     if (mgr.releasing_frames())
         return report_denied(mgr, event_name, {false, "audit permission required"});
 
+    // "Allow all public HTTPS requests": an https request or a port-443 connect / lookup to a public
+    // host needs no per-host grant. In edge-plugin-host EdgeSlicer decides it (below), from the
+    // sidecar it re-reads, so a revoke reaches the helper on its next audited call.
+    if (!plugin_ipc::in_child_process() && public_https_grant_covers(state.permissions, category, by_event, destination, /*release_gil=*/true))
+        return 0;
+
     // edge-plugin-host has no UI and cannot write the sidecar: EdgeSlicer asks and saves the grant
     // (before, the helper always denied here, silently: 3D Model Search's worker thread never
     // started, owner hand test 2026-12-01). Threading, network and processes only: a read
@@ -2323,8 +2415,8 @@ int decide_audited_event(PluginAuditManager&             mgr,
     // sys.path while importing; asking about those would be noise), and writes are already
     // decided by EdgeSlicer (rpc_audit_check above).
     if (plugin_ipc::in_child_process() && !is_fs_category(category)) {
-        const AuditDecision d = plugin_ipc::rpc_audit_decide(event_name, static_cast<int>(category), by_event ? std::vector<std::string>{}
-                                                                                                                : unresolved);
+        const AuditDecision d = plugin_ipc::rpc_audit_decide(event_name, static_cast<int>(category),
+                                                             by_event ? std::vector<std::string>{} : unresolved, destination);
         if (!d.allowed)
             return report_denied(mgr, event_name, {false, d.reason.empty() ? std::string("audit permission required") : d.reason});
         return 0;
@@ -2337,6 +2429,119 @@ int decide_audited_event(PluginAuditManager&             mgr,
         persist_grant(plugin_key, category, by_event, unresolved);
     }
     return 0;
+}
+
+// A port argument as Python passes it: an int, a numeric string, or the service name "https" /
+// "http". -1 when absent or anything else.
+int python_port(PyObject* object)
+{
+    if (object == nullptr || object == Py_None)
+        return -1;
+    if (PyLong_Check(object)) {
+        const long port = PyLong_AsLong(object);
+        if (PyErr_Occurred()) {
+            PyErr_Clear();
+            return -1;
+        }
+        return port >= 0 && port <= 65535 ? static_cast<int>(port) : -1;
+    }
+    std::string text = ascii_lower(trim_ascii_space(python_unicode(object)));
+    if (text == "https")
+        return 443;
+    if (text == "http")
+        return 80;
+    if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos)
+        return -1;
+    return std::stoi(text);
+}
+
+// True when `connection` is an http.client.HTTPSConnection (or a subclass). Looked up in
+// sys.modules, so nothing is imported (an import inside the audit hook would raise more events).
+bool is_https_connection(PyObject* connection)
+{
+    if (connection == nullptr)
+        return false;
+    PyObject* const modules = PyImport_GetModuleDict();
+    PyObject* const module  = modules != nullptr ? PyDict_GetItemString(modules, "http.client") : nullptr; // borrowed
+    if (module == nullptr)
+        return false;
+    PyObject* const https_type = PyObject_GetAttrString(module, "HTTPSConnection");
+    if (https_type == nullptr) {
+        PyErr_Clear();
+        return false;
+    }
+    const int is_https = PyType_Check(https_type) ? PyObject_IsInstance(connection, https_type) : 0;
+    Py_DECREF(https_type);
+    if (is_https < 0) {
+        PyErr_Clear();
+        return false;
+    }
+    return is_https == 1;
+}
+
+// The destination the "all public HTTPS" grant judges for a network event: urllib.Request's URL,
+// http.client.connect's host and port on an HTTPS connection, and socket.connect /
+// socket.getaddrinfo with their port. Everything else (bind, sendto, other lookups) has none.
+plugin_net::HttpsDestination https_destination(const std::string&              event_name,
+                                               AuditEventCategory              category,
+                                               PyObject*                       args,
+                                               const std::vector<std::string>& targets)
+{
+    plugin_net::HttpsDestination destination;
+    if (!is_network_category(category) || targets.size() != 1)
+        return destination;
+    const std::string& target = targets.front();
+    const auto         bare   = [](std::string host) {
+        if (host.size() >= 2 && host.front() == '[' && host.back() == ']')
+            host = host.substr(1, host.size() - 2);
+        return ascii_lower(trim_ascii_space(host));
+    };
+
+    if (event_name == "urllib.Request") {
+        const size_t scheme_end = target.find("://");
+        if (scheme_end == std::string::npos)
+            return destination;
+        const std::string scheme          = ascii_lower(target.substr(0, scheme_end));
+        const size_t      authority_start = scheme_end + 3;
+        const size_t      authority_end   = target.find_first_of("/?#", authority_start);
+        const std::string authority       = target.substr(authority_start, authority_end == std::string::npos ? std::string::npos :
+                                                                                                         authority_end - authority_start);
+        destination.https = scheme == "https";
+        destination.host  = bare(host_from_authority(authority));
+        const int port    = port_from_authority(authority);
+        destination.port  = port > 0 ? port : (destination.https ? 443 : 80);
+        // An authority with a port that does not parse ("host:abc") is not judged as the default.
+        const size_t      at        = authority.rfind('@');
+        const std::string host_port = at == std::string::npos ? authority : authority.substr(at + 1);
+        const bool        has_port  = !host_port.empty() && host_port.front() == '[' ? host_port.find("]:") != std::string::npos :
+                                                                                         host_port.find(':') != std::string::npos;
+        if (port <= 0 && has_port)
+            destination.port = -1;
+        return destination;
+    }
+    if (event_name == "http.client.connect") {
+        destination.host  = bare(target);
+        destination.port  = python_port(tuple_item(args, 2));
+        destination.https = is_https_connection(tuple_item(args, 0)) && destination.port == 443;
+        return destination;
+    }
+    if (event_name == "socket.connect") {
+        std::string host;
+        int         port = -1;
+        if (!plugin_net::parse_socket_address(target, host, port))
+            return destination;
+        destination.host  = host;
+        destination.port  = port;
+        destination.https = port == 443;
+        return destination;
+    }
+    if (event_name == "socket.getaddrinfo") {
+        destination.host  = bare(target);
+        destination.port  = python_port(tuple_item(args, 1));
+        destination.https = destination.port == 443;
+        return destination;
+    }
+    return destination;
 }
 
 // Judges an audited event raised while a plugin context is active.
@@ -2390,6 +2595,11 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
     // 2026-12-03: too esoteric for a prompt).
     if (event_name == "socket.__new__")
         return 0;
+
+    // Where the event goes, for the "all public HTTPS" grant: taken before a connect's address
+    // target is replaced by the name it was looked up as, since the grant judges the address
+    // itself and its port.
+    const plugin_net::HttpsDestination destination = https_destination(event_name, event_type, args, targets);
 
     // A connect to a public address the plugin got from a name lookup is judged, asked about and
     // saved as that name (owner 2026-12-02: one question per site, not per address).
@@ -2468,7 +2678,7 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
         targets = {chosen};
     }
 
-    const int result = decide_audited_event(mgr, state, mgr.current_plugin(), plugin_name, event_name, event_type, targets);
+    const int result = decide_audited_event(mgr, state, mgr.current_plugin(), plugin_name, event_name, event_type, targets, destination);
 
     if (result == 0 && is_name_lookup_event(event_name) && targets.size() == 1)
         record_name_lookup(mgr.current_plugin(), targets.front());
@@ -2484,11 +2694,12 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
 // is asked for; with may_wait the question is answered before this returns (the helper waits),
 // otherwise (a slicing step: the UI thread may be waiting on it) it is posted and this call
 // denied, as in-process off the main thread.
-AuditDecision decide_hosted_event(PluginAuditManager&             mgr,
-                                  const std::string&              event_name,
-                                  AuditEventCategory              category,
-                                  const std::vector<std::string>& targets,
-                                  bool                            may_wait)
+AuditDecision decide_hosted_event(PluginAuditManager&                 mgr,
+                                  const std::string&                  event_name,
+                                  AuditEventCategory                  category,
+                                  const std::vector<std::string>&     targets,
+                                  bool                                may_wait,
+                                  const plugin_net::HttpsDestination& destination)
 {
     const std::string plugin_key = mgr.current_plugin();
     if (plugin_key.empty())
@@ -2527,6 +2738,9 @@ AuditDecision decide_hosted_event(PluginAuditManager&             mgr,
     }
     if (unresolved.empty())
         return {true, ""};
+    // Same rule as in-process. The helper's audit hook holds its own GIL, not this process's.
+    if (public_https_grant_covers(state.permissions, category, by_event, destination, /*release_gil=*/false))
+        return {true, ""};
 
     // Several of the plugin's threads can wait on the same site (3D Model Search asks four portals
     // at once, and its HTTP library retries): one question per plugin and target, a No is kept.
@@ -2543,6 +2757,8 @@ AuditDecision decide_hosted_event(PluginAuditManager&             mgr,
             return {false, "audit permission required"};
         if (category == AuditEventCategory::Threading || list)
             persist_grant(plugin_key, category, by_event, unresolved);
+        if (testing_prompt_ticks_public_https(category, asked))
+            persist_public_https_grant(plugin_key);
         return {true, ""};
     }
     if (wxTheApp == nullptr || GUI::wxGetApp().is_closing())
@@ -2553,17 +2769,26 @@ AuditDecision decide_hosted_event(PluginAuditManager&             mgr,
         return {false, "EdgeSlicer is asking for permission; try again after answering"};
     }
     const std::vector<std::string> shown       = by_event ? std::vector<std::string>{} : unresolved;
+    const bool                     offer       = offers_public_https(category, shown);
+    const auto                     ticked      = std::make_shared<std::atomic<bool>>(false);
     const auto                     app_running = [] { return wxTheApp != nullptr && !GUI::wxGetApp().is_closing(); };
     const auto                     ask         = [&]() -> bool {
-        if (wxIsMainThread())
-            return prompt_for_targets(category, plugin_name, event_name, shown);
+        if (wxIsMainThread()) {
+            bool       tick = false;
+            const bool ok   = prompt_for_targets(category, plugin_name, event_name, shown, offer ? &tick : nullptr);
+            ticked->store(ok && tick);
+            return ok;
+        }
         auto answer = std::make_shared<std::promise<bool>>();
         auto future = answer->get_future();
-        GUI::wxGetApp().CallAfter([answer, category, plugin_name, event_name, shown]() {
+        GUI::wxGetApp().CallAfter([answer, ticked, offer, category, plugin_name, event_name, shown]() {
             bool ok = false;
             try {
-                if (wxTheApp != nullptr && !GUI::wxGetApp().is_closing())
-                    ok = prompt_for_targets(category, plugin_name, event_name, shown);
+                if (wxTheApp != nullptr && !GUI::wxGetApp().is_closing()) {
+                    bool tick = false;
+                    ok        = prompt_for_targets(category, plugin_name, event_name, shown, offer ? &tick : nullptr);
+                    ticked->store(ok && tick);
+                }
             } catch (...) {}
             answer->set_value(ok);
         });
@@ -2580,20 +2805,24 @@ AuditDecision decide_hosted_event(PluginAuditManager&             mgr,
         return {false, "audit permission required"};
     if (category == AuditEventCategory::Threading || list)
         persist_grant(plugin_key, category, by_event, unresolved);
+    if (ticked->load())
+        persist_public_https_grant(plugin_key);
     return {true, ""};
 }
 
 } // namespace PluginAuditDetail
 
-AuditDecision PluginAuditManager::decide_hosted_event(const std::string&              event_name,
-                                                      int                             category,
-                                                      const std::vector<std::string>& targets,
-                                                      bool                            may_wait)
+AuditDecision PluginAuditManager::decide_hosted_event(const std::string&                  event_name,
+                                                      int                                 category,
+                                                      const std::vector<std::string>&     targets,
+                                                      bool                                may_wait,
+                                                      const plugin_net::HttpsDestination& destination)
 {
     if (category <= static_cast<int>(AuditEventCategory::None) || category > static_cast<int>(AuditEventCategory::Threading))
         return {false, "unknown audit category"};
     try {
-        return PluginAuditDetail::decide_hosted_event(*this, event_name, static_cast<AuditEventCategory>(category), targets, may_wait);
+        return PluginAuditDetail::decide_hosted_event(*this, event_name, static_cast<AuditEventCategory>(category), targets, may_wait,
+                                                      destination);
     } catch (const std::exception& ex) {
         return {false, std::string("audit check failed: ") + ex.what()};
     }
@@ -2946,6 +3175,11 @@ void PluginAuditManager::release_frames(std::vector<PyObject*>& frames)
 void PluginAuditManager::set_permission_prompt_for_testing(PermissionPrompt prompt)
 {
     PluginAuditDetail::s_permission_prompt_for_testing = std::move(prompt);
+}
+
+void PluginAuditManager::set_public_https_checkbox_for_testing(bool ticked)
+{
+    PluginAuditDetail::s_public_https_ticked_for_testing.store(ticked);
 }
 
 void PluginAuditManager::set_permission_message_prompt_for_testing(PermissionMessagePrompt prompt)

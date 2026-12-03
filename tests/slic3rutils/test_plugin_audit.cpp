@@ -9,6 +9,7 @@
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/PythonPluginBridge.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
@@ -33,6 +34,7 @@
 #include <ios>
 #include <iterator>
 #include <locale>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -1202,6 +1204,187 @@ denied_outcome = attempt(lambda: connection.send(b"GET /"))
     CHECK(harness.saved_permissions(PLUGIN).network_http.empty());
 
     python.exec("connection.close()");
+}
+
+namespace {
+
+// "Allow all public HTTPS requests": events raised with sys.audit(), so nothing touches the
+// network, and a fake resolver answers the names (never a real DNS lookup).
+struct PublicHttpsFixture
+{
+    std::map<std::string, std::vector<std::string>> answers{
+        {"api.example.com", {"203.0.113.10"}},
+        {"cdn.example.net", {"2001:db8::10"}},
+        {"rebind.example.com", {"192.168.1.5"}},
+        {"mixed.example.com", {"203.0.113.11", "10.0.0.2"}},
+    };
+
+    PublicHttpsFixture()
+    {
+        plugin_net::set_resolver_for_testing([this](const std::string& host) {
+            const auto it = answers.find(host);
+            return it == answers.end() ? std::vector<std::string>{} : it->second;
+        });
+        plugin_net::HostMap::instance().clear();
+        plugin_net::PromptGate::instance().forget({});
+    }
+    ~PublicHttpsFixture()
+    {
+        PluginAuditManager::set_public_https_checkbox_for_testing(false);
+        plugin_net::set_resolver_for_testing({});
+        plugin_net::HostMap::instance().clear();
+        plugin_net::PromptGate::instance().forget({});
+    }
+};
+
+PluginPermissions public_https_grant(bool granted)
+{
+    PluginPermissions permissions;
+    permissions.network_public_https = granted;
+    return permissions;
+}
+
+const char* const PUBLIC_HTTPS_SETUP = R"PY(
+def audited(*args):
+    return attempt(lambda: sys.audit(*args))
+
+https_connection = http.client.HTTPSConnection("api.example.com")
+plain_connection = http.client.HTTPConnection("api.example.com", 443)
+)PY";
+
+} // namespace
+
+TEST_CASE("The all public HTTPS grant covers https to public hosts without a prompt", "[audit][Python]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    harness.add_plugin(PLUGIN);
+    PublicHttpsFixture     fixture;
+    py::gil_scoped_acquire gil;
+    PythonSide             python(harness);
+    python.exec(PUBLIC_HTTPS_SETUP);
+    harness.save_permissions(PLUGIN, public_https_grant(true));
+
+    python.run_as(PLUGIN, R"PY(
+covered = [
+    audited("socket.getaddrinfo", "api.example.com", 443, 0, 1, 0, 0),
+    audited("socket.getaddrinfo", "api.example.com", "https", 0, 1, 0, 0),
+    audited("socket.connect", None, ("203.0.113.10", 443)),
+    audited("socket.connect", None, ("2001:db8::10", 443, 0, 0)),
+    audited("socket.connect", None, ("cdn.example.net", 443)),
+    audited("http.client.connect", https_connection, "api.example.com", 443),
+    audited("urllib.Request", "https://api.example.com/v1/search?q=benchy", None, {}, "GET"),
+]
+)PY");
+
+    CHECK(python.eval("covered") == "['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok']");
+    CHECK(describe(harness.prompts).empty());
+    // Nothing is added per host: the boolean is the grant.
+    CHECK(harness.saved_permissions(PLUGIN).network_http.empty());
+    CHECK(harness.saved_permissions(PLUGIN).network_socket.empty());
+    CHECK(harness.saved_permissions(PLUGIN).network_public_https);
+}
+
+TEST_CASE("The all public HTTPS grant never covers plain http, other ports or local destinations", "[audit][Python]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    harness.add_plugin(PLUGIN);
+    PublicHttpsFixture     fixture;
+    py::gil_scoped_acquire gil;
+    PythonSide             python(harness);
+    python.exec(PUBLIC_HTTPS_SETUP);
+    harness.save_permissions(PLUGIN, public_https_grant(true));
+
+    // Each one is its own call: a denied event is asked about and refused (the harness says No).
+    const std::vector<std::pair<const char*, const char*>> cases{
+        {"plain http", "outcome = audited('urllib.Request', 'http://api.example.com/v1', None, {}, 'GET')"},
+        {"https on another port", "outcome = audited('urllib.Request', 'https://api.example.com:8443/v1', None, {}, 'GET')"},
+        {"plain HTTP connection on 443", "outcome = audited('http.client.connect', plain_connection, 'api.example.com', 443)"},
+        {"https to a .local name", "outcome = audited('urllib.Request', 'https://printer.local/api', None, {}, 'GET')"},
+        {"https to a single-label name", "outcome = audited('urllib.Request', 'https://octopi/api', None, {}, 'GET')"},
+        {"connect to another port", "outcome = audited('socket.connect', None, ('203.0.113.10', 8443))"},
+        {"connect to a private address", "outcome = audited('socket.connect', None, ('192.168.1.5', 443))"},
+        {"connect to CGNAT", "outcome = audited('socket.connect', None, ('100.64.0.1', 443))"},
+        {"connect to link-local", "outcome = audited('socket.connect', None, ('169.254.1.1', 443))"},
+        {"connect to loopback", "outcome = audited('socket.connect', None, ('127.0.0.1', 443))"},
+        {"connect to IPv6 ULA", "outcome = audited('socket.connect', None, ('fd00::5', 443, 0, 0))"},
+        {"lookup of a name that resolves privately", "outcome = audited('socket.getaddrinfo', 'rebind.example.com', 443, 0, 1, 0, 0)"},
+        {"lookup of a name with a private answer", "outcome = audited('socket.getaddrinfo', 'mixed.example.com', 443, 0, 1, 0, 0)"},
+        {"lookup of a name that does not resolve", "outcome = audited('socket.getaddrinfo', 'unknown.example.org', 443, 0, 1, 0, 0)"},
+        {"lookup for another port", "outcome = audited('socket.getaddrinfo', 'api.example.com', 80, 0, 1, 0, 0)"},
+        {"lookup without a port", "outcome = audited('socket.getaddrinfo', 'api.example.com', None, 0, 1, 0, 0)"},
+        {"datagram to 443", "outcome = audited('socket.sendto', None, ('203.0.113.10', 443))"},
+        {"bind", "outcome = audited('socket.bind', None, ('0.0.0.0', 443))"},
+    };
+    for (const auto& [name, code] : cases) {
+        INFO(name);
+        harness.prompts.clear();
+        plugin_net::PromptGate::instance().forget({});
+        python.run_as(PLUGIN, code);
+        CHECK(python.str("outcome") == "denied");
+        CHECK(harness.prompts.size() == 1);
+    }
+    CHECK(harness.saved_permissions(PLUGIN).network_public_https);
+}
+
+TEST_CASE("Ticking the public HTTPS checkbox saves the grant, and revoking it brings prompts back", "[audit][Python]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    harness.add_plugin(PLUGIN);
+    PublicHttpsFixture     fixture;
+    py::gil_scoped_acquire gil;
+    PythonSide             python(harness);
+    python.exec(PUBLIC_HTTPS_SETUP);
+
+    // A Yes without the checkbox grants the host only.
+    harness.approve = [](const Prompt&) { return true; };
+    python.run_as(PLUGIN, "first = audited('socket.connect', None, ('203.0.113.10', 443))");
+    CHECK(python.str("first") == "ok");
+    CHECK(harness.prompts.size() == 1);
+    CHECK_FALSE(harness.saved_permissions(PLUGIN).network_public_https);
+    CHECK(harness.saved_permissions(PLUGIN).network_socket == std::vector<std::string>{"('203.0.113.10', 443)"});
+
+    // A No with the checkbox ticked saves nothing.
+    PluginAuditManager::set_public_https_checkbox_for_testing(true);
+    harness.approve = [](const Prompt&) { return false; };
+    harness.prompts.clear();
+    python.run_as(PLUGIN, "refused = audited('urllib.Request', 'https://cdn.example.net/x.png', None, {}, 'GET')");
+    CHECK(python.str("refused") == "denied");
+    CHECK(harness.prompts.size() == 1);
+    CHECK_FALSE(harness.saved_permissions(PLUGIN).network_public_https);
+
+    // A Yes with it ticked grants the host as before and saves the boolean.
+    harness.approve = [](const Prompt&) { return true; };
+    harness.prompts.clear();
+    python.run_as(PLUGIN, "ticked = audited('socket.getaddrinfo', 'api.example.com', 443, 0, 1, 0, 0)");
+    CHECK(python.str("ticked") == "ok");
+    CHECK(describe(harness.prompts) == "socket.getaddrinfo: api.example.com\n");
+    CHECK(harness.saved_permissions(PLUGIN).network_public_https);
+    CHECK(harness.saved_permissions(PLUGIN).network_socket ==
+          std::vector<std::string>{"('203.0.113.10', 443)", "api.example.com"});
+    PluginAuditManager::set_public_https_checkbox_for_testing(false);
+
+    // Another public https host now loads without a question.
+    harness.approve = [](const Prompt&) { return false; };
+    harness.prompts.clear();
+    python.run_as(PLUGIN, "other = audited('urllib.Request', 'https://cdn.example.net/x.png', None, {}, 'GET')");
+    CHECK(python.str("other") == "ok");
+    CHECK(describe(harness.prompts).empty());
+
+    // Revoked from the plugin's permissions: the next audited call is asked about again.
+    PluginPermissionMutation revoke;
+    revoke.network_public_https = false;
+    REQUIRE(PluginManager::instance().mutate_plugin_permissions(PLUGIN, revoke));
+    CHECK_FALSE(harness.saved_permissions(PLUGIN).network_public_https);
+    plugin_net::PromptGate::instance().forget({});
+    python.run_as(PLUGIN, "after_revoke = audited('urllib.Request', 'https://cdn.example.net/x.png', None, {}, 'GET')");
+    CHECK(python.str("after_revoke") == "denied");
+    CHECK(describe(harness.prompts) == "urllib.Request: https://cdn.example.net/x.png\n");
 }
 
 TEST_CASE("An event grant does not stand in for another access or a target of the same name", "[audit][Python]")
