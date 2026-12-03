@@ -54,6 +54,9 @@
 #include "WebViewDialog.hpp"
 #include "HomePanel.hpp"
 #include "LayerlingPanel.hpp"
+#ifdef EDGE_PYTHON_PLUGINS
+#include "PluginPageTabs.hpp"
+#endif
 #include "../Utils/Process.hpp"
 #include "format.hpp"
 // BBS
@@ -1279,6 +1282,11 @@ void MainFrame::shutdown(bool isRecreate)
     // The Layerling tab's local server and any download in progress.
     if (m_layerling)
         m_layerling->shutdown();
+#ifdef EDGE_PYTHON_PLUGINS
+    // Plugin page tabs stop taking plugin callbacks; they go with the notebook.
+    if (m_plugin_pages)
+        m_plugin_pages->shutdown();
+#endif
     // The ZIP work-folder clean-up thread (cancelled between files, so this is quick).
     if (!isRecreate)
         ZipCleanup::shutdown();
@@ -1778,6 +1786,10 @@ void MainFrame::init_tabpanel() {
 
         if (m_layerling)
             m_layerling->set_active(panel == m_layerling);
+#ifdef EDGE_PYTHON_PLUGINS
+        if (m_plugin_pages)
+            m_plugin_pages->on_page_selected(panel);
+#endif
 
         if (panel)
             panel->SetFocus();
@@ -1902,6 +1914,15 @@ void MainFrame::init_tabpanel() {
     if (wxGetApp().is_editor())
         update_layerling_tab();
 
+#ifdef EDGE_PYTHON_PLUGINS
+    // Plugin page tabs: after every built-in tab. Plugins load later (their tabs come as they do);
+    // a language switch rebuilds this frame and the tabs with it.
+    if (wxGetApp().is_editor()) {
+        m_plugin_pages = std::make_shared<PluginPageTabs>(m_tabpanel);
+        m_plugin_pages->sync();
+    }
+#endif
+
     if (m_plater) {
         Slic3r::StartupScopedTimer t("MainFrame::init_tabpanel step=initial_config");
         // load initial config
@@ -1929,9 +1950,17 @@ int MainFrame::device_page_position() const
 
 int MainFrame::calibration_page_position() const
 {
-    const int count = int(m_tabpanel->GetPageCount());
-    const int idx   = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
-    return idx != wxNOT_FOUND ? idx : count;
+    const int idx = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
+    return idx != wxNOT_FOUND ? idx : builtin_pages_end();
+}
+
+int MainFrame::builtin_pages_end() const
+{
+#ifdef EDGE_PYTHON_PLUGINS
+    if (m_plugin_pages)
+        return m_plugin_pages->first_index();
+#endif
+    return int(m_tabpanel->GetPageCount());
 }
 
 void MainFrame::update_layerling_tab()
@@ -1944,7 +1973,13 @@ void MainFrame::update_layerling_tab()
         if (m_layerling == nullptr)
             m_layerling = new LayerlingPanel(m_tabpanel);
         m_layerling->Show(false);
-        m_tabpanel->AddPage(m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"), false);
+        // The last built-in page: before any plugin page tab.
+        const int at = builtin_pages_end();
+        if (at >= int(m_tabpanel->GetPageCount()))
+            m_tabpanel->AddPage(m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"), false);
+        else
+            m_tabpanel->InsertPage(at, m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"),
+                                   false);
 #ifdef _MSW_DARK_MODE
         wxGetApp().UpdateDarkUIWin(this);
 #endif
@@ -3148,6 +3183,10 @@ void MainFrame::on_sys_color_changed()
         m_printers->sys_color_changed();
     if (m_layerling)
         m_layerling->sys_color_changed();
+#ifdef EDGE_PYTHON_PLUGINS
+    if (m_plugin_pages)
+        m_plugin_pages->sys_color_changed();
+#endif
     WebView::RecreateAll();
 
     this->Refresh();

@@ -212,10 +212,15 @@ bool build_hosted_plugin(const PluginDescriptor&                              de
         cap->set_resolved_identity(info.name, info.type);
         cap->set_enabled(enabled);
         cap->set_config_ui_available(info.has_config_ui && !info.config_ui.empty());
-        if (info.type == PluginCapabilityType::Pages)
-            BOOST_LOG_TRIVIAL(warning) << "Plugin " << descriptor.plugin_key << ": page capability '" << info.name
-                                       << "' registered in the helper; " << k_pages_not_supported_message
-                                       << ", so no tab is shown. Its other capabilities still load.";
+        if (info.type == PluginCapabilityType::Pages) {
+            if (info.page_ui.empty())
+                BOOST_LOG_TRIVIAL(warning) << "Plugin " << descriptor.plugin_key << ": page capability '" << info.name
+                                           << "' registered in the helper without usable HTML (get_ui() failed, returned "
+                                              "nothing or too much); no tab is shown. Its other capabilities still load.";
+            else
+                BOOST_LOG_TRIVIAL(info) << "Plugin " << descriptor.plugin_key << ": page capability '" << info.name
+                                        << "' registered in the helper (" << info.page_ui.size() << " bytes of HTML); shown as a tab";
+        }
         built.push_back(std::move(cap));
     }
 
