@@ -836,6 +836,15 @@ void PrintObject::warn_if_first_layer_prints_nothing(const PrintObject &layers_s
     const Layer *first = layers_src.layers().front();
     if (first->lslices.empty() || first->has_extrusions())
         return;
+    // Mixed first slab: the first layer is empty on purpose, its bed contact prints on the slab's top layer, which reaches
+    // down to the bed (the same test as GCode's empty first layer check). Owner hand test 2026-12-03: the warning named a
+    // 14 mm contact "too narrow" for a 0.82 mm wall.
+    if (layers_src.bed_slab_allowed() &&
+        std::any_of(first->regions().begin(), first->regions().end(), [](const LayerRegion *layerm) {
+            return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                               [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && ! patch.area().empty(); });
+        }))
+        return;
 
     // Contact width: the narrowest inward offset that erases the whole first-layer footprint.
     BoundingBox bbox = get_extents(first->lslices);

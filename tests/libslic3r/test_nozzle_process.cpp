@@ -1244,6 +1244,8 @@ struct BedSliceOptions
     bool   low_overhang { false };     // two 0.8 blocks off the bed beside the others (from z 0.2 and z 1), support on Default
     bool   support_matching { false }; // support filament matching on
     bool   owner_eye { false };        // the owner's plate: a 10 mm 0.8 body with a 0.2 part inside it from z 5
+    bool   single_filament { false };  // the 0.2 parts print on the 0.8's filament too (no 0.2 in use: the A/B control)
+    double sink { 0. };                // the object sunk this far through the bed
     double eye_z { 5. };               // where the owner's 0.2 part starts
 };
 
@@ -1303,12 +1305,17 @@ BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
         m.scale(Vec3f(sx / 20.f, sy / 20.f, sz / 20.f));
         return m;
     };
-    auto finish = [](ModelObject *object, double x, double y) {
+    auto finish = [&opt](ModelObject *object, double x, double y) {
         object->config.set("extruder", 1);
         object->add_instance();
         object->center_around_origin(false);
         object->instances.front()->set_offset(Vec3d(x, y, 0.));
         object->ensure_on_bed();
+        if (opt.sink > 0.)
+            object->instances.front()->set_offset(Z, object->instances.front()->get_offset(Z) - opt.sink);
+        if (opt.single_filament)
+            for (ModelVolume *v : object->volumes)
+                v->config.set("extruder", 1);
     };
     ModelObject *object = model.add_object();
     object->name        = "base";
@@ -1375,8 +1382,9 @@ BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
     out.gcode       = Test::gcode(print);
     // The planner's slicing warnings (review S5, S6).
     for (const PrintObject *po : print.objects())
-        for (const PrintStateBase::Warning &w : po->step_state_with_warnings(posPerimeters).warnings)
-            out.warnings.push_back(w.message);
+        for (PrintObjectStep step : { posPerimeters, posInfill })
+            for (const PrintStateBase::Warning &w : po->step_state_with_warnings(step).warnings)
+                out.warnings.push_back(w.message);
     b.set_nozzle_diameter_override({ 0. });
     return out;
 }
@@ -1406,6 +1414,7 @@ struct SlabMove
     int         layer { -1 };
     double      height { 0. };
     int         accel { 0 };
+    double      width { 0. };
     bool        tower { false };
     std::string feature;
     double      x { 0. }, y { 0. };
@@ -1429,6 +1438,7 @@ std::vector<SlabMove> slab_moves(const std::string &gcode)
         if (line.rfind("; WIPE_TOWER_START", 0) == 0) { cur.tower = true; continue; }
         if (line.rfind("; WIPE_TOWER_END", 0) == 0) { cur.tower = false; continue; }
         if (line.rfind("; LAYER_HEIGHT: ", 0) == 0) { cur.height = std::stod(line.substr(16)); continue; }
+        if (line.rfind("; LINE_WIDTH: ", 0) == 0) { cur.width = std::stod(line.substr(14)); continue; }
         if (line.rfind("M620 S", 0) == 0) { cur.feature.clear(); continue; }
         if (std::regex_search(line, m, a_re)) { cur.accel = int(std::stod(m[1].str())); continue; }
         if (std::regex_search(line, m, t_re) && std::stoi(m[1].str()) < 16) { cur.tool = std::stoi(m[1].str()); cur.feature.clear(); continue; }
@@ -1801,44 +1811,92 @@ TEST_CASE("Support printed by the 0.8 gets a bed slab on the walls' band tops", 
     CHECK(thinnest >= 0.16 - EPSILON);
 }
 
-// Owner hand test 2026-12-03 (plate 4, H2D 0.8 + 0.2, support on Default): with nothing of the 0.2 on the bed, a support
-// contact on the bed under a low 0.8 overhang printed with the 0.8 at the 0.1 mm first layer, and the tower's first layer
-// with it. Owner rule: the fine nozzle's first layer governs the whole first layer only when it prints something there;
-// otherwise the bed-reaching support is folded into the 0.8's slab.
-TEST_CASE("No fine nozzle on the bed: support on Default and the prime tower start in the 0.8's bed slab, nothing at 0.1",
+// Owner hand test 2026-12-03 (plate 4, H2D 0.8 + 0.2, support on Default): with nothing of the 0.2 on the bed, the plate's
+// first layer stayed the 0.2's 0.1 mm, so the 0.8 object printed nothing on layer 1 (the printer's first layer) and started
+// on a slab on layer 2; the support's first layer was the 0.2 process's 0.25 mm under the 0.8. Now the first layer is the
+// 0.8's own (Bambu's 0.4 mm for a 0.8): the object, its support and the prime tower all print on layer 1, on the bed.
+TEST_CASE("No fine nozzle on the bed: support on Default, the 0.8's object and the prime tower print layer 1 at the 0.8's height",
           "[AdaptiveLayerMerge][FirstLayer][GCode]")
 {
     BedSliceOptions opt;
     opt.low_overhang = true;
     opt.tower        = true;
     const BedSlice slice = slice_h2d_08_02(opt);
-    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_default_support"));
-    // The first layer the 0.8 prints object or support on is its slab; nothing of it lies on a 0.1 mm layer.
-    int    first_layer_08 = -1;
-    bool   support_08     = false;
-    double thinnest       = 1.;
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_first_layer_default_support"));
+    CHECK(slice.first_layer == Approx(0.4));
+    bool   object_08 = false, support_08 = false, tower_08 = false, fine = false;
+    double thinnest = 1., thickest = 0., support_width = 0.;
     for (const SlabMove &mv : slab_moves(slice.gcode))
-        if (mv.tool == 0 && ! mv.tower && (first_layer_08 < 0 || mv.layer == first_layer_08)) {
-            first_layer_08 = mv.layer;
-            thinnest       = std::min(thinnest, mv.height);
-            if (mv.feature.find("Support") != std::string::npos)
-                support_08 = true;
+        if (mv.layer == 0) {
+            fine     |= mv.tool == 1;
+            tower_08 |= mv.tower && mv.tool == 0;
+            thinnest  = std::min(thinnest, mv.height);
+            thickest  = std::max(thickest, mv.height);
+            if (mv.tool == 0 && ! mv.tower) {
+                object_08 |= mv.feature.find("wall") != std::string::npos || mv.feature.find("surface") != std::string::npos;
+                if (mv.feature.find("Support") != std::string::npos) {
+                    support_08    = true;
+                    support_width = std::max(support_width, mv.width);
+                }
+            }
         }
-    REQUIRE(first_layer_08 >= 0);
-    // The support column under the higher block reaches the bed and prints in the slab.
+    CHECK(object_08);
+    // The support column under the higher block reaches the bed and prints on layer 1, at the 0.8's first-layer width.
     CHECK(support_08);
-    CHECK(thinnest >= 0.3 - EPSILON);
-    // The prime tower is there, and its first layer is the 0.8's slab too, not a 0.1 mm layer (owner hand test, plate 4).
-    int    first_tower       = -1;
-    double first_tower_height = 0.;
-    for (const SlabMove &mv : slab_moves(slice.gcode))
-        if (mv.tower) {
-            first_tower        = mv.layer;
-            first_tower_height = mv.height;
-            break;
-        }
-    REQUIRE(first_tower >= 0);
-    CHECK(first_tower_height >= 0.3 - EPSILON);
+    CHECK(support_width >= 0.6);
+    CHECK(tower_08);
+    CHECK_FALSE(fine);
+    CHECK(thinnest == Approx(0.4));
+    CHECK(thickest == Approx(0.4));
+    for (const std::string &w : slice.warnings)
+        CHECK(w.find("prints nothing on the first layer") == std::string::npos);
+}
+
+// Owner A/B 2026-12-03: the same objects on the 0.8's filament alone print a normal first layer; mixed with the 0.2 (off the
+// bed) they must too, also when the object is sunk through the bed.
+TEST_CASE("A/B: the 0.8 object's layer 1 is the same with and without the 0.2 in use, sunk or not", "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    for (double sink : { 0., 0.5 }) {
+        auto first_layer = [sink](bool single) {
+            BedSliceOptions opt;
+            opt.low_overhang    = true;
+            opt.single_filament = single;
+            opt.sink            = sink;
+            const BedSlice slice = slice_h2d_08_02(opt);
+            double area = 0.; // extruded length on layer 1 by the 0.8, object features only
+            double height = 0.;
+            const std::vector<SlabMove> moves = slab_moves(slice.gcode);
+            for (size_t i = 1; i < moves.size(); ++ i)
+                if (moves[i].layer == 0 && moves[i].tool == 0 && ! moves[i].tower && moves[i].feature.find("Support") == std::string::npos &&
+                    moves[i - 1].layer == 0) {
+                    area  += std::hypot(moves[i].x - moves[i - 1].x, moves[i].y - moves[i - 1].y);
+                    height = moves[i].height;
+                }
+            for (const std::string &w : slice.warnings)
+                CHECK(w.find("prints nothing on the first layer") == std::string::npos);
+            return std::make_pair(area, height);
+        };
+        INFO("sunk " << sink);
+        const auto single = first_layer(true);
+        const auto mixed  = first_layer(false);
+        REQUIRE(single.first > 100.);
+        // Same first layer footprint; the mixed plate prints it at the 0.8's 0.4 mm, the single one at the plate's own.
+        CHECK(mixed.first > 0.8 * single.first);
+        CHECK(mixed.second == Approx(0.4));
+    }
+}
+
+// Owner screenshot 2026-12-03: "prints nothing on the first layer: its bed contact (about 14.39 mm wide) is too narrow for the
+// first-layer wall line width (0.82 mm)". With the 0.2 on the bed the 0.8 object's first layer is empty on purpose (its slab
+// prints it from layer 2 down to the bed); a 20 mm contact is not narrow, so no warning.
+TEST_CASE("A bed slab under a 20 mm contact raises no narrow first layer warning", "[AdaptiveLayerMerge][FirstLayer]")
+{
+    BedSliceOptions opt;
+    opt.fine_on_bed  = true;
+    opt.low_overhang = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    for (const std::string &w : slice.warnings)
+        CHECK(w.find("prints nothing on the first layer") == std::string::npos);
 }
 
 TEST_CASE("Support on Default with the 0.2 on the bed: the whole first layer is the 0.2's 0.1 mm layer, tower included",
