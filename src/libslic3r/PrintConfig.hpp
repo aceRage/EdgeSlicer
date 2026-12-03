@@ -2707,8 +2707,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloats,              filament_stamping_distance))
     ((ConfigOptionEnum<WipeTowerType>, wipe_tower_type))
     ((ConfigOptionBool,                purge_in_prime_tower))
-    // Edge: the multiplier a project starts with on this printer (PresetBundle::resolve_flush_multiplier).
-    ((ConfigOptionFloat,               printer_flush_multiplier))
     ((ConfigOptionBool,                enable_filament_ramming))
     ((ConfigOptionBool,                tool_change_on_wipe_tower))
     ((ConfigOptionBool,                wait_for_temp_on_wipe_tower))
@@ -2877,6 +2875,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                 bed_leveling_tool))
     // U1 multiACE: ACE_SET_PURGE flush lengths around tool changes (printer key; here for the same C1009 reason).
     ((ConfigOptionBool,                multiace_purge_from_flush_volumes))
+    // Edge: the flush multiplier a project starts with on this printer (PresetBundle::resolve_flush_multiplier;
+    // printer key, here for the same C1009 reason).
+    ((ConfigOptionFloat,               printer_flush_multiplier))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
