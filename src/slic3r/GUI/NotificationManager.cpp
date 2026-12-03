@@ -2708,6 +2708,26 @@ void NotificationManager::render_notifications(GLCanvas3D &canvas, float overlay
 
 	int i = 0;
 	for (const auto& notification : m_pop_notifications) {
+		// EdgeSlicer streamer mode: a filtered notification is only skipped here (not hidden), so its
+		// own state, and the Prepare / Preview hiding done by set_in_preview(), stay as they are.
+		if (m_streamer_mode) {
+			bool slicing_active = false;
+			if (notification->get_type() == NotificationType::SlicingProgress) {
+				SlicingProgressNotification* spn = dynamic_cast<SlicingProgressNotification*>(notification.get());
+				if (spn != nullptr) {
+					const SlicingProgressNotification::SlicingProgressState st = spn->get_progress_state();
+					slicing_active = st == SlicingProgressNotification::SlicingProgressState::SP_BEGAN ||
+					                 st == SlicingProgressNotification::SlicingProgressState::SP_PROGRESS;
+				}
+			}
+			if (!streamer_mode_shows(true, notification->get_type(), notification->get_data().level, slicing_active))
+				continue;
+		}
+		if (notification->get_type() == NotificationType::SlicingProgress) {
+			// Streamer mode keeps the slicing progress bar but drops the daily tips under it.
+			if (SlicingProgressNotification* spn = dynamic_cast<SlicingProgressNotification*>(notification.get()); spn != nullptr)
+				spn->set_hide_dailytips(m_streamer_mode);
+		}
         if (notification->get_data().level == NotificationLevel::ErrorNotificationLevel || notification->get_data().level == NotificationLevel::SeriousWarningNotificationLevel) {
             notification->bbl_render_block_notification(canvas, bottom_up_last_y, m_move_from_overlay && !m_in_preview, overlay_width * m_scale, right_margin);  // ORCA dont scale margins
             if (notification->get_state() != PopNotification::EState::Finished) 
@@ -2728,6 +2748,34 @@ void NotificationManager::render_notifications(GLCanvas3D &canvas, float overlay
 		}
 	}
 	m_last_render = GLCanvas3D::timestamp_now();
+}
+
+// EdgeSlicer: streamer mode filter. Pure (no app state) so slic3rutils_tests can check it.
+bool NotificationManager::streamer_mode_shows(bool streamer_on, NotificationType type, NotificationLevel level, bool slicing_progress_active)
+{
+	if (!streamer_on)
+		return true;
+	// Errors block slicing or export: the user must see why it cannot continue.
+	if (level == NotificationLevel::ErrorNotificationLevel)
+		return true;
+	switch (type) {
+	// Warning level, but it says the plate was not sliced and links to the step that unblocks it.
+	case NotificationType::DualNozzleArrangementNeeded:
+		return true;
+	// The slicing progress bar while slicing runs; its completed / cancelled summary is info.
+	case NotificationType::SlicingProgress:
+		return slicing_progress_active;
+	// Other running progress bars (upload, download, the progress indicator).
+	case NotificationType::ProgressBar:
+	case NotificationType::PrintHostUpload:
+	case NotificationType::ProgressIndicator:
+	case NotificationType::URLDownload:
+		return true;
+	default:
+		break;
+	}
+	// Warnings, serious warnings, info, hints, export / slicing finished, update and news popups.
+	return false;
 }
 
 bool NotificationManager::update_notifications(GLCanvas3D& canvas)

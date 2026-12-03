@@ -218,7 +218,10 @@ void NotificationManager::SlicingProgressNotification::render(GLCanvas3D& canvas
 	//if (m_sp_state == SlicingProgressNotification::SlicingProgressState::SP_COMPLETED || m_sp_state == SlicingProgressNotification::SlicingProgressState::SP_CANCELLED)
 	//	m_window_width = m_line_height * 25;
 	const ImVec2 progress_child_window_padding = ImVec2(15.f, 0.f) * scale;
-	const ImVec2 dailytips_child_window_padding = m_dailytips_panel->is_expanded() ? ImVec2(15.f, 10.f) * scale : ImVec2(15.f, 0.f) * scale;
+	// EdgeSlicer streamer mode: no daily tips, so the window is just the progress panel.
+	const bool   show_dailytips = !m_hide_dailytips;
+	const ImVec2 dailytips_child_window_padding = !show_dailytips ? ImVec2(15.f, 0.f) * scale :
+	                                              m_dailytips_panel->is_expanded() ? ImVec2(15.f, 10.f) * scale : ImVec2(15.f, 0.f) * scale;
 	const ImVec2 bottom_padding = ImVec2(0.f, 0.f) * scale;
 	const float  progress_panel_width = (m_window_width - 2 * progress_child_window_padding.x);
 	const float  progress_panel_height = (58.0f * scale) + (m_lines_count - 1) * m_line_height;
@@ -231,7 +234,7 @@ void NotificationManager::SlicingProgressNotification::render(GLCanvas3D& canvas
 	m_dailytips_panel->set_size(dailytips_size);
 
 	float right_gap = right_margin + (move_from_overlay ? overlay_width + m_line_height * 5 : 0);
-	m_window_height = progress_panel_height + m_dailytips_panel->get_size().y + progress_child_window_padding.y + dailytips_child_window_padding.y + bottom_padding.y;
+	m_window_height = progress_panel_height + (show_dailytips ? m_dailytips_panel->get_size().y : 0.f) + progress_child_window_padding.y + dailytips_child_window_padding.y + bottom_padding.y;
 	m_top_y = initial_y + m_window_height;
 	m_window_pos = ImVec2((float)cnv_size.get_width() - right_gap - m_window_width, (float)cnv_size.get_height() - m_top_y);
 	imgui.set_next_window_pos(m_window_pos.x, m_window_pos.y, ImGuiCond_Always, 0.0f, 0.0f);
@@ -289,13 +292,15 @@ void NotificationManager::SlicingProgressNotification::render(GLCanvas3D& canvas
 				}
 			}
 			ImGui::EndChild();
+		}
 
+		if (show_dailytips && (m_sp_state == SlicingProgressState::SP_CANCELLED || m_sp_state == SlicingProgressState::SP_PROGRESS || m_sp_state == SlicingProgressState::SP_COMPLETED)) {
 			// Separator Line
 			ImVec2 separator_min = ImVec2(ImGui::GetCursorScreenPos().x + progress_child_window_padding.x, ImGui::GetCursorScreenPos().y);
 			ImVec2 separator_max = ImVec2(ImGui::GetCursorScreenPos().x + progress_child_window_padding.x + progress_panel_width, ImGui::GetCursorScreenPos().y);
 			ImGui::GetCurrentWindow()->DrawList->AddLine(separator_min, separator_max, ImColor(238, 238, 238, (int)(255 * m_current_fade_opacity)));
 
-			child_name = "##DailyTipsPanel" + std::to_string(parent_window->ID);
+			const std::string child_name = "##DailyTipsPanel" + std::to_string(parent_window->ID);
 			ImVec2 dailytips_pos = ImGui::GetCursorScreenPos() + dailytips_child_window_padding;
 			m_dailytips_panel->set_position(dailytips_pos);
 			m_dailytips_panel->set_fade_opacity(m_current_fade_opacity);
