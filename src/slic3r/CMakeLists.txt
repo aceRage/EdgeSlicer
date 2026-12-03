@@ -322,6 +322,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/GUI_Preview.cpp
     GUI/GUI_Preview.hpp
     GUI/MainTabs.hpp
+    GUI/TabVisibility.hpp
     GUI/ProjectSessions.hpp
     GUI/ProjectStrip.cpp
     GUI/ProjectStrip.hpp
