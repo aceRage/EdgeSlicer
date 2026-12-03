@@ -4,6 +4,7 @@
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/NozzleOverride.hpp"
@@ -1108,6 +1109,27 @@ TEST_CASE("The finest nozzle's process picked on a mixed H2D Plate stays selecte
     b.set_nozzle_diameter_override({ 0. });
     b.update_compatible(PresetSelectCompatibleType::Always);
     CHECK(b.prints.get_selected_preset_name() != fine);
+    h2d_bundle({ 0. });
+}
+
+TEST_CASE("A mixed H2D's remembered sizes coming back refresh the Plate's process list", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    // Owner hand test 2026-12-03: the Plate listed the 0.4 processes with a 0.2 one selected. The marks were set for the printer
+    // before its remembered 0.8 + 0.2 came back (startup, a switch from another model), and nothing refreshed them.
+    PresetBundle &b = h2d_bundle({ 0. });
+    AppConfig     app;
+    app.set("nozzle_diameter_override", "Bambu Lab H2D", "0.8,0.2");
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab X1 Carbon 0.4 nozzle", true));
+    b.update_nozzle_diameter_override_for_printer(app);
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2D 0.4 nozzle", true));
+    b.update_compatible(PresetSelectCompatibleType::Never); // as the Printer tab's switch does, before the sizes are back
+    CHECK_FALSE(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    b.update_nozzle_diameter_override_for_printer(app);
+    REQUIRE(b.plate_process_nozzle() == Approx(0.2));
+    CHECK(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    CHECK(print_listed(b, "0.12mm Balanced Quality @BBL H2D 0.2 nozzle"));
+    CHECK_FALSE(print_listed(b, "0.16mm Standard @BBL H2D"));
+    b.set_nozzle_diameter_override({ 0. });
     h2d_bundle({ 0. });
 }
 

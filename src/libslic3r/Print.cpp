@@ -4138,13 +4138,34 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                                                           nozzle_dmr_of_filament0(unsigned(std::max(supi, 1) - 1)));
                 if (sup == 0 || supi == 0)
                     support_nozzle_diameter = std::min(support_nozzle_diameter, object_min_nozzle_diameter);
+                // Owner hand test 2026-12-03 (H2D 0.8 left, 0.2 right, support on "Default"): the messages and the jump key name
+                // the 1-based filament on that finest support nozzle, not "filament 0" and the first tool (the 0.8 Left).
+                unsigned int support_filament = unsigned(std::max(sup, supi));
+                {
+                    double finest = std::numeric_limits<double>::max();
+                    auto   consider = [&](unsigned int filament_1based) {
+                        if (filament_1based == 0)
+                            return;
+                        const double d = nozzle_dmr_of_filament0(filament_1based - 1);
+                        if (d < finest - EPSILON) {
+                            finest           = d;
+                            support_filament = filament_1based;
+                        }
+                    };
+                    if (sup == 0 || supi == 0)
+                        consider(object_min_filament + 1);
+                    consider(unsigned(std::max(sup, 1))); // as support_nozzle_diameter reads it: "Default" counts filament 1 too
+                    consider(unsigned(std::max(supi, 1)));
+                    if (support_filament == 0)
+                        support_filament = object_min_filament + 1;
+                }
                 double support_width = object->config().get_abs_value("support_line_width", support_nozzle_diameter);
                 if (support_width == 0.)
                     support_width = object->config().get_abs_value("line_width", support_nozzle_diameter);
                 if (!validate_extrusion_width(support_width, support_nozzle_diameter, layer_height, err_msg))
-                    return {width_error(err_msg, "support_line_width", unsigned(std::max(sup, supi)), support_width, support_nozzle_diameter,
+                    return {width_error(err_msg, "support_line_width", support_filament, support_width, support_nozzle_diameter,
                                         layer_height),
-                            object, tool_opt_key("support_line_width", unsigned(std::max(sup, supi)))};
+                            object, tool_opt_key("support_line_width", support_filament)};
                 // Owner report 2026-12-01 (H2D 0.8 + 0.2, Plate on a 0.4 process): support on "Default" (filament 0) is printed by
                 // whichever nozzle is active, the finest one included, with the Plate's support width. Say so, instead of naming
                 // "filament 0" and the first tool.
@@ -4157,12 +4178,12 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     return {Slic3r::format(_u8L("Support line width %1% mm is too wide for the %2% mm nozzle of filament %3%. Support and support "
                                                 "interface on \"Default\" print with whichever nozzle is active, this one included. Choose the "
                                                 "filaments under Support filament (Support/raft base, Support/raft interface), or use a process for the %2% mm nozzle on Plate."),
-                                           buf_w, buf_n, object_min_filament + 1),
+                                           buf_w, buf_n, support_filament),
                             object, "support_filament"};
                 }
-                if (!validate_feature_width_vs_nozzle("support_line_width", unsigned(std::max(sup, supi)), support_width,
+                if (!validate_feature_width_vs_nozzle("support_line_width", support_filament, support_width,
                                                       support_nozzle_diameter, err_msg))
-                    return {err_msg, object, tool_opt_key("support_line_width", unsigned(std::max(sup, supi)))};
+                    return {err_msg, object, tool_opt_key("support_line_width", support_filament)};
             }
             // Each width option is bounded against the nozzle of the filament its own FlowRole is
             // routed to (PrintRegion::extruder), the same mapping PrintRegion::flow() uses to size

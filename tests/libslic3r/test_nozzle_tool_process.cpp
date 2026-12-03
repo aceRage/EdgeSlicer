@@ -561,6 +561,37 @@ TEST_CASE("The finest nozzle's process on Plate keeps its widths on that nozzle"
     CHECK(validate_message(std_process, 2).find("is not wider than the layer height 0.12 mm") != std::string::npos);
 }
 
+TEST_CASE("Support on Default too wide for the finest nozzle names the filament and tool on it", "[NozzleToolProcess][Validate]")
+{
+    // Owner hand test 2026-12-03: 0.8 on T1 (Left), 0.2 on T2 (Right), a 0.4 process's 0.42 mm support on "Default", the object
+    // on the 0.2. The error named "filament 0" and Left (T1) and jumped to T1's support width.
+    DynamicPrintConfig config = four_tool_config({ 0.8, 0.2 });
+    config.option<ConfigOptionFloat>("layer_height")->value               = 0.1;
+    config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+    config.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_filament", "0" },
+                                    { "support_interface_filament", "0" }, { "support_line_width", "0.42" } });
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    object->ensure_on_bed();
+    for (const char *key : { "extruder", "wall_filament", "sparse_infill_filament", "solid_infill_filament" })
+        object->config.set_key_value(key, new ConfigOptionInt(2));
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.apply(model, config);
+    const StringObjectException err = print.validate();
+    INFO(err.string);
+    // Either the "Default" explanation (when the 0.8 also counts for the object) or the nozzle check names filament 2.
+    REQUIRE(err.string.find("0.42") != std::string::npos);
+    CHECK(err.string.find("filament 2") != std::string::npos);
+    CHECK(err.string.find("filament 0") == std::string::npos);
+    CHECK(err.string.find("T1") == std::string::npos);
+    if (err.opt_key != "support_filament")
+        CHECK(err.opt_key == "support_line_width@T2");
+}
+
 // ---- 7. An older project's per-nozzle width table -------------------------------------------------------------
 
 TEST_CASE("An older project's per-nozzle width table is still read", "[NozzleToolProcess][Legacy]")

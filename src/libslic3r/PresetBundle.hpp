@@ -869,8 +869,12 @@ public:
     void                        remember_nozzle_diameter_override(AppConfig &config) const;
     // After a printer switch: another printer model brings its own remembered sizes (none: the preset's); the same
     // model keeps the project's sizes, cut to its extruder count. Another model (startup included) also gets its remembered
-    // nozzles back (restore_nozzle_rack). Returns true when a remembered rack was put back.
+    // nozzles back (restore_nozzle_rack). Returns true when a remembered rack was put back. When the project's sizes change,
+    // the compatibility marks are refreshed (no reselection), so the Plate's process list follows the finest nozzle.
     bool                        update_nozzle_diameter_override_for_printer(AppConfig &config);
+private:
+    bool                        update_nozzle_diameter_override_for_printer_sizes(AppConfig &config);
+public:
 
     // ---- The project's nozzles remembered per printer (NozzleRackMemory.hpp, owner bugs 2026-11-06) ----
     // The nozzles of this project now: each extruder's size, flow type and rack.
