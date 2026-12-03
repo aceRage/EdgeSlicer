@@ -189,6 +189,7 @@ add_executable(${_TEST_NAME}_tests
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp
     dark_mode_background_tests.cpp
+    labeled_static_box_tests.cpp
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
