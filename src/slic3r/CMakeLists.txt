@@ -503,6 +503,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/BambuSetupNoticeDialog.cpp
     GUI/BambuSetupNoticeDialog.hpp
     GUI/Notebook.cpp
+    GUI/TabVisibilityPopup.cpp
+    GUI/TabVisibilityPopup.hpp
     GUI/Notebook.hpp
     GUI/NotificationManager.cpp
     GUI/NotificationManager.hpp

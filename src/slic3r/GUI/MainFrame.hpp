@@ -63,6 +63,7 @@ class ParamsDialog;
 class SliceModePopup;
 class HomePanel;
 class LayerlingPanel;
+class TabVisibilityPopup;
 #ifdef EDGE_PYTHON_PLUGINS
 class PluginPageTabs;
 #endif
@@ -500,7 +501,8 @@ public:
     void        apply_hidden_tabs();
     // The startup selection: Prepare instead of a hidden tab, so a start-up never shows it again.
     void        select_startup_tab(size_t tab);
-    // The gear's menu: a check item per tab (Prepare, Preview, Device checked and locked), "Show all tabs".
+    // The gear's popup: a checkbox per tab (Prepare, Preview, Device checked and locked), "Show all
+    // tabs". It stays open while tabs are toggled; each toggle applies and saves at once.
     void        show_tab_visibility_menu();
     // Attach / detach the File > Export "Send ... to Bambu Connect" items (Bambu printers only).
     void show_bambu_connect_menu_items(bool show);
@@ -541,6 +543,10 @@ public:
     LayerlingPanel*       m_layerling{ nullptr };
     // The gear at the end of the tab row and the keys of the hidden tabs (saved as "hidden_tabs").
     ::Button*             m_tab_gear{ nullptr };
+    // The gear's popup while it is open, and when it last closed (a gear click that closed it must
+    // not open it again).
+    TabVisibilityPopup*   m_tab_popup{ nullptr };
+    long long             m_tab_popup_closed_ms{ 0 };
     std::set<std::string> m_hidden_tabs;
 #ifdef EDGE_PYTHON_PLUGINS
     // Tabs for the pages (orca.pages) of hosted plugins, after every built-in tab. shared_ptr: the

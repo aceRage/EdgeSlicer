@@ -88,6 +88,7 @@
 #include "MsgDialog.hpp"
 #include "Notebook.hpp"
 #include "TabVisibility.hpp"
+#include "TabVisibilityPopup.hpp"
 #include "Widgets/Button.hpp"
 #include "Theme.hpp"
 #include "GUI_Factories.hpp"
@@ -2082,10 +2083,17 @@ void MainFrame::show_tab_visibility_menu()
 {
     if (m_tabpanel == nullptr || m_tab_gear == nullptr)
         return;
-    wxMenu menu;
-    std::vector<std::string> keys; // menu item i -> keys[i]
-    std::set<std::string>    listed;
-    const int                first_id = wxID_HIGHEST + 7100;
+    if (m_tab_popup != nullptr) {
+        // A click on the gear while open closes it.
+        m_tab_popup->Dismiss();
+        return;
+    }
+    // The click that closed the popup (outside it, on the gear) comes here next: leave it closed.
+    if (wxGetLocalTimeMillis().GetValue() - m_tab_popup_closed_ms < 300)
+        return;
+
+    std::vector<TabVisibilityPopup::Row> rows;
+    std::set<std::string>                listed;
     for (size_t i = 0; i < m_tabpanel->GetPageCount(); ++i) {
         const std::string key = tab_key_at(i);
         if (key.empty() || !listed.insert(key).second)
@@ -2094,33 +2102,16 @@ void MainFrame::show_tab_visibility_menu()
         label.Trim(false).Trim(true);
         if (label.empty())
             label = key == TabVisibility::key_for_position(tpHome) ? _L("Home") : wxString::FromUTF8(key);
-        const bool locked = TabVisibility::is_locked(key);
-        if (locked)
-            label += " (" + _L("always shown") + ")";
-        wxMenuItem* item = menu.AppendCheckItem(first_id + int(keys.size()), label);
-        item->Check(locked || m_hidden_tabs.count(key) == 0);
-        item->Enable(!locked);
-        keys.push_back(key);
+        rows.push_back({key, label, TabVisibility::is_locked(key), m_hidden_tabs.count(key) == 0});
     }
-    menu.AppendSeparator();
-    const int show_all_id = first_id + int(keys.size());
-    menu.Append(show_all_id, _L("Show all tabs"))->Enable(!m_hidden_tabs.empty());
 
-    menu.Bind(wxEVT_MENU, [this, &keys, first_id, show_all_id](wxCommandEvent& e) {
-        const int id = e.GetId();
-        if (id == show_all_id) {
-            show_all_tabs();
-            return;
-        }
-        const int i = id - first_id;
-        if (i < 0 || i >= int(keys.size())) {
-            e.Skip();
-            return;
-        }
-        // The item is checked when the tab is shown.
-        set_tab_hidden(keys[size_t(i)], !e.IsChecked());
-    });
-    m_tab_gear->PopupMenu(&menu, wxPoint(0, m_tab_gear->GetSize().GetHeight()));
+    m_tab_popup = new TabVisibilityPopup(
+        this, rows, [this](const std::string& key, bool shown) { set_tab_hidden(key, !shown); }, [this]() { show_all_tabs(); },
+        [this]() {
+            m_tab_popup           = nullptr;
+            m_tab_popup_closed_ms = wxGetLocalTimeMillis().GetValue();
+        });
+    m_tab_popup->popup_at(m_tab_gear->ClientToScreen(wxPoint(0, m_tab_gear->GetSize().GetHeight())));
 }
 
 void MainFrame::update_layerling_tab()
