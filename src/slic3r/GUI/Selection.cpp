@@ -615,13 +615,15 @@ std::set<int> Selection::get_selected_model_object_idxs_for_auto_drop() const
 {
     std::set<int> object_idxs;
     for (const auto &[obj_idx, inst_list] : m_cache.content)
-        object_idxs.insert(obj_idx);
+        if (obj_idx >= 0 && obj_idx < int(m_model->objects.size())) // not the wipe tower (synthetic id 1000 + plate)
+            object_idxs.insert(obj_idx);
     return object_idxs;
 }
 
 bool Selection::get_auto_drop() const
 {
-    if (!m_valid)
+    // Orca #13243: the wipe tower is not a ModelObject and has no Auto-Drop; never index m_model->objects with its id.
+    if (!m_valid || is_wipe_tower())
         return true;
     for (int obj_idx : get_selected_model_object_idxs_for_auto_drop())
         if (!m_model->objects[obj_idx]->auto_drop)
@@ -3292,8 +3294,9 @@ void Selection::ensure_on_bed()
     for (size_t i = 0; i < m_volumes->size(); ++i) {
         GLVolume* volume = (*m_volumes)[i];
         // Orca #11801 / #15465: an object with Auto-Drop off keeps its Z during a scale drag too, so the preview and the
-        // commit (do_scale) agree.
-        if (!volume->is_wipe_tower && !m_model->objects[volume->object_idx()]->auto_drop)
+        // commit (do_scale) agree. The wipe tower's synthetic id is not an index into m_model->objects (Orca #13243).
+        const int obj_idx = volume->object_idx();
+        if (!volume->is_wipe_tower && obj_idx >= 0 && obj_idx < int(m_model->objects.size()) && !m_model->objects[obj_idx]->auto_drop)
             continue;
         if (!volume->is_wipe_tower && !volume->is_modifier &&
             std::find(m_cache.sinking_volumes.begin(), m_cache.sinking_volumes.end(), i) == m_cache.sinking_volumes.end()) {
