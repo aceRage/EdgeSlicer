@@ -3279,3 +3279,45 @@ TEST_CASE("BBS 3MF round-trips a plate's skirt start angle", "[3mf][Regression]"
     REQUIRE(has_angle);
     REQUIRE(angle == Approx(12.5).margin(1e-6));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Per-object Auto-Drop (Orca #11801 / #15465 / #16633; tests/design_per_object_auto_drop.md)
+
+// Stores a one-plate project holding one 10 mm cube per entry of `auto_drops`, each lifted by `lift` mm.
+static void store_auto_drop_project(const std::string &path, const std::vector<bool> &auto_drops, double lift = 0.)
+{
+    prepare_3mf_temp_dir();
+    Model model;
+    for (size_t i = 0; i < auto_drops.size(); ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube_" + std::to_string(i);
+        object->add_volume(make_cube(10., 10., 10.))->name = object->name;
+        object->add_instance()->set_offset(Vec3d(20. * double(i), 0., lift));
+        object->auto_drop = auto_drops[i];
+    }
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    PlateData          plate;
+    plate.plate_index = 0;
+    StoreParams        sp;
+    sp.path            = path.c_str();
+    sp.model           = &model;
+    sp.config          = &cfg;
+    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+}
+
+TEST_CASE("Auto-Drop: a project in the Orca 2.4.x layout keeps auto drop off from its build item", "[3mf][AutoDrop][Regression]")
+{
+    // Orca #16633: 2.4.0-2.4.2 wrote auto_drop on the build item and left it off the object.
+    const std::string path    = make_temp_3mf_path("auto_drop_legacy_item.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {false});
+    REQUIRE(replace_in_3mf_entry(path, "model_settings.config", " auto_drop=\"0\"", ""));
+    REQUIRE(replace_in_3mf_entry(path, "3dmodel.model", "printable=\"1\"/>", "printable=\"1\" auto_drop=\"0\"/>"));
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 1);
+    CHECK_FALSE(model.objects.front()->auto_drop);
+}
