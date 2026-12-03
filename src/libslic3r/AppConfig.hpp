@@ -363,6 +363,13 @@ public:
         m_printer_settings[printer][name] = value;
         m_dirty = true;
     }
+    void erase_printer_setting(const std::string& printer, const std::string& name) {
+        MachineSettingMap::iterator printerIt = m_printer_settings.find(printer);
+        if (printerIt != m_printer_settings.end() && printerIt->second.contains(name)) {
+            printerIt->second.erase(name);
+            m_dirty = true;
+        }
+    }
 
 	const std::map<std::string, BBLocalMachine>& get_local_machines() const { return m_local_machines; }
 	void erase_local_machine(std::string dev_id)
