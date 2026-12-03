@@ -1496,6 +1496,8 @@ namespace {
 DynamicPrintConfig sparse_run_config(double layer_height, const char *max_layer_height, bool combine)
 {
     DynamicPrintConfig config = stagger_slice_config(false);
+    // Edge: laid out with Orca's old flush_multiplier default (0.3; 1.0 since the per-printer multiplier).
+    config.set_key_value("flush_multiplier", new ConfigOptionFloat(0.3));
     config.set_deserialize_strict({ { "layer_height",                         layer_height },
                                     { "initial_layer_print_height",           layer_height },
                                     { "min_layer_height",                     "0.05,0.05" },
