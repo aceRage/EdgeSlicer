@@ -107,6 +107,7 @@ add_executable(${_TEST_NAME}_tests
 	test_tree_support_determinism.cpp
 	test_slicing_thread_cap.cpp
 	test_low_ram_release.cpp
+	test_post_process_after_slicing.cpp
 	test_tree_support.cpp
 	test_organic_foot_gap.cpp
 	test_support_interface.cpp
@@ -122,6 +123,7 @@ add_executable(${_TEST_NAME}_tests
 	test_stabilizer_ribs.cpp
 	test_fdm_hollowing.cpp
 	test_empty_first_layer_warning.cpp
+	test_floating_object.cpp
 	test_extra_bridge_layer_determinism.cpp
 	test_bridge_controls.cpp
 	test_bridge_anchor.cpp

@@ -62,6 +62,9 @@ class ParamsDialog;
 class SliceModePopup;
 class HomePanel;
 class LayerlingPanel;
+#ifdef EDGE_PYTHON_PLUGINS
+class PluginPageTabs;
+#endif
 
 enum QuickSlice
 {
@@ -107,6 +110,8 @@ class MainFrame : public DPIFrame
     // One-shot, armed by on_system_resume(): coalesces the wake messages and
     // gives the network a moment before the MQTT sessions are bounced.
     wxTimer* m_resume_reconnect_timer{ nullptr };
+    // Device page status keep-alive (Moonraker_Mqtt::status_watch_tick), every few seconds.
+    wxTimer* m_status_watch_timer{ nullptr };
 
     wxString    m_qs_last_input_file = wxEmptyString;
     wxString    m_qs_last_output_file = wxEmptyString;
@@ -471,12 +476,16 @@ public:
     // The notebook index the Device page is inserted at (see the .cpp).
     int  device_page_position() const;
     // The Layerling tab (LayerlingPanel): added or removed to follow Preferences > "Show the Layerling
-    // tab". It is always the last page and has no TabPosition: it is found by pointer, never by index.
+    // tab". It is the last built-in page (plugin page tabs follow it) and has no TabPosition: it is found
+    // by pointer, never by index.
     void update_layerling_tab();
     // The Layerling tab's panel, null before the tab was first shown.
     LayerlingPanel *layerling_panel() const { return m_layerling; }
-    // Where Calibration goes back in (show_device): the end, or just before the Layerling page.
+    // Where Calibration goes back in (show_device): the end of the built-in tabs, or just before the
+    // Layerling page. Plugin page tabs always come after every built-in tab.
     int  calibration_page_position() const;
+    // Where a built-in tab added after start-up goes (Layerling): before the plugin page tabs.
+    int  builtin_pages_end() const;
     // Attach / detach the File > Export "Send ... to Bambu Connect" items (Bambu printers only).
     void show_bambu_connect_menu_items(bool show);
 
@@ -514,6 +523,11 @@ public:
     LazyPanelHolder*      m_monitor_holder{ nullptr };
     StreamPanel*          m_stream{ nullptr };
     LayerlingPanel*       m_layerling{ nullptr };
+#ifdef EDGE_PYTHON_PLUGINS
+    // Tabs for the pages (orca.pages) of hosted plugins, after every built-in tab. shared_ptr: the
+    // type is incomplete here and ~MainFrame is defaulted in this header.
+    std::shared_ptr<PluginPageTabs> m_plugin_pages;
+#endif
 
     //AuxiliaryPanel*       m_auxiliary{ nullptr };
     // The old Multi-device pages, built on first use inside m_multi_machine_dlg (jump_to_multipage).

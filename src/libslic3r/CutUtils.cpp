@@ -699,6 +699,7 @@ static void process_pushfit_cut(ModelVolume* volume, ModelObjectCutAttributes at
     if (attributes.has(ModelObjectCutAttribute::CreateDowels)) {
         ModelObject* pin{ nullptr };
         volume->get_object()->clone_for_cut(&pin);
+        pin->auto_drop = true; // a new part laid out for printing: on the bed whatever the source's Auto-Drop
         PushFitPinOptions opt;
         opt.kerf_lo = kerf_lo;
         opt.kerf_hi = kerf_hi;
@@ -774,6 +775,7 @@ static void process_tac_joint_cut(ModelVolume*                  volume,
         pin_mesh.transform(print_pose);
         ModelObject* pin = nullptr;
         volume->get_object()->clone_for_cut(&pin);
+        pin->auto_drop = true; // a new part laid out for printing: on the bed whatever the source's Auto-Drop
         ModelVolume* vol = pin->add_volume(std::move(pin_mesh), ModelVolumeType::MODEL_PART);
         vol->name        = volume->name;
         vol->config.assign_config(volume->config);
@@ -884,6 +886,7 @@ static void process_connector_cut(  ModelVolume* volume, const Transform3d& inst
             ModelObject* dowel{ nullptr };
             // Clone the object to duplicate instances, materials etc.
             volume->get_object()->clone_for_cut(&dowel);
+            dowel->auto_drop = true; // a new part laid out for printing: on the bed whatever the source's Auto-Drop
 
             // add one more solid part same as connector if this connector is a dowel
             ModelVolume* vol = dowel->add_volume(*volume);
@@ -1151,6 +1154,12 @@ void Cut::post_process(ModelObject* object, ModelObjectPtrs& cut_object_ptrs, bo
     // reaching across it) is not a result: delete_extra_modifiers() would leave it empty.
     if (keep && std::any_of(object->volumes.begin(), object->volumes.end(), [](const ModelVolume* v) { return v->is_model_part(); })) {
         reset_instance_transformation(object, m_instance, m_cut_matrix, place_on_cut, flip);
+        // Auto-Drop off: a half that keeps its pose stays where it was cut, but one flipped or laid on
+        // its cut face is put on the bed once, as lay on face is (D10). The flag stays off.
+        if ((place_on_cut || flip) && !object->auto_drop) {
+            object->invalidate_bounding_box();
+            object->ensure_on_bed(false, true);
+        }
         cut_object_ptrs.push_back(object);
     }
     else

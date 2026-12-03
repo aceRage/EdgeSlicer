@@ -4,8 +4,10 @@
 
 #include <libslic3r/LifecycleEvents.hpp>
 #include <slic3r/plugin/PythonPluginInterface.hpp>
+#include <slic3r/plugin/PluginNetworkHosts.hpp>
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -19,7 +21,9 @@ namespace Slic3r::plugin_ipc {
 // 2 (D3, 2026-11-20): load_ok carries the capabilities the helper imported, and the helper may
 // forward a load-time permission request ("plugin.request_permissions") to EdgeSlicer.
 // 3 (2026-11-29): the UI bridge (host.ui.* / host.plater.* host calls, ui_event / ui_event_ok).
-inline constexpr int         k_protocol_version     = 3;
+// 4 (2026-12-03): plugin page tabs (load_ok carries a page's HTML, "page_message" ui events and
+// the host.ui.page_post host call).
+inline constexpr int         k_protocol_version     = 4;
 inline constexpr uint32_t    k_max_payload_bytes    = 16u * 1024u * 1024u;
 inline constexpr const char* k_helper_name          = "edge-plugin-host";
 inline constexpr int         k_default_timeout_ms   = 120000;
@@ -56,6 +60,10 @@ inline constexpr const char* k_ui_kind_message    = "message";
 inline constexpr const char* k_ui_kind_submit     = "submit";
 inline constexpr const char* k_ui_kind_close      = "close";
 inline constexpr const char* k_ui_kind_click      = "click";
+// A message from a plugin page tab (orca.pages) for the page's on_message. Not tied to a window
+// id or a helper generation: window is 0 and data is {"page": <capability name>, "data": <value>}.
+// Any helper of the plugin can take it (each import registers the page again).
+inline constexpr const char* k_ui_kind_page       = "page_message";
 inline constexpr std::size_t k_max_ui_event_queue = 256;
 // A page message or a window post: at most this much JSON.
 inline constexpr std::size_t k_max_ui_payload_bytes = 1024u * 1024u;
@@ -120,6 +128,12 @@ inline constexpr std::size_t k_max_capabilities           = 64;
 inline constexpr std::size_t k_max_capability_name_bytes  = 256;
 inline constexpr std::size_t k_max_config_ui_bytes        = 1024u * 1024u;
 inline constexpr std::size_t k_max_permission_entries     = 256;
+// A plugin page's HTML (orca.pages get_ui(), called when the helper imports the plugin). Catalog
+// pages with an inlined app bundle reach 2 MiB.
+inline constexpr std::size_t k_max_page_ui_bytes          = 4u * 1024u * 1024u;
+// The helper keeps the config and page HTML of one load_ok under this, so the reply always fits
+// k_max_payload_bytes; a page past it is reported without HTML (no tab).
+inline constexpr std::size_t k_max_load_ui_total_bytes    = 12u * 1024u * 1024u;
 
 struct HostedCapabilityInfo
 {
@@ -129,13 +143,15 @@ struct HostedCapabilityInfo
     std::string          config_ui;      // the plugin's custom config HTML, empty without one
     nlohmann::json       default_config = nlohmann::json::object();
     bool                 lifecycle_events{false}; // the capability overrides on_lifecycle_event
+    std::string          page_ui;        // Pages only: the HTML get_ui() returned at import, empty when none
 };
 
 // Strict parse of load_ok's "capabilities" list, the helper being untrusted input. At least one
 // and at most k_max_capabilities entries; each an object with a non-empty "name" (at most
 // k_max_capability_name_bytes, no ';' and no control characters), a known "type" string, and
 // optional "has_config_ui" (bool), "config_ui" (string, at most k_max_config_ui_bytes),
-// "default_config" (object) and "lifecycle_events" (bool). A (type, name) pair may appear once.
+// "default_config" (object), "lifecycle_events" (bool) and, for a Pages capability only,
+// "page_ui" (string, at most k_max_page_ui_bytes). A (type, name) pair may appear once.
 // Anything else refuses the whole reply. Never throws.
 bool parse_hosted_capabilities(const nlohmann::json& load_ok, std::vector<HostedCapabilityInfo>& out, std::string& error);
 // The helper side of the same list.
@@ -156,6 +172,10 @@ inline constexpr const char* k_method_request_permissions = "plugin.request_perm
 inline constexpr std::size_t k_max_event_queue       = 64;
 inline constexpr std::size_t k_max_event_field_bytes = 4096;
 inline constexpr int         k_event_timeout_ms      = 10000; // per batch, then the helper is reset
+// The parent answers calls a helper's own threads make between jobs this often (idle worker).
+inline constexpr int k_idle_service_ms = 50;
+// Writing one small reply (host_result / audit_result) to a helper.
+inline constexpr int k_reply_write_timeout_ms = 200;
 
 // Plain-data copy of a LifecycleEventContext: no callables, no pointers. Strings are cut to
 // k_max_event_field_bytes, made valid UTF-8 and passed through redact_secrets().
@@ -194,14 +214,36 @@ std::vector<std::string> lifecycle_snapshot_paths(const LifecycleEventSnapshot& 
 bool in_child_process();
 void set_in_child_process();
 
+// Child-only: the plugin this helper hosts (one helper per plugin), set when it is first imported.
+// A thread the plugin started itself has no audit context of its own; in the helper it runs as
+// this plugin (PluginAuditManager::current_plugin), so its host calls and audited events are
+// the plugin's, as they are on the thread that started it.
+std::string helper_plugin_key();
+void        set_helper_plugin_key(const std::string& plugin_key);
+
 // Child-only: RPC a host method back to Edge. Throws std::runtime_error on denial or transport failure.
 nlohmann::json call_host(const std::string& method, const nlohmann::json& args = nlohmann::json::object());
+// Same, waiting at most timeout_ms for EdgeSlicer's answer (the localhost relay passes the request's own timeout).
+nlohmann::json call_host(const std::string& method, const nlohmann::json& args, int timeout_ms);
+// Helper only: locks the host channel and says whether EdgeSlicer is waiting on a request now
+// (only then may a plugin thread call the host). Hold the lock across the calls that need it.
+std::unique_lock<std::recursive_mutex> lock_child_request(bool& active);
 
 // Child-only: Edge-side audit decision for a filesystem event.
 AuditDecision rpc_audit_check(const std::string& event_name,
                               const std::vector<std::string>& targets,
                               bool is_write,
                               const std::string& event_type);
+
+// Child-only: an audited event (threading, network, a read outside the allowed roots) that the
+// plugin's saved grants do not cover. The helper cannot ask the user; EdgeSlicer decides it with
+// the same rules and question as for an in-process plugin, saves a Yes, and answers.
+// `category` is an AuditEventCategory value. `destination` is what the "all public HTTPS" grant
+// judges (EdgeSlicer decides it too). Denied on any transport failure.
+AuditDecision rpc_audit_decide(const std::string&                  event_name,
+                               int                                 category,
+                               const std::vector<std::string>&     targets,
+                               const plugin_net::HttpsDestination& destination = {});
 
 // Child-only (D3): a permission request a plugin made while the helper imported it. EdgeSlicer
 // asks the user (it owns the install-state sidecar and the UI) and answers. False on denial or

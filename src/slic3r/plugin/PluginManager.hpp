@@ -148,6 +148,7 @@ struct PluginPermissionMutation
     std::vector<Entry>  remove;
     std::optional<bool> threading;
     std::optional<bool> full_access;
+    std::optional<bool> network_public_https;
 };
 
 class PluginManager

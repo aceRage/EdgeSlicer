@@ -14,6 +14,7 @@
 #include <cstring>
 #include <random>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <utility>
 
@@ -230,8 +231,13 @@ bool validate_child_message(const nlohmann::json& msg, std::string& error)
             if (!check_id(msg, true, error) || !check_string(msg, "event", false, 256, error) ||
                 !check_string(msg, "event_type", false, 256, error) || !check_bool(msg, "is_write", error) ||
                 !check_string(msg, "plugin_key", false, k_max_short_string_bytes, error) ||
-                !check_string(msg, "capability", false, k_max_short_string_bytes, error))
+                !check_string(msg, "capability", false, k_max_short_string_bytes, error) || !check_bool(msg, "decide", error))
                 return false;
+            const auto category = msg.find("category");
+            if (category != msg.end() && !is_small_non_negative(*category, 64)) {
+                error = "field 'category' must be a small non-negative integer";
+                return false;
+            }
             const auto targets = msg.find("targets");
             if (targets == msg.end())
                 return true;
@@ -268,7 +274,7 @@ bool validate_child_message(const nlohmann::json& msg, std::string& error)
                     return false;
                 }
             }
-            return true;
+            return check_string(msg, "first_error", false, k_max_message_bytes, error);
         }
         if (type == k_type_shutdown_ok)
             return check_id(msg, false, error);
@@ -372,6 +378,15 @@ bool parse_hosted_capabilities(const nlohmann::json& load_ok, std::vector<Hosted
             info.lifecycle_events = entry.value("lifecycle_events", false);
             if (info.has_config_ui && entry.contains("config_ui"))
                 info.config_ui = entry["config_ui"].get<std::string>();
+            if (!check_string(entry, "page_ui", false, k_max_page_ui_bytes, error))
+                return false;
+            if (entry.contains("page_ui") && !entry["page_ui"].is_null()) {
+                if (info.type != PluginCapabilityType::Pages) {
+                    error = "capability '" + info.name + "' has page HTML but is not a page";
+                    return false;
+                }
+                info.page_ui = entry["page_ui"].get<std::string>();
+            }
             const auto defaults = entry.find("default_config");
             if (defaults != entry.end()) {
                 if (!defaults->is_object()) {
@@ -408,6 +423,8 @@ nlohmann::json hosted_capabilities_to_json(const std::vector<HostedCapabilityInf
         };
         if (info.has_config_ui && !info.config_ui.empty() && info.config_ui.size() <= k_max_config_ui_bytes)
             entry["config_ui"] = info.config_ui;
+        if (info.type == PluginCapabilityType::Pages && !info.page_ui.empty() && info.page_ui.size() <= k_max_page_ui_bytes)
+            entry["page_ui"] = info.page_ui;
         list.push_back(std::move(entry));
     }
     return list;
@@ -906,5 +923,32 @@ bool stream_copy_regular_file(const std::string& from, const std::string& to, st
 bool in_child_process() { return g_in_child_process; }
 
 void set_in_child_process() { g_in_child_process = true; }
+
+namespace {
+std::mutex& helper_key_mutex()
+{
+    static std::mutex m;
+    return m;
+}
+std::string& helper_key_storage()
+{
+    static std::string key;
+    return key;
+}
+} // namespace
+
+std::string helper_plugin_key()
+{
+    if (!g_in_child_process)
+        return std::string();
+    std::lock_guard<std::mutex> lock(helper_key_mutex());
+    return helper_key_storage();
+}
+
+void set_helper_plugin_key(const std::string& plugin_key)
+{
+    std::lock_guard<std::mutex> lock(helper_key_mutex());
+    helper_key_storage() = plugin_key;
+}
 
 } // namespace Slic3r::plugin_ipc

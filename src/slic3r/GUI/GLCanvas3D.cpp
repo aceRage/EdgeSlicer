@@ -13,6 +13,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Geometry/ConvexHull.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/LayOnFace.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Layer.hpp"
@@ -4367,6 +4368,10 @@ void GLCanvas3D::ensure_on_bed(unsigned int object_idx, bool allow_negative_z)
     typedef std::map<std::pair<int, int>, double> InstancesToZMap;
     InstancesToZMap instances_min_z;
 
+    // Orca #11801 / #15465: deleting a part of an object with Auto-Drop off does not move the object.
+    if (m_model != nullptr && object_idx < m_model->objects.size() && !m_model->objects[object_idx]->auto_drop)
+        return;
+
     for (GLVolume* volume : m_volumes.volumes) {
         if (volume->object_idx() == (int)object_idx && !volume->is_modifier) {
             double min_z = volume->transformed_convex_hull_bounding_box().min.z();
@@ -7253,13 +7258,15 @@ void GLCanvas3D::do_move(const std::string& snapshot_type, bool force_volume_mov
         }
     }
 
-    // Fixes flying instances (skipped when the caller wants an instance to stay where it was put)
+    // Fixes flying instances (skipped when the caller wants an instance to stay where it was put, and for objects with
+    // Auto-Drop off: Orca #11801 / #15465, the rule in libslic3r/AutoDrop.hpp)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
-        const double shift_z = m->get_instance_min_z(i.second);
+        AutoDropRule rule;
+        rule.sla = current_printer_technology() == ptSLA;
         //BBS: don't call translate if the z is zero
-        if (fix_flying_instances && (current_printer_technology() == ptSLA || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-            const Vec3d shift(0.0, 0.0, -shift_z);
+        if (const double shift_z = fix_flying_instances ? auto_drop_shift(*m, size_t(i.second), rule) : 0.; shift_z != 0.) {
+            const Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list
@@ -7393,15 +7400,19 @@ void GLCanvas3D::do_rotate(const std::string& snapshot_type)
     //BBS: notify instance updates to part plater list
     m_selection.notify_instance_update(-1, -1);
     if (m_canvas_type != CanvasAssembleView) {
-        // Fixes sinking/flying instances
+        // Fixes sinking/flying instances. Objects with Auto-Drop off keep their Z (Orca #11801 / #15465), except when
+        // laid on a face, an explicit drop (D10).
+        const bool lay_on_face = snapshot_type == L("Gizmo-Place on Face");
         for (const std::pair<int, int> &i : done) {
             ModelObject *m = m_model->objects[i.first];
 
-            // BBS: don't call translate if the z is zero
-            const double shift_z = m->get_instance_min_z(i.second);
-            // leave sinking instances as sinking
-            if ((min_zs.find({i.first, i.second})->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-                const Vec3d shift(0.0, 0.0, -shift_z);
+            AutoDropRule rule;
+            if (const auto it = min_zs.find({ i.first, i.second }); it != min_zs.end())
+                rule.min_z_before = it->second;
+            rule.force = lay_on_face && m_selection.get_object_idx() == i.first;
+            // BBS: don't call translate if the z is zero; leave sinking instances as sinking
+            if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+                const Vec3d shift(0.0, 0.0, shift_z);
                 m_selection.translate(i.first, i.second, shift);
                 m->translate_instance(i.second, shift);
                 // BBS: notify instance updates to part plater list
@@ -7519,15 +7530,16 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
                         BOOST_LOG_TRIVIAL(info) << "Airbrush: re-baked '" << mv->name << "' at its new scale";
     }
 
-    // Fixes sinking/flying instances
+    // Fixes sinking/flying instances; objects with Auto-Drop off keep their Z (Orca #11801 / #15465)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
 
-        //BBS: don't call translate if the z is zero
-        double shift_z = m->get_instance_min_z(i.second);
-        // leave sinking instances as sinking
-        if ((min_zs.empty() || min_zs.find({ i.first, i.second })->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-            Vec3d shift(0.0, 0.0, -shift_z);
+        AutoDropRule rule;
+        const auto   it = min_zs.find({ i.first, i.second });
+        rule.min_z_before = it != min_zs.end() ? it->second : 0.;
+        //BBS: don't call translate if the z is zero; leave sinking instances as sinking
+        if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+            Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list
@@ -7627,15 +7639,16 @@ void GLCanvas3D::do_mirror(const std::string& snapshot_type)
     //BBS: notify instance updates to part plater list
     m_selection.notify_instance_update(-1, -1);
 
-    // Fixes sinking/flying instances
+    // Fixes sinking/flying instances; objects with Auto-Drop off keep their Z (Orca #11801 / #15465)
     for (const std::pair<int, int>& i : done) {
         ModelObject* m = m_model->objects[i.first];
 
-        //BBS: don't call translate if the z is zero
-        double shift_z = m->get_instance_min_z(i.second);
-        // leave sinking instances as sinking
-        if ((min_zs.empty() || min_zs.find({ i.first, i.second })->second >= SINKING_Z_THRESHOLD || shift_z > SINKING_Z_THRESHOLD)&&(shift_z != 0.0f)) {
-            Vec3d shift(0.0, 0.0, -shift_z);
+        AutoDropRule rule;
+        const auto   it = min_zs.find({ i.first, i.second });
+        rule.min_z_before = it != min_zs.end() ? it->second : 0.;
+        //BBS: don't call translate if the z is zero; leave sinking instances as sinking
+        if (const double shift_z = auto_drop_shift(*m, size_t(i.second), rule); shift_z != 0.) {
+            Vec3d shift(0.0, 0.0, shift_z);
             m_selection.translate(i.first, i.second, shift);
             m->translate_instance(i.second, shift);
             //BBS: notify instance updates to part plater list
@@ -8543,13 +8556,26 @@ void GLCanvas3D::_render_view_options()
     // column is kept free either way: Preview's plate list runs down the left edge when it is hidden).
     float left = cube_size + gap + (wxGetApp().show_3d_navigator() ? button_size + gap : 0.0f);
     float top  = display.y - button_size - 20.0f * sc;
+    const float bottom_row_top = top;
+    // Edge: the streamer mode button sits right of the eye.
+    float streamer_left = left + button_size + gap;
+    float streamer_top  = top;
     // Preview: if the moves slider along the bottom would reach it, stack it above the fit button.
     if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data()) {
         const IMSlider* moves = m_gcode_viewer.get_moves_slider();
-        if (moves != nullptr && left + button_size + gap > moves->horizontal_slider_left(display.x)) {
+        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(display.x) : display.x;
+        if (moves != nullptr && left + button_size + gap > slider_left) {
             left = cube_size + gap;
             if (wxGetApp().show_3d_navigator())
                 top -= button_size + gap;
+        }
+        streamer_left = left + button_size + gap;
+        streamer_top  = top;
+        // No room right of the eye either (only when the eye still sits on the bottom row): above the eye.
+        if (moves != nullptr && top == bottom_row_top &&
+            streamer_left + button_size + gap > slider_left) {
+            streamer_left = left;
+            streamer_top  = top - button_size - gap;
         }
     }
 
@@ -8579,14 +8605,18 @@ void GLCanvas3D::_render_view_options()
     imgui.end();
     ImGui::PopStyleVar();
 
+    _render_streamer_mode_button(streamer_left, streamer_top, button_size);
+
     if (!m_view_options_open)
         return;
 
-    // The flyout, above the button, styled like the gizmo panels.
+    // The flyout, above the button (and above the streamer button when that one is stacked over the eye),
+    // styled like the gizmo panels.
     const float scale = get_scale();
     bool flyout_hovered = false;
     bool changed        = false;
-    imgui.set_next_window_pos(left, top - gap, ImGuiCond_Always, 0.0f, 1.0f);
+    const float flyout_bottom = (streamer_left == left ? std::min(top, streamer_top) : top) - gap;
+    imgui.set_next_window_pos(left, flyout_bottom, ImGuiCond_Always, 0.0f, 1.0f);
     ImGuiWrapper::push_toolbar_style(scale);
     imgui.begin(std::string("ViewOptionsFlyout"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
@@ -8628,6 +8658,52 @@ void GLCanvas3D::_render_view_options()
         set_as_dirty();
         request_extra_frame();
     }
+}
+
+// Edge: streamer mode. A plain toggle: while on, the notification manager does not draw the
+// notifications that do not stop the user (see NotificationManager::streamer_mode_shows), so a screen
+// recording of the slicer stays clean. The flag lives on the plater's notification manager, which both
+// Prepare and Preview share, and in memory only: every launch starts with it off.
+void GLCanvas3D::_render_streamer_mode_button(float left, float top, float button_size)
+{
+    NotificationManager* nm = wxGetApp().plater() != nullptr ? wxGetApp().plater()->get_notification_manager() : nullptr;
+    if (nm == nullptr)
+        return;
+    const bool on = nm->is_streamer_mode();
+    using IC = GLGizmosManager::MENU_ICON_NAME;
+    const IC normal_icon = on ? (m_is_dark ? IC::IC_STREAMER_MODE_DARK_ON : IC::IC_STREAMER_MODE_ON) :
+                                (m_is_dark ? IC::IC_STREAMER_MODE_DARK : IC::IC_STREAMER_MODE);
+    const IC hover_icon  = on ? normal_icon : (m_is_dark ? IC::IC_STREAMER_MODE_DARK_HOVER : IC::IC_STREAMER_MODE_HOVER);
+    const ImTextureID normal_id = m_gizmos.get_icon_texture_id(normal_icon);
+    const ImTextureID hover_id  = m_gizmos.get_icon_texture_id(hover_icon);
+    if (normal_id == nullptr || hover_id == nullptr)
+        return;
+
+    ImGuiWrapper& imgui = *wxGetApp().imgui();
+    imgui.set_next_window_pos(left, top, ImGuiCond_Always, 0.0f, 0.0f);
+    imgui.set_next_window_size(button_size, button_size, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    imgui.begin(std::string("StreamerModeButtonWindow"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                                                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                                         ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+    if (ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size))) {
+        nm->set_streamer_mode(!on);
+        // Both canvases draw the notifications; the other one redraws when it is shown.
+        wxGetApp().plater()->set_current_canvas_as_dirty();
+        set_as_dirty();
+        request_extra_frame();
+    }
+    if (ImGui::IsItemHovered()) {
+        wxString tip = _L("Streamer mode: hide non-blocking notifications");
+        if (on)
+            tip += "\n" + _L("On: warnings, tips and info popups are hidden. Errors that stop slicing or export still show.");
+        imgui.tooltip(tip, ImGui::GetFontSize() * 20.0f);
+    }
+    ImGui::PopStyleVar(2);
+    imgui.end();
+    ImGui::PopStyleVar();
 }
 
 void GLCanvas3D::RenderFitCameraButton(float left, float top, float buttonSize)

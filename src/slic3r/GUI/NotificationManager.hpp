@@ -328,6 +328,15 @@ public:
     void set_in_preview(bool preview);
 	// Calls set_in_preview to apply appearing or disappearing of some notificatons;
 	void apply_in_preview() { set_in_preview(m_in_preview); }
+	// EdgeSlicer: streamer mode (the camera button next to the view options eye). While on, the
+	// notifications that do not stop the user are not drawn; they stay in the queue, so the ones still
+	// current show again when it is turned off. In memory only: it starts off on every launch.
+	void set_streamer_mode(bool on) { m_streamer_mode = on; }
+	bool is_streamer_mode() const { return m_streamer_mode; }
+	// Whether a notification is drawn. Kept in streamer mode: every error (they block slicing or export),
+	// the few lower-level notifications that also say why slicing did not run, and running progress bars
+	// (the slicing one only while slicing; its "complete" / "cancelled" summary is hidden).
+	static bool streamer_mode_shows(bool streamer_on, NotificationType type, NotificationLevel level, bool slicing_progress_active);
 	// Move to left to avoid colision with variable layer height gizmo.
 	void set_move_from_overlay(bool move) { m_move_from_overlay = move; }
 	// perform update_state on each notification and ask for more frames if needed, return true for render needed
@@ -929,6 +938,8 @@ private:
 	std::unordered_set<int>      m_used_timestamps;
 	// True if G-code preview is active. False if the Plater is active.
 	bool                         m_in_preview { false };
+	// EdgeSlicer: see set_streamer_mode(). Never saved.
+	bool                         m_streamer_mode { false };
 	int                          m_in_view{ 0 };
 	// True if the layer editing is enabled in Plater, so that the notifications are shifted left of it.
 	bool                         m_move_from_overlay { false };

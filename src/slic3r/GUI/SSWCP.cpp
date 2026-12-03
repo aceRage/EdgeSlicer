@@ -495,6 +495,10 @@ void SSWCP_Instance::process() {
         sw_GetActiveFile();
     } else if (m_cmd == "sw_Log") {
         sw_Log();
+    } else if (m_cmd == "sw_SnapLog") {
+        sw_SnapLog();
+    } else if (m_cmd == "sw_SubscribeForegroundChange") {
+        sw_SubscribeForegroundChange();
     } else if (m_cmd == "sw_SetLogLevel") {
         sw_SetLogLevel();
     } else if (m_cmd == "sw_LaunchConsole") {
@@ -765,6 +769,34 @@ void SSWCP_Instance::sw_SetLogLevel() {
             handle_general_fail(-1, "param [level] required!");
         }
     }
+}
+
+void SSWCP_Instance::sw_SnapLog()
+{
+    auto text = [this](const char* key) -> std::string {
+        if (!m_param_data.is_object() || !m_param_data.contains(key))
+            return {};
+        const json& v = m_param_data[key];
+        return v.is_string() ? v.get<std::string>() : v.dump();
+    };
+    std::string line = "[WCP snapLog]";
+    for (const char* key : { "level", "message", "log" }) {
+        const std::string v = text(key);
+        if (!v.empty())
+            line += " " + v;
+    }
+    BOOST_LOG_TRIVIAL(debug) << line;
+    m_res_data = json::object();
+    send_to_js();
+    finish_job();
+}
+
+void SSWCP_Instance::sw_SubscribeForegroundChange()
+{
+    // process() has answered the subscription and set the event header (the page always sends an
+    // event id); the instance stays registered until its webview goes. One event: in the foreground.
+    m_res_data = json({ { "state", true } });
+    send_to_js();
 }
 
 void SSWCP_Instance::sw_Log()

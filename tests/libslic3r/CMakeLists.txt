@@ -3,6 +3,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_3mf.cpp
+	test_auto_drop.cpp
 	test_3mf_metadata.cpp
 	test_model_rotate_center.cpp
 	test_apply_transform.cpp
@@ -25,6 +26,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_nil_override.cpp
 	test_untrusted_input.cpp
 	test_post_process_packed_gcode.cpp
+	test_post_process_after_slicing.cpp
 	test_zip_entry_path.cpp
 	test_zip_cleaner.cpp
 	test_coalescing_worker.cpp

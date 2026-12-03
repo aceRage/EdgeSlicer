@@ -2,6 +2,7 @@
 #include "PluginSandboxPriv.hpp"
 #include "PluginHostProcess.hpp"
 #include "PluginIpcProtocol.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
@@ -39,6 +40,7 @@ SandboxUnavailablePrompt g_prompt_for_testing;
 std::atomic<bool>        g_abort_sandbox_prompt{false};
 GUI::MessageDialog*      g_sandbox_dialog = nullptr;
 LanConsentPrompt         g_lan_prompt_for_testing;
+LanConsentPrompt         g_localhost_prompt_for_testing;
 
 std::string unsandboxed_bind_hash(const std::string& plugin_key)
 {
@@ -78,7 +80,12 @@ std::string strip_tree_wildcard(std::string path)
     return path;
 }
 
-void add_unique_path(std::vector<SandboxPath>& paths, std::string path, bool write, bool low_label = false, bool fail_closed_low = false)
+void add_unique_path(std::vector<SandboxPath>& paths,
+                     std::string               path,
+                     bool                      write,
+                     bool                      low_label       = false,
+                     bool                      fail_closed_low = false,
+                     bool                      own_storage     = false)
 {
     path = strip_tree_wildcard(std::move(path));
     if (path.empty())
@@ -88,10 +95,11 @@ void add_unique_path(std::vector<SandboxPath>& paths, std::string path, bool wri
             existing.write           = existing.write || write;
             existing.low_label       = existing.low_label || low_label;
             existing.fail_closed_low = existing.fail_closed_low || fail_closed_low;
+            existing.own_storage     = existing.own_storage || own_storage;
             return;
         }
     }
-    paths.push_back(SandboxPath{std::move(path), write, low_label, fail_closed_low});
+    paths.push_back(SandboxPath{std::move(path), write, low_label, fail_closed_low, own_storage});
 }
 
 bool path_exists(const std::string& path)
@@ -142,12 +150,18 @@ nlohmann::json sandbox_spec_to_json(const SandboxSpec& spec)
 {
     nlohmann::json extra = nlohmann::json::array();
     for (const SandboxPath& p : spec.extra_paths)
-        extra.push_back({{"path", p.path}, {"write", p.write}, {"low_label", p.low_label}, {"fail_closed_low", p.fail_closed_low}});
+        extra.push_back({{"path", p.path},
+                         {"write", p.write},
+                         {"low_label", p.low_label},
+                         {"fail_closed_low", p.fail_closed_low},
+                         {"own_storage", p.own_storage}});
     return {
         {"plugin_key", spec.plugin_key},       {"python_home", spec.python_home}, {"plugin_root", spec.plugin_root},
         {"write_root", spec.write_root},       {"data_dir", spec.data_dir},       {"extra_paths", std::move(extra)},
         {"allow_network", spec.allow_network}, {"allow_exec", spec.allow_exec},   {"dev_seatbelt_probe", spec.dev_seatbelt_probe},
         {"allow_lan", spec.allow_lan},
+        {"allow_localhost", spec.allow_localhost},
+        {"relay_hosts", spec.relay_hosts},
     };
 }
 
@@ -166,13 +180,19 @@ bool sandbox_spec_from_json(const nlohmann::json& json, SandboxSpec& spec, std::
     spec.allow_network      = json.value("allow_network", false);
     spec.allow_exec         = json.value("allow_exec", false);
     spec.allow_lan          = json.value("allow_lan", false);
+    spec.allow_localhost    = json.value("allow_localhost", false);
+    if (json.contains("relay_hosts") && json["relay_hosts"].is_array()) {
+        for (const auto& item : json["relay_hosts"])
+            if (item.is_string() && item.get_ref<const std::string&>().size() < 64 && spec.relay_hosts.size() < 64)
+                spec.relay_hosts.push_back(item.get<std::string>());
+    }
     spec.dev_seatbelt_probe = json.value("dev_seatbelt_probe", false);
     if (json.contains("extra_paths") && json["extra_paths"].is_array()) {
         for (const auto& item : json["extra_paths"]) {
             if (!item.is_object() || !item.contains("path") || !item["path"].is_string())
                 continue;
             add_unique_path(spec.extra_paths, item["path"].get<std::string>(), item.value("write", false), item.value("low_label", false),
-                            item.value("fail_closed_low", false));
+                            item.value("fail_closed_low", false), item.value("own_storage", false));
         }
     }
     return true;
@@ -213,7 +233,8 @@ SandboxReport sandbox_report_from_json(const nlohmann::json& json)
 bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
 {
     if (a.plugin_key != b.plugin_key || a.python_home != b.python_home || a.plugin_root != b.plugin_root || a.write_root != b.write_root ||
-        a.data_dir != b.data_dir || a.allow_network != b.allow_network || a.allow_lan != b.allow_lan || a.allow_exec != b.allow_exec ||
+        a.data_dir != b.data_dir || a.allow_network != b.allow_network || a.allow_lan != b.allow_lan ||
+        a.allow_localhost != b.allow_localhost || a.allow_exec != b.allow_exec ||
         a.dev_seatbelt_probe != b.dev_seatbelt_probe)
         return false;
     if (a.extra_paths.size() != b.extra_paths.size())
@@ -221,7 +242,7 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
     for (size_t i = 0; i < a.extra_paths.size(); ++i) {
         if (a.extra_paths[i].path != b.extra_paths[i].path || a.extra_paths[i].write != b.extra_paths[i].write ||
             a.extra_paths[i].low_label != b.extra_paths[i].low_label ||
-            a.extra_paths[i].fail_closed_low != b.extra_paths[i].fail_closed_low)
+            a.extra_paths[i].fail_closed_low != b.extra_paths[i].fail_closed_low || a.extra_paths[i].own_storage != b.extra_paths[i].own_storage)
             return false;
     }
     return true;
@@ -324,9 +345,15 @@ bool permissions_want_lan(const PluginPermissions& permissions)
 {
     for (const auto* bucket : {&permissions.network_http, &permissions.network_socket})
         for (const std::string& target : *bucket)
-            if (sandbox_network_target_kind(target) == NetworkTargetKind::Lan)
+            if (sandbox_network_target_kind(target) == NetworkTargetKind::Lan && !relay_is_this_computer(target))
                 return true;
     return false;
+}
+
+bool permissions_want_localhost(const PluginPermissions& permissions)
+{
+    // Only grants with a port can be relayed, so only they are worth the question.
+    return !relay_localhost_grant_targets(permissions).empty();
 }
 
 std::vector<std::string> sandbox_network_capability_names(const SandboxSpec& spec)
@@ -398,6 +425,24 @@ std::string host_child_log_path(const SandboxSpec& spec)
     return (boost::filesystem::path(dir) / "edge-plugin-host.log").string();
 }
 
+bool sandbox_internet_at_start(const PluginPermissions& permissions)
+{
+#ifdef _WIN32
+    // Owner hand test 2026-12-02 (3D Model Search): an AppContainer's capabilities are fixed when
+    // the helper starts, so a network Allow given while the plugin runs reached it only after a
+    // restart ("close its window and run it again"). Every helper now starts with internetClient
+    // and the audit hook asks per host, so an Allow works at once. Local network
+    // (privateNetworkClientServer, only on the LAN Allow) and loopback (never granted) stay
+    // blocked by the OS as before.
+    (void) permissions;
+    return true;
+#else
+    // Linux seccomp / macOS: network is all or nothing at the OS level, local network included, so
+    // it stays off until the plugin holds a network grant (a new grant applies on the next start).
+    return !permissions.network_http.empty() || !permissions.network_socket.empty() || permissions.network_public_https;
+#endif
+}
+
 SandboxSpec make_sandbox_spec(const std::string& plugin_key, const std::string& write_root)
 {
     PluginDescriptor  descriptor;
@@ -425,7 +470,7 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     }
     spec.write_root         = strip_tree_wildcard(write_root);
     spec.data_dir           = Slic3r::data_dir();
-    spec.allow_network      = !permissions.network_http.empty() || !permissions.network_socket.empty();
+    spec.allow_network      = sandbox_internet_at_start(permissions);
     spec.allow_exec         = !permissions.process.empty();
     spec.dev_seatbelt_probe = sandbox_env_seatbelt_probe();
     // Local network: only on the user's stored Allow for this plugin version (default deny). The
@@ -434,6 +479,15 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
     spec.lan_wanted     = permissions_want_lan(permissions);
     spec.allow_lan      = !descriptor.plugin_key.empty() &&
                      plugin_trust::lan_access(descriptor.plugin_key, descriptor.version) == plugin_trust::LanAccess::Allowed;
+    // Localhost (owner 2026-12-01, option 2): Windows blocks loopback for the helper whatever its
+    // capabilities, so EdgeSlicer relays HTTP to granted services on this computer. The helper
+    // only gets the flag (it installs the Python shim) and this PC's addresses; every request is
+    // checked again on the EdgeSlicer side (PluginLocalhostRelay.cpp).
+    spec.localhost_wanted = permissions_want_localhost(permissions);
+    spec.allow_localhost  = !descriptor.plugin_key.empty() &&
+                           plugin_trust::localhost_access(descriptor.plugin_key, descriptor.version) == plugin_trust::LanAccess::Allowed;
+    if (spec.allow_localhost)
+        spec.relay_hosts = relay_this_computer_addresses();
 
     // write_root is an owned scratch folder (tests, post-process staging). Create it so
     // Windows SetNamedSecurityInfoW has a real object; Linux add_req still needs the path.
@@ -466,7 +520,8 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
 
     if (!descriptor.plugin_key.empty()) {
         try {
-            add_unique_path(spec.extra_paths, PluginManager::instance().get_storage_dir(descriptor.plugin_key), true, true);
+            add_unique_path(spec.extra_paths, PluginManager::instance().get_storage_dir(descriptor.plugin_key), true, true, false,
+                            /*own_storage=*/true);
         } catch (...) {}
     }
 
@@ -544,7 +599,7 @@ void narrow_grants_around_secret_stores(SandboxSpec& spec)
         BOOST_LOG_TRIVIAL(info) << "Plugin sandbox: grant narrowed around EdgeSlicer secret stores: " << grant.path << " -> "
                                 << children.size() << " entries";
         for (SandboxPath& c : children)
-            add_unique_path(narrowed, c.path, c.write, c.low_label, c.fail_closed_low);
+            add_unique_path(narrowed, c.path, c.write, c.low_label, c.fail_closed_low, c.own_storage);
     }
     spec.extra_paths = std::move(narrowed);
     for (std::string* root : {&spec.plugin_root, &spec.write_root})
@@ -745,12 +800,47 @@ std::string lan_consent_message(const std::string& plugin_name)
                        plugin_name);
 }
 
-bool request_lan_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error)
+std::string localhost_consent_message(const std::string& plugin_name, const std::vector<std::string>& targets)
+{
+    std::string list;
+    for (const std::string& t : targets)
+        list += (list.empty() ? "" : ", ") + t;
+    if (list.empty())
+        list = "localhost";
+    return GUI::format(_u8L("\"%1%\" wants to talk to services on this computer: %2%\n\n"
+                            "EdgeSlicer passes its web requests on to these ports only, for example a local Spoolman, "
+                            "Moonraker or OctoPrint. Allow it only if you trust this plugin with those services. "
+                            "You can change this later in Home > Plugins."),
+                       plugin_name, list);
+}
+
+std::vector<std::string> localhost_consent_targets(const std::string& plugin_key)
+{
+    PluginInstallState state;
+    if (plugin_key.empty() || !PluginManager::instance().get_install_state(plugin_key, state))
+        return {};
+    return relay_localhost_grant_targets(state.permissions);
+}
+
+void set_localhost_consent_prompt_for_testing(LanConsentPrompt prompt)
+{
+    std::lock_guard<std::mutex> lock(g_prompt_mutex);
+    g_localhost_prompt_for_testing = std::move(prompt);
+    g_abort_sandbox_prompt.store(false, std::memory_order_release);
+}
+
+namespace {
+
+// The LAN and localhost questions: asked once per plugin version, Don't allow is the default
+// button, an answer that cannot be shown denies and stores nothing.
+bool request_network_consent(plugin_trust::NetworkScope scope, const std::string& plugin_key, const std::string& plugin_version,
+                             std::string& error)
 {
     error.clear();
     if (plugin_key.empty())
         return false;
-    switch (plugin_trust::lan_access(plugin_key, plugin_version)) {
+    const bool localhost = scope == plugin_trust::NetworkScope::Localhost;
+    switch (plugin_trust::network_access(scope, plugin_key, plugin_version)) {
     case plugin_trust::LanAccess::Allowed: return true;
     case plugin_trust::LanAccess::Denied: return false;
     case plugin_trust::LanAccess::Unknown: break;
@@ -766,7 +856,7 @@ bool request_lan_access(const std::string& plugin_key, const std::string& plugin
     LanConsentPrompt prompt;
     {
         std::lock_guard<std::mutex> lock(g_prompt_mutex);
-        prompt = g_lan_prompt_for_testing;
+        prompt = localhost ? g_localhost_prompt_for_testing : g_lan_prompt_for_testing;
     }
     bool answered = false;
     LanConsentChoice choice = LanConsentChoice::Deny;
@@ -774,10 +864,12 @@ bool request_lan_access(const std::string& plugin_key, const std::string& plugin
         choice   = prompt(plugin_key, plugin_name);
         answered = true;
     } else {
-        const wxString body = wxString::FromUTF8(lan_consent_message(plugin_name).c_str());
+        const wxString body = wxString::FromUTF8(
+            (localhost ? localhost_consent_message(plugin_name, localhost_consent_targets(plugin_key)) : lan_consent_message(plugin_name)).c_str());
+        const wxString title = localhost ? _L("Localhost access") : _L("Local network access");
         // Returns 1 Allow, 0 Don't allow, -1 not shown (nothing is stored then).
-        auto show = [](const wxString& message) -> int {
-            GUI::MessageDialog dialog(nullptr, message, _L("Local network access"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+        auto show = [](const wxString& message, const wxString& caption) -> int {
+            GUI::MessageDialog dialog(nullptr, message, caption, wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
             dialog.SetButtonLabel(wxID_NO, _L("Don't allow"), /*set_focus=*/true);
             dialog.SetButtonLabel(wxID_YES, _L("Allow"));
             {
@@ -799,16 +891,16 @@ bool request_lan_access(const std::string& plugin_key, const std::string& plugin
         if (wxTheApp == nullptr || GUI::wxGetApp().is_closing() || g_abort_sandbox_prompt.load(std::memory_order_acquire)) {
             result = -1;
         } else if (wxIsMainThread()) {
-            result = show(body);
+            result = show(body, title);
         } else {
             auto promise = std::make_shared<std::promise<int>>();
             auto future  = promise->get_future();
-            GUI::wxGetApp().CallAfter([promise, body, show]() {
+            GUI::wxGetApp().CallAfter([promise, body, title, show]() {
                 try {
                     if (wxTheApp == nullptr || GUI::wxGetApp().is_closing() || g_abort_sandbox_prompt.load(std::memory_order_acquire))
                         promise->set_value(-1);
                     else
-                        promise->set_value(show(body));
+                        promise->set_value(show(body, title));
                 } catch (const std::future_error&) {}
             });
             for (;;) {
@@ -832,18 +924,32 @@ bool request_lan_access(const std::string& plugin_key, const std::string& plugin
     }
 
     if (!answered) {
-        error = "the local-network question could not be shown; the plugin runs without local-network access";
+        error = localhost ? "the localhost question could not be shown; the plugin runs without access to services on this computer" :
+                            "the local-network question could not be shown; the plugin runs without local-network access";
         return false;
     }
     const bool  allowed = choice == LanConsentChoice::Allow;
     std::string save_error;
-    if (!plugin_trust::set_lan_access(plugin_key, plugin_version, allowed, save_error)) {
+    if (!plugin_trust::set_network_access(scope, plugin_key, plugin_version, allowed, save_error)) {
         // Not stored: this run still follows the answer, the next first use asks again.
-        BOOST_LOG_TRIVIAL(warning) << "Local-network decision for " << plugin_key << " not saved: " << save_error;
+        BOOST_LOG_TRIVIAL(warning) << (localhost ? "Localhost" : "Local-network") << " decision for " << plugin_key
+                                   << " not saved: " << save_error;
     }
-    BOOST_LOG_TRIVIAL(info) << "Local-network access for plugin " << plugin_key << " " << plugin_version << ": "
-                            << (allowed ? "allowed" : "denied") << " by the user";
+    BOOST_LOG_TRIVIAL(info) << (localhost ? "Localhost" : "Local-network") << " access for plugin " << plugin_key << " " << plugin_version
+                            << ": " << (allowed ? "allowed" : "denied") << " by the user";
     return allowed;
+}
+
+} // namespace
+
+bool request_lan_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error)
+{
+    return request_network_consent(plugin_trust::NetworkScope::Lan, plugin_key, plugin_version, error);
+}
+
+bool request_localhost_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error)
+{
+    return request_network_consent(plugin_trust::NetworkScope::Localhost, plugin_key, plugin_version, error);
 }
 
 bool unsandboxed_run_already_allowed(const std::string& plugin_key)

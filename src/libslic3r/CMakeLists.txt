@@ -510,6 +510,8 @@ set(lisbslic3r_sources
     Layer.cpp
     Layer.hpp
     LayerRegion.cpp
+    AutoDrop.cpp
+    AutoDrop.hpp
     LayOnFace.cpp
     LayOnFace.hpp
     libslic3r.cpp

@@ -1193,8 +1193,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/MQTT.cpp
     Utils/MqttReconnectPolicy.hpp
     Utils/MqttLogRedact.hpp
+    Utils/LogExport.cpp
+    Utils/LogExport.hpp
     Utils/U1LocalFirst.cpp
     Utils/U1LocalFirst.hpp
+    Utils/StatusResubscribe.cpp
+    Utils/StatusResubscribe.hpp
     Utils/U1MoonrakerProbe.cpp
     Utils/U1MoonrakerProbe.hpp
     Utils/MoonrakerWs.cpp
@@ -1304,6 +1308,14 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginManager.hpp
         plugin/PluginAuditManager.cpp
         plugin/PluginAuditManager.hpp
+        plugin/PluginNetworkHosts.cpp
+        plugin/PluginNetworkHosts.hpp
+        plugin/PluginImportStaging.cpp
+        plugin/PluginImportStaging.hpp
+        plugin/PluginImportApi.cpp
+        plugin/PluginImportApi.hpp
+        plugin/PluginOpenApi.cpp
+        plugin/PluginOpenApi.hpp
         plugin/PluginTrust.cpp
         plugin/PluginTrust.hpp
         plugin/PluginPreferences.cpp
@@ -1336,6 +1348,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/host/PluginHostPresets.cpp
         plugin/host/PluginHostUi.cpp
         plugin/host/PluginHostUi.hpp
+        plugin/host/PluginPages.cpp
+        plugin/host/PluginPages.hpp
         plugin/host/PluginHostUnavailable.cpp
         plugin/host/PluginHostSlicing.cpp
         plugin/host/PluginHostLayers.cpp
@@ -1360,6 +1374,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginPickerLogic.hpp
         GUI/PluginPickerDialog.cpp
         GUI/PluginPickerDialog.hpp
+        GUI/PluginPageTabs.cpp
+        GUI/PluginPageTabs.hpp
         plugin/ipc/PluginIpcProtocol.hpp
         plugin/ipc/PluginIpcProtocol.cpp
         plugin/ipc/PluginIpcChannel.hpp
@@ -1368,6 +1384,10 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginHostProcess.cpp
         plugin/ipc/PluginHostRpc.hpp
         plugin/ipc/PluginHostRpc.cpp
+        plugin/ipc/PluginLocalhostRelay.hpp
+        plugin/ipc/PluginLocalhostRelay.cpp
+        plugin/ipc/PluginLocalhostShim.cpp
+        plugin/ipc/PluginOpenShim.cpp
         plugin/ipc/PluginHostClient.hpp
         plugin/ipc/PluginHostClient.cpp
         plugin/ipc/PluginHostChild.hpp
@@ -1381,6 +1401,11 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/ipc/PluginSandboxMacSeatbelt.hpp
         Utils/BoostProcessCompat.hpp
         GUI/HomePlugins.cpp
+        GUI/PluginImportDialog.cpp
+        GUI/PluginImportDialog.hpp
+        GUI/PluginOpenDialog.cpp
+        GUI/PluginImportCleanup.cpp
+        GUI/PluginImportCleanup.hpp
         GUI/HomePlugins.hpp
     )
 endif ()
@@ -1444,6 +1469,13 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginHooks.cpp
     plugin/PluginManager.cpp
     plugin/PluginAuditManager.cpp
+    plugin/PluginNetworkHosts.cpp                 # winsock2.h must come before any <windows.h>
+    plugin/PluginImportStaging.cpp                # windows.h with WIN32_LEAN_AND_MEAN before anything else
+    plugin/PluginImportApi.cpp                    # file-local helpers next to PluginImportStaging.cpp's
+    GUI/PluginImportDialog.cpp                    # namespace alias pi and file-local helpers
+    GUI/PluginOpenDialog.cpp                      # namespace alias po and file-local helpers; windows.h
+    plugin/PluginOpenApi.cpp                      # file-local utf8_of / lower like PluginImportStaging.cpp
+    GUI/PluginImportCleanup.cpp                   # windows.h and file-local statics like ZipCleanup.cpp's
     plugin/PluginTrust.cpp
     plugin/HostedPluginImport.cpp
     GUI/PluginPermissionValidation.cpp
@@ -1463,6 +1495,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/host/PluginHostUnavailable.cpp
     plugin/host/PluginHostSlicing.cpp
     plugin/host/PluginHostLayers.cpp
+    plugin/host/PluginPages.cpp                   # file-local View / g_views
+    GUI/PluginPageTabs.cpp                        # file-local helpers next to the plugin GUI files
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
     plugin/pluginTypes/pages/PagesPluginCapability.cpp
     plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.cpp
@@ -1472,6 +1506,9 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/ipc/PluginIpcChannel.cpp
     plugin/ipc/PluginHostProcess.cpp
     plugin/ipc/PluginHostRpc.cpp
+    plugin/ipc/PluginLocalhostRelay.cpp
+    plugin/ipc/PluginLocalhostShim.cpp
+    plugin/ipc/PluginOpenShim.cpp
     plugin/ipc/PluginHostClient.cpp
     plugin/ipc/PluginHostChild.cpp
     plugin/ipc/PluginSandbox.cpp

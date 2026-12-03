@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -24,6 +25,16 @@ struct HostCall
     // Which helper process asked (a new number per spawn). Windows a hosted plugin opens are
     // tagged with it, so their events never reach a later helper.
     std::uint64_t  helper_generation = 0;
+    // True once EdgeSlicer cancelled the request this call belongs to (or is shutting down). A
+    // host call that waits on something outside EdgeSlicer (the localhost relay) polls it.
+    std::function<bool()> cancelled;
+    // Milliseconds left before EdgeSlicer gives up on the request this call belongs to (-1: no
+    // limit). A lifecycle or window event allows 10 s; the localhost relay stays inside it so a
+    // slow local service fails that request instead of getting the helper reset.
+    int                   remaining_ms = -1;
+    // False while a slicing step runs (the UI thread may be waiting for it): a call that would
+    // wait on the person (host.plater.import_files) is refused instead.
+    bool                  may_block_on_ui = true;
 };
 
 struct HostResult

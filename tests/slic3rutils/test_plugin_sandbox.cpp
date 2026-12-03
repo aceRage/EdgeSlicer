@@ -241,8 +241,10 @@ class Probe(orca.script.ScriptPluginCapabilityBase):
             bits.append("spawned")
         except Exception:
             bits.append("denied-spawn")
+        # Creating a socket is not judged (it reaches nothing); binding one to every interface is.
         try:
-            socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(("0.0.0.0", 0))
             bits.append("net")
         except Exception:
             bits.append("denied-net")

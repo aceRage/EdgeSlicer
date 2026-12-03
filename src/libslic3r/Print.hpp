@@ -651,6 +651,9 @@ public:
     static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
+    // Per-object Auto-Drop (D6): the height of the first object layer that has slices when the object floats above the bed
+    // (its first layer is empty and its lowest point is at least AUTO_DROP_FLOATING_Z up), otherwise nothing. Needs posSlice.
+    std::optional<double>       floating_gap() const;
     bool                        has_support_material()  const { return has_support_material(m_config); }
     // Side stabilizers (Support/Stabilizers.hpp) are configured for this object. They do NOT need
     // Enable supports: they print as support-role extrusions of their own, so with supports off the
@@ -1233,6 +1236,8 @@ struct WipeTowerData
     bool                                                  final_purge_will_ram { false };
     coordf_t                                              final_purge_last_z { 0 };
     coordf_t                                              final_purge_layer_height { 0 };
+    // Edge (tests/design_tower_only_flush.md): this tower took the filament-change flush (flush_into_prime_tower).
+    bool                                                  flush_into_tower { false };
     std::vector<float>                                    used_filament;
     int                                                   number_of_toolchanges;
 
@@ -1280,6 +1285,7 @@ struct WipeTowerData
         final_purge_will_ram = false;
         final_purge_last_z = 0;
         final_purge_layer_height = 0;
+        flush_into_tower = false;
         used_filament.clear();
         number_of_toolchanges = -1;
         depth = 0.f;
@@ -1875,6 +1881,39 @@ public:
     // projects or the G-code itself. Returns true when the change invalidated an exported G-code.
     bool set_gcode_filament_prices(bool include);
     bool gcode_filament_prices() const { return m_gcode_filament_prices; }
+    // Edge (tests/design_tower_only_flush.md, PR 2 / PR 3): the plate tower took the flush on a printer whose firmware is
+    // handed the flush (flush_into_prime_tower_experimental(): H2S, A1, A1 mini). Its sliced files then carry
+    // tower_flush_zeroed_keys() as zeros (zero_tower_flush_keys()); slicing itself used the real values.
+    bool exports_zeroed_flush_volumes() const;
+    // D8: the plate tower holding the flush covers more than tower_flush_large_share() of the bed: a NON_CRITICAL warning
+    // (SlicingTowerFlushLarge) on psWipeTower. Called right after the plate tower is made.
+    void warn_if_tower_flush_large();
+
+    // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
+    // "post_process_after_slicing" (default on), applied by BackgroundSlicingProcess, or the CLI switch; a Print built
+    // any other way keeps the old split (only Bambu printers post-process after slicing). Not a config key. A change
+    // invalidates the exported G-code only when it changes where this print post-processes (not a Bambu printer)
+    // and there is something to run, so the next slice re-exports and post-processes as asked. Returns true then.
+    bool set_post_process_after_slicing(bool on);
+    // Whether this print post-processes its G-code in place right after exporting it (post_process_after_slicing()).
+    bool post_processes_after_slicing() const;
+    // Called by whoever ran the scripts and plugins in place on the exported G-code (BackgroundSlicingProcess, the CLI):
+    // ties the run to this G-code export, with the SLIC3R_PP_OUTPUT_NAME the scripts saw and the output name they
+    // asked for (the same when nothing asked for a rename).
+    void record_gcode_post_processed(const std::string &seen_output_name, const std::string &requested_output_name);
+    // True when the current exported G-code (psGCodeExport done, same export) was post-processed in place: exports,
+    // uploads and packed .gcode.3mf files use it as it is and never run the scripts again. Any re-export or
+    // invalidation of the G-code (a post_process or plugin change, a re-slice) makes it false. G-code loaded from a
+    // 3MF is never marked. The names are filled when given and the result is true.
+    bool gcode_post_processed(std::string *seen_output_name = nullptr, std::string *requested_output_name = nullptr) const;
+    // The run itself, shared by the GUI (BackgroundSlicingProcess::process_fff()) and the CLI: runs the scripts and
+    // plugins of `config` (full_print_config() when null) in place on the exported G-code at gcode_path with host "File"
+    // and SLIC3R_PP_OUTPUT_NAME = seen_output_name, re-reads result's moves from the edited file when result is given
+    // (the preview), and records the run with this export. False when there was nothing to run. When a script or plugin
+    // fails (ExportError) or the run is canceled, the export is invalidated (the file may be half edited) and the
+    // exception goes on.
+    bool post_process_gcode_after_slicing(const std::string &gcode_path, const std::string &seen_output_name,
+                                          GCodeProcessorResult *result, const DynamicPrintConfig *config = nullptr);
     //BBS: add modify_count logic
     int get_modified_count() const {return m_modified_count;}
     //BBS: add status for whether support used
@@ -2045,6 +2084,16 @@ private:
     bool m_isBBLPrinter = false;
     // See set_gcode_filament_prices().
     bool m_gcode_filament_prices = true;
+    // See set_post_process_after_slicing() and record_gcode_post_processed().
+    bool m_post_process_after_slicing = false;
+    struct GCodePostProcessRecord
+    {
+        size_t      export_timestamp { 0 }; // psGCodeExport's timestamp of the export that was post-processed
+        std::string seen_output_name;
+        std::string requested_output_name;
+    };
+    GCodePostProcessRecord m_gcode_post_process_record;
+    mutable std::mutex     m_gcode_post_process_mutex;
 
     // Ordered collections of extrusion paths to build skirt loops and brim.
     ExtrusionEntityCollection               m_skirt;

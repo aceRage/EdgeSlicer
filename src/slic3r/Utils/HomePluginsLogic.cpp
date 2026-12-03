@@ -40,6 +40,11 @@ json plugin_card(const PluginView& view)
     card["in_process_pipeline"] = view.in_process_pipeline;
     card["running_unsandboxed"] = view.running_unsandboxed;
     card["lan_access"]          = (view.lan_access == "allowed" || view.lan_access == "denied") ? view.lan_access : "";
+    card["localhost_access"] = (view.localhost_access == "allowed" || view.localhost_access == "denied") ? view.localhost_access : "";
+    card["import_access"]    = (view.import_access == "allowed" || view.import_access == "denied") ? view.import_access : "";
+    card["link_access"]      = (view.link_access == "allowed" || view.link_access == "denied") ? view.link_access : "";
+    card["storage_bytes"]    = view.storage_bytes >= 0 ? json(view.storage_bytes) : json();
+    card["imports_bytes"]    = view.imports_bytes >= 0 ? json(view.imports_bytes) : json();
     card["can_run"]             = false;
     card["run_state"]   = (view.run_state == "running" || view.run_state == "success" || view.run_state == "failure") ? view.run_state : "";
     card["run_message"] = sanitize_run_message(view.run_message);

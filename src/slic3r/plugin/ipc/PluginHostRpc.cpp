@@ -1,19 +1,23 @@
 #include "PluginHostRpc.hpp"
 
 #include "PluginIpcProtocol.hpp"
+#include "PluginLocalhostRelay.hpp"
 
 #include <libslic3r/BoundingBox.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/TriangleMesh.hpp>
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginConfig.hpp>
+#include <slic3r/plugin/PluginImportApi.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PluginOpenApi.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostBindings.hpp>
 #include <slic3r/plugin/host/PluginHostSnapshot.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
 
+#include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/log/trivial.hpp>
 
@@ -34,8 +38,15 @@ const std::unordered_set<std::string>& allowed_methods()
         "host.app_info",
         "host.gl_info",
         "host.plugin.storage",
+        plugin_import::k_method_downloads_dir,
+        plugin_import::k_method_import_files,
+        plugin_open::k_method_open_url,
+        plugin_open::k_method_open_path,
+        plugin_open::k_method_reveal_path,
         k_method_capability_config,
         k_method_request_permissions,
+        k_method_localhost_http,
+        k_method_localhost_stage,
     };
     return k;
 }
@@ -97,6 +108,16 @@ HostResult handle_host_call(const HostCall& call)
     if (bridge)
         return PluginHostUi::handle_bridge_call(call);
 
+    // Localhost relay (owner 2026-12-01): HTTP to granted services on this computer, which the
+    // sandboxed helper cannot reach itself on Windows. Checked again in full there.
+    if (call.method == k_method_localhost_http || call.method == k_method_localhost_stage) {
+        try {
+            return handle_localhost_relay(call);
+        } catch (const std::exception& ex) {
+            return deny(ex.what());
+        }
+    }
+
     try {
         HostResult ok;
         ok.ok = true;
@@ -135,6 +156,72 @@ HostResult handle_host_call(const HostCall& call)
             if (PluginAuditManager::instance().is_ultranet_plugins_path(boost::filesystem::path(path)))
                 return deny("plugin storage must not be the UltraNet plugins folder");
             ok.value = nlohmann::json{{"path", path}};
+            return ok;
+        }
+        if (call.method == plugin_import::k_method_downloads_dir) {
+            // <storage>/downloads, created: where a plugin is expected to save what it fetches.
+            const boost::filesystem::path dir = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key)) / "downloads";
+            boost::filesystem::create_directories(dir);
+            ok.value = nlohmann::json{{"path", dir.string()}};
+            return ok;
+        }
+        if (call.method == plugin_import::k_method_import_files) {
+            // Files in the plugin's own storage folder onto the plate (tests/design_plugin_downloads.md):
+            // checked, copied out, asked about and loaded here; the helper only names them.
+            PluginDescriptor descriptor;
+            if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
+                return deny("plugin is not registered");
+            plugin_import::ImportCall ic;
+            ic.plugin_key      = call.plugin_key;
+            ic.plugin_name     = descriptor.name;
+            ic.plugin_version  = descriptor.version;
+            ic.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key));
+            ic.args            = call.args;
+            ic.may_block_on_ui = call.may_block_on_ui;
+            ic.during_load     = call.during_load;
+            ic.cancelled       = call.cancelled;
+            const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
+            if (!outcome.ok)
+                return deny(outcome.error);
+            ok.value = outcome.value;
+            return ok;
+        }
+        if (call.method == plugin_open::k_method_open_url || call.method == plugin_open::k_method_open_path ||
+            call.method == plugin_open::k_method_reveal_path) {
+            // The open shim (PluginOpenApi.hpp): links after the user's yes, files in the plugin's
+            // storage or granted folders, never a program. Checked and done here.
+            PluginDescriptor descriptor;
+            if (!PluginManager::instance().try_get_plugin_descriptor(call.plugin_key, descriptor))
+                return deny("plugin is not registered");
+            plugin_open::OpenCall oc;
+            oc.method          = call.method;
+            oc.plugin_key      = call.plugin_key;
+            oc.plugin_name     = descriptor.name;
+            oc.plugin_version  = descriptor.version;
+            oc.storage_dir     = boost::filesystem::path(PluginManager::instance().get_storage_dir(call.plugin_key));
+            oc.args            = call.args;
+            oc.may_block_on_ui = call.may_block_on_ui;
+            oc.during_load     = call.during_load;
+            oc.grant_covers    = [](const boost::filesystem::path& p) { return PluginAuditManager::instance().saved_grant_covers_path(p); };
+            oc.import_files    = [&call, &descriptor, &oc](const nlohmann::json& args, nlohmann::json& value, std::string& error) {
+                plugin_import::ImportCall ic;
+                ic.plugin_key      = call.plugin_key;
+                ic.plugin_name     = descriptor.name;
+                ic.plugin_version  = descriptor.version;
+                ic.storage_dir     = oc.storage_dir;
+                ic.args            = args;
+                ic.may_block_on_ui = call.may_block_on_ui;
+                ic.during_load     = call.during_load;
+                ic.cancelled       = call.cancelled;
+                const plugin_import::ImportOutcome outcome = plugin_import::run_import(ic);
+                value = outcome.value;
+                error = outcome.error;
+                return outcome.ok;
+            };
+            const plugin_open::OpenOutcome outcome = plugin_open::run_open(oc);
+            if (!outcome.ok)
+                return deny(outcome.error);
+            ok.value = outcome.value;
             return ok;
         }
         if (call.method == k_method_capability_config) {

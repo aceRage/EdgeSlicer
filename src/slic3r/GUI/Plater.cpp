@@ -112,6 +112,7 @@
 #include "BlenderBridge.hpp"
 #include "FreeCADBridge.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"   // get_instance_arrange_poly, for the Fill bed dialog's defaults
 #include "libslic3r/Measure.hpp"
@@ -4239,6 +4240,8 @@ Sidebar::Sidebar(Plater *parent)
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(p->scrolled, 1, wxEXPAND);
     SetSizer(sizer);
+    // The filament list's height from the start: a project tab opened with "+" never reaches on_filaments_change().
+    update_filament_list_height();
 }
 
 Sidebar::~Sidebar() {}
@@ -4287,8 +4290,9 @@ void Sidebar::attach_params_panel()
         else
             m_scrolled_sizer->Add(params, 3, wxEXPAND);
     }
-    m_scrolled_sizer->Layout();
-    Layout();
+    // Every project tab switch lands here: the tab's filament list is sized again and its section laid out, whatever changed
+    // while the tab was hidden (it may have been built or loaded while another tab was on screen).
+    update_filament_list_height();
 }
 
 void Sidebar::create_printer_preset()
@@ -5048,6 +5052,8 @@ void Sidebar::msw_rescale()
     p->btn_reslice     ->SetMinSize(wxSize(-1, scaled_height));
 #endif
     p->scrolled->Layout();
+    // The filament rows' pixel height changed with the DPI: the list's cached height follows.
+    update_filament_list_height();
 
     p->searcher.dlg_msw_rescale();
 }
@@ -5175,8 +5181,7 @@ void Sidebar::update_filament_nozzle_summary()
     const bool show = !text.empty();
     if (p->filament_nozzle_summary->IsShown() != show || show) {
         p->filament_nozzle_summary->Show(show);
-        p->m_panel_filament_content->Layout();
-        Layout();
+        update_filament_list_height();
     }
     update_filament_tool_buttons();
 }
@@ -5576,10 +5581,8 @@ void Sidebar::update_filament_tool_buttons()
             changed = true;
         }
     }
-    if (changed) {
-        p->m_panel_filament_content->Layout();
-        Layout();
-    }
+    if (changed)
+        update_filament_list_height();
     // The strip's used state and dots follow the filament assignment.
     request_nozzle_strip_refresh();
 }
@@ -6058,18 +6061,7 @@ void Sidebar::on_filaments_change(size_t num_filaments)
         update_dynamic_filament_list();
         update_mixed_filament_panel(sync_manager);
 
-        // Recalc scrolled filament window height (max 3 rows, matches color mix)
-        if (p->m_scrolled_filaments && p->m_panel_scrolled_filament_content) {
-            p->m_panel_scrolled_filament_content->Layout();
-            const wxSize content_best = p->m_panel_scrolled_filament_content->GetBestSize();
-            const int row_count = ((int)num_filaments + 1) / 2; // 2-column grid
-            const int desired_h = row_count > 3
-                ? (content_best.GetHeight() * 3) / std::max(1, row_count)
-                : content_best.GetHeight();
-            p->m_scrolled_filaments->SetMinSize({-1, desired_h});
-            p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
-        }
-        Layout();
+        update_filament_list_height();
         return;
     }
 
@@ -6118,19 +6110,7 @@ void Sidebar::on_filaments_change(size_t num_filaments)
         }
     }
 
-    // Recalc scrolled filament window height (max 3 rows, matches color mix)
-    if (p->m_scrolled_filaments && p->m_panel_scrolled_filament_content) {
-        p->m_panel_scrolled_filament_content->Layout();
-        const wxSize content_best = p->m_panel_scrolled_filament_content->GetBestSize();
-        const int row_count = ((int)num_filaments + 1) / 2; // 2-column grid
-        const int desired_h = row_count > 3
-            ? (content_best.GetHeight() / std::max(1, row_count)) * 3
-            : content_best.GetHeight();
-        p->m_scrolled_filaments->SetMinSize({-1, desired_h});
-        p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
-    }
-
-    Layout();
+    update_filament_list_height();
     wxWeakRef<Sidebar> weak_this(this);
     wxTheApp->CallAfter([weak_this]() {
         Sidebar* sidebar = weak_this.get();
@@ -8590,6 +8570,9 @@ void Sidebar::update_color_mix_panel()
     p->m_panel_color_mix_title->Show(show);
     p->m_scrolled_color_mix->Show(show);
     if (!show) {
+        // The Color Mixing header went away (fewer than two filaments): the section is shorter.
+        if (m_scrolled_sizer != nullptr)
+            m_scrolled_sizer->Layout();
         return;
     }
 
@@ -10161,6 +10144,33 @@ void Sidebar::add_filament() {
     scroll_filament_area_to_bottom();
 }
 
+void Sidebar::update_filament_list_height()
+{
+    if (p->m_scrolled_filaments == nullptr || p->m_panel_scrolled_filament_content == nullptr)
+        return;
+    // Owner report 2026-12-02: one project tab showed a sliver of its first filament row, with Color Mixing and the Process
+    // bar where the rest of the list belongs. Two causes, both fixed by sizing the list in this one place:
+    //  - The list's min height was only ever set by on_filaments_change() / on_filaments_delete(). A wxScrolledWindow without
+    //    one reports a best height of about a scroll bar, and a project tab started with "+" never runs either of them.
+    //  - Sidebar::Layout() does not reach the rows: the sidebar's scrolled area keeps its size, so wx does not lay it out
+    //    again, and the filament section kept its old height.
+    p->m_panel_scrolled_filament_content->Layout();
+    const int content_h = p->m_panel_scrolled_filament_content->GetBestSize().GetHeight();
+    const int row_count = std::max(1, (int(p->combos_filament.size()) + 1) / 2); // 2-column grid
+    // Up to three rows show, more scroll (matches the Color Mixing list).
+    const int desired_h = row_count > 3 ? (content_h / row_count) * 3 : content_h;
+    p->m_scrolled_filaments->SetMinSize({-1, desired_h});
+    p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
+    p->m_scrolled_filaments->FitInside();
+    // The scrolled area first (it gives the section its new height), then the section itself: a panel whose size did not
+    // change is not laid out by its parent.
+    if (m_scrolled_sizer != nullptr)
+        m_scrolled_sizer->Layout();
+    if (p->m_panel_filament_content != nullptr)
+        p->m_panel_filament_content->Layout();
+    Layout();
+}
+
 void Sidebar::scroll_filament_area_to_bottom()
 {
     auto* sw = p->m_scrolled_filaments;
@@ -10238,19 +10248,7 @@ void Sidebar::on_filaments_delete(size_t filament_id)
         p->combos_filament[idx]->update();
     }
 
-    // Recalc scrolled filament window height (max 3 rows)
-    if (p->m_scrolled_filaments && p->m_panel_scrolled_filament_content) {
-        p->m_panel_scrolled_filament_content->Layout();
-        const wxSize content_best = p->m_panel_scrolled_filament_content->GetBestSize();
-        const int row_count = ((int)p->combos_filament.size() + 1) / 2;
-        const int desired_h = row_count > 3
-            ? (content_best.GetHeight() / std::max(1, row_count)) * 3
-            : content_best.GetHeight();
-        p->m_scrolled_filaments->SetMinSize({-1, desired_h});
-        p->m_scrolled_filaments->SetMaxSize({-1, desired_h});
-    }
-
-    Layout();
+    update_filament_list_height();
     wxWeakRef<Sidebar> weak_this(this);
     wxTheApp->CallAfter([weak_this]() {
         Sidebar* sidebar = weak_this.get();
@@ -11249,6 +11247,7 @@ void Sidebar::sync_ams_list()
     // Expand filament list
     p->m_panel_filament_content->SetMaxSize({-1, -1});
     p->update_section_chevrons();
+    update_filament_list_height();
     if (!snapshot_as_of.empty())
         wxGetApp().plater()->get_notification_manager()->push_notification(
             NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
@@ -14725,6 +14724,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             strategy = strategy | LoadStrategy::LoadAuxiliary;
         }
         if (load_config) strategy = strategy | LoadStrategy::CheckVersion;
+        // Auto-Drop (D7, D8): with "Auto-Drop imported models" off, a project made before Auto-Drop keeps its floating
+        // objects where they are, as that preference did; the importer reads them as Auto-Drop off.
+        const bool import_auto_drop = wxGetApp().app_config->get("auto_drop_on_import") == "true";
+        if (load_model && !import_auto_drop)
+            strategy = strategy | LoadStrategy::AutoDropKeepFloating;
         bool is_project_file = false;
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": is_project_file %1%, type_3mf %2%") % is_project_file % type_3mf;
         try {
@@ -15687,8 +15691,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 return empty_result;
             }
 
-            // Ultra: optional - keep imported Z positions instead of dropping to the bed
-            if (!model_object->instances.empty() && wxGetApp().app_config->get("auto_drop_on_import") == "true")
+            // Auto-Drop (D7): "Auto-Drop imported models" off gives imported models Auto-Drop off, so they keep their Z.
+            // A project's objects keep the flag they were saved with (D8); ensure_on_bed() honours it.
+            if (!is_project_file && !import_auto_drop)
+                model_object->auto_drop = false;
+            if (!model_object->instances.empty())
                 model_object->ensure_on_bed(is_project_file);
         }
 
@@ -15996,9 +16003,16 @@ std::vector<size_t> Plater::priv::load_model_objects(const ModelObjectPtrs& mode
             }
         }
 
-        // Ultra: optional - keep imported Z positions instead of dropping to the bed
-        if (wxGetApp().app_config->get("auto_drop_on_import") == "true")
+        // Auto-Drop (D7): the object's own flag decides, not the import preference (which set the flag of imported
+        // models in load_files). Split, cut and assembled objects carry the flag of their source.
+        if (object->auto_drop)
             object->ensure_on_bed(allow_negative_z);
+        else if (!allow_negative_z) {
+            // Orca #11801: an object that keeps its Z still never starts under the bed.
+            const double dist_to_bed = std::min(object->min_z(), 0.);
+            if (dist_to_bed < 0.)
+                object->translate_instances(Vec3d(0., 0., -dist_to_bed));
+        }
         if (!split_object) {
             //BBS initial assemble transformation
             for (ModelObject* model_object : model.objects) {
@@ -16632,6 +16646,16 @@ void Plater::priv::split_object()
         //    notification_manager->push_notification(NotificationType::CustomNotification,
         //        NotificationManager::NotificationLevel::PrintInfoNotificationLevel,
         //        _u8L("All non-solid parts (modifiers) were deleted"));
+
+        // Auto-Drop (D12, Orca #11801): the pieces carry the parent's flag (ModelObject::split). When the parent has it
+        // on and a piece floats, ask once, before anything changes, whether the pieces keep their height.
+        if (split_needs_auto_drop_question(*current_model_object, new_objects)) {
+            MessageDialog dlg(q, _L("Disable Auto-Drop to preserve Z positioning?\n"), _L("Object with floating parts was detected"),
+                              wxICON_QUESTION | wxYES_NO);
+            if (dlg.ShowModal() == wxID_YES)
+                for (ModelObject* piece : new_objects)
+                    piece->auto_drop = false;
+        }
 
         Plater::TakeSnapshot snapshot(q, "Split to Objects");
 
@@ -27361,6 +27385,33 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     // the preset's own list; PresetBundle::load_config_file ignores a list that is only this name.
     if ((strategy & SaveStrategy::WithGcode) || bambu_report != nullptr)
         wxGetApp().preset_bundle->fill_print_compatible_printers_for_export(cfg);
+    // Tower-only flush on the H2S (tests/design_tower_only_flush.md, PR 3): a sliced file whose every sliced plate flushed
+    // into the tower writes the flush volumes as zeros, as its G-code's config block does (Print::exports_zeroed_flush_volumes()),
+    // or the firmware purges them at the chute as well. The real values travel along for our own re-open
+    // (StoreParams::tower_flush_real_values). Project saves and backups keep the real values.
+    DynamicPrintConfig tower_flush_real_values;
+    if ((strategy & SaveStrategy::WithGcode) && !(strategy & SaveStrategy::Backup)) {
+        std::vector<int> plate_indices;
+        if (export_plate_idx == PLATE_ALL_IDX)
+            for (int i = 0; i < p->partplate_list.get_plate_count(); ++i)
+                plate_indices.push_back(i);
+        else
+            plate_indices.push_back(export_plate_idx == PLATE_CURRENT_IDX ? p->partplate_list.get_curr_plate_index() : export_plate_idx);
+        bool any_sliced = false, all_zeroed = true;
+        for (int idx : plate_indices) {
+            PartPlate *plate = p->partplate_list.get_plate(idx);
+            if (plate == nullptr || !plate->is_slice_result_valid() || plate->fff_print() == nullptr)
+                continue;
+            any_sliced = true;
+            all_zeroed = all_zeroed && plate->fff_print()->exports_zeroed_flush_volumes();
+        }
+        if (any_sliced && all_zeroed) {
+            for (const std::string &key : tower_flush_zeroed_keys())
+                if (const ConfigOption *opt = cfg.option(key); opt != nullptr)
+                    tower_flush_real_values.set_key_value(key, opt->clone());
+            zero_tower_flush_keys(cfg);
+        }
+    }
     const std::string path_u8 = into_u8(path);
     wxBusyCursor wait;
 
@@ -27455,7 +27506,8 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     PlateDataPtrs plate_data_list;
     p->partplate_list.store_to_3mf_structure(plate_data_list, (strategy & SaveStrategy::WithGcode || strategy & SaveStrategy::WithSliceInfo), export_plate_idx);
 
-    // Orca #16464: non-BBL G-code is not post-processed in place, so run the scripts on a copy
+    // Orca #16464: non-BBL G-code that was not post-processed in place after slicing (the preference
+    // "Run post-processing after slicing" off, or G-code loaded from a 3MF), so run the scripts on a copy
     // before packing. The original temp file stays mapped by the G-code viewer. BBL printers
     // already processed that mapped file after slicing. Untrusted 3MF scripts were stripped by
     // UntrustedSettingsGuard (Edge #123) from the Print config this reads; they are not re-read
@@ -27488,6 +27540,8 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
                 PackedGcodePlate item;
                 item.gcode_file = &pd->gcode_file;
                 item.config     = &fff_print->full_print_config();
+                // Post-processed after slicing (preference "post_process_after_slicing"): packed as it is.
+                item.post_processed = fff_print->gcode_post_processed();
                 plates.push_back(item);
             }
             post_process_packed_gcodes(plates, path_u8, pp_tmp_files);
@@ -27520,6 +27574,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
     store_params.strategy = strategy | SaveStrategy::Zip64;
     store_params.bambu_compat = bambu_report != nullptr;
     store_params.bambu_report = bambu_report;
+    store_params.tower_flush_real_values = tower_flush_real_values.empty() ? nullptr : &tower_flush_real_values;
     // A sliced-plate file (exported .gcode.3mf, a send to a printer, the config 3MF of a cloud print)
     // follows "Include filament prices in exported G-code": with it off the prices stay out of the
     // archive's settings too. Project saves and backups keep the preset prices, as always.
@@ -30484,6 +30539,24 @@ void Plater::changed_mesh(int obj_idx)
     update();
     p->object_list_changed();
     p->schedule_background_process();
+}
+
+bool Plater::turn_off_auto_drop_after_lift(ModelObject &object, const std::string &tool_name)
+{
+    if (!object.auto_drop)
+        return false;
+    object.auto_drop = false;
+    for (size_t i = 0; i < p->model.objects.size(); ++i)
+        if (p->model.objects[i] == &object) {
+            wxGetApp().obj_list()->update_info_items(i);
+            break;
+        }
+    get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                  NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                                  format(_u8L("Auto-Drop is now off for \"%1%\", so it stays where %2% put it. "
+                                                              "Turn it back on from the right-click menu to put it on the bed."),
+                                                         object.name, tool_name));
+    return true;
 }
 
 void Plater::changed_object(ModelObject &object){

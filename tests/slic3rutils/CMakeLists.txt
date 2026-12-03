@@ -44,11 +44,19 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_import_helper.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_send_events.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_ui_bridge.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_runtime_fixes.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_network_hosts.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_layer_api.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_host_app_rpc.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_picker_pages.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_page_tabs.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_open_shim.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lan_access.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_localhost_relay.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config_ui.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_import_staging.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_import_api.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_import_retention.cpp>
     camera_module_tests.cpp
     plugin_load_diagnostics_tests.cpp
     device_model_code_tests.cpp
@@ -157,6 +165,7 @@ add_executable(${_TEST_NAME}_tests
     page_server_security_tests.cpp
     login_result_page_tests.cpp
     sentry_scrub_tests.cpp
+    log_export_tests.cpp
     local_minidump_tests.cpp
     login_diagnostics_tests.cpp
     login_ticket_gate_tests.cpp
@@ -202,6 +211,7 @@ add_executable(${_TEST_NAME}_tests
     u1_local_first_tests.cpp
     u1_moonraker_probe_tests.cpp
     u1_ws_route_tests.cpp
+    status_resubscribe_tests.cpp
     multiace_send_tests.cpp
     multiace_loadout_tests.cpp
     multiace_device_tests.cpp
@@ -219,6 +229,7 @@ add_executable(${_TEST_NAME}_tests
     paint_v1_tests.cpp
     mixed_sublayer_ui_tests.cpp
     flushing_volumes_dialog_tests.cpp
+    streamer_mode_tests.cpp
     # The crash-report scrubber is plain C++ with no library of its own; the test compiles
     # the very file the app does.
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/sentry_wrapper/SentryScrub.cpp

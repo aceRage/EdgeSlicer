@@ -25,6 +25,7 @@
 #include "Thread.hpp"
 #include "Time.hpp"
 #include "GCode.hpp"
+#include "GCode/PostProcessor.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
@@ -3632,7 +3633,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     // Per-nozzle process P2 (design D10): a Bambu printer (H2D / H2C / X2D) printing through left and right nozzles of
     // different diameters slices like any mixed job, but whether its firmware accepts such a third-party slice is
     // not documented and not yet confirmed on hardware. Say so plainly instead of refusing.
-    if (this->is_BBL_printer() && ! m_objects.empty() && nozzles >= 2) {
+    // The H2D (and H2D Pro) prints such jobs without a firmware block (owner hand test 2026-12-03), so it is not warned.
+    const bool h2d_family = m_config.printer_model.value.rfind("Bambu Lab H2D", 0) == 0;
+    if (this->is_BBL_printer() && ! h2d_family && ! m_objects.empty() && nozzles >= 2) {
         double first_used = -1.;
         bool   mixed_used = false;
         for (unsigned int extruder_idx : extruders) {
@@ -7191,6 +7194,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         this->make_object_wipe_towers();
         if (this->has_wipe_tower()) {
             this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
+            this->warn_if_tower_flush_large();
         } else if (this->config().print_sequence != PrintSequence::ByObject) {
         	// Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and filament switches.
         	m_tool_ordering = ToolOrdering(*this, -1, false);
@@ -8977,8 +8981,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                     filament_in_nozzle[nozzle] = int(filament_id);
             };
             load_nozzle(current_extruder_id, 0);
-            // Edge (tests/design_tower_only_flush.md, PR 1): flush into the tower instead of the purge chute, on the plate
-            // tower of an X1 / P1 printer (single nozzle; the change G-code flushes behind {if flush_length_N > 1}). The
+            // Edge (tests/design_tower_only_flush.md, PR 1 / PR 3): flush into the tower instead of the purge chute, on the
+            // plate tower of an X1 / P1 printer (single nozzle; the change G-code flushes behind {if flush_length_N > 1}) or
+            // an H2S (experimental; the firmware flushes M620.10 ... L[flush_length], which a purge of 0 sends as L0). The
             // tower purges prime + flush (D2); the chute keeps only what the tower does not lay (WipeTower::tool_change_new).
             // Per-object towers keep the chute (D7).
             const bool flush_into_tower = plate_tower && is_BBL_printer() && flush_into_prime_tower_active(m_config) &&
@@ -8989,6 +8994,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                     for (float &volume : row)
                         volume *= float(m_config.flush_multiplier.value);
                 wipe_tower.set_flush_into_tower(std::move(fallback));
+                data.flush_into_tower = true;
             }
             if (! plate_tower) {
                 // A copy's block starts with what every nozzle held after the blocks before it (the by-object plan's
@@ -9565,6 +9571,38 @@ void Print::set_gcode_file_invalidated()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ <<  boost::format(": done");
 }
 
+bool Print::exports_zeroed_flush_volumes() const
+{
+    return m_wipe_tower_data.flush_into_tower && flush_into_prime_tower_experimental(m_config.printer_model.value);
+}
+
+void Print::warn_if_tower_flush_large()
+{
+    // D8 (tests/design_tower_only_flush.md): a tower that also holds the flush grows with the flush volumes, the multiplier
+    // and the colours per layer. Warn once it covers more than tower_flush_large_share() of the bed.
+    const WipeTowerData &data = m_wipe_tower_data;
+    if (!data.flush_into_tower || data.width <= 0.f || data.depth <= 0.f)
+        return;
+    const double tower_w   = double(data.width) + 2. * double(data.brim_width);
+    const double tower_d   = double(data.depth) + 2. * double(data.brim_width);
+    const auto  &bed       = m_config.printable_area.values;
+    double       bed_area  = 0.;
+    for (size_t i = 0; i < bed.size(); ++i) {
+        const Vec2d &a = bed[i];
+        const Vec2d &b = bed[(i + 1) % bed.size()];
+        bed_area += a.x() * b.y() - b.x() * a.y();
+    }
+    bed_area = std::abs(bed_area) * 0.5;
+    if (!tower_flush_tower_too_large(tower_w * tower_d, bed_area))
+        return;
+    const std::string text = (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm) because \"Flush into prime "
+                                              "tower\" puts every filament change's flush on it. Lower the flush multiplier or the "
+                                              "flushing volumes, use fewer colours per layer, or turn the option off.")) %
+                              int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
+                                 .str();
+    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingTowerFlushLarge);
+}
+
 bool Print::set_gcode_filament_prices(bool include)
 {
     std::scoped_lock<std::mutex> lock(this->state_mutex());
@@ -9573,6 +9611,76 @@ bool Print::set_gcode_filament_prices(bool include)
     m_gcode_filament_prices = include;
     // Only the export writes the prices: slicing results stay valid.
     return this->invalidate_step(psGCodeExport);
+}
+
+bool Print::set_post_process_after_slicing(bool on)
+{
+    std::scoped_lock<std::mutex> lock(this->state_mutex());
+    if (m_post_process_after_slicing == on)
+        return false;
+    m_post_process_after_slicing = on;
+    // Bambu printers post-process after slicing either way, and with nothing to run the G-code is the same.
+    if (m_isBBLPrinter || !has_post_processing(m_full_print_config))
+        return false;
+    // Only where the scripts run changes: slicing results stay valid, the export runs again.
+    return this->invalidate_step(psGCodeExport);
+}
+
+bool Print::post_processes_after_slicing() const
+{
+    return post_process_after_slicing(m_isBBLPrinter, m_post_process_after_slicing);
+}
+
+void Print::record_gcode_post_processed(const std::string &seen_output_name, const std::string &requested_output_name)
+{
+    const PrintStateBase::StateWithTimeStamp state = this->step_state_with_timestamp(psGCodeExport);
+    std::lock_guard<std::mutex> lock(m_gcode_post_process_mutex);
+    if (state.state != PrintStateBase::DONE) {
+        m_gcode_post_process_record = GCodePostProcessRecord();
+        return;
+    }
+    m_gcode_post_process_record.export_timestamp      = state.timestamp;
+    m_gcode_post_process_record.seen_output_name      = seen_output_name;
+    m_gcode_post_process_record.requested_output_name = requested_output_name;
+}
+
+bool Print::gcode_post_processed(std::string *seen_output_name, std::string *requested_output_name) const
+{
+    const PrintStateBase::StateWithTimeStamp state = this->step_state_with_timestamp(psGCodeExport);
+    std::lock_guard<std::mutex> lock(m_gcode_post_process_mutex);
+    // Every change of psGCodeExport's state takes a new timestamp, so a re-export (or an invalidation, or G-code
+    // loaded from a 3MF) never matches the export that was post-processed.
+    if (state.state != PrintStateBase::DONE || m_gcode_post_process_record.export_timestamp == 0 ||
+        state.timestamp != m_gcode_post_process_record.export_timestamp)
+        return false;
+    if (seen_output_name != nullptr)
+        *seen_output_name = m_gcode_post_process_record.seen_output_name;
+    if (requested_output_name != nullptr)
+        *requested_output_name = m_gcode_post_process_record.requested_output_name;
+    return true;
+}
+
+bool Print::post_process_gcode_after_slicing(const std::string &gcode_path, const std::string &seen_output_name,
+                                             GCodeProcessorResult *result, const DynamicPrintConfig *config)
+{
+    const DynamicPrintConfig &pp_config = config != nullptr ? *config : m_full_print_config;
+    if (!has_post_processing(pp_config))
+        return false;
+    std::string requested_output_name;
+    try {
+        if (!run_post_process_after_slicing(gcode_path, seen_output_name, pp_config, [this] { return this->canceled(); },
+                                            requested_output_name))
+            return false;
+    } catch (...) {
+        // A failed script or plugin may have left the G-code half edited, so the next run exports
+        // it again instead of reusing it.
+        this->invalidate_step_from_worker(psGCodeExport);
+        throw;
+    }
+    if (result != nullptr)
+        this->reload_gcode_moves(result);
+    this->record_gcode_post_processed(seen_output_name, requested_output_name);
+    return true;
 }
 
 //BBS: add gcode file preload logic

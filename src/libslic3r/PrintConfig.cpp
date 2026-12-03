@@ -667,11 +667,46 @@ size_t virtual_tool_count(const ConfigBase &config)
 
 bool flush_into_prime_tower_supported(const std::string &printer_model)
 {
-    static const char *models[] = { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S" };
+    // PR 2: the A1 and A1 mini, experimental (their flush is slicer G-code like the X1's, but the template also hands the
+    // firmware M620.10 A1 ... L[flush_length], and what it does with it is unknown).
+    // PR 3: the H2S, experimental (its flush is the firmware's M620.10 ... L[flush_length]; the tower mode sends L0).
+    static const char *models[] = { "Bambu Lab X1", "Bambu Lab X1 Carbon", "Bambu Lab X1E", "Bambu Lab P1P", "Bambu Lab P1S",
+                                    "Bambu Lab A1", "Bambu Lab A1 mini", "Bambu Lab H2S" };
     for (const char *model : models)
         if (printer_model == model)
             return true;
     return false;
+}
+
+bool flush_into_prime_tower_experimental(const std::string &printer_model)
+{
+    return printer_model == "Bambu Lab H2S" || printer_model == "Bambu Lab A1" || printer_model == "Bambu Lab A1 mini";
+}
+
+double tower_flush_large_share() { return 0.2; }
+
+bool tower_flush_tower_too_large(double tower_area, double bed_area)
+{
+    return bed_area > 0. && tower_area > tower_flush_large_share() * bed_area;
+}
+
+const std::vector<std::string> &tower_flush_zeroed_keys()
+{
+    static const std::vector<std::string> keys{ "flush_volumes_matrix", "flush_volumes_vector" };
+    return keys;
+}
+
+bool zero_tower_flush_keys(DynamicPrintConfig &config)
+{
+    bool changed = false;
+    for (const std::string &key : tower_flush_zeroed_keys())
+        if (auto *opt = dynamic_cast<ConfigOptionFloats *>(config.option(key)); opt != nullptr)
+            for (double &value : opt->values)
+                if (value != 0.) {
+                    value   = 0.;
+                    changed = true;
+                }
+    return changed;
 }
 
 bool flush_into_prime_tower_active(const ConfigBase &config)
@@ -11215,7 +11250,7 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
-    // Edge (design tests/design_tower_only_flush.md, PR 1): X1 / X1 Carbon / X1E / P1P / P1S only.
+    // Edge (design tests/design_tower_only_flush.md): X1 / X1 Carbon / X1E / P1P / P1S (PR 1) and the H2S, experimental (PR 3).
     def = this->add("flush_into_prime_tower", coBool);
     def->label = L("Flush into prime tower");
     def->tooltip = L("Flushes the old filament into the prime tower instead of the purge chute at each filament change. "
@@ -11223,7 +11258,8 @@ void PrintConfigDef::init_fff_params()
                      "flushing into infill, objects or support takes), so it becomes much larger, and the purge speed is limited by "
                      "\"Maximum wipe tower print speed\" and the filament's max volumetric speed. A small amount still goes to the "
                      "chute (the cut, load and nozzle wipe), and any flush the tower cannot fully print stays at the chute. "
-                     "Bambu Lab X1, X1 Carbon, X1E, P1P and P1S only, with a prime tower and without per-object prime towers.");
+                     "Bambu Lab X1, X1 Carbon, X1E, P1P, P1S, A1, A1 mini and H2S only, with a prime tower and without per-object "
+                     "prime towers. Experimental on the A1, A1 mini and H2S: the printer firmware may still purge during load.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -15284,6 +15320,24 @@ CLIMiscConfigDef::CLIMiscConfigDef()
                      "\"; total filament cost\", and filament_cost and time_cost in the config block) or into the "
                      "settings of an exported 3MF with G-code, like the GUI preference \"Include costs in exported "
                      "G-code\" switched off. Without it the CLI writes them, as it always has.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // EdgeSlicer: the CLI never ran post-processing. These run only the scripts given on this command line
+    // (--post-process), never ones from a project, preset or settings file, and no plugins.
+    def = this->add("post_process_after_slicing", coBool);
+    def->label = L("Run post-processing after slicing");
+    def->tooltip = L("Run the post-processing scripts given with --post-process on this command line in place on each "
+                     "plate's G-code right after it is exported, as the GUI does with \"Run post-processing after "
+                     "slicing\" on (host File, SLIC3R_PP_OUTPUT_NAME = the output file). Scripts from a project, preset or "
+                     "settings file never run, and neither do plugins. A rename the script asks for is ignored.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("post_process_at_export", coBool);
+    def->label = L("Run post-processing as at export");
+    def->tooltip = L("Like --post-process-after-slicing, but the way the GUI exports with that preference off: the scripts "
+                     "edit a copy of the G-code, which then replaces the output file. For comparing the two paths in tests.");
     def->cli_params = "option";
     def->set_default_value(new ConfigOptionBool(false));
 

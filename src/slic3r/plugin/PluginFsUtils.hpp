@@ -35,6 +35,11 @@ struct PluginPermissions
     // Grants for audit events that expose no target, keyed "<category>:<event>" (e.g.
     // "Socket:socket.__new__"). Matched verbatim; the filesystem wildcard does not apply.
     std::vector<std::string> events;
+    // "Allow all public HTTPS requests" (ticked on a network prompt): https requests and port-443
+    // connects/lookups to public internet addresses need no per-host grant. Never plain http,
+    // another port, the local network or this computer (plugin_net::public_https_allows). Stored
+    // as a JSON boolean; a missing or non-boolean value reads as false.
+    bool network_public_https = false;
     // Turns auditing off for the whole plugin: every audited event is allowed without a grant or
     // prompt, except the unconditional denied paths (the install-state sidecar, the app config,
     // EdgeSlicer's {data_dir}/plugins UltraNet folder), which stay blocked. Stored as a JSON
