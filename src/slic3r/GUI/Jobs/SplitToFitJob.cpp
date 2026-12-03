@@ -83,6 +83,7 @@ void SplitToFitJob::finalize(bool canceled, std::exception_ptr &eptr)
     all.insert(all.end(), m_result.dowels.begin(), m_result.dowels.end());
     double next_x = -10000.;
     for (ModelObject *part : all) {
+        part->auto_drop = true; // laid out for printing: always on the bed
         part->ensure_on_bed();
         for (size_t i = 0; i < part->instances.size(); ++i) {
             const BoundingBoxf3 bb  = part->instance_bounding_box(i);

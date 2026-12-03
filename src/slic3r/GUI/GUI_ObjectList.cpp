@@ -15,6 +15,7 @@
 #include "OptionsGroup.hpp"
 #include "Tab.hpp"
 #include "wxExtensions.hpp"
+#include "libslic3r/AutoDrop.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PaintTransfer.hpp"
 #include "libslic3r/MeshRepair.hpp"
@@ -3212,6 +3213,14 @@ void ObjectList::merge(bool to_multipart_object)
                 new_object->layer_config_ranges.emplace(range);
         }
 
+        // Auto-Drop (D13): the assembly keeps its Z only when every merged object had Auto-Drop off. A lid floated over
+        // its box and merged sits on the bed as one object.
+        {
+            std::vector<const ModelObject*> sources;
+            for (int obj_idx : obj_idxs)
+                sources.push_back((*m_objects)[obj_idx]);
+            new_object->auto_drop = merged_auto_drop(sources);
+        }
         //BBS: ensure on bed, and no need to center around origin
         new_object->ensure_on_bed();
         new_object->center_around_origin();
@@ -3448,6 +3457,8 @@ void ObjectList::boolean()
         new_object->add_instance(*instance);
     if (new_object->instances.empty())
         new_object->add_instance();
+    // Auto-Drop: the result keeps the source's flag, and with it off, its Z.
+    new_object->auto_drop = object->auto_drop;
 
     new_object->ensure_on_bed();
 
