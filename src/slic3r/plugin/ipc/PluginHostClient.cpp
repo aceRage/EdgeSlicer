@@ -714,6 +714,7 @@ struct PluginHostClient::Impl
             call.helper_generation    = slot.generation;
             call.cancelled            = std::move(cancelled);
             call.remaining_ms         = remaining_ms;
+            call.may_block_on_ui      = job_may_block_on_ui;
             const HostResult hr       = handle_host_call(call);
             nlohmann::json   reply    = {{"type", k_type_host_result}, {"id", id}, {"ok", hr.ok}};
             if (hr.ok) {

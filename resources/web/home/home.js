@@ -1525,6 +1525,8 @@
     if (p.running_unsandboxed) badges.push({ text: t('running_unsandboxed', 'Running unsandboxed'), cls: 'warn' });
     if (p.lan_access === 'allowed') badges.push({ text: t('lan_allowed', 'Local network allowed'), cls: 'warn' });
     if (p.localhost_access === 'allowed') badges.push({ text: t('localhost_allowed', 'Localhost allowed'), cls: 'warn' });
+    if (p.import_access === 'allowed') badges.push({ text: t('imports_allowed', 'Imports allowed'), cls: 'warn' });
+    else if (p.import_access === 'denied') badges.push({ text: t('imports_off', 'Imports off') });
     for (const typ of p.types || []) badges.push({ text: typ });
     badges.push({ text: p.source === 'catalog' ? t('source_catalog', 'Catalog') : t('source_local', 'Local file') });
 
@@ -1575,6 +1577,16 @@
       run: () => post('plugin_localhost_revoke', { key: p.plugin_key }) });
     else menu.push({ label: t('localhost_allow', 'Allow localhost access'),
       run: () => post('plugin_localhost_allow', { key: p.plugin_key }) });
+    // Plugin imports: Revoke turns them off; "Ask before imports" goes back to a question each time.
+    if (p.import_access === 'denied') menu.push({ label: t('import_ask', 'Ask before imports'),
+      run: () => post('plugin_import_ask', { key: p.plugin_key }) });
+    else menu.push({ label: t('import_revoke', 'Revoke import access'),
+      run: () => post('plugin_import_revoke', { key: p.plugin_key }) });
+    // PR 3: EdgeSlicer's kept copies of what the plugin added, and the plugin's own storage.
+    if (p.imports_bytes > 0) menu.push({ label: t('open_imports', 'Open imports folder'),
+      run: () => post('plugin_open_imports', { key: p.plugin_key }) });
+    menu.push({ label: t('clear_plugin_data', 'Clear plugin data') + (p.storage_bytes > 0 ? ' (' + fmtSize(p.storage_bytes) + ')' : ''),
+      run: () => post('plugin_clear_data', { key: p.plugin_key }) });
     menu.push({ label: t('configure', 'Configure'), run: () => post('plugin_configure', { key: p.plugin_key }) });
     menu.push({ label: t('permissions', 'Permissions'), run: () => post('plugin_permissions', { key: p.plugin_key }) });
     if (p.update_available) menu.push({ label: t('update_available', 'Update available'), run: () => post('plugin_update', { key: p.plugin_key }) });

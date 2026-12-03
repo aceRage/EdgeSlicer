@@ -809,6 +809,7 @@ TrustStore load_trust_store()
     };
     read_decisions("lan", store.lan);
     read_decisions("localhost", store.localhost);
+    read_decisions("imports", store.imports);
     return store;
 }
 
@@ -881,6 +882,7 @@ bool save_trust_store(const TrustStore& store, std::string& error)
     };
     nlohmann::json lan       = write_decisions(store.lan);
     nlohmann::json localhost = write_decisions(store.localhost);
+    nlohmann::json imports   = write_decisions(store.imports);
     const nlohmann::json root = {
         {"version", 1},
         {"publishers", std::move(publishers)},
@@ -888,6 +890,7 @@ bool save_trust_store(const TrustStore& store, std::string& error)
         {"unsandboxed", std::move(unsandboxed)},
         {"lan", std::move(lan)},
         {"localhost", std::move(localhost)},
+        {"imports", std::move(imports)},
     };
 
     if (!atomic_replace_file(path, root.dump(2) + "\n", error))
@@ -1088,7 +1091,12 @@ using DecisionList = std::vector<LanDecision> TrustStore::*;
 
 DecisionList network_list(NetworkScope scope)
 {
-    return scope == NetworkScope::Localhost ? &TrustStore::localhost : &TrustStore::lan;
+    switch (scope) {
+    case NetworkScope::Localhost: return &TrustStore::localhost;
+    case NetworkScope::Imports: return &TrustStore::imports;
+    case NetworkScope::Lan: break;
+    }
+    return &TrustStore::lan;
 }
 
 } // namespace
@@ -1110,7 +1118,9 @@ bool set_network_access(NetworkScope scope, const std::string& plugin_key, const
 {
     error.clear();
     if (plugin_key.empty()) {
-        error = scope == NetworkScope::Localhost ? "localhost decision requires a plugin_key" : "local-network decision requires a plugin_key";
+        error = scope == NetworkScope::Localhost ? "localhost decision requires a plugin_key" :
+                scope == NetworkScope::Imports   ? "import decision requires a plugin_key" :
+                                                   "local-network decision requires a plugin_key";
         return false;
     }
     std::lock_guard<std::mutex> lock(trust_mutex());
@@ -1167,6 +1177,21 @@ bool set_localhost_access(const std::string& plugin_key, const std::string& vers
 bool clear_localhost_access(const std::string& plugin_key, std::string& error)
 {
     return clear_network_access(NetworkScope::Localhost, plugin_key, error);
+}
+
+LanAccess import_access(const std::string& plugin_key, const std::string& version)
+{
+    return network_access(NetworkScope::Imports, plugin_key, version);
+}
+
+bool set_import_access(const std::string& plugin_key, const std::string& version, bool allowed, std::string& error)
+{
+    return set_network_access(NetworkScope::Imports, plugin_key, version, allowed, error);
+}
+
+bool clear_import_access(const std::string& plugin_key, std::string& error)
+{
+    return clear_network_access(NetworkScope::Imports, plugin_key, error);
 }
 
 bool reset_corrupt_trust_store(std::string& error)

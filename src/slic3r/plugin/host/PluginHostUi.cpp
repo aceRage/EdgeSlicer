@@ -1,5 +1,6 @@
 #include "PluginHostUi.hpp"
 #include "PluginHostUiMarshal.hpp"
+#include "PluginHostBindings.hpp"
 
 #include "slic3r/plugin/OrcaApiVersion.hpp"
 #include "slic3r/plugin/PluginAuditManager.hpp"
@@ -1378,6 +1379,9 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
             return ok_value({{"id", n.id}});
         }
     }
+    // Tests: the plater state under the test model seam, without a wx application.
+    if (!deferred && method == "host.plater.state" && wxTheApp == nullptr && host_bindings::plater_set_for_testing())
+        return ok_value({{"project_dirty", false}, {"presets_dirty", false}, {"inside_snapshot_capture", false}, {"project_path", ""}});
     if (!deferred && wxTheApp == nullptr)
         return deny("EdgeSlicer has no window to show this in (it runs without its GUI)");
     if (wxTheApp != nullptr && app_closing())
@@ -1548,6 +1552,8 @@ std::string PluginHostUi::path_visible_to_plugin(const std::string& plugin_key, 
 {
     return project_path_for(plugin_key, path);
 }
+
+bool PluginHostUi::is_plugin_window(const wxWindow* window) { return dynamic_cast<const PluginHtmlWindow*>(window) != nullptr; }
 
 bool PluginHostUi::is_bridge_method(const std::string& method)
 {
