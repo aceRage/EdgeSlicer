@@ -1495,6 +1495,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/host/PluginHostUnavailable.cpp
     plugin/host/PluginHostSlicing.cpp
     plugin/host/PluginHostLayers.cpp
+    plugin/host/PluginPages.cpp                   # file-local View / g_views
+    GUI/PluginPageTabs.cpp                        # file-local helpers next to the plugin GUI files
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
     plugin/pluginTypes/pages/PagesPluginCapability.cpp
     plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.cpp
