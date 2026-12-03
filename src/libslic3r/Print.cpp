@@ -3527,9 +3527,39 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // regions that are not perimeter compatible, yet still prints one filament. object_extruders()
         // expands an Edge mixed (virtual) filament into its physical components, so a mixed filament
         // counts as more than one material here as well.
-        for (const PrintObject *object : m_objects)
-            if (object->object_extruders().size() > 1)
+        for (const PrintObject *object : m_objects) {
+            std::vector<unsigned int> used_filament_ids = object->object_extruders();
+            // Orca #17073: painted all over, the object prints only its painted filaments, not its own one. Edge: the
+            // paint fills the whole object only while the paint depth is unlimited; a bounded paint depth leaves the
+            // inside (and in Edge also the sparse infill) to the object's own filament, beam interlocking or not.
+            // The painting is ignored with a single physical filament or a painted state past the filament count,
+            // and a painted mixed filament counts as its physical components, as object_extruders() counts it.
+            const PrintObjectConfig &object_config = object->config();
+            const ModelVolumePtrs   &volumes       = object->model_object()->volumes;
+            const size_t             num_physical  = m_config.filament_diameter.size();
+            const size_t             num_filaments = m_mixed_filament_mgr.total_filaments(num_physical);
+            if (num_physical > 1 && object_config.paint_depth_mode.value == pdmUnlimited &&
+                std::all_of(volumes.begin(), volumes.end(), [](const ModelVolume *volume) {
+                    return !volume->is_model_part() || volume->is_mm_painted_everywhere();
+                })) {
+                std::vector<unsigned int> painted_filament_ids;
+                bool                      painting_applies = true;
+                for (const ModelVolume *volume : volumes)
+                    if (volume->is_model_part())
+                        for (size_t filament_id : volume->get_extruders_from_multi_material_painting()) {
+                            painting_applies &= filament_id < num_filaments;
+                            painted_filament_ids.push_back(static_cast<unsigned int>(filament_id));
+                        }
+                if (painting_applies && !painted_filament_ids.empty()) {
+                    sort_remove_duplicates(painted_filament_ids);
+                    m_mixed_filament_mgr.expand_0based_extruder_ids(painted_filament_ids, num_physical);
+                    if (!painted_filament_ids.empty())
+                        used_filament_ids = std::move(painted_filament_ids);
+                }
+            }
+            if (used_filament_ids.size() > 1)
                 return {L("The spiral vase mode does not work when an object contains more than one materials."), object, "spiral_mode"};
+        }
         // Orca #17240: enabling spiral vase mode in the GUI resets these keys in the global config only, so an
         // object, part or height range can still override them. Layers with infill or more than one wall are
         // printed without spiralizing.
