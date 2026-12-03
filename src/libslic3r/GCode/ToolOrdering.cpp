@@ -576,7 +576,10 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
             // Find first object layer that is not empty and save its print_z
             for (const Layer* layer : object->layers())
                 if (layer->has_extrusions()) {
-                    object_bottom_z = layer->print_z - layer->height;
+                    // Mixed first slab (owner 2026-12-03): a bed slab's top layer reaches the bed, so the empty layers under
+                    // it are not a raft gap the tower has to fill; the tower then starts on the slab. Equal to the layer
+                    // height everywhere else.
+                    object_bottom_z = layer->print_z - std::max(layer->height, layer->effective_print_height());
                     break;
                 }
 
