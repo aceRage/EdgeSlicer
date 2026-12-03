@@ -2868,6 +2868,13 @@ bool PluginAuditManager::sidecar_covers_path(const boost::filesystem::path& path
     return PluginAuditDetail::has_permission(AuditEventCategory::FsRead, /*by_event=*/false, state.permissions.fs_read, target);
 }
 
+bool PluginAuditManager::saved_grant_covers_path(const boost::filesystem::path& path) const
+{
+    if (path.empty() || is_denied_path(path))
+        return false;
+    return sidecar_covers_path(path, /*is_write=*/false) || sidecar_covers_path(path, /*is_write=*/true);
+}
+
 const std::string& PluginAuditManager::hosted_write_outside_storage_reason()
 {
     static const std::string k = "EdgeSlicer lets a plugin write only inside its own storage folder, orca.host.plugin.storage() "

@@ -16,6 +16,7 @@
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
+#include <slic3r/plugin/host/PluginPages.hpp>
 #include <slic3r/plugin/OrcaApiVersion.hpp>
 #include <slic3r/plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp>
 
@@ -241,9 +242,13 @@ struct PluginHostClient::Impl
     // Parked rather than stopped when another plugin needs the helper: a window or panel open,
     // or a notification action not clicked yet (its on_click lives only in this helper). Only
     // real windows make background work (lifecycle events) give way, as before.
+    // A plugin page tab that has been shown parks it too (its Python side, threads included, stays
+    // alive), but like a notification it never makes background work give way: page tabs stay
+    // open for the whole session.
     bool slot_is_parkable(const std::string& key, const Slot& slot) const
     {
-        return slot_has_windows(key, slot) || (slot.host.valid() && PluginHostUi::hosted_pending_click_count(key) > 0);
+        return slot_has_windows(key, slot) ||
+               (slot.host.valid() && (PluginHostUi::hosted_pending_click_count(key) > 0 || plugin_pages::view_count(key) > 0));
     }
 
     bool select_slot_locked(const std::string& plugin_key, bool background = false, bool evict = true)
@@ -627,6 +632,8 @@ struct PluginHostClient::Impl
                 BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << cur->plugin_key << " stopped; its " << open
                                            << " window(s) close with it";
             PluginHostUi::close_hosted_windows(cur->plugin_key, cur->generation);
+            // The plugin's page tabs stay; their pages start over with the next helper.
+            plugin_pages::notify_helper_stopped(cur->plugin_key);
         }
         cur->generation = 0;
     }
@@ -1114,8 +1121,9 @@ struct PluginHostClient::Impl
     }
 
     // Sends plugin_key's queued window events to the helper that opened those windows, in order.
-    // Never starts a helper: a window whose helper is gone (reset, evicted, crashed) has no
-    // Python object left, so its events are dropped and the window is closed. A bad reply or a
+    // Never starts a helper for them: a window whose helper is gone (reset, evicted, crashed) has
+    // no Python object left, so its events are dropped and the window is closed. Page tab messages
+    // (k_ui_kind_page) are the exception: any helper of the plugin takes them, started if needed. A bad reply or a
     // hung callback (k_event_timeout_ms, the time a callback spends waiting on the person in a
     // host call not counted) resets that plugin's helper.
     void run_ui_events(Job& job)
@@ -1137,9 +1145,15 @@ struct PluginHostClient::Impl
         const auto                   existing   = slots.find(job.plugin_key);
         const std::uint64_t          generation = existing == slots.end() || !existing->second->host.valid() ? 0 : existing->second->generation;
         nlohmann::json               events     = nlohmann::json::array();
+        nlohmann::json               page_events = nlohmann::json::array();
         std::set<std::uint64_t>      stale;
         std::size_t                  stale_clicks = 0;
         for (const PluginHostClient::UiEvent& e : batch) {
+            // Page tab messages belong to no helper generation (plugin_pages::send_message).
+            if (e.kind == k_ui_kind_page) {
+                page_events.push_back({{"window", 0}, {"kind", e.kind}, {"data", e.data}});
+                continue;
+            }
             if (e.kind == k_ui_kind_click)
                 PluginHostUi::clear_pending_click(e.window); // delivered now or never
             if (generation != 0 && e.generation == generation)
@@ -1153,10 +1167,16 @@ struct PluginHostClient::Impl
         for (const std::uint64_t g : stale)
             PluginHostUi::close_hosted_windows(job.plugin_key, g);
         if (!stale.empty())
-            BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << (batch.size() - events.size())
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << (batch.size() - events.size() - page_events.size())
                                        << " window event(s) dropped (" << stale_clicks
                                        << " notification click(s)): the plugin helper that opened them has stopped";
-        if (events.empty())
+        // Only for a page that is still shown (the plugin loaded, the page enabled).
+        if (!page_events.empty() && !plugin_pages::plugin_has_live_page(job.plugin_key)) {
+            BOOST_LOG_TRIVIAL(info) << "plugin " << job.plugin_key << ": " << page_events.size()
+                                    << " page message(s) dropped: the plugin or its page is no longer loaded";
+            page_events = nlohmann::json::array();
+        }
+        if (events.empty() && page_events.empty())
             return;
         select_slot_locked(job.plugin_key);
         try {
@@ -1164,18 +1184,45 @@ struct PluginHostClient::Impl
                 boost::filesystem::path(PluginManager::instance().get_storage_dir(job.plugin_key)));
         } catch (...) {}
 
-        const int      timeout_ms = g_event_timeout_ms.load(std::memory_order_acquire);
-        std::string    error;
-        nlohmann::json msg        = {
-            {"type", k_type_ui_event},
-            {"id", next_id.fetch_add(1, std::memory_order_relaxed)},
-            {"plugin_key", job.plugin_key},
-            {"events", std::move(events)},
-        };
-        const std::uint64_t id = msg["id"].get<std::uint64_t>();
-        if (!cur->host.channel.write_json(msg, timeout_ms, error)) {
-            reset_child_locked();
-        } else {
+        const int   timeout_ms = g_event_timeout_ms.load(std::memory_order_acquire);
+        std::string error;
+        // Window events go to the helper that opened the windows, once. Page messages may start a
+        // helper, and get one more try on a fresh helper when the one found was already dead (as a
+        // lifecycle batch does).
+        for (int attempt = 0; attempt < (page_events.empty() ? 1 : 2); ++attempt) {
+            error.clear();
+            nlohmann::json batch_events = attempt == 0 ? events : nlohmann::json::array();
+            if (!page_events.empty()) {
+                // A page tab outlives its plugin's helper: start one (and import the plugin) when
+                // there is none. The person is using the plugin (its tab was opened), so its first
+                // use may ask the local network / this computer questions, as a script run does.
+                const SandboxSpec spec = make_sandbox_spec(job.plugin_key, std::string());
+                if (!ensure_started_locked(io, spec, error) || !load_plugin_locked(job.plugin_key, error)) {
+                    BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << page_events.size()
+                                               << " page message(s) not delivered: " << error;
+                    return;
+                }
+                // Window events were for the helper that was live before; a new one has no windows.
+                if (cur->generation != generation)
+                    batch_events = nlohmann::json::array();
+                for (const nlohmann::json& pe : page_events)
+                    batch_events.push_back(pe);
+            }
+            if (batch_events.empty())
+                return;
+            nlohmann::json msg = {
+                {"type", k_type_ui_event},
+                {"id", next_id.fetch_add(1, std::memory_order_relaxed)},
+                {"plugin_key", job.plugin_key},
+                {"events", std::move(batch_events)},
+            };
+            const std::uint64_t id = msg["id"].get<std::uint64_t>();
+            if (!cur->host.channel.write_json(msg, timeout_ms, error)) {
+                // The helper never saw this batch.
+                reset_child_locked();
+                continue;
+            }
+            // From here at most once: the helper may already have run some callbacks.
             nlohmann::json reply;
             bool           child_error = false;
             if (pump_until_result(job.plugin_key, std::string(), id, timeout_ms, reply, error, k_type_ui_event_ok, false, &child_error)) {
@@ -1190,6 +1237,7 @@ struct PluginHostClient::Impl
                 enrich_host_error(cur->host, error);
                 reset_child_locked();
             }
+            break;
         }
         BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": window events not delivered: " << error;
     }
@@ -1782,7 +1830,7 @@ void PluginHostClient::post_ui_event(const std::string& plugin_key, UiEvent even
         // for a message.
         while (pending.events.size() >= k_max_ui_event_queue) {
             auto victim = std::find_if(pending.events.begin(), pending.events.end(),
-                                       [](const UiEvent& e) { return e.kind == k_ui_kind_message; });
+                                       [](const UiEvent& e) { return e.kind == k_ui_kind_message || e.kind == k_ui_kind_page; });
             if (victim == pending.events.end())
                 victim = pending.events.begin();
             pending.events.erase(victim);
