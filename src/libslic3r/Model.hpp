@@ -625,6 +625,10 @@ public:
     // `force`: an explicit "put this on the bed" action (Drop, the sinking icon, auto-orient; D10) drops
     // it once and leaves the flag as it is.
     void ensure_on_bed(bool allow_negative_z = false, bool force = false);
+    // Orca #17617: moves the rotation, scale and mirror of the first instance into the volumes and takes it out of
+    // every instance (and, with update_assembly, out of every initialised assembly pose), so that no instance moves:
+    // the volumes are shared by all of them. Then ensure_on_bed(), which keeps the Z of an object with Auto-Drop off.
+    void bake_instance_transformation_into_volumes(bool update_assembly = true);
 
     void translate_instances(const Vec3d& vector);
     void translate_instance(size_t instance_idx, const Vec3d& vector);

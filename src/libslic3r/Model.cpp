@@ -1698,6 +1698,9 @@ void ModelObject::delete_volume(size_t idx)
         for (ModelInstance* inst : this->instances)
         {
             inst->set_transformation(Geometry::Transformation(inst->get_transformation().get_matrix() * v_t));
+            // ORCA: Same for the pose in the assembly view, otherwise the object turns or moves there.
+            if (inst->is_assemble_initialized())
+                inst->set_assemble_from_transform(inst->get_assemble_transformation().get_matrix() * v_t);
         }
         Geometry::Transformation t;
         v->set_transformation(t);
@@ -2173,6 +2176,44 @@ void ModelObject::ensure_on_bed(bool allow_negative_z, bool force)
         translate_instances(z_offset * Vec3d::UnitZ());
 }
 
+void ModelObject::bake_instance_transformation_into_volumes(bool update_assembly)
+{
+    if (this->instances.empty())
+        return;
+
+    // ORCA: Rotation, scale and mirror of the first instance, without its offset.
+    const Transform3d instance_matrix         = this->instances.front()->get_transformation().get_matrix_no_offset();
+    const Transform3d instance_inverse_matrix = instance_matrix.inverse();
+
+    // ORCA: Apply this transform to the volumes.
+    for (ModelVolume *volume : this->volumes) {
+        const Transform3d new_matrix = instance_matrix * volume->get_matrix();
+        volume->set_transformation(new_matrix);
+    }
+
+    // ORCA: Remove it from every instance, so that none of them moves: the volumes are shared by all instances.
+    for (ModelInstance *instance : this->instances) {
+        // ORCA: Skip instances without an assembly pose: setting one here would mark them as initialized.
+        if (update_assembly && instance->is_assemble_initialized()) {
+            const Transform3d new_assemble_transform = instance->get_assemble_transformation().get_matrix() * instance_inverse_matrix;
+            instance->set_assemble_from_transform(new_assemble_transform);
+        }
+
+        const Vec3d offset     = instance->get_offset();
+        Transform3d new_matrix = instance->get_transformation().get_matrix_no_offset() * instance_inverse_matrix;
+        // ORCA: Usual case, same rotation and scale as the first instance: exact identity instead of rounding noise.
+        if (new_matrix.isApprox(Transform3d::Identity()))
+            new_matrix.setIdentity();
+        new_matrix.translation() = offset;
+        instance->set_transformation(Geometry::Transformation(new_matrix));
+    }
+
+    // ORCA: The setters above do not invalidate the cached bounding boxes.
+    this->invalidate_bounding_box();
+    // Auto-Drop: returns at once for an object with the flag off, so it keeps its Z.
+    this->ensure_on_bed();
+}
+
 void ModelObject::translate_instances(const Vec3d& vector)
 {
     for (size_t i = 0; i < instances.size(); ++i) {
@@ -2641,20 +2682,16 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
             // BBS: clear volume's config, as we already set them into object
             new_vol->config.reset();
 
+            const Vec3d volume_offset = new_vol->get_offset();
             for (ModelInstance* model_instance : new_object->instances)
             {
-                const Vec3d shift = model_instance->get_transformation().get_matrix_no_offset() * new_vol->get_offset();
+                const Vec3d shift = model_instance->get_transformation().get_matrix_no_offset() * volume_offset;
                 model_instance->set_offset(model_instance->get_offset() + shift);
 
-                //BBS: add assemble_view related logic
-                Geometry::Transformation instance_transformation_copy = model_instance->get_transformation();
-                instance_transformation_copy.set_offset(-new_vol->get_offset());
-                const Transform3d &assemble_matrix = model_instance->get_assemble_transformation().get_matrix();
-                const Transform3d &instance_inverse_matrix = instance_transformation_copy.get_matrix().inverse();
-                Transform3d new_instance_inverse_matrix = instance_inverse_matrix * model_instance->get_transformation().get_matrix_no_offset().inverse();
-                Transform3d new_assemble_transform      = assemble_matrix * new_instance_inverse_matrix;
-                model_instance->set_assemble_from_transform(new_assemble_transform);
-                model_instance->set_offset_to_assembly(new_vol->get_offset());
+                // Absorb the part's local offset before clearing it below.
+                const Transform3d &assembly = model_instance->get_assemble_transformation().get_matrix();
+                model_instance->set_assemble_from_transform(assembly * Geometry::translation_transform(volume_offset));
+                model_instance->set_offset_to_assembly(volume_offset);
             }
 
             pieces.push_back({ new_object, new_vol->get_offset(), piece_bbox });
