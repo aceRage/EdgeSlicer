@@ -1605,6 +1605,8 @@ private:
     };
     std::vector<ViewOption> _view_options() const;
     void _render_view_options();
+    // Edge: the streamer mode toggle (camera button) right of the eye; see NotificationManager::set_streamer_mode().
+    void _render_streamer_mode_button(float left, float top, float button_size);
     // render thumbnail using the default framebuffer
     void render_thumbnail_legacy(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params, PartPlateList& partplate_list, ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors, GLShaderProgram* shader, Camera::EType camera_type);
 
