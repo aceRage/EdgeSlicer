@@ -3279,3 +3279,185 @@ TEST_CASE("BBS 3MF round-trips a plate's skirt start angle", "[3mf][Regression]"
     REQUIRE(has_angle);
     REQUIRE(angle == Approx(12.5).margin(1e-6));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Per-object Auto-Drop (Orca #11801 / #15465 / #16633; tests/design_per_object_auto_drop.md)
+
+// Stores a one-plate project holding one 10 mm cube per entry of `auto_drops`, each lifted by `lift` mm.
+static void store_auto_drop_project(const std::string &path, const std::vector<bool> &auto_drops, double lift = 0.)
+{
+    prepare_3mf_temp_dir();
+    Model model;
+    for (size_t i = 0; i < auto_drops.size(); ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube_" + std::to_string(i);
+        object->add_volume(make_cube(10., 10., 10.))->name = object->name;
+        object->add_instance()->set_offset(Vec3d(20. * double(i), 0., lift));
+        object->auto_drop = auto_drops[i];
+    }
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    PlateData          plate;
+    plate.plate_index = 0;
+    StoreParams        sp;
+    sp.path            = path.c_str();
+    sp.model           = &model;
+    sp.config          = &cfg;
+    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+}
+
+TEST_CASE("Auto-Drop: a project in the Orca 2.4.x layout keeps auto drop off from its build item", "[3mf][AutoDrop][Regression]")
+{
+    // Orca #16633: 2.4.0-2.4.2 wrote auto_drop on the build item and left it off the object.
+    const std::string path    = make_temp_3mf_path("auto_drop_legacy_item.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {false});
+    REQUIRE(replace_in_3mf_entry(path, "model_settings.config", " auto_drop=\"0\"", ""));
+    REQUIRE(replace_in_3mf_entry(path, "3dmodel.model", "printable=\"1\"/>", "printable=\"1\" auto_drop=\"0\"/>"));
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 1);
+    CHECK_FALSE(model.objects.front()->auto_drop);
+}
+
+TEST_CASE("Auto-Drop: the flag round-trips and is written only when off", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_round_trip.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {true, false}, 5.);
+
+    // D4: the attribute is written for the object that has it off, and only for that one.
+    const std::string settings = extract_zip_entry(path, "Metadata/model_settings.config");
+    REQUIRE_FALSE(settings.empty());
+    size_t count = 0;
+    for (size_t pos = settings.find("auto_drop="); pos != std::string::npos; pos = settings.find("auto_drop=", pos + 1))
+        ++count;
+    CHECK(count == 1);
+    CHECK(settings.find("auto_drop=\"0\"") != std::string::npos);
+    CHECK(settings.find("auto_drop=\"1\"") == std::string::npos);
+    // Never on the build items, which Orca 2.4.0-2.4.2 used.
+    CHECK(extract_zip_entry(path, "3D/3dmodel.model").find("auto_drop") == std::string::npos);
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK_FALSE(model.objects[1]->auto_drop);
+    // The loader itself moves nothing: the lifted cubes keep their Z.
+    CHECK_THAT(model.objects[1]->instance_bounding_box(0).min.z(), Catch::Matchers::WithinAbs(5., 1e-6));
+}
+
+TEST_CASE("Auto-Drop: a project with every flag on has no auto_drop attribute", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_all_on.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {true, true});
+    CHECK(extract_zip_entry(path, "Metadata/model_settings.config").find("auto_drop") == std::string::npos);
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK(model.objects[1]->auto_drop);
+}
+
+TEST_CASE("Auto-Drop: Orca's always-written auto_drop=\"1\" reads as on, \"0\" as off", "[3mf][AutoDrop]")
+{
+    const std::string path    = make_temp_3mf_path("auto_drop_orca_layout.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    store_auto_drop_project(path, {false, false});
+    // Orca writes the attribute on every object; make the first one an explicit "1".
+    REQUIRE(replace_in_3mf_entry(path, "model_settings.config", " auto_drop=\"0\"", " auto_drop=\"1\""));
+
+    Model model;
+    REQUIRE(load_project(path, model));
+    REQUIRE(model.objects.size() == 2);
+    CHECK(model.objects[0]->auto_drop);
+    CHECK_FALSE(model.objects[1]->auto_drop);
+}
+
+// Loads `path` like load_project(), plus LoadStrategy::AutoDropKeepFloating when `keep_floating`.
+static bool load_project_auto_drop(const std::string &path, Model &model, bool keep_floating)
+{
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     project_presets;
+    bool                      is_bbl_3mf = false;
+    Semver                    file_version;
+    LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::Silence;
+    if (keep_floating)
+        strategy = strategy | LoadStrategy::AutoDropKeepFloating;
+    const bool loaded = load_bbs_3mf(path.c_str(), &config, &ctxt, &model, &plates, &project_presets, &is_bbl_3mf, &file_version,
+                                     nullptr, strategy, nullptr, 0, nullptr);
+    release_PlateData_list(plates);
+    for (Preset *preset : project_presets)
+        delete preset;
+    return loaded;
+}
+
+TEST_CASE("Auto-Drop: a project without the attribute keeps floating objects when the import preference is off (D8)", "[3mf][AutoDrop]")
+{
+    // A 2.4.9.9 project: no auto_drop anywhere, one cube on the bed and one floating 5 mm up.
+    const std::string path    = make_temp_3mf_path("auto_drop_migration.3mf");
+    const ScopeGuard  cleanup = remove_file_guard(path);
+    prepare_3mf_temp_dir();
+    {
+        Model model;
+        for (int i = 0; i < 2; ++i) {
+            ModelObject *object = model.add_object();
+            object->name        = "cube_" + std::to_string(i);
+            object->add_volume(make_cube(10., 10., 10.));
+            object->add_instance()->set_offset(Vec3d(20. * i, 0., 5. * i));
+        }
+        DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+        PlateData          plate;
+        plate.plate_index = 0;
+        StoreParams sp;
+        sp.path     = path.c_str();
+        sp.model    = &model;
+        sp.config   = &cfg;
+        sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+        sp.plate_data_list.push_back(&plate);
+        REQUIRE(store_bbs_3mf(sp));
+    }
+    REQUIRE(extract_zip_entry(path, "Metadata/model_settings.config").find("auto_drop") == std::string::npos);
+
+    SECTION("preference on: both on")
+    {
+        Model model;
+        REQUIRE(load_project_auto_drop(path, model, false));
+        REQUIRE(model.objects.size() == 2);
+        CHECK(model.objects[0]->auto_drop);
+        CHECK(model.objects[1]->auto_drop);
+    }
+    SECTION("preference off: the floating one reads as off, the one on the bed stays on")
+    {
+        Model model;
+        REQUIRE(load_project_auto_drop(path, model, true));
+        REQUIRE(model.objects.size() == 2);
+        CHECK(model.objects[0]->auto_drop);
+        CHECK_FALSE(model.objects[1]->auto_drop);
+        CHECK_THAT(model.objects[1]->instance_bounding_box(0).min.z(), Catch::Matchers::WithinAbs(5., 1e-6));
+    }
+    SECTION("a stored auto_drop=\"1\" (Orca) on a floating object is not migrated")
+    {
+        // The second <object> of model_settings.config is the floating cube.
+        REQUIRE(rewrite_3mf_entries(path, [](std::string &name, std::string &data) {
+            if (!boost::algorithm::ends_with(name, "model_settings.config"))
+                return false;
+            const size_t first  = data.find("<object id=");
+            const size_t second = first == std::string::npos ? first : data.find("<object id=", first + 1);
+            if (second == std::string::npos)
+                return false;
+            data.insert(second + 8, "auto_drop=\"1\" ");
+            return true;
+        }));
+        Model model;
+        REQUIRE(load_project_auto_drop(path, model, true));
+        REQUIRE(model.objects.size() == 2);
+        CHECK(model.objects[1]->auto_drop);
+    }
+}

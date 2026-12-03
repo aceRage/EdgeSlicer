@@ -3,6 +3,7 @@
 #include "BambuExport.hpp"
 #include "LazyFaceStrings.hpp"
 #include "BambuMultiDiameter.hpp"
+#include "../AutoDrop.hpp"
 #include "../Model.hpp"
 #include "../NozzleOverride.hpp"
 #include "../MixedFilament.hpp"
@@ -328,6 +329,8 @@ static constexpr const char* TRANSFORM_ATTR = "transform";
 // BBS
 static constexpr const char* OFFSET_ATTR = "offset";
 static constexpr const char* PRINTABLE_ATTR = "printable";
+// Orca #11801 / #15465: per-object Auto-Drop on the <object> of model_settings.config.
+static constexpr const char* AUTO_DROP_ATTR = "auto_drop";
 static constexpr const char* INSTANCESCOUNT_ATTR = "instances_count";
 static constexpr const char* CUSTOM_SUPPORTS_ATTR = "paint_supports";
 static constexpr const char* CUSTOM_FUZZY_SKIN_ATTR      = "paint_fuzzy_skin";
@@ -1235,6 +1238,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             MetadataList metadata;
             VolumeMetadataList volumes;
+            // Absent when the <object> has no auto_drop attribute (Orca #16633).
+            std::optional<bool> auto_drop;
         };
 
         struct CutObjectInfo
@@ -1445,6 +1450,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_legacy_surface_filaments = false;
         // backup & restore
         bool m_load_restore = false;
+        // LoadStrategy::AutoDropKeepFloating (D8).
+        bool m_auto_drop_keep_floating = false;
         std::string m_backup_path;
         std::string m_origin_file;
         // Semantic version of Orca Slicer, that generated this 3MF.
@@ -1488,6 +1495,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         //IdToGeometryMap m_orig_geometries; // backup & restore
         CurrentConfig m_curr_config;
         IdToMetadataMap m_objects_metadata;
+        std::set<int>   m_items_auto_drop_off; // object ids with a build item auto_drop="0" (Orca 2.4.0-2.4.2 layout)
         IdToCutObjectInfoMap       m_cut_object_infos;
         // RE-EDITABLE CUTS: the recipes, and the mesh blobs they name. The blobs are keyed by
         // their own SHA-256, so two halves of one cut find the same entry and the mesh is held
@@ -1758,6 +1766,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_objects.clear();
         m_instances.clear();
         m_objects_metadata.clear();
+        m_items_auto_drop_off.clear();
         m_curr_metadata_name.clear();
         m_curr_characters.clear();
 
@@ -1784,6 +1793,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_load_model  = strategy & LoadStrategy::LoadModel;
         m_load_aux = strategy & LoadStrategy::LoadAuxiliary;
         m_load_restore = strategy & LoadStrategy::Restore;
+        m_auto_drop_keep_floating = strategy & LoadStrategy::AutoDropKeepFloating;
         m_legacy_surface_filaments = false;
         m_load_config = strategy & LoadStrategy::LoadConfig;
         m_model = &model;
@@ -1798,6 +1808,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_curr_config.object_id = -1;
         m_curr_config.volume_id = -1;
         m_objects_metadata.clear();
+        m_items_auto_drop_off.clear();
         m_layer_heights_profiles.clear();
         m_layer_config_ranges.clear();
         m_height_patterns.clear();
@@ -2561,6 +2572,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Per-object and per-part settings are Bambu overrides: their "nil" slots inherit from the
         // project config (and, for a part, from its object - see _generate_volumes_new).
         BambuConfigCompat::OverrideScope nil_override(config_substitutions, &config);
+        // Auto-Drop (D8): objects with no stored flag, decided once their instances are placed.
+        std::vector<ModelObject*> auto_drop_unstored;
         for (const IdToModelObjectMap::value_type& object : m_objects) {
             if (object.second >= int(m_model->objects.size())) {
                 add_error("invalid object, id: "+std::to_string(object.first.second));
@@ -2621,9 +2634,16 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             ObjectMetadata::VolumeMetadataList volumes;
             ObjectMetadata::VolumeMetadataList* volumes_ptr = nullptr;
 
+            // Orca #16633: 2.4.x stored auto_drop on build items, shared by all instances of an object; any "off" wins
+            const bool legacy_auto_drop = !m_items_auto_drop_off.count(object.first.second);
+
             IdToMetadataMap::iterator obj_metadata = m_objects_metadata.find(object.first.second);
             if (obj_metadata != m_objects_metadata.end()) {
                 // config data has been found, this model was saved using slic3r pe
+
+                model_object->auto_drop = obj_metadata->second.auto_drop.value_or(legacy_auto_drop);
+                if (!obj_metadata->second.auto_drop.has_value() && legacy_auto_drop)
+                    auto_drop_unstored.push_back(model_object);
 
                 // apply object's name and config data
                 for (const Metadata& metadata : obj_metadata->second.metadata) {
@@ -2644,6 +2664,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
             else {
                 // config data not found, this model was not saved using slic3r pe
+                model_object->auto_drop = legacy_auto_drop;
+                if (legacy_auto_drop)
+                    auto_drop_unstored.push_back(model_object);
 
                 // add the entire geometry as the single volume to generate
                 //volumes.emplace_back(0, (int)obj_geometry->second.triangles.size() - 1);
@@ -2762,6 +2785,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
             }
         }
+
+        // Auto-Drop (D8): opened with the "Auto-Drop imported models" preference off, a project made before
+        // Auto-Drop kept its floating objects where they were. An object that stores no flag and floats
+        // therefore reads as off, so it keeps its Z as it did.
+        if (m_auto_drop_keep_floating)
+            for (ModelObject *o : auto_drop_unstored)
+                if (std::find(model.objects.begin(), model.objects.end(), o) != model.objects.end() && !o->instances.empty())
+                    o->auto_drop = project_object_auto_drop(std::nullopt, false, auto_drop_floats(*o), true);
 
         int object_idx = 0;
         for (ModelObject* o : model.objects) {
@@ -5231,6 +5262,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::string path = bbs_get_attribute_value_string(attributes, num_attributes, PPATH_ATTR);
         Transform3d transform = bbs_get_transform_from_3mf_specs_string(bbs_get_attribute_value_string(attributes, num_attributes, TRANSFORM_ATTR));
         int printable = bbs_get_attribute_value_bool(attributes, num_attributes, PRINTABLE_ATTR);
+        // Orca #16633: Orca 2.4.0-2.4.2 wrote auto_drop on the build item. Any item set to off turns the object off.
+        if (const char* auto_drop = bbs_get_attribute_value_charptr(attributes, num_attributes, AUTO_DROP_ATTR); auto_drop != nullptr && !::atoi(auto_drop))
+            m_items_auto_drop_off.insert(object_id);
 
         return !m_load_model || _create_object_instance(path, object_id, transform, printable, 1);
     }
@@ -5633,7 +5667,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Added because of github #3435, currently not used by PrusaSlicer
         // int instances_count_id = bbs_get_attribute_value_int(attributes, num_attributes, INSTANCESCOUNT_ATTR);
 
-        m_objects_metadata.insert({ object_id, ObjectMetadata() });
+        ObjectMetadata metadata;
+        if (bbs_get_attribute_value_charptr(attributes, num_attributes, AUTO_DROP_ATTR) != nullptr)
+            metadata.auto_drop = bbs_get_attribute_value_bool(attributes, num_attributes, AUTO_DROP_ATTR);
+        m_objects_metadata.insert({ object_id, std::move(metadata) });
         m_curr_config.object_id = object_id;
         return true;
     }
@@ -9832,7 +9869,12 @@ static void add_texture_displacement(std::stringstream &stream, const ModelVolum
             if (obj != nullptr) {
                 // Output of instances count added because of github #3435, currently not used by PrusaSlicer
                 //stream << "  <"  << OBJECT_TAG << " " << ID_ATTR << "=\"" << obj_metadata.first << "\" " << INSTANCESCOUNT_ATTR << "=\"" << obj->instances.size() << "\">\n";
-                stream << "  <" << OBJECT_TAG << " " << ID_ATTR << "=\"" << object_data.object_id << "\">\n";
+                // EdgeSlicer (D4): auto_drop is written only when it is off. A missing attribute reads as on
+                // (here and in Orca), so a project that never turns it off stays byte-identical.
+                stream << "  <" << OBJECT_TAG << " " << ID_ATTR << "=\"" << object_data.object_id;
+                if (!obj->auto_drop)
+                    stream << "\" " << AUTO_DROP_ATTR << "=\"0";
+                stream << "\">\n";
 
                 // stores object's name
                 if (!obj->name.empty())
