@@ -222,6 +222,23 @@ PresetTransaction begin_update(Preset::Type type, int slot_number, const std::st
     return t;
 }
 
+} // namespace
+
+void host_bindings::register_presets(py::module_& host)
+{
+    auto preset  = host.def_submodule("preset", "Preset operations: begin_update/set/commit change the edited preset "
+                                                "after EdgeSlicer asks the user; nothing is saved");
+    auto bundles = preset.def_submodule("bundles", "Local preset bundle operations");
+    bundles.def(
+        "reload_local",
+        [](const std::string&) { preset_write_unavailable("bundles.reload_local"); },
+        py::arg("bundle_id"),
+        "Reload one local preset bundle. Not available in this Edge build.");
+    bundles.def(
+        "list_ids",
+        []() -> std::vector<std::string> { preset_write_unavailable("bundles.list_ids"); },
+        "IDs of local preset bundles. Not available in this Edge build.");
+
     py::enum_<Preset::Type>(host, "PresetType")
         .value("Invalid", Preset::TYPE_INVALID)
         .value("Print", Preset::TYPE_PRINT)
