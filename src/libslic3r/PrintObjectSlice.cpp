@@ -1008,6 +1008,14 @@ void PrintObject::slice()
     if (m_layers.empty())
         throw Slic3r::SlicingError(L("No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n"));
 
+    // Per-object Auto-Drop (D5, D6): a floating object keeps its gap, so its lowest layers are empty and it can only print on
+    // supports. Say so; with supports off GCode::collect_layers_to_print also stops on the empty layers.
+    if (const std::optional<double> gap = this->floating_gap())
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            Slic3r::format(_u8L("%1% floats %2% mm above the bed. It needs supports under it, or turn Auto-Drop on to put it on the bed."),
+                           this->model_object() ? this->model_object()->name : std::string(), Slic3r::format("%.2f", *gap)),
+            PrintStateBase::SlicingObjectFloating);
+
     // BBS
     this->set_done(posSlice);
 }

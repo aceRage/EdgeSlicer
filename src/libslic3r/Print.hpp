@@ -651,6 +651,9 @@ public:
     static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
+    // Per-object Auto-Drop (D6): the height of the first object layer that has slices when the object floats above the bed
+    // (its first layer is empty and its lowest point is at least AUTO_DROP_FLOATING_Z up), otherwise nothing. Needs posSlice.
+    std::optional<double>       floating_gap() const;
     bool                        has_support_material()  const { return has_support_material(m_config); }
     // Side stabilizers (Support/Stabilizers.hpp) are configured for this object. They do NOT need
     // Enable supports: they print as support-role extrusions of their own, so with supports off the
