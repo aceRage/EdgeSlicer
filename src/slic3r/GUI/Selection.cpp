@@ -2198,8 +2198,12 @@ void Selection::render(float scale_factor)
     m_scale_factor = scale_factor;
     // render cumulative bounding box of selected volumes
     const auto& [box, trafo] = get_bounding_box_in_current_reference_system();
-    render_bounding_box(box, trafo, 
-        wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasAssembleView ? ColorRGB::YELLOW(): ColorRGB::WHITE());
+    const bool assemble_view = wxGetApp().plater()->canvas3D()->get_canvas_type() == GLCanvas3D::ECanvasType::CanvasAssembleView;
+    // Auto-Drop (D17): arrows under the box of a selection with Auto-Drop off, in the Prepare view, when the box's Z is the
+    // world's (World coordinates, or a frame turned only about Z).
+    const bool auto_drop_arrows = !assemble_view && !is_wipe_tower() && !get_auto_drop() &&
+                                  (trafo.linear() * Vec3d::UnitZ()).normalized().z() > 0.999;
+    render_bounding_box(box, trafo, assemble_view ? ColorRGB::YELLOW() : ColorRGB::WHITE(), auto_drop_arrows);
     render_synchronized_volumes();
 }
 
@@ -2856,12 +2860,15 @@ void Selection::render_synchronized_volumes()
     }
 }
 
-void Selection::render_bounding_box(const BoundingBoxf3& box, const Transform3d& trafo, const ColorRGB& color)
+void Selection::render_bounding_box(const BoundingBoxf3& box, const Transform3d& trafo, const ColorRGB& color, bool auto_drop_arrows)
 {
-    const BoundingBoxf3& curr_box = m_box.get_bounding_box();
+    const BoundingBoxf3& curr_box = m_box_source;
 
-    if (!m_box.is_initialized() || !is_approx(box.min, curr_box.min) || !is_approx(box.max, curr_box.max)) {
+    if (!m_box.is_initialized() || !is_approx(box.min, curr_box.min) || !is_approx(box.max, curr_box.max) ||
+        m_box_auto_drop_arrows != auto_drop_arrows) {
         m_box.reset();
+        m_box_auto_drop_arrows = auto_drop_arrows;
+        m_box_source           = box;
 
         const Vec3f b_min = box.min.cast<float>();
         const Vec3f b_max = box.max.cast<float>();
@@ -2929,8 +2936,29 @@ void Selection::render_bounding_box(const BoundingBoxf3& box, const Transform3d&
         init_data.add_vertex(Vec3f(b_min.x(), b_max.y(), b_max.z()));
         init_data.add_vertex(Vec3f(b_min.x(), b_max.y(), b_max.z() - size.z()));
 
+        // Orca #11801 (D17): Auto-Drop off is shown by a down arrow under each bottom corner, pointing at the bed.
+        if (auto_drop_arrows) {
+            const float head_s  = 2.0f * m_scale_factor; // arrowhead wings
+            const float z_gap   = 1.0f * m_scale_factor; // gap between the box and the arrow tip
+            const float arrow_h = 5.0f * m_scale_factor; // stem
+            const Vec3f corners[4] = { { b_min.x(), b_min.y(), b_min.z() }, { b_max.x(), b_min.y(), b_min.z() },
+                                       { b_max.x(), b_max.y(), b_min.z() }, { b_min.x(), b_max.y(), b_min.z() } };
+            for (const Vec3f &pt : corners) {
+                const Vec3f tip(pt.x(), pt.y(), pt.z() - z_gap);
+                const Vec3f base(pt.x(), pt.y(), tip.z() - arrow_h);
+                const float dir_x = pt.x() == b_min.x() ? head_s : -head_s; // wings point into the footprint
+                const float dir_y = pt.y() == b_min.y() ? head_s : -head_s;
+                init_data.add_vertex(base);
+                init_data.add_vertex(tip);
+                init_data.add_vertex(tip);
+                init_data.add_vertex(Vec3f(tip.x() + dir_x, tip.y(), tip.z() - head_s));
+                init_data.add_vertex(tip);
+                init_data.add_vertex(Vec3f(tip.x(), tip.y() + dir_y, tip.z() - head_s));
+            }
+        }
+
         // indices
-        for (unsigned int i = 0; i < 48; ++i) {
+        for (unsigned int i = 0; i < (unsigned int) init_data.vertices_count(); ++i) {
             init_data.add_index(i);
         }
 
