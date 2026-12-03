@@ -3,6 +3,7 @@
 #include "BambuExport.hpp"
 #include "LazyFaceStrings.hpp"
 #include "BambuMultiDiameter.hpp"
+#include "../AutoDrop.hpp"
 #include "../Model.hpp"
 #include "../NozzleOverride.hpp"
 #include "../MixedFilament.hpp"
@@ -1449,6 +1450,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_legacy_surface_filaments = false;
         // backup & restore
         bool m_load_restore = false;
+        // LoadStrategy::AutoDropKeepFloating (D8).
+        bool m_auto_drop_keep_floating = false;
         std::string m_backup_path;
         std::string m_origin_file;
         // Semantic version of Orca Slicer, that generated this 3MF.
@@ -1790,6 +1793,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_load_model  = strategy & LoadStrategy::LoadModel;
         m_load_aux = strategy & LoadStrategy::LoadAuxiliary;
         m_load_restore = strategy & LoadStrategy::Restore;
+        m_auto_drop_keep_floating = strategy & LoadStrategy::AutoDropKeepFloating;
         m_legacy_surface_filaments = false;
         m_load_config = strategy & LoadStrategy::LoadConfig;
         m_model = &model;
@@ -2568,6 +2572,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Per-object and per-part settings are Bambu overrides: their "nil" slots inherit from the
         // project config (and, for a part, from its object - see _generate_volumes_new).
         BambuConfigCompat::OverrideScope nil_override(config_substitutions, &config);
+        // Auto-Drop (D8): objects with no stored flag, decided once their instances are placed.
+        std::vector<ModelObject*> auto_drop_unstored;
         for (const IdToModelObjectMap::value_type& object : m_objects) {
             if (object.second >= int(m_model->objects.size())) {
                 add_error("invalid object, id: "+std::to_string(object.first.second));
@@ -2636,6 +2642,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 // config data has been found, this model was saved using slic3r pe
 
                 model_object->auto_drop = obj_metadata->second.auto_drop.value_or(legacy_auto_drop);
+                if (!obj_metadata->second.auto_drop.has_value() && legacy_auto_drop)
+                    auto_drop_unstored.push_back(model_object);
 
                 // apply object's name and config data
                 for (const Metadata& metadata : obj_metadata->second.metadata) {
@@ -2657,6 +2665,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             else {
                 // config data not found, this model was not saved using slic3r pe
                 model_object->auto_drop = legacy_auto_drop;
+                if (legacy_auto_drop)
+                    auto_drop_unstored.push_back(model_object);
 
                 // add the entire geometry as the single volume to generate
                 //volumes.emplace_back(0, (int)obj_geometry->second.triangles.size() - 1);
@@ -2775,6 +2785,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
             }
         }
+
+        // Auto-Drop (D8): opened with the "Auto-Drop imported models" preference off, a project made before
+        // Auto-Drop kept its floating objects where they were. An object that stores no flag and floats
+        // therefore reads as off, so it keeps its Z as it did.
+        if (m_auto_drop_keep_floating)
+            for (ModelObject *o : auto_drop_unstored)
+                if (std::find(model.objects.begin(), model.objects.end(), o) != model.objects.end() && !o->instances.empty())
+                    o->auto_drop = project_object_auto_drop(std::nullopt, false, auto_drop_floats(*o), true);
 
         int object_idx = 0;
         for (ModelObject* o : model.objects) {

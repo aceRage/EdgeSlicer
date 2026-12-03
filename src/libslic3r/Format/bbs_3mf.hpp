@@ -188,6 +188,10 @@ enum class LoadStrategy
     // presets or the plates of the current project. Read by Plater::load_files; "Add Custom
     // Models" uses it for the 3MFs of the library.
     KeepObjectSettings = 128,
+    // Auto-Drop (D8): an object that stores no auto_drop flag and floats above the bed loads with Auto-Drop
+    // off. Plater::load_files passes it for a project opened while "Auto-Drop imported models" is off, which
+    // used to keep such objects floating.
+    AutoDropKeepFloating = 256,
 
     Restore = 0x10000 | LoadModel | LoadConfig | LoadAuxiliary | Silence,
 };
