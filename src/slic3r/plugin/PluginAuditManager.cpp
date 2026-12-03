@@ -28,6 +28,7 @@
 #include <slic3r/GUI/GUI_App.hpp>
 #include <slic3r/GUI/MsgDialog.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
+#include <slic3r/plugin/PluginImportStaging.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginNetworkHosts.hpp>
 #include <slic3r/plugin/ipc/PluginIpcProtocol.hpp>
@@ -1134,6 +1135,11 @@ std::vector<boost::filesystem::path> PluginAuditManager::secret_store_paths()
     if (const char* home = boost::nowide::getenv("HOME"); home != nullptr && *home != '\0')
         out.push_back(fs::path(home) / "Library" / "Application Support" / SLIC3R_APP_KEY / "SentryData");
 #endif
+    // Files plugins hand over for the plate are copied here and checked (PluginImportStaging):
+    // no plugin may read or change them, under any grant (on Windows the crash-report entry
+    // above already covers %LOCALAPPDATA%/EdgeSlicer; macOS and Linux need this one).
+    if (const fs::path imports = plugin_import::imports_root(); !imports.empty())
+        out.push_back(imports);
     return out;
 }
 
@@ -2605,11 +2611,42 @@ bool PluginAuditManager::sidecar_covers_path(const boost::filesystem::path& path
     return PluginAuditDetail::has_permission(AuditEventCategory::FsRead, /*by_event=*/false, state.permissions.fs_read, target);
 }
 
+const std::string& PluginAuditManager::hosted_write_outside_storage_reason()
+{
+    static const std::string k = "EdgeSlicer lets a plugin write only inside its own storage folder, orca.host.plugin.storage() "
+                                 "(and folders the user granted); save downloads there";
+    return k;
+}
+
 AuditDecision PluginAuditManager::check_hosted_path_access(const boost::filesystem::path& candidate, bool is_write)
 {
     const AuditDecision d = check_path_access(candidate, is_write);
-    if (d.allowed)
+    if (d.allowed) {
+        // D9 (tests/design_plugin_downloads.md): the helper's OS sandbox lets a plugin write only
+        // its own storage folder (a scoped root here), its write pin, and the folders the user
+        // granted. The data_dir() global root would let anything else in the data folder through
+        // this check, only for the OS to refuse it with a bare "access denied". Say why instead.
+        if (is_write && !current_plugin().empty() && !candidate.empty()) {
+            namespace fs                = boost::filesystem;
+            fs::path absolute_candidate = candidate;
+            if (absolute_candidate.is_relative()) {
+                boost::system::error_code ec;
+                const fs::path            abs = fs::absolute(absolute_candidate, ec);
+                if (!ec)
+                    absolute_candidate = abs;
+            }
+            bool covered = !m_write_pin.empty() && is_inside_allowed_root(absolute_candidate, m_write_pin);
+            for (const auto& root : m_scoped_allowed_roots)
+                if (!covered && root.allow_write && is_inside_allowed_root(absolute_candidate, root.path))
+                    covered = true;
+            if (!covered && !sidecar_covers_path(candidate, /*is_write=*/true)) {
+                BOOST_LOG_TRIVIAL(warning) << "[AUDIT] block hosted write path=" << absolute_candidate.string()
+                                           << " plugin=" << current_plugin() << " reason=outside plugin storage";
+                return {false, hosted_write_outside_storage_reason()};
+            }
+        }
         return d;
+    }
     if (d.reason == "outside allowed root" && sidecar_covers_path(candidate, is_write))
         return {true, ""};
     return d;

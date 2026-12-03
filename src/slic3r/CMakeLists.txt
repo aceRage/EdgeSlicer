@@ -1310,6 +1310,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginAuditManager.hpp
         plugin/PluginNetworkHosts.cpp
         plugin/PluginNetworkHosts.hpp
+        plugin/PluginImportStaging.cpp
+        plugin/PluginImportStaging.hpp
         plugin/PluginTrust.cpp
         plugin/PluginTrust.hpp
         plugin/PluginPreferences.cpp
@@ -1454,6 +1456,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/PluginManager.cpp
     plugin/PluginAuditManager.cpp
     plugin/PluginNetworkHosts.cpp                 # winsock2.h must come before any <windows.h>
+    plugin/PluginImportStaging.cpp                # windows.h with WIN32_LEAN_AND_MEAN before anything else
     plugin/PluginTrust.cpp
     plugin/HostedPluginImport.cpp
     GUI/PluginPermissionValidation.cpp
