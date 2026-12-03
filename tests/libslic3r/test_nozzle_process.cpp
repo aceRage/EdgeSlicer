@@ -1133,6 +1133,58 @@ TEST_CASE("A mixed H2D's remembered sizes coming back refresh the Plate's proces
     h2d_bundle({ 0. });
 }
 
+TEST_CASE("A process made for another nozzle size is replaced by one of the same layer height", "[NozzleProcess][PlateProcess]")
+{
+    const std::vector<NozzleProcessCandidate> candidates = {
+        { "0.08mm Extra Fine @BBL H2D 0.2 nozzle", 0.08, true },
+        { "0.10mm Standard @BBL H2D 0.2 nozzle", 0.10, true },
+        { "0.12mm Balanced Quality @BBL H2D 0.2 nozzle", 0.12, true },
+        { "My 0.12 fine", 0.12, false },
+        { "Another 0.12", 0.12, false },
+    };
+    // The same layer height, a user preset before a system one (then by name).
+    CHECK(choose_process_replacement(candidates, 0.12, "0.10mm Standard @BBL H2D 0.2 nozzle") == "Another 0.12");
+    std::vector<NozzleProcessCandidate> system_only(candidates.begin(), candidates.begin() + 3);
+    CHECK(choose_process_replacement(system_only, 0.12, "0.10mm Standard @BBL H2D 0.2 nozzle") == "0.12mm Balanced Quality @BBL H2D 0.2 nozzle");
+    CHECK(choose_process_replacement(system_only, 0.0801, "") == "0.08mm Extra Fine @BBL H2D 0.2 nozzle");
+    // No such layer height: the nozzle's default process.
+    CHECK(choose_process_replacement(candidates, 0.20, "0.10mm Standard @BBL H2D 0.2 nozzle") == "0.10mm Standard @BBL H2D 0.2 nozzle");
+    // ... and without one listed, the automatic choice (system first, nearest layer height).
+    CHECK(choose_process_replacement(candidates, 0.20, "Not a candidate") == "0.12mm Balanced Quality @BBL H2D 0.2 nozzle");
+    CHECK(choose_process_replacement({}, 0.12, "0.10mm Standard @BBL H2D 0.2 nozzle").empty());
+}
+
+TEST_CASE("A mixed H2D project's 0.4 Plate process is replaced by one for the finest nozzle", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    // Owner hand test 2026-12-03: a project saved with a 0.4 process on the Plate of a 0.8 + 0.2 H2D kept it selected.
+    PresetBundle &b = h2d_bundle({ 0.8, 0.2 });
+    (void)b.take_process_replacements();
+    REQUIRE(b.prints.select_preset_by_name("0.12mm Fine @BBL H2D", true));
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    CHECK(b.replace_incompatible_plate_process());
+    CHECK(b.prints.get_selected_preset_name() == "0.12mm Balanced Quality @BBL H2D 0.2 nozzle");
+    std::vector<PresetBundle::ProcessReplacement> replaced = b.take_process_replacements();
+    REQUIRE(replaced.size() == 1);
+    CHECK(replaced.front().extruder == -1);
+    CHECK(replaced.front().old_name == "0.12mm Fine @BBL H2D");
+    CHECK(replaced.front().made_for == Approx(0.4));
+    CHECK(replaced.front().nozzle == Approx(0.2));
+    // Already for the finest nozzle: kept.
+    CHECK_FALSE(b.replace_incompatible_plate_process());
+    // No 0.2 process at 0.20 mm: the 0.2 variant's default process.
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H2D", true));
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    CHECK(b.replace_incompatible_plate_process());
+    CHECK(b.prints.get_selected_preset_name() == "0.10mm Standard @BBL H2D 0.2 nozzle");
+    (void)b.take_process_replacements();
+
+    // One size: today's handling, nothing replaced.
+    h2d_bundle({ 0. });
+    CHECK_FALSE(b.replace_incompatible_plate_process());
+    CHECK(b.prints.get_selected_preset_name() == "0.20mm Standard @BBL H2D");
+    CHECK(b.take_process_replacements().empty());
+}
+
 TEST_CASE("The CLI takes the finest nozzle's process of a mixed project by printer name", "[NozzleOverride][PlateProcess]")
 {
     const std::vector<std::string> fine_h2d = { "Bambu Lab H2D 0.2 nozzle" };

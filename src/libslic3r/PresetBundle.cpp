@@ -3635,10 +3635,27 @@ bool PresetBundle::prune_nozzle_processes()
 {
     auto *opt = this->project_config.option<ConfigOptionStrings>("nozzle_process_presets", true);
     std::vector<std::string> selection = this->nozzle_process_selection();
+    // Owner hand test 2026-12-03: on a project whose sizes mix on a one-size printer preset, a tool's choice made for another size
+    // is replaced (same layer height, user before system, else the size's default process) rather than dropped.
+    const bool                replace = this->plate_process_nozzle() > 0.;
+    const std::vector<double> sizes   = replace ? this->effective_nozzle_diameters() : std::vector<double>();
     for (size_t e = 0; e < selection.size(); ++e) {
         if (selection[e].empty())
             continue;
         const Preset *preset = this->prints.find_preset(selection[e], false);
+        if (preset != nullptr && !nozzle_process_fits(*preset, e) && replace && e < sizes.size() && sizes[e] > 0.) {
+            const auto       *lh       = preset->config.option<ConfigOptionFloat>("layer_height");
+            const std::string new_name = choose_process_replacement(this->nozzle_process_replacement_candidates(sizes[e]),
+                                                                    lh != nullptr ? lh->value : 0., this->nozzle_size_default_process(sizes[e]));
+            if (!new_name.empty() && new_name != selection[e]) {
+                BOOST_LOG_TRIVIAL(info) << "per-nozzle process: '" << selection[e] << "' for extruder " << e + 1 << " is not made for its "
+                                        << sizes[e] << " mm nozzle, replaced by '" << new_name << "'";
+                m_process_replacements.push_back({ int(e), selection[e], new_name, process_nozzle_claim(*preset, this->prints, this->printers), sizes[e] });
+                selection[e] = new_name;
+                this->set_nozzle_process_edits(e, DynamicPrintConfig()); // its changes were for the old one
+                continue;
+            }
+        }
         if (preset == nullptr || !nozzle_process_fits(*preset, e)) {
             BOOST_LOG_TRIVIAL(info) << "per-nozzle process: dropping '" << selection[e] << "' for extruder " << e + 1
                                     << " (missing, or not cut for this nozzle any more)";
@@ -4485,6 +4502,66 @@ double PresetBundle::plate_process_nozzle() const
         if (d > 0. && (smallest <= 0. || d < smallest))
             smallest = d;
     return smallest;
+}
+
+std::vector<NozzleProcessCandidate> PresetBundle::nozzle_process_replacement_candidates(double nozzle) const
+{
+    std::vector<NozzleProcessCandidate> out;
+    for (const Preset &preset : this->prints.get_presets()) {
+        if (preset.is_default || !preset.is_visible || preset.type != Preset::TYPE_PRINT || !this->nozzle_process_fits_size(preset, nozzle))
+            continue;
+        const auto *lh = preset.config.option<ConfigOptionFloat>("layer_height");
+        out.push_back({ preset.name, lh != nullptr ? lh->value : 0., preset.is_system });
+    }
+    return out;
+}
+
+std::string PresetBundle::nozzle_size_default_process(double nozzle) const
+{
+    const Preset &printer = this->printers.get_edited_preset();
+    const auto   *nd      = printer.config.option<ConfigOptionFloats>("nozzle_diameter");
+    const Preset *variant = system_printer_variant_of_size(this->printers, printer.config.opt_string("printer_model"),
+                                                           nd != nullptr ? nd->values.size() : 0, nozzle);
+    if (variant == nullptr)
+        return std::string();
+    const auto *name = variant->config.option<ConfigOptionString>("default_print_profile");
+    return name != nullptr ? name->value : std::string();
+}
+
+bool PresetBundle::replace_incompatible_plate_process()
+{
+    if (m_tool_view.extruder >= 0 || this->prints.get_selected_idx() == size_t(-1))
+        return false;
+    // Only where this project's sizes made the mix (an H2D 0.4 preset carrying a 0.8 and a 0.2): other printers keep today's handling.
+    const double nozzle = this->plate_process_nozzle();
+    if (!(nozzle > 0.))
+        return false;
+    const Preset &selected = this->prints.get_selected_preset();
+    if (selected.is_default)
+        return false;
+    // Made for the finest nozzle, or for no particular size: it stays.
+    const double made_for = process_nozzle_claim(selected, this->prints, this->printers);
+    if (!(made_for > 0.) || std::abs(made_for - nozzle) < EPSILON || this->nozzle_process_fits_size(selected, nozzle))
+        return false;
+    // The layer height the project had (its edited value, else the preset's).
+    const auto       *lh       = this->prints.get_edited_preset().config.option<ConfigOptionFloat>("layer_height");
+    const std::string old_name = selected.name;
+    const std::string new_name = choose_process_replacement(this->nozzle_process_replacement_candidates(nozzle), lh != nullptr ? lh->value : 0.,
+                                                            this->nozzle_size_default_process(nozzle));
+    if (new_name.empty() || new_name == old_name || !this->prints.select_preset_by_name(new_name, true))
+        return false;
+    BOOST_LOG_TRIVIAL(info) << "mixed nozzle plate: Plate process '" << old_name << "' was made for a " << made_for << " mm nozzle, replaced by '"
+                            << new_name << "' for the " << nozzle << " mm nozzle (the project's changes to it dropped)";
+    m_process_replacements.push_back({ -1, old_name, new_name, made_for, nozzle });
+    this->update_compatible(PresetSelectCompatibleType::Never);
+    return true;
+}
+
+std::vector<PresetBundle::ProcessReplacement> PresetBundle::take_process_replacements()
+{
+    std::vector<ProcessReplacement> out;
+    out.swap(m_process_replacements);
+    return out;
 }
 
 void PresetBundle::apply_tool_view_compatibility()
