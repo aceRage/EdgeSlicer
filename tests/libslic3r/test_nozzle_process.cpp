@@ -1259,7 +1259,7 @@ BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
             ModelVolume *cap = fine_object->add_volume(block(10.f, 10.f, 2.f));
             cap->config.set("extruder", 1);
             cap->config.set("wall_loops", 3);
-            place(cap, opt.separate_objects ? 0. : -30., 0., 1.);
+            place(cap, opt.separate_objects ? -20. : -30., 0., 1.);
         }
         if (opt.floating_coarse) {
             ModelVolume *floating = object->add_volume(block(10.f, 10.f, 2.f));
@@ -1652,6 +1652,34 @@ TEST_CASE("One ladder per nozzle: a 0.8 region that starts above the bed takes t
         }
 }
 
+TEST_CASE("One ladder per nozzle for the plate: a 0.8 part above the bed in another object takes the same band tops",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    // Re-review R2. Object "base" has the 0.8 on the bed (slab on layers 0-3); object "fine" has the 0.2 on the bed and a
+    // 0.8 block from z 1 to 3 beside it, its 0.8 never on the bed. Printed by layer, the 0.8 visits only layers 3, 7 ... 19
+    // up to z 2, the second object's block included (its own ladder would add 12, 16 ...).
+    BedSliceOptions opt;
+    opt.separate_objects = true;
+    opt.coarse_on_fine   = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_plate_ladder"));
+    std::set<int> layers_08, floating_08;
+    for (const SlabMove &mv : slab_moves(slice.gcode))
+        if (mv.tool == 0 && ! mv.feature.empty() && ! mv.tower) {
+            layers_08.insert(mv.layer);
+            if (mv.x > 165. && mv.x < 182.)
+                floating_08.insert(mv.layer);
+        }
+    REQUIRE_FALSE(layers_08.empty());
+    CHECK(*layers_08.begin() == 3);
+    CHECK(std::any_of(floating_08.begin(), floating_08.end(), [](int layer) { return layer >= 10 && layer <= 19; }));
+    for (int layer : layers_08)
+        if (layer <= 19) {
+            INFO("0.8 extrudes on layer " << layer);
+            CHECK(layer % 4 == 3);
+        }
+}
+
 TEST_CASE("Support printed by the 0.8 gets a bed slab on the walls' band tops", "[AdaptiveLayerMerge][FirstLayer][GCode]")
 {
     // A 0.8 block from z 3 to 5 beside the others, held by support on the 0.8 (owner D3).
@@ -1709,6 +1737,8 @@ TEST_CASE("By object: the all-slab object prints its slab and its brim", "[Adapt
         }
     }
     CHECK(brim_08);
+    // Re-review R4: the plate check says so.
+    CHECK(any_has(slice.warnings, "Printing by object with a thicker first slab"));
     // Known limit (D2): by object, the 0.8 object's first filament on the bed is the 0.8, so the 0.8 prints that object's
     // brim at the plate's 0.1 mm first layer.
     CHECK(brim_08_tool == 0);
