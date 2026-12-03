@@ -193,8 +193,14 @@ void GLGizmoAssembly::render_input_window_warning(bool same_model_object)
     ModelObject *moving    = model.objects[obj_idx];
     bool         auto_drop = moving->auto_drop;
     Selection   &selection = m_parent.get_selection();
-    if (m_imgui->checkbox(format_wxstr(_L("Auto-Drop for \"%1%\""), moving->name), auto_drop))
+    if (m_imgui->checkbox(format_wxstr(_L("Auto-Drop for \"%1%\""), moving->name), auto_drop)) {
         selection.set_auto_drop({ obj_idx }, auto_drop);
+        if (auto_drop) {
+            // Turned on, the object drops and the scene is reloaded (D9): the picked GLVolumes are gone, so pick again.
+            reset_all_feature();
+            return;
+        }
+    }
     if (ImGui::IsItemHovered())
         m_imgui->tooltip(_L("With Auto-Drop on, the moving object always rests on the bed. Turn it off to assemble it onto "
                             "a raised face and keep it there."),
