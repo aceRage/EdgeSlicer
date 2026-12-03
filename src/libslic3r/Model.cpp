@@ -1466,6 +1466,7 @@ ModelObject& ModelObject::assign_copy(const ModelObject &rhs)
     this->image_object_recipe         = rhs.image_object_recipe;
     this->layer_height_profile        = rhs.layer_height_profile;
     this->printable                   = rhs.printable;
+    this->auto_drop                   = rhs.auto_drop;
     this->origin_translation          = rhs.origin_translation;
     this->cut_id.copy(rhs.cut_id);
     // RE-EDITABLE CUTS: the recipe describes the cut this object came out of, so a
@@ -1512,6 +1513,7 @@ ModelObject& ModelObject::assign_copy(ModelObject &&rhs)
     this->image_object_recipe         = std::move(rhs.image_object_recipe);
     this->layer_height_profile        = std::move(rhs.layer_height_profile);
     this->printable                   = std::move(rhs.printable);
+    this->auto_drop                   = rhs.auto_drop;
     this->origin_translation          = std::move(rhs.origin_translation);
     this->copy_transformation_caches(rhs);
 
@@ -2142,6 +2144,10 @@ void ModelObject::center_around_origin(bool include_modifiers)
 
 void ModelObject::ensure_on_bed(bool allow_negative_z)
 {
+    // Orca #15465: an object with Auto-Drop off keeps its Z.
+    if (!auto_drop)
+        return;
+
     double z_offset = 0.0;
 
     if (allow_negative_z) {
