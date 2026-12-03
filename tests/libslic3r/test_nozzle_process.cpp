@@ -1805,7 +1805,7 @@ TEST_CASE("Support printed by the 0.8 gets a bed slab on the walls' band tops", 
 // contact on the bed under a low 0.8 overhang printed with the 0.8 at the 0.1 mm first layer, and the tower's first layer
 // with it. Owner rule: the fine nozzle's first layer governs the whole first layer only when it prints something there;
 // otherwise the bed-reaching support is folded into the 0.8's slab.
-TEST_CASE("Support on Default with no fine nozzle on the bed folds into the 0.8's bed slab: no 0.1 mm support by the 0.8",
+TEST_CASE("No fine nozzle on the bed: support on Default and the prime tower start in the 0.8's bed slab, nothing at 0.1",
           "[AdaptiveLayerMerge][FirstLayer][GCode]")
 {
     BedSliceOptions opt;
@@ -1814,7 +1814,6 @@ TEST_CASE("Support on Default with no fine nozzle on the bed folds into the 0.8'
     const BedSlice slice = slice_h2d_08_02(opt);
     INFO("G-code in " << dump_gcode(slice.gcode, "mixed_bed_slab_default_support"));
     // The first layer the 0.8 prints object or support on is its slab; nothing of it lies on a 0.1 mm layer.
-    // (The prime tower's own first layer is not checked here: it still starts at the plate's first layer.)
     int    first_layer_08 = -1;
     bool   support_08     = false;
     double thinnest       = 1.;
@@ -1829,6 +1828,17 @@ TEST_CASE("Support on Default with no fine nozzle on the bed folds into the 0.8'
     // The support column under the higher block reaches the bed and prints in the slab.
     CHECK(support_08);
     CHECK(thinnest >= 0.3 - EPSILON);
+    // The prime tower is there, and its first layer is the 0.8's slab too, not a 0.1 mm layer (owner hand test, plate 4).
+    int    first_tower       = -1;
+    double first_tower_height = 0.;
+    for (const SlabMove &mv : slab_moves(slice.gcode))
+        if (mv.tower) {
+            first_tower        = mv.layer;
+            first_tower_height = mv.height;
+            break;
+        }
+    REQUIRE(first_tower >= 0);
+    CHECK(first_tower_height >= 0.3 - EPSILON);
 }
 
 TEST_CASE("Support on Default with the 0.2 on the bed: the whole first layer is the 0.2's 0.1 mm layer, tower included",

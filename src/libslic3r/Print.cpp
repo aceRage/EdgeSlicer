@@ -9044,6 +9044,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     // they print neither object, nor support. These layers are above the raft and below the object, and they
     // shall be added to the support layers to be printed.
     // see https://github.com/prusa3d/PrusaSlicer/issues/607
+    // Mixed first slab (owner 2026-12-03): whether the tower's first layer printed nothing before these were added.
+    bool tower_first_layer_empty = false;
     {
         size_t idx_begin = size_t(-1);
         size_t idx_end   = data.tool_ordering.layer_tools().size();
@@ -9055,6 +9057,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                 break;
             }
         }
+        tower_first_layer_empty = idx_begin == 0;
         if (idx_begin != size_t(-1) && plate_tower) {
             // Find the position in m_objects.first()->support_layers to insert these new support layers.
             double wipe_tower_new_layer_print_z_first = data.tool_ordering.layer_tools()[idx_begin].print_z;
@@ -9166,8 +9169,11 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                 ladders[filament] = { float(range.min_height), float(range.max_height), std::max<size_t>(1, band_size) };
             }
             wipe_tower.set_multi_diameter_print(float(base), std::move(ladders));
-            // Bambu Studio set_foundation_required(): the first tower layer also prints object or support.
-            wipe_tower.set_foundation_required(! data.tool_ordering.empty() &&
+            // Bambu Studio set_foundation_required(): the first tower layer also prints object or support. Owner hand test
+            // 2026-12-03 (plate 4): a first layer that only got the stand-in support layers added above prints nothing
+            // real, so the tower does not keep a foundation at the plate's first layer height there: the loaded nozzle's
+            // first tower layer is its slab, as its object's is. A plate printing anything on its first layer keeps it.
+            wipe_tower.set_foundation_required(! data.tool_ordering.empty() && ! tower_first_layer_empty &&
                                                (data.tool_ordering.front().has_object ||
                                                 data.tool_ordering.front().has_support));
         }
