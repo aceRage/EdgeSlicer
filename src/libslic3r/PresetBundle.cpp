@@ -4058,6 +4058,19 @@ void PresetBundle::remember_nozzle_diameter_override(AppConfig &config) const
 
 bool PresetBundle::update_nozzle_diameter_override_for_printer(AppConfig &config)
 {
+    // Owner hand test 2026-12-03 (H2D 0.8 + 0.2 on the 0.4 printer preset): the printer's compatibility marks were set before
+    // its remembered sizes came back here (startup, a printer switch), so the Plate's process list stayed on the 0.4 processes
+    // until some later nozzle change. The list depends on the sizes (plate_process_nozzle): refresh it when they change.
+    const std::vector<double> sizes_before = this->effective_nozzle_diameters();
+    const bool                restored     = this->update_nozzle_diameter_override_for_printer_sizes(config);
+    if (this->effective_nozzle_diameters() != sizes_before && this->prints.get_selected_idx() != size_t(-1) &&
+        this->printers.get_selected_idx() != size_t(-1))
+        this->update_compatible(PresetSelectCompatibleType::Never);
+    return restored;
+}
+
+bool PresetBundle::update_nozzle_diameter_override_for_printer_sizes(AppConfig &config)
+{
     const std::string model = nozzle_override_model_key(this->printers);
     if (model != m_nozzle_override_model) {
         m_nozzle_override_model = model;
