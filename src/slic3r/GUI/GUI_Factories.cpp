@@ -233,7 +233,9 @@ bool SettingsFactory::is_part_support_key(const std::string& opt_key)
 
 std::string SettingsFactory::part_support_group(const ModelVolume* volume)
 {
-    if (volume == nullptr || !volume->is_model_part())
+    // Parts, and plain modifiers (modifier support groups): a modifier takes part only while this
+    // label is non-empty (PrintObject::volume_carries_support_group), so "" means "no group" for it.
+    if (volume == nullptr || !(volume->is_model_part() || volume->is_modifier()))
         return std::string();
     const ConfigOption* opt = volume->config.option("support_group");
     if (opt == nullptr)
@@ -1659,9 +1661,10 @@ std::vector<ModelVolume*> selected_part_volumes()
         if (vol_idx < 0 || vol_idx >= (int) objects[obj_idx]->volumes.size())
             continue;
         ModelVolume* volume = objects[obj_idx]->volumes[vol_idx];
-        // A modifier, a support enforcer/blocker or a negative volume never carries a group -
-        // PrintObject::support_groups() only ever looks at is_model_part() volumes.
-        if (volume->is_model_part() && std::find(volumes.begin(), volumes.end(), volume) == volumes.end())
+        // Parts and plain modifiers carry a group (a modifier only while it has a label, which
+        // assign_support_group writes). A support enforcer/blocker or a negative volume never does.
+        if ((volume->is_model_part() || volume->is_modifier()) &&
+            std::find(volumes.begin(), volumes.end(), volume) == volumes.end())
             volumes.push_back(volume);
     }
     return volumes;
@@ -1928,7 +1931,8 @@ void MenuFactory::append_menu_items_support_group(wxMenu* menu)
     wxMenu* sub = new wxMenu();
 
     append_menu_item(sub, wxID_ANY, _L("None (object settings)"),
-        _L("Take these parts out of their support group: they follow the object's own support settings again"),
+        _L("Take the selection out of its support group: parts follow the object's own support settings again, "
+           "and a modifier stops acting on supports"),
         [](wxCommandEvent&) {
             assign_support_group(selected_part_volumes(), std::string(), nullptr, "Support group cleared");
         }, "", nullptr, []() { return true; }, m_parent);
@@ -1938,7 +1942,7 @@ void MenuFactory::append_menu_items_support_group(wxMenu* menu)
         sub->AppendSeparator();
     for (const std::string& name : names)
         append_menu_item(sub, wxID_ANY, from_u8(name),
-            format_wxstr(_L("Put the selected parts in the support group \"%1%\""), from_u8(name)),
+            format_wxstr(_L("Put the selection in the support group \"%1%\""), from_u8(name)),
             [name](wxCommandEvent&) {
                 const std::vector<ModelVolume*> sel = selected_part_volumes();
                 if (sel.empty())
@@ -1975,7 +1979,7 @@ void MenuFactory::append_menu_items_support_group(wxMenu* menu)
                 }, "", nullptr, []() { return true; }, m_parent);
         }
         append_submenu(sub, from_set, wxID_ANY, _L("New group from support set"),
-            _L("Create a group named after the set and write its resolved values onto the selected parts"),
+            _L("Create a group named after the set and write its resolved values onto the selection"),
             "", []() { return true; }, m_parent);
     }
 
@@ -2002,7 +2006,8 @@ void MenuFactory::append_menu_items_support_group(wxMenu* menu)
         }, "", nullptr, []() { return true; }, m_parent);
 
     append_submenu(menu, sub, wxID_ANY, title,
-        _L("Assign these parts to a named support group"), "",
+        _L("Assign the selection to a named support group. On a modifier, the group's support interface "
+           "is printed where the modifier covers the supported surface"), "",
         []() { return true; }, m_parent);
 }
 

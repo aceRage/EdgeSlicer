@@ -9,6 +9,7 @@
 #include <wx/stattext.h>
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/SupportSet.hpp"
 
 #include "GUI.hpp"
@@ -168,6 +169,22 @@ std::vector<ModelVolume*> SupportGroupsDialog::selection() const
     return out;
 }
 
+// "2 parts, 1 modifier": modifier support groups put modifiers in the same rows as parts.
+wxString SupportGroupsDialog::members_display(const Row& row)
+{
+    int parts = 0, modifiers = 0;
+    for (const ModelVolume* volume : row.volumes)
+        (volume->is_model_part() ? parts : modifiers) += 1;
+    wxString out;
+    if (parts > 0 || modifiers == 0)
+        out = parts == 1 ? _L("1 part") : format_wxstr(_L("%1% parts"), parts);
+    if (modifiers > 0) {
+        const wxString m = modifiers == 1 ? _L("1 modifier") : format_wxstr(_L("%1% modifiers"), modifiers);
+        out = out.empty() ? m : out + ", " + m;
+    }
+    return out;
+}
+
 const SupportGroupsDialog::Row* SupportGroupsDialog::selected_row() const
 {
     if (m_table == nullptr)
@@ -190,7 +207,7 @@ void SupportGroupsDialog::build_ui()
     // Only the name is editable, and in place: renaming a group must not raise a modal text
     // prompt (see the header).
     m_table->AppendTextColumn(_L("Group"),              wxDATAVIEW_CELL_EDITABLE, 16 * em);
-    m_table->AppendTextColumn(_L("Parts"),              wxDATAVIEW_CELL_INERT,     5 * em);
+    m_table->AppendTextColumn(_L("Members"),            wxDATAVIEW_CELL_INERT,    11 * em);
     m_table->AppendTextColumn(_L("Interface filament"), wxDATAVIEW_CELL_INERT,    12 * em);
     m_table->AppendTextColumn(_L("Top Z distance"),     wxDATAVIEW_CELL_INERT,    10 * em);
     m_table->AppendTextColumn(_L("Interface layers"),   wxDATAVIEW_CELL_INERT,    10 * em);
@@ -226,19 +243,19 @@ void SupportGroupsDialog::build_ui()
         buttons->Add(*btn, 0, wxRIGHT, em / 2);
     };
     add_button(&m_btn_new, _L("New"),
-               _L("Make a new group out of the parts selected in the object list"),
+               _L("Make a new group out of the parts or modifiers selected in the object list"),
                ButtonStyle::Confirm, &SupportGroupsDialog::on_new);
     add_button(&m_btn_rename, _L("Rename"),
                _L("Rename the selected group; you can also edit the name in the list"),
                ButtonStyle::Regular, &SupportGroupsDialog::on_rename_start);
     add_button(&m_btn_delete, _L("Delete"),
-               _L("Delete the group and put its parts back on the object's own support settings"),
+               _L("Delete the group: its parts go back to the object's own support settings and its modifiers stop acting on supports"),
                ButtonStyle::Regular, &SupportGroupsDialog::on_delete);
     add_button(&m_btn_reapply, _L("Re-apply set"),
                _L("Write the saved support set of the same name onto this group's parts again"),
                ButtonStyle::Regular, &SupportGroupsDialog::on_reapply_set);
-    add_button(&m_btn_select, _L("Select parts"),
-               _L("Select this group's parts in the object list"),
+    add_button(&m_btn_select, _L("Select members"),
+               _L("Select this group's parts and modifiers in the object list"),
                ButtonStyle::Regular, &SupportGroupsDialog::on_select_parts);
     m_notices = new wxStaticText(this, wxID_ANY, wxEmptyString);
     m_notices->SetFont(Label::Body_14);
@@ -304,7 +321,9 @@ void SupportGroupsDialog::reload()
         m_rows.push_back(std::move(row));
     }
     for (ModelVolume* volume : mo->volumes) {
-        if (!volume->is_model_part())
+        // Parts, and modifiers that carry a label (modifier support groups); an unlabelled
+        // modifier is not a member of the default group, it is not a member of anything.
+        if (!PrintObject::volume_carries_support_group(*volume))
             continue;
         const std::string name = SettingsFactory::part_support_group(volume);
         for (Row& row : m_rows)
@@ -321,7 +340,7 @@ void SupportGroupsDialog::reload()
         const Row& row = m_rows[i];
         wxVector<wxVariant> data;
         data.push_back(wxVariant(i == 0 ? _L("Object settings") : from_u8(row.name)));
-        data.push_back(wxVariant(wxString::Format("%d", int(row.volumes.size()))));
+        data.push_back(wxVariant(members_display(row)));
         data.push_back(wxVariant(interface_filament_display(row.values)));
         data.push_back(wxVariant(option_display(row.values, "support_top_z_distance")));
         data.push_back(wxVariant(option_display(row.values, "support_interface_top_layers") + " / " +
@@ -396,13 +415,16 @@ std::vector<wxString> SupportGroupsDialog::notices() const
         const Row &row = m_rows[i];
         const wxString name = from_u8(row.name);
         if (row.volumes.empty())
-            out.push_back(format_wxstr(_L("Group \"%1%\" has no parts, so it changes nothing. "
-                                          "Select parts in the object list and press New, or delete it."), name));
+            out.push_back(format_wxstr(_L("Group \"%1%\" has no parts or modifiers, so it changes nothing. "
+                                          "Select parts or modifiers in the object list and press New, or delete it."), name));
+        // Modifier support groups, D1(a): a group made only of modifiers never changes the gap.
+        const bool parts_in_row = std::any_of(row.volumes.begin(), row.volumes.end(),
+                                              [](const ModelVolume *v) { return v->is_model_part(); });
         if (! row.has_set && ! row.name.empty())
             out.push_back(format_wxstr(_L("Group \"%1%\" references a support set that is not on this machine. "
                                           "Its values still apply - they live on the parts."), name));
         if (const ConfigOption *opt = row.values.option("support_top_z_distance");
-            opt != nullptr && opt->getFloat() <= 0. && object_float("support_top_z_distance", 0.) > 0.)
+            parts_in_row && opt != nullptr && opt->getFloat() <= 0. && object_float("support_top_z_distance", 0.) > 0.)
             out.push_back(format_wxstr(_L("Group \"%1%\" asks for a soluble interface, so this whole object "
                                           "uses a 0 mm top Z distance."), name));
         if (const ConfigOption *opt = row.values.option("support_interface_filament");
