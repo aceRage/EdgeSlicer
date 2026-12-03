@@ -378,6 +378,15 @@ bool parse_hosted_capabilities(const nlohmann::json& load_ok, std::vector<Hosted
             info.lifecycle_events = entry.value("lifecycle_events", false);
             if (info.has_config_ui && entry.contains("config_ui"))
                 info.config_ui = entry["config_ui"].get<std::string>();
+            if (!check_string(entry, "page_ui", false, k_max_page_ui_bytes, error))
+                return false;
+            if (entry.contains("page_ui") && !entry["page_ui"].is_null()) {
+                if (info.type != PluginCapabilityType::Pages) {
+                    error = "capability '" + info.name + "' has page HTML but is not a page";
+                    return false;
+                }
+                info.page_ui = entry["page_ui"].get<std::string>();
+            }
             const auto defaults = entry.find("default_config");
             if (defaults != entry.end()) {
                 if (!defaults->is_object()) {
@@ -414,6 +423,8 @@ nlohmann::json hosted_capabilities_to_json(const std::vector<HostedCapabilityInf
         };
         if (info.has_config_ui && !info.config_ui.empty() && info.config_ui.size() <= k_max_config_ui_bytes)
             entry["config_ui"] = info.config_ui;
+        if (info.type == PluginCapabilityType::Pages && !info.page_ui.empty() && info.page_ui.size() <= k_max_page_ui_bytes)
+            entry["page_ui"] = info.page_ui;
         list.push_back(std::move(entry));
     }
     return list;

@@ -1346,6 +1346,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/host/PluginHostPresets.cpp
         plugin/host/PluginHostUi.cpp
         plugin/host/PluginHostUi.hpp
+        plugin/host/PluginPages.cpp
+        plugin/host/PluginPages.hpp
         plugin/host/PluginHostUnavailable.cpp
         plugin/host/PluginHostSlicing.cpp
         plugin/host/PluginHostLayers.cpp
@@ -1370,6 +1372,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginPickerLogic.hpp
         GUI/PluginPickerDialog.cpp
         GUI/PluginPickerDialog.hpp
+        GUI/PluginPageTabs.cpp
+        GUI/PluginPageTabs.hpp
         plugin/ipc/PluginIpcProtocol.hpp
         plugin/ipc/PluginIpcProtocol.cpp
         plugin/ipc/PluginIpcChannel.hpp
@@ -1485,6 +1489,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     plugin/host/PluginHostUnavailable.cpp
     plugin/host/PluginHostSlicing.cpp
     plugin/host/PluginHostLayers.cpp
+    plugin/host/PluginPages.cpp                   # file-local View / g_views
+    GUI/PluginPageTabs.cpp                        # file-local helpers next to the plugin GUI files
     plugin/pluginTypes/script/ScriptPluginCapability.cpp
     plugin/pluginTypes/pages/PagesPluginCapability.cpp
     plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.cpp

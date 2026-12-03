@@ -27,6 +27,7 @@
 #include "PyPluginPackage.hpp"
 #include "PyPluginTrampoline.hpp"
 #include "pluginTypes/pages/PagesPluginCapability.hpp"
+#include "ipc/PluginIpcProtocol.hpp"
 #include "pluginTypes/script/ScriptPluginCapability.hpp"
 #include "pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp"
 #include <pybind11/pytypes.h>
@@ -250,9 +251,10 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
     // Phase 3: instantiate each registered capability class and convert it to the common
     // C++ interface used by the rest of OrcaSlicer.
     for (auto& cls : classes) {
-        // orca.pages compatibility: a page capability is accepted and listed, but EdgeSlicer shows
-        // no plugin tab yet. A page class that fails to construct (or to name itself) must not take
-        // the plugin's scripts and pipeline steps down with it, so its failure is logged and skipped.
+        // orca.pages: a page capability is accepted and listed; EdgeSlicer shows it as a tab when the
+        // plugin runs in the sandboxed helper (this import then runs there). A page class that fails
+        // to construct (or to name itself) must not take the plugin's scripts and pipeline steps down
+        // with it, so its failure is logged and skipped.
         const int is_page = PyObject_IsSubclass(cls.ptr(), py::type::of<PagesPluginCapability>().ptr());
         if (is_page < 0)
             PyErr_Clear();
@@ -271,9 +273,13 @@ std::vector<CapturedCapability> PythonPluginBridge::finalize_plugin_capture(cons
                                                << " skipped (no usable name); " << k_pages_not_supported_message;
                     continue;
                 }
-                BOOST_LOG_TRIVIAL(warning) << "Plugin " << plugin_key << ": page capability '" << name << "' ("
-                                           << class_name << ") registered; " << k_pages_not_supported_message
-                                           << ", so no tab is shown. Its other capabilities still load.";
+                if (plugin_ipc::in_child_process())
+                    BOOST_LOG_TRIVIAL(info) << "Plugin " << plugin_key << ": page capability '" << name << "' (" << class_name
+                                            << ") registered; EdgeSlicer shows it as a tab";
+                else
+                    BOOST_LOG_TRIVIAL(warning) << "Plugin " << plugin_key << ": page capability '" << name << "' ("
+                                               << class_name << ") registered; " << k_pages_not_supported_message
+                                               << ", so no tab is shown. Its other capabilities still load.";
                 auto handle        = std::make_shared<PluginInstanceHandle>();
                 handle->keep_alive = instance;
                 handle->plugin     = std::move(capability_iface);
