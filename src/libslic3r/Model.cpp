@@ -4820,8 +4820,11 @@ bool model_support_group_data_changed(const ModelObject& mo, const ModelObject& 
         k.emplace_back("support_group");
         return k;
     }();
+    // Modifier support groups: a modifier's label and values decide a group too (an unlabelled
+    // modifier's values are compared as well - cheap, and a re-run of the support step over
+    // inert keys changes nothing).
     return model_property_changed(mo, mo_new,
-        [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART; },
+        [](const ModelVolumeType t) { return t == ModelVolumeType::MODEL_PART || t == ModelVolumeType::PARAMETER_MODIFIER; },
         [](const ModelVolume &mv_old, const ModelVolume &mv_new) {
             for (const std::string &key : keys) {
                 const ConfigOption *a = mv_old.config.option(key);
