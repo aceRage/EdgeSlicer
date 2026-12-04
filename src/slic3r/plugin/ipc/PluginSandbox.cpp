@@ -27,7 +27,9 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <map>
 #include <mutex>
+#include <sstream>
 
 #include <wx/app.h>
 #include <wx/thread.h>
@@ -235,7 +237,8 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
     if (a.plugin_key != b.plugin_key || a.python_home != b.python_home || a.plugin_root != b.plugin_root || a.write_root != b.write_root ||
         a.data_dir != b.data_dir || a.allow_network != b.allow_network || a.allow_lan != b.allow_lan ||
         a.allow_localhost != b.allow_localhost || a.allow_exec != b.allow_exec ||
-        a.dev_seatbelt_probe != b.dev_seatbelt_probe)
+        a.dev_seatbelt_probe != b.dev_seatbelt_probe || a.shared_runtime_paths != b.shared_runtime_paths ||
+        a.shared_runtime_withdrawn != b.shared_runtime_withdrawn)
         return false;
     if (a.extra_paths.size() != b.extra_paths.size())
         return false;
@@ -443,6 +446,109 @@ bool sandbox_internet_at_start(const PluginPermissions& permissions)
 #endif
 }
 
+namespace {
+// Owner 2026-12-03 (option A): the secret-store narrowing costs about 40 path comparisons per grant
+// (weakly_canonical / equivalent / symlink checks), seconds per job on Windows, and ran for every
+// page message, script run and lifecycle batch. Its result is cached per plugin, keyed on every
+// input of the spec (plugin, version, entry and folder times, roots, data_dir, python home, every
+// grant with its flags, the network/exec flags, the secret store list) plus a generation that
+// trust.json saves and plugin install / update / remove / permission changes bump. No time limit;
+// never shared between plugins. A cached narrowing only ever holds entries that were checked.
+struct NarrowCacheEntry
+{
+    std::string              key;
+    std::vector<SandboxPath> extra_paths;
+    std::string              plugin_root;
+    std::string              write_root;
+};
+std::mutex                              g_narrow_mutex;
+std::map<std::string, NarrowCacheEntry> g_narrow_cache; // plugin_key -> its one entry
+std::atomic<std::uint64_t>              g_narrow_generation{1};
+std::atomic<bool>                       g_narrow_cache_enabled{true};
+std::atomic<std::uint64_t>              g_narrow_hits{0};
+std::atomic<std::uint64_t>              g_narrow_misses{0};
+
+std::string mtime_text(const std::string& path)
+{
+    if (path.empty())
+        return "-";
+    boost::system::error_code ec;
+    const std::time_t         t = boost::filesystem::last_write_time(path, ec);
+    return ec ? std::string("?") : std::to_string(static_cast<long long>(t));
+}
+
+std::string narrow_cache_key(const SandboxSpec& spec, const PluginDescriptor& descriptor)
+{
+    std::ostringstream k;
+    k << g_narrow_generation.load(std::memory_order_acquire) << '\n'
+      << spec.plugin_key << '\n'
+      << descriptor.version << '\n'
+      << descriptor.entry_path << '|' << mtime_text(descriptor.entry_path) << '\n'
+      << spec.plugin_root << '|' << mtime_text(spec.plugin_root) << '\n'
+      << spec.write_root << '\n'
+      << spec.data_dir << '\n'
+      << spec.python_home << '\n'
+      << spec.allow_network << spec.allow_lan << spec.lan_wanted << spec.allow_localhost << spec.localhost_wanted << spec.allow_exec
+      << '\n';
+    for (const SandboxPath& p : spec.extra_paths)
+        k << p.path << '|' << p.write << p.low_label << p.fail_closed_low << p.own_storage << '\n';
+    for (const boost::filesystem::path& secret : PluginAuditManager::secret_store_paths())
+        k << "secret|" << secret.string() << '\n';
+    return k.str();
+}
+
+void narrow_with_cache(SandboxSpec& spec, const PluginDescriptor& descriptor)
+{
+    const auto start = std::chrono::steady_clock::now();
+    if (spec.plugin_key.empty() || !g_narrow_cache_enabled.load(std::memory_order_acquire)) {
+        narrow_grants_around_secret_stores(spec);
+        return;
+    }
+    const std::string key = narrow_cache_key(spec, descriptor);
+    {
+        std::lock_guard<std::mutex> lock(g_narrow_mutex);
+        auto                        it = g_narrow_cache.find(spec.plugin_key);
+        if (it != g_narrow_cache.end() && it->second.key == key) {
+            spec.extra_paths = it->second.extra_paths;
+            spec.plugin_root = it->second.plugin_root;
+            spec.write_root  = it->second.write_root;
+            g_narrow_hits.fetch_add(1, std::memory_order_relaxed);
+            BOOST_LOG_TRIVIAL(info) << "plugin " << spec.plugin_key << ": sandbox spec cache hit ("
+                                    << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
+                                    << " ms)";
+            return;
+        }
+    }
+    narrow_grants_around_secret_stores(spec);
+    {
+        std::lock_guard<std::mutex> lock(g_narrow_mutex);
+        g_narrow_cache[spec.plugin_key] = NarrowCacheEntry{key, spec.extra_paths, spec.plugin_root, spec.write_root};
+    }
+    g_narrow_misses.fetch_add(1, std::memory_order_relaxed);
+    BOOST_LOG_TRIVIAL(info) << "plugin " << spec.plugin_key << ": sandbox spec cache miss, narrowed in "
+                            << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
+                            << " ms";
+}
+} // namespace
+
+void invalidate_sandbox_spec_cache()
+{
+    g_narrow_generation.fetch_add(1, std::memory_order_acq_rel);
+    std::lock_guard<std::mutex> lock(g_narrow_mutex);
+    g_narrow_cache.clear();
+}
+
+SandboxSpecCacheStats sandbox_spec_cache_stats()
+{
+    return {g_narrow_hits.load(std::memory_order_acquire), g_narrow_misses.load(std::memory_order_acquire)};
+}
+
+void set_sandbox_spec_cache_enabled_for_testing(bool enabled)
+{
+    g_narrow_cache_enabled.store(enabled, std::memory_order_release);
+    invalidate_sandbox_spec_cache();
+}
+
 SandboxSpec make_sandbox_spec(const std::string& plugin_key, const std::string& write_root)
 {
     PluginDescriptor  descriptor;
@@ -547,7 +653,23 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
             add_unique_path(spec.extra_paths, path, true, true, true);
         }
     }
-    narrow_grants_around_secret_stores(spec);
+    // Shared runtime trees (python, the helper folder, shared packages, resources): read-only for
+    // every plugin. Only those the narrowing kept whole count; one it dropped or split is withdrawn.
+    std::vector<std::string> shared_candidates;
+    for (const std::string& path : {helper_dir.string(), packages, resources})
+        if (!path.empty() && path_exists(path))
+            shared_candidates.push_back(path);
+    narrow_with_cache(spec, descriptor);
+    if (!spec.python_home.empty() && !PluginAuditManager::grant_reaches_secret_store(spec.python_home))
+        spec.shared_runtime_paths.push_back(spec.python_home);
+    for (const std::string& path : shared_candidates) {
+        const auto kept = std::find_if(spec.extra_paths.begin(), spec.extra_paths.end(),
+                                       [&](const SandboxPath& p) { return p.path == path && !p.write; });
+        if (kept != spec.extra_paths.end())
+            spec.shared_runtime_paths.push_back(path);
+        else
+            spec.shared_runtime_withdrawn.push_back(path);
+    }
     return spec;
 }
 
@@ -607,6 +729,59 @@ void narrow_grants_around_secret_stores(SandboxSpec& spec)
             BOOST_LOG_TRIVIAL(warning) << "Plugin sandbox: root dropped, it reaches an EdgeSlicer secret store: " << *root;
             root->clear();
         }
+}
+
+namespace {
+// Component-wise "child lies strictly inside parent", after lexical normalisation; on Windows
+// either slash and any letter case.
+std::vector<std::string> path_components_for_compare(const std::string& path)
+{
+    std::vector<std::string> out;
+    for (const auto& part : boost::filesystem::path(path).lexically_normal()) {
+        std::string s = part.string();
+        if (s.empty() || s == "." || s == "/" || s == "\\")
+            continue;
+#ifdef _WIN32
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+#endif
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+bool path_strictly_inside(const std::string& child, const std::string& parent)
+{
+    const auto c = path_components_for_compare(child);
+    const auto p = path_components_for_compare(parent);
+    if (p.empty() || c.size() <= p.size())
+        return false;
+    return std::equal(p.begin(), p.end(), c.begin());
+}
+} // namespace
+
+std::vector<std::string> nested_readonly_grants(const SandboxSpec& spec)
+{
+    std::vector<std::string> readonly;
+    if (!spec.python_home.empty())
+        readonly.push_back(spec.python_home);
+    if (!spec.plugin_root.empty())
+        readonly.push_back(spec.plugin_root);
+    for (const SandboxPath& extra : spec.extra_paths)
+        if (!extra.write && !extra.path.empty())
+            readonly.push_back(extra.path);
+    std::vector<std::string> outer;
+    for (const std::string& path : readonly) {
+        boost::system::error_code ec;
+        if (boost::filesystem::is_directory(path, ec) && !ec)
+            outer.push_back(path);
+    }
+    std::vector<std::string> nested;
+    for (const std::string& path : readonly) {
+        const bool inside = std::any_of(outer.begin(), outer.end(), [&](const std::string& root) { return path_strictly_inside(path, root); });
+        if (inside && std::find(nested.begin(), nested.end(), path) == nested.end())
+            nested.push_back(path);
+    }
+    return nested;
 }
 
 bool apply_os_sandbox(const SandboxSpec& spec, SandboxReport& report, std::string& error)

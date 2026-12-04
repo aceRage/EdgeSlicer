@@ -304,6 +304,7 @@ std::string PluginManager::check_registry_locked(const std::string& plugin_key, 
 
 void PluginManager::discover_plugins(bool async, bool clear)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     if (!initialize())
         return;
 
@@ -449,6 +450,7 @@ std::vector<PluginDescriptor> PluginManager::get_missing_plugin_descriptors() co
 
 void PluginManager::remove_missing_plugins(const std::vector<std::string>& plugin_keys)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     const std::unordered_set<std::string> requested(plugin_keys.begin(), plugin_keys.end());
 
     // The predicate is evaluated only while m_mutex is held by unload_and_erase_if(). Checking the
@@ -1286,6 +1288,7 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
 
 bool PluginManager::unload_plugin(const std::string& plugin_key)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     auto notify_unload_complete = [this, &plugin_key]() {
         if (!m_shutting_down.load(std::memory_order_acquire))
             run_on_unload_callbacks(plugin_key);
@@ -1431,6 +1434,7 @@ void PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool en
 
 void PluginManager::write_loaded_plugin_install_state(const std::string& plugin_key)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
     PluginDescriptor                          descriptor;
@@ -1456,6 +1460,7 @@ void PluginManager::write_loaded_plugin_install_state(const std::string& plugin_
 
 void PluginManager::mark_plugin_install_state_disabled(const std::string& plugin_key)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
     PluginDescriptor descriptor;
@@ -1487,6 +1492,7 @@ bool PluginManager::mutate_plugin_permissions(const std::string&              pl
                                               const PluginPermissionMutation& mutation,
                                               PluginPermissions*              applied)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
     if (plugin_key.empty()) {
@@ -1566,6 +1572,7 @@ bool PluginManager::mutate_plugin_permissions(const std::string&              pl
 
 void PluginManager::revoke_plugin_permissions(const std::string& plugin_key)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     std::lock_guard<std::mutex> state_lock(install_state_mutex());
 
     PluginDescriptor descriptor;
@@ -1773,6 +1780,7 @@ bool PluginManager::install_plugin(const boost::filesystem::path& filepath, std:
 
 bool PluginManager::install_plugin(const boost::filesystem::path& filepath, PluginDescriptor& plugin_descriptor, std::string& error)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     error.clear();
 
     std::string wait_error;
@@ -2185,6 +2193,7 @@ bool PluginManager::download_and_install_cloud_plugin(const std::string& plugin_
 
 bool PluginManager::update_cloud_plugin(const std::string& plugin_key, std::string& error, std::string version)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     error.clear();
 
     PluginDescriptor descriptor;

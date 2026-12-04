@@ -889,8 +889,13 @@ private:
     float   side_scrape_z_floor(float *above_base = nullptr) const;
     // Records a wall or brim loop the current layer printed (tower-local polygon) for the scrape geometry.
     void    record_scrape_wall(const Polygon &wall);
-    // The brim chamfer loops the tower prints on plan layer `layer` (finish_layer_new()'s rule).
-    int     brim_chamfer_loops_num(size_t layer) const;
+    // The brim chamfer loops the tower prints on plan layer `layer` (finish_layer_new()'s rule), spaced at line_width
+    // (Bambu Studio 2.9.1 brim_chamfer_loops_num(..., line_width)): the width the loops are laid at. 0: the width the
+    // layer's wall was laid at when it is known (brim_line_width_at()), else the structure width m_perimeter_width.
+    int     brim_chamfer_loops_num(size_t layer, float line_width = 0.f) const;
+    // Mixed nozzle diameters: the line width finish_layer_new() laid a plan layer's wall and brim loops at (the nozzle
+    // that printed it), or m_perimeter_width for a layer not laid yet and on every single-diameter tower.
+    float   brim_line_width_at(size_t layer) const;
     // PR-C: the outer wall's slab on a plan layer (the layer's own height without merged slabs).
     float   wall_slab_height_at(size_t layer) const;
     // First layer with the scrape on (Bambu Studio finish_layer_new()): loops fill what the outer wall encloses beside
@@ -967,6 +972,8 @@ private:
     std::vector<int>                            m_wall_filament;
     std::vector<float>                          m_wall_slab_height;
     std::vector<char>                           m_wall_reserved;
+    // Mixed nozzle diameters: the line width each plan layer's wall and brim loops were laid at (0: not laid yet).
+    std::vector<float>                          m_brim_line_width;
 
     struct MergeLadderGroup
     {

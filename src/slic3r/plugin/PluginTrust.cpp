@@ -1,4 +1,5 @@
 #include "PluginTrust.hpp"
+#include "ipc/PluginSandbox.hpp"
 
 #include "PluginAuditManager.hpp"
 #include "PluginFsUtils.hpp"
@@ -817,6 +818,7 @@ TrustStore load_trust_store()
 
 bool save_trust_store(const TrustStore& store, std::string& error)
 {
+    const plugin_ipc::ScopedSandboxSpecInvalidation sandbox_spec_invalidation; // after the change (PluginSandbox.hpp)
     error.clear();
     if (store.user_file_corrupt) {
         error = "trust.json is corrupt; reset it before saving";

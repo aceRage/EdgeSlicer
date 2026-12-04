@@ -234,8 +234,9 @@ pp::BindResult bind_on_ui(const pp::BindRequest& r)
         if (l.collection.get_edited_preset().name != target)
             throw std::runtime_error("the edited " + std::string(pp::category_name(r.category)) + " preset is \"" +
                                      l.collection.get_edited_preset().name + "\", not \"" + target + "\"");
+        // Tab::select_preset already told the plater (load_current_preset -> update()), as for a
+        // pick in the dropdown.
         out.selection_changed = true;
-        l.plater.on_config_change(l.bundle.full_config());
     }
 
     if (r.category == pp::Category::Filament && r.slot_number > 0) {
@@ -294,10 +295,13 @@ pp::ApplyResult apply_on_ui(const pp::ApplyRequest& r)
     const Preset&      edited  = l.collection.get_edited_preset();
     out.changed                = int(edited.config.diff(r.delta).size());
     // One load_config(): only the changed keys are written, each changed row shows its revert
-    // arrow, ConfigManipulation's toggles run once (update()), and the plater gets the new config.
+    // arrow, ConfigManipulation's toggles run once, and Tab::update() hands the tab's config to the
+    // plater (MainFrame::on_config_changed), exactly as a user edit does. No update_visibility()
+    // (a pass over every page plus a page-tree rebuild and layout) and no second
+    // on_config_change(full_config()): both were per commit and made writes slow (owner
+    // 2026-12-03). The Bambu settings view reveals newly changed rows itself
+    // (update_changed_ui -> update_view_exceptions).
     l.tab.load_config(r.delta);
-    l.tab.update_visibility();
-    l.plater.on_config_change(l.bundle.full_config());
     out.dirty = l.collection.get_edited_preset().is_dirty;
     if (r.category == pp::Category::Filament)
         for (size_t i = 0; i < l.bundle.filament_presets.size(); ++i) {
@@ -429,6 +433,31 @@ public:
             error = ex.what();
             return false;
         }
+    }
+
+    pp::ApplyResult validate_and_apply(pp::ApplyRequest& request, const Validator& validate) override
+    {
+        pp::ApplyResult failed;
+        try {
+            // One trip to the UI thread for the whole commit: target check, validation against the
+            // edited preset in place (no copy), apply.
+            pp::ApplyRequest work = request;
+            auto             done = plugin_host::run_on_ui_blocking([work, validate]() mutable {
+                Live l = live(work.category);
+                check_target(l, work);
+                pp::ApplyResult out;
+                if (!validate(l.collection.get_edited_preset().config, work, out.error)) {
+                    out.invalid = true;
+                    return std::make_pair(out, work);
+                }
+                return std::make_pair(apply_on_ui(work), work);
+            });
+            request = std::move(done.second);
+            return done.first;
+        } catch (const std::exception& ex) {
+            failed.error = ex.what();
+        }
+        return failed;
     }
 
     pp::ApplyResult apply(const pp::ApplyRequest& request) override

@@ -7,10 +7,12 @@
 
 #include "plugin_test_utils.hpp"
 
+#include <libslic3r/LifecycleEvents.hpp>
 #include <slic3r/plugin/HostedPluginImport.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
+#include <slic3r/plugin/host/PluginPages.hpp>
 #include <slic3r/plugin/ipc/PluginHostClient.hpp>
 #include <slic3r/plugin/ipc/PluginHostProcess.hpp>
 #include <slic3r/plugin/ipc/PluginHostRpc.hpp>
@@ -18,7 +20,13 @@
 
 #include <boost/filesystem.hpp>
 
+#include <boost/log/trivial.hpp>
+
 #include <chrono>
+#include <functional>
+#include <map>
+#include <memory>
+#include <vector>
 #include <condition_variable>
 #include <fstream>
 #include <mutex>
@@ -305,7 +313,7 @@ std::string parked_plugin_source(const std::string& name, const std::string& cap
 # name = ")PY" + name + R"PY("
 # type = "script"
 # ///
-import os, orca
+import os, time, orca
 
 RUNS = 0
 
@@ -317,13 +325,78 @@ def try_write():
     except Exception as e:
         return type(e).__name__
 
+def _why(e):
+    # Exception type and a short message, without the field separator.
+    text = (type(e).__name__ + ":" + str(e)).replace("|", "/")
+    return text[:160]
+
+def _timed(fn):
+    start = time.monotonic()
+    try:
+        out = fn()
+    except BaseException as e:
+        out = "raised " + _why(e)
+    return out, int((time.monotonic() - start) * 1000)
+
+def try_shared():
+    # The shared runtime trees (python here): readable, never writable (owner 2026-12-04, proposal C).
+    # The helper's os module is frozen (no os.__file__, job 2774); json is a package in the
+    # standard library folder of the bundled python.
+    def lib_dir():
+        import json
+        return os.path.dirname(os.path.dirname(json.__file__))
+    def read():
+        try:
+            os.listdir(lib_dir())
+            return "ok"
+        except BaseException as e:
+            return _why(e)
+    def write():
+        try:
+            base = lib_dir()
+        except BaseException as e:
+            return "nobase " + _why(e)
+        probe = os.path.join(base, "edge_shared_write_probe_%d.tmp" % os.getpid())
+        try:
+            with open(probe, "w", encoding="utf-8") as f:
+                f.write("x")
+        except BaseException as e:
+            return _why(e)
+        try:
+            os.remove(probe)
+        except BaseException:
+            pass
+        return "ok"
+    return _timed(read), _timed(write)
+
+def try_peer():
+    # Another plugin's storage file, when the test names one in peer.txt: never readable.
+    def peer():
+        note = os.path.join(orca.host.plugin.storage(), "peer.txt")
+        try:
+            with open(note, encoding="utf-8") as f:
+                target = f.read().strip()
+        except BaseException:
+            return "none"
+        try:
+            with open(target, encoding="utf-8") as f:
+                f.read()
+            return "ok"
+        except BaseException as e:
+            return _why(e)
+    return _timed(peer)
+
 class Probe(orca.script.ScriptPluginCapabilityBase):
     def get_name(self):
         return ")PY" + cap + R"PY("
     def execute(self):
         global RUNS
         RUNS += 1
-        return orca.ExecutionResult.success("pid=%d|runs=%d|write=%s" % (os.getpid(), RUNS, try_write()))
+        pid = os.getpid()
+        (sread, sread_ms), (swrite, swrite_ms) = try_shared()
+        peer, peer_ms = try_peer()
+        return orca.ExecutionResult.success("pid=%d|runs=%d|write=%s|sread=%s|swrite=%s|peer=%s|ms=%d/%d/%d" %
+                                            (pid, RUNS, try_write(), sread, swrite, peer, sread_ms, swrite_ms, peer_ms))
 
 @orca.plugin
 class Pkg(orca.base):
@@ -340,7 +413,7 @@ struct ScopedWindowedPlugin
 } // namespace
 
 TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when another plugin runs",
-          "[PluginUiBridge][PluginIpc][Python][spawn]")
+          "[PluginUiBridge][PluginIpc][Python][spawn][sandbox_e2e]")
 {
     // Owner hand test 2026-12-01: slicing with a pipeline plugin closed the Dock Panel Demo panel,
     // because the slice's plugin took the only helper and the panel's helper was stopped.
@@ -363,10 +436,21 @@ TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when a
     PluginHostClient::reset_spawn_count_for_testing();
     {
         ScopedWindowedPlugin windowed("UiParked_A");
-        const std::string a1 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
-        const std::string b1 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+        // The whole outcome: a failed run carries its reason in ScriptCompletion::error, not the message.
+        auto outcome = [&](const char* tag, const std::string& key, const std::string& cap) {
+            const ScriptCompletion c = run_probe(manager, key, cap);
+            BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe " << tag << ": status=" << static_cast<int>(c.result.status)
+                                       << " cancelled=" << c.cancelled << " error=[" << c.error << "] message=[" << c.result.message << "]";
+            return c.result.message;
+        };
+        const std::string a1 = outcome("a1", "UiParked_A", "ParkProbeA");
+        const std::string b1 = outcome("b1", "UiParked_B", "ParkProbeB");
         const std::string a2 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
         const std::string b2 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+        INFO("a1: " << a1);
+        INFO("b1: " << b1);
+        CHECK(field(a1, "swrite").rfind("ok", 0) != 0);
+        CHECK(field(b1, "swrite").rfind("ok", 0) != 0);
         REQUIRE_FALSE(field(a1, "pid").empty());
         CHECK(field(a1, "pid") != field(b1, "pid"));
         // A kept its helper and its Python state across B's run...
@@ -386,4 +470,276 @@ TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when a
     CHECK(field(b3, "runs") == "3");
     manager.unload_plugin("UiParked_A");
     manager.unload_plugin("UiParked_B");
+}
+
+namespace {
+struct ScopedPageView
+{
+    int token = 0;
+    explicit ScopedPageView(const std::string& plugin_key)
+    {
+        PluginCapabilityId id;
+        id.type       = PluginCapabilityType::Pages;
+        id.name       = "Tab";
+        id.plugin_key = plugin_key;
+        token         = plugin_pages::register_view(id, plugin_pages::PageViewCallbacks{});
+    }
+    void close()
+    {
+        if (token != 0)
+            plugin_pages::unregister_view(token);
+        token = 0;
+    }
+    ~ScopedPageView() { close(); }
+};
+
+long long timed_ms(const std::function<void()>& fn)
+{
+    const auto start = std::chrono::steady_clock::now();
+    fn();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+}
+} // namespace
+
+TEST_CASE("UI bridge: a plugin with an open page tab keeps its helper warm; a closed tab makes it evictable again",
+          "[PluginUiBridge][PluginIpc][Python][spawn][slow]")
+{
+    // Owner decision 2026-12-03 (preset writes felt slow): a plugin whose page tab is open is never
+    // stopped for another plugin (four tabs here, one more than the parked cap), lifecycle-only
+    // plugins included, so a click on its page does not start and import it again.
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-ui-tabwarm");
+    const std::vector<std::string> tabs = {"UiTab_1", "UiTab_2", "UiTab_3", "UiTab_4"};
+    for (const std::string& key : tabs)
+        write_plugin(data_dir_guard, key, parked_plugin_source(key, key + "Probe"));
+    write_plugin(data_dir_guard, "UiTab_Other", parked_plugin_source("UiTab Other", "OtherProbe"));
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    for (const std::string& key : tabs)
+        REQUIRE(load_and_wait(manager, key, error));
+    REQUIRE(load_and_wait(manager, "UiTab_Other", error));
+    const std::string& first = tabs.front();
+
+    // Before (no tab open): another plugin's run stops the first one's helper; its next call starts
+    // and imports it again.
+    run_probe(manager, first, first + "Probe");
+    run_probe(manager, "UiTab_Other", "OtherProbe");
+    std::string     cold_msg;
+    const long long cold_ms = timed_ms([&] { cold_msg = run_probe(manager, first, first + "Probe").result.message; });
+    CHECK(field(cold_msg, "runs") == "1");
+
+    // After: with their tabs open, every tab plugin keeps its helper and Python state across the
+    // others' runs.
+    std::vector<std::unique_ptr<ScopedPageView>> views;
+    std::map<std::string, std::string>           pid, write;
+    for (const std::string& key : tabs) {
+        views.push_back(std::make_unique<ScopedPageView>(key));
+        const std::string msg = run_probe(manager, key, key + "Probe").result.message;
+        pid[key]              = field(msg, "pid");
+        write[key]            = field(msg, "write");
+    }
+    PluginHostClient::reset_spawn_count_for_testing();
+    run_probe(manager, "UiTab_Other", "OtherProbe");
+    std::string     warm_msg;
+    const long long warm_ms = timed_ms([&] { warm_msg = run_probe(manager, first, first + "Probe").result.message; });
+    CHECK(field(warm_msg, "pid") == pid[first]);
+    CHECK(field(warm_msg, "write") == write[first]); // its folder grants came back
+    for (const std::string& key : tabs) {
+        run_probe(manager, "UiTab_Other", "OtherProbe");
+        const std::string msg = run_probe(manager, key, key + "Probe").result.message;
+        CHECK(field(msg, "pid") == pid[key]);
+    }
+    CHECK(PluginHostClient::spawn_count() <= 1); // at most the other plugin's own helper
+    run_probe(manager, first, first + "Probe");
+    const long long   same_ms = timed_ms([&] { run_probe(manager, first, first + "Probe"); });
+    BOOST_LOG_TRIVIAL(warning) << "tab helper timing: call after eviction " << cold_ms << " ms, after another plugin ran (tab open) "
+                               << warm_ms << " ms, repeat call " << same_ms << " ms";
+    CHECK(warm_ms < cold_ms);
+
+    // Closed tabs: back to normal eviction (one plain helper at a time).
+    for (auto& view : views)
+        view->close();
+    run_probe(manager, "UiTab_Other", "OtherProbe");
+    const std::string after_close = run_probe(manager, first, first + "Probe").result.message;
+    CHECK(field(after_close, "pid") != pid[first]);
+    CHECK(field(after_close, "runs") == "1");
+
+    for (const std::string& key : tabs)
+        manager.unload_plugin(key);
+    manager.unload_plugin("UiTab_Other");
+}
+
+namespace {
+// A plugin with a Script capability `cap` whose lifecycle listener appends each event's ctx.name
+// to events.log in its storage folder (spoolman_filaments and edge_event_logger in the owner's run).
+std::string listener_plugin_source(const std::string& name, const std::string& cap)
+{
+    return R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = ")PY" + name + R"PY("
+# type = "script"
+# ///
+import os, orca
+
+class Listen(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return ")PY" + cap + R"PY("
+    def execute(self):
+        return orca.ExecutionResult.success("pid=%d" % os.getpid())
+    def on_lifecycle_event(self, event, ctx):
+        with open(os.path.join(orca.host.plugin.storage(), "events.log"), "a", encoding="utf-8") as f:
+            f.write(ctx.name + "\n")
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Listen)
+)PY";
+}
+
+bool events_log_has(PluginManager& manager, const std::string& plugin_key, const std::string& name)
+{
+    std::ifstream in((boost::filesystem::path(manager.get_storage_dir(plugin_key)) / "events.log").string());
+    std::string   line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line == name)
+            return true;
+    }
+    return false;
+}
+
+std::uint64_t helper_switches() { return PluginHostClient::regrant_count() + PluginHostClient::spawn_count(); }
+
+struct EventDeferReset
+{
+    ~EventDeferReset() { PluginHostClient::set_event_defer_ms_for_testing(1500); }
+};
+} // namespace
+
+TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks stop, then the tab helper gets its grants back",
+          "[PluginUiBridge][PluginIpc][Python][spawn][slow][sandbox_e2e]")
+{
+    // Owner hand test 2026-12-04 (#1335): each preset write on the Preset Write Demo page fired
+    // PresetSelected, so the next click queued behind a grant switch to spoolman_filaments, a helper
+    // start for edge_event_logger and a switch back: two or three Windows grant sessions per click.
+    // This plays that path: a page tab plugin, a listener and a lifecycle-only logger, one event per click.
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-ui-clickburst");
+    write_plugin(data_dir_guard, "UiClick_Tab", parked_plugin_source("UiClick Tab", "ClickTabProbe"));
+    write_plugin(data_dir_guard, "UiClick_Listen", listener_plugin_source("UiClick Listen", "ClickListenProbe"));
+    write_plugin(data_dir_guard, "UiClick_Log", listener_plugin_source("UiClick Log", "ClickLogProbe"));
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "UiClick_Tab", error));
+    REQUIRE(load_and_wait(manager, "UiClick_Listen", error));
+    REQUIRE(load_and_wait(manager, "UiClick_Log", error));
+    PluginHostClient& client = PluginHostClient::instance();
+    REQUIRE(client.wait_lifecycle_events_idle_for_testing(std::chrono::seconds(90)));
+
+    // The tab plugin is pointed at a file in the listener's storage: it must never read it.
+    {
+        const boost::filesystem::path secret = boost::filesystem::path(manager.get_storage_dir("UiClick_Listen")) / "secret.txt";
+        boost::filesystem::create_directories(secret.parent_path());
+        std::ofstream secret_out(secret.string());
+        secret_out << "listener only";
+        secret_out.close();
+        boost::filesystem::create_directories(manager.get_storage_dir("UiClick_Tab"));
+        std::ofstream peer_out((boost::filesystem::path(manager.get_storage_dir("UiClick_Tab")) / "peer.txt").string());
+        peer_out << secret.string();
+    }
+    ScopedPageView  view("UiClick_Tab");
+    EventDeferReset defer_reset;
+    auto click = [&](const std::string& name) {
+        const ScriptCompletion c = run_probe(manager, "UiClick_Tab", "ClickTabProbe");
+        if (!c.error.empty())
+            BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe click error=[" << c.error << "]";
+        const std::string msg = c.result.message;
+        LifecycleEventContext ctx;
+        ctx.name = name;
+        fire_lifecycle_event(LifecycleEvent::PresetSelected, ctx);
+        return msg;
+    };
+    constexpr int k_clicks = 4;
+
+    // Before: events go out as soon as they are posted, so every click after the first waits for
+    // the listeners' helpers and then for its own grants to come back.
+    PluginHostClient::set_event_defer_ms_for_testing(0);
+    click("warm");
+    REQUIRE(client.wait_lifecycle_events_idle_for_testing(std::chrono::seconds(90)));
+    std::uint64_t before_switches = helper_switches();
+    long long     before_ms       = 0;
+    for (int i = 0; i < k_clicks; ++i)
+        before_ms += timed_ms([&] { click("before-" + std::to_string(i)); });
+    REQUIRE(client.wait_lifecycle_events_idle_for_testing(std::chrono::seconds(90)));
+    before_switches = helper_switches() - before_switches;
+    CHECK(before_switches >= std::uint64_t(2 * (k_clicks - 1)));
+
+    // After: the events wait while the page is being clicked; no click pays a switch.
+    PluginHostClient::set_event_defer_ms_for_testing(1500);
+    click("settle"); // the tab plugin's grants back after the events above
+    std::string   first_pid, first_write;
+    std::uint64_t after_switches = helper_switches();
+    long long     after_ms       = 0;
+    for (int i = 0; i < k_clicks; ++i) {
+        std::string msg;
+        after_ms += timed_ms([&] { msg = click("after-" + std::to_string(i)); });
+        INFO("click: " << msg);
+        BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe click " << i << ": " << msg;
+        if (first_pid.empty()) {
+            first_pid   = field(msg, "pid");
+            first_write = field(msg, "write");
+        }
+        CHECK(field(msg, "pid") == first_pid);
+        CHECK(field(msg, "sread") == "ok");
+        CHECK(field(msg, "swrite").rfind("ok", 0) != 0);
+        CHECK(field(msg, "peer").rfind("ok", 0) != 0);
+        CHECK(field(msg, "peer") != "none");
+    }
+    CHECK(helper_switches() - after_switches == 0);
+    CHECK(client.pending_lifecycle_events("UiClick_Listen") > 0);
+
+    // The events still all arrive, in one batch per plugin once the clicks stop...
+    REQUIRE(client.wait_lifecycle_events_idle_for_testing(std::chrono::seconds(90)));
+    for (int i = 0; i < k_clicks; ++i) {
+        CHECK(events_log_has(manager, "UiClick_Listen", "after-" + std::to_string(i)));
+        CHECK(events_log_has(manager, "UiClick_Log", "after-" + std::to_string(i)));
+    }
+    // ...and the tab helper then gets its grants back while idle, so the next click does not wait.
+    const std::uint64_t after_events = PluginHostClient::regrant_count();
+    const auto          deadline     = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (PluginHostClient::regrant_count() == after_events && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(PluginHostClient::regrant_count() > after_events);
+    const std::uint64_t before_next = helper_switches();
+    std::string         next_msg;
+    const long long     next_ms = timed_ms([&] { next_msg = run_probe(manager, "UiClick_Tab", "ClickTabProbe").result.message; });
+    CHECK(helper_switches() == before_next);
+    CHECK(field(next_msg, "pid") == first_pid);
+    CHECK(field(next_msg, "write") == first_write); // its folder grants are back
+
+    BOOST_LOG_TRIVIAL(warning) << "click burst timing: " << k_clicks << " clicks with an event each, before " << before_ms << " ms ("
+                               << before_switches << " helper switches), after " << after_ms << " ms (0 switches); click after the events ran "
+                               << next_ms << " ms";
+    view.close();
+    manager.unload_plugin("UiClick_Tab");
+    manager.unload_plugin("UiClick_Listen");
+    manager.unload_plugin("UiClick_Log");
 }

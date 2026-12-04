@@ -447,8 +447,29 @@ PresetOutcome run_preset_call(const PresetCall& call)
     if (access == plugin_trust::LanAccess::Denied)
         return refuse("preset changes are turned off for this plugin; allow them again from its card in Home > Plugins");
 
+    // Per-stage time, logged with every write (owner 2026-12-03: "taking more than a few seconds").
+    using clock           = std::chrono::steady_clock;
+    const auto started    = clock::now();
+    auto       stage_from = started;
+    std::string stages;
+    auto stage = [&](const char* name) {
+        const auto now = clock::now();
+        stages += std::string(stages.empty() ? "" : ", ") + name + " " +
+                  std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now - stage_from).count()) + " ms";
+        stage_from = now;
+    };
+    auto log_time = [&](const char* what) {
+        const long long total = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - started).count();
+        if (total >= k_slow_call_ms)
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << call.plugin_key << ": slow preset " << what << ", " << total << " ms (" << stages << ")";
+        else
+            BOOST_LOG_TRIVIAL(info) << "plugin " << call.plugin_key << ": preset " << what << " in " << total << " ms (" << stages << ")";
+    };
+
     PresetUi& ui = current_ui();
-    if (!ui.window_shown())
+    const bool shown = ui.window_shown();
+    stage("window check");
+    if (!shown)
         return refuse("EdgeSlicer has no window to change presets in (it runs without its GUI)");
 
     std::string rate_reason;
@@ -485,6 +506,7 @@ PresetOutcome run_preset_call(const PresetCall& call)
             q.switch_to   = bind.preset_name;
             q.values      = values;
             const WriteAnswer answer = ui.ask(q);
+            stage("question");
             remember_answer(call.plugin_key, call.plugin_version, answer.allow);
             if (!answer.allow) {
                 BOOST_LOG_TRIVIAL(info) << "plugin " << call.plugin_key << ": the user did not allow a " << category_name(category) << " preset change";
@@ -500,6 +522,8 @@ PresetOutcome run_preset_call(const PresetCall& call)
 
     if (is_begin) {
         const BindResult r = ui.bind(bind);
+        stage("bind");
+        log_time("begin_update");
         if (!r.ok)
             return failed(r.error.empty() ? std::string("the preset could not be selected") : r.error);
         out.ok    = true;
@@ -514,14 +538,15 @@ PresetOutcome run_preset_call(const PresetCall& call)
         return out;
     }
 
-    DynamicPrintConfig edited;
-    std::string        error;
-    if (!ui.edited_config(apply, edited, error))
-        return failed(error.empty() ? std::string("the target preset is not edited any more; nothing was applied") : error);
-    if (!validate_values(edited, values, apply.delta, error))
-        return invalid(error + "; nothing was applied");
-
-    const ApplyResult r = ui.apply(apply);
+    // Target check, validation and apply in one trip to the UI thread.
+    const ApplyResult r = ui.validate_and_apply(
+        apply, [values](const DynamicPrintConfig& edited, ApplyRequest& request, std::string& error) {
+            return validate_values(edited, values, request.delta, error);
+        });
+    stage("apply");
+    log_time("commit");
+    if (!r.ok && r.invalid)
+        return invalid((r.error.empty() ? std::string("invalid settings") : r.error) + "; nothing was applied");
     if (!r.ok)
         return failed((r.error.empty() ? std::string("the settings could not be applied") : r.error));
     ui.notify(call.plugin_name.empty() ? call.plugin_key : call.plugin_name, apply, r);
