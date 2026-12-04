@@ -1975,50 +1975,116 @@ bool fill_nozzle_region_values(DynamicPrintConfig &config, const std::vector<con
     return !keys.empty();
 }
 
+namespace {
+// The filament of each region role, as PrintRegion::extruder() resolves it (stamp_nozzle_line_widths).
+// stamp_nozzle_region_values() and restamp_painted_nozzle_region_values() both read it, so they never disagree.
+struct RegionRoleFilaments
+{
+    int wall, sparse, solid, top, bottom, ironing;
+
+    explicit RegionRoleFilaments(const PrintRegionConfig &c)
+    {
+        wall   = c.wall_filament.value;
+        sparse = c.sparse_infill_filament.value;
+        solid  = std::abs(c.sparse_infill_density.value - 100.) < EPSILON ? sparse : c.solid_infill_filament.value;
+        // EdgeSlicer surface filaments (0 = the outer wall's), as top_surface_filament_1based() resolves them.
+        const int outer = c.outer_wall_filament.value > 0 ? c.outer_wall_filament.value : wall;
+        top    = c.top_surface_filament.value > 0 ? c.top_surface_filament.value : outer;
+        bottom = c.bottom_surface_filament.value > 0 ? c.bottom_surface_filament.value : outer;
+        // Ironing: its own filament, else the top surface's (the surface it irons in every mode but "All solid layers").
+        ironing = c.ironing_filament.value > 0 ? c.ironing_filament.value : top;
+    }
+    std::initializer_list<int> all() const { return { wall, sparse, solid, top, bottom, ironing }; }
+    int of(RegionRole role) const
+    {
+        return role == RegionRole::Wall          ? wall :
+               role == RegionRole::Sparse        ? sparse :
+               role == RegionRole::TopSurface    ? top :
+               role == RegionRole::BottomSurface ? bottom :
+               role == RegionRole::Ironing       ? ironing :
+                                                   solid;
+    }
+};
+
+// The parsed nozzle_region_values entry of each filament (1-based), parsed once.
+class RegionValueEntries
+{
+public:
+    explicit RegionValueEntries(const std::vector<std::string> &entries) : m_entries(entries) {}
+    const DynamicPrintConfig *of(int filament)
+    {
+        if (filament < 1 || size_t(filament) > m_entries.size())
+            return nullptr;
+        auto it = m_parsed.find(filament);
+        if (it == m_parsed.end()) {
+            DynamicPrintConfig values;
+            parse_option_lines(m_entries[size_t(filament - 1)], values, [](const std::string &key) { return is_nozzle_region_option(key); });
+            it = m_parsed.emplace(filament, std::move(values)).first;
+        }
+        return &it->second;
+    }
+
+private:
+    const std::vector<std::string>   &m_entries;
+    std::map<int, DynamicPrintConfig> m_parsed;
+};
+} // namespace
+
 void stamp_nozzle_region_values(PrintRegionConfig &c)
 {
     const std::vector<std::string> &entries = c.nozzle_region_values.values;
     if (entries.empty())
         return;
-    // The filament of each role, as PrintRegion::extruder() resolves it (stamp_nozzle_line_widths).
-    const int wall   = c.wall_filament.value;
-    const int sparse = c.sparse_infill_filament.value;
-    const int solid  = std::abs(c.sparse_infill_density.value - 100.) < EPSILON ? sparse : c.solid_infill_filament.value;
-    // EdgeSlicer surface filaments (0 = the outer wall's), as top_surface_filament_1based() resolves them.
-    const int outer  = c.outer_wall_filament.value > 0 ? c.outer_wall_filament.value : wall;
-    const int top    = c.top_surface_filament.value > 0 ? c.top_surface_filament.value : outer;
-    const int bottom = c.bottom_surface_filament.value > 0 ? c.bottom_surface_filament.value : outer;
-    // Ironing: its own filament, else the top surface's (the surface it irons in every mode but "All solid layers").
-    const int ironing = c.ironing_filament.value > 0 ? c.ironing_filament.value : top;
-    std::map<int, DynamicPrintConfig> parsed;
-    auto values_of = [&](int filament) -> const DynamicPrintConfig * {
-        if (filament < 1 || size_t(filament) > entries.size())
-            return nullptr;
-        auto it = parsed.find(filament);
-        if (it == parsed.end()) {
-            DynamicPrintConfig values;
-            parse_option_lines(entries[size_t(filament - 1)], values, [](const std::string &key) { return is_nozzle_region_option(key); });
-            it = parsed.emplace(filament, std::move(values)).first;
-        }
-        return &it->second;
-    };
+    const RegionRoleFilaments roles(c);
+    RegionValueEntries        values_of(entries);
     std::set<std::string> keys;
-    for (int f : { wall, sparse, solid, top, bottom, ironing })
-        if (const DynamicPrintConfig *values = values_of(f))
+    for (int f : roles.all())
+        if (const DynamicPrintConfig *values = values_of.of(f))
             for (const std::string &key : values->keys())
                 keys.insert(key);
     for (const std::string &key : keys) {
-        const RegionRole          role   = region_key_role(key);
-        const DynamicPrintConfig *values = values_of(role == RegionRole::Wall          ? wall :
-                                                     role == RegionRole::Sparse        ? sparse :
-                                                     role == RegionRole::TopSurface    ? top :
-                                                     role == RegionRole::BottomSurface ? bottom :
-                                                     role == RegionRole::Ironing       ? ironing :
-                                                                                         solid);
+        const DynamicPrintConfig *values = values_of.of(roles.of(region_key_role(key)));
         ConfigOption             *dst    = c.option(key);
         if (values == nullptr || dst == nullptr)
             continue;
         if (const ConfigOption *src = values->option(key); src != nullptr && src->type() == dst->type())
+            dst->set(src);
+    }
+}
+
+void restamp_painted_nozzle_region_values(PrintRegionConfig &painted, const PrintRegionConfig &parent)
+{
+    const std::vector<std::string> &entries = painted.nozzle_region_values.values;
+    if (entries.empty() || entries != parent.nozzle_region_values.values)
+        return;
+    // Both role lists are read before anything is stamped, as stamp_nozzle_region_values() does.
+    const RegionRoleFilaments before(parent);
+    const RegionRoleFilaments after(painted);
+    RegionValueEntries        values_of(entries);
+    std::set<std::string>     keys;
+    for (int f : after.all())
+        if (const DynamicPrintConfig *values = values_of.of(f))
+            for (const std::string &key : values->keys())
+                keys.insert(key);
+    for (const std::string &key : keys) {
+        const RegionRole role = region_key_role(key);
+        const int        from = before.of(role);
+        const int        to   = after.of(role);
+        if (from == to)
+            continue;
+        // Only a value the parent's tool process gave it follows the paint to the new filament's tool. A value set on the
+        // object, part, modifier or layer range (region_config_from_model_volume() puts those back over the stamp) differs
+        // from the parent filament's entry, and it still wins.
+        const DynamicPrintConfig *stamped = values_of.of(from);
+        const DynamicPrintConfig *target  = values_of.of(to);
+        const ConfigOption       *was     = parent.option(key);
+        ConfigOption             *dst     = painted.option(key);
+        if (stamped == nullptr || target == nullptr || was == nullptr || dst == nullptr)
+            continue;
+        const ConfigOption *stamped_value = stamped->option(key);
+        if (stamped_value == nullptr || stamped_value->type() != was->type() || !(*stamped_value == *was))
+            continue;
+        if (const ConfigOption *src = target->option(key); src != nullptr && src->type() == dst->type())
             dst->set(src);
     }
 }
