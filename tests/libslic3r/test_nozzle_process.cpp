@@ -1253,6 +1253,7 @@ struct BedSliceOptions
     int    support_filament { -1 };    // floating_coarse: the support (and interface) filament, -1 = filament 1
     std::string support_style;         // support_style when set (tree_hybrid runs TreeSupport.cpp)
     std::string support_widths;        // nozzle_support_line_width when set (a per-nozzle process), one per filament
+    double overhang_z { 1. };          // low_overhang: where the higher block starts
 };
 
 // H2D 0.8 (filament 1, left map slot 1) + 0.2 (filament 2) at the 0.2's 0.10 process. A 20 mm block on filament 1; on top of
@@ -1374,7 +1375,7 @@ BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
             place(low, -30., 0., 0.2);
             ModelVolume *high = object->add_volume(block(10.f, 10.f, 2.f));
             high->config.set("extruder", 1);
-            place(high, -30., 25., 1.);
+            place(high, -30., 25., opt.overhang_z);
         }
         finish(object, 150., 150.);
         if (opt.separate_objects)
@@ -2213,15 +2214,23 @@ struct SupportLines
 };
 // The tool's support moves from layer 2 up (layer 1 is the first layer, with its own width), and the line pitch on its
 // support layer with the most long base lines.
-SupportLines support_lines(const std::string &gcode, int tool, const std::string &feature = "Support")
+SupportLines support_lines(const std::string &gcode, int tool, const std::string &feature = "Support", double min_height = 0.)
 {
     SupportLines out;
     const std::vector<SlabMove> moves = slab_moves(gcode);
     std::map<int, std::vector<double>> xs, ys;   // layer -> the coordinate across long lines along Y / along X
     std::map<int, double> heights;
+    // The tool's first layer on the bed (layer 1, or its bed slab) prints with first layer settings: skipped.
+    int bed_layer = -1;
+    for (const SlabMove &mv : moves)
+        if (mv.tool == tool) { bed_layer = mv.layer; break; }
     for (size_t i = 1; i < moves.size(); ++ i) {
         const SlabMove &mv = moves[i], &prev = moves[i - 1];
-        if (mv.tool != tool || mv.tower || mv.feature != feature || mv.layer < 1)
+        if (mv.tool != tool || mv.tower || mv.feature != feature || mv.layer <= bed_layer)
+            continue;
+        // Interfaces right under an object keep the layer height of what they carry; only slabs (thicker than the
+        // 0.2's 0.1 mm layers) are pinned to the 0.8.
+        if (min_height > 0. && mv.height < min_height)
             continue;
         ++ out.widths[std::round(mv.width * 1000.) / 1000.];
         if (prev.layer != mv.layer || prev.tool != tool || prev.tower)
@@ -2256,65 +2265,63 @@ SupportLines support_lines(const std::string &gcode, int tool, const std::string
 
 TEST_CASE("Support the 0.8 prints from layer 2 up takes the 0.8's width and line pitch", "[AdaptiveLayerMerge][Support][GCode]")
 {
-    // The 0.10 mm 0.2 process: 0.22 mm support, 2.5 mm between support lines.
+    // The 0.10 mm 0.2 process: 0.22 mm support, 2.5 mm between support lines. The bundle's per-nozzle process gives the 0.8
+    // 0.82 (nozzle_support_line_width 0.82,0.22); "0,0" takes it away, and the plate's 0.22 scales to 0.88 on the 0.8.
     const double gap = 2.5;
     auto check = [gap](const BedSlice &slice, double width, const char *stem) {
         INFO("G-code in " << dump_gcode(slice.gcode, stem));
         const SupportLines coarse = support_lines(slice.gcode, 0);
         REQUIRE(! coarse.widths.empty());
-        CHECK(coarse.majority() == Approx(width).margin(0.006));
-        CHECK(coarse.widths.count(0.22) == 0);
+        for (const auto &[w, n] : coarse.widths) {
+            INFO(n << " 0.8 support moves at " << w);
+            CHECK(w == Approx(width).margin(0.006));
+        }
         if (coarse.pitch_layer >= 0) {
             INFO("pitch " << coarse.pitch << " on layer " << coarse.pitch_layer << " at " << coarse.pitch_height);
             const double spacing = Flow(float(width), float(coarse.pitch_height), 0.8f).spacing();
             CHECK(coarse.pitch == Approx(spacing + gap).margin(0.12));
         }
-        // Interfaces the 0.8 prints take its width too.
-        const SupportLines roof = support_lines(slice.gcode, 0, "Support interface");
+        // Interface slabs the 0.8 prints take its width too.
+        const SupportLines roof = support_lines(slice.gcode, 0, "Support interface", 0.15);
         for (const auto &[w, n] : roof.widths) {
-            INFO(n << " 0.8 interface moves at " << w);
-            CHECK(w > 0.5);
+            INFO(n << " 0.8 interface slab moves at " << w);
+            CHECK(w == Approx(width).margin(0.006));
         }
-        return coarse.pitch_layer >= 0;
     };
     BedSliceOptions opt;
-    opt.fine_on_bed = true;
-    SECTION("support on Default (the owner's plate 4)") {
+    SECTION("support on Default, nothing of the 0.2 on the bed (the owner's plate 4)") {
         opt.low_overhang = true;
-        SECTION("normal support, no per-nozzle process: the plate's 0.22 scaled to the 0.8, 0.88") {
-            check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_scaled");
-        }
+        opt.overhang_z   = 5.;
         SECTION("normal support, per-nozzle process: the 0.8's 0.82") {
-            opt.support_widths = "0.82,0.22";
             check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_nozzle");
         }
-        SECTION("tree support, default style (organic), per-nozzle process: the 0.8's 0.82") {
-            opt.support_widths = "0.82,0.22";
-            opt.support_style  = "default";
+        SECTION("normal support, no per-nozzle width: the plate's 0.22 scaled to the 0.8, 0.88") {
+            opt.support_widths = "0,0";
+            check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_scaled");
+        }
+        SECTION("tree support, default style (organic): the 0.8's 0.82") {
+            opt.support_style = "default";
             check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_organic");
         }
-        SECTION("tree hybrid (TreeSupport.cpp), per-nozzle process: the 0.8's 0.82") {
-            opt.support_widths = "0.82,0.22";
-            opt.support_style  = "tree_hybrid";
+        SECTION("tree hybrid (TreeSupport.cpp): the 0.8's 0.82") {
+            opt.support_style = "tree_hybrid";
             check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_hybrid");
         }
-        SECTION("tree hybrid (TreeSupport.cpp), no per-nozzle process: 0.88") {
-            opt.support_style = "tree_hybrid";
+        SECTION("tree hybrid (TreeSupport.cpp), no per-nozzle width: 0.88") {
+            opt.support_style  = "tree_hybrid";
+            opt.support_widths = "0,0";
             check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_hybrid_scaled");
         }
     }
-    SECTION("support on the 0.8's filament") {
+    SECTION("support on the 0.8's filament, the 0.2 on the bed") {
+        opt.fine_on_bed     = true;
         opt.floating_coarse = true;
-        SECTION("normal support, no per-nozzle process: 0.88, at its line pitch") {
-            CHECK(check(slice_h2d_08_02(opt), 0.88, "mixed_support_width_scaled"));
+        SECTION("normal support") {
+            check(slice_h2d_08_02(opt), 0.82, "mixed_support_width_nozzle");
         }
-        SECTION("normal support, per-nozzle process: 0.82, at its line pitch") {
-            opt.support_widths = "0.82,0.22";
-            CHECK(check(slice_h2d_08_02(opt), 0.82, "mixed_support_width_nozzle"));
-        }
-        SECTION("tree hybrid (TreeSupport.cpp), no per-nozzle process: 0.88") {
+        SECTION("tree hybrid (TreeSupport.cpp)") {
             opt.support_style = "tree_hybrid";
-            check(slice_h2d_08_02(opt), 0.88, "mixed_support_width_hybrid");
+            check(slice_h2d_08_02(opt), 0.82, "mixed_support_width_hybrid");
         }
     }
 }
