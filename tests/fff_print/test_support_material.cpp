@@ -2143,3 +2143,123 @@ TEST_CASE("Modifier support groups: notices for supports off, the object-wide ga
         CHECK(has_warning_containing(object, "cannot print this object's 0.3 mm layer height"));
     }
 }
+
+// Owner hand test of #1337 (copy modgrp3): a PETG-interface modifier group over PLA base support
+// printed the right number of interface layers, but the bottom one of the stack in PLA. That was
+// the BBS adhesion layer (SupportParameters: with an interface filament other than the base one,
+// the lowest configured interface layer becomes a base interface on the base filament). The owner's
+// decision: that rule (and Orca's soluble twin) is gone everywhere, for groups and object-wide alike, so
+// every interface layer a group or object asks for prints with its interface filament.
+namespace {
+
+// The support layers between z_lo and z_hi that carry interface on 0-based extruder `extruder` in
+// interface_by_extruder (where a group's own filament goes).
+size_t layers_with_group_interface(const PrintObject &object, unsigned extruder, double z_lo, double z_hi)
+{
+    size_t n = 0;
+    for (const SupportLayer *layer : object.support_layers()) {
+        if (layer->print_z < z_lo || layer->print_z > z_hi)
+            continue;
+        auto it = layer->interface_by_extruder.find(extruder);
+        if (it != layer->interface_by_extruder.end() && total_path_length_mm(it->second) > 0.5)
+            ++ n;
+    }
+    return n;
+}
+
+// The support layers between z_lo and z_hi with erSupportMaterialInterface in support_fills (the
+// object-wide interface, whose filament is picked at G-code time).
+size_t layers_with_fills_interface(const PrintObject &object, double z_lo, double z_hi)
+{
+    size_t n = 0;
+    for (const SupportLayer *layer : object.support_layers()) {
+        if (layer->print_z < z_lo || layer->print_z > z_hi)
+            continue;
+        double len = 0., unused = 0.;
+        sum_interface_length(layer->support_fills, std::numeric_limits<double>::max(), len, unused);
+        if (len > 0.5)
+            ++ n;
+    }
+    return n;
+}
+
+DynamicPrintConfig pla_petg_config(DynamicPrintConfig config)
+{
+    config.set_deserialize_strict({
+        { "nozzle_diameter",           "0.4,0.4" },
+        { "filament_diameter",         "1.75,1.75" },
+        { "filament_type",             "PLA;PETG" },
+        { "filament_soluble",          "0,0" },
+        { "support_filament_matching", "0" },
+    });
+    return config;
+}
+
+ModelVolume* add_petg_modifier(ModelObject &object, double z0, double z1)
+{
+    ModelVolume *m = add_box_modifier(object, 38., 62., -2., 22., z0, z1, "PETG");
+    m->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+    m->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(3));
+    m->config.set_key_value("support_interface_bottom_layers", new ConfigOptionInt(2));
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("Modifier support groups: every top interface layer of a group prints with its interface filament",
+          "[SupportMaterial][support_groups][modifier_groups]")
+{
+    // B's underside is at z = 10; its interface stack sits just under it.
+    const double z_lo = 8., z_hi = 10.;
+    for (const char *style : { "normal", "organic", "tree_slim", "tree_hybrid" }) {
+        DYNAMIC_SECTION("style " << style) {
+            DynamicPrintConfig config = pla_petg_config(std::string(style) == "normal" ? group_fixture_config() : tree_fixture_config(style));
+            Slic3r::Print print;
+            Slic3r::Model model;
+            make_floating_two_part_print(print, model, config, [](ModelObject &object) { add_petg_modifier(object, 8., 12.); });
+            const PrintObject &object = *print.objects().front();
+            REQUIRE(object.support_groups().size() == 2);
+            // All three, not two on PETG and the bottom one on PLA.
+            CHECK(layers_with_group_interface(object, 1u, z_lo, z_hi) == 3);
+        }
+    }
+}
+
+TEST_CASE("Modifier support groups: every bottom interface layer of a group prints with its interface filament",
+          "[SupportMaterial][support_groups][modifier_groups]")
+{
+    DynamicPrintConfig config = pla_petg_config(group_fixture_config());
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+        // A 3 mm slab on the bed under B, so B's support lands on the model and gets a floor.
+        TriangleMesh slab = Slic3r::make_cube(20., 20., 3.);
+        slab.translate(40.f, 0.f, 0.f);
+        object.add_volume(slab);
+        add_petg_modifier(object, 2., 12.);
+    });
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.support_groups().size() == 2);
+    // The floor stack on the slab (top at z = 3) and the roof stack under B.
+    CHECK(layers_with_group_interface(object, 1u, 3., 5.) == 2);
+    CHECK(layers_with_group_interface(object, 1u, 8., 10.) == 3);
+}
+
+TEST_CASE("SupportMaterial: an object-wide interface filament prints every interface layer, no adhesion layer",
+          "[SupportMaterial][support_groups]")
+{
+    // The object-wide twin of the cases above (owner decision on #1337): with a PETG interface over
+    // PLA base support and no group, all three configured interface layers are interface, none of
+    // them the Bambu base-filament adhesion layer. Upstream counts 2 here.
+    DynamicPrintConfig config = pla_petg_config(group_fixture_config());
+    config.set_deserialize_strict({
+        { "support_interface_filament",   "2" },
+        { "support_interface_top_layers", "3" },
+    });
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_floating_two_part_print(print, model, config, nullptr);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.support_groups().size() <= 1);
+    CHECK(layers_with_fills_interface(object, 8., 10.) == 3);
+}

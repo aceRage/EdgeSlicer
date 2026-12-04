@@ -1,4 +1,5 @@
 #include "SupportSet.hpp"
+#include "Model.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -564,6 +565,23 @@ bool SupportSetStore::remove(const std::string &name, std::string *err)
     }
     this->reload();
     return true;
+}
+
+std::vector<ModelVolume*> support_set_group_volumes(const Model &model, const std::string &set_name)
+{
+    std::vector<ModelVolume*> volumes;
+    if (set_name.empty())
+        return volumes;
+    for (const ModelObject *object : model.objects)
+        for (ModelVolume *volume : object->volumes) {
+            if (! (volume->is_model_part() || volume->is_modifier()))
+                continue;
+            const ConfigOption *opt = volume->config.option("support_group");
+            const auto         *str = dynamic_cast<const ConfigOptionString*>(opt);
+            if (str != nullptr && str->value == set_name)
+                volumes.push_back(volume);
+        }
+    return volumes;
 }
 
 } // namespace Slic3r

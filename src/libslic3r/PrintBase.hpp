@@ -909,6 +909,11 @@ protected:
         { return m_state.invalidate_all(PrintObjectBase::cancel_callback(m_print)); }
     bool            invalidate_all_steps_without_cancel()
         { return m_state.invalidate_all([](){}); }
+    // invalidate_step() for the background processing thread, about a step of its own print (mixed first slab, re-review
+    // R2: an object whose ladders were planned with another plate slab set). Skips the cancel callback, which would wait
+    // for this very thread.
+    bool            invalidate_step_from_worker(PrintObjectStepEnum step)
+        { std::scoped_lock<std::mutex> lock(PrintObjectBase::state_mutex(m_print)); return m_state.invalidate(step, []() {}); }
 
     bool            is_step_started_unguarded(PrintObjectStepEnum step) const { return m_state.is_started_unguarded(step); }
     bool            is_step_done_unguarded(PrintObjectStepEnum step) const { return m_state.is_done_unguarded(step); }

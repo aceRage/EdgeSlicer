@@ -5726,6 +5726,50 @@ bool Sidebar::follow_nozzle_sizes_with_printer_variant()
     return true;
 }
 
+void Plater::replace_incompatible_nozzle_processes()
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr)
+        return;
+    bundle->prune_nozzle_processes();
+    bundle->replace_incompatible_plate_process();
+    const std::vector<PresetBundle::ProcessReplacement> replaced = bundle->take_process_replacements();
+    if (replaced.empty())
+        return;
+    auto mm = [](double d) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%g", std::round(d * 1000.) / 1000.);
+        return std::string(buf);
+    };
+    bool plate = false;
+    for (const PresetBundle::ProcessReplacement &r : replaced) {
+        plate |= r.extruder < 0;
+        const wxString who = r.extruder < 0 ? _L("Plate") : from_u8(bundle->nozzle_tool_name(size_t(r.extruder)));
+        const wxString why = r.made_for > 0. ? format_wxstr(_L("made for a %1% mm nozzle"), mm(r.made_for))
+                                             : _L("not made for this nozzle size");
+        // TRN %1% Plate or a tool ("Right (T2)"), %2% the old process, %3% the new one, %4% why ("made for a 0.4 mm nozzle"),
+        // %5% the nozzle size it applies to (mm).
+        const wxString text = format_wxstr(_L("%1% process \"%2%\" was replaced by \"%3%\": %4%, not the %5% mm nozzle it prints with. "
+                                              "The project's changes to it were dropped."),
+                                           who, from_u8(r.old_name), from_u8(r.new_name), why, mm(r.nozzle));
+        if (NotificationManager *nm = this->get_notification_manager())
+            nm->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                  into_u8(text));
+    }
+    // The Tabs and selectors show the new choice once the caller's own update has run.
+    wxGetApp().CallAfter([plate]() {
+        PresetBundle *bundle = wxGetApp().preset_bundle;
+        Plater       *plater = wxGetApp().plater();
+        if (bundle == nullptr || plater == nullptr)
+            return;
+        if (plate)
+            if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+                tab->load_current_preset();
+        plater->sidebar().update_all_preset_comboboxes(false);
+        plater->on_config_change(bundle->full_config());
+    });
+}
+
 void Sidebar::on_nozzle_sizes_changed()
 {
     PresetBundle *bundle = wxGetApp().preset_bundle;
@@ -5742,8 +5786,9 @@ void Sidebar::on_nozzle_sizes_changed()
             shown_tool = tab_print->shown_tool_id();
             tab_print->show_tool(-1);
         }
-    // Per-nozzle processes are cut for a nozzle size.
-    bundle->prune_nozzle_processes();
+    // Per-nozzle processes are cut for a nozzle size. Owner hand test 2026-12-03: on a mixed project a Plate or tool process made
+    // for another size is replaced (with a notification) rather than kept or dropped.
+    wxGetApp().plater()->replace_incompatible_nozzle_processes();
     update_nozzle_settings(false);
     update_filament_nozzle_summary();
     // The per-slot filament lists filter by the slot's nozzle size.
@@ -5755,6 +5800,10 @@ void Sidebar::on_nozzle_sizes_changed()
             tab_printer->update_project_nozzle_sizes();
     if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
         if (auto *tab_print = dynamic_cast<TabPrint *>(tab)) {
+            // Owner report 2026-12-01: the Plate's process list follows the finest nozzle of a mixed project
+            // (PresetBundle::plate_process_nozzle); refresh it for the new sizes without reselecting anything.
+            bundle->update_compatible(PresetSelectCompatibleType::Never);
+            tab_print->update_tab_ui(false);
             tab_print->refresh_nozzle_header();
             tab_print->show_tool_by_id(shown_tool);
         }
@@ -15267,6 +15316,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             preset_bundle->load_config_model(filename.string(), std::move(config), file_version);
                             if (config_loaded_out != nullptr)
                                 *config_loaded_out = true;
+                            // Owner hand test 2026-12-03: a mixed-nozzle project saved with a Plate process made for another
+                            // size opens on one for its finest nozzle (with a notification).
+                            q->replace_incompatible_nozzle_processes();
                             // Printer G-code sync (PR 2, D7): the project's machine G-code is an earlier system text or
                             // an edit of one with an update. Warning only; not on a project-strip switch.
                             if (!q->is_project_swap_loading())

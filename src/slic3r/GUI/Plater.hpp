@@ -779,6 +779,10 @@ public:
     void on_bed_type_change(BedType bed_type);
     bool update_filament_colors_in_full_config();
     void on_config_change(const DynamicPrintConfig &config);
+    // Owner hand test 2026-12-03 (mixed H2D 0.8 + 0.2): replace a Plate or tool process made for another nozzle size
+    // (PresetBundle::replace_incompatible_plate_process, prune_nozzle_processes) and show one notification per replacement.
+    // Called on project load, nozzle size changes and printer switches. The Tabs reload afterwards (CallAfter).
+    void replace_incompatible_nozzle_processes();
     // The prime tower was turned with the Rotate tool, or an undo/redo restored its angle: write
     // wipe_tower_rotation_angle (degrees, any turn - stored in (-180, 180]) into the edited print
     // preset, refresh the Process tab field and propagate the change like a field edit.

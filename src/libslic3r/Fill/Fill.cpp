@@ -1575,7 +1575,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 				params.flow   = params.bridge ?
 					//Orca: enable thick bridge based on config
 					layerm.bridging_flow(extrusion_role, is_thick_bridge, surface_fill_role) :
-					layerm.flow(extrusion_role, (surface.thickness == -1) ? layer.height : surface.thickness, layer.id() == 0, surface_fill_role);
+					layerm.flow(extrusion_role, (surface.thickness == -1) ? layer.height : surface.thickness, layer.id() == 0 || layerm.bed_slab(), surface_fill_role);
 				// record speed params: the speed GCode::_extrude will use for this role (flow variant
 				// slot of the fill's filament), so two regions with different speeds are never merged.
                 const PrintConfig  &print_config = layer.object()->print()->config();
