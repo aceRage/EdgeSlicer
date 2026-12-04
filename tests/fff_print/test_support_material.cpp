@@ -2037,7 +2037,9 @@ TEST_CASE("Modifier support groups: a sliver modifier prints no interface of its
         Slic3r::Print print;
         Slic3r::Model model;
         make_floating_two_part_print(print, model, config, [](ModelObject &object) {
-            ModelVolume *m = add_box_modifier(object, 49.8, 50.2, -2., 22., 8., 12., "PETG");
+            // Well inside B: more than one claim reach (gap + line + grid cell) from every outline, so D6 never
+            // stretches it past the edge onto the contact that sticks out there.
+            ModelVolume *m = add_box_modifier(object, 49.8, 50.2, 8., 12., 8., 12., "PETG");
             m->name = "strip";
             m->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
         });
