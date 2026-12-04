@@ -67,6 +67,7 @@ add_executable(${_TEST_NAME}_tests
 	test_nozzle_layer_height_gcode.cpp
 	test_mixed_width_tower.cpp
 	test_bbs_tower_ramming.cpp
+	test_bambu_purge_mode.cpp
 	test_bbs_tower_h3c_parity.cpp
 	test_bbs_tower_leftovers.cpp
 	test_alm_tower.cpp

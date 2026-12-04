@@ -265,7 +265,9 @@ static std::vector<std::string> s_project_options {
     "extruder_rack_nozzle_override",
     // Ultra (dual-nozzle): plate-level filament grouping state.
     "filament_map", "filament_map_2", "filament_volume_map", "filament_nozzle_map", "filament_map_mode",
-    "enable_filament_dynamic_map", "has_filament_switcher", "prime_volume_mode",
+    "enable_filament_dynamic_map", "has_filament_switcher",
+    // prime_volume_mode (purge mode) is a process setting in Edge (Preset.cpp); a project's value is read into the
+    // process on open (load_config_file_config).
     // Mixed filament / local-Z settings
     "mixed_filament_gradient_mode",
     "mixed_filament_height_lower_bound",
@@ -5133,8 +5135,8 @@ DynamicPrintConfig PresetBundle::config_from_gcode(const std::string &path, Forw
 {
     DynamicPrintConfig config;
     config.apply(FullPrintConfig::defaults());
-    // The config block leaves a few project settings out (filament_colour_type, prime_volume_mode,
-    // flush_multiplier_fast); those keep this bundle's values rather than falling back to the defaults.
+    // The config block leaves a few project settings out (filament_colour_type, flush_multiplier_fast);
+    // those keep this bundle's values rather than falling back to the defaults.
     config.apply(this->project_config);
     const DynamicPrintConfig base = config;
     substitutions = config.load_from_gcode_file(path, compatibility_rule);
@@ -5465,6 +5467,11 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         //}
         //else
             print_different_keys_set.insert(ignore_settings_list.begin(), ignore_settings_list.end());
+        // Edge: the purge mode (prime_volume_mode) is a process setting here but a project setting in Bambu Studio and in
+        // projects saved by an older EdgeSlicer, so their process list of changed settings never names it. Keep the
+        // file's value instead of the system process's.
+        if (config.has("prime_volume_mode"))
+            print_different_keys_set.insert("prime_volume_mode");
         // An export fills the list with the printer's system name when the preset has none (Bambu
         // Connect needs the key). That is not a restriction the user set, so do not apply it.
         if (print_compatible_printers.size() == 1) {
@@ -7093,7 +7100,7 @@ static const std::set<std::string> s_print_carry_printer_coupled_keys {
     "elefant_foot_compensation", "elefant_foot_compensation_layers", "elefant_foot_layers_density", "xy_contour_compensation", "xy_hole_compensation",
     // Prime tower and purging: depends on the filament-change hardware (single nozzle + AMS,
     // toolchanger, dual nozzle). All wipe_tower_* and prime_tower_* keys are covered by prefix.
-    "enable_prime_tower", "prime_volume", "preload_all_filaments", "enable_tower_interface_features",
+    "enable_prime_tower", "prime_volume", "prime_volume_mode", "preload_all_filaments", "enable_tower_interface_features",
     "local_z_wipe_tower_purge_lines", "wiping_volumes_extruders", "single_extruder_multi_material_priming",
     "flush_into_infill", "flush_into_objects", "flush_into_support",
     // Tool-change ordering strategy of toolchangers.
