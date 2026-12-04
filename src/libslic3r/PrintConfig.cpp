@@ -10194,11 +10194,13 @@ void PrintConfigDef::init_fff_params()
                      "Off: no anchors.\n"
                      "Auto: anchors under the lowest supported points of an object the build plate does not hold "
                      "(lifted above the bed, or resting on it on a point or a sliver), plus every patch painted with "
-                     "\"Paint anchor points\" in Support painting.\n"
+                     "\"Paint anchor points\" in Support painting. A tine needs an underside wider than its tip, so a "
+                     "rounded or steep bottom (a ball) gets no vertical tine.\n"
                      "Painted: only the painted patches. A painted patch with no support under it gets no anchor "
                      "(paint a support enforcer there).\n\n"
-                     "Each layer that holds tines and would not use the interface filament otherwise gets one more "
-                     "visit by it (a tool change on multi-filament printers).");
+                     "Each layer that holds tines gets one more visit by each interface filament they print with that "
+                     "would not print there otherwise (a tool change on multi-filament printers; support groups may "
+                     "each have their own interface filament).");
     def->enum_keys_map = &ConfigOptionEnum<SupportAnchorsMode>::get_enum_values();
     def->enum_values.push_back("off");
     def->enum_values.push_back("auto");

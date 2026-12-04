@@ -312,6 +312,10 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
     const float  xy_clear = float(scaled<double>(cfg.support_object_xy_distance.value));
     const double top_z    = cfg.support_top_z_distance.value;
     const double gap      = cfg.support_anchor_gap.value;
+    // Design 2.4: a gap equal to or larger than the top Z distance leaves no room for a tine (stated, not left to the
+    // coverage test, which sparse support at the tip layer could pass).
+    if (gap >= top_z - EPSILON)
+        return plan;
 
     size_t first = 0;
     while (first < layers.size() && layers[first]->lslices.empty())
@@ -416,6 +420,12 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
             ExPolygons slab = diff_ex(ExPolygons{ ExPolygon(c) }, clr);
             if (m == *t && area(slab) < ANCHOR_TIP_MIN_SHARE * c.area())
                 return std::nullopt;
+            // A lower slab's piece cut to a sliver by the clearance would get a stroke reaching past it: drop pieces
+            // under half a tip's disc.
+            if (m != *t)
+                slab.erase(std::remove_if(slab.begin(), slab.end(), [&](const ExPolygon &e) {
+                               return e.area() < ANCHOR_TIP_MIN_SHARE * disc(p, tip).area(); }),
+                           slab.end());
             if (! slab.empty())
                 tine.slabs.emplace_back(m, std::move(slab));
             grow += layers[m]->height;
@@ -443,6 +453,8 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
     // it; a pick that cannot take a tine is left out and the sampling goes on without it. Returns the tines made.
     auto plan_site = [&](size_t s, const Point &target, size_t target_layer, bool target_first, bool painted_site,
                          const std::vector<Candidate> &sc) -> size_t {
+        if (throw_if_canceled)
+            throw_if_canceled();
         const size_t before = plan.tines.size();
         auto make = [&](const Point &p, size_t base) -> std::optional<Tine> {
             if (painted_site && crowded(p, base, s)) {
@@ -508,7 +520,9 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
     // --- the automatic site (Auto) ---
     if (plan.kind != SiteKind::None) {
         // The field's layers: the floating object's first layer and the layers just above it; for a bed contact the
-        // layers above the contact (the contact itself has no support under it).
+        // layers above the contact (the contact itself has no support under it). A tine never holds object layer 0
+        // (its tip layer would be under the object's first layer, where only the bed or a raft is), so no tine stands
+        // between a raft and the part (D9) by construction.
         const size_t field_lo = plan.kind == SiteKind::Floating ? first : first + 1;
         size_t       field_hi = field_lo;
         while (field_hi + 1 < layers.size() && layers[field_hi + 1]->bottom_z() < layers[field_lo]->bottom_z() + ANCHOR_FIELD_HEIGHT - EPSILON)
@@ -545,10 +559,12 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
             }
             site_cands[best].push_back(c);
         }
+        // A floating island narrower than the tip (a horn or cone point) has no candidates; its primary (the island's
+        // own deepest point) is still tried.
         for (size_t s = 0; s < sites.size(); ++ s)
-            if (! site_cands[s].empty())
+            if (! site_cands[s].empty() || plan.kind == SiteKind::Floating)
                 plan_site(s, sites[s].target, sites[s].layer, plan.kind == SiteKind::Floating, false, site_cands[s]);
-        plan.sites = cands.empty() ? 0 : sites.size();
+        plan.sites = cands.empty() && plan.kind != SiteKind::Floating ? 0 : sites.size();
     }
 
     // --- the painted patches (Auto and Painted) ---
@@ -627,6 +643,7 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
     // filament is loaded when no interface filament is set (flush into support may then repaint it to any filament).
     {
         const PrintConfig &pcfg = object.print()->config();
+        const bool matching = object.config().support_filament_matching.value;
         std::vector<std::string> part_types;
         for (unsigned int e : object.object_extruders())
             if (e < pcfg.filament_type.values.size())
@@ -634,7 +651,9 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
         for (const Tine &t : plan.tines) {
             if (t.gap_layers > 0)
                 continue;
-            if (t.filament <= 0) {
+            // No interface filament set, or support filament matching on (it moves interface paths, tines included, to
+            // the object's own filaments after this pass): the tine may print in any of the object's filaments.
+            if (t.filament <= 0 || matching) {
                 report.weld = report.weld_any_filament = true;
                 continue;
             }
@@ -656,8 +675,10 @@ std::vector<std::string> objects_with_live_anchors(const Model &model, const Dyn
     for (const ModelObject *obj : model.objects) {
         if (obj == nullptr)
             continue;
-        const ConfigOption *opt = obj->config.option("support_anchors");
-        if (on(opt != nullptr ? opt : print_config.option("support_anchors")))
+        const ConfigOption *opt     = obj->config.option("support_anchors");
+        const ConfigOption *support = obj->config.option("enable_support");
+        if (on(opt != nullptr ? opt : print_config.option("support_anchors")) &&
+            on(support != nullptr ? support : print_config.option("enable_support")))
             out.push_back(obj->name);
     }
     return out;
