@@ -1,7 +1,8 @@
-// Support anchors, phase SA-1 (libslic3r/Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md 8.1):
-// automatic sites, count and spacing, the gap in whole layers, the tine's pure interface role and its filament
+// Support anchors (libslic3r/Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md 8.1).
+// SA-1: automatic sites, count and spacing, the gap in whole layers, the tine's pure interface role and its filament
 // (support groups included), the clearance and the cone, tree supports, the weld notice, the shared copy, and
 // off = unchanged. Plus the pure helpers: the farthest-point pick and the dot's extrusions.
+// SA-2: paint state 5 and painted sites. SA-3: horizontal tines and the direction.
 
 #include <catch2/catch.hpp>
 
@@ -1003,4 +1004,147 @@ TEST_CASE("Support anchors: paint with the mode Off changes nothing; Auto does n
         REQUIRE(gap != nullptr);
         CHECK(dot_centres(*gap).size() == 2);
     }
+}
+
+// --- SA-3: horizontal tines and the direction (design 2.2, 2.3, tests 18-21) --------------------------------------------
+
+namespace {
+
+// The anchor settings of `po` with Auto, the given direction and gap: planning with them on a print sliced without
+// anchors sees the generators' support only.
+PrintObjectConfig with_anchors(const PrintObject &po, const char *direction, const char *gap = "0", const char *mode = "auto")
+{
+    PrintObjectConfig cfg = po.config();
+    DynamicPrintConfig d;
+    d.set_deserialize_strict({ { "support_anchors", mode }, { "support_anchor_direction", direction }, { "support_anchor_gap", gap } });
+    cfg.apply(d, true);
+    return cfg;
+}
+
+// Distance (mm) from `p` to the nearest outline of `slices`.
+double to_outline(const ExPolygons &slices, const Point &p)
+{
+    double best = std::numeric_limits<double>::max();
+    for (const ExPolygon &e : slices)
+        best = std::min(best, (e.contour.point_projection(p) - p).cast<double>().norm());
+    return unscaled<double>(best);
+}
+
+} // namespace
+
+TEST_CASE("Support anchors: a ball on the bed gets horizontal tines on its lowest supported layers", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint p;
+    add_ball(p, 10., 0.);
+    process(p, anchor_config(false));
+    const PrintObject &po = p.po();
+    const double gap = GENERATE(0., 0.2);
+    CAPTURE(gap);
+    const PrintObjectConfig cfg  = with_anchors(po, "horizontal", gap == 0. ? "0" : "0.2");
+    const anchors::AnchorPlan plan = anchors::plan_support_anchors(po, cfg);
+    CHECK_FALSE(plan.no_side);
+    std::vector<size_t> layers_used;
+    size_t horizontal = 0;
+    for (const anchors::Tine &t : plan.tines) {
+        CHECK(t.horizontal);
+        CHECK(t.slabs.empty());
+        REQUIRE(t.beads.size() == 1);
+        ++ horizontal;
+        const size_t i = t.beads.front().first;
+        if (std::find(layers_used.begin(), layers_used.end(), i) == layers_used.end())
+            layers_used.push_back(i);
+        const Layer &layer = *po.layers()[i];
+        const double w = support_material_interface_flow(&po, cfg, float(layer.height)).width();
+        for (const Polyline &pl : t.beads.front().second) {
+            REQUIRE(pl.points.size() == 2);
+            // The end at the part: its edge the gap short of the wall (gap 0: on it).
+            CHECK_THAT(to_outline(layer.lslices, pl.points.front()) - 0.5 * w, WithinAbs(gap, 0.03));
+            // The other end inside the support of that layer, and the bead crosses no part of the model.
+            bool in_support = false;
+            for (const ExPolygon &e : support_layer_util::support_coverage(po, layer.bottom_z(), layer.print_z))
+                in_support |= e.contains(pl.points.back());
+            CHECK(in_support);
+            CHECK(intersection_pl(Polylines{ pl }, offset(layer.lslices, - float(scaled<double>(0.01)))).empty());
+        }
+    }
+    CHECK(horizontal >= 3);
+    CHECK(layers_used.size() >= 1);
+    CHECK(layers_used.size() <= anchors::ANCHOR_SIDE_LAYERS);
+}
+
+TEST_CASE("Support anchors: horizontal tines print as interface and stay off with direction Vertical", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint off_p, vert, both;
+    add_ball(off_p, 10., 0.);
+    add_ball(vert, 10., 0.);
+    add_ball(both, 10., 0.);
+    process(off_p, anchor_config(false));
+    process(vert, anchor_config(true));
+    DynamicPrintConfig cfg = anchor_config(true);
+    cfg.set_deserialize_strict({ { "support_anchor_direction", "both" } });
+    process(both, cfg);
+    // Vertical: a ball on the bed gets nothing (SA-1); Both adds the beads.
+    CHECK(support_signature(vert.po()) == support_signature(off_p.po()));
+    const std::vector<double> zs = tine_layers(both.po(), off_p.po());
+    REQUIRE(! zs.empty());
+    CHECK(zs.size() <= anchors::ANCHOR_SIDE_LAYERS);
+    for (double z : zs) {
+        const SupportLayer *sl = support_layer_at_z(both.po(), z);
+        REQUIRE(sl != nullptr);
+        bool has_interface = false;
+        for (const ExtrusionEntity *ee : leaves(*sl))
+            has_interface |= ee->role() == erSupportMaterialInterface;
+        CHECK(has_interface);
+    }
+}
+
+TEST_CASE("Support anchors: a flat lifted bottom gets no horizontal tine and one notice", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint off_p, p;
+    add_cube(off_p, 20., 5.);
+    add_cube(p, 20., 5.);
+    process(off_p, anchor_config(false));
+    DynamicPrintConfig cfg = anchor_config(true);
+    cfg.set_deserialize_strict({ { "support_anchor_direction", "horizontal" } });
+    process(p, cfg);
+    CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+    CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsNoSide));
+    SECTION("Both keeps the vertical dots and still says so") {
+        AnchorPrint b;
+        add_cube(b, 20., 5.);
+        cfg.set_deserialize_strict({ { "support_anchor_direction", "both" } });
+        process(b, cfg);
+        const SupportLayer *gap = support_layer_at_z(b.po(), 5.0);
+        REQUIRE(gap != nullptr);
+        CHECK(dot_centres(*gap).size() == 6);
+        CHECK(has_warning(b.po(), PrintStateBase::SlicingSupportAnchorsNoSide));
+    }
+}
+
+TEST_CASE("Support anchors: a point painted on a steep side gets a horizontal tine with direction Vertical", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint p;
+    ModelObject *o = add_ball(p, 10., 0.);
+    // A point on the ball's side 3.2 mm up, where it faces more than 45 degrees from straight down; with a 50 degree
+    // threshold the support reaches beside it.
+    const double z = 3.2, r = std::sqrt(100. - (z - 10.) * (z - 10.));
+    const Vec3d  n = Vec3d(r, 0., z - 10.).normalized();
+    paint_anchor_spot(*o, Vec3d(100. + r, 100., z), n, 1.f);
+    DynamicPrintConfig cfg = anchor_config(false);
+    cfg.set_deserialize_strict({ { "support_threshold_angle", "50" } });
+    process(p, cfg);
+    const std::vector<anchors::PaintedSite> sites = anchors::painted_anchor_sites(p.po());
+    REQUIRE(sites.size() == 1);
+    REQUIRE(sites.front().side);
+    const anchors::AnchorPlan plan = anchors::plan_support_anchors(p.po(), with_anchors(p.po(), "vertical", "0", "painted"));
+    size_t side = 0;
+    for (const anchors::Tine &t : plan.tines)
+        if (t.horizontal && t.painted) {
+            ++ side;
+            const Polyline &pl = t.beads.front().second.front();
+            // It points away from the part along the paint's normal (+X).
+            CHECK(pl.points.back().x() > pl.points.front().x());
+        }
+    CHECK(side >= 1);
+    CHECK(plan.painted_unreachable == 0);
 }

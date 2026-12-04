@@ -10,14 +10,16 @@
 // erSupportMaterialInterface collections to the support layers at the object's own layer heights.
 //
 // Sites: the automatic one (Auto: the lowest supported point of a floating object, or of one resting on the bed on a
-// point or a sliver, SA-1) and the patches painted with the anchor state (Auto and Painted, SA-2). Vertical tines;
-// horizontal tines follow (SA-3).
+// point or a sliver, SA-1) and the patches painted with the anchor state (Auto and Painted, SA-2). Vertical tines (dots in
+// the top Z gap) and horizontal tines (beads across the XY gap from the support beside the part, SA-3), as
+// support_anchor_direction says; a painted steep side always asks for a horizontal one.
 
 #include "../ExPolygon.hpp"
 #include "../ExtrusionEntity.hpp"
 #include "../Point.hpp"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,7 @@ class DynamicPrintConfig;
 class Flow;
 class Model;
 class PrintObject;
+class PrintObjectConfig;
 
 namespace anchors {
 
@@ -46,6 +49,12 @@ constexpr double ANCHOR_TIP_MIN_SHARE   = 0.5;
 constexpr double ANCHOR_MIN_LOOP_LENGTH = 0.5;
 // The shortest stroke (mm).
 constexpr double ANCHOR_MIN_STROKE      = 0.3;
+// Horizontal tines (SA-3): made on the first this many layers of a site that have support beside the part,
+constexpr size_t ANCHOR_SIDE_LAYERS     = 3;
+// looked for this high (mm) above the site's lowest layer,
+constexpr double ANCHOR_SIDE_SCAN_HEIGHT = 5.0;
+// and reaching at most the support XY distance plus this much (mm) from the part's wall to the support.
+constexpr double ANCHOR_SIDE_REACH      = 1.5;
 // A painted facet asks for a vertical tine when its normal points at most 45 degrees from straight down.
 constexpr double ANCHOR_DOWN_FACING     = 0.7071;
 // A painted facet's projection is grown by this much (mm) to meet the underside it paints.
@@ -76,6 +85,10 @@ struct Tine
     size_t                 gap_layers { 0 };
     // Placed for a painted patch rather than for the automatic site.
     bool                   painted { false };
+    // A horizontal tine (SA-3): `point` is where it meets the part's wall on `base_layer`, `slabs` is empty and `beads`
+    // holds its one or two beads (centrelines), from the part outwards into the support.
+    bool                   horizontal { false };
+    std::vector<std::pair<size_t, Polylines>> beads;
 };
 
 // A patch painted with the anchor state (paint state 5, EnforcerBlockerType::ANCHOR), in the object's layer frame.
@@ -85,6 +98,13 @@ struct PaintedSite
     std::vector<std::pair<size_t, ExPolygons>> field;
     // The patch's lowest point (mm, the object's slicing frame).
     double z_min { 0. };
+    // Its steep part (facets more than 45 degrees from facing down), which asks for horizontal tines: the area-weighted
+    // centre, the outward horizontal normal there (unit) and the part's height range. `side` false when there is none.
+    bool   side { false };
+    Vec3d  side_pos { Vec3d::Zero() };
+    Vec2d  side_normal { Vec2d::Zero() };
+    double side_zmin { 0. };
+    double side_zmax { 0. };
 };
 
 struct AnchorPlan
@@ -100,6 +120,9 @@ struct AnchorPlan
     // height of the first.
     size_t             painted_unreachable { 0 };
     double             first_unreachable_z { 0. };
+    // Horizontal tines were asked for the automatic site (direction Horizontal or Both) and none could be made: a flat
+    // bottom has no support beside it.
+    bool               no_side { false };
 };
 
 struct AnchorReport
@@ -113,6 +136,8 @@ struct AnchorReport
     bool   weld_any_filament { false };
     size_t painted_unreachable { 0 };
     double first_unreachable_z { 0. };
+    size_t horizontal { 0 };
+    bool   no_side { false };
 };
 
 // --- pure helpers, exposed for the unit tests -----------------------------------------------------------------
@@ -123,6 +148,9 @@ struct AnchorReport
 // pool and does not count). Returns indices in pick order, `primary` first.
 std::vector<size_t> farthest_point_pick(const Points &points, const std::vector<size_t> &layers, size_t primary,
                                         size_t count, double spacing, const std::function<bool(size_t)> &accept = {});
+
+// How far (scaled) along `dir` (unit) from `from` the ray last leaves `contour`, or nothing when it never crosses it.
+std::optional<double> ray_exit(const Polygon &contour, const Point &from, const Vec2d &dir);
 
 // The point farthest inside `island` (a pole of inaccessibility found by shrinking it until it vanishes).
 Point deepest_point(const ExPolygon &island);
@@ -146,6 +174,8 @@ std::vector<PaintedSite> painted_anchor_sites(const PrintObject &object);
 
 // Plan the object's tines from its layers and its current support layers. Reads nothing when support_anchors is Off.
 AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<void()> &throw_if_canceled = {});
+// The same with the anchor settings read from `cfg` instead of the object's own (tests plan on a print sliced without them).
+AnchorPlan plan_support_anchors(const PrintObject &object, const PrintObjectConfig &cfg, const std::function<void()> &throw_if_canceled = {});
 
 // Plan and add the tines to the object's support layers (inserting layers at object layer heights where none exist).
 // Call after the support generators and the other add-ons, never on a shared object copy.

@@ -221,7 +221,10 @@ public:
         // interface filament set) weld to the part. Raised in posSupportMaterial, one per object; appended, own id.
         SlicingSupportAnchorsWeld,
         // Support anchors (SA-2, design 4.3): painted anchor patches that got no tine. One per object; appended, own id.
-        SlicingSupportAnchorsUnreachable
+        SlicingSupportAnchorsUnreachable,
+        // Support anchors (SA-3, design 2.2): horizontal tines asked for, none made (a flat bottom has no support beside
+        // it). One per object; appended, own id.
+        SlicingSupportAnchorsNoSide
     };
 
     typedef size_t TimeStamp;

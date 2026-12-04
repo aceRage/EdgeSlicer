@@ -1363,6 +1363,13 @@ void PrintObject::generate_support_material()
                                         "within reach (the first at Z %3% mm). Paint a support enforcer under them."),
                                    this->model_object()->name, ar.painted_unreachable, Slic3r::float_to_string_decimal_point(ar.first_unreachable_z, 2)),
                     PrintStateBase::SlicingSupportAnchorsUnreachable);
+            if (ar.no_side)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: no horizontal support anchors could be made, because no support stands beside "
+                                        "its lowest layers (a flat bottom has support only under it). Vertical anchors still hold it "
+                                        "when the anchor direction is Both."),
+                                   this->model_object()->name),
+                    PrintStateBase::SlicingSupportAnchorsNoSide);
         }
         // Ultra (support groups, plan 2026-09-02 3.7): both this feature and support filament
         // matching (Chameleon) write SupportLayer::interface_by_extruder, so running both would
@@ -2139,6 +2146,7 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "support_anchors"
+            || opt_key == "support_anchor_direction"
             || opt_key == "support_anchor_tip_diameter"
             || opt_key == "support_anchor_gap"
             || opt_key == "support_anchor_count"

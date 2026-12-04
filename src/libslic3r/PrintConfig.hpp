@@ -588,6 +588,12 @@ enum SupportAnchorsMode {
     samOff, samAuto, samPainted
 };
 
+// Support anchors (SA-3): which tines are made. Vertical dots in the top Z gap, horizontal beads across the XY gap from
+// the support beside the part, or both. Painted points on a steep side ask for a horizontal tine whatever this says.
+enum SupportAnchorDirection {
+    sadVertical, sadHorizontal, sadBoth
+};
+
 // Cutouts through the overhang fin walls (Support/FinWalls.hpp, PR 4): none, or diamond windows.
 enum SupportFinWallCutouts {
     sfwcNone, sfwcDiamond
@@ -1365,6 +1371,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FanDirection)
@@ -2143,6 +2150,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<SupportFinWallCutouts>, support_fin_wall_cutouts))
     // Support anchors (Support/SupportAnchors.hpp)
     ((ConfigOptionEnum<SupportAnchorsMode>, support_anchors))
+    ((ConfigOptionEnum<SupportAnchorDirection>, support_anchor_direction))
     ((ConfigOptionFloat,              support_anchor_tip_diameter))
     ((ConfigOptionFloat,              support_anchor_gap))
     ((ConfigOptionInt,                support_anchor_count))
