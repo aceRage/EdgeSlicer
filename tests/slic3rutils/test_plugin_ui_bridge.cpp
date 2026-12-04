@@ -425,7 +425,7 @@ long long timed_ms(const std::function<void()>& fn)
 } // namespace
 
 TEST_CASE("UI bridge: a plugin with an open page tab keeps its helper warm; a closed tab makes it evictable again",
-          "[PluginUiBridge][PluginIpc][Python][spawn]")
+          "[PluginUiBridge][PluginIpc][Python][spawn][slow]")
 {
     // Owner decision 2026-12-03 (preset writes felt slow): a plugin whose page tab is open is never
     // stopped for another plugin (four tabs here, one more than the parked cap), lifecycle-only
