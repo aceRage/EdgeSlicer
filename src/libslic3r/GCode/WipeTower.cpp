@@ -3276,7 +3276,12 @@ bool WipeTower::side_wall_straight_along_range(bool across_is_x, bool positive_s
     return true;
 }
 
-int WipeTower::brim_chamfer_loops_num(size_t layer) const
+float WipeTower::brim_line_width_at(size_t layer) const
+{
+    return layer < m_brim_line_width.size() && m_brim_line_width[layer] > 0.f ? m_brim_line_width[layer] : m_perimeter_width;
+}
+
+int WipeTower::brim_chamfer_loops_num(size_t layer, float line_width) const
 {
     // finish_layer_new()'s brim chamfer: the full brim on the tower's first layer, then one loop less per printed layer,
     // at most 3 mm, and none once the layer depth differs from the first layer's.
@@ -3284,8 +3289,15 @@ int WipeTower::brim_chamfer_loops_num(size_t layer) const
         return 0;
     // PR-C (Bambu Studio 2.9.1 finish_layer_new(), WipeTower.cpp:4330-4337): spaced for the wall's own slab, and a merged
     // wall reaching down to the bed is the tower's anchor, which carries the full brim.
+    // Mixed nozzle diameters (owner H2D 0.8 + 0.2, 2026-12-04): counted at the width the loops are laid at (Bambu Studio
+    // 2.9.1 brim_chamfer_loops_num(..., line_width), WipeTower.cpp:4060). Counted at the 0.2's 0.25 mm structure width
+    // and laid by the 0.8 at 1.0 mm, the brim came out about four times the setting and the 3 mm chamfer about 15 mm,
+    // whatever the brim width was set to.
     const float wall_height = wall_slab_height_at(layer);
-    const float spacing     = m_perimeter_width - wall_height * float(1. - M_PI_4);
+    const float width       = line_width > 0.f ? line_width : brim_line_width_at(layer);
+    const float spacing     = width - wall_height * float(1. - M_PI_4);
+    if (spacing <= float(EPSILON))
+        return 0;
     int         loops_num   = (m_wipe_tower_brim_width + spacing / 2.f) / spacing;
     if (layer == m_first_layer_idx)
         return loops_num;
@@ -3761,8 +3773,15 @@ WipeTower::ToolChangeResult WipeTower::finish_layer_new(bool extrude_perimeter, 
     // review: printed layers, so a combined tower steps one loop per printed layer), none on a layer below the tower's
     // first real layer and none once the depth changes. brim_chamfer_loops_num() is also the side scrape's floor.
     // PR-C: at the wall's line width and slab; a layer whose wall a group above prints draws no loops.
+    // Mixed nozzle diameters: counted at pw, the loaded nozzle's width the loops are laid at, and remembered for the side
+    // scrape's floor. A single-diameter tower counts at m_perimeter_width (= pw) as before.
+    if (per_nozzle && layer_id < m_plan.size()) {
+        if (m_brim_line_width.size() < m_plan.size())
+            m_brim_line_width.resize(m_plan.size(), 0.f);
+        m_brim_line_width[layer_id] = pw;
+    }
     const float spacing   = pw - (per_nozzle ? wall_height : m_layer_height) * float(1. - M_PI_4);
-    const int   loops_num = wall_reserved ? 0 : brim_chamfer_loops_num(layer_id);
+    const int   loops_num = wall_reserved ? 0 : brim_chamfer_loops_num(layer_id, per_nozzle ? pw : 0.f);
 
     if (loops_num > 0 && m_use_rib_wall) {
         // Bambu Studio finish_layer_new(): the brim follows the rib wall.
