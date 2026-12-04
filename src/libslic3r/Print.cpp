@@ -932,6 +932,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "wipe_distance",
         "curr_bed_type",
         "nozzle_volume",
+        // Edge: only the GUI and the CLI read it, to seed flush_multiplier.
+        "printer_flush_multiplier",
         "nozzle_hrc",
         "required_nozzle_HRC",
         "upward_compatible_machine",

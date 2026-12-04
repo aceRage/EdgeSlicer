@@ -10708,7 +10708,20 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Flush multiplier");
     def->tooltip = L("The actual flushing volumes is equal to the flush multiplier multiplied by the flushing volumes in the table.");
     //def->sidetext = "";
-    def->set_default_value(new ConfigOptionFloat(0.3));
+    // Edge: 1.0, as in Bambu Studio and ElegooSlicer (upstream Orca uses 0.3). A new project starts with the
+    // printer's printer_flush_multiplier (PresetBundle::resolve_flush_multiplier); a project file keeps its own.
+    def->set_default_value(new ConfigOptionFloat(1.0));
+
+    // Edge: the printer's own flush multiplier. A vendor profile may set it (Anycubic Kobra X: 0.7). A change made
+    // in the Flushing volumes dialog is kept per printer in the app config and wins over this value.
+    def = this->add("printer_flush_multiplier", coFloat);
+    def->label = L("Flush multiplier");
+    def->tooltip = L("The flush multiplier a project starts with on this printer. The actual flushing volumes are "
+                     "the flushing volumes in the table multiplied by the flush multiplier.");
+    def->min = 0;
+    def->max = 3;
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloat(1.0));
 
     // Ultra (dual-nozzle): keys consumed by the filament->nozzle grouping compute (get_recommended_filament_maps).
     def = this->add("flush_multiplier_fast", coFloats);
