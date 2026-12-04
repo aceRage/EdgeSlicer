@@ -134,6 +134,10 @@ void ButtonsListCtrl::Rescale()
         btn->SetMinSize({(btn->GetLabel().empty() ? 40 : 132) * em / 10, 36 * em / 10});
         btn->Rescale();
     }
+    if (m_trailing_tool) {
+        m_trailing_tool->SetMinSize({40 * em / 10, 36 * em / 10});
+        m_trailing_tool->Rescale();
+    }
 
     // BBS: no gap
     //m_btn_margin = std::lround(0.3 * em);
@@ -226,6 +230,42 @@ void ButtonsListCtrl::RemovePage(size_t n)
     btn->Reparent(nullptr);
 #endif
     btn->Destroy();
+    m_sizer->Layout();
+}
+
+void ButtonsListCtrl::ShowPageButton(size_t n, bool show)
+{
+    if (n >= m_pageButtons.size() || m_pageButtons[n]->IsShown() == show)
+        return;
+    m_pageButtons[n]->Show(show);
+    m_sizer->Layout();
+    Refresh();
+}
+
+bool ButtonsListCtrl::IsPageButtonShown(size_t n) const
+{
+    // The button's own flag (IsShown), not whether the bar is on screen.
+    return n < m_pageButtons.size() && m_pageButtons[n]->IsShown();
+}
+
+std::vector<bool> ButtonsListCtrl::ShownPageButtons() const
+{
+    std::vector<bool> shown;
+    shown.reserve(m_pageButtons.size());
+    for (const Button *btn : m_pageButtons)
+        shown.push_back(btn->IsShown());
+    return shown;
+}
+
+void ButtonsListCtrl::SetTrailingTool(Button *tool)
+{
+    if (tool == nullptr || m_trailing_tool != nullptr)
+        return;
+    m_trailing_tool = tool;
+    int em = em_unit(this);
+    tool->SetMinSize({40 * em / 10, 36 * em / 10});
+    // Right after the tab buttons (m_buttons_sizer is item 0), before the stretch and side tools.
+    m_sizer->Insert(1, tool, 0, wxALIGN_CENTER_VERTICAL, 0);
     m_sizer->Layout();
 }
 

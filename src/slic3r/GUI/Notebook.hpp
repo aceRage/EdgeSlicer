@@ -6,6 +6,12 @@
 #include <wx/bookctrl.h>
 #include <wx/sizer.h>
 
+#include <functional>
+#include <utility>
+#include <vector>
+
+#include "TabVisibility.hpp"
+
 class ModeSizer;
 class ScalableButton;
 class Button;
@@ -33,11 +39,19 @@ public:
     void SetPageText(size_t n, const wxString& strText);
     wxString GetPageText(size_t n) const;
 
+    // Hidden tabs (the gear at the end of the row): the page stays, its button is hidden.
+    void ShowPageButton(size_t n, bool show);
+    bool IsPageButtonShown(size_t n) const;
+    std::vector<bool> ShownPageButtons() const;
+    // A control right after the last tab button (the gear), before the side tools. Not a page.
+    void SetTrailingTool(Button *tool);
+
 private:
     wxFlexGridSizer*                m_buttons_sizer;
     wxBoxSizer*                     m_sizer;
     // BBS: use Button
     std::vector<Button*>            m_pageButtons;
+    Button*                         m_trailing_tool{nullptr};
     int                             m_selection {-1};
     int                             m_btn_margin;
     int                             m_line_margin;
@@ -159,6 +173,7 @@ public:
             return false;
 
         GetBtnsListCtrl()->InsertPage(n, text, bSelect);
+        ApplyHiddenOnInsert(n);
 
         if (!DoSetSelectionAfterInsertion(n, bSelect))
             page->Hide();
@@ -177,6 +192,7 @@ public:
             return false;
 
         GetBtnsListCtrl()->InsertPage(n, text, bSelect, bmp_name, inactive_bmp_name);
+        ApplyHiddenOnInsert(n);
 
         if (bSelect)
             SetSelection(n);
@@ -186,6 +202,7 @@ public:
 
     virtual int SetSelection(size_t n) override
     {
+        n = RevealOrRedirect(n);
         int ret = DoSetSelection(n, SetSelection_SendEvent);
         int new_sel = GetSelection();
         //check the new_sel firstly
@@ -233,6 +250,7 @@ public:
 
     virtual int ChangeSelection(size_t n) override
     {
+        n = RevealOrRedirect(n);
         GetBtnsListCtrl()->SetSelection(n);
         return DoSetSelection(n);
     }
@@ -279,6 +297,19 @@ public:
 
     ButtonsListCtrl* GetBtnsListCtrl() const { return static_cast<ButtonsListCtrl*>(m_bookctrl); }
 
+    // Hidden tabs (MainFrame's gear menu, TabVisibility.hpp). A hidden page stays in the book at its
+    // index; only its button is hidden.
+    void SetPageHidden(size_t n, bool hidden)
+    {
+        if (n < GetPageCount())
+            GetBtnsListCtrl()->ShowPageButton(n, !hidden);
+    }
+    bool IsPageHidden(size_t n) const { return n < GetPageCount() && !GetBtnsListCtrl()->IsPageButtonShown(n); }
+    // Asked for each page as it is inserted: true = its button starts hidden.
+    void SetHiddenOnInsertQuery(std::function<bool(size_t)> query) { m_hidden_on_insert = std::move(query); }
+    // Told when a hidden page is selected (by code, a link or a shortcut): its button was shown again.
+    void SetOnHiddenPageShown(std::function<void(size_t)> cb) { m_on_hidden_page_shown = std::move(cb); }
+
     void UpdateMode()
     {
         GetBtnsListCtrl()->UpdateMode();
@@ -293,7 +324,11 @@ public:
     {
         if (event.IsWindowChange()) {
             // change pages
-            AdvanceSelection(event.GetDirection());
+            // Hidden tabs are skipped (AdvanceSelection would select, and so show, them).
+            const int next = Slic3r::GUI::TabVisibility::next_shown(GetSelection(), event.GetDirection(),
+                                                                    GetBtnsListCtrl()->ShownPageButtons());
+            if (next >= 0)
+                SetSelection(size_t(next));
         }
         else {
             // we get this event in 3 cases
@@ -396,7 +431,11 @@ protected:
         if (win)
         {
             GetBtnsListCtrl()->RemovePage(page);
+            // wx picks the page before a removed selected page by itself: never show a hidden tab
+            // for that, take the nearest shown one (RevealOrRedirect).
+            m_in_removal = true;
             DoSetSelectionAfterRemoval(page);
+            m_in_removal = false;
         }
 
         return win;
@@ -419,6 +458,32 @@ protected:
 
 private:
     void Init();
+
+    void ApplyHiddenOnInsert(size_t n)
+    {
+        if (m_hidden_on_insert && m_hidden_on_insert(n))
+            GetBtnsListCtrl()->ShowPageButton(n, false);
+    }
+
+    // A selection of a hidden page: a real one shows the tab again, the fallback after a removal
+    // moves to the nearest shown tab instead.
+    size_t RevealOrRedirect(size_t n)
+    {
+        if (!IsPageHidden(n))
+            return n;
+        if (m_in_removal) {
+            const int alt = Slic3r::GUI::TabVisibility::fallback_selection(int(n), GetBtnsListCtrl()->ShownPageButtons());
+            return alt >= 0 ? size_t(alt) : n;
+        }
+        GetBtnsListCtrl()->ShowPageButton(n, true);
+        if (m_on_hidden_page_shown)
+            m_on_hidden_page_shown(n);
+        return n;
+    }
+
+    std::function<bool(size_t)> m_hidden_on_insert;
+    std::function<void(size_t)> m_on_hidden_page_shown;
+    bool                        m_in_removal{false};
 
     wxShowEffect m_showEffect,
                  m_hideEffect;

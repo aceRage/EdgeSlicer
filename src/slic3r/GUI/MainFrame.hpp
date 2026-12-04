@@ -44,6 +44,7 @@
 #define ENABEL_PRINT_ALL 0
 
 class Notebook;
+class Button;
 class wxBookCtrlBase;
 class wxProgressDialog;
 namespace Slic3r { namespace GUI { class ProgressDialog; } }
@@ -62,6 +63,7 @@ class ParamsDialog;
 class SliceModePopup;
 class HomePanel;
 class LayerlingPanel;
+class TabVisibilityPopup;
 #ifdef EDGE_PYTHON_PLUGINS
 class PluginPageTabs;
 #endif
@@ -486,6 +488,22 @@ public:
     int  calibration_page_position() const;
     // Where a built-in tab added after start-up goes (Layerling): before the plugin page tabs.
     int  builtin_pages_end() const;
+
+    // Hidden tabs (the gear at the end of the tab row; rules in TabVisibility.hpp). The page stays in
+    // the notebook at its index, only its button is hidden; selecting it shows it again.
+    // The stable key of the tab at notebook index idx ("" for a page that cannot be hidden or named).
+    std::string tab_key_at(size_t idx) const;
+    bool        is_tab_hidden(size_t idx) const;
+    // Hide or show the tab named key, then save. Locked tabs (Prepare, Preview, Device) never hide.
+    void        set_tab_hidden(const std::string& key, bool hide);
+    void        show_all_tabs();
+    // Re-applies the saved set to every page (after pages come and go).
+    void        apply_hidden_tabs();
+    // The startup selection: Prepare instead of a hidden tab, so a start-up never shows it again.
+    void        select_startup_tab(size_t tab);
+    // The gear's popup: a checkbox per tab (Prepare, Preview, Device checked and locked), "Show all
+    // tabs". It stays open while tabs are toggled; each toggle applies and saves at once.
+    void        show_tab_visibility_menu();
     // Attach / detach the File > Export "Send ... to Bambu Connect" items (Bambu printers only).
     void show_bambu_connect_menu_items(bool show);
 
@@ -523,6 +541,13 @@ public:
     LazyPanelHolder*      m_monitor_holder{ nullptr };
     StreamPanel*          m_stream{ nullptr };
     LayerlingPanel*       m_layerling{ nullptr };
+    // The gear at the end of the tab row and the keys of the hidden tabs (saved as "hidden_tabs").
+    ::Button*             m_tab_gear{ nullptr };
+    // The gear's popup while it is open, and when it last closed (a gear click that closed it must
+    // not open it again).
+    TabVisibilityPopup*   m_tab_popup{ nullptr };
+    long long             m_tab_popup_closed_ms{ 0 };
+    std::set<std::string> m_hidden_tabs;
 #ifdef EDGE_PYTHON_PLUGINS
     // Tabs for the pages (orca.pages) of hosted plugins, after every built-in tab. shared_ptr: the
     // type is incomplete here and ~MainFrame is defaulted in this header.

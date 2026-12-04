@@ -3,6 +3,7 @@
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
 #include "Notebook.hpp"
+#include "TabVisibility.hpp"
 #include "Widgets/WebView.hpp"
 
 #include <slic3r/plugin/PluginManager.hpp>
@@ -381,9 +382,11 @@ void PluginPageTabs::sync()
         }
         auto* tab = new PluginPageTab(m_book, page.id, page.html);
         tab->Hide();
+        // Listed before it is added: the notebook asks MainFrame (hide_key_for) whether a page it
+        // inserts starts hidden.
+        m_tabs.push_back(tab);
         m_book->AddPage(tab, wxString::FromUTF8(plugin_pages::tab_label(page.id.name)), std::string("tab_plugin_page_active"),
                         std::string("tab_plugin_page_active"), false);
-        m_tabs.push_back(tab);
         added = true;
         BOOST_LOG_TRIVIAL(info) << "plugin page '" << page.id.name << "' of " << page.id.plugin_key << ": tab added";
     }
@@ -410,6 +413,14 @@ void PluginPageTabs::remove_tab(PluginPageTab* tab)
     }
     BOOST_LOG_TRIVIAL(info) << "plugin page '" << tab->id().name << "' of " << tab->id().plugin_key << ": tab removed";
     tab->Destroy();
+}
+
+std::string PluginPageTabs::hide_key_for(const wxWindow* page) const
+{
+    for (const PluginPageTab* tab : m_tabs)
+        if (tab == page)
+            return TabVisibility::plugin_page_key(tab->id().plugin_key, tab->id().name);
+    return std::string();
 }
 
 int PluginPageTabs::first_index() const

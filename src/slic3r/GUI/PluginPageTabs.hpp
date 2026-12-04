@@ -9,6 +9,7 @@
 // time the tab is shown.
 
 #include <memory>
+#include <string>
 #include <vector>
 
 class Notebook;
@@ -36,6 +37,9 @@ public:
     // The notebook selected `page` (any page): a plugin tab builds its web view the first time.
     void on_page_selected(wxWindow* page);
     void sys_color_changed();
+    // The hidden-tabs key of `page` when it is a plugin tab ("plugin:<plugin key>/<page name>",
+    // TabVisibility.hpp), "" otherwise.
+    std::string hide_key_for(const wxWindow* page) const;
     // Removes every plugin tab and stops reacting to plugin changes. Called before the main window
     // goes; also from the destructor.
     void shutdown();

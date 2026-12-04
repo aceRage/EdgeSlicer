@@ -1650,7 +1650,7 @@ void GUI_App::post_init()
             // select_tab(0) and switch back to the Prepare tab.
             CallAfter([this] {
                 if (is_editor() && app_config->get("default_page") != "1")
-                    mainframe->select_tab(size_t(0));
+                    mainframe->select_startup_tab(size_t(0)); // Prepare when Home is hidden
                 else if (app_config->get("default_page") == "1")
                     mainframe->select_tab(size_t(1));
             });
@@ -4231,7 +4231,7 @@ bool GUI_App::on_init_inner()
 
     // hide settings tabs after first Layout
     if (is_editor()) {
-        mainframe->select_tab(size_t(0));
+        mainframe->select_startup_tab(size_t(0)); // Prepare when Home is hidden
     }
 
     sidebar().obj_list()->init();
