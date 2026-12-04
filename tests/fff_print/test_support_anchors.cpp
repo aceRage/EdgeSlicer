@@ -802,7 +802,9 @@ void paint_anchor_spot(ModelObject &object, const Vec3d &world, const Vec3d &wor
         const double d00 = v0.dot(v0), d01 = v0.dot(v1), d11 = v1.dot(v1), d20 = v2.dot(v0), d21 = v2.dot(v1);
         const double den = d00 * d11 - d01 * d01;
         const double v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den, u = 1. - v - w;
-        if (u < -1e-4 || v < -1e-4 || w < -1e-4 || un.dot(n) < 0.5)
+        // A point on a curved surface sits just outside the facets; over an edge it projects just outside both facets
+        // that share it, so the containment test has some slack.
+        if (u < -0.02 || v < -0.02 || w < -0.02 || un.dot(n) < 0.5)
             continue;
         if (d < best) {
             best  = d;
