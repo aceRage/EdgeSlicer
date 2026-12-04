@@ -57,6 +57,7 @@
     "manual_filament_change": "0",
     "auto_toolchange_command": "0",
     "purge_in_prime_tower": "0",
+    "printer_flush_multiplier": "1",
     "gcode_flavor": "klipper",
     "machine_pause_gcode": "M600",
     "support_multi_filament": "1",

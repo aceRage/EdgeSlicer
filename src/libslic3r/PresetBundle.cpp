@@ -2621,11 +2621,8 @@ void PresetBundle::update_selections(AppConfig &config)
         parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_vector"), flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values = flush_values;
     }
-    if (config.has("app", "flush_multiplier")) {
-        std::string str_flush_multiplier = config.get("app", "flush_multiplier");
-        if (!str_flush_multiplier.empty())
-            project_config.option<ConfigOptionFloat>("flush_multiplier")->set(new ConfigOptionFloat(std::stof(str_flush_multiplier)));
-    }
+    // Edge: per printer now; the old app-wide value is ignored (see resolve_flush_multiplier).
+    apply_printer_flush_multiplier(config);
 
     // Update visibility of presets based on their compatibility with the active printer.
     // Always try to select a compatible print and filament preset to the current printer preset,
@@ -2656,6 +2653,47 @@ std::string PresetBundle::layer_height_key(double layer_height)
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%.2f", layer_height);
     return buf;
+}
+
+// Edge: per-printer flush multiplier (CC2 under-flush, 2026-12-03). The multiplier range of the Flushing volumes
+// dialog is [0, 3]; anything outside it, or unreadable, falls through to the next source.
+double PresetBundle::resolve_flush_multiplier(const std::string &saved_per_printer, const ConfigOption *printer_value)
+{
+    auto usable = [](double v) { return std::isfinite(v) && v >= 0. && v <= 3.; };
+    if (!saved_per_printer.empty()) {
+        size_t      pos   = 0;
+        const double saved = string_to_double_decimal_point(saved_per_printer, &pos);
+        if (pos > 0 && usable(saved))
+            return saved;
+    }
+    if (printer_value != nullptr) {
+        const double v = printer_value->getFloat();
+        if (usable(v))
+            return v;
+    }
+    return 1.;
+}
+
+double PresetBundle::printer_flush_multiplier(const AppConfig &config) const
+{
+    const Preset &printer = printers.get_selected_preset();
+    return resolve_flush_multiplier(config.get_printer_setting(printer.name, FLUSH_MULTIPLIER_PRINTER_SETTING),
+                                    printers.get_edited_preset().config.option("printer_flush_multiplier"));
+}
+
+void PresetBundle::apply_printer_flush_multiplier(const AppConfig &config)
+{
+    project_config.option<ConfigOptionFloat>("flush_multiplier", true)->value = printer_flush_multiplier(config);
+}
+
+void PresetBundle::store_printer_flush_multiplier(AppConfig &config, double multiplier) const
+{
+    const std::string   &name          = printers.get_selected_preset().name;
+    const double         printer_value = resolve_flush_multiplier(std::string(), printers.get_edited_preset().config.option("printer_flush_multiplier"));
+    if (std::abs(multiplier - printer_value) < 1e-6)
+        config.erase_printer_setting(name, FLUSH_MULTIPLIER_PRINTER_SETTING);
+    else
+        config.set_printer_setting(name, FLUSH_MULTIPLIER_PRINTER_SETTING, float_to_string_decimal_point(multiplier));
 }
 
 void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& preferred_selection/* = PresetPreferences()*/)
@@ -2782,11 +2820,8 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
         parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_vector"), flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values = flush_values;
     }
-    if (config.has("app", "flush_multiplier")) {
-        std::string str_flush_multiplier = config.get("app", "flush_multiplier");
-        if (!str_flush_multiplier.empty())
-            project_config.option<ConfigOptionFloat>("flush_multiplier")->set(new ConfigOptionFloat(std::stof(str_flush_multiplier)));
-    }
+    // Edge: per printer now; the old app-wide value is ignored (see resolve_flush_multiplier).
+    apply_printer_flush_multiplier(config);
 
     // Update visibility of presets based on their compatibility with the active printer.
     // Always try to select a compatible print and filament preset to the current printer preset,
@@ -2929,8 +2964,8 @@ void PresetBundle::export_selections(AppConfig &config)
     config.set_printer_setting(printer_name, "flush_volumes_vector", flush_volumes_vector);
 
 
-    auto flush_multi_opt = project_config.option<ConfigOptionFloat>("flush_multiplier");
-    config.set("flush_multiplier", std::to_string(flush_multi_opt ? flush_multi_opt->getFloat() : 1.0f));
+    // Edge: the flush multiplier is no longer saved app-wide here. It is per printer: the Flushing volumes
+    // dialog stores a change with store_printer_flush_multiplier, and a project file carries its own.
     // BBS
     //config.set("presets", "sla_print",    sla_prints.get_selected_preset_name());
     //config.set("presets", "sla_material", sla_materials.get_selected_preset_name());
