@@ -428,14 +428,19 @@ TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when a
     PluginHostClient::reset_spawn_count_for_testing();
     {
         ScopedWindowedPlugin windowed("UiParked_A");
-        const std::string a1 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
-        const std::string b1 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+        // The whole outcome: a failed run carries its reason in ScriptCompletion::error, not the message.
+        auto outcome = [&](const char* tag, const std::string& key, const std::string& cap) {
+            const ScriptCompletion c = run_probe(manager, key, cap);
+            BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe " << tag << ": status=" << static_cast<int>(c.result.status)
+                                       << " cancelled=" << c.cancelled << " error=[" << c.error << "] message=[" << c.result.message << "]";
+            return c.result.message;
+        };
+        const std::string a1 = outcome("a1", "UiParked_A", "ParkProbeA");
+        const std::string b1 = outcome("b1", "UiParked_B", "ParkProbeB");
         const std::string a2 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
         const std::string b2 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
         INFO("a1: " << a1);
         INFO("b1: " << b1);
-        BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe a1: " << a1;
-        BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe b1: " << b1;
         CHECK(field(a1, "swrite").rfind("ok", 0) != 0);
         CHECK(field(b1, "swrite").rfind("ok", 0) != 0);
         REQUIRE_FALSE(field(a1, "pid").empty());
@@ -655,7 +660,10 @@ TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks
     ScopedPageView  view("UiClick_Tab");
     EventDeferReset defer_reset;
     auto click = [&](const std::string& name) {
-        const std::string msg = run_probe(manager, "UiClick_Tab", "ClickTabProbe").result.message;
+        const ScriptCompletion c = run_probe(manager, "UiClick_Tab", "ClickTabProbe");
+        if (!c.error.empty())
+            BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe click error=[" << c.error << "]";
+        const std::string msg = c.result.message;
         LifecycleEventContext ctx;
         ctx.name = name;
         fire_lifecycle_event(LifecycleEvent::PresetSelected, ctx);
