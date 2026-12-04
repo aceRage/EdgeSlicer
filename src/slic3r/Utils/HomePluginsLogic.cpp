@@ -43,6 +43,7 @@ json plugin_card(const PluginView& view)
     card["localhost_access"] = (view.localhost_access == "allowed" || view.localhost_access == "denied") ? view.localhost_access : "";
     card["import_access"]    = (view.import_access == "allowed" || view.import_access == "denied") ? view.import_access : "";
     card["link_access"]      = (view.link_access == "allowed" || view.link_access == "denied") ? view.link_access : "";
+    card["preset_access"]    = (view.preset_access == "allowed" || view.preset_access == "denied") ? view.preset_access : "";
     card["storage_bytes"]    = view.storage_bytes >= 0 ? json(view.storage_bytes) : json();
     card["imports_bytes"]    = view.imports_bytes >= 0 ? json(view.imports_bytes) : json();
     card["can_run"]             = false;

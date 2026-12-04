@@ -1316,6 +1316,8 @@ if (EDGE_PYTHON_PLUGINS)
         plugin/PluginImportApi.hpp
         plugin/PluginOpenApi.cpp
         plugin/PluginOpenApi.hpp
+        plugin/PluginPresetWriteApi.cpp
+        plugin/PluginPresetWriteApi.hpp
         plugin/PluginTrust.cpp
         plugin/PluginTrust.hpp
         plugin/PluginPreferences.cpp
@@ -1404,6 +1406,7 @@ if (EDGE_PYTHON_PLUGINS)
         GUI/PluginImportDialog.cpp
         GUI/PluginImportDialog.hpp
         GUI/PluginOpenDialog.cpp
+        GUI/PluginPresetWriteDialog.cpp
         GUI/PluginImportCleanup.cpp
         GUI/PluginImportCleanup.hpp
         GUI/HomePlugins.hpp
@@ -1475,6 +1478,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/PluginImportDialog.cpp                    # namespace alias pi and file-local helpers
     GUI/PluginOpenDialog.cpp                      # namespace alias po and file-local helpers; windows.h
     plugin/PluginOpenApi.cpp                      # file-local utf8_of / lower like PluginImportStaging.cpp
+    plugin/PluginPresetWriteApi.cpp               # file-local g_mutex / take_rate_slot like PluginOpenApi.cpp
+    GUI/PluginPresetWriteDialog.cpp               # namespace alias pp, question_parent() like PluginOpenDialog.cpp
     GUI/PluginImportCleanup.cpp                   # windows.h and file-local statics like ZipCleanup.cpp's
     plugin/PluginTrust.cpp
     plugin/HostedPluginImport.cpp

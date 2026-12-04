@@ -460,6 +460,11 @@ public:
 	void			update_tab_ui(bool update_plater_presets = false);
 	void			load_config(const DynamicPrintConfig& config);
 	virtual void	reload_config();
+#ifdef EDGE_PYTHON_PLUGINS
+    // Preset writes from plugins (plugin/PluginPresetWriteApi.hpp) go through load_config(); they are
+    // refused while the filament tab shows one nozzle size's values instead of the preset's own.
+    virtual bool    shows_nozzle_size_view() const { return false; }
+#endif
     void            update_mode();
     void            update_visibility();
     // The settings view this tab shows (level + optional Bambu filter, SettingsView.hpp). The one place the
@@ -847,6 +852,9 @@ private:
     std::vector<double> nozzle_size_choices() const override;
     void                after_flow_variant_view_refresh() override;
     bool                on_nozzle_size_value_change(const std::string& opt_key) override;
+#ifdef EDGE_PYTHON_PLUGINS
+    bool                shows_nozzle_size_view() const override;
+#endif
     void                adjust_options_list() override;
     void                rebuild_size_view();
     // The flow mode the page shows (fvtStandard / fvtHighFlow), -1 in Both.
