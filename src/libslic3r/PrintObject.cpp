@@ -1419,13 +1419,14 @@ void PrintObject::generate_support_material()
                 Slic3r::format(_u8L("Modifier %1% covers no support interface, so its support group has no effect."), names),
                 PrintStateBase::SlicingSupportGroupModifierIdle);
         }
-        // 5. D1(a): a modifier group prints at the object's top Z distance, whatever it asks for.
+        // 5. PR 5: only a 0 mm modifier gap on an object with a gap, on normal supports or an organic tree,
+        //    is honoured under the modifier; any other gap a modifier group asks for stays the object's.
         if (const std::vector<std::string> gap = this->support_group_modifier_gap_names(); ! gap.empty()) {
             std::string names;
             for (const std::string &n : gap)
                 names += (names.empty() ? "\"" : ", \"") + n + "\"";
             this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                Slic3r::format(_u8L("The top Z distance is object-wide; support group %1% uses the object's %2% mm."), names,
+                Slic3r::format(_u8L("Only a 0 mm top Z distance on normal or organic supports can differ under a modifier; support group %1% uses the object's %2% mm."), names,
                                float_to_string_decimal_point(m_config.support_top_z_distance.value)),
                 PrintStateBase::SlicingSupportGroupModifierGap);
         }
@@ -2728,6 +2729,9 @@ void PrintObject::detect_surfaces_type()
     const coord_t                over_support_bridgeable  = over_support.bridgeable;
     const std::vector<Polygons> &over_support_enforcers   = over_support.enforcers;
     const std::vector<Polygons> &over_support_blockers    = over_support.blockers;
+    // Modifier support groups, PR 5: where a 0 mm modifier group's interface reaches the part, its
+    // bottom is printed as at an object-wide 0 mm gap - a plain bottom, not a bridge. Empty otherwise.
+    const std::vector<Polygons>  zero_gap_bottoms         = this->support_group_zero_gap_bottom_areas();
 
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         // Ultra (over-support surfaces, Stage 5): per PART, i.e. per region. A part whose config
@@ -2758,7 +2762,7 @@ void PrintObject::detect_surfaces_type()
             		// In non-spiral vase mode, go over all layers.
             		m_layers.size()),
             [this, region_id, interface_shells, &surfaces_new, over_support_active, over_support_auto, over_support_bridgeable,
-             &over_support_enforcers, &over_support_blockers](const tbb::blocked_range<size_t>& range) {
+             &over_support_enforcers, &over_support_blockers, &zero_gap_bottoms](const tbb::blocked_range<size_t>& range) {
                 // If we have soluble support material, don't bridge. The overhang will be squished against a soluble layer separating
                 // the support from the print.
                 // BBS: the above logic only applys for normal(auto) support. Complete logic:
@@ -2847,6 +2851,32 @@ void PrintObject::detect_surfaces_type()
                         bottom = layerm->slices.surfaces;
                         for (Surface &surface : bottom)
                             surface.surface_type = stBottom;
+                    }
+
+                    // Modifier support groups, PR 5: the part of a bottom bridge inside a 0 mm group's
+                    // area lands directly on its interface, so it is a plain bottom there.
+                    if (lower_layer != nullptr && idx_layer < zero_gap_bottoms.size() && ! zero_gap_bottoms[idx_layer].empty() && ! bottom.empty()) {
+                        const Polygons &area = zero_gap_bottoms[idx_layer];
+                        Surfaces retyped;
+                        retyped.reserve(bottom.size());
+                        for (Surface &surface : bottom) {
+                            if (surface.surface_type != stBottomBridge) {
+                                retyped.emplace_back(std::move(surface));
+                                continue;
+                            }
+                            ExPolygons in = intersection_ex(surface.expolygon, area);
+                            if (in.empty()) {
+                                retyped.emplace_back(std::move(surface));
+                                continue;
+                            }
+                            ExPolygons rest = diff_ex(surface.expolygon, area);
+                            Surface templ(surface);
+                            templ.surface_type = stBottom;
+                            surfaces_append(retyped, std::move(in), templ);
+                            if (! rest.empty())
+                                surfaces_append(retyped, std::move(rest), surface);
+                        }
+                        bottom = std::move(retyped);
                     }
 
                     // Ultra (over-support surfaces): retype the part of every bottom bridge that
@@ -5052,7 +5082,8 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
         // asking for 0 mm over a modifier's patch would otherwise force 0 mm on the whole object
         // or - pinned here - be a state no per-group code was checked against. So the modifier
         // group prints at the object's gap; support_groups_want_soluble() stays parts-only.
-        if (is_modifier)
+        // PR 5: except a 0 mm gap where support_group_fill_zero_gap() can honour it.
+        if (is_modifier && ! this->support_group_honours_zero_gap(*volume))
             cfg.support_top_z_distance.value = m_config.support_top_z_distance.value;
 
         std::string name;
@@ -5232,10 +5263,66 @@ std::vector<std::string> PrintObject::support_group_modifier_gap_names() const
     for (const ModelVolume *volume : object->volumes) {
         if (volume == nullptr || volume->is_model_part() || ! volume_carries_support_group(*volume))
             continue;
+        // PR 5: a 0 mm modifier group on normal supports or an organic tree gets its own gap.
+        if (this->support_group_honours_zero_gap(*volume))
+            continue;
         if (const ConfigOption *opt = volume->config.option("support_top_z_distance"); opt != nullptr &&
             std::abs(opt->getFloat() - gap) > EPSILON)
             out.emplace_back(support_group_volume_label(*volume));
     }
+    return out;
+}
+
+bool PrintObject::support_group_zero_gap_supported() const
+{
+    if (! this->has_support() || m_config.support_top_z_distance.value < EPSILON)
+        return false;
+    if (! is_tree(m_config.support_type.value))
+        return true;
+    // The same style resolution as the classic-tree notice above: only the organic generator
+    // builds its roof through the per-group interface stage the 0 mm slabs are added after.
+    const auto style = m_config.support_style.value;
+    return ! (style == smsTreeSlim || style == smsTreeStrong || style == smsTreeHybrid);
+}
+
+bool PrintObject::support_group_honours_zero_gap(const ModelVolume &volume) const
+{
+    if (volume.is_model_part() || ! volume_carries_support_group(volume))
+        return false;
+    const ConfigOption *opt = volume.config.option("support_top_z_distance");
+    return opt != nullptr && opt->getFloat() < EPSILON && this->support_group_zero_gap_supported();
+}
+
+std::vector<Polygons> PrintObject::support_group_zero_gap_bottom_areas() const
+{
+    std::vector<Polygons> out;
+    const ModelObject *object = this->model_object();
+    if (object == nullptr || ! is_auto(m_config.support_type.value))
+        return out;
+    std::vector<const ModelVolume*> volumes;
+    for (const ModelVolume *volume : object->volumes) {
+        if (volume == nullptr || ! this->support_group_honours_zero_gap(*volume))
+            continue;
+        // detect_surfaces_type's object-wide 0 mm rule, read with the group's own values.
+        if (m_config.support_type.value == stNormalAuto) {
+            if (m_config.bridge_no_support.value)
+                continue;
+        } else {
+            int top = m_config.support_interface_top_layers.value;
+            if (const ConfigOption *opt = volume->config.option("support_interface_top_layers"); opt != nullptr)
+                top = opt->getInt();
+            if (top <= 0 || m_config.max_bridge_length.value != 0 || m_config.support_critical_regions_only.value)
+                continue;
+        }
+        volumes.push_back(volume);
+    }
+    if (volumes.empty())
+        return out;
+    const std::vector<Polygons> slices = this->slice_volumes_at_layers(volumes);
+    out.assign(m_layers.size(), Polygons());
+    for (size_t i = 0; i < m_layers.size() && i < slices.size(); ++ i)
+        // The modifier claims a surface it covers, or whose interface it covers just below (D2).
+        out[i] = i > 0 ? union_(slices[i], slices[i - 1]) : slices[i];
     return out;
 }
 

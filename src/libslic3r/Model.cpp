@@ -4838,6 +4838,18 @@ bool model_support_group_data_changed(const ModelObject& mo, const ModelObject& 
         });
 }
 
+bool model_support_group_zero_gap_changed(const ModelObject& mo, const ModelObject& mo_new)
+{
+    auto zero_gap = [](const ModelVolume &mv) {
+        const auto *label = dynamic_cast<const ConfigOptionString*>(mv.config.option("support_group"));
+        const ConfigOption *gap = mv.config.option("support_top_z_distance");
+        return label != nullptr && ! label->value.empty() && gap != nullptr && gap->getFloat() < EPSILON;
+    };
+    return model_property_changed(mo, mo_new,
+        [](const ModelVolumeType t) { return t == ModelVolumeType::PARAMETER_MODIFIER; },
+        [&zero_gap](const ModelVolume &mv_old, const ModelVolume &mv_new) { return zero_gap(mv_old) == zero_gap(mv_new); });
+}
+
 bool model_custom_seam_data_changed(const ModelObject& mo, const ModelObject& mo_new)
 {
     return model_property_changed(mo, mo_new,

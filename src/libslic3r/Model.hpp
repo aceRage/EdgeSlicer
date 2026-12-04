@@ -2163,6 +2163,10 @@ bool model_custom_supports_data_changed(const ModelObject& mo, const ModelObject
 // docs/superpowers/plans/2026-09-02-support-sets-and-groups.md 3.8.
 // The function assumes that volumes list is synchronized.
 bool model_support_group_data_changed(const ModelObject& mo, const ModelObject& mo_new);
+// Modifier support groups, PR 5: true if a labelled modifier started or stopped asking for a 0 mm top Z
+// distance. That decides how the part's bottom is classified over it, so it needs more than a re-run
+// of the support step.
+bool model_support_group_zero_gap_changed(const ModelObject& mo, const ModelObject& mo_new);
 
 // Test whether the now ModelObject has newer custom seam data than the old one.
 // The function assumes that volumes list is synchronized.

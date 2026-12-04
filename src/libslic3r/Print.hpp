@@ -809,6 +809,15 @@ public:
     // top Z distance other than the object's. D1(a) pins them to the object's gap, so the user is
     // told. Group label (or volume name), in ModelObject::volumes order.
     std::vector<std::string>    support_group_modifier_gap_names() const;
+    // Modifier support groups, PR 5 (per-area top Z distance): a labelled modifier asking for a 0 mm
+    // top Z distance gets it in its own area while the rest of the object keeps the object's gap -
+    // when the object has supports on a gap above 0 and they are normal supports or an organic tree.
+    // Every other modifier gap still prints at the object's gap (D1(a), and the notice above).
+    bool                        support_group_zero_gap_supported() const;
+    bool                        support_group_honours_zero_gap(const ModelVolume &volume) const;
+    // Per object layer: where a bottom surface lands on such a 0 mm interface, so detect_surfaces_type
+    // prints it as a plain bottom (not a bridge), as it does object-wide at 0 mm. Empty without one.
+    std::vector<Polygons>       support_group_zero_gap_bottom_areas() const;
     // Modifier support groups (PR 3): the 1-based interface filaments a group pins whose nozzle
     // cannot print this object's layer height (the nozzle's layer height window, as the
     // multi-diameter support merge reads it, does not contain it). Sorted and unique.

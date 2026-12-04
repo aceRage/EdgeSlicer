@@ -18,6 +18,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <map>
 #include <tbb/parallel_for.h>
 
 #include "SupportCommon.hpp"
@@ -2016,6 +2017,110 @@ bool support_groups_have_modifier_claims(const std::vector<PrintObject::SupportG
                        [](const PrintObject::SupportGroup &group) { return ! group.modifier_claims.empty(); });
 }
 
+bool support_group_is_zero_gap(const PrintObject &object, const PrintObject::SupportGroup &group)
+{
+    return ! group.name.empty() && group.config.support_top_z_distance.value < EPSILON &&
+           object.config().support_top_z_distance.value > EPSILON;
+}
+
+size_t support_group_zero_gap_layers(const PrintObject &object)
+{
+    const double layer_height = std::max(EPSILON, object.config().layer_height.value);
+    return std::max<size_t>(1, size_t(std::lround(object.config().support_top_z_distance.value / layer_height)));
+}
+
+SupportParameters support_group_parameters(const PrintObject &object, const PrintObject::SupportGroup &group)
+{
+    SupportParameters params(object, group.config);
+    if (support_group_is_zero_gap(object, group)) {
+        params.zero_gap_slabs = true;
+        const size_t slabs = support_group_zero_gap_layers(object);
+        if (params.num_top_interface_layers > 1)
+            params.num_top_interface_layers = std::max<size_t>(1, params.num_top_interface_layers - std::min(slabs, params.num_top_interface_layers - 1));
+    }
+    return params;
+}
+
+SupportGeneratorLayersPtr support_group_fill_zero_gap(
+    const PrintObject                               &object,
+    const std::vector<PrintObject::SupportGroup>    &groups,
+    const std::vector<std::vector<Polygons>>        &claims,
+    const std::vector<coordf_t>                     &object_layer_zs,
+    std::initializer_list<const SupportGeneratorLayersPtr*> sources,
+    coordf_t                                         gap_xy,
+    SupportGeneratorLayerStorage                    &layer_storage)
+{
+    SupportGeneratorLayersPtr out;
+    if (claims.size() != groups.size() || object_layer_zs.empty())
+        return out;
+    const coordf_t gap = object.config().support_top_z_distance.value;
+    const auto layers = object.layers();
+    const size_t num_layers = std::min(layers.size(), object_layer_zs.size());
+    // The interface already printed at a print_z, by any group: a slab never doubles it.
+    std::map<coordf_t, Polygons> existing;
+    for (const SupportGeneratorLayersPtr *src : sources)
+        for (const SupportGeneratorLayer *l : *src)
+            if (l != nullptr && ! l->polygons.empty())
+                polygons_append(existing[l->print_z], l->polygons);
+    for (size_t g = 0; g < groups.size(); ++ g) {
+        if (! support_group_is_zero_gap(object, groups[g]))
+            continue;
+        // Per object layer under a surface: the slab area, kept apart for the topmost slab (ironed).
+        std::map<size_t, Polygons> mid, top;
+        for (const SupportGeneratorLayersPtr *src : sources)
+            for (const SupportGeneratorLayer *l : *src) {
+                if (l == nullptr || l->polygons.empty())
+                    continue;
+                // The surface this layer supports across the object's gap: the object layer whose
+                // bottom sits `gap` above it. A layer deeper in a stack has none, and adds nothing.
+                size_t k = size_t(-1);
+                const coordf_t surface_z = l->print_z + gap;
+                for (size_t i = 1; i < num_layers && layers[i]->bottom_z() < surface_z + layers[i]->height; ++ i)
+                    if (std::abs(layers[i]->bottom_z() - surface_z) < 0.5 * layers[i]->height) {
+                        k = i;
+                        break;
+                    }
+                if (k == size_t(-1))
+                    continue;
+                const size_t idx = support_group_object_layer_index(*l, true, object_layer_zs);
+                Polygons piece = support_group_piece(l->polygons, &claims[g], idx, g);
+                if (piece.empty())
+                    continue;
+                // Only right under the part: the stretched grid cells of a contact stay where they are.
+                piece = intersection(piece, to_polygons(layers[k]->lslices));
+                if (piece.empty())
+                    continue;
+                for (size_t j = 0; j < k; ++ j) {
+                    if (layers[j]->print_z <= l->print_z + EPSILON)
+                        continue;
+                    Polygons slab = diff(piece, offset(layers[j]->lslices, float(scale_(gap_xy))));
+                    if (slab.empty())
+                        continue;
+                    polygons_append(j + 1 == k ? top[j] : mid[j], std::move(slab));
+                }
+            }
+        for (auto *bucket : { &mid, &top })
+            for (auto &[j, polys] : *bucket) {
+                Polygons area = union_(polys);
+                if (auto it = existing.find(layers[j]->print_z); it != existing.end())
+                    area = diff(area, it->second);
+                if (area.empty())
+                    continue;
+                SupportGeneratorLayer &dst = layer_storage.allocate(SupporLayerType::TopInterface);
+                dst.print_z       = layers[j]->print_z;
+                dst.bottom_z      = layers[j]->print_z - layers[j]->height;
+                dst.height        = layers[j]->height;
+                dst.support_group = uint16_t(g);
+                dst.zero_gap_top  = bucket == &top;
+                dst.polygons      = std::move(area);
+                out.push_back(&dst);
+            }
+    }
+    if (! out.empty())
+        BOOST_LOG_TRIVIAL(info) << "Support generator - " << out.size() << " interface slabs fill the gap under 0 mm support groups";
+    return out;
+}
+
 // Modifier support groups, D5 (tests/design_modifier_support_groups.md 3.3). A filament change
 // for a 1 mm scrap is a bad trade, so after the split:
 //  1. a piece of a modifier's interface too narrow for two interface lines (it vanishes under an
@@ -2578,7 +2683,9 @@ void generate_support_toolpaths(
                             *top_contact_layer.layer, true, *object_layer_zs);
                         for (size_t g = 0; g < num_groups; ++ g) {
                             const SupportGroupToolpaths &grp = (*groups)[g];
-                            if (! grp.params->ironing)
+                            // PR 5: a 0 mm group irons its topmost slab, right under the part, not
+                            // this contact one gap below it (see iron_zero_gap_slab below).
+                            if (! grp.params->ironing || grp.params->zero_gap_slabs)
                                 continue;
                             Polygons piece = support_group_piece(src, grp.claim, idx_object_layer, g);
                             if (piece.empty())
@@ -2810,6 +2917,25 @@ void generate_support_toolpaths(
                 extrude_interface(bottom_contact_layer, bottom_interfaces ? InterfaceLayerType::BottomContact : InterfaceLayerType::InterfaceAsBase);
             const bool interface_layer_enabled = !interface_layer.empty() &&
                 (interface_layer.layer->layer_type == SupporLayerType::BottomInterface ? bottom_interfaces : top_interfaces);
+            // Modifier support groups, PR 5: the topmost interface slab under a 0 mm group is the surface
+            // the part sits on, so that group's ironing goes here. Taken before the slab is filled.
+            auto iron_zero_gap_slab = [&](SupportGeneratorLayerExtruded &layer_ex) {
+                if (! group_mode || layer_ex.empty() || ! layer_ex.layer->zero_gap_top)
+                    return;
+                const size_t g = size_t(layer_ex.layer->support_group);
+                if (g >= num_groups || ! (*groups)[g].params->ironing)
+                    return;
+                LayerCache::GroupIroningItem gi;
+                gi.group = g;
+                gi.angle = (*groups)[g].params->support_interface_angle(support_layer.interface_id());
+                gi.polys = layer_ex.polygons_to_extrude();
+                if (! gi.polys.empty())
+                    layer_cache.group_irons.push_back(std::move(gi));
+            };
+            iron_zero_gap_slab(interface_layer);
+            if (group_mode)
+                for (auto &extra : layer_cache.extra_interface_layers)
+                    iron_zero_gap_slab(*extra);
             extrude_interface(interface_layer,      interface_layer_enabled ? InterfaceLayerType::Interface : InterfaceLayerType::InterfaceAsBase);
             // Ultra (support groups): the sibling interface layers produced for the other groups at
             // this print_z. Each carries its own support_group tag, so extrude_interface_grouped
