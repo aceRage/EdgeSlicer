@@ -2143,10 +2143,10 @@ std::vector<const ModelVolume*> support_group_resolve_slivers(const PrintObject 
             for (const ExPolygon &scrap : diff_ex(src, kept_all)) {
                 if (! narrow(scrap))
                     continue;
-                const Polygons near = expand(ExPolygons{ scrap }, grow);
+                const Polygons around = expand(ExPolygons{ scrap }, grow);
                 for (size_t k = 0; k < mods.size(); ++ k)
-                    if (! kept[k].empty() && ! intersection(near, kept[k]).empty()) {
-                        take(mods[k], near, surface);
+                    if (! kept[k].empty() && ! intersection(around, kept[k]).empty()) {
+                        take(mods[k], around, surface);
                         break;
                     }
             }
