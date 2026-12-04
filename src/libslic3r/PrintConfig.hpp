@@ -2805,7 +2805,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                has_filament_switcher))
     ((ConfigOptionBool,                handle_hotend_as_extruder)) // BBS 2.9.1 H3C: rack hotends keep their filament
     ((ConfigOptionEnum<PrimeVolumeMode>, prime_volume_mode))
-    ((ConfigOptionBool,                support_fast_purge_mode)) // BBS: the printer flushes in Fast purge mode (A2L)
     ((ConfigOptionEnum<FilamentMapMode>, filament_map_mode))
     ((ConfigOptionInts,                filament_map))
     ((ConfigOptionInts,                filament_map_2))
@@ -2879,6 +2878,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Edge: the flush multiplier a project starts with on this printer (PresetBundle::resolve_flush_multiplier;
     // printer key, here for the same C1009 reason).
     ((ConfigOptionFloat,               printer_flush_multiplier))
+    // BBS: the printer flushes in Fast purge mode (A2L 0.4; printer key, here for the same C1009 reason).
+    ((ConfigOptionBool,                support_fast_purge_mode))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
