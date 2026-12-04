@@ -164,6 +164,26 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
 // make_sandbox_spec() calls it last; public for tests.
 void narrow_grants_around_secret_stores(SandboxSpec& spec);
 
+// make_sandbox_spec caches each plugin's narrowing (keyed on every input). Called on any trust.json
+// save and on plugin install / update / remove / permission changes; the next spec is built afresh.
+void invalidate_sandbox_spec_cache();
+// Invalidates when it goes out of scope, i.e. after the change it guards (every return path).
+struct ScopedSandboxSpecInvalidation
+{
+    ScopedSandboxSpecInvalidation() = default;
+    ScopedSandboxSpecInvalidation(const ScopedSandboxSpecInvalidation&) = delete;
+    ScopedSandboxSpecInvalidation& operator=(const ScopedSandboxSpecInvalidation&) = delete;
+    ~ScopedSandboxSpecInvalidation() { invalidate_sandbox_spec_cache(); }
+};
+struct SandboxSpecCacheStats
+{
+    std::uint64_t hits   = 0;
+    std::uint64_t misses = 0;
+};
+SandboxSpecCacheStats sandbox_spec_cache_stats();
+// Tests: false always narrows afresh (the reference for "a hit equals a fresh build"). Clears the cache.
+void set_sandbox_spec_cache_enabled_for_testing(bool enabled);
+
 // Writable directory for the helper diagnostic log: write_root if set, else <data_dir>/plugin_host.
 std::string host_child_log_dir(const SandboxSpec& spec);
 std::string host_child_log_path(const SandboxSpec& spec);

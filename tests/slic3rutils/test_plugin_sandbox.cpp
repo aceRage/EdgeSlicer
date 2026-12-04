@@ -29,6 +29,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <ctime>
+#include <functional>
 #include <iterator>
 #include <mutex>
 #include <string>
@@ -3612,3 +3614,125 @@ TEST_CASE("AppContainer teardown leaves a pre-existing profile in place", "[Plug
     REQUIRE(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
 }
 #endif
+
+namespace {
+// Owner 2026-12-03 (option A): the narrowing is cached per plugin, keyed on every input.
+struct SpecCacheFixture
+{
+    ScopedDataDir    data{"plugin-sandbox-spec-cache"};
+    PluginDescriptor descriptor;
+    PluginPermissions permissions;
+    fs::path         root;
+    SpecCacheFixture()
+    {
+        plugin_ipc::set_sandbox_spec_cache_enabled_for_testing(true);
+        boost::system::error_code ec;
+        root = data.dir / "plugin_src" / "SpecCache_A";
+        fs::create_directories(root, ec);
+        std::ofstream(root / "plugin.py") << "# probe\n";
+        descriptor.plugin_key  = "SpecCache_A";
+        descriptor.version     = "1.0";
+        descriptor.plugin_root = root.string();
+        descriptor.entry_path  = (root / "plugin.py").string();
+    }
+    ~SpecCacheFixture()
+    {
+        std::string error;
+        plugin_trust::clear_localhost_access(descriptor.plugin_key, error);
+        plugin_ipc::set_sandbox_spec_cache_enabled_for_testing(true);
+    }
+    plugin_ipc::SandboxSpec build(const std::string& write_root = {}) const
+    {
+        return plugin_ipc::make_sandbox_spec(descriptor, permissions, write_root);
+    }
+};
+
+std::uint64_t misses() { return plugin_ipc::sandbox_spec_cache_stats().misses; }
+std::uint64_t hits() { return plugin_ipc::sandbox_spec_cache_stats().hits; }
+} // namespace
+
+TEST_CASE("Sandbox spec cache: a hit gives exactly the spec a fresh build gives", "[PluginSandbox]")
+{
+    SpecCacheFixture f;
+    boost::system::error_code ec;
+    const fs::path user_ro = f.data.dir / "user-ro";
+    fs::create_directories(user_ro, ec);
+    f.permissions.fs_read = {user_ro.string() + "/*"};
+
+    plugin_ipc::set_sandbox_spec_cache_enabled_for_testing(false);
+    const nlohmann::json fresh = plugin_ipc::sandbox_spec_to_json(f.build());
+    plugin_ipc::set_sandbox_spec_cache_enabled_for_testing(true);
+
+    const std::uint64_t m0 = misses(), h0 = hits();
+    const nlohmann::json first = plugin_ipc::sandbox_spec_to_json(f.build());
+    CHECK(misses() == m0 + 1);
+    const nlohmann::json second = plugin_ipc::sandbox_spec_to_json(f.build());
+    CHECK(hits() == h0 + 1);
+    CHECK(first == fresh);
+    CHECK(second == fresh);
+
+    // Never shared between plugins: another plugin with the same grants builds its own.
+    PluginDescriptor other = f.descriptor;
+    other.plugin_key       = "SpecCache_B";
+    const std::uint64_t m1 = misses();
+    const plugin_ipc::SandboxSpec b = plugin_ipc::make_sandbox_spec(other, f.permissions, {});
+    CHECK(misses() == m1 + 1);
+    CHECK(b.plugin_key == "SpecCache_B");
+}
+
+TEST_CASE("Sandbox spec cache: every input change builds the spec again", "[PluginSandbox]")
+{
+    SpecCacheFixture f;
+    f.build();
+    auto rebuilt = [&](const std::function<void()>& change, const std::string& write_root = {}) {
+        f.build(write_root); // settle on the current inputs
+        change();
+        const std::uint64_t m = misses();
+        f.build(write_root);
+        return misses() == m + 1;
+    };
+    boost::system::error_code ec;
+    const fs::path extra = f.data.dir / "more";
+    fs::create_directories(extra, ec);
+
+    CHECK(rebuilt([&] { f.permissions.fs_read = {extra.string() + "/*"}; }));         // permissions
+    CHECK(rebuilt([&] { f.permissions.fs_readwrite = {extra.string() + "/*"}; }));    // write grants
+    CHECK(rebuilt([&] { f.permissions.process = {"git"}; }));                          // exec
+    CHECK(rebuilt([&] { f.descriptor.version = "1.1"; }));                             // version
+    CHECK(rebuilt([&] {                                                                // entry rewritten
+        const std::time_t t = fs::last_write_time(f.descriptor.entry_path, ec);
+        fs::last_write_time(f.descriptor.entry_path, t - 3600, ec);
+    }));
+    CHECK(rebuilt([&] { f.descriptor.plugin_root = extra.string(); }));                // plugin path
+    {
+        const std::uint64_t m = misses();
+        f.build((f.data.dir / "wr1").string());
+        f.build((f.data.dir / "wr2").string());                                        // write_root
+        CHECK(misses() == m + 2);
+    }
+    CHECK(rebuilt([&] { plugin_ipc::invalidate_sandbox_spec_cache(); }));              // install / update / remove / permission edits
+    CHECK(rebuilt([&] {                                                                // any trust.json save
+        std::string error;
+        REQUIRE(plugin_trust::set_localhost_access(f.descriptor.plugin_key, f.descriptor.version, true, error));
+    }));
+    {
+        f.build();
+        ScopedDataDir       other_data("plugin-sandbox-spec-cache-2");                 // data_dir
+        const std::uint64_t m = misses();
+        f.build();
+        CHECK(misses() == m + 1);
+    }
+}
+
+TEST_CASE("Sandbox spec cache: a trust revocation takes effect on the next call", "[PluginSandbox]")
+{
+    SpecCacheFixture f;
+    std::string      error;
+    REQUIRE(plugin_trust::set_localhost_access(f.descriptor.plugin_key, f.descriptor.version, true, error));
+    CHECK(f.build().allow_localhost);
+    CHECK(f.build().allow_localhost); // cached
+    REQUIRE(plugin_trust::clear_localhost_access(f.descriptor.plugin_key, error));
+    const std::uint64_t m = misses();
+    CHECK_FALSE(f.build().allow_localhost);
+    CHECK(misses() == m + 1);
+}
