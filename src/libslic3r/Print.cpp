@@ -3669,6 +3669,82 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (object->config().layer_height.value < EPSILON)
             return {L("Layer height must be greater than zero."), object, "layer_height"};
 
+    // Owner report 2026-12-01 (H2D 0.8 + 0.2): with several nozzle sizes the layer height is the base layer. The finest nozzle
+    // prints it as it is, so it belongs in that nozzle's range; a bigger nozzle merges whole base layers into slabs inside its
+    // own range (AdaptiveLayerMerge). Warn where either does not hold. Nothing here changes the G-code.
+    {
+        std::vector<double> base_heights;
+        for (const PrintObject *object : m_objects)
+            base_heights.push_back(object->config().layer_height.value);
+        sort_remove_duplicates(base_heights);
+        for (double base : base_heights) {
+            bool warned = false;
+            for (const MixedPlateLayerHeightIssue &issue : mixed_plate_layer_height_issues(m_config, extruders, base)) {
+                const std::string height = float_to_string_decimal_point(base);
+                const std::string nozzle = float_to_string_decimal_point(issue.nozzle_diameter);
+                const std::string lo     = float_to_string_decimal_point(issue.range.min_height);
+                const std::string hi     = float_to_string_decimal_point(issue.range.max_height);
+                if (issue.finest)
+                    // TRN %1% layer height, %2% filament number, %3% nozzle size, %4%-%5% its layer height range (all mm).
+                    warn(Slic3r::format(_u8L("The layer height %1% mm is outside the range of the finest nozzle on this plate: filament %2% "
+                                             "prints with a %3% mm nozzle, whose layer height range is %4%-%5% mm. With several nozzle sizes "
+                                             "the plate's layer height is the finest nozzle's, and the bigger nozzles print whole multiples of it. "
+                                             "Set the plate's layer height inside %4%-%5% mm (a process for the %3% mm nozzle)."),
+                                        height, issue.filament_id, nozzle, lo, hi),
+                         "layer_height");
+                else
+                    // TRN %1% filament number, %2% nozzle size, %3%-%4% its layer height range, %5% the plate's layer height (all mm).
+                    warn(Slic3r::format(_u8L("Filament %1% prints with a %2% mm nozzle, whose layer height range is %3%-%4% mm, but no whole "
+                                             "number of %5% mm layers fits in it, so that nozzle prints outside its range. Choose a plate "
+                                             "layer height that divides into %3%-%4% mm."),
+                                        issue.filament_id, nozzle, lo, hi, height),
+                         "layer_height");
+                warned = true;
+            }
+            if (warned)
+                break;
+        }
+    }
+
+    // Owner hand test 2026-12-02: apply() sized the first layer for the bigger nozzle that alone prints on the bed.
+    if (m_mixed_bed_first_layer.raised())
+        // TRN %1% the plate's first layer height, %2% the raised height, %3% nozzle size, %4% the finest nozzle size (all mm).
+        warn(Slic3r::format(_u8L("The first layer prints at %2% mm instead of %1% mm: only the %3% mm nozzle prints on the bed, "
+                                 "and a %1% mm layer is too thin for it to stick. The %4% mm nozzle starts above the first layer."),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.original),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.height),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.nozzle_diameter),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
+             "initial_layer_print_height");
+    else if (m_mixed_bed_first_layer.thin_nozzle > 0. && m_mixed_bed_first_layer.thin_shared_region)
+        // TRN %1% first layer height, %2% filament number, %3% its nozzle size, %4% the other nozzle size (all mm).
+        warn(Slic3r::format(_u8L("Filament %2% prints the %1% mm first layer with a %3% mm nozzle, which is too thin for that "
+                                 "nozzle to stick well. It shares a part on the bed with a %4% mm nozzle (walls on one, infill on the "
+                                 "other), so that part gets no thicker first slab. Print the bottom of that part with one nozzle size, "
+                                 "or change the layer or first layer height."),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.original), m_mixed_bed_first_layer.thin_nozzle_filament,
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
+             "initial_layer_print_height");
+    else if (m_mixed_bed_first_layer.thin_nozzle > 0.)
+        // TRN %1% first layer height, %2% filament number, %3% its nozzle size, %4% the finest nozzle size (all mm).
+        warn(Slic3r::format(_u8L("Filament %2% prints the %1% mm first layer with a %3% mm nozzle, which is too thin for that "
+                                 "nozzle to stick well, and no whole number of layers from the bed makes a first slab inside its range. The %4% mm "
+                                 "nozzle prints on or just above the bed, so the first layer stays at its height. Print the bottom of the "
+                                 "model with one nozzle size, or change the layer or first layer height."),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.original), m_mixed_bed_first_layer.thin_nozzle_filament,
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
+             "initial_layer_print_height");
+    // Re-review R4: by object, an object that touches the bed only through a bed slab prints its brim at the plate's first
+    // layer with the first filament on the bed, sized for the plate's first layer filament: a thin line for that nozzle.
+    if (m_mixed_bed_first_layer.bed_slab && m_config.print_sequence == PrintSequence::ByObject && m_objects.size() > 1 &&
+        std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->config().brim_type.value != btNoBrim; }))
+        warn(_u8L("Printing by object with a thicker first slab for a bigger nozzle: the brim of an object that touches the bed "
+                  "only with that nozzle is printed by it at the plate's first layer height, too thin to hold well. Print by layer, "
+                  "or turn the brim off for that object."),
+             "print_sequence");
+
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
     // 2) Whether layer height is constant for Organic supports.
@@ -3809,8 +3885,12 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // (AdaptiveLayerMerge), and since PR-C so does the Type 1 tower on a rack printer (H3C; Bambu Studio 2.9.1's merged
         // ladder). The tower still purges every filament at the plate's layer height where that ladder does not run: the
         // Type 2 tower (non-Bambu printers), a printer without the rack (H2D / X2D / H2C, lead decision on review #1072), a
-        // tower whose sparse layers are skipped, and smooth timelapse, which needs the tower on every layer. Warn there when that height is outside the layer height range of a nozzle that purges into the tower.
-        const bool tower_ladder_off = this->wipe_tower_type() == WipeTowerType::Type2 || ! hotend_as_extruder(m_config) ||
+        // tower whose sparse layers are skipped, and smooth timelapse, which needs the tower on every layer. Warn there when that
+        // height is outside the layer height range of a nozzle that purges into the tower. Owner 2026-12-02 (option B): a plate
+        // with a bed slab (as estimated before slicing) runs the slab tower on every printer.
+        const bool tower_ladder_off = this->wipe_tower_type() == WipeTowerType::Type2 ||
+                                      (! hotend_as_extruder(m_config) && ! m_mixed_bed_first_layer.bed_slab &&
+                                       ! m_mixed_bed_first_layer.raised()) ||
                                       wipe_tower_sparse_layers_skipped(m_config) || m_config.timelapse_type.value == TimelapseType::tlSmooth;
         if (tower_ladder_off && extruders.size() > 1 && has_multiple_used_nozzle_diameters(m_config, extruders)) {
             std::vector<double> tower_heights;
@@ -4113,12 +4193,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 object_filaments = extruders;
 
             double object_min_nozzle_diameter = std::numeric_limits<double>::max();
+            double object_max_nozzle_diameter = 0.;
             unsigned int object_min_filament  = object_filaments.empty() ? 0 : object_filaments.front(); // 0-based
-            for (unsigned int filament_id : object_filaments)
-                if (const double d = nozzle_dmr_of_filament0(filament_id); d < object_min_nozzle_diameter) {
+            for (unsigned int filament_id : object_filaments) {
+                const double d = nozzle_dmr_of_filament0(filament_id);
+                object_max_nozzle_diameter = std::max(object_max_nozzle_diameter, d);
+                if (d < object_min_nozzle_diameter) {
                     object_min_nozzle_diameter = d;
                     object_min_filament        = filament_id;
                 }
+            }
 
             double initial_layer_print_height = m_config.initial_layer_print_height.value;
             double first_layer_min_nozzle_diameter;
@@ -4136,6 +4220,11 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             } else {
                 // if we don't have raft layers, any nozzle diameter of this object is potentially used in first layer
                 first_layer_min_nozzle_diameter = object_min_nozzle_diameter;
+                // Mixed nozzle sizes: apply() raised the first layer because only the bigger nozzles print on the bed.
+                if (m_mixed_bed_first_layer.raised() && m_mixed_bed_first_layer.nozzle_diameter > first_layer_min_nozzle_diameter) {
+                    first_layer_min_nozzle_diameter = m_mixed_bed_first_layer.nozzle_diameter;
+                    first_layer_min_filament        = m_mixed_bed_first_layer.filament_id - 1;
+                }
             }
             // Per-nozzle process P8 (owner design E): the message names the tool, its size and the setting.
             if (initial_layer_print_height > first_layer_min_nozzle_diameter)
@@ -4164,16 +4253,73 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                                                           nozzle_dmr_of_filament0(unsigned(std::max(supi, 1) - 1)));
                 if (sup == 0 || supi == 0)
                     support_nozzle_diameter = std::min(support_nozzle_diameter, object_min_nozzle_diameter);
+                // Owner hand test 2026-12-03 (H2D 0.8 left, 0.2 right, support on "Default"): the messages and the jump key name
+                // the 1-based filament on that finest support nozzle, not "filament 0" and the first tool (the 0.8 Left).
+                unsigned int support_filament = unsigned(std::max(sup, supi));
+                {
+                    double finest = std::numeric_limits<double>::max();
+                    auto   consider = [&](unsigned int filament_1based) {
+                        if (filament_1based == 0)
+                            return;
+                        const double d = nozzle_dmr_of_filament0(filament_1based - 1);
+                        if (d < finest - EPSILON) {
+                            finest           = d;
+                            support_filament = filament_1based;
+                        }
+                    };
+                    if (sup == 0 || supi == 0)
+                        consider(object_min_filament + 1);
+                    consider(unsigned(std::max(sup, 1))); // as support_nozzle_diameter reads it: "Default" counts filament 1 too
+                    consider(unsigned(std::max(supi, 1)));
+                    if (support_filament == 0)
+                        support_filament = object_min_filament + 1;
+                }
                 double support_width = object->config().get_abs_value("support_line_width", support_nozzle_diameter);
                 if (support_width == 0.)
                     support_width = object->config().get_abs_value("line_width", support_nozzle_diameter);
                 if (!validate_extrusion_width(support_width, support_nozzle_diameter, layer_height, err_msg))
-                    return {width_error(err_msg, "support_line_width", unsigned(std::max(sup, supi)), support_width, support_nozzle_diameter,
+                    return {width_error(err_msg, "support_line_width", support_filament, support_width, support_nozzle_diameter,
                                         layer_height),
-                            object, tool_opt_key("support_line_width", unsigned(std::max(sup, supi)))};
-                if (!validate_feature_width_vs_nozzle("support_line_width", unsigned(std::max(sup, supi)), support_width,
+                            object, tool_opt_key("support_line_width", support_filament)};
+                // Owner report 2026-12-01 (H2D 0.8 + 0.2, Plate on a 0.4 process): support on "Default" (filament 0) is printed by
+                // whichever nozzle is active, the finest one included, with the Plate's support width. Say so, instead of naming
+                // "filament 0" and the first tool.
+                if ((sup == 0 || supi == 0) && support_nozzle_diameter < object_max_nozzle_diameter - EPSILON &&
+                    support_width > support_nozzle_diameter * MAX_FEATURE_WIDTH_TO_NOZZLE_RATIO + EPSILON) {
+                    char buf_w[32], buf_n[32];
+                    snprintf(buf_w, sizeof(buf_w), "%g", std::round(support_width * 1000.) / 1000.);
+                    snprintf(buf_n, sizeof(buf_n), "%g", std::round(support_nozzle_diameter * 1000.) / 1000.);
+                    // TRN %1% support line width, %2% the finest nozzle, %3% the filament on it (all mm / numbers).
+                    return {Slic3r::format(_u8L("Support line width %1% mm is too wide for the %2% mm nozzle of filament %3%. Support and support "
+                                                "interface on \"Default\" print with whichever nozzle is active, this one included. Choose the "
+                                                "filaments under Support filament (Support/raft base, Support/raft interface), or use a process for the %2% mm nozzle on Plate."),
+                                           buf_w, buf_n, support_filament),
+                            object, "support_filament"};
+                }
+                if (!validate_feature_width_vs_nozzle("support_line_width", support_filament, support_width,
                                                       support_nozzle_diameter, err_msg))
-                    return {err_msg, object, tool_opt_key("support_line_width", unsigned(std::max(sup, supi)))};
+                    return {err_msg, object, tool_opt_key("support_line_width", support_filament)};
+                // Owner decision 2026-12-03: support filament matching picks the support filament per wall from the model's
+                // filaments. One whose nozzle cannot print the support layer height is named in a warning; it is not swapped
+                // for another filament.
+                if (object->config().support_filament_matching.value && object->has_support_material() &&
+                    this->uses_multiple_nozzle_diameters()) {
+                    std::vector<unsigned int> used_filaments;
+                    this->used_printing_filaments(used_filaments);
+                    for (unsigned int filament : object->object_extruders()) {
+                        const AdaptiveLayerHeightRange range = adaptive_layer_height_range_for_nozzle(m_config, filament + 1, used_filaments);
+                        if (range.max_height <= EPSILON || range.contains(layer_height))
+                            continue;
+                        // TRN %1% filament number, %2% its nozzle size, %3% support layer height, %4%-%5% that nozzle's layer height range (mm).
+                        warn(Slic3r::format(_u8L("Support filament matching can pick filament %1% for the support, but its %2% mm nozzle cannot "
+                                                 "print the %3% mm support layers (its range is %4%-%5% mm). That support may print badly. "
+                                                 "Pick the support filaments under Support filament, or use a layer height this nozzle can print."),
+                                            filament + 1, float_to_string_decimal_point(nozzle_diameter_for_filament(m_config, filament + 1)),
+                                            float_to_string_decimal_point(layer_height), float_to_string_decimal_point(range.min_height),
+                                            float_to_string_decimal_point(range.max_height)),
+                             "support_filament_matching", object);
+                    }
+                }
             }
             // Each width option is bounded against the nozzle of the filament its own FlowRole is
             // routed to (PrintRegion::extruder), the same mapping PrintRegion::flow() uses to size
@@ -4591,11 +4737,43 @@ double Print::skirt_first_layer_height() const
     return m_config.initial_layer_print_height.value;
 }
 
+// Mixed first slab (review S2, owner D2): on a plate with a bed slab the brim and skirt go down with the first layer's
+// filaments, never with a slab's (GCode::process_layer()), so they are sized for a filament that prints on layer 0 and
+// is not a slab's: the first such wall filament (1-based). 0 on a plate without a bed slab, or when every bed contact is
+// a slab, which keeps the sizing as it was.
+static unsigned int bed_slab_plate_first_layer_filament(const PrintObjectPtrs &objects)
+{
+    auto is_slab = [](const LayerRegion *layerm) {
+        return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                           [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0; });
+    };
+    bool         slab     = false;
+    unsigned int filament = 0;
+    for (const PrintObject *object : objects) {
+        if (! object->bed_slab_allowed() || object->layers().empty())
+            continue;
+        for (const LayerRegion *layerm : object->layers().front()->regions()) {
+            if (layerm->slices.empty())
+                continue;
+            if (is_slab(layerm))
+                slab = true;
+            else if (filament == 0)
+                filament = layerm->extruder(frExternalPerimeter);
+        }
+        for (const SupportLayer *layer : object->support_layers())
+            if (layer->id() > 0 && layer->base_slab_height > EPSILON && layer->print_z - layer->base_slab_height <= EPSILON)
+                slab = true;
+    }
+    return slab ? filament : 0;
+}
+
 Flow Print::brim_flow() const
 {
     // Orca #17655: the first object's chosen brim filament, otherwise the first region's wall filament.
     const int          chosen_brim_filament = m_objects.empty() ? 0 : m_objects.front()->config().brim_filament_id.value;
+    const unsigned int slab_plate_filament  = chosen_brim_filament > 0 ? 0u : bed_slab_plate_first_layer_filament(m_objects);
     const unsigned int brim_filament        = chosen_brim_filament > 0 ? unsigned(chosen_brim_filament) :
+                                              slab_plate_filament > 0  ? slab_plate_filament :
                                                                          unsigned(m_print_regions.front()->config().wall_filament.value);
     // Per-nozzle process P6: the first-layer width of the brim filament's nozzle (P5 deferred item).
     ConfigOptionFloatOrPercent width = initial_layer_line_width_for_filament(m_config, brim_filament);
@@ -4623,7 +4801,10 @@ Flow Print::skirt_flow() const
     // Orca: fall back to m_config if no objects are present
     // Per-nozzle process P6: the first-layer / default width of the skirt filament's nozzle (P5 deferred item).
     // Support "0 = current filament" reads the first extruder's nozzle below, which filament 1 prints on.
-    const unsigned int skirt_filament = m_objects.empty() ? 1u : unsigned(std::max(1, m_objects.front()->config().support_filament.value));
+    // Mixed first slab (review S2): on a plate with a bed slab, a filament that prints the first layer.
+    const unsigned int slab_plate_filament = bed_slab_plate_first_layer_filament(m_objects);
+    const unsigned int skirt_filament = slab_plate_filament > 0 ? slab_plate_filament :
+                                        m_objects.empty() ? 1u : unsigned(std::max(1, m_objects.front()->config().support_filament.value));
     ConfigOptionFloatOrPercent width = initial_layer_line_width_for_filament(m_config, skirt_filament);
     if (width.value <= 0)
         width = m_objects.empty() ? m_config.initial_layer_line_width : line_width_for_filament(m_config, m_objects.front()->config().line_width, skirt_filament);
@@ -4636,7 +4817,8 @@ Flow Print::skirt_flow() const
     return Flow::new_from_config_width(frPerimeter,
                                        // Flow::new_from_config_width takes care of the percent to value substitution
                                        width,
-                                       (float) nozzle_diameter_for_filament(m_config, m_objects.empty() ? 1u : unsigned(m_objects.front()->config().support_filament.value)),
+                                       (float) nozzle_diameter_for_filament(m_config, slab_plate_filament > 0 ? slab_plate_filament :
+                                           m_objects.empty() ? 1u : unsigned(m_objects.front()->config().support_filament.value)),
                                        (float) this->skirt_first_layer_height());
 }
 
@@ -7060,6 +7242,32 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 run_pipeline_hook(sstep, obj);
         };
 
+        // Mixed first slab, re-review R2: one ladder per nozzle for the whole plate. Slice every object first and ask each
+        // which nozzles it gives a bed slab, so every object plans its walls and support above the same slab. An object
+        // whose ladders were planned with another set plans again. Plates with one nozzle size skip all of this.
+        m_plate_bed_slab_nozzles.clear();
+        if (! m_pipeline_plugin_active && this->uses_multiple_nozzle_diameters()) {
+            for (PrintObject *obj : m_objects)
+                if (need_slicing_objects.count(obj) != 0)
+                    obj->slice();
+            for (PrintObject *obj : m_objects) {
+                if (! obj->is_step_done(posSlice))
+                    continue;
+                std::vector<double> nozzles;
+                obj->compute_adaptive_merge_groups(&nozzles);
+                for (double nozzle : nozzles)
+                    if (! this->plate_nozzle_has_bed_slab(nozzle))
+                        m_plate_bed_slab_nozzles.emplace_back(nozzle);
+            }
+            std::sort(m_plate_bed_slab_nozzles.begin(), m_plate_bed_slab_nozzles.end());
+            for (PrintObject *obj : m_objects)
+                if (need_slicing_objects.count(obj) != 0 && obj->is_step_done(posPerimeters) &&
+                    obj->m_plate_bed_slab_nozzles_used != m_plate_bed_slab_nozzles)
+                    for (PrintObjectStep step : { posPerimeters, posPrepareInfill, posInfill, posIroning, posContouring, posSupportMaterial,
+                                                  posSimplifyPath, posSimplifyInfill, posSimplifySupportPath })
+                        obj->invalidate_step_from_worker(step);
+        }
+
         for (PrintObject *obj : m_objects) {
             if (need_slicing_objects.count(obj) != 0) {
                 if (m_pipeline_plugin_active) {
@@ -8808,6 +9016,24 @@ Vec2d Print::plate_wipe_tower_position() const
     return Vec2d(m_config.wipe_tower_x.get_at(m_plate_index), m_config.wipe_tower_y.get_at(m_plate_index));
 }
 
+// Mixed first slab: whether some region or support of the plate prints a bed slab (LayerRegion::bed_slab(), a support
+// slab reaching the bed), the same set GCode::_do_export() keys the first layer rules on.
+static bool plate_has_bed_slab(const Print &print)
+{
+    for (const PrintObject *object : print.objects()) {
+        if (! object->bed_slab_allowed())
+            continue;
+        for (const Layer *layer : object->layers())
+            for (const LayerRegion *layerm : layer->regions())
+                if (layerm->bed_slab())
+                    return true;
+        for (const SupportLayer *layer : object->support_layers())
+            if (layer->id() > 0 && layer->base_slab_height > EPSILON && layer->print_z - layer->base_slab_height <= EPSILON)
+                return true;
+    }
+    return false;
+}
+
 void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, const Vec2d &pos)
 {
     // The plate tower (inst == nullptr) keeps everything it did before this took its data and position as parameters;
@@ -8936,6 +9162,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     // they print neither object, nor support. These layers are above the raft and below the object, and they
     // shall be added to the support layers to be printed.
     // see https://github.com/prusa3d/PrusaSlicer/issues/607
+    // Mixed first slab (owner 2026-12-03): whether the tower's first layer printed nothing before these were added.
+    bool tower_first_layer_empty = false;
     {
         size_t idx_begin = size_t(-1);
         size_t idx_end   = data.tool_ordering.layer_tools().size();
@@ -8947,6 +9175,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                 break;
             }
         }
+        tower_first_layer_empty = idx_begin == 0;
         if (idx_begin != size_t(-1) && plate_tower) {
             // Find the position in m_objects.first()->support_layers to insert these new support layers.
             double wipe_tower_new_layer_print_z_first = data.tool_ordering.layer_tools()[idx_begin].print_z;
@@ -9009,7 +9238,43 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // per-nozzle tower widths are read there. A single-diameter plate is left exactly as before.
         // Review #1072 (e), lead decision: only on the single-extruder rack (handle_hotend_as_extruder, H3C), the printer Bambu
         // Studio has its multi-diameter mode for. An H2D / X2D / H2C with unequal nozzles keeps the tower main prints.
-        if (hotend_as_extruder(m_config) && this->uses_multiple_nozzle_diameters() && tower_object != nullptr) {
+        //
+        // Owner 2026-12-02 (mixed first slab, option B): a non-rack printer runs the same slab tower when some nozzle prints a
+        // bed slab, so that nozzle's first tower layer is a slab too (it never purges at a first layer too thin for it); its
+        // first purge sits on the tower's first layer (#1072 (c)). Plates without a bed slab keep the tower main prints.
+        // Re-review R3: Print::validate() leaves out its tower warning when the plate check expected a bed slab. Where slicing
+        // then found none (a one layer part on the bed, a part thinner than its nozzle prints), the tower keeps main's
+        // layout, so the warning is raised here instead.
+        const bool mixed_tower = this->uses_multiple_nozzle_diameters() && tower_object != nullptr;
+        // Owner hand test 2026-12-03 (plate 4, 7h9m slice): a plate whose first layer was raised for the coarse nozzle
+        // (only it prints on the bed, Print::mixed_bed_first_layer()) runs the slab tower too. The main layout gave every
+        // tool the finest nozzle's 0.25 mm structure width, so the 0.8 laid the tower's first layer, walls and sparse fill
+        // in 0.25 mm lines; the slab tower lays each tool's lines at its own width (Bambu Studio's
+        // filament_perimeter_width(tool)) on its own slab heights.
+        const bool slab_tower  = mixed_tower && (hotend_as_extruder(m_config) || plate_has_bed_slab(*this) ||
+                                                 m_mixed_bed_first_layer.raised());
+        if (mixed_tower && ! slab_tower && inst == nullptr && m_mixed_bed_first_layer.bed_slab &&
+            this->wipe_tower_type() != WipeTowerType::Type2) {
+            std::vector<unsigned int> used_filaments;
+            this->used_printing_filaments(used_filaments);
+            const double height = m_default_object_config.layer_height.value;
+            for (unsigned int filament : used_filaments) {
+                const AdaptiveLayerHeightRange range = adaptive_layer_height_range_for_nozzle(m_config, filament + 1, used_filaments);
+                if (range.max_height <= EPSILON || range.contains(height))
+                    continue;
+                // TRN %1% layer height, %2% filament number, %3% its nozzle size, %4%-%5% that nozzle's layer height range (mm).
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("No nozzle got the thicker first slab the plate check expected, so the prime tower prints every "
+                                        "filament at the layer height of %1% mm. Filament %2% prints with a %3% mm nozzle, whose layer "
+                                        "height range is %4%-%5% mm. Its prime tower lines may be weak and the tower may lean or fall."),
+                                   float_to_string_decimal_point(height), filament + 1,
+                                   float_to_string_decimal_point(nozzle_diameter_for_filament(m_config, filament + 1)),
+                                   float_to_string_decimal_point(range.min_height), float_to_string_decimal_point(range.max_height)),
+                    PrintStateBase::SlicingObjectPrimeTower);
+                break;
+            }
+        }
+        if (slab_tower) {
             std::vector<unsigned int> used_filaments;
             this->used_printing_filaments(used_filaments);
             const double reference  = this->adaptive_merge_reference_nozzle();
@@ -9028,8 +9293,11 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                 ladders[filament] = { float(range.min_height), float(range.max_height), std::max<size_t>(1, band_size) };
             }
             wipe_tower.set_multi_diameter_print(float(base), std::move(ladders));
-            // Bambu Studio set_foundation_required(): the first tower layer also prints object or support.
-            wipe_tower.set_foundation_required(! data.tool_ordering.empty() &&
+            // Bambu Studio set_foundation_required(): the first tower layer also prints object or support. Owner hand test
+            // 2026-12-03 (plate 4): a first layer that only got the stand-in support layers added above prints nothing
+            // real, so the tower does not keep a foundation at the plate's first layer height there: the loaded nozzle's
+            // first tower layer is its slab, as its object's is. A plate printing anything on its first layer keeps it.
+            wipe_tower.set_foundation_required(! data.tool_ordering.empty() && ! tower_first_layer_empty &&
                                                (data.tool_ordering.front().has_object ||
                                                 data.tool_ordering.front().has_support));
         }

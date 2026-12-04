@@ -1224,6 +1224,10 @@ double line_width_reference_diameter(const ConfigBase &config)
 {
     if (const auto *opt = dynamic_cast<const ConfigOptionFloat *>(config.option("line_width_nozzle_diameter")); opt != nullptr && opt->value > 0.)
         return opt->value;
+    // A mixed-size project on a one-size printer preset whose Plate carries the finest nozzle's process: its mm widths are
+    // for the finest nozzle. Reading printer_variant's 0.4 here halved a 0.22 width on the 0.2 tool to 0.11.
+    if (const double finest = finest_nozzle_plate_process_size(config); finest > 0.)
+        return finest;
     if (const auto *variant = dynamic_cast<const ConfigOptionString *>(config.option("printer_variant")); variant != nullptr) {
         // "0.4", "0.4+0.6": the first number.
         const std::string &v     = variant->value;
@@ -1726,6 +1730,12 @@ bool is_per_tool_process_option(const std::string &key)
            key == "line_width_nozzle_diameter" || key == "process_nozzle_line_widths";
 }
 
+bool process_switch_carries_option(const std::string &key)
+{
+    // A process is picked for its layer height: carrying the old edited one over would keep the plate where it was.
+    return key.substr(0, key.find('#')) != "layer_height";
+}
+
 bool is_plate_process_option(const std::string &key)
 {
     if (is_per_tool_process_option(key) || is_process_meta_key(key))
@@ -1900,6 +1910,24 @@ std::string pick_nozzle_process(std::vector<NozzleProcessCandidate> candidates, 
     return std::min_element(candidates.begin(), candidates.end(),
                             [&](const NozzleProcessCandidate &a, const NozzleProcessCandidate &b) { return rank(a) < rank(b); })
         ->name;
+}
+
+std::string choose_process_replacement(const std::vector<NozzleProcessCandidate> &candidates, double layer_height,
+                                       const std::string &default_name)
+{
+    const NozzleProcessCandidate *best = nullptr;
+    for (const NozzleProcessCandidate &c : candidates) {
+        if (std::abs(c.layer_height - layer_height) > 0.0005)
+            continue;
+        if (best == nullptr || std::make_tuple(c.system ? 1 : 0, c.name) < std::make_tuple(best->system ? 1 : 0, best->name))
+            best = &c;
+    }
+    if (best != nullptr)
+        return best->name;
+    if (!default_name.empty() &&
+        std::any_of(candidates.begin(), candidates.end(), [&default_name](const NozzleProcessCandidate &c) { return c.name == default_name; }))
+        return default_name;
+    return pick_nozzle_process(candidates, layer_height, std::string());
 }
 
 bool fill_nozzle_region_values(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &sources,

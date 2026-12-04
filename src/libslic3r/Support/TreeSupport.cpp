@@ -1518,8 +1518,26 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                 //m_object->print()->set_status(70, (boost::format(_u8L("Support: generate toolpath at layer %d")) % layer_id).str());
 
                 SupportLayer* ts_layer = m_object->get_support_layer(layer_id);
-                Flow support_flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
-                Flow interface_flow = support_material_interface_flow(m_object, ts_layer->height); // update flow using real support layer height
+                // Mixed nozzle diameters: a layer the support merge plan pinned to another nozzle prints its base and
+                // interface at that nozzle's line width, and the spacing and density below follow that width, so a 0.8
+                // does not lay 0.22 mm lines at the 0.2's pitch (owner hand test 2026-12-03, plate 4). The planned
+                // diameters are 0 on every single-diameter plate, which keeps the flows below.
+                const bool planned_base      = ts_layer->planned_nozzle_diameter > EPSILON;
+                const bool planned_interface = ts_layer->planned_interface_nozzle_diameter > EPSILON;
+                Flow support_flow = planned_base ?
+                    m_support_params.support_material_flow_for_nozzle(ts_layer->planned_nozzle_diameter, float(ts_layer->height),
+                                                                      ts_layer->planned_filament_id) :
+                    Flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
+                Flow interface_flow = planned_interface ?
+                    m_support_params.support_material_interface_flow_for_nozzle(ts_layer->planned_interface_nozzle_diameter,
+                                                                                float(ts_layer->height), ts_layer->planned_interface_filament_id) :
+                    support_material_interface_flow(m_object, ts_layer->height); // update flow using real support layer height
+                const coordf_t layer_interface_density = planned_interface ?
+                    std::min(1., interface_flow.spacing() / (object_config.support_interface_spacing.value + interface_flow.spacing())) :
+                    interface_density;
+                const coordf_t layer_bottom_interface_density = planned_interface ?
+                    std::min(1., interface_flow.spacing() / (object_config.support_bottom_interface_spacing.value + interface_flow.spacing())) :
+                    bottom_interface_density;
                 coordf_t support_spacing         = object_config.support_base_pattern_spacing.value + support_flow.spacing();
                 coordf_t support_density         = std::min(1., support_flow.spacing() / support_spacing);
                 ts_layer->support_fills.no_sort = false;
@@ -1650,7 +1668,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                         else {
                             polys.push_back(poly);
                         }
-                        fill_params.density = interface_density;
+                        fill_params.density = layer_interface_density;
                         fill_params.dont_adjust = true;
                     }
                     // Ultra (support groups, Stage 4b): the roof this layer carries was drawn once,
@@ -1668,7 +1686,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                         // roof_1st_layer
                         // ORCA: Roof1stLayer may be printed with base material when it acts as a contact layer.
                         bool interface_as_base = area_group.interface_as_base;
-                        fill_params.density = interface_density;
+                        fill_params.density = layer_interface_density;
                         // Note: spacing means the separation between two lines as if they are tightly extruded
                         filler_Roof1stLayer->spacing = interface_flow.spacing();
                         filler_Roof1stLayer->angle = m_support_params.support_interface_angle(area_group.interface_id);
@@ -1680,7 +1698,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                         // generate a perimeter first to support interface better
                         ExtrusionEntityCollection* temp_support_fills = new ExtrusionEntityCollection();
                         make_perimeter_and_infill(temp_support_fills->entities, poly, 1, interface_base_flow, interface_role,
-                            filler_Roof1stLayer.get(), interface_density, false);
+                            filler_Roof1stLayer.get(), layer_interface_density, false);
                         temp_support_fills->no_sort = true; // make sure loops are first
                         if (!temp_support_fills->entities.empty())
                             ts_layer->support_fills.entities.push_back(temp_support_fills);
@@ -1689,7 +1707,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                     } else if (area_group.type == SupportLayer::FloorType) {
                         // floor_areas
                         bool interface_as_base = area_group.interface_as_base;
-                        fill_params.density = bottom_interface_density;
+                        fill_params.density = layer_bottom_interface_density;
                         filler_interface->spacing = interface_flow.spacing();
 
                         fill_params.dont_sort = (m_object_config->support_interface_pattern == smipGrid ||
@@ -1705,7 +1723,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                     } else if (area_group.type == SupportLayer::RoofType) {
                         // roof_areas
                         bool interface_as_base = area_group.interface_as_base;
-                        fill_params.density       = interface_density;
+                        fill_params.density       = layer_interface_density;
                         filler_interface->spacing = interface_flow.spacing();
 
                         fill_params.dont_sort = (m_object_config->support_interface_pattern == smipGrid ||
@@ -1726,8 +1744,7 @@ void TreeSupport::generate_toolpaths(const TreeSupportGroupContext *groups)
                         // (fold_base_areas_multi_diameter) is one extrusion of the slab height, by the nozzle the plan
                         // picked. base_slab_height is 0 on every single-diameter plate.
                         if (ts_layer->base_slab_height > EPSILON && ! (layer_id == 0 && m_raft_layers == 0))
-                            flow = Flow(float(support_extrusion_width), float(ts_layer->base_slab_height),
-                                        float(ts_layer->planned_nozzle_diameter > EPSILON ? ts_layer->planned_nozzle_diameter : nozzle_diameter));
+                            flow = support_flow.with_height(float(ts_layer->base_slab_height));
                         bool need_infill = with_infill;
                         if(m_object_config->support_base_pattern==smpDefault)
                             need_infill &= area_group.need_infill;

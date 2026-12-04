@@ -3385,6 +3385,9 @@ void Tab::on_presets_changed()
         // flow types). The sidebar was updated above, before they were back: the nozzle UI, filament lists and Tabs follow.
         const bool rack_restored = wxGetApp().preset_bundle->update_nozzle_diameter_override_for_printer(*wxGetApp().app_config);
         wxGetApp().preset_bundle->update_nozzle_processes_for_printer(*wxGetApp().app_config);
+        // Owner hand test 2026-12-03: on a mixed-nozzle project, a Plate or tool process made for another size is replaced.
+        if (Plater *plater = wxGetApp().plater(); plater != nullptr)
+            plater->replace_incompatible_nozzle_processes();
         // Owner bug 2026-11-07: a switch from another model can land on that printer's nozzle variant (H2S 0.8 -> H3C 0.8 with a
         // rack of 0.4 nozzles): the variant then follows the restored extruder size (#911), so the Plate's processes fit it.
         if (rack_restored)
@@ -10639,6 +10642,11 @@ bool Tab::may_discard_current_dirty_preset(PresetCollection* presets /*= nullptr
     else if (dlg.transfer_changes()) // move selected changes
     {
         std::vector<std::string> selected_options = dlg.get_selected_options();
+        // Owner report 2026-12-01: another process is picked for its own layer height; an edited one is not carried over.
+        if (m_type == Preset::TYPE_PRINT && presets->type() == Preset::TYPE_PRINT)
+            selected_options.erase(std::remove_if(selected_options.begin(), selected_options.end(),
+                                                  [](const std::string &opt) { return !process_switch_carries_option(opt); }),
+                                   selected_options.end());
         if (m_type == presets->type()) // move changes for the current preset from this tab
         {
             if (m_type == Preset::TYPE_PRINTER) {

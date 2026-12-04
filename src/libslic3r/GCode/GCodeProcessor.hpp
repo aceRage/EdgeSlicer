@@ -12,6 +12,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <set>
 #include <vector>
 #include <mutex>
 #include <string>
@@ -982,6 +983,7 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // (BambuStudio / OrcaSlicer start at -1): the first selection is a load, not a change away from filament 0.
         bool m_filament_selected;
         std::vector<int> m_output_tool_filaments; // Per-nozzle process P4: see set_output_tool_filaments()
+        std::map<unsigned int, std::set<unsigned int>> m_first_layer_phase_layers; // see set_first_layer_phase_layers()
         ExtruderColors m_extruder_colors;
         ExtruderTemps m_extruder_temps;
         ExtruderTemps m_extruder_temps_config;
@@ -1053,6 +1055,10 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // Per-nozzle process P4: the filament each G-code tool prints (output_tool_filaments), when the G-code names
         // assigned tools rather than filaments; empty otherwise. T<n> is read back as that filament.
         void set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
+        // Mixed first slab (review S3): per filament, the G-code layers (1-based, after the first) on which it still
+        // prints its first layer because its bed slab is extruded there. A tool change pre-heat on those layers takes
+        // the first layer temperature. Empty without a bed slab.
+        void set_first_layer_phase_layers(std::map<unsigned int, std::set<unsigned int>> layers) { m_first_layer_phase_layers = std::move(layers); }
         unsigned int filament_of_output_tool(unsigned int tool) const
         {
             return tool < m_output_tool_filaments.size() && m_output_tool_filaments[tool] >= 0 ? unsigned(m_output_tool_filaments[tool]) : tool;

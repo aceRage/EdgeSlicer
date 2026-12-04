@@ -5,6 +5,7 @@
 #include "../PrintConfig.hpp"
 #include "GCodeProcessor.hpp"
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 #include <string>
@@ -33,6 +34,9 @@ public:
     // Per-nozzle process P4: the filament each G-code tool prints when the G-code names assigned tools
     // (output_tool_filaments); a T<n> is read back as that filament.
     void        set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
+    // Mixed first slab (review S7): per filament (0-based), the layer ids above the first on which its bed slab is
+    // extruded; its fans count those as layer 0. Set before the layers are processed; empty without a bed slab.
+    void        set_first_layer_phase_layer_ids(std::map<unsigned int, std::set<size_t>> layer_ids) { m_first_layer_phase_layer_ids = std::move(layer_ids); }
     std::string process_layer(std::string &&gcode, size_t layer_id, bool flush);
     // Orca #17540: remembers the motion limits that G-code outside the layers sets, such as the start G-code,
     // to time the layers.
@@ -81,6 +85,13 @@ private:
     unsigned int filament_of_output_tool(unsigned int tool) const
     {
         return tool < m_output_tool_filaments.size() && m_output_tool_filaments[tool] >= 0 ? unsigned(m_output_tool_filaments[tool]) : tool;
+    }
+    std::map<unsigned int, std::set<size_t>> m_first_layer_phase_layer_ids;
+    // The layer the current filament's fans are set for: 0 while its bed slab is extruded, else the layer itself.
+    size_t fan_layer_id(size_t layer_id) const
+    {
+        auto it = m_first_layer_phase_layer_ids.find(m_current_extruder);
+        return it != m_first_layer_phase_layer_ids.end() && it->second.count(layer_id) != 0 ? 0 : layer_id;
     }
     // Referencs GCode::m_config, which is FullPrintConfig. While the PrintObjectConfig slice of FullPrintConfig is being modified,
     // the PrintConfig slice of FullPrintConfig is constant, thus no thread synchronization is required.

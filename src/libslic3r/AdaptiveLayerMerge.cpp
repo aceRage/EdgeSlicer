@@ -2,6 +2,8 @@
 
 #include "ClipperUtils.hpp"
 #include "Layer.hpp"
+#include "Model.hpp"
+#include "ToolSlots.hpp"
 #include "PrintConfig.hpp"
 #include "libslic3r.h"
 
@@ -300,22 +302,59 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     return bands;
 }
 
+size_t adaptive_first_slab_top(const std::vector<double> &layer_heights, double nozzle_diameter, const AdaptiveLayerHeightRange &range)
+{
+    if (layer_heights.size() < 2 || layer_heights.front() >= range.min_height - EPSILON)
+        return 0;
+    const double target = 0.5 * nozzle_diameter;
+    size_t       best   = 0;
+    double       best_d = std::numeric_limits<double>::max();
+    double       height = layer_heights.front();
+    for (size_t top = 1; top < layer_heights.size(); ++ top) {
+        height += layer_heights[top];
+        if (height > range.max_height + EPSILON)
+            break;
+        if (! range.contains(height))
+            continue;
+        const double d = std::abs(height - target);
+        if (d < best_d - EPSILON) {
+            best   = top;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
 std::vector<AdaptiveLayerBand> build_adaptive_layer_ladder(
     const std::vector<double>      &layer_heights,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
-    const std::vector<uint8_t>     &band_tops)
+    const std::vector<uint8_t>     &band_tops,
+    size_t                          first_slab_top,
+    size_t                          ladder_slab_top)
 {
-    if (layer_heights.size() < 2)
+    if (layer_heights.size() < 2 || first_slab_top >= layer_heights.size())
         return {};
-    // band_tops is handed through as the step-3 planner did (it is relative to the cut stack); it is always
-    // empty on the live path, see compute_adaptive_merge_groups().
-    std::vector<AdaptiveLayerBand> bands =
-        build_adaptive_layer_bands(std::vector<double>(layer_heights.begin() + 1, layer_heights.end()),
-                                   band_size, height_range, band_tops);
-    for (AdaptiveLayerBand &band : bands) {
-        ++ band.bottom_idx;
-        ++ band.top_idx;
+    std::vector<AdaptiveLayerBand> bands;
+    if (first_slab_top > 0) {
+        AdaptiveLayerBand slab { 0, first_slab_top, 0. };
+        for (size_t idx = 0; idx <= first_slab_top; ++ idx)
+            slab.merged_height += layer_heights[idx];
+        bands.emplace_back(slab);
+    }
+    // The ladder proper starts above the nozzle's bed slab, or on layer 1 when layer 0 prints as sliced.
+    const size_t start = std::max(first_slab_top, ladder_slab_top) + 1;
+    if (start + 1 < layer_heights.size()) {
+        // band_tops is handed through as the step-3 planner did (it is relative to the cut stack); it is always
+        // empty on the live path, see compute_adaptive_merge_groups().
+        std::vector<AdaptiveLayerBand> above =
+            build_adaptive_layer_bands(std::vector<double>(layer_heights.begin() + start, layer_heights.end()),
+                                       band_size, height_range, band_tops);
+        for (AdaptiveLayerBand &band : above) {
+            band.bottom_idx += start;
+            band.top_idx    += start;
+            bands.emplace_back(band);
+        }
     }
     return bands;
 }
@@ -522,6 +561,345 @@ AdaptiveLayerHeightRange adaptive_ladder_height_range(const AdaptiveLayerHeightR
         return clamp;
     const AdaptiveLayerHeightRange relaxed { clamp.min_height, std::max(clamp.max_height, nozzle_diameter) };
     return tiles(relaxed) ? relaxed : adaptive_layer_height_range(nozzle_diameter);
+}
+
+double adaptive_first_reachable_slab(const AdaptiveLayerHeightRange &range, double base_layer_height)
+{
+    if (!(base_layer_height > EPSILON) || range.max_height < range.min_height - EPSILON)
+        return 0.;
+    for (size_t k = 1; double(k) * base_layer_height <= range.max_height + EPSILON; ++ k)
+        if (range.contains(double(k) * base_layer_height))
+            return double(k) * base_layer_height;
+    return 0.;
+}
+
+std::vector<MixedPlateLayerHeightIssue> mixed_plate_layer_height_issues(const PrintConfig &print_config,
+                                                                        const std::vector<unsigned int> &used_filaments,
+                                                                        double base_layer_height)
+{
+    std::vector<MixedPlateLayerHeightIssue> out;
+    if (!(base_layer_height > EPSILON) || !has_multiple_used_nozzle_diameters(print_config, used_filaments))
+        return out;
+    // One entry per nozzle size, read through its first used filament (the tightest clamp of the filaments sharing it).
+    std::vector<MixedPlateLayerHeightIssue> sizes;
+    for (unsigned int filament : used_filaments) {
+        const double diameter = nozzle_diameter_for_filament(print_config, filament + 1);
+        if (!(diameter > EPSILON))
+            continue;
+        if (std::any_of(sizes.begin(), sizes.end(), [diameter](const MixedPlateLayerHeightIssue &s) { return std::abs(s.nozzle_diameter - diameter) < EPSILON; }))
+            continue;
+        MixedPlateLayerHeightIssue size;
+        size.filament_id     = filament + 1;
+        size.nozzle_diameter = diameter;
+        size.range           = adaptive_layer_height_range_for_nozzle(print_config, filament + 1, used_filaments);
+        sizes.push_back(size);
+    }
+    if (sizes.size() < 2)
+        return out;
+    std::sort(sizes.begin(), sizes.end(), [](const MixedPlateLayerHeightIssue &a, const MixedPlateLayerHeightIssue &b) {
+        return a.nozzle_diameter < b.nozzle_diameter;
+    });
+    if (!sizes.front().range.contains(base_layer_height)) {
+        sizes.front().finest = true;
+        out.push_back(sizes.front());
+    }
+    for (size_t i = 1; i < sizes.size(); ++ i)
+        if (adaptive_first_reachable_slab(sizes[i].range, base_layer_height) <= 0.)
+            out.push_back(sizes[i]);
+    return out;
+}
+
+// The 1-based filaments a config scope names for the features of a region: its extruder, then every feature filament
+// that is set (0 means "the region's extruder"). Values not set in `scope` come from `fallback`.
+static void append_region_filaments(const ConfigBase *scope, const ConfigBase *fallback, int region_extruder,
+                                    std::vector<int> &out)
+{
+    static const char *const feature_keys[] = { "wall_filament", "outer_wall_filament", "sparse_infill_filament",
+                                                "solid_infill_filament", "top_surface_filament", "bottom_surface_filament" };
+    out.emplace_back(region_extruder);
+    for (const char *key : feature_keys) {
+        const ConfigOption *opt = scope != nullptr ? scope->option(key) : nullptr;
+        if ((opt == nullptr || opt->getInt() == 0) && fallback != nullptr)
+            opt = fallback->option(key);
+        const int value = opt != nullptr ? opt->getInt() : 0;
+        if (value > 0)
+            out.emplace_back(value);
+    }
+}
+
+// The 1-based filaments a part's region prints with, resolved the way PrintObject builds its PrintRegionConfig: the
+// plate's process, then the object, then the volume (apply_to_print_region_config()). An "extruder" set on the object
+// or the volume replaces the wall and infill filaments (the plate's defaults of filament 1 among them) and resets the
+// outer wall and surface filaments to follow it; a feature filament set on the same scope then overrides that.
+static std::vector<int> part_region_filaments(const ConfigBase &global, const ConfigBase &object, const ConfigBase &volume,
+                                              int fallback_extruder)
+{
+    // wall, sparse, solid (0 = not set), then outer wall, top, bottom (0 = follow the walls).
+    static const char *const keys[] = { "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+                                        "outer_wall_filament", "top_surface_filament", "bottom_surface_filament" };
+    int value[6] = { 0, 0, 0, 0, 0, 0 };
+    auto apply = [&](const ConfigBase &scope, bool use_extruder) {
+        if (use_extruder)
+            if (const ConfigOption *opt = scope.option("extruder"); opt != nullptr && opt->getInt() > 0) {
+                value[0] = value[1] = value[2] = opt->getInt();
+                value[3] = value[4] = value[5] = 0;
+            }
+        for (size_t i = 0; i < 6; ++ i)
+            if (const ConfigOption *opt = scope.option(keys[i]); opt != nullptr && (i >= 3 || opt->getInt() > 0))
+                value[i] = opt->getInt();
+    };
+    apply(global, false);
+    apply(object, true);
+    apply(volume, true);
+    std::vector<int> out;
+    for (size_t i = 0; i < 3; ++ i)
+        out.emplace_back(value[i] > 0 ? value[i] : fallback_extruder);
+    for (size_t i = 3; i < 6; ++ i)
+        if (value[i] > 0)
+            out.emplace_back(value[i]);
+    return out;
+}
+
+MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const DynamicPrintConfig &config)
+{
+    MixedPlateBedFirstLayer result;
+    const auto *nozzles   = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *diameters = config.option<ConfigOptionFloats>("filament_diameter");
+    const auto *first     = config.option<ConfigOptionFloat>("initial_layer_print_height");
+    if (nozzles == nullptr || nozzles->values.size() < 2 || diameters == nullptr || first == nullptr || first->value <= 0.)
+        return result;
+    // An automatic map on a grouping printer is the grouping's result, made after slicing: the nozzle a filament ends up
+    // on is not known here.
+    // An automatic map on a grouping printer is the grouping's result, made after slicing: a filament the per-nozzle chips
+    // (filament_nozzle_assignment) do not place is on an unknown nozzle here.
+    const size_t      nozzle_count  = nozzles->values.size();
+    const bool        map_unknown   = is_bambu_grouping_machine(config, nozzle_count) && ! filament_map_decides_extruder(config, nozzle_count);
+    std::vector<int>  assignment;
+    if (const auto *opt = config.option<ConfigOptionInts>("filament_nozzle_assignment"))
+        assignment = opt->values;
+    const int filament_count = int(diameters->values.size());
+    // Cheap exit before any geometry: every filament on one nozzle size (the usual plate).
+    {
+        double lo = std::numeric_limits<double>::max(), hi = 0.;
+        for (int f = 1; f <= filament_count; ++ f) {
+            const double d = nozzle_diameter_for_filament(config, unsigned(f));
+            lo = std::min(lo, d);
+            hi = std::max(hi, d);
+        }
+        if (hi <= lo + EPSILON)
+            return result;
+    }
+
+    // One part, modifier, paint state or height range: its filaments and the lowest Z it reaches.
+    struct Use { std::vector<int> filaments; double min_z; };
+    std::vector<Use> uses;
+    bool unknown = false;
+    // A raft keeps the bed slab from being planned (PrintObject::bed_slab_allowed()). Review S5: a variable layer height
+    // profile does not, so it is checked on the uniform stack below like any object; when the slicer then finds no slab
+    // after all, PrintObject::make_perimeters() warns for that object.
+    bool no_uniform_slab = false;
+    // Review S5: each printable object's own layer height (per-object layer_height overrides the plate's).
+    std::vector<double> object_layer_heights;
+    const ConfigBase &global = config;
+    auto support_on = [&](const ModelObject &object, const char *key) {
+        const ConfigOption *opt = object.config.option(key);
+        if (opt == nullptr)
+            opt = global.option(key);
+        if (opt == nullptr)
+            return false;
+        return opt->type() == coBool ? opt->getBool() : opt->getInt() > 0;
+    };
+    for (const ModelObject *object : model.objects) {
+        std::vector<const ModelInstance *> printable;
+        for (const ModelInstance *instance : object->instances)
+            if (instance->is_printable())
+                printable.emplace_back(instance);
+        if (printable.empty())
+            continue;
+        const int object_extruder = std::max(1, object->config.has("extruder") ? object->config.opt_int("extruder") : 1);
+
+        if (support_on(*object, "raft_layers"))
+            no_uniform_slab = true;
+        {
+            const ConfigOption *opt = object->config.option("layer_height");
+            if (opt == nullptr)
+                opt = global.option("layer_height");
+            if (opt != nullptr && opt->getFloat() > EPSILON)
+                object_layer_heights.emplace_back(opt->getFloat());
+        }
+        // Support and raft rest on the bed. On Default (0) they print with whatever tool is active. A raft's is not known
+        // here. Support on Default (no raft) prints its first layer with a tool already on that layer (ToolOrdering's
+        // "don't care" joins a neighbour), so it adds no nozzle to the bed: the bed nozzles of the parts decide (owner hand
+        // test 2026-12-03, plate 4: Default support kept a 0.8-only bed at the 0.2's 0.1 first layer, left empty).
+        const bool raft = support_on(*object, "raft_layers");
+        if (support_on(*object, "enable_support") || raft) {
+            for (const char *key : { "support_filament", "support_interface_filament" }) {
+                const ConfigOption *opt = object->config.option(key);
+                if (opt == nullptr)
+                    opt = global.option(key);
+                const int value = opt != nullptr ? opt->getInt() : 0;
+                if (value <= 0) {
+                    if (raft)
+                        unknown = true;
+                } else
+                    uses.push_back({ { value }, 0. });
+            }
+        }
+
+        for (const ModelInstance *instance : printable) {
+            const Transform3d object_trafo = instance->get_matrix();
+            // Heights are measured from where slicing starts: the object's lowest point, or the bed for a sunk object.
+            double object_min_z = std::numeric_limits<double>::max();
+            for (const ModelVolume *volume : object->volumes)
+                if (volume->is_model_part())
+                    object_min_z = std::min(object_min_z, volume->mesh().transformed_bounding_box(object_trafo * volume->get_matrix()).min.z());
+            const double base_z = std::max(0., object_min_z == std::numeric_limits<double>::max() ? 0. : object_min_z);
+            for (const ModelVolume *volume : object->volumes) {
+                if (! volume->is_model_part() && ! volume->is_modifier())
+                    continue;
+                const Transform3d trafo   = object_trafo * volume->get_matrix();
+                const double      min_z   = volume->mesh().transformed_bounding_box(trafo).min.z() - base_z;
+                int               extruder = volume->config.has("extruder") ? volume->config.opt_int("extruder") : 0;
+                if (volume->is_modifier() && extruder <= 0) {
+                    // A modifier without an extruder may still set feature filaments.
+                    std::vector<int> features;
+                    append_region_filaments(&volume->config.get(), nullptr, 0, features);
+                    features.erase(std::remove(features.begin(), features.end(), 0), features.end());
+                    if (! features.empty())
+                        uses.push_back({ std::move(features), min_z });
+                    continue;
+                }
+                if (extruder <= 0)
+                    extruder = object_extruder;
+                // The region's filaments as the slicer resolves them: the plate's feature filaments (filament 1 by
+                // default) only where neither the object nor the volume sets an extruder.
+                uses.push_back({ part_region_filaments(global, object->config.get(), volume->config.get(), extruder), min_z });
+
+                if (volume->is_model_part() && volume->is_mm_painted()) {
+                    std::vector<indexed_triangle_set> per_state;
+                    volume->mmu_segmentation_facets.get_facets(*volume, per_state);
+                    for (size_t state = 1; state < per_state.size(); ++ state) {
+                        if (per_state[state].indices.empty())
+                            continue;
+                        double painted_min_z = std::numeric_limits<double>::max();
+                        for (const stl_vertex &v : per_state[state].vertices)
+                            painted_min_z = std::min(painted_min_z, (trafo * v.cast<double>()).z() - base_z);
+                        uses.push_back({ { int(state) }, painted_min_z });
+                    }
+                }
+            }
+        }
+        for (const auto &[range, range_config] : object->layer_config_ranges) {
+            const int extruder = range_config.has("extruder") ? range_config.opt_int("extruder") : 0;
+            Use use { {}, range.first };
+            append_region_filaments(&range_config.get(), nullptr, extruder, use.filaments);
+            use.filaments.erase(std::remove(use.filaments.begin(), use.filaments.end(), 0), use.filaments.end());
+            if (! use.filaments.empty())
+                uses.emplace_back(std::move(use));
+        }
+    }
+    if (const ConfigOption *tower = config.option("enable_prime_tower"); tower != nullptr && tower->getBool())
+        if (const ConfigOption *wt = config.option("wipe_tower_filament"); wt != nullptr && wt->getInt() > 0)
+            uses.push_back({ { wt->getInt() }, 0. });
+    if (unknown || uses.empty())
+        return result;
+
+    auto nozzle_of = [&config](int filament) { return nozzle_diameter_for_filament(config, unsigned(filament)); };
+    double finest = std::numeric_limits<double>::max();
+    double widest = 0.;
+    for (const Use &use : uses)
+        for (int filament : use.filaments) {
+            // A mixed (virtual) filament prints with its components' nozzles.
+            if (filament > filament_count)
+                return result;
+            if (map_unknown && assigned_nozzle_for_filament(assignment, nozzle_count, unsigned(filament)) < 0)
+                return result;
+            const double d = nozzle_of(filament);
+            if (d <= EPSILON)
+                return result;
+            finest = std::min(finest, d);
+            widest = std::max(widest, d);
+        }
+    if (widest <= finest + EPSILON)
+        return result;
+
+    // The finest nozzle among what reaches below `height`.
+    auto bed_nozzle = [&](double height, int &filament) {
+        double d_bed = std::numeric_limits<double>::max();
+        for (const Use &use : uses)
+            if (use.min_z < height - EPSILON)
+                for (int f : use.filaments)
+                    if (nozzle_of(f) < d_bed) {
+                        d_bed    = nozzle_of(f);
+                        filament = f;
+                    }
+        return d_bed;
+    };
+    int    filament = 0;
+    double d_bed    = bed_nozzle(first->value, filament);
+    if (d_bed == std::numeric_limits<double>::max())
+        return result;
+    // Half the bed nozzle's diameter, else the highest first layer down to a quarter of it that the finer filaments clear.
+    if (d_bed > finest + EPSILON) {
+        for (int step = int(std::lround(d_bed * 50.)); step >= int(std::lround(d_bed * 25.)); -- step) {
+            const double height = step * 0.01;
+            if (height <= first->value + EPSILON)
+                break;
+            int          f        = 0;
+            const double d_height = bed_nozzle(height, f);
+            if (std::abs(d_height - d_bed) > EPSILON)
+                continue;
+            result.height          = height;
+            result.original        = first->value;
+            result.nozzle_diameter = d_bed;
+            result.filament_id     = unsigned(f);
+            result.finest_nozzle   = finest;
+            break;
+        }
+    }
+    if (! result.raised()) {
+        // The first layer stays (a finer filament is on the bed too, or too close to it). Name the widest bed nozzle it is
+        // too thin for (below its range): Print::validate() warns.
+        for (const Use &use : uses)
+            if (use.min_z < first->value - EPSILON)
+                for (int f : use.filaments)
+                    if (const double d = nozzle_of(f); d > result.thin_nozzle + EPSILON &&
+                        first->value < adaptive_layer_height_range(d).min_height - EPSILON) {
+                        result.thin_nozzle          = d;
+                        result.thin_nozzle_filament = unsigned(f);
+                    }
+        // A region on the bed that mixes that nozzle with another size (0.8 walls, 0.2 infill) is never merged: its fills
+        // would have to be laid at the slab height by the finer nozzle. It prints the thin first layer, so it keeps the warning.
+        bool thin_in_mixed_region = false;
+        for (const Use &use : uses)
+            if (use.min_z < first->value - EPSILON &&
+                std::any_of(use.filaments.begin(), use.filaments.end(),
+                            [&](int f) { return std::abs(nozzle_of(f) - result.thin_nozzle) <= EPSILON; }) &&
+                std::any_of(use.filaments.begin(), use.filaments.end(),
+                            [&](int f) { return std::abs(nozzle_of(f) - result.thin_nozzle) > EPSILON; }))
+                thin_in_mixed_region = true;
+        // Owner go 2026-12-02: that nozzle prints a bed slab instead (adaptive_first_slab_top()) whenever some whole number
+        // of layers from the bed lands in its range. Only a nozzle no slab fits is left to warn about.
+        result.thin_shared_region = result.thin_nozzle > 0. && thin_in_mixed_region;
+        if (result.thin_nozzle > 0. && ! no_uniform_slab && ! thin_in_mixed_region) {
+            // Every object's layer height has to give a slab (review S5).
+            if (object_layer_heights.empty())
+                object_layer_heights.emplace_back(first->value);
+            const bool slab_fits = std::all_of(object_layer_heights.begin(), object_layer_heights.end(), [&](double base) {
+                std::vector<double> heights(64, base);
+                heights.front() = first->value;
+                return adaptive_first_slab_top(heights, result.thin_nozzle, adaptive_layer_height_range(result.thin_nozzle)) > 0;
+            });
+            if (slab_fits) {
+                result.thin_nozzle          = 0.;
+                result.thin_nozzle_filament = 0;
+                result.bed_slab             = true;
+            }
+        }
+        result.original      = first->value;
+        result.finest_nozzle = finest;
+    }
+    return result;
 }
 
 } // namespace Slic3r

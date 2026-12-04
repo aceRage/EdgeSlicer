@@ -868,6 +868,29 @@ public:
     // The edited printer's config with this project's nozzle sizes applied (nozzle_diameter and the layer-height limits,
     // apply_nozzle_diameter_override) and nozzle_diameter_override set: what the Tabs list nozzle sizes and widths from.
     DynamicPrintConfig          printer_config_with_project_sizes() const;
+    // Owner report 2026-12-01: the nozzle size the Plate's process list is cut for when this project's sizes mix nozzle sizes on a
+    // printer preset of one size (H2D 0.4 preset carrying a 0.8 and a 0.2): the finest one. 0 = the printer preset's list.
+    double                      plate_process_nozzle() const;
+    // Owner hand test 2026-12-03: a process replaced because it was made for another nozzle size (extruder -1 = the Plate).
+    struct ProcessReplacement
+    {
+        int         extruder{ -1 };
+        std::string old_name;
+        std::string new_name;
+        double      made_for{ 0. }; // the size the old one was made for (0 = unknown)
+        double      nozzle{ 0. };   // the size it applies to
+    };
+    // On a project whose sizes mix on a one-size printer preset (plate_process_nozzle() > 0): a Plate process not made for the
+    // finest nozzle is replaced by the one choose_process_replacement() picks (same layer height, user before system, else the
+    // nozzle's default process). The project's changes to the old one are dropped. Not while a tool's profile is shown.
+    // Returns true when it replaced it (recorded for take_process_replacements()).
+    bool                        replace_incompatible_plate_process();
+    // The processes that fit `nozzle` on this printer model, as replacement candidates.
+    std::vector<NozzleProcessCandidate> nozzle_process_replacement_candidates(double nozzle) const;
+    // The default process of this printer model's system variant for `nozzle` ("" when it has none).
+    std::string                 nozzle_size_default_process(double nozzle) const;
+    // The replacements made since the last call (the GUI shows one notification each).
+    std::vector<ProcessReplacement> take_process_replacements();
     // Whether this project overrides any extruder's size.
     bool                        has_nozzle_diameter_override() const;
     // Set 0-based extruder `tool` to `diameter` (0 = the preset's size). Returns true when the override changed.
@@ -879,8 +902,12 @@ public:
     void                        remember_nozzle_diameter_override(AppConfig &config) const;
     // After a printer switch: another printer model brings its own remembered sizes (none: the preset's); the same
     // model keeps the project's sizes, cut to its extruder count. Another model (startup included) also gets its remembered
-    // nozzles back (restore_nozzle_rack). Returns true when a remembered rack was put back.
+    // nozzles back (restore_nozzle_rack). Returns true when a remembered rack was put back. When the project's sizes change,
+    // the compatibility marks are refreshed (no reselection), so the Plate's process list follows the finest nozzle.
     bool                        update_nozzle_diameter_override_for_printer(AppConfig &config);
+private:
+    bool                        update_nozzle_diameter_override_for_printer_sizes(AppConfig &config);
+public:
 
     // ---- The project's nozzles remembered per printer (NozzleRackMemory.hpp, owner bugs 2026-11-06) ----
     // The nozzles of this project now: each extruder's size, flow type and rack.
@@ -965,6 +992,7 @@ private:
         bool        auto_picked{ false };
     };
     NozzleToolView              m_tool_view;
+    std::vector<ProcessReplacement> m_process_replacements;
     void                        apply_plate_keys_to_tool_view();
     // While a tool is shown, the process list offers what fits the tool's nozzle (its size, this printer model).
     void                        apply_tool_view_compatibility();

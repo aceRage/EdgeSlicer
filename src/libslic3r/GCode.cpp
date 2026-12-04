@@ -703,8 +703,9 @@ int OozePrevention::_get_temp(const GCode& gcodegen) const
 {
     // First layer temperature should be used when on the first layer (obviously) and when
     // "other layers" is set to zero (which means it should not be used).
+    // Mixed first slab (review S3): also while the filament's bed slab is still to be extruded.
     const unsigned int filament_id = gcodegen.writer().extruder()->id();
-    return (gcodegen.layer() == nullptr || gcodegen.layer()->id() == 0 ||
+    return (gcodegen.layer() == nullptr || gcodegen.layer()->id() == 0 || gcodegen.filament_in_first_layer_phase(filament_id) ||
             get_value_at(gcodegen.config(), gcodegen.config().nozzle_temperature, ConfigFlowDomain::Filament, filament_id) == 0) ?
                get_value_at(gcodegen.config(), gcodegen.config().nozzle_temperature_initial_layer, ConfigFlowDomain::Filament,
                             filament_id) :
@@ -1518,11 +1519,11 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
                                                       0;
             float new_retract_length_toolchange = full_config.retract_length_toolchange.get_at(new_extruder_id);
             int   old_filament_temp             = gcode_writer.extruder() != nullptr ?
-                                                      (gcodegen.on_first_layer() ?
+                                                      (gcodegen.filament_in_first_layer_phase(previous_extruder_id) ?
                                                            get_value_at(full_config, full_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, previous_extruder_id) :
                                                            get_value_at(full_config, full_config.nozzle_temperature, ConfigFlowDomain::Filament, previous_extruder_id)) :
                                                       210;
-            int   new_filament_temp = gcodegen.on_first_layer() ? get_value_at(full_config, full_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, new_extruder_id) :
+            int   new_filament_temp = gcodegen.filament_in_first_layer_phase(new_extruder_id) ? get_value_at(full_config, full_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, new_extruder_id) :
                                                                   get_value_at(full_config, full_config.nozzle_temperature, ConfigFlowDomain::Filament, new_extruder_id);
             Vec3d nozzle_pos        = gcode_writer.get_position();
 
@@ -2921,7 +2922,15 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
         // Check that there are extrusions on the very first layer. The case with empty
         // first layer may result in skirt/brim in the air and maybe other issues.
         if (layers_to_print.size() == 1u) {
-            if (!has_extrusions)
+            // Mixed first slab: a bed slab leaves the first layer empty on purpose; it is extruded on its group top and
+            // reaches down to the bed.
+            const bool bed_slab_below = layer_to_print.object_layer != nullptr && object.bed_slab_allowed() &&
+                std::any_of(layer_to_print.object_layer->regions().begin(), layer_to_print.object_layer->regions().end(),
+                            [](const LayerRegion *layerm) {
+                                return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                                                   [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && ! patch.area().empty(); });
+                            });
+            if (!has_extrusions && !bed_slab_below)
                 throw Slic3r::SlicingError(
                     _(L("One object has empty initial layer and can't be printed. Please Cut the bottom or enable supports.")),
                     object.id().id);
@@ -3840,6 +3849,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
     }
 
     log_memory_step("export: before GCodeProcessor::finalize");
+    m_processor.set_first_layer_phase_layers(m_first_layer_phase_gcode_layers);
     m_processor.finalize(true);
     // EdgeSlicer: check-only head clearance pass. Returns at once unless an object is Z contoured or
     // has curved tops on. On a curved-tops print a contact is an error: no G-code file is left behind.
@@ -5561,6 +5571,52 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     this->m_objsWithBrim.clear();
     m_brim_done = false;
+    // Mixed first slab: the layer each filament's bed slab is extruded on (LayerRegion::bed_slab(), and a support slab
+    // that reaches down to the bed). Empty without one, which leaves every first layer rule as it was.
+    m_bed_slab_top_z.clear();
+    m_nozzle_temp_transition_done.clear();
+    m_bed_temp_transition_done = false;
+    m_first_layer_phase_gcode_layers.clear();
+    m_gcode_layer_count = 0;
+    for (const PrintObject *object : print.objects()) {
+        if (! object->bed_slab_allowed())
+            continue;
+        auto note = [this](int filament_1based, double print_z) {
+            if (filament_1based <= 0)
+                return;
+            double &top = m_bed_slab_top_z[unsigned(filament_1based - 1)];
+            top         = std::max(top, print_z);
+        };
+        for (const Layer *layer : object->layers())
+            for (const LayerRegion *layerm : layer->regions())
+                if (layerm->bed_slab()) {
+                    // Review N2: the filaments that extrude the slab's bed contact: its walls and its fill, which
+                    // prepare_infill() made bottom surface, so it prints with the bottom surface filament.
+                    note(int(layerm->extruder(frPerimeter)), layer->print_z);
+                    note(int(layerm->extruder(frExternalPerimeter)), layer->print_z);
+                    note(int(layerm->extruder(frSolidInfill, erBottomSurface)), layer->print_z);
+                }
+        for (const SupportLayer *layer : object->support_layers())
+            if (layer->id() > 0 && layer->base_slab_height > EPSILON && layer->print_z - layer->base_slab_height <= EPSILON)
+                // Re-review R1: support on Default extrudes the slab with the filament the merge plan picked for it.
+                note(object->config().support_filament.value > 0 ? object->config().support_filament.value : layer->planned_filament_id,
+                     layer->print_z);
+    }
+    // Review S7: the fans count a filament's slab layers as its first layer. The cooling buffer gets the layer ids
+    // (Layer::id(), as process_layer() hands them on) of every layer up to the slab top.
+    {
+        std::map<unsigned int, std::set<size_t>> fan_first_layer_ids;
+        for (const auto &[filament, top_z] : m_bed_slab_top_z)
+            for (const PrintObject *object : print.objects()) {
+                for (const Layer *layer : object->layers())
+                    if (layer->id() > 0 && layer->print_z <= top_z + EPSILON)
+                        fan_first_layer_ids[filament].insert(layer->id());
+                for (const SupportLayer *layer : object->support_layers())
+                    if (layer->id() > 0 && layer->print_z <= top_z + EPSILON)
+                        fan_first_layer_ids[filament].insert(layer->id());
+            }
+        m_cooling_buffer->set_first_layer_phase_layer_ids(std::move(fan_first_layer_ids));
+    }
 
     // Orca: Track brims by instance. When a combined brim is printed, all of
     // its instances are marked done together.
@@ -5748,6 +5804,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                 // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
                 // Reset it when starting another object from 1st layer.
                 m_second_layer_things_done = false;
+                m_nozzle_temp_transition_done.clear();
+                m_bed_temp_transition_done = false;
                 prev_object                = &object;
             }
             // The end G-code sees the plate as the start G-code did.
@@ -8336,6 +8394,7 @@ LayerResult GCode::process_layer(const Print& print,
 
     // add tag for processor
     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
+    ++ m_gcode_layer_count;
     // export layer z
     char buf[64];
     sprintf(buf, print.is_BBL_printer() ? "; Z_HEIGHT: %g\n" : ";Z:%g\n", print_z);
@@ -8427,6 +8486,12 @@ LayerResult GCode::process_layer(const Print& print,
     gcode += this->change_layer(print_z); // this will increase m_layer_index
     m_layer                  = &layer;
     m_object_layer_over_raft = false;
+    // Mixed first slab (review S3): note the G-code layers a filament is still in its first layer phase on, for the
+    // processor's tool change pre-heat. Nothing without a bed slab.
+    if (! first_layer)
+        for (const auto &[filament, top_z] : m_bed_slab_top_z)
+            if (this->filament_in_first_layer_phase(filament))
+                m_first_layer_phase_gcode_layers[filament].insert(m_gcode_layer_count);
     if (is_BBL_Printer()) {
         if (printer_structure == PrinterStructure::psI3 && !need_insert_timelapse_gcode_for_traditional && !m_spiral_vase &&
             print.config().print_sequence == PrintSequence::ByLayer) {
@@ -8669,7 +8734,7 @@ LayerResult GCode::process_layer(const Print& print,
             // change ("M620.10 A1 ... P<new_filament_temp>") or, with the idle-nozzle pre-cooling, from
             // the pre-heat timed for its next use; heating it here undid that pre-cool (on a
             // print-by-object plate, at the 2nd layer of every object).
-            if (m_writer.extruder() != nullptr) {
+            if (m_writer.extruder() != nullptr && ! this->filament_in_first_layer_phase(m_writer.extruder()->id())) {
                 const int filament    = int(m_writer.extruder()->id());
                 const int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament,
                                                      (unsigned int) filament);
@@ -8685,6 +8750,9 @@ LayerResult GCode::process_layer(const Print& print,
                 // In single extruder multi material mode, set the temperature for the current extruder only.
                 // U1 multiACE: likewise, as several tools share a head; the others get theirs at their tool change.
                 continue;
+            // Mixed first slab: a filament whose bed slab is still to come keeps its first layer temperature.
+            if (this->filament_in_first_layer_phase(extruder.id()))
+                continue;
             int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament,
                                            extruder.id());
             if (temperature > 0 &&
@@ -8695,10 +8763,40 @@ LayerResult GCode::process_layer(const Print& print,
 
         // BBS: bed temperature accommodates the highest-temperature filament of the print
         // (max over all used extruders instead of the first extruder of this layer only).
-        int bed_temp = get_bed_temperature_max(print, false);
-        gcode += m_writer.set_bed_temperature(bed_temp);
+        // Mixed first slab: the bed keeps its first layer temperature until every bed slab is down.
+        if (! this->any_filament_in_first_layer_phase()) {
+            int bed_temp = get_bed_temperature_max(print, false);
+            gcode += m_writer.set_bed_temperature(bed_temp);
+            m_bed_temp_transition_done = true;
+        }
         // Mark the temperature transition from 1st to 2nd layer to be finished.
         m_second_layer_things_done = true;
+    } else if (! first_layer && ! m_bed_slab_top_z.empty()) {
+        // Mixed first slab: a filament leaves its first layer once the layer its bed slab is extruded on is done. Same
+        // rule as the layer 2 switch above: the Bambu dual-nozzle printers, single extruder multi material, ooze
+        // prevention and virtual tools set the printing tool only (the others get theirs at their tool change, which
+        // asks filament_in_first_layer_phase()); any other multi-tool printer sets every tool leaving the phase, as
+        // Bambu Studio does (review S3).
+        const bool bbl_dual_nozzle = is_bbl_multi_extruder() && ! print.config().single_extruder_multi_material.value;
+        const bool printing_tool_only = bbl_dual_nozzle || print.config().single_extruder_multi_material.value ||
+                                        m_ooze_prevention.enable || has_virtual_tools(print.config());
+        for (const auto &[filament, top_z] : m_bed_slab_top_z) {
+            if (m_nozzle_temp_transition_done.count(filament) != 0 || this->filament_in_first_layer_phase(filament))
+                continue;
+            m_nozzle_temp_transition_done.insert(filament);
+            const bool printing = m_writer.extruder() != nullptr && m_writer.extruder()->id() == filament;
+            if (! printing && (printing_tool_only || m_writer.extruder() == nullptr))
+                continue;
+            const int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, filament);
+            if (temperature > 0 &&
+                temperature != get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament))
+                gcode += m_writer.set_temperature(temperature, false,
+                                                  bbl_dual_nozzle ? temperature_tool_for_filament(int(filament)) : int(filament));
+        }
+        if (! m_bed_temp_transition_done && ! this->any_filament_in_first_layer_phase()) {
+            gcode += m_writer.set_bed_temperature(get_bed_temperature_max(print, false));
+            m_bed_temp_transition_done = true;
+        }
     }
 
     if (single_object_instance_idx == size_t(-1)) {
@@ -10674,6 +10772,41 @@ LayerResult GCode::process_layer(const Print& print,
         if (by_extruder.find(extruder_id) == by_extruder.end())
             gcode += emit_chosen_filament_brims(nullptr);
 
+        // Mixed first slab (review S1, owner D2): an object whose bed contact is a slab extruded on a later layer has
+        // nothing on the first layers, so no pass visits it there and its brim and per-object skirt were never printed.
+        // The layer's first filament prints them. Only plates with a bed slab.
+        if (! m_bed_slab_top_z.empty() && extruder_id == layer_extruders.front() && (first_layer || layer_tools.has_skirt)) {
+            const Vec2d saved_origin = m_origin;
+            for (size_t layer_to_print_idx = 0; layer_to_print_idx < layers.size(); ++ layer_to_print_idx) {
+                const LayerToPrint &ltp    = layers[layer_to_print_idx];
+                const PrintObject  *object = ltp.original_object;
+                if (object == nullptr || ltp.layer() == nullptr)
+                    continue;
+                const bool visited = std::any_of(by_extruder.begin(), by_extruder.end(), [layer_to_print_idx](const auto &entry) {
+                    if (layer_to_print_idx >= entry.second.size())
+                        return false;
+                    const ObjectByExtruder &obe = entry.second[layer_to_print_idx];
+                    return ! obe.islands.empty() || (obe.support != nullptr && ! obe.support->empty());
+                });
+                if (visited)
+                    continue;
+                const size_t i_begin = single_object_instance_idx == size_t(-1) ? 0 : single_object_instance_idx;
+                const size_t i_end   = single_object_instance_idx == size_t(-1) ? object->instances().size() : single_object_instance_idx + 1;
+                for (size_t i = i_begin; i < i_end && i < object->instances().size(); ++ i) {
+                    m_config.apply(print.default_region_config());
+                    m_config.apply(object->config(), true);
+                    m_layer                  = ltp.layer();
+                    m_object_layer_over_raft = false;
+                    gcode += generate_object_skirt_group(print, *object, i, layer_tools, layer, extruder_id);
+                    if (object->config().brim_filament_id.value <= 0) {
+                        gcode += generate_object_brim(print, *object, i, first_layer, true, extruder_id);
+                        gcode += generate_object_brim(print, *object, i, first_layer, false, extruder_id);
+                    }
+                }
+            }
+            this->set_origin(saved_origin);
+        }
+
         // Chameleon P2.1: print this extruder's matched support-interface AND matched
         // base partitions - interface_by_extruder (T1 storage) now holds BOTH roles (v2.1
         // Task 3: Print.cpp's chameleon_assign_support_interfaces calls
@@ -11479,6 +11612,24 @@ std::string GCode::preamble()
 }
 
 // called by GCode::process_layer()
+bool GCode::filament_in_first_layer_phase(unsigned int filament_id) const
+{
+    if (this->on_first_layer())
+        return true;
+    if (m_bed_slab_top_z.empty() || m_layer == nullptr)
+        return false;
+    auto it = m_bed_slab_top_z.find(filament_id);
+    return it != m_bed_slab_top_z.end() && m_layer->print_z <= it->second + EPSILON;
+}
+
+bool GCode::any_filament_in_first_layer_phase() const
+{
+    for (const auto &[filament, top_z] : m_bed_slab_top_z)
+        if (this->filament_in_first_layer_phase(filament))
+            return true;
+    return false;
+}
+
 std::string GCode::change_layer(coordf_t print_z)
 {
     std::string gcode;
@@ -11567,11 +11718,12 @@ std::string GCode::extrude_loop(
     } else
         loop.split_at(last_pos, false);
 
+    // Review N3: no scarf on a bed slab's walls either, as on the first layer (Bambu Studio GCode.cpp:6593-6596).
     const auto seam_scarf_type   = m_config.seam_slope_type.value;
     bool       enable_seam_slope = ((seam_scarf_type == SeamScarfType::External && !is_hole) || seam_scarf_type == SeamScarfType::All) &&
                              !m_config.spiral_mode &&
                              (loop.role() == erExternalPerimeter || (loop.role() == erPerimeter && m_config.seam_slope_inner_walls)) &&
-                             layer_id() > 0;
+                             layer_id() > 0 && ! (! loop.paths.empty() && this->path_touches_bed(loop.paths.front()));
     const auto nozzle_diameter = EXTRUDER_CONFIG(nozzle_diameter);
     if (enable_seam_slope && m_config.seam_slope_conditional.value) {
         enable_seam_slope = loop.is_smooth(m_config.scarf_angle_threshold.value * M_PI / 180., nozzle_diameter);
@@ -11592,7 +11744,8 @@ std::string GCode::extrude_loop(
     // and, like every scarf here, not on the first layer or in spiral vase mode.
     const bool circle_compensation = loop.circle_compensation &&
         std::none_of(loop.paths.begin(), loop.paths.end(), [](const ExtrusionPath &p) { return p.role() == erOverhangPerimeter; });
-    if (circle_compensation && m_config.apply_scarf_seam_on_circles.value && !m_config.spiral_mode && layer_id() > 0)
+    if (circle_compensation && m_config.apply_scarf_seam_on_circles.value && !m_config.spiral_mode && layer_id() > 0 &&
+        ! (! loop.paths.empty() && this->path_touches_bed(loop.paths.front())))
         enable_seam_slope = true;
 
     // ZAA (Z contouring): a wall contoured in height has a height of its own at every point, and gets no scarf; it
@@ -12500,7 +12653,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
         const double bridge_acc     = bridge_fop.percent ? (bridge_fop.value * 0.01 * outer_wall_acc) : bridge_fop.value;
         const double sparse_acc     = sparse_fop.percent ? (sparse_fop.value * 0.01 * default_acc)    : sparse_fop.value;
         const double solid_acc      = solid_fop.percent  ? (solid_fop.value  * 0.01 * default_acc)    : solid_fop.value;
-        if (this->on_first_layer() && this->process_flow_value(m_config.initial_layer_acceleration) > 0) {
+        if (this->first_layer_path(path) && this->process_flow_value(m_config.initial_layer_acceleration) > 0) {
             acceleration = this->process_flow_value(m_config.initial_layer_acceleration);
 #if 0
         } else if (this->object_layer_over_raft() && m_config.first_layer_acceleration_over_raft.value > 0) {
@@ -12529,7 +12682,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
 
     // adjust X Y jerk
     if (this->process_flow_value(m_config.default_jerk) > 0) {
-        if (this->on_first_layer() && this->process_flow_value(m_config.initial_layer_jerk) > 0) {
+        if (this->first_layer_path(path) && this->process_flow_value(m_config.initial_layer_jerk) > 0) {
             jerk = this->process_flow_value(m_config.initial_layer_jerk);
         } else if (this->process_flow_value(m_config.outer_wall_jerk) > 0 && is_external_perimeter(path.role())) {
             jerk = this->process_flow_value(m_config.outer_wall_jerk);
@@ -12735,7 +12888,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     if (speed_was_invalid)
         speed = filament_max_volumetric_speed / _mm3_per_mm;
     const auto _layer = layer_id();
-    if (this->on_first_layer() || this->object_layer_over_raft()) {
+    if (this->first_layer_path(path) || this->object_layer_over_raft()) {
         // BBS: for solid infill of initial layer, speed can be higher as long as
         // wall lines have be attached
         // Orca (#13224): the first object layer over a raft takes the first layer speeds too.
@@ -12894,7 +13047,7 @@ std::string GCode::_extrude(const ExtrusionPath& path, const std::string& path_d
     const bool overhang_speed_on       = overhang_slowdown_enabled(overhang_override, this->process_flow_value(m_config.enable_overhang_speed));
     const bool overhang_fan_on         = EXTRUDER_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers;
     const bool need_overhang_detection = overhang_speed_on || overhang_fan_on;
-    if (need_overhang_detection && !this->on_first_layer() && !this->object_layer_over_raft() &&
+    if (need_overhang_detection && !this->first_layer_path(path) && !this->object_layer_over_raft() &&
         path.role() != erOverSupportPerimeter &&
         (is_bridge(path.role()) || is_perimeter(path.role()))) {
         bool   is_external = is_external_perimeter(path.role());
@@ -14541,7 +14694,7 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     // BBS
     float new_retract_length            = m_config.retraction_length.get_at(extruder_id);
     float new_retract_length_toolchange = m_config.retract_length_toolchange.get_at(extruder_id);
-    int   new_filament_temp             = this->on_first_layer() ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
+    int   new_filament_temp             = this->filament_in_first_layer_phase(extruder_id) ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id) :
                                                                    get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, extruder_id);
     // BBS: if print_z == 0 use first layer temperature
     if (abs(print_z) < EPSILON)
@@ -14582,7 +14735,7 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         previous_extruder_id          = m_writer.extruder() != nullptr ? m_writer.extruder()->id() : m_start_gcode_filament;
         old_retract_length            = m_config.retraction_length.get_at(previous_extruder_id);
         old_retract_length_toolchange = m_config.retract_length_toolchange.get_at(previous_extruder_id);
-        old_filament_temp             = this->on_first_layer() ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, previous_extruder_id) :
+        old_filament_temp             = this->filament_in_first_layer_phase(previous_extruder_id) ? get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, previous_extruder_id) :
                                                                  get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, previous_extruder_id);
         // Orca: always calculate wipe volume and hence provide correct flush_length, so that MMU devices with cutter and purge bin (e.g.
         // ERCF_v2 with a filament cutter or Filametrix can take advantage of it)
