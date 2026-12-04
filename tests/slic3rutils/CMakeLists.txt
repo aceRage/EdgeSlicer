@@ -49,6 +49,8 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_layer_api.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_host_app_rpc.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_picker_pages.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_page_tabs.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_open_shim.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lan_access.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_localhost_relay.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config_ui.cpp>
@@ -187,6 +189,7 @@ add_executable(${_TEST_NAME}_tests
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp
     dark_mode_background_tests.cpp
+    labeled_static_box_tests.cpp
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp

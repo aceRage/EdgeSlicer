@@ -49,6 +49,7 @@ private:
     void set_localhost_access(const std::string& key, bool allowed);
     void set_network_access(bool localhost, const std::string& key, bool allowed);
     void set_import_access(const std::string& key, bool revoke);
+    void set_link_access(const std::string& key, bool off);
     void open_imports(const std::string& key);
     void clear_data(const std::string& key);
     void stub(const std::string& text);
