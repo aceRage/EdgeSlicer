@@ -537,7 +537,7 @@ static BambuFlushPlaceholders bambu_flush_placeholders(const PrintConfig& config
 {
     BambuFlushPlaceholders out;
     const size_t num_filaments  = flow_variant_filament_count(config);
-    const bool   use_fast_flush = config.prime_volume_mode.value == PrimeVolumeMode::pvmFast;
+    const bool   use_fast_flush = effective_prime_volume_mode(config) == PrimeVolumeMode::pvmFast;
     out.volumetric_speeds.reserve(num_filaments);
     out.temperatures.reserve(num_filaments);
     out.cooling_before_tower.reserve(num_filaments);
@@ -14513,7 +14513,7 @@ float GCode::hotend_flush_volume(int new_filament_id) const
     // The new filament's nozzle's matrix where the project carries one per nozzle (flush_volume_for_change).
     return float(flush_volume_for_change(m_config.flush_volumes_matrix.values, m_config.nozzle_diameter.size(),
                                          m_config.filament_map.values, size_t(it->second), size_t(new_filament_id)) *
-                 m_config.flush_multiplier.value);
+                 effective_flush_multiplier(m_config, size_t(std::max(0, logical_extruder_for_filament(new_filament_id)))));
 }
 
 bool GCode::cross_extruder_flush_volume(int old_filament_id, int new_filament_id, float &volume) const
@@ -14530,7 +14530,7 @@ bool GCode::cross_extruder_flush_volume(int old_filament_id, int new_filament_id
     // Studio's 2 x N x N), the single matrix otherwise (flush_volume_for_change).
     volume = float(flush_volume_for_change(m_config.flush_volumes_matrix.values, m_config.nozzle_diameter.size(),
                                            m_config.filament_map.values, size_t(it->second), size_t(new_filament_id)) *
-                   m_config.flush_multiplier.value);
+                   effective_flush_multiplier(m_config, size_t(std::max(0, logical_extruder_for_filament(new_filament_id)))));
     return true;
 }
 
@@ -14747,7 +14747,8 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         if (flush_matrix_layout(flush_matrix.size(), m_config.nozzle_diameter.size()).per_nozzle())
             wipe_volume = float(flush_volume_for_change(m_config.flush_volumes_matrix.values, m_config.nozzle_diameter.size(),
                                                         m_config.filament_map.values, size_t(previous_extruder_id), size_t(extruder_id)));
-        wipe_volume *= m_config.flush_multiplier;
+        // Bambu Studio: Fast purge mode flushes by flush_multiplier_fast (effective_flush_multiplier()).
+        wipe_volume *= effective_flush_multiplier(m_config, size_t(std::max(0, logical_extruder_for_filament(int(extruder_id)))));
         // A change onto the other extruder of a Bambu two-extruder printer purges what that nozzle
         // still holds (Bambu Studio GCode.cpp:8180-8196): nothing when it is empty or already holds
         // this filament, else the flush from the filament parked in it. Zeroing every cross-extruder

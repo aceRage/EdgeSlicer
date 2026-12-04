@@ -171,7 +171,9 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // (nozzles used - 1) times, charged here to the longest ramming.
     std::vector<WipeTower::PurgeEstimate> purges;
     if (type1 && filaments_cnt > 1) {
-        const bool    saving_mode = opt_enum("prime_volume_mode", int(PrimeVolumeMode::pvmDefault)) == int(PrimeVolumeMode::pvmSaving);
+        // Saving purge mode primes 15 mm3 where the Bambu Lab prime rule applies (WipeTower::bambu_prime_volume()).
+        const bool    saving_mode = (bbl_printer || hotend_rack) &&
+                                 opt_enum("prime_volume_mode", int(PrimeVolumeMode::pvmDefault)) == int(PrimeVolumeMode::pvmSaving);
         std::set<int> nozzles;
         size_t        longest_ramming = 0;
         for (size_t i = 0; i < filaments_cnt; ++i) {
@@ -195,7 +197,11 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             const auto *matrix_opt = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "flush_volumes_matrix"));
             const auto *mult_opt   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "flush_multiplier"));
             const auto *mult_f     = dynamic_cast<const ConfigOptionFloat *>(option_of(config, "flush_multiplier"));
-            const double scale     = mult_opt != nullptr && !mult_opt->values.empty() ? mult_opt->get_at(0) : mult_f != nullptr ? mult_f->value : 1.;
+            double       scale     = mult_opt != nullptr && !mult_opt->values.empty() ? mult_opt->get_at(0) : mult_f != nullptr ? mult_f->value : 1.;
+            // Fast purge mode flushes by flush_multiplier_fast on a printer that supports it (effective_flush_multiplier()).
+            if (opt_enum("prime_volume_mode", int(PrimeVolumeMode::pvmDefault)) == int(PrimeVolumeMode::pvmFast) && opt_bool("support_fast_purge_mode"))
+                if (const ConfigOptionFloats *fast = floats_of("flush_multiplier_fast"); fast != nullptr && !fast->values.empty())
+                    scale = fast->get_at(0);
             const std::vector<float> matrix = matrix_opt != nullptr ? WipeTower2::fold_flush_volumes_matrix(config, matrix_opt->values) :
                                                                       std::vector<float>();
             const size_t n = size_t(std::sqrt(double(matrix.size())) + EPSILON);

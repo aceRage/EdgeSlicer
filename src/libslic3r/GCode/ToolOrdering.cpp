@@ -1801,7 +1801,7 @@ std::vector<FlushMatrix> prepare_flush_matrices(const PrintConfig& print_config)
             wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * filament_nums, flush_matrix.begin() + (i + 1) * filament_nums));
         nozzle_flush_mtx.emplace_back(wipe_volumes);
     }
-    auto flush_multiplies = (print_config.prime_volume_mode == PrimeVolumeMode::pvmFast) ? print_config.flush_multiplier_fast.values : std::vector<double>{};
+    auto flush_multiplies = (effective_prime_volume_mode(print_config) == PrimeVolumeMode::pvmFast) ? print_config.flush_multiplier_fast.values : std::vector<double>{};
     flush_multiplies.resize(extruder_nums, print_config.flush_multiplier.value);
     for (size_t nozzle_id = 0; nozzle_id < extruder_nums; ++nozzle_id)
         for (auto& vec : nozzle_flush_mtx[nozzle_id])
