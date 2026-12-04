@@ -10455,6 +10455,13 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
                 m_carry_notes.insert(m_carry_notes.begin(), note);
             }
         }
+        // Edge: the flush multiplier is per printer; a switch takes the new printer's (not while a project loads,
+        // which keeps the multiplier saved in it).
+        if (m_type == Preset::TYPE_PRINTER) {
+            Plater *plater = wxGetApp().plater();
+            if (plater == nullptr || !plater->is_loading_project())
+                m_preset_bundle->apply_printer_flush_multiplier(*wxGetApp().app_config);
+        }
         load_current_preset();
 
         // Orca #15916: wait for the settings dialog to close; its edits are still provisional.
