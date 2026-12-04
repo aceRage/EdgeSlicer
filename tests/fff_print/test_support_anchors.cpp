@@ -260,7 +260,7 @@ TEST_CASE("Support anchors: a dot's extruded volume grows with the tip and fills
 
 // --- the pass ----------------------------------------------------------------------------------------------------------
 
-TEST_CASE("Support anchors: a lifted cube gets six tips on the gap layer, spread and centred", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: a lifted cube gets six tips on the gap layer, spread and centred", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint p;
     add_cube(p, 30., 5.);
@@ -302,7 +302,7 @@ TEST_CASE("Support anchors: a lifted cube gets six tips on the gap layer, spread
     CHECK(support_layer_at_z(po, 4.8) != nullptr);
 }
 
-TEST_CASE("Support anchors: the gap counts in whole layers", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: the gap counts in whole layers", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint off_p;
     add_cube(off_p, 20., 5.);
@@ -341,7 +341,7 @@ TEST_CASE("Support anchors: the gap counts in whole layers", "[SupportMaterial][
     }
 }
 
-TEST_CASE("Support anchors: tines print in the interface filament and the tool ordering schedules it", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: tines print in the interface filament and the tool ordering schedules it", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint p;
     add_cube(p, 20., 5.);
@@ -359,7 +359,7 @@ TEST_CASE("Support anchors: tines print in the interface filament and the tool o
     CHECK(! has_warning(po, PrintStateBase::SlicingSupportAnchorsWeld));
 }
 
-TEST_CASE("Support anchors: a support group's own interface filament takes the tines over its part", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: a support group's own interface filament takes the tines over its part", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint p;
     // One object, two 10 mm cube parts 2 mm apart, lifted 5 mm; the second part's group pins filament 3.
@@ -391,7 +391,7 @@ TEST_CASE("Support anchors: a support group's own interface filament takes the t
     CHECK(std::find(lt.extruders.begin(), lt.extruders.end(), 1u) != lt.extruders.end());
 }
 
-TEST_CASE("Support anchors: the cone widens one layer height per side under a tall gap", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: the cone widens one layer height per side under a tall gap", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint off_p, p;
     add_cube(off_p, 20., 5.);
@@ -411,7 +411,7 @@ TEST_CASE("Support anchors: the cone widens one layer height per side under a ta
     }
 }
 
-TEST_CASE("Support anchors: a part resting on the bed on a point is anchored on its supported underside, clear of the part", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: a part resting on the bed on a point is anchored on its supported underside, clear of the part", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint off_p, p;
     add_tip_cone(off_p);
@@ -435,7 +435,7 @@ TEST_CASE("Support anchors: a part resting on the bed on a point is anchored on 
     }
 }
 
-TEST_CASE("Support anchors: a hanging ball gets its first tip at the pole and the rest within the field height", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: a hanging ball gets its first tip at the pole and the rest within the field height", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint off_p, p;
     add_ball(off_p, 10., 5.);
@@ -466,7 +466,7 @@ TEST_CASE("Support anchors: a hanging ball gets its first tip at the pole and th
     CHECK(nearest <= scaled<double>(0.5));
 }
 
-TEST_CASE("Support anchors: tree supports carry tines too", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: tree supports carry tines too", "[SupportMaterial][SupportAnchors][slow]")
 {
     const std::string style = GENERATE(std::string("tree(auto)"));
     const std::string tree_style = GENERATE(std::string("organic"), std::string("tree_slim"), std::string("tree_hybrid"));
@@ -481,7 +481,7 @@ TEST_CASE("Support anchors: tree supports carry tines too", "[SupportMaterial][S
     CHECK(! dot_centres(*gap).empty());
 }
 
-TEST_CASE("Support anchors: with an independent support layer height tines keep out of the support", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: with an independent support layer height tines keep out of the support", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint off_p, p;
     add_cube(off_p, 15., 5.);
@@ -502,7 +502,7 @@ TEST_CASE("Support anchors: with an independent support layer height tines keep 
     }
 }
 
-TEST_CASE("Support anchors: no tines at top Z distance 0, nor for an object on the bed", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: no tines at top Z distance 0, nor for an object on the bed", "[SupportMaterial][SupportAnchors][slow]")
 {
     SECTION("top Z distance 0") {
         AnchorPrint off_p, p;
@@ -526,7 +526,7 @@ TEST_CASE("Support anchors: no tines at top Z distance 0, nor for an object on t
     }
 }
 
-TEST_CASE("Support anchors: off is unchanged, count 1 makes one tip, and the weld notice", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: off is unchanged, count 1 makes one tip, and the weld notice", "[SupportMaterial][SupportAnchors][slow]")
 {
     SECTION("off equals no anchor keys at all") {
         AnchorPrint a, b;
@@ -566,7 +566,7 @@ TEST_CASE("Support anchors: off is unchanged, count 1 makes one tip, and the wel
     }
 }
 
-TEST_CASE("Support anchors: a shared copy shows its source's tines", "[SupportMaterial][SupportAnchors]")
+TEST_CASE("Support anchors: a shared copy shows its source's tines", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint p;
     ModelObject *a = add_cube(p, 15., 5., "a");
@@ -584,4 +584,176 @@ TEST_CASE("Support anchors: a shared copy shows its source's tines", "[SupportMa
     // Tines once (the source's), not twice.
     CHECK(dot_centres(*gap).size() == dot_centres(*support_layer_at_z(pa, 5.0)).size());
     CHECK(dot_centres(*gap).size() == 6);
+}
+
+// --- review fixes (PR #1344 review a-f) --------------------------------------------------------------------------------
+
+namespace {
+
+// A steep cone standing on its point, the point `lift` mm above the bed (Auto-Drop off): a floating island narrower
+// than any tip.
+ModelObject *add_hanging_point(AnchorPrint &p, double lift)
+{
+    ModelObject *object = p.model.add_object();
+    object->name        = "point";
+    TriangleMesh mesh(its_make_cone(5., 10., PI / 45.));
+    mesh.rotate_x(float(PI));
+    object->add_volume(mesh);
+    object->add_instance()->set_offset(Vec3d(100., 100., lift + 10.));
+    object->auto_drop = false;
+    object->ensure_on_bed();
+    return object;
+}
+
+const Layer *first_printing_layer(const PrintObject &po)
+{
+    for (const Layer *l : po.layers())
+        if (! l->lslices.empty())
+            return l;
+    return nullptr;
+}
+
+Points dots_in(const ExtrusionEntityCollection &coll)
+{
+    std::vector<const ExtrusionEntity *> ents;
+    collect(coll, ents);
+    Points out;
+    for (const ExtrusionEntity *ee : ents) {
+        Points pts;
+        if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(ee))
+            pts = loop->polygon().points;
+        else if (const auto *path = dynamic_cast<const ExtrusionPath *>(ee))
+            pts = path->polyline.points;
+        if (! pts.empty())
+            out.push_back(get_extents(pts).center());
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Support anchors: a floating point narrower than the tip gets one tine under it", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint p;
+    add_hanging_point(p, 5.);
+    process(p, anchor_config(true));
+    const PrintObject &po = p.po();
+    REQUIRE(anchors::auto_site_kind(po) == anchors::SiteKind::Floating);
+    const Layer *first = first_printing_layer(po);
+    REQUIRE(first != nullptr);
+    const SupportLayer *gap = support_layer_at_z(po, first->bottom_z());
+    REQUIRE(gap != nullptr);
+    const Points dots = dot_centres(*gap);
+    REQUIRE(dots.size() == 1);
+    CHECK((dots.front() - get_extents(first->lslices).center()).cast<double>().norm() <= scaled<double>(0.5));
+}
+
+TEST_CASE("Support anchors: the gap rounds up to whole layers", "[SupportMaterial][SupportAnchors][slow]")
+{
+    SECTION("0.1 mm at 0.2 mm layers is one layer: no room under a 0.2 mm top Z distance") {
+        AnchorPrint off_p, p;
+        add_cube(off_p, 20., 5.);
+        add_cube(p, 20., 5.);
+        process(off_p, anchor_config(false));
+        DynamicPrintConfig cfg = anchor_config(true);
+        cfg.set_deserialize_strict({ { "support_anchor_gap", "0.1" } });
+        process(p, cfg);
+        CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+    }
+    SECTION("0.3 mm is two layers: a 0.6 mm top Z distance keeps one tine layer") {
+        AnchorPrint off_p, p;
+        add_cube(off_p, 20., 5.);
+        add_cube(p, 20., 5.);
+        DynamicPrintConfig cfg = anchor_config(false);
+        cfg.set_deserialize_strict({ { "support_top_z_distance", "0.6" } });
+        process(off_p, cfg);
+        cfg.set_deserialize_strict({ { "support_anchors", "auto" }, { "support_anchor_gap", "0.3" } });
+        process(p, cfg);
+        const std::vector<double> zs = tine_layers(p.po(), off_p.po());
+        REQUIRE(zs.size() == 1);
+        CHECK_THAT(zs.front(), WithinAbs(4.6, 1e-6));
+    }
+}
+
+TEST_CASE("Support anchors: with support filament matching on, the weld notice says any object filament", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint p;
+    add_cube(p, 15., 5.);
+    DynamicPrintConfig cfg = two_filaments(anchor_config(true), 2);
+    cfg.set_deserialize_strict({ { "support_filament_matching", "1" } });
+    process(p, cfg);
+    // PETG under PLA would not weld, but matching may move the tines to the part's own filament.
+    CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsWeld));
+}
+
+TEST_CASE("Support anchors: each group's dots are in its own bucket", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint p;
+    ModelObject *object = p.model.add_object();
+    object->name        = "two_part";
+    TriangleMesh a(its_make_cube(10., 10., 10.));
+    TriangleMesh b(its_make_cube(10., 10., 10.));
+    b.translate(12.f, 0.f, 0.f);
+    object->add_volume(a);
+    object->add_volume(b);
+    object->volumes[1]->config.set_key_value("support_interface_filament", new ConfigOptionInt(3));
+    object->volumes[1]->config.set_key_value("support_group", new ConfigOptionString("B"));
+    object->add_instance()->set_offset(Vec3d(90., 95., 5.));
+    object->auto_drop = false;
+    object->ensure_on_bed();
+    process(p, two_filaments(anchor_config(true), 2));
+    const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+    REQUIRE(gap != nullptr);
+    // In the object's centred frame part A lies at x < 0 and part B (group B, filament 3) at x > 0.
+    const auto it = gap->interface_by_extruder.find(2u);
+    REQUIRE(it != gap->interface_by_extruder.end());
+    const Points in_b = dots_in(it->second);
+    const Points in_a = dots_in(gap->support_fills);
+    REQUIRE(! in_b.empty());
+    REQUIRE(! in_a.empty());
+    for (const Point &d : in_b)
+        CHECK(d.x() > 0);
+    for (const Point &d : in_a)
+        CHECK(d.x() < 0);
+}
+
+TEST_CASE("Support anchors: a ball resting on the bed gets no vertical tine", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint off_p, p;
+    add_ball(off_p, 10., 0.);
+    add_ball(p, 10., 0.);
+    process(off_p, anchor_config(false));
+    process(p, anchor_config(true));
+    CHECK(anchors::auto_site_kind(p.po()) == anchors::SiteKind::Contact);
+    // Its underside rings are narrower than a 0.8 mm tip (design 4.2 needs horizontal tines for it).
+    CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+}
+
+TEST_CASE("Support anchors: with a raft no tine stands under the object's first layer", "[SupportMaterial][SupportAnchors][slow]")
+{
+    SECTION("lifted cube on a raft") {
+        AnchorPrint off_p, p;
+        add_cube(off_p, 20., 5.);
+        add_cube(p, 20., 5.);
+        DynamicPrintConfig cfg = anchor_config(false);
+        cfg.set_deserialize_strict({ { "raft_layers", "2" } });
+        process(off_p, cfg);
+        cfg.set_deserialize_strict({ { "support_anchors", "auto" } });
+        process(p, cfg);
+        const std::vector<double> zs = tine_layers(p.po(), off_p.po());
+        REQUIRE(! zs.empty());
+        for (double z : zs)
+            CHECK(z > p.po().layers().front()->print_z + 1e-6);
+    }
+    SECTION("seated cube on a raft") {
+        AnchorPrint off_p, p;
+        add_cube(off_p, 20., 0.);
+        add_cube(p, 20., 0.);
+        DynamicPrintConfig cfg = anchor_config(false);
+        cfg.set_deserialize_strict({ { "raft_layers", "2" } });
+        process(off_p, cfg);
+        cfg.set_deserialize_strict({ { "support_anchors", "auto" } });
+        process(p, cfg);
+        CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+    }
 }

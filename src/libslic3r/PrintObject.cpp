@@ -1341,11 +1341,17 @@ void PrintObject::generate_support_material()
             if (ar.weld)
                 this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
                     ar.weld_any_filament ?
-                        Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) and no support interface filament "
-                                            "is set, so they print in whatever filament is loaded, which may be any of the object's "
-                                            "filaments, and weld to the part. Removing them leaves small pips. Set a support interface "
-                                            "filament of another material to avoid that."),
-                                       this->model_object()->name) :
+                        (m_config.support_filament_matching.value ?
+                            Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) and support filament "
+                                                "matching is on, so they may print in any of the object's filaments and weld to the "
+                                                "part. Removing them leaves small pips. Turn matching off and set a support interface "
+                                                "filament of another material to avoid that."),
+                                           this->model_object()->name) :
+                            Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) and no support interface filament "
+                                                "is set, so they print in whatever filament is loaded, which may be any of the object's "
+                                                "filaments, and weld to the part. Removing them leaves small pips. Set a support interface "
+                                                "filament of another material to avoid that."),
+                                           this->model_object()->name)) :
                         Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) in the same material as the part, "
                                             "so they weld to it. Removing them leaves small pips. Use a support interface filament of "
                                             "another material to avoid that."),
