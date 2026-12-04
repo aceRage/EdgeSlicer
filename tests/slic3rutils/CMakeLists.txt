@@ -49,6 +49,9 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_layer_api.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_host_app_rpc.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_picker_pages.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_page_tabs.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_open_shim.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_preset_writes.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lan_access.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_localhost_relay.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config_ui.cpp>
@@ -72,6 +75,7 @@ add_executable(${_TEST_NAME}_tests
     home_tab_tests.cpp
     home_plugins_tests.cpp
     main_tabs_tests.cpp
+    tab_visibility_tests.cpp
     project_sessions_tests.cpp
     theme_pack_tests.cpp
     account_providers_tests.cpp
@@ -187,6 +191,7 @@ add_executable(${_TEST_NAME}_tests
     svg_import_routing_tests.cpp
     emboss_free_transform_tests.cpp
     dark_mode_background_tests.cpp
+    labeled_static_box_tests.cpp
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
@@ -227,6 +232,7 @@ add_executable(${_TEST_NAME}_tests
     paint_v1_tests.cpp
     mixed_sublayer_ui_tests.cpp
     flushing_volumes_dialog_tests.cpp
+    streamer_mode_tests.cpp
     # The crash-report scrubber is plain C++ with no library of its own; the test compiles
     # the very file the app does.
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/sentry_wrapper/SentryScrub.cpp

@@ -7232,6 +7232,13 @@ void TabFilament::rebuild_size_view()
 
 void TabFilament::after_flow_variant_view_refresh() { rebuild_size_view(); }
 
+#ifdef EDGE_PYTHON_PLUGINS
+bool TabFilament::shows_nozzle_size_view() const
+{
+    return m_size_view && m_flow_variant_view && m_flow_variant_view->selected_size > 0.;
+}
+#endif
+
 bool TabFilament::on_nozzle_size_value_change(const std::string& opt_key)
 {
     if (!m_size_view || !m_flow_variant_view || m_config == nullptr || !(m_flow_variant_view->selected_size > 0.))
@@ -10457,6 +10464,13 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
                     note += " " + _u8L("Line widths and layer heights follow the new nozzle size.");
                 m_carry_notes.insert(m_carry_notes.begin(), note);
             }
+        }
+        // Edge: the flush multiplier is per printer; a switch takes the new printer's (not while a project loads,
+        // which keeps the multiplier saved in it).
+        if (m_type == Preset::TYPE_PRINTER) {
+            Plater *plater = wxGetApp().plater();
+            if (plater == nullptr || !plater->is_loading_project())
+                m_preset_bundle->apply_printer_flush_multiplier(*wxGetApp().app_config);
         }
         load_current_preset();
 

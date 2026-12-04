@@ -132,7 +132,7 @@ TEST_CASE("Plugin host API exposes host-owned bundle and preset surface to Pytho
     CHECK(filament_presets[2].is_none());
 }
 
-TEST_CASE("Plugin host API preset writes are not available in this Edge build", "[PluginHost][Python]")
+TEST_CASE("Plugin host API preset writes need a plugin callback; local bundles are not available", "[PluginHost][Python]")
 {
     ScopedPluginManager plugin_system;
     if (!plugin_system.initialized)
@@ -163,10 +163,22 @@ TEST_CASE("Plugin host API preset writes are not available in this Edge build", 
         }
     };
 
-    expect_unavailable([&] { process.attr("update")("layer_height", "0.25"); });
-    expect_unavailable([&] { printer.attr("begin_update")(); });
-    expect_unavailable([&] { filament.attr("begin_update")(1); });
-    expect_unavailable([&] { filament.attr("update")(1, "layer_height", "0.25"); });
+    // Preset writes are real now (PluginPresetWriteApi.hpp); outside a plugin callback they fail
+    // before reaching EdgeSlicer's checks.
+    auto expect_no_plugin = [](auto&& call) {
+        try {
+            call();
+            FAIL("preset write outside a plugin unexpectedly succeeded");
+        } catch (const py::error_already_set& error) {
+            CHECK(error.matches(PyExc_RuntimeError));
+            CHECK(std::string(error.what()).find("plugin callback") != std::string::npos);
+        }
+    };
+    expect_no_plugin([&] { process.attr("update")("layer_height", "0.25"); });
+    expect_no_plugin([&] { printer.attr("begin_update")(); });
+    expect_no_plugin([&] { filament.attr("begin_update")(1); });
+    expect_no_plugin([&] { filament.attr("update")(1, "layer_height", "0.25"); });
+    // Orca's local preset bundles (_local folders) are not part of this Edge build.
     expect_unavailable([&] { preset.attr("bundles").attr("reload_local")("test-bundle"); });
     expect_unavailable([&] { preset.attr("bundles").attr("list_ids")(); });
 

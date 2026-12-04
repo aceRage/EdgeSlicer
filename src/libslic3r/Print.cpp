@@ -39,6 +39,7 @@
 #include <cmath>
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <unordered_set>
@@ -931,6 +932,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "wipe_distance",
         "curr_bed_type",
         "nozzle_volume",
+        // Edge: only the GUI and the CLI read it, to seed flush_multiplier.
+        "printer_flush_multiplier",
         "nozzle_hrc",
         "required_nozzle_HRC",
         "upward_compatible_machine",
@@ -1402,6 +1405,100 @@ void Print::append_model_object_extruders(const ModelObject &mo, std::vector<uns
     }
 }
 
+// Edge: whether the colour paint takes over every feature filament of the object's regions. The painted regions
+// (generate_print_object_regions(), PrintApply.cpp) take the paint for the walls, the solid infill and the surfaces,
+// and for the sparse infill when the paint depth is unlimited, but keep:
+// - an outer wall filament of its own (outer_wall_filament > 0),
+// - an ironing filament of its own,
+// - an explicit sparse infill filament (Orca #17314); any sparse_infill_filament set on the object, a volume, a
+//   material or a height range counts here, which may also catch one that a later "extruder" clears,
+// - an Image Row bound to the walls or the solid infill; any mixed slot there counts here,
+// - the whole region of a part, modifier or height range with "Override paint".
+// Any of them prints a filament besides the paint, so the object is judged on all of its filaments as before.
+static bool paint_replaces_every_feature_filament(const PrintRegionConfig &default_region_config, const ModelObject &mo,
+                                                  const MixedFilamentManager &mixed_mgr, size_t num_physical, size_t num_filaments)
+{
+    const auto sets_sparse_infill_filament = [](const DynamicPrintConfig &config) {
+        const auto *opt = config.opt<ConfigOptionInt>("sparse_infill_filament");
+        return opt != nullptr && opt->value > 0;
+    };
+    // Edge's process default is filament 1, so a process value of 1 is not an explicit choice.
+    bool explicit_sparse_infill = default_region_config.sparse_infill_filament.value > 1 || sets_sparse_infill_filament(mo.config.get());
+    for (const ModelVolume *volume : mo.volumes) {
+        explicit_sparse_infill = explicit_sparse_infill || sets_sparse_infill_filament(volume->config.get());
+        if (! volume->material_id().empty() && volume->material() != nullptr)
+            explicit_sparse_infill = explicit_sparse_infill || sets_sparse_infill_filament(volume->material()->config.get());
+    }
+    for (const auto &[range, range_config] : mo.layer_config_ranges)
+        explicit_sparse_infill = explicit_sparse_infill || sets_sparse_infill_filament(range_config.get());
+
+    const auto paint_replaces = [&](const PrintRegionConfig &config) {
+        if (config.override_paint.value)
+            return false;
+        if (config.wall_loops.value > 0 && config.outer_wall_filament.value > 0)
+            return false;
+        if (config.ironing_type.value != IroningType::NoIroning && config.ironing_filament.value > 0)
+            return false;
+        for (int id : { config.wall_filament.value, config.solid_infill_filament.value })
+            if (id > 0 && mixed_mgr.is_mixed(unsigned(id), num_physical))
+                return false;
+        return ! (config.sparse_infill_density.value > 0 && explicit_sparse_infill);
+    };
+    // The same region configs update_shrinkage_compensation() reads: every part, alone and in every height range,
+    // and every modifier over each of those.
+    std::vector<const ModelVolume*> modifiers;
+    std::copy_if(mo.volumes.begin(), mo.volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_modifier(); });
+    for (const ModelVolume *part : mo.volumes) {
+        if (! part->is_model_part())
+            continue;
+        std::vector<PrintRegionConfig> parents { region_config_from_model_volume(default_region_config, nullptr, *part, num_filaments) };
+        for (const auto &[range, range_config] : mo.layer_config_ranges)
+            parents.emplace_back(region_config_from_model_volume(default_region_config, &range_config.get(), *part, num_filaments));
+        for (const PrintRegionConfig &parent : parents) {
+            if (! paint_replaces(parent))
+                return false;
+            for (const ModelVolume *modifier : modifiers)
+                if (! paint_replaces(region_config_from_model_volume(parent, nullptr, *modifier, num_filaments)))
+                    return false;
+        }
+    }
+    return true;
+}
+
+// Orca #18065: painted all over, the object prints only its painted filaments, unless the paint is limited to a
+// band and the rest is filled with its own filament. Appends the 0-based painted ids, mixed slots unexpanded, and
+// returns true then; returns false and appends nothing otherwise.
+// Edge: the band is a bounded paint_depth_mode (mmu_segmented_region_max_width is only migrated on load), refused
+// with beam interlocking too, since a bounded depth also keeps the sparse infill on the object's filament. Painting
+// that slicing ignores (one physical filament, a painted state past the filament count) returns false, and so does
+// a feature that keeps a filament of its own over the paint (paint_replaces_every_feature_filament()), and so does
+// paint with more than one painted state.
+bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders) const
+{
+    const size_t num_physical  = m_config.filament_diameter.size();
+    const size_t num_filaments = m_mixed_filament_mgr.total_filaments(num_physical);
+    if (num_physical < 2 || config.paint_depth_mode.value != pdmUnlimited ||
+        ! std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
+            return !volume->is_model_part() || volume->is_mm_painted_everywhere();
+        }))
+        return false;
+    std::vector<unsigned int> painted;
+    for (const ModelVolume *volume : mo.volumes)
+        if (volume->is_model_part())
+            for (size_t filament_id : volume->get_extruders_from_multi_material_painting()) {
+                if (filament_id >= num_filaments)
+                    return false;
+                painted.push_back(static_cast<unsigned int>(filament_id));
+            }
+    // Edge: only one painted state (a mixed slot counts as one). Painted with two or more, the object stays judged on
+    // its own filament too, so its shrinkage is as before; spiral vase refuses two filaments either way.
+    sort_remove_duplicates(painted);
+    if (painted.size() != 1 || ! paint_replaces_every_feature_filament(m_default_region_config, mo, m_mixed_filament_mgr, num_physical, num_filaments))
+        return false;
+    append(extruders, painted);
+    return true;
+}
+
 // returns 0-based indices of used extruders
 std::vector<unsigned int> Print::support_material_extruders() const
 {
@@ -1413,6 +1510,11 @@ std::vector<unsigned int> Print::support_material_extruders() const
     auto num_extruders = (unsigned int)m_mixed_filament_mgr.total_filaments(num_physical);
 
     for (PrintObject *object : m_objects) {
+        // Support groups: a filament only a group's interface prints with is used too. Without it a
+        // group-only filament (a PETG interface under a PLA object) was missing from extruders(), so
+        // the tower footprint, the multi-filament checks and the filament map never saw it.
+        if (object->has_support_material())
+            append(extruders, object->support_group_interface_extruders_in_range(num_extruders));
         if (object->has_support_material() && append_support_extruders(object->config(), num_extruders, extruders))
             support_uses_current_extruder = true;
         else if (object->has_support_addons()) {
@@ -3527,9 +3629,19 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // regions that are not perimeter compatible, yet still prints one filament. object_extruders()
         // expands an Edge mixed (virtual) filament into its physical components, so a mixed filament
         // counts as more than one material here as well.
-        for (const PrintObject *object : m_objects)
-            if (object->object_extruders().size() > 1)
+        for (const PrintObject *object : m_objects) {
+            // Orca #17073 / #18065: painted all over, the object prints only its painted filaments, not its own one.
+            // A painted mixed filament counts as its physical components, as object_extruders() counts it.
+            std::vector<unsigned int> used_filament_ids;
+            if (this->append_painted_everywhere_extruders(object->config(), *object->model_object(), used_filament_ids)) {
+                sort_remove_duplicates(used_filament_ids);
+                m_mixed_filament_mgr.expand_0based_extruder_ids(used_filament_ids, m_config.filament_diameter.size());
+            }
+            if (used_filament_ids.empty())
+                used_filament_ids = object->object_extruders();
+            if (used_filament_ids.size() > 1)
                 return {L("The spiral vase mode does not work when an object contains more than one materials."), object, "spiral_mode"};
+        }
         // Orca #17240: enabling spiral vase mode in the GUI resets these keys in the global config only, so an
         // object, part or height range can still override them. Layers with infill or more than one wall are
         // printed without spiralizing.
@@ -3709,7 +3821,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     // Per-nozzle process P2 (design D10): a Bambu printer (H2D / H2C / X2D) printing through left and right nozzles of
     // different diameters slices like any mixed job, but whether its firmware accepts such a third-party slice is
     // not documented and not yet confirmed on hardware. Say so plainly instead of refusing.
-    if (this->is_BBL_printer() && ! m_objects.empty() && nozzles >= 2) {
+    // The H2D (and H2D Pro) prints such jobs without a firmware block (owner hand test 2026-12-03), so it is not warned.
+    const bool h2d_family = m_config.printer_model.value.rfind("Bambu Lab H2D", 0) == 0;
+    if (this->is_BBL_printer() && ! h2d_family && ! m_objects.empty() && nozzles >= 2) {
         double first_used = -1.;
         bool   mixed_used = false;
         for (unsigned int extruder_idx : extruders) {
@@ -8514,8 +8628,11 @@ ObjectTowerPlan Print::plan_object_towers() const
         for (const PrintRegion &region : object.all_regions())
             region.collect_object_printing_extruders(*this, filaments);
         append_model_object_extruders(*object.model_object(), filaments);
-        if (object.has_support_material())
+        if (object.has_support_material()) {
             append_support_extruders(object.config(), num_filaments, filaments);
+            // Support groups: a group's own interface filament changes tools on this copy too.
+            append(filaments, object.support_group_interface_extruders_in_range(num_filaments));
+        }
         // Orca #17655: the chosen brim filament changes tools on the object's first layer too.
         if (const int brim_filament = object.config().brim_filament_id.value;
             brim_filament > 0 && unsigned(brim_filament) <= num_physical && object.has_brim())

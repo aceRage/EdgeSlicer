@@ -26,4 +26,8 @@ void child_diag(const std::string& msg);
 // Child-side session. Blocks until shutdown or a fatal transport error.
 int run_child(Channel& channel);
 
+// The open shim (PluginOpenShim.cpp): webbrowser / os.startfile / subprocess "open" commands become
+// host.open.* calls. Installed in every helper after the sandbox, before any plugin is imported.
+bool install_open_shim(std::string& error);
+
 } // namespace Slic3r::plugin_ipc

@@ -1332,10 +1332,24 @@ void PrintObject::generate_support_material()
         // the object (chameleon_assign_support_interfaces, Print.cpp) - say so where the user can
         // see it. This is the only place it CAN be said: that pass runs after every object step
         // has finished, and active_step_add_warning needs a started step.
-        if (this->config().support_filament_matching.value && this->has_support_group_interface_filament())
-            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                _u8L("Support filament matching is off for this object because one of its support groups picks its own interface filament."),
-                PrintStateBase::SlicingSupportGroupChameleonOff);
+        // Modifier support groups, D10: flush into support stands down for the same reason
+        // (WipingExtrusions::is_support_overriddable, ToolOrdering.cpp), so say that too.
+        if (this->has_support_group_interface_filament()) {
+            const bool matching = this->config().support_filament_matching.value;
+            const bool flush    = this->config().flush_into_support.value;
+            if (matching && flush)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Support filament matching and flush into support are off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+            else if (matching)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Support filament matching is off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+            else if (flush)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Flush into support is off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+        }
         // Ultra (support groups, plan Stage 4b): a classic tree decides how many roof layers it
         // builds while it propagates influence areas (TreeSupport::draw_circles), object-wide - the
         // roof geometry exists before anything knows about groups. A group's interface pattern,
@@ -4976,7 +4990,7 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
     std::vector<SupportGroup> groups;
     // Group 0 is always the default group, even when no part resolves to it, so downstream code
     // can address it unconditionally.
-    groups.push_back(SupportGroup{ std::string(), m_config, {}, {} });
+    groups.push_back(SupportGroup{ std::string(), m_config, {}, {}, {} });
 
     const ModelObject *object = this->model_object();
     if (object == nullptr)
@@ -4984,9 +4998,11 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
 
     const std::vector<std::string> &keys = Slic3r::part_support_keys();
     for (const ModelVolume *volume : object->volumes) {
-        // Only real parts carry a group: a modifier or an enforcer / blocker never does.
-        if (volume == nullptr || ! volume->is_model_part())
+        // Real parts carry a group, and so does a plain modifier with a support_group label
+        // (modifier support groups, D8). An enforcer / blocker / negative volume never does.
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
+        const bool is_modifier = ! volume->is_model_part();
 
         PrintObjectConfig cfg = m_config;
         const DynamicPrintConfig &vol_cfg = volume->config.get();
@@ -4994,6 +5010,13 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
             if (const ConfigOption *opt = vol_cfg.option(key); opt != nullptr)
                 if (ConfigOption *mine = cfg.option(key, false); mine != nullptr)
                     mine->set(opt);
+        // Modifier support groups, D1(a): a modifier group never changes the object's top Z
+        // distance. The gap is object-wide (see object_config_from_model_object), and a group
+        // asking for 0 mm over a modifier's patch would otherwise force 0 mm on the whole object
+        // or - pinned here - be a state no per-group code was checked against. So the modifier
+        // group prints at the object's gap; support_groups_want_soluble() stays parts-only.
+        if (is_modifier)
+            cfg.support_top_z_distance.value = m_config.support_top_z_distance.value;
 
         std::string name;
         if (const ConfigOption *opt = vol_cfg.option("support_group"); opt != nullptr)
@@ -5009,10 +5032,10 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
                 break;
             }
         if (found == size_t(-1)) {
-            groups.push_back(SupportGroup{ name, cfg, {}, {} });
+            groups.push_back(SupportGroup{ name, cfg, {}, {}, {} });
             found = groups.size() - 1;
         }
-        groups[found].volumes.push_back(volume);
+        (is_modifier ? groups[found].modifier_volumes : groups[found].volumes).push_back(volume);
         // The group's name is the first non-empty one seen among its members (3.4 step 3), the
         // default group included: two differently named parts whose values both match the
         // object's collapse into group 0 and it takes the first of their names.
@@ -5062,7 +5085,7 @@ bool PrintObject::has_support_group_interface_layer_override() const
     const int object_top    = m_config.support_interface_top_layers.value;
     const int object_bottom = resolved_bottom(m_config.support_interface_bottom_layers.value, object_top);
     for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         int top = object_top;
         if (const ConfigOption *opt = volume->config.option("support_interface_top_layers"); opt != nullptr)
@@ -5141,7 +5164,7 @@ std::vector<int> PrintObject::support_group_unresolvable_interface_filaments() c
     // exactly the case 2c's hardware pass left for this stage to report.
     const int num_filaments = int(m_print->config().filament_diameter.size());
     for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         if (const ConfigOption *opt = volume->config.option("support_interface_filament"); opt != nullptr)
             if (int slot = opt->getInt(); slot > num_filaments)
@@ -5153,20 +5176,35 @@ std::vector<int> PrintObject::support_group_unresolvable_interface_filaments() c
 
 std::vector<unsigned int> PrintObject::support_group_interface_extruders() const
 {
-    std::vector<unsigned int> out;
     const ModelObject *object = this->model_object();
     if (object == nullptr)
-        return out;
-    const int object_filament = m_config.support_interface_filament.value;
-    for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+        return {};
+    return support_group_interface_extruders(*object, m_config.support_interface_filament.value);
+}
+
+std::vector<unsigned int> PrintObject::support_group_interface_extruders(const ModelObject &object, int object_interface_filament,
+                                                                         unsigned int num_filaments)
+{
+    std::vector<unsigned int> out;
+    for (const ModelVolume *volume : object.volumes) {
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         if (const ConfigOption *opt = volume->config.option("support_interface_filament"); opt != nullptr)
-            if (int slot = opt->getInt(); slot != 0 && slot != object_filament)
+            if (int slot = opt->getInt(); slot != 0 && slot != object_interface_filament && unsigned(slot) <= num_filaments)
                 out.push_back(unsigned(slot - 1));
     }
     sort_remove_duplicates(out);
     return out;
+}
+
+bool PrintObject::volume_carries_support_group(const ModelVolume &volume)
+{
+    if (volume.is_model_part())
+        return true;
+    if (! volume.is_modifier())
+        return false;
+    const auto *label = dynamic_cast<const ConfigOptionString*>(volume.config.option("support_group"));
+    return label != nullptr && ! label->value.empty();
 }
 
 const std::string                                                    key_extruder { "extruder" };
@@ -5218,6 +5256,10 @@ std::vector<std::string> PrintObject::modifiers_without_overrides() const
         return out;
     for (const ModelVolume *volume : this->model_object()->volumes) {
         if (volume == nullptr || ! volume->is_modifier())
+            continue;
+        // Modifier support groups: a labelled modifier acts on the support interface, which no
+        // PrintRegion describes, so "changes no settings" would be wrong for it.
+        if (volume_carries_support_group(*volume))
             continue;
         bool seen = false;     // got a region somewhere
         bool effective = false; // ... and at least one of them differs from its parent's

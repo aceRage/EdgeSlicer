@@ -1527,6 +1527,10 @@
     if (p.localhost_access === 'allowed') badges.push({ text: t('localhost_allowed', 'Localhost allowed'), cls: 'warn' });
     if (p.import_access === 'allowed') badges.push({ text: t('imports_allowed', 'Imports allowed'), cls: 'warn' });
     else if (p.import_access === 'denied') badges.push({ text: t('imports_off', 'Imports off') });
+    if (p.link_access === 'allowed') badges.push({ text: t('links_allowed', 'Opens links'), cls: 'warn' });
+    else if (p.link_access === 'denied') badges.push({ text: t('links_off', 'Links off') });
+    if (p.preset_access === 'allowed') badges.push({ text: t('presets_allowed', 'Changes presets'), cls: 'warn' });
+    else if (p.preset_access === 'denied') badges.push({ text: t('presets_off', 'Preset changes off') });
     for (const typ of p.types || []) badges.push({ text: typ });
     badges.push({ text: p.source === 'catalog' ? t('source_catalog', 'Catalog') : t('source_local', 'Local file') });
 
@@ -1582,6 +1586,16 @@
       run: () => post('plugin_import_ask', { key: p.plugin_key }) });
     else menu.push({ label: t('import_revoke', 'Revoke import access'),
       run: () => post('plugin_import_revoke', { key: p.plugin_key }) });
+    // Open shim: "Always open links" is undone here; Off refuses links without asking.
+    if (p.link_access === 'denied') menu.push({ label: t('links_ask', 'Ask before opening links'),
+      run: () => post('plugin_links_ask', { key: p.plugin_key }) });
+    else menu.push({ label: t('links_turn_off', 'Turn off link opening'),
+      run: () => post('plugin_links_off', { key: p.plugin_key }) });
+    // Preset writes: "Always" is undone here; Off refuses preset changes without asking.
+    if (p.preset_access === 'denied') menu.push({ label: t('presets_ask', 'Ask before changing presets'),
+      run: () => post('plugin_presets_ask', { key: p.plugin_key }) });
+    else menu.push({ label: t('presets_turn_off', 'Turn off preset changes'),
+      run: () => post('plugin_presets_off', { key: p.plugin_key }) });
     // PR 3: EdgeSlicer's kept copies of what the plugin added, and the plugin's own storage.
     if (p.imports_bytes > 0) menu.push({ label: t('open_imports', 'Open imports folder'),
       run: () => post('plugin_open_imports', { key: p.plugin_key }) });

@@ -729,9 +729,26 @@ public:
         // The MODEL_PART volumes resolving to this group, in ModelObject::volumes order.
         std::vector<const ModelVolume*>  volumes;
         // Per object layer, the union of `volumes` sliced at that layer's slice_z. Empty until
-        // Stage 3 fills it; nothing in Stage 2 reads it.
+        // Stage 3 fills it; nothing in Stage 2 reads it. MODEL_PART volumes only: the part pass of
+        // support_group_claims() reads it to keep one group's claim off another group's part.
         std::vector<Polygons>            mask;
+        // Modifier support groups: the labelled PARAMETER_MODIFIER volumes resolving to this group,
+        // in ModelObject::volumes order. Empty for every object without one, which is what keeps
+        // the claim builder on today's part-only path. They are sliced one by one (not into a
+        // group mask) because the later modifier in the object list wins across groups (D4).
+        std::vector<const ModelVolume*>  modifier_volumes;
     };
+    // Modifier support groups (tests/design_modifier_support_groups.md 2.2, D8): true for a volume
+    // that takes part in support groups - every MODEL_PART, plus a plain modifier carrying a
+    // non-empty support_group label. An unlabelled modifier's stray support keys stay inert, and
+    // enforcers, blockers and negative volumes never carry a group.
+    static bool                 volume_carries_support_group(const ModelVolume &volume);
+    // The 0-based interface extruders the support groups of `object` pin, other than
+    // `object_interface_filament` (1-based, 0 = follows the object). Slots above `num_filaments`
+    // are left out (they are reported by support_group_unresolvable_interface_filaments()).
+    // Static so PrintApply can ask before any PrintObject exists.
+    static std::vector<unsigned int> support_group_interface_extruders(const ModelObject &object, int object_interface_filament,
+                                                                       unsigned int num_filaments = unsigned(-1));
     // Groups keyed by RESOLVED config, not by name: two parts land in the same group iff their
     // configs do not differ over the part-level support key set. A part whose override happens to
     // equal the object value therefore collapses into the default group and size() stays 1, which
@@ -757,6 +774,12 @@ public:
     // one part's interface and to nothing else, so nobody else's "don't care" support may resolve
     // to them; GCode.cpp's support-extruder resolution excludes them for that reason.
     std::vector<unsigned int>   support_group_interface_extruders() const;
+    // The same, minus slots above `num_filaments` (those cannot print; they are reported instead).
+    std::vector<unsigned int>   support_group_interface_extruders_in_range(unsigned int num_filaments) const
+    {
+        return this->model_object() == nullptr ? std::vector<unsigned int>() :
+            support_group_interface_extruders(*this->model_object(), m_config.support_interface_filament.value, num_filaments);
+    }
     // Ultra (support groups, plan Stage 4b): true when some support group asks for a different
     // number of interface layers than the object does. Classic tree supports cannot honour that -
     // the roof layer count comes out of influence-area propagation in draw_circles(), object-wide -
@@ -2043,6 +2066,8 @@ private:
     void                finalize_first_layer_convex_hull();
 
     static void append_model_object_extruders(const ModelObject &mo, std::vector<unsigned int> &extruders);
+    // Orca #18065. Edge: a member, not static, as it checks the painted ids against the filament count.
+    bool        append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders) const;
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;

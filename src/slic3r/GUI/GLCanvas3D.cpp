@@ -7502,7 +7502,17 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
         ModelObject* model_object = m_model->objects[object_idx];
         if (model_object != nullptr) {
             if (selection_mode == Selection::Instance) {
-                model_object->instances[instance_idx]->set_transformation(v->get_instance_transformation());
+                ModelInstance* instance = model_object->instances[instance_idx];
+                // ORCA: Apply the same change of scale to the pose in the assembly view.
+                // Done here, after the snapshot is taken, so that undo reverts it.
+                const Transform3d change = instance->get_transformation().get_matrix_no_offset().inverse() *
+                                           v->get_instance_transformation().get_matrix_no_offset();
+                // Edge: only on the plate canvas, where the GLVolume holds the plate pose. The assembly view has no scale
+                // tool today; if it ever calls do_scale(), its GLVolumes hold the assembly pose and this would apply twice.
+                if (m_canvas_type != ECanvasType::CanvasAssembleView && instance->is_assemble_initialized() &&
+                    !change.isApprox(Transform3d::Identity()))
+                    instance->set_assemble_from_transform(instance->get_assemble_transformation().get_matrix() * change);
+                instance->set_transformation(v->get_instance_transformation());
             }
             else if (selection_mode == Selection::Volume) {
                 auto cur_mv = model_object->volumes[volume_idx];
@@ -8556,13 +8566,26 @@ void GLCanvas3D::_render_view_options()
     // column is kept free either way: Preview's plate list runs down the left edge when it is hidden).
     float left = cube_size + gap + (wxGetApp().show_3d_navigator() ? button_size + gap : 0.0f);
     float top  = display.y - button_size - 20.0f * sc;
+    const float bottom_row_top = top;
+    // Edge: the streamer mode button sits right of the eye.
+    float streamer_left = left + button_size + gap;
+    float streamer_top  = top;
     // Preview: if the moves slider along the bottom would reach it, stack it above the fit button.
     if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.has_data()) {
         const IMSlider* moves = m_gcode_viewer.get_moves_slider();
-        if (moves != nullptr && left + button_size + gap > moves->horizontal_slider_left(display.x)) {
+        const float slider_left = moves != nullptr ? moves->horizontal_slider_left(display.x) : display.x;
+        if (moves != nullptr && left + button_size + gap > slider_left) {
             left = cube_size + gap;
             if (wxGetApp().show_3d_navigator())
                 top -= button_size + gap;
+        }
+        streamer_left = left + button_size + gap;
+        streamer_top  = top;
+        // No room right of the eye either (only when the eye still sits on the bottom row): above the eye.
+        if (moves != nullptr && top == bottom_row_top &&
+            streamer_left + button_size + gap > slider_left) {
+            streamer_left = left;
+            streamer_top  = top - button_size - gap;
         }
     }
 
@@ -8592,14 +8615,18 @@ void GLCanvas3D::_render_view_options()
     imgui.end();
     ImGui::PopStyleVar();
 
+    _render_streamer_mode_button(streamer_left, streamer_top, button_size);
+
     if (!m_view_options_open)
         return;
 
-    // The flyout, above the button, styled like the gizmo panels.
+    // The flyout, above the button (and above the streamer button when that one is stacked over the eye),
+    // styled like the gizmo panels.
     const float scale = get_scale();
     bool flyout_hovered = false;
     bool changed        = false;
-    imgui.set_next_window_pos(left, top - gap, ImGuiCond_Always, 0.0f, 1.0f);
+    const float flyout_bottom = (streamer_left == left ? std::min(top, streamer_top) : top) - gap;
+    imgui.set_next_window_pos(left, flyout_bottom, ImGuiCond_Always, 0.0f, 1.0f);
     ImGuiWrapper::push_toolbar_style(scale);
     imgui.begin(std::string("ViewOptionsFlyout"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
@@ -8641,6 +8668,52 @@ void GLCanvas3D::_render_view_options()
         set_as_dirty();
         request_extra_frame();
     }
+}
+
+// Edge: streamer mode. A plain toggle: while on, the notification manager does not draw the
+// notifications that do not stop the user (see NotificationManager::streamer_mode_shows), so a screen
+// recording of the slicer stays clean. The flag lives on the plater's notification manager, which both
+// Prepare and Preview share, and in memory only: every launch starts with it off.
+void GLCanvas3D::_render_streamer_mode_button(float left, float top, float button_size)
+{
+    NotificationManager* nm = wxGetApp().plater() != nullptr ? wxGetApp().plater()->get_notification_manager() : nullptr;
+    if (nm == nullptr)
+        return;
+    const bool on = nm->is_streamer_mode();
+    using IC = GLGizmosManager::MENU_ICON_NAME;
+    const IC normal_icon = on ? (m_is_dark ? IC::IC_STREAMER_MODE_DARK_ON : IC::IC_STREAMER_MODE_ON) :
+                                (m_is_dark ? IC::IC_STREAMER_MODE_DARK : IC::IC_STREAMER_MODE);
+    const IC hover_icon  = on ? normal_icon : (m_is_dark ? IC::IC_STREAMER_MODE_DARK_HOVER : IC::IC_STREAMER_MODE_HOVER);
+    const ImTextureID normal_id = m_gizmos.get_icon_texture_id(normal_icon);
+    const ImTextureID hover_id  = m_gizmos.get_icon_texture_id(hover_icon);
+    if (normal_id == nullptr || hover_id == nullptr)
+        return;
+
+    ImGuiWrapper& imgui = *wxGetApp().imgui();
+    imgui.set_next_window_pos(left, top, ImGuiCond_Always, 0.0f, 0.0f);
+    imgui.set_next_window_size(button_size, button_size, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    imgui.begin(std::string("StreamerModeButtonWindow"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                                                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                                         ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+    if (ImGui::ImageButton3(normal_id, hover_id, ImVec2(button_size, button_size))) {
+        nm->set_streamer_mode(!on);
+        // Both canvases draw the notifications; the other one redraws when it is shown.
+        wxGetApp().plater()->set_current_canvas_as_dirty();
+        set_as_dirty();
+        request_extra_frame();
+    }
+    if (ImGui::IsItemHovered()) {
+        wxString tip = _L("Streamer mode: hide non-blocking notifications");
+        if (on)
+            tip += "\n" + _L("On: warnings, tips and info popups are hidden. Errors that stop slicing or export still show.");
+        imgui.tooltip(tip, ImGui::GetFontSize() * 20.0f);
+    }
+    ImGui::PopStyleVar(2);
+    imgui.end();
+    ImGui::PopStyleVar();
 }
 
 void GLCanvas3D::RenderFitCameraButton(float left, float top, float buttonSize)
@@ -8945,7 +9018,12 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
+            // ORCA simple_render() brightens the painted colors of a selected volume
+            // A thumbnail shows the filament colors, so the selection highlight must stay out of it
+            const bool is_selected = vol->selected;
+            vol->selected = false;
             vol->simple_render(shader,  model_objects, extruder_colors, ban_light);
+            vol->selected = is_selected;
             vol->is_active = is_active;
         }
         shader->stop_using();

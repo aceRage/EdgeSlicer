@@ -81,6 +81,16 @@ static HomeTab::PluginView view_of(PluginManager& mgr, const PluginDescriptor& d
     case plugin_trust::LanAccess::Denied: v.import_access = "denied"; break;
     case plugin_trust::LanAccess::Unknown: break;
     }
+    switch (plugin_trust::network_access(plugin_trust::NetworkScope::Links, d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.link_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.link_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
+    switch (plugin_trust::network_access(plugin_trust::NetworkScope::Presets, d.plugin_key, d.version)) {
+    case plugin_trust::LanAccess::Allowed: v.preset_access = "allowed"; break;
+    case plugin_trust::LanAccess::Denied: v.preset_access = "denied"; break;
+    case plugin_trust::LanAccess::Unknown: break;
+    }
     v.types            = d.display_types;
 
     if (v.loaded) {
@@ -240,6 +250,12 @@ bool HomePlugins::handle(const json& msg)
     } else if (command == "plugin_import_revoke" || command == "plugin_import_ask") {
         if (listed(key))
             set_import_access(key, command == "plugin_import_revoke");
+    } else if (command == "plugin_links_off" || command == "plugin_links_ask") {
+        if (listed(key))
+            set_link_access(key, command == "plugin_links_off");
+    } else if (command == "plugin_presets_off" || command == "plugin_presets_ask") {
+        if (listed(key))
+            set_preset_access(key, command == "plugin_presets_off");
     } else if (command == "plugin_open_imports") {
         if (listed(key))
             open_imports(key);
@@ -394,8 +410,10 @@ void HomePlugins::remove(const std::string& key)
         notice(error.empty() ? _u8L("The plugin could not be deleted.") : error, true);
         return;
     }
-    // A reinstall asks about imports again.
+    // A reinstall asks about imports, links and preset changes again.
     plugin_trust::clear_import_access(key, error);
+    plugin_trust::clear_network_access(plugin_trust::NetworkScope::Links, key, error);
+    plugin_trust::clear_network_access(plugin_trust::NetworkScope::Presets, key, error);
     PluginManager::instance().rescan_plugins();
     send_state();
 
@@ -482,6 +500,44 @@ void HomePlugins::set_import_access(const std::string& key, bool revoke)
     else
         notice(revoke ? _u8L("Imports from this plugin are turned off.") :
                         _u8L("EdgeSlicer will ask before each import from this plugin."));
+    send_state();
+}
+
+void HomePlugins::set_link_access(const std::string& key, bool off)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
+        send_state();
+        return;
+    }
+    // Off stores Denied: links are refused without a question until "Ask before opening links"
+    // clears it (as for imports, no single click turns "always" back on).
+    std::string error;
+    const bool  saved = off ? plugin_trust::set_network_access(plugin_trust::NetworkScope::Links, key, descriptor.version, false, error) :
+                              plugin_trust::clear_network_access(plugin_trust::NetworkScope::Links, key, error);
+    if (!saved)
+        notice(error.empty() ? _u8L("The link setting could not be saved.") : error, true);
+    else
+        notice(off ? _u8L("This plugin can no longer open links.") : _u8L("EdgeSlicer will ask before this plugin opens a link."));
+    send_state();
+}
+
+void HomePlugins::set_preset_access(const std::string& key, bool off)
+{
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(key, descriptor)) {
+        send_state();
+        return;
+    }
+    // Off stores Denied: preset changes are refused without a question until "Ask before changing
+    // presets" clears it (as for links, no single click turns "always" back on).
+    std::string error;
+    const bool  saved = off ? plugin_trust::set_network_access(plugin_trust::NetworkScope::Presets, key, descriptor.version, false, error) :
+                              plugin_trust::clear_network_access(plugin_trust::NetworkScope::Presets, key, error);
+    if (!saved)
+        notice(error.empty() ? _u8L("The preset setting could not be saved.") : error, true);
+    else
+        notice(off ? _u8L("This plugin can no longer change your presets.") : _u8L("EdgeSlicer will ask before this plugin changes your presets."));
     send_state();
 }
 

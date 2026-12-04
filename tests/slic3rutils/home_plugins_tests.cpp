@@ -80,6 +80,30 @@ TEST_CASE("home plugins: import access and the storage sizes reach the card", "[
     CHECK(plugin_card(v)["import_access"] == "");
 }
 
+TEST_CASE("home plugins: link access (open shim) reaches the card", "[HomePlugins][PluginOpenShim]")
+{
+    PluginView v = sample_view();
+    CHECK(plugin_card(v)["link_access"] == "");
+    v.link_access = "allowed";
+    CHECK(plugin_card(v)["link_access"] == "allowed");
+    v.link_access = "denied";
+    CHECK(plugin_card(v)["link_access"] == "denied");
+    v.link_access = "sometimes";
+    CHECK(plugin_card(v)["link_access"] == "");
+}
+
+TEST_CASE("home plugins: preset access (preset writes) reaches the card", "[HomePlugins][PluginPresetWrites]")
+{
+    PluginView v = sample_view();
+    CHECK(plugin_card(v)["preset_access"] == "");
+    v.preset_access = "allowed";
+    CHECK(plugin_card(v)["preset_access"] == "allowed");
+    v.preset_access = "denied";
+    CHECK(plugin_card(v)["preset_access"] == "denied");
+    v.preset_access = "always";
+    CHECK(plugin_card(v)["preset_access"] == "");
+}
+
 TEST_CASE("home plugins: a card carries display fields only", "[HomePlugins]")
 {
     const json card = plugin_card(sample_view());

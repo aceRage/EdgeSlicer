@@ -6128,6 +6128,18 @@ void ObjectList::set_volume_type(ModelVolumeType new_type, bool preserve_ps_subt
             continue;
 
         sel.volume->set_type(target);
+        // Support groups: a part or a modifier keeps its group across part <-> modifier (it then
+        // acts as a modifier group / part group). An enforcer, blocker or negative volume can never
+        // carry one, so drop the label and the group's values instead of leaving dead data behind.
+        if (target != ModelVolumeType::MODEL_PART && target != ModelVolumeType::PARAMETER_MODIFIER &&
+            (sel.volume->config.has("support_group") ||
+             std::any_of(SettingsFactory::part_support_keys().begin(), SettingsFactory::part_support_keys().end(),
+                         [&sel](const std::string &key) { return sel.volume->config.has(key); }))) {
+            sel.volume->config.erase("support_group");
+            for (const std::string &key : SettingsFactory::part_support_keys())
+                sel.volume->config.erase(key);
+            object_config_options_changed({ (*m_objects)[sel.object_idx], sel.volume });
+        }
         if (sel.volume->emboss_shape.has_value() && Slic3r::Emboss::type_change_needs_new_mesh(old_type, target))
             remake_emboss.push_back(sel.volume->id());
 
@@ -6152,6 +6164,10 @@ void ObjectList::set_volume_type(ModelVolumeType new_type, bool preserve_ps_subt
         SetSelections(new_selection);
         m_prevent_list_events = false;
     }
+
+    // Support groups: the badge follows the type change (a label may have been dropped above).
+    update_support_group_badges();
+    support_groups_dialog_refresh();
 
     for (const ObjectID &id : remake_emboss)
         for (const ModelObject *object : *m_objects)
@@ -8020,32 +8036,9 @@ ModelObject* ObjectList::object(const int obj_idx) const
 
 void ObjectList::apply_object_instance_transfrom_to_all_volumes(ModelObject *model_object, bool need_update_assemble_matrix)
 {
-    const Geometry::Transformation &instance_transformation  = model_object->instances[0]->get_transformation();
-    Vec3d                           original_instance_center = instance_transformation.get_offset();
-
-    if (need_update_assemble_matrix) {
-        // apply the instance_transform(except offset) to assemble_transform
-        Geometry::Transformation instance_transformation_copy = instance_transformation;
-        instance_transformation_copy.set_offset(Vec3d(0, 0, 0)); // remove the effect of offset
-        const Transform3d &instance_inverse_matrix = instance_transformation_copy.get_matrix().inverse();
-        const Transform3d &assemble_matrix         = model_object->instances[0]->get_assemble_transformation().get_matrix();
-        Transform3d        new_assemble_transform  = assemble_matrix * instance_inverse_matrix;
-        model_object->instances[0]->set_assemble_from_transform(new_assemble_transform);
-    }
-
-    // apply the instance_transform to volumn
-    const Transform3d &transformation_matrix = instance_transformation.get_matrix();
-    for (ModelVolume *volume : model_object->volumes) {
-        const Transform3d &volume_matrix = volume->get_matrix();
-        Transform3d        new_matrix    = transformation_matrix * volume_matrix;
-        volume->set_transformation(new_matrix);
-    }
-    model_object->instances[0]->set_transformation(Geometry::Transformation());
-
-    model_object->ensure_on_bed();
-    // keep new instance center the same as the original center
-    model_object->translate(-original_instance_center);
-    model_object->translate_instances(original_instance_center);
+    // Orca #17617: every instance keeps its place on the plate and in the assembly view (the maths is in
+    // ModelObject::bake_instance_transformation_into_volumes(), where it is unit tested).
+    model_object->bake_instance_transformation_into_volumes(need_update_assemble_matrix);
 
     // update the cache data in selection to keep the data of ModelVolume and GLVolume are consistent
     wxGetApp().plater()->update();

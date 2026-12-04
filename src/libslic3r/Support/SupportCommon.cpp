@@ -1780,6 +1780,60 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
 
     object.support_group_masks(groups);
 
+    const size_t num_layers = object.layers().size();
+
+    // Modifier support groups (tests/design_modifier_support_groups.md 3.1 / 3.2): every labelled
+    // modifier is sliced on its own, because the LATER modifier in the object list wins (D4) even
+    // across groups - one mask per group could not say which of two overlapping modifiers is later.
+    // Empty for every object without a labelled modifier, and then nothing below changes.
+    struct ModifierClaimSource {
+        size_t                order;  // index in ModelObject::volumes
+        size_t                group;
+        std::vector<Polygons> mask;
+    };
+    std::vector<ModifierClaimSource> modifiers;
+    if (const ModelObject *model_object = object.model_object(); model_object != nullptr) {
+        for (size_t g = 0; g < groups.size(); ++ g)
+            for (const ModelVolume *volume : groups[g].modifier_volumes) {
+                const auto it = std::find(model_object->volumes.begin(), model_object->volumes.end(), volume);
+                ModifierClaimSource src { size_t(it - model_object->volumes.begin()), g, object.slice_volumes_at_layers({ volume }) };
+                src.mask.resize(num_layers);
+                modifiers.emplace_back(std::move(src));
+            }
+        // Last in the object list first: it takes its area before the earlier ones can.
+        std::sort(modifiers.begin(), modifiers.end(),
+                  [](const ModifierClaimSource &l, const ModifierClaimSource &r) { return l.order > r.order; });
+    }
+    // D2, the volume rule: a spot of interface follows the modifier when the modifier covers the
+    // supported surface there, or the interface layers just under it (for a floor: just above it).
+    // A claim is read at the object layer the contact is there FOR, so the modifier's slices from
+    // a few layers below (roof depth plus gap) and above (floor depth plus gap) join each layer's
+    // mask. Roofs and floors read the same claim array, so the window is one symmetric band: a
+    // modifier ending a few layers inside the model above a roof claims it too. Runs BEFORE the tree
+    // projection below, which then copies the mask from the layers above down to the roof's layer.
+    if (! modifiers.empty() && num_layers > 0) {
+        const PrintObjectConfig &cfg = object.config();
+        const double layer_height = std::max(EPSILON, cfg.layer_height.value);
+        const size_t window = std::max(
+            size_t(shared_params.num_top_interface_layers)    + size_t(std::ceil(std::max(0., cfg.support_top_z_distance.value)    / layer_height)),
+            size_t(shared_params.num_bottom_interface_layers) + size_t(std::ceil(std::max(0., cfg.support_bottom_z_distance.value) / layer_height))) + 1;
+        for (ModifierClaimSource &src : modifiers) {
+            std::vector<Polygons> windowed(num_layers);
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers),
+                [&src, &windowed, window, num_layers](const tbb::blocked_range<size_t> &range) {
+                    for (size_t i = range.begin(); i < range.end(); ++ i) {
+                        Polygons acc;
+                        const size_t lo = i > window ? i - window : 0;
+                        const size_t hi = std::min(num_layers - 1, i + window);
+                        for (size_t j = lo; j <= hi; ++ j)
+                            append(acc, src.mask[j]);
+                        windowed[i] = acc.empty() ? Polygons() : union_(acc);
+                    }
+                });
+            src.mask = std::move(windowed);
+        }
+    }
+
     // Ultra (support groups, Stage 4): a TREE's roof carries no object-layer index of its own, and
     // it is not printed at the part's own layers either - it sits under the part, from the Z gap
     // down through however many roof layers there are. A part floating above the bed therefore has
@@ -1798,21 +1852,26 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
         const double layer_height = std::max(EPSILON, object.config().layer_height.value);
         const size_t project_down = size_t(shared_params.num_top_interface_layers) +
             size_t(std::ceil(object.config().support_top_z_distance.value / layer_height)) + 2;
-        for (PrintObject::SupportGroup &group : groups) {
-            if (group.mask.empty())
-                continue;
-            std::vector<Polygons> projected(group.mask.size());
-            tbb::parallel_for(tbb::blocked_range<size_t>(0, group.mask.size()),
-                [&group, &projected, project_down](const tbb::blocked_range<size_t> &range) {
+        auto project = [project_down](std::vector<Polygons> &mask) {
+            if (mask.empty())
+                return;
+            std::vector<Polygons> projected(mask.size());
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, mask.size()),
+                [&mask, &projected, project_down](const tbb::blocked_range<size_t> &range) {
                     for (size_t i = range.begin(); i < range.end(); ++ i) {
                         Polygons acc;
-                        for (size_t j = i; j <= i + project_down && j < group.mask.size(); ++ j)
-                            append(acc, group.mask[j]);
+                        for (size_t j = i; j <= i + project_down && j < mask.size(); ++ j)
+                            append(acc, mask[j]);
                         projected[i] = acc.empty() ? Polygons() : union_(acc);
                     }
                 });
-            group.mask = std::move(projected);
-        }
+            mask = std::move(projected);
+        };
+        for (PrintObject::SupportGroup &group : groups)
+            project(group.mask);
+        // Modifier support groups: the windowed modifier slices are projected the same way.
+        for (ModifierClaimSource &src : modifiers)
+            project(src.mask);
     }
 
     // How far a contact layer can sit OUTSIDE the outline of the part it supports. Three terms, and
@@ -1847,11 +1906,43 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
     else if (is_tree(object_config.support_type.value))
         reach += float(scale_(0.5 * object_config.tree_support_branch_diameter.value));
 
-    const size_t num_layers = object.layers().size();
     claims.assign(groups.size(), std::vector<Polygons>(num_layers));
     tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers),
-        [&groups, &claims, reach, block](const tbb::blocked_range<size_t> &range) {
+        [&groups, &claims, &modifiers, reach, block](const tbb::blocked_range<size_t> &range) {
             for (size_t i = range.begin(); i < range.end(); ++ i) {
+                // Modifier support groups, pass 1 (design 3.2): labelled modifiers, the last in the
+                // object list first. A modifier beats any part group (D3), so other groups' parts do
+                // not block it. Inside the model its edge is exact; outside every part's outline it
+                // reaches out by `reach`, as far as a contact is stretched beyond the outline (D6).
+                // A modifier in group 0 ("object settings here") takes area out of the part groups
+                // and then lets it fall to group 0, the remainder.
+                Polygons              mod_taken;
+                std::vector<Polygons> mod_claim;
+                if (! modifiers.empty()) {
+                    mod_claim.assign(groups.size(), Polygons());
+                    Polygons parts_all;
+                    for (const PrintObject::SupportGroup &group : groups)
+                        if (i < group.mask.size())
+                            append(parts_all, group.mask[i]);
+                    if (! parts_all.empty())
+                        parts_all = union_(parts_all);
+                    for (const ModifierClaimSource &src : modifiers) {
+                        const Polygons &m = src.mask[i];
+                        if (m.empty())
+                            continue;
+                        Polygons c = parts_all.empty() ? expand(m, reach) :
+                            union_(intersection(m, parts_all), diff(expand(m, reach), parts_all));
+                        if (! c.empty() && ! mod_taken.empty())
+                            c = diff(c, mod_taken);
+                        if (c.empty())
+                            continue;
+                        append(mod_claim[src.group], c);
+                        append(mod_taken, std::move(c));
+                    }
+                    if (! mod_taken.empty())
+                        mod_taken = union_(mod_taken);
+                }
+                // Pass 2: today's part pass, line for line. Its claims lose whatever pass 1 took.
                 Polygons taken;
                 for (size_t g = 1; g < groups.size(); ++ g) {
                     Polygons c;
@@ -1880,7 +1971,20 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
                         append(taken, c);
                     claims[g][i] = std::move(c);
                 }
-                claims[0][i] = taken.empty() ? Polygons() : union_(taken);
+                if (modifiers.empty()) {
+                    claims[0][i] = taken.empty() ? Polygons() : union_(taken);
+                    continue;
+                }
+                Polygons all;
+                for (size_t g = 1; g < groups.size(); ++ g) {
+                    Polygons &c = claims[g][i];
+                    if (! c.empty() && ! mod_taken.empty())
+                        c = diff(c, mod_taken);
+                    if (! mod_claim[g].empty())
+                        c = c.empty() ? union_(mod_claim[g]) : union_(c, mod_claim[g]);
+                    append(all, c);
+                }
+                claims[0][i] = all.empty() ? Polygons() : union_(all);
             }
         });
     BOOST_LOG_TRIVIAL(info) << "Support generator - " << groups.size() << " support groups";

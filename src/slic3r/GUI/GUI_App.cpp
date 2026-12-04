@@ -93,6 +93,7 @@
 #include <wx/glcanvas.h>
 #include <wx/utils.h>
 #include <wx/thread.h>
+#include <wx/window.h>
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 
@@ -1649,7 +1650,7 @@ void GUI_App::post_init()
             // select_tab(0) and switch back to the Prepare tab.
             CallAfter([this] {
                 if (is_editor() && app_config->get("default_page") != "1")
-                    mainframe->select_tab(size_t(0));
+                    mainframe->select_startup_tab(size_t(0)); // Prepare when Home is hidden
                 else if (app_config->get("default_page") == "1")
                     mainframe->select_tab(size_t(1));
             });
@@ -3524,6 +3525,30 @@ bool GUI_App::on_init_inner()
     g_object_set (gtk_settings_get_default (), "gtk-menu-images", TRUE, NULL);
 #endif
 
+#ifdef __WXGTK3__
+    // ORCA: wx sends no DPI change when the text scaling changes (GNOME "Large Text", text scaling factor, Xft.dpi),
+    // so text is drawn with the new font resolution while every size stays measured with the old one and gets clipped.
+    // Rescale every window as on a DPI change, after GTK has updated the widgets' Pango contexts.
+    g_signal_connect(gtk_settings_get_default(), "notify::gtk-xft-dpi", G_CALLBACK(+[](GObject*, GParamSpec*, gpointer) {
+        wxGetApp().CallAfter([] {
+            if (wxGetApp().is_closing())
+                return;
+            auto rescale = [](auto* win) {
+                win->enable_force_rescale();
+                win->WXNotifyDPIChange(win->scale_factor(), win->scale_factor());
+            };
+            for (wxWindow* win : wxTopLevelWindows) {
+                if (win->IsBeingDeleted())
+                    continue;
+                if (auto* frame = dynamic_cast<DPIFrame*>(win))
+                    rescale(frame);
+                else if (auto* dialog = dynamic_cast<DPIDialog*>(win))
+                    rescale(dialog);
+            }
+        });
+    }), nullptr);
+#endif
+
 #ifdef WIN32
     //BBS set crash log folder
     CBaseException::set_log_folder(data_dir());
@@ -4206,7 +4231,7 @@ bool GUI_App::on_init_inner()
 
     // hide settings tabs after first Layout
     if (is_editor()) {
-        mainframe->select_tab(size_t(0));
+        mainframe->select_startup_tab(size_t(0)); // Prepare when Home is hidden
     }
 
     sidebar().obj_list()->init();

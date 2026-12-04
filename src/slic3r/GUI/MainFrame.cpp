@@ -54,6 +54,9 @@
 #include "WebViewDialog.hpp"
 #include "HomePanel.hpp"
 #include "LayerlingPanel.hpp"
+#ifdef EDGE_PYTHON_PLUGINS
+#include "PluginPageTabs.hpp"
+#endif
 #include "../Utils/Process.hpp"
 #include "format.hpp"
 // BBS
@@ -84,6 +87,9 @@
 #include "UnsavedChangesDialog.hpp"
 #include "MsgDialog.hpp"
 #include "Notebook.hpp"
+#include "TabVisibility.hpp"
+#include "TabVisibilityPopup.hpp"
+#include "Widgets/Button.hpp"
 #include "Theme.hpp"
 #include "GUI_Factories.hpp"
 #include "GUI_ObjectList.hpp"
@@ -1279,6 +1285,11 @@ void MainFrame::shutdown(bool isRecreate)
     // The Layerling tab's local server and any download in progress.
     if (m_layerling)
         m_layerling->shutdown();
+#ifdef EDGE_PYTHON_PLUGINS
+    // Plugin page tabs stop taking plugin callbacks; they go with the notebook.
+    if (m_plugin_pages)
+        m_plugin_pages->shutdown();
+#endif
     // The ZIP work-folder clean-up thread (cancelled between files, so this is quick).
     if (!isRecreate)
         ZipCleanup::shutdown();
@@ -1685,6 +1696,31 @@ void MainFrame::init_tabpanel() {
     wxBoxSizer *side_tools = create_side_tools();
     m_tabpanel = new Notebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, side_tools,
                               wxNB_TOP | wxTAB_TRAVERSAL | wxNB_NOPAGETHEME);
+
+    // Hidden tabs (owner 2026-12-03): the saved set applies to every page as it is inserted (Calibration
+    // and Layerling come back hidden, plugin tabs too), and selecting a hidden tab shows it again.
+    if (wxGetApp().is_editor()) {
+        m_hidden_tabs = TabVisibility::parse(wxGetApp().app_config->get(TabVisibility::config_key()));
+        m_tabpanel->SetHiddenOnInsertQuery([this](size_t idx) { return is_tab_hidden(idx); });
+        m_tabpanel->SetOnHiddenPageShown([this](size_t idx) {
+            const std::string key = tab_key_at(idx);
+            if (TabVisibility::set_hidden(m_hidden_tabs, key, false)) {
+                BOOST_LOG_TRIVIAL(info) << "tab '" << key << "' was hidden and is selected: shown again";
+                wxGetApp().app_config->set(TabVisibility::config_key(), TabVisibility::serialize(m_hidden_tabs));
+            }
+        });
+
+        // The gear right after the last tab.
+        m_tab_gear = new Button(m_tabpanel->GetBtnsListCtrl(), "", "tab_settings_gear", wxNO_BORDER);
+        m_tab_gear->SetCornerRadius(0);
+        m_tab_gear->SetBackgroundColor(StateColor(std::pair{wxColour(107, 107, 108), (int) StateColor::Hovered},
+                                                  std::pair{wxColour(59, 68, 70), (int) StateColor::Normal}));
+        m_tab_gear->SetTextColor(StateColor(std::pair{wxColour(254, 254, 254), (int) StateColor::Normal}));
+        m_tab_gear->SetToolTip(_L("Show or hide tabs"));
+        m_tab_gear->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_tab_visibility_menu(); });
+        wxGetApp().UpdateDarkUI(m_tab_gear);
+        m_tabpanel->GetBtnsListCtrl()->SetTrailingTool(m_tab_gear);
+    }
     m_tabpanel->SetBackgroundColour(*wxWHITE);
 
 #ifndef __WXOSX__ // Don't call SetFont under OSX to avoid name cutting in ObjectList
@@ -1778,6 +1814,10 @@ void MainFrame::init_tabpanel() {
 
         if (m_layerling)
             m_layerling->set_active(panel == m_layerling);
+#ifdef EDGE_PYTHON_PLUGINS
+        if (m_plugin_pages)
+            m_plugin_pages->on_page_selected(panel);
+#endif
 
         if (panel)
             panel->SetFocus();
@@ -1902,6 +1942,15 @@ void MainFrame::init_tabpanel() {
     if (wxGetApp().is_editor())
         update_layerling_tab();
 
+#ifdef EDGE_PYTHON_PLUGINS
+    // Plugin page tabs: after every built-in tab. Plugins load later (their tabs come as they do);
+    // a language switch rebuilds this frame and the tabs with it.
+    if (wxGetApp().is_editor()) {
+        m_plugin_pages = std::make_shared<PluginPageTabs>(m_tabpanel);
+        m_plugin_pages->sync();
+    }
+#endif
+
     if (m_plater) {
         Slic3r::StartupScopedTimer t("MainFrame::init_tabpanel step=initial_config");
         // load initial config
@@ -1929,9 +1978,140 @@ int MainFrame::device_page_position() const
 
 int MainFrame::calibration_page_position() const
 {
-    const int count = int(m_tabpanel->GetPageCount());
-    const int idx   = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
-    return idx != wxNOT_FOUND ? idx : count;
+    const int idx = m_layerling != nullptr ? m_tabpanel->FindPage(m_layerling) : wxNOT_FOUND;
+    return idx != wxNOT_FOUND ? idx : builtin_pages_end();
+}
+
+int MainFrame::builtin_pages_end() const
+{
+#ifdef EDGE_PYTHON_PLUGINS
+    if (m_plugin_pages)
+        return m_plugin_pages->first_index();
+#endif
+    return int(m_tabpanel->GetPageCount());
+}
+
+std::string MainFrame::tab_key_at(size_t idx) const
+{
+    if (m_tabpanel == nullptr || idx >= m_tabpanel->GetPageCount())
+        return std::string();
+    const wxWindow* page = m_tabpanel->GetPage(idx);
+    if (page == nullptr)
+        return std::string();
+    // Pages found by window first: Calibration and Layerling move, the Device page is one of three windows.
+    if (page == m_layerling)
+        return TabVisibility::layerling_key();
+    if (page == m_calibration_holder)
+        return TabVisibility::calibration_key();
+    if (page == m_monitor_holder || page == m_printer_view || page == m_ff_device)
+        return TabVisibility::key_for_position(tpMonitor);
+#ifdef EDGE_PYTHON_PLUGINS
+    if (m_plugin_pages) {
+        std::string key = m_plugin_pages->hide_key_for(page);
+        if (!key.empty())
+            return key;
+    }
+#endif
+    if (page == m_home)
+        return TabVisibility::key_for_position(tpHome);
+    if (page == m_stream)
+        return TabVisibility::key_for_position(tpStream);
+    if (page == m_printers_holder)
+        return TabVisibility::key_for_position(tpPrinters);
+    if (page == m_project_holder)
+        return TabVisibility::key_for_position(tpProject);
+    // Prepare, Preview and Showcase all show the plater (one per open project).
+    if (MainTabs::hosts_plater(int(idx)) &&
+        (page == m_plater || std::find(m_platers.begin(), m_platers.end(), page) != m_platers.end()))
+        return TabVisibility::key_for_position(int(idx));
+    return std::string();
+}
+
+bool MainFrame::is_tab_hidden(size_t idx) const
+{
+    if (m_hidden_tabs.empty())
+        return false;
+    const std::string key = tab_key_at(idx);
+    return TabVisibility::can_hide(key) && m_hidden_tabs.count(key) > 0;
+}
+
+void MainFrame::apply_hidden_tabs()
+{
+    if (m_tabpanel == nullptr)
+        return;
+    const int sel = m_tabpanel->GetSelection();
+    for (size_t i = 0; i < m_tabpanel->GetPageCount(); ++i)
+        // The selected page keeps its button (it is never left on screen without one).
+        m_tabpanel->SetPageHidden(i, int(i) != sel && is_tab_hidden(i));
+}
+
+void MainFrame::set_tab_hidden(const std::string& key, bool hide)
+{
+    if (!TabVisibility::set_hidden(m_hidden_tabs, key, hide))
+        return;
+    if (hide) {
+        // Hiding the tab on screen: go to Prepare first.
+        const int sel = m_tabpanel->GetSelection();
+        if (sel >= 0 && tab_key_at(size_t(sel)) == key)
+            select_tab(size_t(tp3DEditor));
+    }
+    apply_hidden_tabs();
+    wxGetApp().app_config->set(TabVisibility::config_key(), TabVisibility::serialize(m_hidden_tabs));
+    wxGetApp().app_config->save();
+    BOOST_LOG_TRIVIAL(info) << "tab '" << key << "' " << (hide ? "hidden" : "shown") << " from the tab gear";
+}
+
+void MainFrame::show_all_tabs()
+{
+    if (m_hidden_tabs.empty())
+        return;
+    m_hidden_tabs.clear();
+    apply_hidden_tabs();
+    wxGetApp().app_config->set(TabVisibility::config_key(), TabVisibility::serialize(m_hidden_tabs));
+    wxGetApp().app_config->save();
+    BOOST_LOG_TRIVIAL(info) << "every tab shown from the tab gear";
+}
+
+void MainFrame::select_startup_tab(size_t tab)
+{
+    if (m_tabpanel != nullptr && tab < m_tabpanel->GetPageCount() && m_tabpanel->IsPageHidden(tab))
+        tab = size_t(tp3DEditor);
+    select_tab(tab);
+}
+
+void MainFrame::show_tab_visibility_menu()
+{
+    if (m_tabpanel == nullptr || m_tab_gear == nullptr)
+        return;
+    if (m_tab_popup != nullptr) {
+        // A click on the gear while open closes it.
+        m_tab_popup->Dismiss();
+        return;
+    }
+    // The click that closed the popup (outside it, on the gear) comes here next: leave it closed.
+    if (wxGetLocalTimeMillis().GetValue() - m_tab_popup_closed_ms < 300)
+        return;
+
+    std::vector<TabVisibilityPopup::Row> rows;
+    std::set<std::string>                listed;
+    for (size_t i = 0; i < m_tabpanel->GetPageCount(); ++i) {
+        const std::string key = tab_key_at(i);
+        if (key.empty() || !listed.insert(key).second)
+            continue;
+        wxString label = m_tabpanel->GetPageText(i);
+        label.Trim(false).Trim(true);
+        if (label.empty())
+            label = key == TabVisibility::key_for_position(tpHome) ? _L("Home") : wxString::FromUTF8(key);
+        rows.push_back({key, label, TabVisibility::is_locked(key), m_hidden_tabs.count(key) == 0});
+    }
+
+    m_tab_popup = new TabVisibilityPopup(
+        this, rows, [this](const std::string& key, bool shown) { set_tab_hidden(key, !shown); }, [this]() { show_all_tabs(); },
+        [this]() {
+            m_tab_popup           = nullptr;
+            m_tab_popup_closed_ms = wxGetLocalTimeMillis().GetValue();
+        });
+    m_tab_popup->popup_at(m_tab_gear->ClientToScreen(wxPoint(0, m_tab_gear->GetSize().GetHeight())));
 }
 
 void MainFrame::update_layerling_tab()
@@ -1944,7 +2124,13 @@ void MainFrame::update_layerling_tab()
         if (m_layerling == nullptr)
             m_layerling = new LayerlingPanel(m_tabpanel);
         m_layerling->Show(false);
-        m_tabpanel->AddPage(m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"), false);
+        // The last built-in page: before any plugin page tab.
+        const int at = builtin_pages_end();
+        if (at >= int(m_tabpanel->GetPageCount()))
+            m_tabpanel->AddPage(m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"), false);
+        else
+            m_tabpanel->InsertPage(at, m_layerling, _L("Layerling"), std::string("tab_layerling_active"), std::string("tab_layerling_active"),
+                                   false);
 #ifdef _MSW_DARK_MODE
         wxGetApp().UpdateDarkUIWin(this);
 #endif
@@ -3148,6 +3334,10 @@ void MainFrame::on_sys_color_changed()
         m_printers->sys_color_changed();
     if (m_layerling)
         m_layerling->sys_color_changed();
+#ifdef EDGE_PYTHON_PLUGINS
+    if (m_plugin_pages)
+        m_plugin_pages->sys_color_changed();
+#endif
     WebView::RecreateAll();
 
     this->Refresh();

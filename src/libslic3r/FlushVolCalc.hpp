@@ -4,6 +4,8 @@
 #include "libslic3r.h"
 #include "Config.hpp"
 
+#include <string>
+
 
 namespace Slic3r {
 
@@ -19,6 +21,9 @@ class FlushVolCalculator
 {
 public:
     FlushVolCalculator(int min, int max, float multiplier = 1.0f);
+    // Edge: with a printer model set, a measured volume from FlushVolumeOverrides replaces the computed one.
+    FlushVolCalculator(int min, int max, const std::string &printer_model)
+        : FlushVolCalculator(min, max) { m_printer_model = printer_model; }
     ~FlushVolCalculator()
     {
     }
@@ -30,6 +35,7 @@ private:
     int m_min_flush_vol;
     int m_max_flush_vol;
     float m_multiplier;
+    std::string m_printer_model;
 };
 
 

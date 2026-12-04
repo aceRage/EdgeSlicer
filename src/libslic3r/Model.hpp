@@ -625,6 +625,10 @@ public:
     // `force`: an explicit "put this on the bed" action (Drop, the sinking icon, auto-orient; D10) drops
     // it once and leaves the flag as it is.
     void ensure_on_bed(bool allow_negative_z = false, bool force = false);
+    // Orca #17617: moves the rotation, scale and mirror of the first instance into the volumes and takes it out of
+    // every instance (and, with update_assembly, out of every initialised assembly pose), so that no instance moves:
+    // the volumes are shared by all of them. Then ensure_on_bed(), which keeps the Z of an object with Auto-Drop off.
+    void bake_instance_transformation_into_volumes(bool update_assembly = true);
 
     void translate_instances(const Vec3d& vector);
     void translate_instance(size_t instance_idx, const Vec3d& vector);
@@ -1297,6 +1301,8 @@ public:
     bool is_fdm_support_painted() const { return !this->supported_facets.empty(); }
     bool is_seam_painted() const { return !this->seam_facets.empty(); }
     bool is_mm_painted() const { return !this->mmu_segmentation_facets.empty(); }
+    // Whether multi-material painting covers every facet.
+    bool is_mm_painted_everywhere() const;
     bool is_fuzzy_skin_painted() const { return !this->fuzzy_skin_facets.empty(); }
     bool is_texture_displacement_painted() const { return !this->texture_displacement_facets_all_empty(); }
     bool is_any_painted() const {

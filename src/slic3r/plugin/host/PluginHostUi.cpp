@@ -1,6 +1,7 @@
 #include "PluginHostUi.hpp"
 #include "PluginHostUiMarshal.hpp"
 #include "PluginHostBindings.hpp"
+#include "PluginPages.hpp"
 
 #include "slic3r/plugin/OrcaApiVersion.hpp"
 #include "slic3r/plugin/PluginAuditManager.hpp"
@@ -11,6 +12,7 @@
 #include "slic3r/plugin/ipc/PluginHostChild.hpp"
 #include "slic3r/plugin/ipc/PluginHostClient.hpp"
 #include "slic3r/plugin/ipc/PluginIpcProtocol.hpp"
+#include "slic3r/plugin/pluginTypes/pages/PagesPluginCapability.hpp"
 
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
@@ -494,6 +496,10 @@ constexpr const char* ORCA_BRIDGE_JS = R"JS(
       try { handlers[i](data); } catch (e) {}
     }
   };
+  // EdgeSlicer: tells a plugin page tab its document is up, so posts made while it loaded reach
+  // its handlers (windows ignore it).
+  function ready() { send('ready'); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
 })();
 )JS";
 
@@ -1367,6 +1373,21 @@ plugin_ipc::HostResult bridge_call(const plugin_ipc::HostCall& call)
     // notifications are queued and run once the load has finished (finish_hosted_load). The
     // queue does not need the GUI; the load's end decides whether it runs.
     const bool deferred = call.during_load;
+    // A page's post_message (orca.pages): to the plugin's own page tab, if it is shown. Needs no
+    // GUI here (the tab moves it to the UI thread); while the plugin is being loaded no tab exists.
+    if (method == "host.ui.page_post") {
+        const std::string page = arg_string(args, "page", plugin_ipc::k_max_capability_name_bytes);
+        if (page.empty())
+            throw std::invalid_argument("'page' is missing");
+        json data = args.contains("data") ? args["data"] : json();
+        check_payload(data);
+        if (deferred)
+            return ok_value({{"delivered", false}});
+        const PluginCapabilityId id{PluginCapabilityType::Pages, page, call.plugin_key};
+        if (!plugin_pages::is_hosted_page(id))
+            throw std::invalid_argument("not a page of this plugin");
+        return ok_value({{"delivered", plugin_pages::deliver_post(id, data)}});
+    }
     if (method == "host.ui.notify") {
         PluginHostUi::NotificationSink sink;
         {
@@ -1560,7 +1581,7 @@ bool PluginHostUi::is_bridge_method(const std::string& method)
     static const char* const k_methods[] = {"host.ui.message",  "host.ui.create_window", "host.ui.create_dock_panel",
                                             "host.ui.post",     "host.ui.close",         "host.ui.show",
                                             "host.ui.hide",     "host.ui.is_open",       "host.ui.progress",
-                                            "host.ui.notify",   "host.plater.state"};
+                                            "host.ui.notify",   "host.plater.state",     "host.ui.page_post"};
     return std::find(std::begin(k_methods), std::end(k_methods), method) != std::end(k_methods);
 }
 
@@ -1587,7 +1608,11 @@ plugin_ipc::HostResult PluginHostUi::handle_bridge_call(const plugin_ipc::HostCa
 
 void PluginHostUi::refresh_hosted_page_rules(const std::string& plugin_key)
 {
-    if (plugin_key.empty() || in_helper() || wxTheApp == nullptr)
+    if (plugin_key.empty() || in_helper())
+        return;
+    // The plugin's page tabs reload with the new rule too (they move to the UI thread themselves).
+    plugin_pages::notify_grants_changed(plugin_key);
+    if (wxTheApp == nullptr)
         return;
     auto refresh = [plugin_key]() {
         for (wxWindow* window : UiRegistry::instance().hosted_windows(plugin_key))
@@ -1631,6 +1656,12 @@ std::size_t PluginHostUi::hosted_pending_click_count(const std::string& plugin_k
 }
 
 void PluginHostUi::clear_pending_click(int id) { UiRegistry::instance().clear_pending_click(id); }
+
+std::string PluginHostUi::hosted_page_csp(const std::string& plugin_key) { return hosted_page_csp_for(plugin_key); }
+
+std::string PluginHostUi::hosted_page_document(const std::string& csp, const std::string& html) { return page_prefix(true, csp) + html; }
+
+std::string PluginHostUi::theme_css() { return wxTheApp == nullptr ? std::string() : theme_vars_css(); }
 
 nlohmann::json PluginHostUi::config_page_theme()
 {
@@ -1703,6 +1734,38 @@ std::pair<std::uint64_t, std::uint64_t> PluginHostUi::deliver_hosted_events(cons
         }
         const int         id   = e["window"].get<int>();
         const std::string kind = e["kind"].get<std::string>();
+        if (kind == plugin_ipc::k_ui_kind_page) {
+            // A message from one of the plugin's page tabs: its page capability's on_message (the
+            // trampoline decodes the JSON as Orca does). Pages are found by name, not window id.
+            const json& d = e.contains("data") ? e["data"] : json();
+            if (!d.is_object() || !d.contains("page") || !d["page"].is_string()) {
+                ++failed;
+                continue;
+            }
+            const std::string page = d["page"].get<std::string>();
+            auto cap = std::dynamic_pointer_cast<PagesPluginCapability>(
+                PluginManager::instance().get_plugin_capability({PluginCapabilityType::Pages, page, plugin_key}, /*only_enabled=*/false));
+            if (!cap) {
+                note("page_message: page '" + page + "' is not loaded");
+                ++failed;
+                continue;
+            }
+            const json payload = d.contains("data") ? d["data"] : json();
+            ScopedPluginAuditContext audit(plugin_key, page);
+            try {
+                cap->on_message(payload.dump(-1, ' ', false, json::error_handler_t::replace));
+                ++delivered;
+            } catch (py::error_already_set& ex) {
+                BOOST_LOG_TRIVIAL(error) << "orca.pages on_message of " << plugin_key << "/" << page << " raised: " << ex.what();
+                note("page_message: " + std::string(ex.what()));
+                ++failed;
+            } catch (const std::exception& ex) {
+                BOOST_LOG_TRIVIAL(error) << "orca.pages on_message of " << plugin_key << "/" << page << " failed: " << ex.what();
+                note("page_message: " + std::string(ex.what()));
+                ++failed;
+            }
+            continue;
+        }
         ChildEntry        entry;
         if (!ChildUi::instance().find(id, entry) || entry.plugin_key != plugin_key) {
             ++failed;

@@ -391,6 +391,19 @@ public:
 
     // Orca: update selected filament and print
     void           update_selections(AppConfig &config);
+
+    // Edge: the flush multiplier is per printer. The app config's per-printer "flush_multiplier" (written by the
+    // Flushing volumes dialog) wins; otherwise the printer preset's printer_flush_multiplier; otherwise 1.0.
+    // The old app-wide "flush_multiplier" ([app] section, Orca default 0.3) is not read any more.
+    static constexpr const char *FLUSH_MULTIPLIER_PRINTER_SETTING = "flush_multiplier";
+    static double resolve_flush_multiplier(const std::string &saved_per_printer, const ConfigOption *printer_value);
+    // The selected printer's multiplier, as above.
+    double         printer_flush_multiplier(const AppConfig &config) const;
+    // Sets project_config's flush_multiplier to printer_flush_multiplier(config).
+    void           apply_printer_flush_multiplier(const AppConfig &config);
+    // Keeps a multiplier the user chose for the selected printer; a value equal to the printer preset's drops the
+    // saved change, so a later vendor update of printer_flush_multiplier still reaches this printer.
+    void           store_printer_flush_multiplier(AppConfig &config, double multiplier) const;
     void set_calibrate_printer(std::string name);
 
     void set_is_validation_mode(bool mode) { validation_mode = mode; }
