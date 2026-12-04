@@ -24,6 +24,7 @@
 #include "MixedFilament.hpp"
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "libslic3r.h"
 
 #include <Eigen/Geometry>
@@ -482,6 +483,10 @@ private: // Prevents erroneous use by other classes.
     typedef PrintObjectBaseWithState<Print, PrintObjectStep, posCount> Inherited;
 
 public:
+    // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
+    // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
+    bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
+
     // Size of an object: XYZ in scaled coordinates. The size might not be quite snug in XY plane.
     const Vec3crd&               size() const			{ return m_size; }
     const PrintObjectConfig&     config() const         { return m_config; }
@@ -724,9 +729,26 @@ public:
         // The MODEL_PART volumes resolving to this group, in ModelObject::volumes order.
         std::vector<const ModelVolume*>  volumes;
         // Per object layer, the union of `volumes` sliced at that layer's slice_z. Empty until
-        // Stage 3 fills it; nothing in Stage 2 reads it.
+        // Stage 3 fills it; nothing in Stage 2 reads it. MODEL_PART volumes only: the part pass of
+        // support_group_claims() reads it to keep one group's claim off another group's part.
         std::vector<Polygons>            mask;
+        // Modifier support groups: the labelled PARAMETER_MODIFIER volumes resolving to this group,
+        // in ModelObject::volumes order. Empty for every object without one, which is what keeps
+        // the claim builder on today's part-only path. They are sliced one by one (not into a
+        // group mask) because the later modifier in the object list wins across groups (D4).
+        std::vector<const ModelVolume*>  modifier_volumes;
     };
+    // Modifier support groups (tests/design_modifier_support_groups.md 2.2, D8): true for a volume
+    // that takes part in support groups - every MODEL_PART, plus a plain modifier carrying a
+    // non-empty support_group label. An unlabelled modifier's stray support keys stay inert, and
+    // enforcers, blockers and negative volumes never carry a group.
+    static bool                 volume_carries_support_group(const ModelVolume &volume);
+    // The 0-based interface extruders the support groups of `object` pin, other than
+    // `object_interface_filament` (1-based, 0 = follows the object). Slots above `num_filaments`
+    // are left out (they are reported by support_group_unresolvable_interface_filaments()).
+    // Static so PrintApply can ask before any PrintObject exists.
+    static std::vector<unsigned int> support_group_interface_extruders(const ModelObject &object, int object_interface_filament,
+                                                                       unsigned int num_filaments = unsigned(-1));
     // Groups keyed by RESOLVED config, not by name: two parts land in the same group iff their
     // configs do not differ over the part-level support key set. A part whose override happens to
     // equal the object value therefore collapses into the default group and size() stays 1, which
@@ -752,6 +774,12 @@ public:
     // one part's interface and to nothing else, so nobody else's "don't care" support may resolve
     // to them; GCode.cpp's support-extruder resolution excludes them for that reason.
     std::vector<unsigned int>   support_group_interface_extruders() const;
+    // The same, minus slots above `num_filaments` (those cannot print; they are reported instead).
+    std::vector<unsigned int>   support_group_interface_extruders_in_range(unsigned int num_filaments) const
+    {
+        return this->model_object() == nullptr ? std::vector<unsigned int>() :
+            support_group_interface_extruders(*this->model_object(), m_config.support_interface_filament.value, num_filaments);
+    }
     // Ultra (support groups, plan Stage 4b): true when some support group asks for a different
     // number of interface layers than the object does. Classic tree supports cannot honour that -
     // the roof layer count comes out of influence-area propagation in draw_circles(), object-wide -
@@ -942,7 +970,16 @@ private:
     // Decides which layers each wall region keeps and records the decision in
     // LayerRegion::adaptive_merge_patches. It may mutate LayerRegion::slices, so it is only safe to call from the
     // perimeter step, which calls it on every mixed-diameter plate before generating walls.
-    void compute_adaptive_merge_groups();
+    // Re-review R2: with `bed_slab_nozzles` set it only lists the nozzles this object gives a bed slab (a region of that
+    // nozzle slabs from the bed, or support set to that nozzle's filament on an object without a raft) and changes nothing.
+    void compute_adaptive_merge_groups(std::vector<double> *bed_slab_nozzles = nullptr);
+    // The plate's bed slab nozzles (Print::plate_bed_slab_nozzles()) this object's ladders were last planned with.
+    std::vector<double>                          m_plate_bed_slab_nozzles_used;
+    // Mixed first slab (review S5, S6): what compute_adaptive_merge_groups() left for make_perimeters() to warn about. Bed
+    // regions printing layer 0 below their nozzle's range with no bed slab (filament, nozzle), and regions whose lowest
+    // layers a bed slab of another nozzle took (their filaments).
+    std::vector<std::pair<unsigned int, double>> m_bed_slab_thin_first_layers;
+    std::vector<unsigned int>                    m_bed_slab_covered_filaments;
     // The fill half of the merge: lifts each merge span's fill onto its group top at the merged height and drops
     // the swallowed steps' fill. Runs at the end of prepare_infill(), before combine_infill().
     void combine_adaptive_infill();
@@ -1708,6 +1745,16 @@ public:
     // printing any object's gated walls on this plate. The support merge plan (SupportMergePlan.cpp) asks for it so
     // its ladders are the ones the walls stack on. 0 when nothing resolves. Defined in PrintObject.cpp.
     double              adaptive_merge_reference_nozzle() const;
+    // Mixed first slab, re-review R2: the nozzles some object of the plate gives a bed slab, decided in process() before
+    // any object plans its ladders, so every object (walls and support) runs one ladder per nozzle above that slab.
+    const std::vector<double> &plate_bed_slab_nozzles() const { return m_plate_bed_slab_nozzles; }
+    bool                plate_nozzle_has_bed_slab(double nozzle) const {
+        return std::any_of(m_plate_bed_slab_nozzles.begin(), m_plate_bed_slab_nozzles.end(),
+                           [nozzle](double n) { return std::abs(n - nozzle) < EPSILON; });
+    }
+    // Mixed nozzle sizes: the first layer Print::apply() raised because only bigger nozzles print on the bed
+    // (mixed_plate_bed_first_layer()). Not raised() otherwise.
+    const MixedPlateBedFirstLayer &mixed_bed_first_layer() const { return m_mixed_bed_first_layer; }
     // The 0-based filament ids the plate prints with, from print regions and object configs only (never from the
     // model volumes, so it is safe inside the parallel slicing steps). Mixed virtual filaments are expanded to
     // their physical components. This plate-wide list feeds the mixed-diameter gate above; the band planner's
@@ -2019,6 +2066,8 @@ private:
     void                finalize_first_layer_convex_hull();
 
     static void append_model_object_extruders(const ModelObject &mo, std::vector<unsigned int> &extruders);
+    // Orca #18065. Edge: a member, not static, as it checks the painted ids against the filament count.
+    bool        append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders) const;
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;
@@ -2065,6 +2114,8 @@ private:
     // dual-nozzle Bambu printer overwrites m_config.filament_map with the map it computed (ToolOrdering),
     // so apply() compares an incoming map with this, not with that output (see keep_sliced_filament_map).
     std::vector<int>                                      m_filament_map_input;
+    MixedPlateBedFirstLayer                               m_mixed_bed_first_layer;
+    std::vector<double>                                   m_plate_bed_slab_nozzles;
     // filament_volume_type as the config last handed it to apply(). On a dual-nozzle printer with High Flow
     // support the slice rewrites m_config.filament_volume_type from the final filament_map (ToolOrdering,
     // BambuFlowSupport::apply_filament_volume_types_from_map); same keep rule as m_filament_map_input.

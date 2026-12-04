@@ -1417,6 +1417,7 @@ void GCodeProcessor::reset()
 {
     m_mass_locator = nullptr;
     m_output_tool_filaments.clear();
+    m_first_layer_phase_layers.clear();
     m_booked_times.clear();
     m_booking_tool_change = false;
     m_next_hotend_id = -1;
@@ -5188,8 +5189,13 @@ void GCodeProcessor::run_post_process()
                     // line inserter
                     [tool_number, this, &current_layer_id](unsigned int id, const std::vector<float>& time_diffs) {
                         const size_t filament_number = filament_of_output_tool(unsigned(tool_number));
-                        const int temperature = int(current_layer_id > 1 ? m_extruder_temps_config[filament_number] :
-                                                                    m_extruder_temps_first_layer_config[filament_number]);
+                        // Mixed first slab (review S3): a filament whose bed slab is extruded on this layer still
+                        // prints its first layer.
+                        auto phase = m_first_layer_phase_layers.find(unsigned(filament_number));
+                        const bool first_layer_phase = current_layer_id <= 1 ||
+                            (phase != m_first_layer_phase_layers.end() && phase->second.count(current_layer_id) != 0);
+                        const int temperature = int(! first_layer_phase ? m_extruder_temps_config[filament_number] :
+                                                                         m_extruder_temps_first_layer_config[filament_number]);
                         // Orca: M104.1 for XL printers, I can't find the documentation for this so I copied the C++ comments from
                         // Prusa-Firmware-Buddy here
                         /**

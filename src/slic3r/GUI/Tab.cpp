@@ -3385,6 +3385,9 @@ void Tab::on_presets_changed()
         // flow types). The sidebar was updated above, before they were back: the nozzle UI, filament lists and Tabs follow.
         const bool rack_restored = wxGetApp().preset_bundle->update_nozzle_diameter_override_for_printer(*wxGetApp().app_config);
         wxGetApp().preset_bundle->update_nozzle_processes_for_printer(*wxGetApp().app_config);
+        // Owner hand test 2026-12-03: on a mixed-nozzle project, a Plate or tool process made for another size is replaced.
+        if (Plater *plater = wxGetApp().plater(); plater != nullptr)
+            plater->replace_incompatible_nozzle_processes();
         // Owner bug 2026-11-07: a switch from another model can land on that printer's nozzle variant (H2S 0.8 -> H3C 0.8 with a
         // rack of 0.4 nozzles): the variant then follows the restored extruder size (#911), so the Plate's processes fit it.
         if (rack_restored)
@@ -7229,6 +7232,13 @@ void TabFilament::rebuild_size_view()
 
 void TabFilament::after_flow_variant_view_refresh() { rebuild_size_view(); }
 
+#ifdef EDGE_PYTHON_PLUGINS
+bool TabFilament::shows_nozzle_size_view() const
+{
+    return m_size_view && m_flow_variant_view && m_flow_variant_view->selected_size > 0.;
+}
+#endif
+
 bool TabFilament::on_nozzle_size_value_change(const std::string& opt_key)
 {
     if (!m_size_view || !m_flow_variant_view || m_config == nullptr || !(m_flow_variant_view->selected_size > 0.))
@@ -10455,6 +10465,13 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
                 m_carry_notes.insert(m_carry_notes.begin(), note);
             }
         }
+        // Edge: the flush multiplier is per printer; a switch takes the new printer's (not while a project loads,
+        // which keeps the multiplier saved in it).
+        if (m_type == Preset::TYPE_PRINTER) {
+            Plater *plater = wxGetApp().plater();
+            if (plater == nullptr || !plater->is_loading_project())
+                m_preset_bundle->apply_printer_flush_multiplier(*wxGetApp().app_config);
+        }
         load_current_preset();
 
         // Orca #15916: wait for the settings dialog to close; its edits are still provisional.
@@ -10625,6 +10642,11 @@ bool Tab::may_discard_current_dirty_preset(PresetCollection* presets /*= nullptr
     else if (dlg.transfer_changes()) // move selected changes
     {
         std::vector<std::string> selected_options = dlg.get_selected_options();
+        // Owner report 2026-12-01: another process is picked for its own layer height; an edited one is not carried over.
+        if (m_type == Preset::TYPE_PRINT && presets->type() == Preset::TYPE_PRINT)
+            selected_options.erase(std::remove_if(selected_options.begin(), selected_options.end(),
+                                                  [](const std::string &opt) { return !process_switch_carries_option(opt); }),
+                                   selected_options.end());
         if (m_type == presets->type()) // move changes for the current preset from this tab
         {
             if (m_type == Preset::TYPE_PRINTER) {

@@ -852,6 +852,17 @@ private:
     bool                                m_brim_done;
     // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
     bool                                m_second_layer_things_done;
+    // Mixed first slab: per filament (0-based), the print_z of the highest layer its bed slab is extruded on. Empty on
+    // every plate without a bed slab, which keeps all of the first layer logic as it was.
+    std::map<unsigned int, double>      m_bed_slab_top_z;
+    // Filaments whose layer-change temperature switch waits for their bed slab, and the bed's.
+    std::set<unsigned int>              m_nozzle_temp_transition_done;
+    bool                                m_bed_temp_transition_done { false };
+    // Mixed first slab (review S3): per filament, the G-code layers (1-based, counted by the layer change tag as the
+    // processor counts them) after the first on which it is still in its first layer phase. The processor's tool
+    // change pre-heat reads it. Empty without a bed slab.
+    std::map<unsigned int, std::set<unsigned int>> m_first_layer_phase_gcode_layers;
+    unsigned int                        m_gcode_layer_count { 0 };
     // Index of a last object copy extruded.
     std::pair<const PrintObject*, Point> m_last_obj_copy;
 
@@ -1011,6 +1022,18 @@ private:
     // On the first printing layer. This flag triggers first layer speeds.
     //BBS
     bool    on_first_layer() const { return m_layer != nullptr && m_layer->id() == 0 && abs(m_layer->bottom_z()) < EPSILON; }
+    // Mixed nozzle sizes, first slab (owner go 2026-12-02): a bed slab is extruded on a later layer, but its extrusion reaches
+    // down to the bed, so it takes the first layer speed, acceleration and jerk. Only plates that plan a bed slab
+    // (m_bed_slab_top_z not empty); a bridge is never one.
+    bool    path_touches_bed(const ExtrusionPath &path) const {
+        return ! m_bed_slab_top_z.empty() && m_layer != nullptr && m_layer->id() > 0 && ! is_bridge(path.role()) &&
+               m_layer->print_z - path.height <= EPSILON;
+    }
+    bool    first_layer_path(const ExtrusionPath &path) const { return this->on_first_layer() || this->path_touches_bed(path); }
+    // Whether a filament still prints its first layer: on layer 0, or up to and including the layer its bed slab is
+    // extruded on. Its first layer nozzle temperature holds until then, and the bed's until no filament is in it.
+    bool    filament_in_first_layer_phase(unsigned int filament_id) const;
+    bool    any_filament_in_first_layer_phase() const;
     int layer_id() const {
         if (m_layer == nullptr)
             return -1;

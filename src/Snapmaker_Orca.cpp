@@ -2167,6 +2167,8 @@ int CLI::run(int argc, char **argv)
     std::vector<Preset*> project_presets;
     std::string new_printer_name, current_printer_name, new_process_name, current_process_name, current_printer_system_name, current_process_system_name, new_process_system_name, new_printer_system_name, printer_model_id, current_printer_model, printer_model;//, printer_inherits, print_inherits;
     std::vector<std::string> upward_compatible_printers, new_print_compatible_printers, current_print_compatible_printers, current_different_settings;
+    // Owner report 2026-12-01: the 3MF's nozzle sizes (preset with nozzle_diameter_override), for a Plate process cut for the finest one.
+    std::vector<double> current_project_nozzle_sizes;
     std::vector<std::string> current_filaments_name, current_filaments_system_name, current_inherits_group;
     // Keys present in the 3MF right after read_from_file, before create=true inserts defaults (S2).
     std::set<std::string> project_file_keys;
@@ -2531,6 +2533,7 @@ int CLI::run(int argc, char **argv)
                     filament_count = current_filaments_name.size();
                     upward_compatible_printers = config.option<ConfigOptionStrings>("upward_compatible_machine", true)->values;
                     current_print_compatible_printers  = config.option<ConfigOptionStrings>("print_compatible_printers", true)->values;
+                    current_project_nozzle_sizes       = effective_nozzle_diameters(config);
                     current_different_settings = config.option<ConfigOptionStrings>("different_settings_to_system", true)->values;
 
                     //use Pointfs insteadof Points
@@ -3349,6 +3352,14 @@ int CLI::run(int argc, char **argv)
         }*/
     }
 
+    // Owner report 2026-12-01: a project whose nozzle sizes mix on a one-size printer preset (H2D 0.4 preset carrying a 0.8 and a
+    // 0.2) keeps the finest nozzle's process on Plate ("0.10mm Standard @BBL H2D 0.2 nozzle"), as the app lists it.
+    if (!process_compatible && new_printer_name.empty() && new_process_name.empty() &&
+        process_fits_finest_project_nozzle(current_print_compatible_printers, current_printer_system_name, current_project_nozzle_sizes)) {
+        BOOST_LOG_TRIVIAL(info) << boost::format("process %1% is for the finest nozzle of this mixed-size project, set to compatible") % current_process_name;
+        process_compatible = true;
+    }
+
     if (!process_compatible) {
         BOOST_LOG_TRIVIAL(error) <<__FUNCTION__ << boost::format(" %1%: process not compatible with printer.")%__LINE__;
         record_exit_reson(outfile_dir, CLI_PROCESS_NOT_COMPATIBLE, 0, cli_errors[CLI_PROCESS_NOT_COMPATIBLE], sliced_info);
@@ -3915,8 +3926,12 @@ int CLI::run(int argc, char **argv)
             //std::vector<float>& flush_vol_vector = m_print_config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values;
             flush_vol_matrix.resize(project_filament_count*project_filament_count, 0.f);
             //flush_vol_vector.resize(project_filament_count);
-            //set multiplier to 1?
-            m_print_config.option<ConfigOptionFloat>("flush_multiplier", true)->set(new ConfigOptionFloat(1.f));
+            // Edge: the multiplier is the printer's (printer_flush_multiplier, 1.0 unless the vendor profile says
+            // otherwise), as the GUI starts a project with; it used to be forced to 1.
+            m_print_config.option<ConfigOptionFloat>("flush_multiplier", true)->value =
+                PresetBundle::resolve_flush_multiplier(std::string(), m_print_config.option("printer_flush_multiplier"));
+            // Edge: measured volumes for this printer model (FlushVolumeOverrides) replace computed ones.
+            const std::string flush_printer_model = m_print_config.has("printer_model") ? m_print_config.opt_string("printer_model") : std::string();
 
             const std::vector<int>& min_flush_volumes = Slic3r::GUI::get_min_flush_volumes(m_print_config);
 
@@ -3967,7 +3982,7 @@ int CLI::run(int argc, char **argv)
                             //BOOST_LOG_TRIVIAL(info) << boost::format("src_rgba {%1%,%2%,%3%,%4%} dst_rgba {%5%,%6%,%7%,%8%}")%(unsigned int)(from_rgb[0]) %(unsigned int)(from_rgb[1]) %(unsigned int)(from_rgb[2]) %(unsigned int)(from_rgb[3])
                             //       %(unsigned int)(to_rgb[0]) %(unsigned int)(to_rgb[1]) %(unsigned int)(to_rgb[2]) %(unsigned int)(to_rgb[3]);
 
-                            Slic3r::FlushVolCalculator calculator(min_flush_volumes[from_idx], Slic3r::g_max_flush_volume);
+                            Slic3r::FlushVolCalculator calculator(min_flush_volumes[from_idx], Slic3r::g_max_flush_volume, flush_printer_model);
 
                             flushing_volume = calculator.calc_flush_vol(from_rgb[3], from_rgb[0], from_rgb[1], from_rgb[2], to_rgb[3], to_rgb[0], to_rgb[1], to_rgb[2]);
                             if (is_from_support) {
@@ -4083,6 +4098,11 @@ int CLI::run(int argc, char **argv)
     // Apply command line options to a more specific DynamicPrintConfig which provides normalize()
     // (command line options override --load files)
     log_memory_step("cli: presets loaded");
+    // Edge: without a project file the slice takes the printer's flush multiplier (printer_flush_multiplier), as a
+    // new GUI project does; a project keeps the multiplier it was saved with, and --flush_multiplier still wins.
+    if (!is_bbl_3mf && !m_extra_config.has("flush_multiplier"))
+        m_print_config.option<ConfigOptionFloat>("flush_multiplier", true)->value =
+            PresetBundle::resolve_flush_multiplier(std::string(), m_print_config.option("printer_flush_multiplier"));
     m_print_config.apply(m_extra_config, true);
     // A project the CLI exports must say these values differ from the presets, or the GUI puts
     // them back to the system preset's on open (record_cli_overrides_as_different).

@@ -57,6 +57,7 @@ add_executable(${_TEST_NAME}_tests
 	test_ams_lookup.cpp
 	test_assembly_face_pick.cpp
 	test_assembly_exact_footprint.cpp
+	test_assembly_poses.cpp
 	test_curve_pick.cpp
 	test_chameleon_brim.cpp
 	test_paint_depth.cpp
@@ -173,6 +174,7 @@ add_executable(${_TEST_NAME}_tests
 	test_mixed_filament.cpp
 	test_mixed_filament_cli_gates.cpp
 	test_flush_matrix_reading.cpp
+	test_flush_multiplier_per_printer.cpp
 	test_mixed_sublayer.cpp
 	test_cli_preset_slots.cpp
 	test_cli_amf_inch.cpp

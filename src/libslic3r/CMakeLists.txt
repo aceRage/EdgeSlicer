@@ -572,6 +572,8 @@ set(lisbslic3r_sources
     FilamentGroupUtils.hpp
     FlushVolPredictor.cpp
     FlushVolPredictor.hpp
+    FlushVolumeOverrides.cpp
+    FlushVolumeOverrides.hpp
     filament_mixer.cpp
     filament_mixer.h
     filament_mixer_model.h

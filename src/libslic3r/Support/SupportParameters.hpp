@@ -70,6 +70,20 @@ struct SupportParameters {
         // The width option support_material_flow() / support_material_interface_flow() resolve, kept for the
         // *_for_nozzle() flows below (mixed nozzle diameters, AdaptiveLayerMerge step 4).
         this->support_base_width = (object_config.support_line_width.value > 0) ? object_config.support_line_width : object_config.line_width;
+        // Mixed nozzle diameters: the support width of each filament's nozzle (its per-nozzle process), and the nozzle
+        // the plate width above is for, so a slab the merge plan pins to another nozzle prints at that nozzle's width.
+        {
+            const PrintConfig &pc = object.print()->config();
+            // Without per-nozzle widths the plate width is the plate process's, and a mixed plate runs the process of its
+            // finest nozzle (NozzleToolProcess PlateProcess).
+            this->support_width_nozzle = min_physical_nozzle_diameter(pc);
+            // nozzle_support_line_width holds one width per filament (its nozzle's process); filaments past its end keep
+            // the plate width.
+            const std::vector<FloatOrPercent> &widths = object_config.nozzle_support_line_width.values;
+            this->support_width_per_filament.clear();
+            for (const FloatOrPercent &w : widths)
+                this->support_width_per_filament.emplace_back(w.value, w.percent);
+        }
     	this->raft_interface_flow                = support_material_interface_flow;
 
         this->ironing = object_config.support_ironing;
@@ -137,6 +151,9 @@ struct SupportParameters {
         this->raft_interface_density = std::min(1., this->raft_interface_flow.spacing() / raft_interface_spacing);
         this->support_spacing = object_config.support_base_pattern_spacing.value + this->support_material_flow.spacing();
         this->support_density = std::min(1., this->support_material_flow.spacing() / this->support_spacing);
+        this->top_interface_gap    = this->ironing ? 0. : object_config.support_interface_spacing.value;
+        this->bottom_interface_gap = object_config.support_bottom_interface_spacing.value;
+        this->support_base_gap     = object_config.support_base_pattern_spacing.value;
         if (this->num_top_interface_layers == 0) {
             // No top interface layers allowed; keep unused top interface parameters aligned with base support.
             this->top_interface_spacing = this->support_spacing;
@@ -309,11 +326,38 @@ struct SupportParameters {
 	// width option is the one support_material_flow() resolves, so for a nozzle equal to the support filament's the
 	// result is support_material_flow.with_height(height).
 	ConfigOptionFloatOrPercent support_base_width;
-	Flow support_material_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
-		return Flow::new_from_config_width(frSupportMaterial, support_base_width, float(nozzle_diameter), layer_height);
+	// Owner hand test 2026-12-03 (plate 4): support on Default merged into 0.8 slabs printed at the 0.2 process's
+	// 0.22 mm. A slab pinned to `filament` (1-based, 0 = unknown) takes that filament's nozzle width
+	// (nozzle_support_line_width); without a per-nozzle process an absolute plate width is scaled from the nozzle it was
+	// set for, the finest (Bambu Studio extrusion_width_for_nozzle()). A slab on the finest nozzle keeps the plate width;
+	// single-diameter plates never get here (no slab is pinned).
+	std::vector<ConfigOptionFloatOrPercent> support_width_per_filament;
+	double                                  support_width_nozzle { 0. };
+	ConfigOptionFloatOrPercent support_width_for(int filament, double nozzle_diameter) const {
+		// A 0 entry (auto) falls back like the plate width does (support_line_width 0 -> line_width).
+		if (filament >= 1 && size_t(filament) <= support_width_per_filament.size() && support_width_per_filament[size_t(filament - 1)].value > 0.)
+			return support_width_per_filament[size_t(filament - 1)];
+		if (! support_base_width.percent && support_base_width.value > 0. && support_width_nozzle > EPSILON &&
+			std::abs(nozzle_diameter - support_width_nozzle) > EPSILON)
+			return ConfigOptionFloatOrPercent(support_base_width.value * nozzle_diameter / support_width_nozzle, false);
+		return support_base_width;
 	}
-	Flow support_material_interface_flow_for_nozzle(double nozzle_diameter, float layer_height) const {
-		return Flow::new_from_config_width(frSupportMaterialInterface, support_base_width, float(nozzle_diameter), layer_height);
+	// The same gaps as the densities above, for lines of `spacing` (a slab on another nozzle): density = spacing / (gap +
+	// spacing), so the gap between lines stays what the user set while the line spacing follows the nozzle.
+	double support_base_gap { 0. };
+	double top_interface_gap { 0. };
+	double bottom_interface_gap { 0. };
+	static double density_for_gap(double gap, double spacing) { return spacing > 0. ? std::min(1., spacing / (gap + spacing)) : 1.; }
+	double support_density_for(double spacing) const { return density_for_gap(support_base_gap, spacing); }
+	double top_interface_density_for(double spacing) const {
+		return num_top_interface_layers == 0 ? support_density_for(spacing) : density_for_gap(top_interface_gap, spacing);
+	}
+	double bottom_interface_density_for(double spacing) const { return density_for_gap(bottom_interface_gap, spacing); }
+	Flow support_material_flow_for_nozzle(double nozzle_diameter, float layer_height, int filament = 0) const {
+		return Flow::new_from_config_width(frSupportMaterial, support_width_for(filament, nozzle_diameter), float(nozzle_diameter), layer_height);
+	}
+	Flow support_material_interface_flow_for_nozzle(double nozzle_diameter, float layer_height, int filament = 0) const {
+		return Flow::new_from_config_width(frSupportMaterialInterface, support_width_for(filament, nozzle_diameter), float(nozzle_diameter), layer_height);
 	}
     coordf_t support_extrusion_width;
 	// Is merging of regions allowed? Could the interface & base support regions be printed with the same extruder?

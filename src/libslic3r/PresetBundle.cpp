@@ -2621,11 +2621,8 @@ void PresetBundle::update_selections(AppConfig &config)
         parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_vector"), flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values = flush_values;
     }
-    if (config.has("app", "flush_multiplier")) {
-        std::string str_flush_multiplier = config.get("app", "flush_multiplier");
-        if (!str_flush_multiplier.empty())
-            project_config.option<ConfigOptionFloat>("flush_multiplier")->set(new ConfigOptionFloat(std::stof(str_flush_multiplier)));
-    }
+    // Edge: per printer now; the old app-wide value is ignored (see resolve_flush_multiplier).
+    apply_printer_flush_multiplier(config);
 
     // Update visibility of presets based on their compatibility with the active printer.
     // Always try to select a compatible print and filament preset to the current printer preset,
@@ -2656,6 +2653,47 @@ std::string PresetBundle::layer_height_key(double layer_height)
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%.2f", layer_height);
     return buf;
+}
+
+// Edge: per-printer flush multiplier (CC2 under-flush, 2026-12-03). The multiplier range of the Flushing volumes
+// dialog is [0, 3]; anything outside it, or unreadable, falls through to the next source.
+double PresetBundle::resolve_flush_multiplier(const std::string &saved_per_printer, const ConfigOption *printer_value)
+{
+    auto usable = [](double v) { return std::isfinite(v) && v >= 0. && v <= 3.; };
+    if (!saved_per_printer.empty()) {
+        size_t      pos   = 0;
+        const double saved = string_to_double_decimal_point(saved_per_printer, &pos);
+        if (pos > 0 && usable(saved))
+            return saved;
+    }
+    if (printer_value != nullptr) {
+        const double v = printer_value->getFloat();
+        if (usable(v))
+            return v;
+    }
+    return 1.;
+}
+
+double PresetBundle::printer_flush_multiplier(const AppConfig &config) const
+{
+    const Preset &printer = printers.get_selected_preset();
+    return resolve_flush_multiplier(config.get_printer_setting(printer.name, FLUSH_MULTIPLIER_PRINTER_SETTING),
+                                    printers.get_edited_preset().config.option("printer_flush_multiplier"));
+}
+
+void PresetBundle::apply_printer_flush_multiplier(const AppConfig &config)
+{
+    project_config.option<ConfigOptionFloat>("flush_multiplier", true)->value = printer_flush_multiplier(config);
+}
+
+void PresetBundle::store_printer_flush_multiplier(AppConfig &config, double multiplier) const
+{
+    const std::string   &name          = printers.get_selected_preset().name;
+    const double         printer_value = resolve_flush_multiplier(std::string(), printers.get_edited_preset().config.option("printer_flush_multiplier"));
+    if (std::abs(multiplier - printer_value) < 1e-6)
+        config.erase_printer_setting(name, FLUSH_MULTIPLIER_PRINTER_SETTING);
+    else
+        config.set_printer_setting(name, FLUSH_MULTIPLIER_PRINTER_SETTING, float_to_string_decimal_point(multiplier));
 }
 
 void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& preferred_selection/* = PresetPreferences()*/)
@@ -2782,11 +2820,8 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
         parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_vector"), flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values = flush_values;
     }
-    if (config.has("app", "flush_multiplier")) {
-        std::string str_flush_multiplier = config.get("app", "flush_multiplier");
-        if (!str_flush_multiplier.empty())
-            project_config.option<ConfigOptionFloat>("flush_multiplier")->set(new ConfigOptionFloat(std::stof(str_flush_multiplier)));
-    }
+    // Edge: per printer now; the old app-wide value is ignored (see resolve_flush_multiplier).
+    apply_printer_flush_multiplier(config);
 
     // Update visibility of presets based on their compatibility with the active printer.
     // Always try to select a compatible print and filament preset to the current printer preset,
@@ -2929,8 +2964,8 @@ void PresetBundle::export_selections(AppConfig &config)
     config.set_printer_setting(printer_name, "flush_volumes_vector", flush_volumes_vector);
 
 
-    auto flush_multi_opt = project_config.option<ConfigOptionFloat>("flush_multiplier");
-    config.set("flush_multiplier", std::to_string(flush_multi_opt ? flush_multi_opt->getFloat() : 1.0f));
+    // Edge: the flush multiplier is no longer saved app-wide here. It is per printer: the Flushing volumes
+    // dialog stores a change with store_printer_flush_multiplier, and a project file carries its own.
     // BBS
     //config.set("presets", "sla_print",    sla_prints.get_selected_preset_name());
     //config.set("presets", "sla_material", sla_materials.get_selected_preset_name());
@@ -3635,10 +3670,27 @@ bool PresetBundle::prune_nozzle_processes()
 {
     auto *opt = this->project_config.option<ConfigOptionStrings>("nozzle_process_presets", true);
     std::vector<std::string> selection = this->nozzle_process_selection();
+    // Owner hand test 2026-12-03: on a project whose sizes mix on a one-size printer preset, a tool's choice made for another size
+    // is replaced (same layer height, user before system, else the size's default process) rather than dropped.
+    const bool                replace = this->plate_process_nozzle() > 0.;
+    const std::vector<double> sizes   = replace ? this->effective_nozzle_diameters() : std::vector<double>();
     for (size_t e = 0; e < selection.size(); ++e) {
         if (selection[e].empty())
             continue;
         const Preset *preset = this->prints.find_preset(selection[e], false);
+        if (preset != nullptr && !nozzle_process_fits(*preset, e) && replace && e < sizes.size() && sizes[e] > 0.) {
+            const auto       *lh       = preset->config.option<ConfigOptionFloat>("layer_height");
+            const std::string new_name = choose_process_replacement(this->nozzle_process_replacement_candidates(sizes[e]),
+                                                                    lh != nullptr ? lh->value : 0., this->nozzle_size_default_process(sizes[e]));
+            if (!new_name.empty() && new_name != selection[e]) {
+                BOOST_LOG_TRIVIAL(info) << "per-nozzle process: '" << selection[e] << "' for extruder " << e + 1 << " is not made for its "
+                                        << sizes[e] << " mm nozzle, replaced by '" << new_name << "'";
+                m_process_replacements.push_back({ int(e), selection[e], new_name, process_nozzle_claim(*preset, this->prints, this->printers), sizes[e] });
+                selection[e] = new_name;
+                this->set_nozzle_process_edits(e, DynamicPrintConfig()); // its changes were for the old one
+                continue;
+            }
+        }
         if (preset == nullptr || !nozzle_process_fits(*preset, e)) {
             BOOST_LOG_TRIVIAL(info) << "per-nozzle process: dropping '" << selection[e] << "' for extruder " << e + 1
                                     << " (missing, or not cut for this nozzle any more)";
@@ -4058,6 +4110,19 @@ void PresetBundle::remember_nozzle_diameter_override(AppConfig &config) const
 
 bool PresetBundle::update_nozzle_diameter_override_for_printer(AppConfig &config)
 {
+    // Owner hand test 2026-12-03 (H2D 0.8 + 0.2 on the 0.4 printer preset): the printer's compatibility marks were set before
+    // its remembered sizes came back here (startup, a printer switch), so the Plate's process list stayed on the 0.4 processes
+    // until some later nozzle change. The list depends on the sizes (plate_process_nozzle): refresh it when they change.
+    const std::vector<double> sizes_before = this->effective_nozzle_diameters();
+    const bool                restored     = this->update_nozzle_diameter_override_for_printer_sizes(config);
+    if (this->effective_nozzle_diameters() != sizes_before && this->prints.get_selected_idx() != size_t(-1) &&
+        this->printers.get_selected_idx() != size_t(-1))
+        this->update_compatible(PresetSelectCompatibleType::Never);
+    return restored;
+}
+
+bool PresetBundle::update_nozzle_diameter_override_for_printer_sizes(AppConfig &config)
+{
     const std::string model = nozzle_override_model_key(this->printers);
     if (model != m_nozzle_override_model) {
         m_nozzle_override_model = model;
@@ -4458,10 +4523,104 @@ void PresetBundle::apply_plate_keys_to_tool_view()
             }
 }
 
+double PresetBundle::plate_process_nozzle() const
+{
+    // Only where this project's sizes made the mix: a printer preset cut for mixed sizes (U1 0.4+0.6) has processes of its own.
+    const std::vector<double> preset = this->preset_nozzle_diameters();
+    if (preset.empty() || has_mixed_nozzle_diameters(preset) || !supports_nozzle_processes(this->nozzle_tool_config()))
+        return 0.;
+    const std::vector<double> sizes = this->effective_nozzle_diameters();
+    if (!has_mixed_nozzle_diameters(sizes))
+        return 0.;
+    double smallest = 0.;
+    for (double d : sizes)
+        if (d > 0. && (smallest <= 0. || d < smallest))
+            smallest = d;
+    return smallest;
+}
+
+std::vector<NozzleProcessCandidate> PresetBundle::nozzle_process_replacement_candidates(double nozzle) const
+{
+    std::vector<NozzleProcessCandidate> out;
+    for (const Preset &preset : this->prints.get_presets()) {
+        if (preset.is_default || !preset.is_visible || preset.type != Preset::TYPE_PRINT || !this->nozzle_process_fits_size(preset, nozzle))
+            continue;
+        const auto *lh = preset.config.option<ConfigOptionFloat>("layer_height");
+        out.push_back({ preset.name, lh != nullptr ? lh->value : 0., preset.is_system });
+    }
+    return out;
+}
+
+std::string PresetBundle::nozzle_size_default_process(double nozzle) const
+{
+    const Preset &printer = this->printers.get_edited_preset();
+    const auto   *nd      = printer.config.option<ConfigOptionFloats>("nozzle_diameter");
+    const Preset *variant = system_printer_variant_of_size(this->printers, printer.config.opt_string("printer_model"),
+                                                           nd != nullptr ? nd->values.size() : 0, nozzle);
+    if (variant == nullptr)
+        return std::string();
+    const auto *name = variant->config.option<ConfigOptionString>("default_print_profile");
+    return name != nullptr ? name->value : std::string();
+}
+
+bool PresetBundle::replace_incompatible_plate_process()
+{
+    if (m_tool_view.extruder >= 0 || this->prints.get_selected_idx() == size_t(-1))
+        return false;
+    // Only where this project's sizes made the mix (an H2D 0.4 preset carrying a 0.8 and a 0.2): other printers keep today's handling.
+    const double nozzle = this->plate_process_nozzle();
+    if (!(nozzle > 0.))
+        return false;
+    const Preset &selected = this->prints.get_selected_preset();
+    if (selected.is_default)
+        return false;
+    // Made for the finest nozzle, or for no particular size: it stays.
+    const double made_for = process_nozzle_claim(selected, this->prints, this->printers);
+    if (!(made_for > 0.) || std::abs(made_for - nozzle) < EPSILON || this->nozzle_process_fits_size(selected, nozzle))
+        return false;
+    // The layer height the project had (its edited value, else the preset's).
+    const auto       *lh       = this->prints.get_edited_preset().config.option<ConfigOptionFloat>("layer_height");
+    const std::string old_name = selected.name;
+    const std::string new_name = choose_process_replacement(this->nozzle_process_replacement_candidates(nozzle), lh != nullptr ? lh->value : 0.,
+                                                            this->nozzle_size_default_process(nozzle));
+    if (new_name.empty() || new_name == old_name || !this->prints.select_preset_by_name(new_name, true))
+        return false;
+    BOOST_LOG_TRIVIAL(info) << "mixed nozzle plate: Plate process '" << old_name << "' was made for a " << made_for << " mm nozzle, replaced by '"
+                            << new_name << "' for the " << nozzle << " mm nozzle (the project's changes to it dropped)";
+    m_process_replacements.push_back({ -1, old_name, new_name, made_for, nozzle });
+    this->update_compatible(PresetSelectCompatibleType::Never);
+    return true;
+}
+
+std::vector<PresetBundle::ProcessReplacement> PresetBundle::take_process_replacements()
+{
+    std::vector<ProcessReplacement> out;
+    out.swap(m_process_replacements);
+    return out;
+}
+
 void PresetBundle::apply_tool_view_compatibility()
 {
-    if (m_tool_view.extruder < 0)
+    if (m_tool_view.extruder < 0) {
+        // Owner report 2026-12-01 (H2D 0.8 + 0.2 on the 0.4 printer preset): the Plate's process list offered the 0.4 processes.
+        // With several nozzle sizes the Plate's layer height is the finest nozzle's base layer and each bigger nozzle takes its
+        // own process (auto-picked or chosen on its chip), so the Plate lists what fits the finest nozzle. The selected
+        // process stays listed; nothing is reselected here.
+        const double nozzle = this->plate_process_nozzle();
+        if (!(nozzle > 0.))
+            return;
+        const Preset     &selected = this->prints.get_selected_preset();
+        std::vector<char> fits;
+        for (const Preset &preset : this->prints.get_presets())
+            fits.push_back(preset.is_default ? (preset.is_compatible ? 1 : 0) :
+                           &preset == &selected ? (preset.is_compatible || nozzle_process_fits_size(preset, nozzle) ? 1 : 0) :
+                                                  (nozzle_process_fits_size(preset, nozzle) ? 1 : 0));
+        size_t i = 0;
+        for (const Preset &preset : this->prints.get_presets())
+            const_cast<Preset &>(preset).is_compatible = fits[i++] != 0;
+        this->prints.get_edited_preset().is_compatible = selected.is_compatible;
         return;
+    }
     // P9: by the shown tool's size (an extruder's or a rack slot's), worked out once.
     const NozzleToolRef ref = this->nozzle_tool_ref(size_t(m_tool_view.extruder));
     std::vector<char> fits;
@@ -7379,6 +7538,11 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
     // Per-nozzle process P8: while the Process tab shows a tool's profile (often cut for another nozzle size than the
     // printer preset's), it stays selected; a printer switch ends the view before it gets here.
     if (m_tool_view.extruder >= 0)
+        select_other_print_if_incompatible = PresetSelectCompatibleType::Never;
+    // Owner report 2026-12-01: likewise the finest nozzle's process on the Plate of a mixed-size project (H2D 0.4 preset carrying a
+    // 0.8 and a 0.2): the printer preset is cut for another size, but the Plate lists and keeps it (apply_tool_view_compatibility).
+    else if (const double finest = this->plate_process_nozzle();
+             finest > 0. && this->prints.get_selected_idx() != size_t(-1) && nozzle_process_fits_size(this->prints.get_selected_preset(), finest))
         select_other_print_if_incompatible = PresetSelectCompatibleType::Never;
     // ... and its process list keeps offering what fits the tool, whichever way this returns.
     struct ToolViewCompatibility

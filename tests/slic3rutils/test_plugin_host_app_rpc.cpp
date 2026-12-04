@@ -488,8 +488,9 @@ TEST_CASE("Host app RPC: a hosted plugin reads the model and presets as in-proce
     CHECK(field(msg, "slots") == std::to_string(bundle.filament_presets.size()));
     CHECK(field(msg, "bundle_id") == "''/False");
     CHECK(field(msg, "label") == bundle.printers.get_edited_preset().label(false));
-    // Writes stay refused, with the same text as in-process.
-    CHECK(field(msg, "write").find("is not available in this Edge build") != std::string::npos);
+    // Preset writes reach EdgeSlicer's checks (PluginPresetWriteApi); with no window they are refused.
+    CHECK(field(msg, "write").find("PermissionError:") == 0);
+    CHECK(field(msg, "write").find("no window") != std::string::npos);
     // The plater needs EdgeSlicer's window; the test process has none.
     CHECK(field(msg, "plater").find("no window") != std::string::npos);
     // EdgeSlicer's own refusal reaches the plugin as a RuntimeError with its text (no GUI here).

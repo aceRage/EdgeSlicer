@@ -1692,6 +1692,21 @@ void Print::update_shrinkage_compensation(size_t num_extruders)
     for (const ModelObject *model_object : m_model.objects) {
         if (std::none_of(model_object->instances.begin(), model_object->instances.end(), [](const ModelInstance *mi) { return mi->is_printable(); }))
             continue;
+        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_filaments);
+        if (PrintObject::has_support_material(object_config)) {
+            append_support_extruders(object_config, (unsigned int)num_filaments, extruders);
+            // Support groups: a filament only a group's interface prints with is used too.
+            append(extruders, PrintObject::support_group_interface_extruders(*model_object, object_config.support_interface_filament.value,
+                                                                             (unsigned int)num_filaments));
+        } else if (PrintObject::has_support_addons(object_config) && object_config.support_filament != 0) {
+            // Stabilizers or fins without supports print with the support filament; 0 follows the object.
+            unsigned int i = (unsigned int)object_config.support_filament - 1;
+            extruders.emplace_back((i >= num_filaments) ? 0 : i);
+        }
+        // Orca #18065: painted all over, the object prints only its painted filaments, not its own one.
+        // A painted mixed slot is expanded to its physical components below, with the rest.
+        if (this->append_painted_everywhere_extruders(object_config, *model_object, extruders))
+            continue;
         std::vector<const ModelVolume*> modifiers;
         std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_modifier(); });
         for (const ModelVolume *part : model_object->volumes) {
@@ -1707,14 +1722,6 @@ void Print::update_shrinkage_compensation(size_t num_extruders)
             }
         }
         append_model_object_extruders(*model_object, extruders);
-        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_filaments);
-        if (PrintObject::has_support_material(object_config))
-            append_support_extruders(object_config, (unsigned int)num_filaments, extruders);
-        else if (PrintObject::has_support_addons(object_config) && object_config.support_filament != 0) {
-            // Stabilizers or fins without supports print with the support filament; 0 follows the object.
-            unsigned int i = (unsigned int)object_config.support_filament - 1;
-            extruders.emplace_back((i >= num_filaments) ? 0 : i);
-        }
     }
     this->append_tool_change_extruders(extruders);
     // A mixed slot prints with its physical components.
@@ -1958,6 +1965,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             incoming_types->values = m_config.filament_volume_type.values;
         else
             m_filament_volume_type_input = incoming_types->values;
+    }
+
+    // Mixed nozzle sizes (owner hand test 2026-12-02): when only bigger nozzles print on the bed, the first layer is sized
+    // for them, here, so slicing, brim, skirt, the prime tower and the G-code all read one value. Runs after the filament
+    // map is final; the model decides it, so a moved or repainted part changes it and invalidates like any edit.
+    m_mixed_bed_first_layer = mixed_plate_bed_first_layer(model, new_full_config);
+    if (m_mixed_bed_first_layer.raised()) {
+        new_full_config.option<ConfigOptionFloat>("initial_layer_print_height", true)->value = m_mixed_bed_first_layer.height;
+        BOOST_LOG_TRIVIAL(info) << "[adaptive_merge] first layer " << m_mixed_bed_first_layer.original << " -> "
+                                << m_mixed_bed_first_layer.height << " mm: only nozzles of " << m_mixed_bed_first_layer.nozzle_diameter
+                                << " mm and up print on the bed";
     }
 
     // Find modified keys of the various configs. Resolve overrides extruder retract values by filament profiles.

@@ -402,10 +402,11 @@ TEST_CASE("ALM tower: H2D 0.2 / 0.4 - no merged ladder off the rack, the tower a
         // The layer height, or Bambu's 0.2 mm bridge flow (purge and ramming rows over a sparse band), as on main.
         CHECK((std::abs(e.height - 0.1) < 1e-6 || std::abs(e.height - 0.2) < 1e-6));
     }
-    // So the mixed-diameter tower warning stays there: a 0.8 at 0.1 mm is below its 0.16 mm minimum.
+    // A 0.2 + 0.8 plate with both on the bed gives the 0.8 a bed slab, so the tower runs in slabs there too (owner
+    // 2026-12-02, option B) and the mixed-diameter tower warning goes.
     DynamicPrintConfig cfg = h2d_mixed();
     cfg.set_deserialize_strict({ { "nozzle_diameter", "0.2,0.8" } });
-    CHECK(tower_height_warnings(cfg).size() == 1);
+    CHECK(tower_height_warnings(cfg).empty());
 }
 
 TEST_CASE("ALM tower: H3C 0.4 PLA + 0.8 PETG - contact layers on a merged tower", "[ALMTower][PrintGCode]")

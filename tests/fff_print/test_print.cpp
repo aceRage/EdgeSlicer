@@ -3341,6 +3341,8 @@ namespace {
 DynamicPrintConfig prime_tower_config(std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> extra = {})
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // Edge: laid out with Orca's old flush_multiplier default (0.3; 1.0 since the per-printer multiplier).
+    config.set_key_value("flush_multiplier", new ConfigOptionFloat(0.3));
     config.set_num_extruders(2);
     config.set_num_filaments(2);
     config.set_deserialize_strict({

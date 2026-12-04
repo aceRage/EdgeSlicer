@@ -241,7 +241,27 @@ TEST_CASE("support_groups: the object is untouched when no part asks for a solub
     CHECK(! PrintObject::support_groups_want_soluble(*model.objects.front()));
 }
 
-TEST_CASE("support_groups: group data on a modifier or an enforcer is ignored", "[SupportGroups]")
+// Modifier support groups (tests/design_modifier_support_groups.md). Until 2026-12-03 this case
+// asserted that group data on a modifier is ignored outright. That is exactly what the feature
+// changes, so the case is now three: an UNLABELLED modifier's stray support keys stay inert (D8 -
+// the opt-in rule that keeps every existing project's output where it is), an enforcer never
+// carries a group whatever its label, and a LABELLED modifier makes a group of its own whose top Z
+// distance is pinned to the object's (D1(a)) and which never trips the parts-only soluble rule.
+namespace {
+ModelVolume* add_modifier(ModelObject &object, double dx, double dy, double dz, const char *label,
+                          std::initializer_list<std::pair<const char*, ConfigOption*>> values)
+{
+    ModelVolume *modifier = object.add_volume(cube_at(dx, dy, dz));
+    modifier->set_type(ModelVolumeType::PARAMETER_MODIFIER);
+    for (const auto &kv : values)
+        modifier->config.set_key_value(kv.first, kv.second);
+    if (label != nullptr)
+        modifier->config.set_key_value("support_group", new ConfigOptionString(label));
+    return modifier;
+}
+} // namespace
+
+TEST_CASE("support_groups: an unlabelled modifier's support keys are ignored (D8)", "[SupportGroups][modifier_groups]")
 {
     Slic3r::Print print;
     Slic3r::Model model;
@@ -249,29 +269,215 @@ TEST_CASE("support_groups: group data on a modifier or an enforcer is ignored", 
                         {{"enable_support", "1"}, {"support_interface_top_layers", "2"},
                          {"support_top_z_distance", "0.2"}},
                         [](ModelObject &object) {
-                            ModelVolume *modifier = object.add_volume(cube_at(0., 25., 0.));
-                            modifier->set_type(ModelVolumeType::PARAMETER_MODIFIER);
-                            modifier->config.set_key_value("support_interface_top_layers",
-                                                           new ConfigOptionInt(9));
-                            modifier->config.set_key_value("support_top_z_distance",
-                                                           new ConfigOptionFloat(0.));
-                            modifier->config.set_key_value("support_group",
-                                                           new ConfigOptionString("ignore me"));
-
-                            ModelVolume *enforcer = object.add_volume(cube_at(0., -25., 0.));
-                            enforcer->set_type(ModelVolumeType::SUPPORT_ENFORCER);
-                            enforcer->config.set_key_value("support_group",
-                                                           new ConfigOptionString("nor me"));
+                            // Keys picked up through "Add settings", no label: inert as before.
+                            add_modifier(object, 0., 0., 0., nullptr,
+                                         {{"support_interface_top_layers", new ConfigOptionInt(9)},
+                                          {"support_top_z_distance", new ConfigOptionFloat(0.)},
+                                          {"support_interface_filament", new ConfigOptionInt(2)}});
                         });
 
     auto groups = first_object(print).support_groups();
-    // Only is_model_part() volumes take part, so neither the modifier nor the enforcer splits a
-    // group - and neither can trip the soluble rule.
     REQUIRE(groups.size() == 1);
     CHECK(groups[0].volumes.size() == 2);
+    CHECK(groups[0].modifier_volumes.empty());
     CHECK(groups[0].name.empty());
+    CHECK(! first_object(print).has_support_group_interface_filament());
     CHECK(! PrintObject::support_groups_want_soluble(*model.objects.front()));
     CHECK_THAT(first_object(print).config().support_top_z_distance.value, WithinAbs(0.2, 1e-9));
+}
+
+TEST_CASE("support_groups: an enforcer never carries a group, label or not", "[SupportGroups][modifier_groups]")
+{
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_two_part_print(print, model,
+                        {{"enable_support", "1"}, {"support_interface_top_layers", "2"}},
+                        [](ModelObject &object) {
+                            ModelVolume *enforcer = object.add_volume(cube_at(0., -25., 0.));
+                            enforcer->set_type(ModelVolumeType::SUPPORT_ENFORCER);
+                            enforcer->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(9));
+                            enforcer->config.set_key_value("support_group", new ConfigOptionString("nor me"));
+                            ModelVolume *blocker = object.add_volume(cube_at(0., 25., 0.));
+                            blocker->set_type(ModelVolumeType::SUPPORT_BLOCKER);
+                            blocker->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(9));
+                            blocker->config.set_key_value("support_group", new ConfigOptionString("nor me"));
+                        });
+
+    auto groups = first_object(print).support_groups();
+    REQUIRE(groups.size() == 1);
+    CHECK(groups[0].volumes.size() == 2);
+    CHECK(groups[0].modifier_volumes.empty());
+}
+
+TEST_CASE("support_groups: a labelled modifier makes a group of its own at the object's gap",
+          "[SupportGroups][modifier_groups]")
+{
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_two_part_print(print, model,
+                        {{"enable_support", "1"}, {"support_interface_top_layers", "2"},
+                         {"support_top_z_distance", "0.2"}},
+                        [](ModelObject &object) {
+                            add_modifier(object, 0., 0., 0., "PETG here",
+                                         {{"support_interface_top_layers", new ConfigOptionInt(9)},
+                                          {"support_top_z_distance", new ConfigOptionFloat(0.)}});
+                        });
+
+    const PrintObject &obj = first_object(print);
+    auto groups = obj.support_groups();
+    REQUIRE(groups.size() == 2);
+    // Both parts stay in the default group; the modifier is the second group's only member.
+    CHECK(groups[0].volumes.size() == 2);
+    CHECK(groups[0].modifier_volumes.empty());
+    CHECK(groups[1].name == "PETG here");
+    CHECK(groups[1].volumes.empty());
+    REQUIRE(groups[1].modifier_volumes.size() == 1);
+    CHECK(groups[1].modifier_volumes[0] == obj.model_object()->volumes[2]);
+    CHECK(groups[1].config.support_interface_top_layers.value == 9);
+    // D1(a): the modifier asked for 0 mm, but a modifier group prints at the object's gap, and it
+    // never makes the object soluble (that rule stays parts-only).
+    CHECK_THAT(groups[1].config.support_top_z_distance.value, WithinAbs(0.2, 1e-9));
+    CHECK_THAT(obj.config().support_top_z_distance.value, WithinAbs(0.2, 1e-9));
+    CHECK(! PrintObject::support_groups_want_soluble(*model.objects.front()));
+    CHECK(obj.support_group_soluble_name().empty());
+}
+
+TEST_CASE("support_groups: a labelled modifier asking only for a 0 mm gap collapses into the default group",
+          "[SupportGroups][modifier_groups]")
+{
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_two_part_print(print, model,
+                        {{"enable_support", "1"}, {"support_top_z_distance", "0.2"}},
+                        [](ModelObject &object) {
+                            add_modifier(object, 0., 0., 0., "gap only",
+                                         {{"support_top_z_distance", new ConfigOptionFloat(0.)}});
+                        });
+    // With the gap pinned there is nothing left that differs, so K stays 1: today's path.
+    auto groups = first_object(print).support_groups();
+    REQUIRE(groups.size() == 1);
+    CHECK(groups[0].modifier_volumes.size() == 1);
+}
+
+TEST_CASE("support_groups: a modifier group's interface filament is pinned like a part group's",
+          "[SupportGroups][modifier_groups]")
+{
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_two_part_print(print, model,
+                        {{"enable_support", "1"}, {"support_interface_filament", "0"},
+                         {"nozzle_diameter", "0.4,0.4"}, {"filament_diameter", "1.75,1.75"},
+                         {"filament_type", "PLA;PETG"}, {"filament_soluble", "0,0"}},
+                        [](ModelObject &object) {
+                            add_modifier(object, 25., 0., 0., "PETG",
+                                         {{"support_interface_filament", new ConfigOptionInt(2)}});
+                        });
+    const PrintObject &obj = first_object(print);
+    CHECK(obj.has_support_group_interface_filament());
+    CHECK(obj.support_group_interface_extruders() == std::vector<unsigned int>{ 1u });
+}
+
+// Design risk 2 (verify first): Print::append_support_extruders() reads the OBJECT's config only,
+// so a filament that only a group's interface prints with never reached Print::extruders() - the
+// list the tower footprint estimate, the multi-filament checks and the filament map read. That
+// was a hole for part groups already; the owner's case (PETG used nowhere else) hits it at once.
+TEST_CASE("support_groups: a filament only a group's interface uses is a used filament",
+          "[SupportGroups][modifier_groups]")
+{
+    auto used = [](bool on_modifier) {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_two_part_print(print, model,
+                            {{"enable_support", "1"}, {"support_interface_filament", "0"},
+                             {"nozzle_diameter", "0.4,0.4"}, {"filament_diameter", "1.75,1.75"},
+                             {"filament_type", "PLA;PETG"}, {"filament_soluble", "0,0"}},
+                            [on_modifier](ModelObject &object) {
+                                if (on_modifier) {
+                                    add_modifier(object, 25., 0., 0., "PETG",
+                                                 {{"support_interface_filament", new ConfigOptionInt(2)}});
+                                } else {
+                                    object.volumes[1]->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+                                    object.volumes[1]->config.set_key_value("support_group", new ConfigOptionString("B"));
+                                }
+                            });
+        return print.extruders();
+    };
+    for (bool on_modifier : { false, true }) {
+        DYNAMIC_SECTION("group on a " << (on_modifier ? "modifier" : "part")) {
+            const std::vector<unsigned int> extruders = used(on_modifier);
+            CHECK(std::find(extruders.begin(), extruders.end(), 0u) != extruders.end());
+            CHECK(std::find(extruders.begin(), extruders.end(), 1u) != extruders.end());
+        }
+    }
+    // And with supports off it is not used at all.
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_two_part_print(print, model,
+                        {{"enable_support", "0"}, {"support_interface_filament", "0"},
+                         {"nozzle_diameter", "0.4,0.4"}, {"filament_diameter", "1.75,1.75"},
+                         {"filament_type", "PLA;PETG"}, {"filament_soluble", "0,0"}},
+                        [](ModelObject &object) {
+                            add_modifier(object, 25., 0., 0., "PETG",
+                                         {{"support_interface_filament", new ConfigOptionInt(2)}});
+                        });
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0u });
+}
+
+TEST_CASE("support_groups: a labelled modifier is not reported as having no effect",
+          "[SupportGroups][modifier_groups]")
+{
+    auto inert = [](const char *label) {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_two_part_print(print, model,
+                            {{"enable_support", "1"}, {"support_interface_top_layers", "2"}},
+                            [label](ModelObject &object) {
+                                ModelVolume *m = add_modifier(object, 0., 0., 5., label,
+                                                              {{"support_interface_top_layers", new ConfigOptionInt(5)}});
+                                m->name = "box";
+                            });
+        return first_object(print).modifiers_without_overrides();
+    };
+    // Support keys alone change no PrintRegion, so an unlabelled modifier is (still) inert ...
+    CHECK(inert(nullptr) == std::vector<std::string>{ "box" });
+    // ... and a labelled one acts on the support interface, which no region describes.
+    CHECK(inert("M").empty());
+}
+
+TEST_CASE("support_groups: editing or moving a group modifier invalidates the supports",
+          "[SupportGroups][modifier_groups]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_interface_top_layers", "2"}});
+    Slic3r::Print print;
+    Slic3r::Model model;
+    ModelObject *object = model.add_object();
+    object->add_volume(cube_at(0., 0., 0.));
+    add_modifier(*object, 0., 0., 5., "M", {{"support_interface_top_layers", new ConfigOptionInt(5)}});
+    object->add_instance();
+    object->ensure_on_bed();
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+    REQUIRE(first_object(print).is_step_done(posSupportMaterial));
+
+    SECTION("editing the modifier's group values re-runs the support step only") {
+        model.objects.front()->volumes[1]->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(4));
+        print.apply(model, config);
+        CHECK(first_object(print).is_step_done(posSlice));
+        CHECK(! first_object(print).is_step_done(posSupportMaterial));
+    }
+    SECTION("removing the label re-runs the support step") {
+        model.objects.front()->volumes[1]->config.erase("support_group");
+        print.apply(model, config);
+        CHECK(! first_object(print).is_step_done(posSupportMaterial));
+    }
+    SECTION("moving the modifier re-slices") {
+        model.objects.front()->volumes[1]->translate(Vec3d(2., 0., 0.));
+        print.apply(model, config);
+        CHECK(! first_object(print).is_step_done(posSupportMaterial));
+    }
 }
 
 TEST_CASE("support_group is defined but belongs to no static config class", "[SupportGroups]")

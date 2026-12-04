@@ -10,6 +10,7 @@
 #include "Geometry.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
+#include "LocalesUtils.hpp"
 #include "MixedFilament.hpp"
 #include "MixedSublayer.hpp"
 #include "MutablePolygon.hpp"
@@ -474,6 +475,25 @@ void PrintObject::make_perimeters()
     // print through a single nozzle diameter returns at the gate and leaves every region without patches.
     this->compute_adaptive_merge_groups();
     m_print->throw_if_canceled();
+    // Mixed first slab, review S5: the planner's own word on a bed region left at a first layer too thin for its nozzle.
+    // Print::validate() estimates the same before slicing; only what it did not warn about is added here.
+    if (m_print->mixed_bed_first_layer().thin_nozzle <= 0.)
+        for (const auto &[filament, nozzle] : m_bed_slab_thin_first_layers)
+            // TRN %1% object name, %2% filament number, %3% first layer height, %4% nozzle size (mm).
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("Object %1%: filament %2% prints the %3% mm first layer with a %4% mm nozzle, which is too thin "
+                                    "for that nozzle to stick well. No first slab fits there: the part is one layer high on the bed, "
+                                    "or thinner than that nozzle prints."),
+                               this->model_object()->name, filament, float_to_string_decimal_point(m_layers.front()->height),
+                               float_to_string_decimal_point(nozzle)));
+    // Review S6 (lead decision): a part that starts inside another nozzle's bed slab, above the bed, loses its lowest layers
+    // to the slab.
+    for (const unsigned int filament : m_bed_slab_covered_filaments)
+        // TRN %1% object name, %2% filament number.
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            Slic3r::format(_u8L("Object %1%: filament %2% starts just above the bed, inside the first slab of a larger nozzle. Its "
+                                "lowest layers there are printed by that slab. Start the part on the bed or above the slab."),
+                           this->model_object()->name, filament));
     // Mixed color sublayer P3 (D9): Ratio rows split the band heights the merge just chose.
     const MixedRatioMergeStats merge_stats = this->adapt_local_z_ratio_plan_to_merge_bands();
     if (merge_stats.whole_bands > 0)
@@ -751,6 +771,15 @@ void PrintObject::prepare_infill()
     } // for each layer
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 
+    // Mixed first slab: a bed slab is the object's first layer printed thicker, so it fills like layer 0 - all of it the
+    // bottom surface (pattern, flow and speed), not the internal solid or sparse infill its top layer would type it as.
+    for (Layer *layer : m_layers)
+        for (LayerRegion *layerm : layer->m_regions)
+            if (layerm->bed_slab())
+                for (Surface &surface : layerm->fill_surfaces.surfaces)
+                    if (surface.surface_type != stInternalVoid)
+                        surface.surface_type = stBottom;
+
     det_dump_surfaces(*this, "3_prepare_infill_surfaces");
     this->set_done(posPrepareInfill);
 }
@@ -806,6 +835,15 @@ void PrintObject::warn_if_first_layer_prints_nothing(const PrintObject &layers_s
         return;
     const Layer *first = layers_src.layers().front();
     if (first->lslices.empty() || first->has_extrusions())
+        return;
+    // Mixed first slab: the first layer is empty on purpose, its bed contact prints on the slab's top layer, which reaches
+    // down to the bed (the same test as GCode's empty first layer check). Owner hand test 2026-12-03: the warning named a
+    // 14 mm contact "too narrow" for a 0.82 mm wall.
+    if (layers_src.bed_slab_allowed() &&
+        std::any_of(first->regions().begin(), first->regions().end(), [](const LayerRegion *layerm) {
+            return std::any_of(layerm->adaptive_merge_patches.begin(), layerm->adaptive_merge_patches.end(),
+                               [](const AdaptiveMergePatch &patch) { return patch.bottom_idx == 0 && ! patch.area().empty(); });
+        }))
         return;
 
     // Contact width: the narrowest inward offset that erases the whole first-layer footprint.
@@ -1294,10 +1332,24 @@ void PrintObject::generate_support_material()
         // the object (chameleon_assign_support_interfaces, Print.cpp) - say so where the user can
         // see it. This is the only place it CAN be said: that pass runs after every object step
         // has finished, and active_step_add_warning needs a started step.
-        if (this->config().support_filament_matching.value && this->has_support_group_interface_filament())
-            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                _u8L("Support filament matching is off for this object because one of its support groups picks its own interface filament."),
-                PrintStateBase::SlicingSupportGroupChameleonOff);
+        // Modifier support groups, D10: flush into support stands down for the same reason
+        // (WipingExtrusions::is_support_overriddable, ToolOrdering.cpp), so say that too.
+        if (this->has_support_group_interface_filament()) {
+            const bool matching = this->config().support_filament_matching.value;
+            const bool flush    = this->config().flush_into_support.value;
+            if (matching && flush)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Support filament matching and flush into support are off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+            else if (matching)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Support filament matching is off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+            else if (flush)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    _u8L("Flush into support is off for this object because one of its support groups picks its own interface filament."),
+                    PrintStateBase::SlicingSupportGroupChameleonOff);
+        }
         // Ultra (support groups, plan Stage 4b): a classic tree decides how many roof layers it
         // builds while it propagates influence areas (TreeSupport::draw_circles), object-wide - the
         // roof geometry exists before anything knows about groups. A group's interface pattern,
@@ -4938,7 +4990,7 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
     std::vector<SupportGroup> groups;
     // Group 0 is always the default group, even when no part resolves to it, so downstream code
     // can address it unconditionally.
-    groups.push_back(SupportGroup{ std::string(), m_config, {}, {} });
+    groups.push_back(SupportGroup{ std::string(), m_config, {}, {}, {} });
 
     const ModelObject *object = this->model_object();
     if (object == nullptr)
@@ -4946,9 +4998,11 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
 
     const std::vector<std::string> &keys = Slic3r::part_support_keys();
     for (const ModelVolume *volume : object->volumes) {
-        // Only real parts carry a group: a modifier or an enforcer / blocker never does.
-        if (volume == nullptr || ! volume->is_model_part())
+        // Real parts carry a group, and so does a plain modifier with a support_group label
+        // (modifier support groups, D8). An enforcer / blocker / negative volume never does.
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
+        const bool is_modifier = ! volume->is_model_part();
 
         PrintObjectConfig cfg = m_config;
         const DynamicPrintConfig &vol_cfg = volume->config.get();
@@ -4956,6 +5010,13 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
             if (const ConfigOption *opt = vol_cfg.option(key); opt != nullptr)
                 if (ConfigOption *mine = cfg.option(key, false); mine != nullptr)
                     mine->set(opt);
+        // Modifier support groups, D1(a): a modifier group never changes the object's top Z
+        // distance. The gap is object-wide (see object_config_from_model_object), and a group
+        // asking for 0 mm over a modifier's patch would otherwise force 0 mm on the whole object
+        // or - pinned here - be a state no per-group code was checked against. So the modifier
+        // group prints at the object's gap; support_groups_want_soluble() stays parts-only.
+        if (is_modifier)
+            cfg.support_top_z_distance.value = m_config.support_top_z_distance.value;
 
         std::string name;
         if (const ConfigOption *opt = vol_cfg.option("support_group"); opt != nullptr)
@@ -4971,10 +5032,10 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
                 break;
             }
         if (found == size_t(-1)) {
-            groups.push_back(SupportGroup{ name, cfg, {}, {} });
+            groups.push_back(SupportGroup{ name, cfg, {}, {}, {} });
             found = groups.size() - 1;
         }
-        groups[found].volumes.push_back(volume);
+        (is_modifier ? groups[found].modifier_volumes : groups[found].volumes).push_back(volume);
         // The group's name is the first non-empty one seen among its members (3.4 step 3), the
         // default group included: two differently named parts whose values both match the
         // object's collapse into group 0 and it takes the first of their names.
@@ -5024,7 +5085,7 @@ bool PrintObject::has_support_group_interface_layer_override() const
     const int object_top    = m_config.support_interface_top_layers.value;
     const int object_bottom = resolved_bottom(m_config.support_interface_bottom_layers.value, object_top);
     for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         int top = object_top;
         if (const ConfigOption *opt = volume->config.option("support_interface_top_layers"); opt != nullptr)
@@ -5103,7 +5164,7 @@ std::vector<int> PrintObject::support_group_unresolvable_interface_filaments() c
     // exactly the case 2c's hardware pass left for this stage to report.
     const int num_filaments = int(m_print->config().filament_diameter.size());
     for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         if (const ConfigOption *opt = volume->config.option("support_interface_filament"); opt != nullptr)
             if (int slot = opt->getInt(); slot > num_filaments)
@@ -5115,20 +5176,35 @@ std::vector<int> PrintObject::support_group_unresolvable_interface_filaments() c
 
 std::vector<unsigned int> PrintObject::support_group_interface_extruders() const
 {
-    std::vector<unsigned int> out;
     const ModelObject *object = this->model_object();
     if (object == nullptr)
-        return out;
-    const int object_filament = m_config.support_interface_filament.value;
-    for (const ModelVolume *volume : object->volumes) {
-        if (volume == nullptr || ! volume->is_model_part())
+        return {};
+    return support_group_interface_extruders(*object, m_config.support_interface_filament.value);
+}
+
+std::vector<unsigned int> PrintObject::support_group_interface_extruders(const ModelObject &object, int object_interface_filament,
+                                                                         unsigned int num_filaments)
+{
+    std::vector<unsigned int> out;
+    for (const ModelVolume *volume : object.volumes) {
+        if (volume == nullptr || ! volume_carries_support_group(*volume))
             continue;
         if (const ConfigOption *opt = volume->config.option("support_interface_filament"); opt != nullptr)
-            if (int slot = opt->getInt(); slot != 0 && slot != object_filament)
+            if (int slot = opt->getInt(); slot != 0 && slot != object_interface_filament && unsigned(slot) <= num_filaments)
                 out.push_back(unsigned(slot - 1));
     }
     sort_remove_duplicates(out);
     return out;
+}
+
+bool PrintObject::volume_carries_support_group(const ModelVolume &volume)
+{
+    if (volume.is_model_part())
+        return true;
+    if (! volume.is_modifier())
+        return false;
+    const auto *label = dynamic_cast<const ConfigOptionString*>(volume.config.option("support_group"));
+    return label != nullptr && ! label->value.empty();
 }
 
 const std::string                                                    key_extruder { "extruder" };
@@ -5180,6 +5256,10 @@ std::vector<std::string> PrintObject::modifiers_without_overrides() const
         return out;
     for (const ModelVolume *volume : this->model_object()->volumes) {
         if (volume == nullptr || ! volume->is_modifier())
+            continue;
+        // Modifier support groups: a labelled modifier acts on the support interface, which no
+        // PrintRegion describes, so "changes no settings" would be wrong for it.
+        if (volume_carries_support_group(*volume))
             continue;
         bool seen = false;     // got a region somewhere
         bool effective = false; // ... and at least one of them differs from its parent's
@@ -6866,7 +6946,10 @@ void PrintObject::combine_adaptive_infill()
 //   * The first object layer is never merged. Every merged ladder starts on layer 1, and layer 0 prints as
 //     sliced. Bambu anchors the first band on the bed and then needs per-filament first-layer temperatures,
 //     bed temperature, brim, skirt and the empty-first-layer check to follow a bed contact printed one or more
-//     layers up; none of that exists here, so the bed contact stays a plain first layer.
+//     layers up; none of that exists here, so the bed contact stays a plain first layer. Instead, when only the
+//     bigger nozzles print on the bed, Print::apply() raises the plate's first layer to suit them
+//     (mixed_plate_bed_first_layer(), owner hand test 2026-12-02), and the ladder above it starts on layer 1 as before.
+//     When the finest nozzle prints on the bed too, the first layer stays its height and Print::validate() warns.
 //
 // Id conventions, per the F3 precedent of PR #850: the filament ids in here are 1-based when handed to
 // nozzle_diameter_for_filament() (Edge-wide convention) and 0-based everywhere else.
@@ -6944,11 +7027,17 @@ static unsigned int adaptive_merge_region_filament(const Print &print, unsigned 
     return components.front().extruder;
 }
 
-void PrintObject::compute_adaptive_merge_groups()
+void PrintObject::compute_adaptive_merge_groups(std::vector<double> *bed_slab_nozzles)
 {
-    for (Layer *layer : m_layers)
-        for (LayerRegion *layerm : layer->regions())
-            layerm->adaptive_merge_patches.clear();
+    // Re-review R2: the probe (bed_slab_nozzles set) only reads the sliced layers.
+    if (bed_slab_nozzles == nullptr) {
+        for (Layer *layer : m_layers)
+            for (LayerRegion *layerm : layer->regions())
+                layerm->adaptive_merge_patches.clear();
+        m_bed_slab_thin_first_layers.clear();
+        m_bed_slab_covered_filaments.clear();
+        m_plate_bed_slab_nozzles_used = this->print()->plate_bed_slab_nozzles();
+    }
 
     // Only meaningful when different nozzle diameters are present. Plate-wide is the right gate:
     // a single-diameter plate never merges, even if one object could invent a finer reference.
@@ -7044,7 +7133,8 @@ void PrintObject::compute_adaptive_merge_groups()
     // Keep the previous slab's floor and the tail's top fixed. Borrow only enough steps from the
     // previous slab to make the tail printable, e.g. 0.5 + 0.1 becomes 0.4 + 0.2 for a 0.8 nozzle.
     // Callers try this only once growing a neighbour inside the preferred window has failed.
-    // A slab resting on the bed belongs to the first band, whose height is fixed; it never donates steps.
+    // A slab resting on the bed belongs to the first band and never donates steps. Its top can still grow: absorb()
+    // lifts it over a tail too thin to print on its own (a 0.5 mm part on a 0.8 prints one 0.5 slab).
     auto split_before_tail = [&](size_t bottom_idx, size_t previous_top_idx, size_t tail_top_idx,
                                  const AdaptiveLayerHeightRange &range, size_t &split_top_idx) {
         if (bottom_idx == 0 || bottom_idx >= previous_top_idx || previous_top_idx >= tail_top_idx)
@@ -7084,22 +7174,96 @@ void PrintObject::compute_adaptive_merge_groups()
         bool                     floating { false };
     };
     std::vector<PendingOrphan> pending_orphans;
-    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
-        const double nozzle = region_nozzles[region_id];
-        if (nozzle <= EPSILON)
-            continue;
-        const AdaptiveLayerHeightRange range = region_ranges[region_id];
-        size_t band_size = adaptive_layer_band_size(nozzle, min_nozzle, m_slicing_params.layer_height, range);
+    auto region_band_size = [&](size_t region_id) {
+        const double                   nozzle    = region_nozzles[region_id];
+        const AdaptiveLayerHeightRange range     = region_ranges[region_id];
+        size_t                         band_size = adaptive_layer_band_size(nozzle, min_nozzle, m_slicing_params.layer_height, range);
         // H3C fix (2026-11-06): a process chosen for this coarser nozzle sets its slab height (its own layer height in whole
         // base layers, in the same window) instead of the size ratio. The finest nozzle keeps printing the plate's layer height.
         if (nozzle > min_nozzle + EPSILON)
             band_size = nozzle_process_band_size(
                 nozzle_layer_height_for_filament(print_config, adaptive_merge_region_filament(*this->print(), (unsigned int) this->printing_region(region_id).config().wall_filament.value)),
                 band_size, m_slicing_params.layer_height, range.min_height, range.max_height);
+        return band_size;
+    };
+    // Owner go 2026-12-02: a nozzle that prints on layer 0 when that layer is too thin for it instead prints a bed slab
+    // of about half its diameter (adaptive_first_slab_top()), Bambu's first band anchored at the object base. "Too thin"
+    // and the slab height are read against what the nozzle can extrude (adaptive_layer_height_range()), not against the
+    // ladder window: a configured min layer height above the first layer is no reason to merge it. The slab never
+    // reaches above the region's own material from the bed up: a part shorter than the slab would grow to the slab
+    // height (a part thinner than the nozzle's minimum keeps its as-sliced first layer, and the warning). A region whose
+    // nozzle prints every layer as sliced (band size 1) has no slab.
+    auto region_first_slab_top = [&](size_t region_id, size_t band_size) -> size_t {
+        const double nozzle = region_nozzles[region_id];
+        if (nozzle <= EPSILON || band_size < 2 || ! this->bed_slab_allowed())
+            return 0;
+        size_t bed_run = 0;
+        while (bed_run < layer_count && ! m_layers[bed_run]->get_region(region_id)->raw_slices.empty())
+            ++ bed_run;
+        return bed_run > 1 ? adaptive_first_slab_top(std::vector<double>(layer_heights.begin(), layer_heights.begin() + bed_run),
+                                                     nozzle, adaptive_layer_height_range(nozzle)) : 0;
+    };
+    // Review S4: one nozzle keeps one ladder. Once any region of a nozzle prints a bed slab, every region of that nozzle
+    // (a shorter part on the bed, a part that starts above the bed) and its support (SupportMergePlan.cpp, which takes
+    // the slab over the whole stack the same way) continue the ladder above the nozzle's full slab. A nozzle without a
+    // bed slab keeps its ladder from layer 1, as before.
+    // Re-review R2: one ladder per nozzle for the whole plate. Print::process() collects the nozzles any object gives a
+    // bed slab (the probe below) before the first object plans, and every object without a raft takes the slab phase
+    // for those nozzles too, with its walls here and its support (SupportMergePlan.cpp) alike.
+    std::vector<std::pair<double, size_t>> nozzle_slab_tops;
+    auto add_slab_nozzle = [&](double nozzle) {
+        if (nozzle <= EPSILON || std::any_of(nozzle_slab_tops.begin(), nozzle_slab_tops.end(),
+                                             [nozzle](const std::pair<double, size_t> &v) { return std::abs(v.first - nozzle) < EPSILON; }))
+            return;
+        nozzle_slab_tops.emplace_back(nozzle, adaptive_first_slab_top(layer_heights, nozzle, adaptive_layer_height_range(nozzle)));
+    };
+    for (size_t region_id = 0; region_id < region_count; ++ region_id)
+        if (region_first_slab_top(region_id, region_band_size(region_id)) > 0)
+            add_slab_nozzle(region_nozzles[region_id]);
+    if (bed_slab_nozzles != nullptr) {
+        // Support set to a filament whose nozzle the first layer is too thin for slabs from the bed (D3).
+        if (this->bed_slab_allowed() && (m_config.enable_support.value || m_config.enforce_support_layers.value > 0) &&
+            m_config.support_filament.value > 0) {
+            const double nozzle = nozzle_diameter_for_filament(print_config, (unsigned int) m_config.support_filament.value);
+            if (nozzle > EPSILON && adaptive_first_slab_top(layer_heights, nozzle, adaptive_layer_height_range(nozzle)) > 0)
+                add_slab_nozzle(nozzle);
+        }
+        for (const auto &[nozzle, top] : nozzle_slab_tops)
+            if (top > 0)
+                bed_slab_nozzles->emplace_back(nozzle);
+        return;
+    }
+    if (this->bed_slab_allowed())
+        for (double nozzle : this->print()->plate_bed_slab_nozzles())
+            add_slab_nozzle(nozzle);
+    auto nozzle_slab_top = [&nozzle_slab_tops](double nozzle) -> size_t {
+        for (const auto &[n, top] : nozzle_slab_tops)
+            if (std::abs(n - nozzle) < EPSILON)
+                return top;
+        return 0;
+    };
+    for (size_t region_id = 0; region_id < region_count; ++ region_id) {
+        const double nozzle = region_nozzles[region_id];
+        if (nozzle <= EPSILON)
+            continue;
+        const AdaptiveLayerHeightRange range = region_ranges[region_id];
+        const size_t band_size = region_band_size(region_id);
 
         std::vector<unsigned char> has_material(layer_count, 0);
         for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
             has_material[layer_idx] = ! m_layers[layer_idx]->get_region(region_id)->raw_slices.empty();
+
+        // Review S5: a bed region whose first layer is too thin for its nozzle and that gets no bed slab (a one layer run
+        // from the bed, a band size of 1, a part thinner than the nozzle's minimum). make_perimeters() warns unless the
+        // plate's first layer check (Print::validate()) already does.
+        if (has_material[0] && this->bed_slab_allowed() &&
+            layer_heights[0] < adaptive_layer_height_range(nozzle).min_height - EPSILON &&
+            region_first_slab_top(region_id, band_size) == 0) {
+            const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
+            if (std::none_of(m_bed_slab_thin_first_layers.begin(), m_bed_slab_thin_first_layers.end(),
+                             [filament](const std::pair<unsigned int, double> &v) { return v.first == filament; }))
+                m_bed_slab_thin_first_layers.emplace_back(filament, nozzle);
+        }
 
         if (band_size < 2) {
             // This nozzle extrudes the slicing grid itself, so it prints every layer exactly as sliced.
@@ -7114,16 +7278,17 @@ void PrintObject::compute_adaptive_merge_groups()
         }
 
         // One diameter owns one ladder. Region/colour start layers do not create a new phase.
-        // Edge: the ladder starts on layer 1; layer 0 is the bed contact and prints as sliced (a fixed-grid
-        // event below), so no band is anchored at the object base and Bambu's first-band path never runs.
-        // The support merge plan (SupportMergePlan.cpp) builds its fixed ladders through the same helper, so a
-        // support slab only ever ends on a band top the walls of that nozzle use.
-        std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops);
+        // Edge: layer 0 is the bed contact and prints as sliced (a fixed-grid event below), and the ladder starts on
+        // layer 1, or above the nozzle's bed slab (region_first_slab_top(), nozzle_slab_tops above). The slab takes the
+        // first layer settings (LayerRegion::bed_slab()).
+        const size_t first_slab_top = region_first_slab_top(region_id, band_size);
+        std::vector<AdaptiveLayerBand> bands = build_adaptive_layer_ladder(layer_heights, band_size, range, band_tops, first_slab_top,
+                                                                           nozzle_slab_top(nozzle));
 
         std::vector<AdaptiveLayerBand> live_bands;
         std::vector<unsigned char>     covered(layer_count, 0);
         covered[0] = 1;
-        if (has_material[0])
+        if (has_material[0] && first_slab_top == 0)
             events.push_back({ region_id, nozzle, range, { 0, 0, layer_heights[0] }, 0, false });
         for (const AdaptiveLayerBand &band : bands) {
             AdaptiveLayerBand live = band;
@@ -7410,7 +7575,8 @@ void PrintObject::compute_adaptive_merge_groups()
                 // ceiling used when it was accepted; otherwise it is turned into an empty patch here.
                 if (height > event.nozzle + EPSILON)
                     continue;
-                if (height < event.range.min_height - EPSILON) {
+                // Review N6: the bed slab was sized against what the nozzle can extrude, not the ladder window.
+                if (height < (first_band ? adaptive_layer_height_range(event.nozzle).min_height : event.range.min_height) - EPSILON) {
                     thin_bottom_idx = bottom_idx;
                     break;
                 }
@@ -7679,10 +7845,23 @@ void PrintObject::compute_adaptive_merge_groups()
                 if (! region->adaptive_merge_patches.empty())
                     continue;
                 Surfaces kept;
-                for (const Surface &surface : region->slices.surfaces)
-                    for (ExPolygon &expolygon : diff_ex(ExPolygons{ surface.expolygon }, claim.area))
+                double   area_before = 0., area_after = 0.;
+                for (const Surface &surface : region->slices.surfaces) {
+                    area_before += surface.expolygon.area();
+                    for (ExPolygon &expolygon : diff_ex(ExPolygons{ surface.expolygon }, claim.area)) {
+                        area_after += expolygon.area();
                         kept.emplace_back(surface, std::move(expolygon));
+                    }
+                }
                 region->slices.set(std::move(kept));
+                // Review S6 (lead decision): Bambu's rule stays, the slab keeps the layer-0 outline and fills over a part
+                // that starts inside it above the bed. make_perimeters() names the object; more than 0.01 mm2 counts.
+                if (layer_idx > 0 && area_before - area_after > sqr(scaled<double>(0.1))) {
+                    const unsigned int filament = unsigned(std::max(0, this->printing_region(region_id).config().wall_filament.value));
+                    if (std::find(m_bed_slab_covered_filaments.begin(), m_bed_slab_covered_filaments.end(), filament) ==
+                        m_bed_slab_covered_filaments.end())
+                        m_bed_slab_covered_filaments.emplace_back(filament);
+                }
             }
 }
 

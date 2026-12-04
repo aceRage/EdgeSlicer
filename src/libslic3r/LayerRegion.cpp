@@ -110,7 +110,15 @@ Flow LayerRegion::flow(FlowRole role) const
 
 Flow LayerRegion::flow(FlowRole role, double layer_height) const
 {
-    return this->flow(role, layer_height, m_layer->id() == 0);
+    return this->flow(role, layer_height, m_layer->id() == 0 || this->bed_slab());
+}
+
+bool LayerRegion::bed_slab() const
+{
+    if (m_layer->id() == 0 || ! m_layer->object()->bed_slab_allowed())
+        return false;
+    return std::any_of(adaptive_merge_patches.begin(), adaptive_merge_patches.end(),
+                       [](const AdaptiveMergePatch &patch) { return patch.group_top && patch.bottom_idx == 0; });
 }
 
 Flow LayerRegion::flow(FlowRole role, double layer_height, bool use_initial_layer_width, ExtrusionRole fill_role) const
@@ -355,7 +363,10 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     if (this->layer()->upper_layer != NULL)
         g.upper_slices_same_region = &this->layer()->upper_layer->get_region(region_id)->slices;
 
-    g.layer_id              = (int)this->layer()->id();
+    // Mixed first slab: the bed slab is this object's first layer as far as walls go (first layer widths, one wall
+    // first layer, no overhang detection, brim-side wall order), even though it is extruded on a later layer.
+    const bool bed_slab     = merged_height > EPSILON && this->bed_slab();
+    g.layer_id              = bed_slab ? 0 : (int)this->layer()->id();
     g.ext_perimeter_flow    = this->flow(frExternalPerimeter, flow_height);
     // A merged overhang wall is the only extrusion filling its slab's Z span, so it needs the merged height like the
     // regular walls (BambuStudio v02.09.01.70 LayerRegion.cpp:194-198). Unmerged walls keep the bridge flow, whose
@@ -370,7 +381,8 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     if (lower_slices_override != nullptr) {
         lower_slices   = g.printable_slices(*lower_slices_override);
         g.lower_slices = &lower_slices;
-    } else if (this->layer()->lower_layer != nullptr) {
+    } else if (this->layer()->lower_layer != nullptr && ! bed_slab) {
+        // A bed slab rests on the bed, not on the layer below its group top.
         lower_slices   = g.printable_slices(this->layer()->lower_layer->lslices);
         g.lower_slices = &lower_slices;
     }
