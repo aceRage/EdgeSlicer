@@ -199,6 +199,9 @@ indexed_triangle_set paint_split_slab(const PaintSplitPlane& plane, const Boundi
 //                joins the piece, so a thin feature comes off solid, not as a stripped skin (shell_enclose).
 //   (1 was R7's Projected prism, removed in R7d after the owner's hand tests: its value is not reused.)
 enum class PaintSplitStyle : int { NearestSkin = 0, Shell = 2 };
+// R7d: the Shell leans its walls at least this much (percent, into the piece; below it Taper and its direction are
+// ignored), so a "straight" wall stays clean in a crease (PaintSplitField.cpp, ps_shell_cutter).
+constexpr double PaintSplitShellMinTaper = 6.;
 
 // R1 (design 8.2 E1, 8.3 S1/S2, D22, D23 a; PaintSplitField.cpp): the same field, sampled coarse to fine only
 // near its zero set, meshed by marching tetrahedra with exact roots, refined near the skin and smoothed with the

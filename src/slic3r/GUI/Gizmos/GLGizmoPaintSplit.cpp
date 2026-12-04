@@ -1225,7 +1225,7 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         cut_changed |= slider("##ps_shell_depth", m_desc.at("depth"), &m_shell_depth, 0.2f, 10.f, "%.1f mm", 0.1f,
                               _L("How thick the shell is, in mm: the piece's floor follows the painted skin this far inside it. Where the floor wraps the material behind it (a leg painted all round), that material comes with the piece."));
         cut_changed |= slider("##ps_shell_taper", m_desc.at("taper"), &m_shell_taper, 0.f, 100.f, "%.0f %%", 1.f,
-                              _L("Leans the walls from the paint line, as a share of the depth: the floor's edge moves this share of Depth sideways (100 % is 45 degrees; 50 % at 3 mm deep moves it 1.5 mm). 0 is straight walls."));
+                              _L("Leans the walls from the paint line, as a share of the depth: the floor's edge moves this share of Depth sideways (100 % is 45 degrees; 50 % at 3 mm deep moves it 1.5 mm). 0 is straight walls (in fact a 3-degree lean in, which keeps the cut clean where the region is fused into a neighbour)."));
         // R7d: which way the walls lean, beside the slider's label column.
         ImGui::AlignTextToFramePadding();
         m_imgui->text(_L("Lean"));

@@ -1363,6 +1363,14 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     sp.style                = PaintSplitStyle::NearestSkin;
     sp.dense                = false;
     sp.allow_complement     = false;
+    // R7d: never quite straight. At 0 % the wall is the two skins' bisector, which in a crease (a leg fused into a sack)
+    // runs along near-ties that rounding splits into frills and flaps (the owner's 0 % hand test; on his legs 0 % left
+    // 212 mm2 of crumbs on the cut, 6 % 15 mm2, 15 % 21 mm2). A 6 % lean (3.4 degrees, 0.18 mm at 3 mm deep) moves the
+    // wall off them and still looks straight.
+    if (sp.taper_pct < PaintSplitShellMinTaper) {
+        sp.taper_pct = PaintSplitShellMinTaper;
+        sp.taper_out = false;
+    }
     auto canceled = [&params]() { return params.cancel != nullptr && params.cancel->load(std::memory_order_relaxed); };
     const PsShellExtra plain; // the Shell's tie rule, no floors
     if (sp.depth <= 0. || !(params.shell_enclose > 0. && params.shell_enclose <= 1.))

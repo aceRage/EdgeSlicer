@@ -588,7 +588,8 @@ TEST_CASE("Paint split R7d: the shell's wall leans by Taper, in or out", "[Paint
         CHECK(m.loose.empty());
         CHECK(m.claims[0].shell_cores_filled == 0);
         const double lean = r7_plate_lean(m.pieces[0]);
-        const double want = (c.out ? 1. : -1.) * c.taper / 100.;
+        // (Below PaintSplitShellMinTaper the Shell leans in by that: 0 % is 3.4 degrees.)
+        const double want = c.taper < PaintSplitShellMinTaper ? -PaintSplitShellMinTaper / 100. : (c.out ? 1. : -1.) * c.taper / 100.;
         CAPTURE(c.taper, c.out, lean, want, m.piece_volume[0]);
         CHECK(std::abs(lean - want) < 0.06);
         // The volume: a frustum 3 mm deep from radius 8 at the paint line to 8 -/+ 3 taper at the floor.
