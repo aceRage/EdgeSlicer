@@ -2054,7 +2054,7 @@ SupportGeneratorLayersPtr support_group_fill_zero_gap(
     if (claims.size() != groups.size() || object_layer_zs.empty())
         return out;
     const coordf_t gap = object.config().support_top_z_distance.value;
-    const LayerPtrs &layers = object.layers();
+    const auto layers = object.layers();
     const size_t num_layers = std::min(layers.size(), object_layer_zs.size());
     // The interface already printed at a print_z, by any group: a slab never doubles it.
     std::map<coordf_t, Polygons> existing;
@@ -2087,7 +2087,7 @@ SupportGeneratorLayersPtr support_group_fill_zero_gap(
                 if (piece.empty())
                     continue;
                 // Only right under the part: the stretched grid cells of a contact stay where they are.
-                piece = intersection(piece, layers[k]->lslices);
+                piece = intersection(piece, to_polygons(layers[k]->lslices));
                 if (piece.empty())
                     continue;
                 for (size_t j = 0; j < k; ++ j) {
