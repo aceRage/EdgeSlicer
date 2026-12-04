@@ -811,6 +811,7 @@ TrustStore load_trust_store()
     read_decisions("localhost", store.localhost);
     read_decisions("imports", store.imports);
     read_decisions("links", store.links);
+    read_decisions("presets", store.presets);
     return store;
 }
 
@@ -885,6 +886,7 @@ bool save_trust_store(const TrustStore& store, std::string& error)
     nlohmann::json localhost = write_decisions(store.localhost);
     nlohmann::json imports   = write_decisions(store.imports);
     nlohmann::json links     = write_decisions(store.links);
+    nlohmann::json presets   = write_decisions(store.presets);
     const nlohmann::json root = {
         {"version", 1},
         {"publishers", std::move(publishers)},
@@ -894,6 +896,7 @@ bool save_trust_store(const TrustStore& store, std::string& error)
         {"localhost", std::move(localhost)},
         {"imports", std::move(imports)},
         {"links", std::move(links)},
+        {"presets", std::move(presets)},
     };
 
     if (!atomic_replace_file(path, root.dump(2) + "\n", error))
@@ -1098,6 +1101,7 @@ DecisionList network_list(NetworkScope scope)
     case NetworkScope::Localhost: return &TrustStore::localhost;
     case NetworkScope::Imports: return &TrustStore::imports;
     case NetworkScope::Links: return &TrustStore::links;
+    case NetworkScope::Presets: return &TrustStore::presets;
     case NetworkScope::Lan: break;
     }
     return &TrustStore::lan;
@@ -1125,6 +1129,7 @@ bool set_network_access(NetworkScope scope, const std::string& plugin_key, const
         error = scope == NetworkScope::Localhost ? "localhost decision requires a plugin_key" :
                 scope == NetworkScope::Imports   ? "import decision requires a plugin_key" :
                 scope == NetworkScope::Links     ? "link decision requires a plugin_key" :
+                scope == NetworkScope::Presets   ? "preset-change decision requires a plugin_key" :
                                                    "local-network decision requires a plugin_key";
         return false;
     }

@@ -51,6 +51,7 @@ add_executable(${_TEST_NAME}_tests
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_picker_pages.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_page_tabs.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_open_shim.cpp>
+    $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_preset_writes.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_lan_access.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_localhost_relay.cpp>
     $<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_plugin_config_ui.cpp>
@@ -74,6 +75,7 @@ add_executable(${_TEST_NAME}_tests
     home_tab_tests.cpp
     home_plugins_tests.cpp
     main_tabs_tests.cpp
+    tab_visibility_tests.cpp
     project_sessions_tests.cpp
     theme_pack_tests.cpp
     account_providers_tests.cpp

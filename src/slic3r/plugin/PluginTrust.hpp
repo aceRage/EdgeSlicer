@@ -66,6 +66,9 @@ struct TrustStore
     // Owner 2026-12-03 (open shim): "Always open links from this plugin", per plugin and version,
     // same shape ("links" in trust.json).
     std::vector<LanDecision>         links;
+    // Owner 2026-12-03 (preset writes): "Always for this plugin version" for changes to the edited
+    // process / filament / printer presets, same shape ("presets" in trust.json).
+    std::vector<LanDecision>         presets;
     bool                             user_file_corrupt{false};
 };
 
@@ -184,8 +187,10 @@ bool      clear_import_access(const std::string& plugin_key, std::string& error)
 
 // The per-plugin decisions share one implementation (Imports is not a network scope; it only
 // shares the storage shape; nor is Links, the http/https links a hosted plugin may open: Allowed
-// after "Always for this plugin", Denied after "Turn off link opening" on its card, Unknown asks).
-enum class NetworkScope { Lan, Localhost, Imports, Links };
+// after "Always for this plugin", Denied after "Turn off link opening" on its card, Unknown asks;
+// nor is Presets, changes to the edited presets: Allowed after "Always for this plugin version",
+// Denied after "Turn off preset changes" on its card, Unknown asks).
+enum class NetworkScope { Lan, Localhost, Imports, Links, Presets };
 LanAccess network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version);
 bool      set_network_access(NetworkScope scope, const std::string& plugin_key, const std::string& version, bool allowed, std::string& error);
 bool      clear_network_access(NetworkScope scope, const std::string& plugin_key, std::string& error);
