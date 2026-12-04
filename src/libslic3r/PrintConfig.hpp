@@ -2891,6 +2891,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Edge: the flush multiplier a project starts with on this printer (PresetBundle::resolve_flush_multiplier;
     // printer key, here for the same C1009 reason).
     ((ConfigOptionFloat,               printer_flush_multiplier))
+    // BBS: the printer flushes in Fast purge mode (A2L 0.4; printer key, here for the same C1009 reason).
+    ((ConfigOptionBool,                support_fast_purge_mode))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro
@@ -3424,6 +3426,13 @@ bool has_nozzle_rack(const PrintConfig &config);
 // and needs no flush. True when the printer sets the key, or for a single extruder with a rack
 // (extruder_max_nozzle_count > 1), which also covers projects saved before the key was read.
 bool hotend_as_extruder(const PrintConfig &config);
+// Bambu Studio purge mode (prime_volume_mode, a process setting in Edge) as a slice uses it: Fast only on a printer that
+// supports fast purging (support_fast_purge_mode, the A2L 0.4), Standard elsewhere. Saving is honoured where the Bambu
+// Lab prime rule is (WipeTower::bambu_prime_volume()).
+PrimeVolumeMode effective_prime_volume_mode(const PrintConfig &config);
+// The flush multiplier of a change on this extruder (0-based): flush_multiplier_fast in Fast purge mode, else the
+// printer's flush_multiplier.
+double effective_flush_multiplier(const PrintConfig &config, size_t extruder = 0);
 // Edge (tests/design_tower_only_flush.md): the printers whose filament-change flush can move to the prime tower (exact
 // printer_model): X1, X1 Carbon, X1E, P1P, P1S (PR 1; plain G-code behind {if flush_length_N > 1}), A1 and A1 mini (PR 2,
 // experimental; the same G-code flush, plus M620.10 A1 ... L[flush_length] to the firmware) and the H2S (PR 3, experimental;

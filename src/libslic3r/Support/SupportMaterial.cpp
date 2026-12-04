@@ -350,7 +350,7 @@ PrintObjectSupportMaterial::PrintObjectSupportMaterial(const PrintObject *object
     // nothing reads it, because every group-aware branch is guarded on m_groups.size() > 1.
     m_group_params.reserve(m_groups.size());
     for (const PrintObject::SupportGroup &group : m_groups)
-        m_group_params.emplace_back(*object, group.config);
+        m_group_params.emplace_back(support_group_parameters(*object, group));
 }
 
 // Using the std::deque as an allocator.
@@ -553,6 +553,10 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
             append(interface_layers,      iface_g);
             append(base_interface_layers, base_iface_g);
         }
+        // Modifier support groups, PR 5: a 0 mm group's interface reaches up to the part in its own
+        // area; everywhere else the object's gap stays. A no-op without a 0 mm group.
+        append(interface_layers, support_group_fill_zero_gap(object, m_groups, m_group_claims, object_layer_zs,
+                                                             { &top_contacts, &interface_layers }, m_support_params.gap_xy, layer_storage));
         // stable_sort, not sort: at one print_z the groups must stay in GROUP order. The lowest
         // group is the one generate_support_toolpaths keeps in its layer cache (so every merge
         // there behaves as it does today), and a reproducible order is what makes the output

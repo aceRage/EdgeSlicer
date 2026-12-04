@@ -1169,6 +1169,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_sparse_layers_combination"
             || opt_key == "flush_volumes_matrix"
             || opt_key == "prime_volume"
+            // Bambu Studio Print.cpp:365: the purge mode sets the tower's prime (Saving) and the flush (Fast).
+            || opt_key == "prime_volume_mode"
+            || opt_key == "support_fast_purge_mode"
+            || opt_key == "flush_multiplier_fast"
             || opt_key == "filament_prime_volume"
             || opt_key == "filament_prime_volume_nc"
             || opt_key == "prime_tower_brim_chamfer"
@@ -9364,6 +9368,11 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                     filament_in_nozzle[nozzle] = int(filament_id);
             };
             load_nozzle(current_extruder_id, 0);
+            // The extruder (0-based) a filament prints from, for the per-extruder fast flush multiplier.
+            auto flush_extruder_of = [this](unsigned int filament_id) -> size_t {
+                const std::vector<int> &fm = m_config.filament_map.values;
+                return filament_id < fm.size() && fm[filament_id] >= 1 ? size_t(fm[filament_id] - 1) : 0;
+            };
             // Edge (tests/design_tower_only_flush.md, PR 1 / PR 3): flush into the tower instead of the purge chute, on the
             // plate tower of an X1 / P1 printer (single nozzle; the change G-code flushes behind {if flush_length_N > 1}) or
             // an H2S (experimental; the firmware flushes M620.10 ... L[flush_length], which a purge of 0 sends as L0). The
@@ -9373,9 +9382,10 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                                           !hotends.active() && !flush_by_held_nozzle;
             if (flush_into_tower) {
                 std::vector<std::vector<float>> fallback = wipe_volumes;
-                for (std::vector<float> &row : fallback)
-                    for (float &volume : row)
-                        volume *= float(m_config.flush_multiplier.value);
+                for (size_t to = 0; to < fallback.size(); ++to)
+                    for (std::vector<float> &row : fallback)
+                        if (to < row.size())
+                            row[to] *= float(effective_flush_multiplier(m_config, flush_extruder_of(unsigned(to))));
                 wipe_tower.set_flush_into_tower(std::move(fallback));
                 data.flush_into_tower = true;
             }
@@ -9459,7 +9469,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
                             }
                             load_nozzle(extruder_id, layer_idx);
                         }
-                        volume_to_purge *= m_config.flush_multiplier;
+                        // Bambu Studio Print.cpp:4303: Fast purge mode flushes by flush_multiplier_fast (per extruder).
+                        volume_to_purge *= is_BBL_printer() ? effective_flush_multiplier(m_config, flush_extruder_of(extruder_id)) :
+                                                              m_config.flush_multiplier.value;
 
                         // Not all of that can be used for infill purging:
                         // volume_to_purge -= (float)get_value_at(m_config, m_config.filament_minimal_purge_on_wipe_tower, ConfigFlowDomain::Filament, extruder_id);

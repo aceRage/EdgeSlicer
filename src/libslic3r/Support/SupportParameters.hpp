@@ -284,6 +284,10 @@ struct SupportParameters {
     size_t                  num_top_base_interface_layers;
     // Number of bottom base interface layers.
     size_t                  num_bottom_base_interface_layers;
+    // Modifier support groups, PR 5: this group is a 0 mm group on an object with a gap, so
+    // support_group_fill_zero_gap() adds interface slabs up to the part in its area. Its ironing then
+    // follows the topmost slab rather than the shared contact. Set by support_group_parameters().
+    bool                    zero_gap_slabs { false };
 
     bool                    has_contacts() const { return this->has_top_contacts || this->has_bottom_contacts; }
     bool                    has_interfaces() const { return this->num_top_interface_layers + this->num_bottom_interface_layers > 0; }

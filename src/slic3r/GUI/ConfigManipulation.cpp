@@ -1422,6 +1422,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     // Review S2 (#1052): a Bambu Lab tower primes filament_prime_volume instead (Print::_make_wipe_tower and
     // WipeTower::bambu_prime_volume() on the same is_bbl_vendor() flag); the field stays visible, greyed out.
     toggle_field("prime_volume", have_prime_tower && !is_BBL_Printer);
+    // Bambu Studio's purge mode (PurgeModeDialog there): Bambu Lab printers only, as the Bambu Lab prime rule above.
+    // Fast also changes the filament-change flush, so the row stays without a tower too.
+    toggle_line("prime_volume_mode", is_BBL_Printer);
 
     for (auto el : {"flush_into_infill", "flush_into_support", "flush_into_objects"})
         toggle_field(el, have_prime_tower);

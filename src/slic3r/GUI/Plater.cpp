@@ -13618,7 +13618,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "extruder_clearance_radius", "extruder_clearance_max_radius", "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod",
 		"nozzle_height", "skirt_type", "skirt_loops", "skirt_speed","min_skirt_length", "skirt_distance", "skirt_start_angle",
         "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "brim_filament_id", "nozzle_diameter", "single_extruder_multi_material", "preferred_orientation",
-        "enable_prime_tower", "wipe_tower_x", "wipe_tower_y", "prime_tower_width", "prime_tower_brim_width", "prime_volume",
+        "enable_prime_tower", "wipe_tower_x", "wipe_tower_y", "prime_tower_width", "prime_tower_brim_width", "prime_volume", "prime_volume_mode",
         "extruder_colour", "filament_colour", "material_colour", "printable_height", "printer_model", "printer_technology",
         // These values are necessary to construct SlicingParameters by the Canvas3D variable layer height editor.
         "layer_height", "initial_layer_print_height", "min_layer_height", "max_layer_height",
@@ -30179,7 +30179,9 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             opt_key == "filament_tower_interface_pre_extrusion_dist" ||
             opt_key == "single_extruder_multi_material" ||
             // BBS
-            opt_key == "prime_volume") {
+            opt_key == "prime_volume" ||
+            // Saving purge mode primes 15 mm3: a smaller tower preview.
+            opt_key == "prime_volume_mode") {
             update_scheduled = true;
         }
         else if(opt_key == "extruder_colour") {

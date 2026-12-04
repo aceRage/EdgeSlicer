@@ -734,6 +734,19 @@ bool hotend_as_extruder(const PrintConfig &config)
     return config.nozzle_diameter.values.size() == 1 && counts.size() == 1 && counts.front() > 1;
 }
 
+PrimeVolumeMode effective_prime_volume_mode(const PrintConfig &config)
+{
+    const PrimeVolumeMode mode = config.prime_volume_mode.value;
+    return mode == PrimeVolumeMode::pvmFast && !config.support_fast_purge_mode.value ? PrimeVolumeMode::pvmDefault : mode;
+}
+
+double effective_flush_multiplier(const PrintConfig &config, size_t extruder)
+{
+    if (effective_prime_volume_mode(config) == PrimeVolumeMode::pvmFast && !config.flush_multiplier_fast.values.empty())
+        return config.flush_multiplier_fast.get_at(extruder);
+    return config.flush_multiplier.value;
+}
+
 // Mixed nozzle sizes (Phase 1), ported from OrcaSlicer PR #13782 (LixNix) - see PrintConfig.hpp.
 size_t physical_extruder_for_filament(const PrintConfig &config, unsigned int filament_id)
 {
@@ -5251,17 +5264,34 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool{ false });
 
+    // Bambu Studio's purge mode (PurgeModeDialog), a project setting there. Edge: a process setting on the
+    // Multimaterial page, shown on Bambu Lab printers (ConfigManipulation); a project's old value is read into the
+    // process on open (PresetBundle::load_config_file_config). effective_prime_volume_mode() says what a slice uses.
     def = this->add("prime_volume_mode", coEnum);
-    def->label = L("Prime volume mode");
+    def->label = L("Purge mode");
+    def->category = L("Multimaterial");
+    def->tooltip = L("How a Bambu Lab printer purges at a filament change.\n"
+                     "Standard: the prime tower primes each filament's prime volume (filament settings).\n"
+                     "Prime saving: the prime tower primes 15 mm³ per change instead, so the tower is smaller and the print "
+                     "faster. Bambu Studio offers it on H2C and H3C; it may mix colours slightly or leave small surface defects.\n"
+                     "Fast: flushes at the filaments' fast purge temperature with the fast flush multiplier. Only on printers "
+                     "that support fast purging (A2L 0.4 nozzle); elsewhere it slices as Standard.");
     def->enum_keys_map = &ConfigOptionEnum<PrimeVolumeMode>::get_enum_values();
     def->enum_values.push_back("Default");
     def->enum_values.push_back("Saving");
     def->enum_values.push_back("Fast");
-    def->enum_labels.push_back(L("Default"));
-    def->enum_labels.push_back(L("Saving"));
+    def->enum_labels.push_back(L("Standard"));
+    def->enum_labels.push_back(L("Prime saving"));
     def->enum_labels.push_back(L("Fast"));
-    def->mode = comDevelop;
+    def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<PrimeVolumeMode>{ PrimeVolumeMode::pvmDefault });
+
+    // Bambu Studio printer key: the printer flushes in Fast purge mode (A2L 0.4 nozzle). Printer profile key, no UI.
+    def = this->add("support_fast_purge_mode", coBool);
+    def->label = "Support fast purge mode";
+    def->tooltip = "The printer supports the Fast purge mode";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool{ false });
 
     def = this->add("extruder_nozzle_count", coInts);
     def->label = "Extruder nozzle count";
