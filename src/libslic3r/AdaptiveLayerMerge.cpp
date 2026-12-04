@@ -302,22 +302,59 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     return bands;
 }
 
+size_t adaptive_first_slab_top(const std::vector<double> &layer_heights, double nozzle_diameter, const AdaptiveLayerHeightRange &range)
+{
+    if (layer_heights.size() < 2 || layer_heights.front() >= range.min_height - EPSILON)
+        return 0;
+    const double target = 0.5 * nozzle_diameter;
+    size_t       best   = 0;
+    double       best_d = std::numeric_limits<double>::max();
+    double       height = layer_heights.front();
+    for (size_t top = 1; top < layer_heights.size(); ++ top) {
+        height += layer_heights[top];
+        if (height > range.max_height + EPSILON)
+            break;
+        if (! range.contains(height))
+            continue;
+        const double d = std::abs(height - target);
+        if (d < best_d - EPSILON) {
+            best   = top;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
 std::vector<AdaptiveLayerBand> build_adaptive_layer_ladder(
     const std::vector<double>      &layer_heights,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
-    const std::vector<uint8_t>     &band_tops)
+    const std::vector<uint8_t>     &band_tops,
+    size_t                          first_slab_top,
+    size_t                          ladder_slab_top)
 {
-    if (layer_heights.size() < 2)
+    if (layer_heights.size() < 2 || first_slab_top >= layer_heights.size())
         return {};
-    // band_tops is handed through as the step-3 planner did (it is relative to the cut stack); it is always
-    // empty on the live path, see compute_adaptive_merge_groups().
-    std::vector<AdaptiveLayerBand> bands =
-        build_adaptive_layer_bands(std::vector<double>(layer_heights.begin() + 1, layer_heights.end()),
-                                   band_size, height_range, band_tops);
-    for (AdaptiveLayerBand &band : bands) {
-        ++ band.bottom_idx;
-        ++ band.top_idx;
+    std::vector<AdaptiveLayerBand> bands;
+    if (first_slab_top > 0) {
+        AdaptiveLayerBand slab { 0, first_slab_top, 0. };
+        for (size_t idx = 0; idx <= first_slab_top; ++ idx)
+            slab.merged_height += layer_heights[idx];
+        bands.emplace_back(slab);
+    }
+    // The ladder proper starts above the nozzle's bed slab, or on layer 1 when layer 0 prints as sliced.
+    const size_t start = std::max(first_slab_top, ladder_slab_top) + 1;
+    if (start + 1 < layer_heights.size()) {
+        // band_tops is handed through as the step-3 planner did (it is relative to the cut stack); it is always
+        // empty on the live path, see compute_adaptive_merge_groups().
+        std::vector<AdaptiveLayerBand> above =
+            build_adaptive_layer_bands(std::vector<double>(layer_heights.begin() + start, layer_heights.end()),
+                                       band_size, height_range, band_tops);
+        for (AdaptiveLayerBand &band : above) {
+            band.bottom_idx += start;
+            band.top_idx    += start;
+            bands.emplace_back(band);
+        }
     }
     return bands;
 }
@@ -590,6 +627,39 @@ static void append_region_filaments(const ConfigBase *scope, const ConfigBase *f
     }
 }
 
+// The 1-based filaments a part's region prints with, resolved the way PrintObject builds its PrintRegionConfig: the
+// plate's process, then the object, then the volume (apply_to_print_region_config()). An "extruder" set on the object
+// or the volume replaces the wall and infill filaments (the plate's defaults of filament 1 among them) and resets the
+// outer wall and surface filaments to follow it; a feature filament set on the same scope then overrides that.
+static std::vector<int> part_region_filaments(const ConfigBase &global, const ConfigBase &object, const ConfigBase &volume,
+                                              int fallback_extruder)
+{
+    // wall, sparse, solid (0 = not set), then outer wall, top, bottom (0 = follow the walls).
+    static const char *const keys[] = { "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+                                        "outer_wall_filament", "top_surface_filament", "bottom_surface_filament" };
+    int value[6] = { 0, 0, 0, 0, 0, 0 };
+    auto apply = [&](const ConfigBase &scope, bool use_extruder) {
+        if (use_extruder)
+            if (const ConfigOption *opt = scope.option("extruder"); opt != nullptr && opt->getInt() > 0) {
+                value[0] = value[1] = value[2] = opt->getInt();
+                value[3] = value[4] = value[5] = 0;
+            }
+        for (size_t i = 0; i < 6; ++ i)
+            if (const ConfigOption *opt = scope.option(keys[i]); opt != nullptr && (i >= 3 || opt->getInt() > 0))
+                value[i] = opt->getInt();
+    };
+    apply(global, false);
+    apply(object, true);
+    apply(volume, true);
+    std::vector<int> out;
+    for (size_t i = 0; i < 3; ++ i)
+        out.emplace_back(value[i] > 0 ? value[i] : fallback_extruder);
+    for (size_t i = 3; i < 6; ++ i)
+        if (value[i] > 0)
+            out.emplace_back(value[i]);
+    return out;
+}
+
 MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const DynamicPrintConfig &config)
 {
     MixedPlateBedFirstLayer result;
@@ -624,6 +694,12 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
     struct Use { std::vector<int> filaments; double min_z; };
     std::vector<Use> uses;
     bool unknown = false;
+    // A raft keeps the bed slab from being planned (PrintObject::bed_slab_allowed()). Review S5: a variable layer height
+    // profile does not, so it is checked on the uniform stack below like any object; when the slicer then finds no slab
+    // after all, PrintObject::make_perimeters() warns for that object.
+    bool no_uniform_slab = false;
+    // Review S5: each printable object's own layer height (per-object layer_height overrides the plate's).
+    std::vector<double> object_layer_heights;
     const ConfigBase &global = config;
     auto support_on = [&](const ModelObject &object, const char *key) {
         const ConfigOption *opt = object.config.option(key);
@@ -642,6 +718,15 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
             continue;
         const int object_extruder = std::max(1, object->config.has("extruder") ? object->config.opt_int("extruder") : 1);
 
+        if (support_on(*object, "raft_layers"))
+            no_uniform_slab = true;
+        {
+            const ConfigOption *opt = object->config.option("layer_height");
+            if (opt == nullptr)
+                opt = global.option("layer_height");
+            if (opt != nullptr && opt->getFloat() > EPSILON)
+                object_layer_heights.emplace_back(opt->getFloat());
+        }
         // Support and raft rest on the bed. On Default (0) they print with whatever tool is active. A raft's is not known
         // here. Support on Default (no raft) prints its first layer with a tool already on that layer (ToolOrdering's
         // "don't care" joins a neighbour), so it adds no nozzle to the bed: the bed nozzles of the parts decide (owner hand
@@ -686,11 +771,9 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
                 }
                 if (extruder <= 0)
                     extruder = object_extruder;
-                Use use { {}, min_z };
-                append_region_filaments(&volume->config.get(), &object->config.get(), extruder, use.filaments);
-                // Feature filaments set only on the plate's process apply to every region.
-                append_region_filaments(nullptr, &global, extruder, use.filaments);
-                uses.emplace_back(std::move(use));
+                // The region's filaments as the slicer resolves them: the plate's feature filaments (filament 1 by
+                // default) only where neither the object nor the volume sets an extruder.
+                uses.push_back({ part_region_filaments(global, object->config.get(), volume->config.get(), extruder), min_z });
 
                 if (volume->is_model_part() && volume->is_mm_painted()) {
                     std::vector<indexed_triangle_set> per_state;
@@ -785,6 +868,34 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
                         result.thin_nozzle          = d;
                         result.thin_nozzle_filament = unsigned(f);
                     }
+        // A region on the bed that mixes that nozzle with another size (0.8 walls, 0.2 infill) is never merged: its fills
+        // would have to be laid at the slab height by the finer nozzle. It prints the thin first layer, so it keeps the warning.
+        bool thin_in_mixed_region = false;
+        for (const Use &use : uses)
+            if (use.min_z < first->value - EPSILON &&
+                std::any_of(use.filaments.begin(), use.filaments.end(),
+                            [&](int f) { return std::abs(nozzle_of(f) - result.thin_nozzle) <= EPSILON; }) &&
+                std::any_of(use.filaments.begin(), use.filaments.end(),
+                            [&](int f) { return std::abs(nozzle_of(f) - result.thin_nozzle) > EPSILON; }))
+                thin_in_mixed_region = true;
+        // Owner go 2026-12-02: that nozzle prints a bed slab instead (adaptive_first_slab_top()) whenever some whole number
+        // of layers from the bed lands in its range. Only a nozzle no slab fits is left to warn about.
+        result.thin_shared_region = result.thin_nozzle > 0. && thin_in_mixed_region;
+        if (result.thin_nozzle > 0. && ! no_uniform_slab && ! thin_in_mixed_region) {
+            // Every object's layer height has to give a slab (review S5).
+            if (object_layer_heights.empty())
+                object_layer_heights.emplace_back(first->value);
+            const bool slab_fits = std::all_of(object_layer_heights.begin(), object_layer_heights.end(), [&](double base) {
+                std::vector<double> heights(64, base);
+                heights.front() = first->value;
+                return adaptive_first_slab_top(heights, result.thin_nozzle, adaptive_layer_height_range(result.thin_nozzle)) > 0;
+            });
+            if (slab_fits) {
+                result.thin_nozzle          = 0.;
+                result.thin_nozzle_filament = 0;
+                result.bed_slab             = true;
+            }
+        }
         result.original      = first->value;
         result.finest_nozzle = finest;
     }

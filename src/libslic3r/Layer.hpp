@@ -99,6 +99,9 @@ public:
     unsigned int extruder(FlowRole role, ExtrusionRole fill_role = erNone) const;
     Flow    flow(FlowRole role) const;
     Flow    flow(FlowRole role, double layer_height) const;
+    // Mixed nozzle sizes, first slab: this region extrudes a bed slab on this layer (a group top whose band starts at the
+    // object's layer 0, on an object without a raft). Its walls and fills take the first layer widths and settings.
+    bool    bed_slab() const;
     Flow    flow(FlowRole role, double layer_height, bool use_initial_layer_width, ExtrusionRole fill_role = erNone) const;
     Flow    bridging_flow(FlowRole role, bool thick_bridge = false, ExtrusionRole fill_role = erNone) const;
 

@@ -483,6 +483,10 @@ private: // Prevents erroneous use by other classes.
     typedef PrintObjectBaseWithState<Print, PrintObjectStep, posCount> Inherited;
 
 public:
+    // Mixed nozzle sizes, first slab: the object's layer 0 rests on the bed (no raft), so a nozzle too coarse for that
+    // layer may print a bed slab there that takes the first layer settings (adaptive_first_slab_top()).
+    bool bed_slab_allowed() const { return ! m_slicing_params.has_raft(); }
+
     // Size of an object: XYZ in scaled coordinates. The size might not be quite snug in XY plane.
     const Vec3crd&               size() const			{ return m_size; }
     const PrintObjectConfig&     config() const         { return m_config; }
@@ -966,7 +970,16 @@ private:
     // Decides which layers each wall region keeps and records the decision in
     // LayerRegion::adaptive_merge_patches. It may mutate LayerRegion::slices, so it is only safe to call from the
     // perimeter step, which calls it on every mixed-diameter plate before generating walls.
-    void compute_adaptive_merge_groups();
+    // Re-review R2: with `bed_slab_nozzles` set it only lists the nozzles this object gives a bed slab (a region of that
+    // nozzle slabs from the bed, or support set to that nozzle's filament on an object without a raft) and changes nothing.
+    void compute_adaptive_merge_groups(std::vector<double> *bed_slab_nozzles = nullptr);
+    // The plate's bed slab nozzles (Print::plate_bed_slab_nozzles()) this object's ladders were last planned with.
+    std::vector<double>                          m_plate_bed_slab_nozzles_used;
+    // Mixed first slab (review S5, S6): what compute_adaptive_merge_groups() left for make_perimeters() to warn about. Bed
+    // regions printing layer 0 below their nozzle's range with no bed slab (filament, nozzle), and regions whose lowest
+    // layers a bed slab of another nozzle took (their filaments).
+    std::vector<std::pair<unsigned int, double>> m_bed_slab_thin_first_layers;
+    std::vector<unsigned int>                    m_bed_slab_covered_filaments;
     // The fill half of the merge: lifts each merge span's fill onto its group top at the merged height and drops
     // the swallowed steps' fill. Runs at the end of prepare_infill(), before combine_infill().
     void combine_adaptive_infill();
@@ -1732,6 +1745,13 @@ public:
     // printing any object's gated walls on this plate. The support merge plan (SupportMergePlan.cpp) asks for it so
     // its ladders are the ones the walls stack on. 0 when nothing resolves. Defined in PrintObject.cpp.
     double              adaptive_merge_reference_nozzle() const;
+    // Mixed first slab, re-review R2: the nozzles some object of the plate gives a bed slab, decided in process() before
+    // any object plans its ladders, so every object (walls and support) runs one ladder per nozzle above that slab.
+    const std::vector<double> &plate_bed_slab_nozzles() const { return m_plate_bed_slab_nozzles; }
+    bool                plate_nozzle_has_bed_slab(double nozzle) const {
+        return std::any_of(m_plate_bed_slab_nozzles.begin(), m_plate_bed_slab_nozzles.end(),
+                           [nozzle](double n) { return std::abs(n - nozzle) < EPSILON; });
+    }
     // Mixed nozzle sizes: the first layer Print::apply() raised because only bigger nozzles print on the bed
     // (mixed_plate_bed_first_layer()). Not raised() otherwise.
     const MixedPlateBedFirstLayer &mixed_bed_first_layer() const { return m_mixed_bed_first_layer; }
@@ -2095,6 +2115,7 @@ private:
     // so apply() compares an incoming map with this, not with that output (see keep_sliced_filament_map).
     std::vector<int>                                      m_filament_map_input;
     MixedPlateBedFirstLayer                               m_mixed_bed_first_layer;
+    std::vector<double>                                   m_plate_bed_slab_nozzles;
     // filament_volume_type as the config last handed it to apply(). On a dual-nozzle printer with High Flow
     // support the slice rewrites m_config.filament_volume_type from the final filament_map (ToolOrdering,
     // BambuFlowSupport::apply_filament_volume_types_from_map); same keep rule as m_filament_map_input.

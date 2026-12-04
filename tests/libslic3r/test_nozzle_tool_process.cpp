@@ -670,6 +670,9 @@ TEST_CASE("A mixed plate warns when its layer height is outside the finest nozzl
     // 0.1: the 0.2 prints it, the 0.8 merges 2-5 of them into 0.2-0.5 mm slabs. No layer height warning.
     const std::vector<std::string> at_01 = mixed_plate_warnings(0.1);
     CHECK_FALSE(any_contains(at_01, "finest nozzle"));
+    // The 0.8 walls share their region with the 0.2 infill, so that region gets no bed slab: the 0.8 prints the 0.1 first
+    // layer and the thin first layer warning stays (mixed first slab, c21e6c3681).
+    CHECK(any_contains(at_01, "shares a part on the bed with a 0.2 mm nozzle"));
     CHECK_FALSE(any_contains(at_01, "no whole number"));
 }
 
@@ -770,15 +773,14 @@ TEST_CASE("The first layer is raised only when the finest nozzle stays off the b
     CHECK(raised.finest_nozzle == Approx(0.2));
     // At 0.3 mm a 0.4 layer would reach it: the highest first layer it clears, 0.3.
     CHECK(bed(0.3, false).height == Approx(0.3));
-    // At 0.1 mm nothing from 0.2 to 0.4 clears it: not raised, and the 0.8 printing the 0.1 first layer is named.
+    // At 0.1 mm nothing from 0.2 to 0.4 clears it: not raised, and the 0.8 prints a bed slab, so nothing to warn about.
     MixedPlateBedFirstLayer low = bed(0.1, false);
     CHECK_FALSE(low.raised());
-    CHECK(low.thin_nozzle == Approx(0.8));
-    // On the bed: not raised, the 0.8 is too thin at 0.1 (its range starts at 0.16).
+    CHECK(low.thin_nozzle == 0.);
+    // On the bed: not raised; the 0.8 is too thin for 0.1 (its range starts at 0.16) but prints a bed slab instead.
     MixedPlateBedFirstLayer both = bed(0., false);
     CHECK_FALSE(both.raised());
-    CHECK(both.thin_nozzle == Approx(0.8));
-    CHECK(both.thin_nozzle_filament == 1);
+    CHECK(both.thin_nozzle == 0.);
     // Owner hand test 2026-12-03 (plate 4): support on Default prints its first layer with a nozzle already on the bed,
     // so a 0.8-only bed is still raised to the 0.8's first layer (not an empty 0.1 layer under a slab).
     MixedPlateBedFirstLayer with_support = bed(5., true);
@@ -787,4 +789,26 @@ TEST_CASE("The first layer is raised only when the finest nozzle stays off the b
     CHECK(with_support.filament_id == 1);
     // With the 0.2 on the bed too, Default support changes nothing: not raised.
     CHECK_FALSE(bed(0., true).raised());
+}
+
+TEST_CASE("A bed region mixing the 0.8 with the 0.2 keeps the thin first layer warning", "[AdaptiveLayerMerge][FirstLayer]")
+{
+    // 0.8 walls and 0.2 infill in one region: the region is never merged into a bed slab (its 0.2 fills would be laid
+    // at the slab height), so the 0.8's walls print the 0.1 first layer and the warning names it.
+    DynamicPrintConfig config = four_tool_config({ 0.8, 0.2 });
+    config.option<ConfigOptionFloat>("layer_height")->value               = 0.1;
+    config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+    Model        model;
+    ModelObject *object = model.add_object();
+    ModelVolume *part   = object->add_volume(make_cube(20., 20., 5.));
+    part->config.set("extruder", 1);
+    part->config.set("sparse_infill_filament", 2);
+    part->config.set("solid_infill_filament", 2);
+    object->add_instance();
+    object->ensure_on_bed();
+    const MixedPlateBedFirstLayer mixed = mixed_plate_bed_first_layer(model, config);
+    CHECK_FALSE(mixed.raised());
+    CHECK(mixed.thin_nozzle == Approx(0.8));
+    CHECK(mixed.thin_nozzle_filament == 1);
+    CHECK(mixed.thin_shared_region);
 }

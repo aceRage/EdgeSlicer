@@ -153,15 +153,26 @@ std::vector<AdaptiveLayerBand> build_adaptive_layer_bands(
     const AdaptiveLayerHeightRange &height_range,
     const std::vector<uint8_t>     &band_tops = {});
 
-// Edge: one nozzle's fixed ladder over a whole object layer stack, the way the live planner builds it. Layer 0 is
-// never merged (it prints as sliced), so the bands are cut from layer 1 up and the returned indices refer to the
-// full stack. compute_adaptive_merge_groups() and the support merge plan both go through this, which is what keeps
-// a support slab on a band top the walls of the same nozzle use.
+// Owner go 2026-12-02 (mixed first slab): the top layer of the bed slab a nozzle prints when the first layer is too thin
+// for it (layer_heights[0] below range.min_height): the whole number of layers from the bed whose total is nearest half
+// the nozzle diameter, inside `range` (a tie takes the thinner slab). 0 when the first layer is printable as it is, or
+// when no such total exists. Callers pass the nozzle's own range (adaptive_layer_height_range()), not a ladder window.
+size_t adaptive_first_slab_top(const std::vector<double> &layer_heights, double nozzle_diameter, const AdaptiveLayerHeightRange &range);
+
+// Edge: one nozzle's fixed ladder over a whole object layer stack, the way the live planner builds it. Layer 0 prints
+// as sliced and the bands are cut from layer 1 up, unless `first_slab_top` > 0: then the first band is the bed slab
+// [0, first_slab_top] (adaptive_first_slab_top()) and the ladder continues above it. Indices refer to the full stack.
+// `ladder_slab_top` (review S4) is the nozzle's own slab top when this stack's first band is shorter (a part with a
+// shorter run from the bed) or absent (a region off the bed): the ladder then still starts above the nozzle's slab, so
+// one nozzle keeps one ladder. compute_adaptive_merge_groups() and the support merge plan both go through this, which
+// is what keeps a support slab on a band top the walls of the same nozzle use.
 std::vector<AdaptiveLayerBand> build_adaptive_layer_ladder(
     const std::vector<double>      &layer_heights,
     size_t                          band_size,
     const AdaptiveLayerHeightRange &height_range,
-    const std::vector<uint8_t>     &band_tops = {});
+    const std::vector<uint8_t>     &band_tops = {},
+    size_t                          first_slab_top = 0,
+    size_t                          ladder_slab_top = 0);
 
 // Tail recovery may pin a band top on a layer this nozzle never owns (the geometric stack top after
 // a colour disappears). Pull top_idx down to the last layer in the band that still has material,
@@ -282,9 +293,15 @@ struct MixedPlateBedFirstLayer
     unsigned int filament_id { 0 };      // 1-based, a filament printing on the bed with that nozzle
     double       finest_nozzle { 0. };   // the finest nozzle on the plate (not on the bed when raised)
     // Not raised because the finest nozzle prints on the bed too: the widest bed nozzle the first layer is thinner than
-    // its range for (0 when none), and a filament on it. Print::validate() warns.
+    // its range for and that no bed slab fits either (0 when none, the usual case: the slab covers it), and a filament on
+    // it. Print::validate() warns.
     double       thin_nozzle { 0. };
     unsigned int thin_nozzle_filament { 0 };
+    // That nozzle shares a region on the bed with another size (0.8 walls, 0.2 infill), which never gets a bed slab.
+    bool         thin_shared_region { false };
+    // A bed nozzle the first layer is too thin for gets a bed slab instead (the estimate before slicing): the prime tower
+    // then runs in slabs per nozzle on every printer (owner 2026-12-02, option B), and Print::validate() says so.
+    bool         bed_slab { false };
 
     bool raised() const { return height > 0.; }
 };
