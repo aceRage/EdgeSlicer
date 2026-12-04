@@ -1857,6 +1857,38 @@ TEST_CASE("No fine nozzle on the bed: support on Default, the 0.8's object and t
         CHECK(w.find("prints nothing on the first layer") == std::string::npos);
 }
 
+// Owner hand test 2026-12-03 (plate 4, 7h9m slice): on a plate whose first layer was raised for the 0.8, the prime tower
+// laid every line at the 0.2's 0.25 mm, also where the 0.8 printed it. Each tool now lays its tower lines (first layer,
+// walls, brim, sparse fill and purge) at its own width, as Bambu Studio's filament_perimeter_width(tool).
+TEST_CASE("Raised first layer: each tool prints the prime tower at its own line width", "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    BedSliceOptions opt;
+    opt.low_overhang = true;
+    opt.tower        = true;
+    const BedSlice slice = slice_h2d_08_02(opt);
+    INFO("G-code in " << dump_gcode(slice.gcode, "mixed_raised_tower_widths"));
+    REQUIRE(slice.first_layer == Approx(0.4));
+    double thinnest_08 = 10., widest_02 = 0.;
+    int    moves_08 = 0, moves_02 = 0, first_layer_08 = 0;
+    for (const SlabMove &mv : slab_moves(slice.gcode))
+        if (mv.tower && mv.width > 0.) {
+            if (mv.tool == 0) {
+                ++ moves_08;
+                first_layer_08 += mv.layer == 0;
+                thinnest_08 = std::min(thinnest_08, mv.width);
+            } else if (mv.tool == 1) {
+                ++ moves_02;
+                widest_02 = std::max(widest_02, mv.width);
+            }
+        }
+    REQUIRE(moves_08 > 0);
+    REQUIRE(moves_02 > 0);
+    // The tower's first layer is the 0.8's, on the bed.
+    CHECK(first_layer_08 > 0);
+    CHECK(thinnest_08 >= 0.6);
+    CHECK(widest_02 <= 0.45);
+}
+
 // Owner A/B 2026-12-03: the same objects on the 0.8's filament alone print a normal first layer; mixed with the 0.2 (off the
 // bed) they must too, also when the object is sunk through the bed.
 TEST_CASE("A/B: the 0.8 object's layer 1 is the same with and without the 0.2 in use, sunk or not", "[AdaptiveLayerMerge][FirstLayer][GCode]")

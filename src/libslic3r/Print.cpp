@@ -3775,7 +3775,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // height is outside the layer height range of a nozzle that purges into the tower. Owner 2026-12-02 (option B): a plate
         // with a bed slab (as estimated before slicing) runs the slab tower on every printer.
         const bool tower_ladder_off = this->wipe_tower_type() == WipeTowerType::Type2 ||
-                                      (! hotend_as_extruder(m_config) && ! m_mixed_bed_first_layer.bed_slab) ||
+                                      (! hotend_as_extruder(m_config) && ! m_mixed_bed_first_layer.bed_slab &&
+                                       ! m_mixed_bed_first_layer.raised()) ||
                                       wipe_tower_sparse_layers_skipped(m_config) || m_config.timelapse_type.value == TimelapseType::tlSmooth;
         if (tower_ladder_off && extruders.size() > 1 && has_multiple_used_nozzle_diameters(m_config, extruders)) {
             std::vector<double> tower_heights;
@@ -9128,7 +9129,13 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         // then found none (a one layer part on the bed, a part thinner than its nozzle prints), the tower keeps main's
         // layout, so the warning is raised here instead.
         const bool mixed_tower = this->uses_multiple_nozzle_diameters() && tower_object != nullptr;
-        const bool slab_tower  = mixed_tower && (hotend_as_extruder(m_config) || plate_has_bed_slab(*this));
+        // Owner hand test 2026-12-03 (plate 4, 7h9m slice): a plate whose first layer was raised for the coarse nozzle
+        // (only it prints on the bed, Print::mixed_bed_first_layer()) runs the slab tower too. The main layout gave every
+        // tool the finest nozzle's 0.25 mm structure width, so the 0.8 laid the tower's first layer, walls and sparse fill
+        // in 0.25 mm lines; the slab tower lays each tool's lines at its own width (Bambu Studio's
+        // filament_perimeter_width(tool)) on its own slab heights.
+        const bool slab_tower  = mixed_tower && (hotend_as_extruder(m_config) || plate_has_bed_slab(*this) ||
+                                                 m_mixed_bed_first_layer.raised());
         if (mixed_tower && ! slab_tower && inst == nullptr && m_mixed_bed_first_layer.bed_slab &&
             this->wipe_tower_type() != WipeTowerType::Type2) {
             std::vector<unsigned int> used_filaments;
