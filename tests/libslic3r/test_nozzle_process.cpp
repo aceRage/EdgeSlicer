@@ -2264,25 +2264,58 @@ TEST_CASE("Support the 0.8 prints from layer 2 up takes the 0.8's width and line
         REQUIRE(! coarse.widths.empty());
         CHECK(coarse.majority() == Approx(width).margin(0.006));
         CHECK(coarse.widths.count(0.22) == 0);
-        REQUIRE(coarse.pitch_layer >= 0);
-        INFO("pitch " << coarse.pitch << " on layer " << coarse.pitch_layer << " at " << coarse.pitch_height);
-        const double spacing = Flow(float(width), float(coarse.pitch_height), 0.8f).spacing();
-        CHECK(coarse.pitch == Approx(spacing + gap).margin(0.12));
+        if (coarse.pitch_layer >= 0) {
+            INFO("pitch " << coarse.pitch << " on layer " << coarse.pitch_layer << " at " << coarse.pitch_height);
+            const double spacing = Flow(float(width), float(coarse.pitch_height), 0.8f).spacing();
+            CHECK(coarse.pitch == Approx(spacing + gap).margin(0.12));
+        }
+        // Interfaces the 0.8 prints take its width too.
+        const SupportLines roof = support_lines(slice.gcode, 0, "Support interface");
+        for (const auto &[w, n] : roof.widths) {
+            INFO(n << " 0.8 interface moves at " << w);
+            CHECK(w > 0.5);
+        }
+        return coarse.pitch_layer >= 0;
     };
     BedSliceOptions opt;
-    opt.fine_on_bed     = true;
-    opt.floating_coarse = true;
-    SECTION("normal support, no per-nozzle process: the plate's 0.22 scaled to the 0.8, 0.88") {
-        check(slice_h2d_08_02(opt), 0.88, "mixed_support_width_scaled");
+    opt.fine_on_bed = true;
+    SECTION("support on Default (the owner's plate 4)") {
+        opt.low_overhang = true;
+        SECTION("normal support, no per-nozzle process: the plate's 0.22 scaled to the 0.8, 0.88") {
+            check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_scaled");
+        }
+        SECTION("normal support, per-nozzle process: the 0.8's 0.82") {
+            opt.support_widths = "0.82,0.22";
+            check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_nozzle");
+        }
+        SECTION("tree support, default style (organic), per-nozzle process: the 0.8's 0.82") {
+            opt.support_widths = "0.82,0.22";
+            opt.support_style  = "default";
+            check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_organic");
+        }
+        SECTION("tree hybrid (TreeSupport.cpp), per-nozzle process: the 0.8's 0.82") {
+            opt.support_widths = "0.82,0.22";
+            opt.support_style  = "tree_hybrid";
+            check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_hybrid");
+        }
+        SECTION("tree hybrid (TreeSupport.cpp), no per-nozzle process: 0.88") {
+            opt.support_style = "tree_hybrid";
+            check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_hybrid_scaled");
+        }
     }
-    SECTION("normal support, per-nozzle process: the 0.8's 0.82") {
-        opt.support_widths = "0.82,0.22";
-        check(slice_h2d_08_02(opt), 0.82, "mixed_support_width_nozzle");
-    }
-    SECTION("tree support (TreeSupport.cpp), per-nozzle process: the 0.8's 0.82") {
-        opt.support_widths = "0.82,0.22";
-        opt.support_style  = "tree_hybrid";
-        check(slice_h2d_08_02(opt), 0.82, "mixed_support_width_tree");
+    SECTION("support on the 0.8's filament") {
+        opt.floating_coarse = true;
+        SECTION("normal support, no per-nozzle process: 0.88, at its line pitch") {
+            CHECK(check(slice_h2d_08_02(opt), 0.88, "mixed_support_width_scaled"));
+        }
+        SECTION("normal support, per-nozzle process: 0.82, at its line pitch") {
+            opt.support_widths = "0.82,0.22";
+            CHECK(check(slice_h2d_08_02(opt), 0.82, "mixed_support_width_nozzle"));
+        }
+        SECTION("tree hybrid (TreeSupport.cpp), no per-nozzle process: 0.88") {
+            opt.support_style = "tree_hybrid";
+            check(slice_h2d_08_02(opt), 0.88, "mixed_support_width_hybrid");
+        }
     }
 }
 

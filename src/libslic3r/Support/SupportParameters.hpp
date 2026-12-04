@@ -334,7 +334,8 @@ struct SupportParameters {
 	std::vector<ConfigOptionFloatOrPercent> support_width_per_filament;
 	double                                  support_width_nozzle { 0. };
 	ConfigOptionFloatOrPercent support_width_for(int filament, double nozzle_diameter) const {
-		if (filament >= 1 && size_t(filament) <= support_width_per_filament.size())
+		// A 0 entry (auto) falls back like the plate width does (support_line_width 0 -> line_width).
+		if (filament >= 1 && size_t(filament) <= support_width_per_filament.size() && support_width_per_filament[size_t(filament - 1)].value > 0.)
 			return support_width_per_filament[size_t(filament - 1)];
 		if (! support_base_width.percent && support_base_width.value > 0. && support_width_nozzle > EPSILON &&
 			std::abs(nozzle_diameter - support_width_nozzle) > EPSILON)
