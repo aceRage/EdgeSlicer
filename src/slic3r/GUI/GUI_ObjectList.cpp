@@ -6128,6 +6128,18 @@ void ObjectList::set_volume_type(ModelVolumeType new_type, bool preserve_ps_subt
             continue;
 
         sel.volume->set_type(target);
+        // Support groups: a part or a modifier keeps its group across part <-> modifier (it then
+        // acts as a modifier group / part group). An enforcer, blocker or negative volume can never
+        // carry one, so drop the label and the group's values instead of leaving dead data behind.
+        if (target != ModelVolumeType::MODEL_PART && target != ModelVolumeType::PARAMETER_MODIFIER &&
+            (sel.volume->config.has("support_group") ||
+             std::any_of(SettingsFactory::part_support_keys().begin(), SettingsFactory::part_support_keys().end(),
+                         [&sel](const std::string &key) { return sel.volume->config.has(key); }))) {
+            sel.volume->config.erase("support_group");
+            for (const std::string &key : SettingsFactory::part_support_keys())
+                sel.volume->config.erase(key);
+            object_config_options_changed({ (*m_objects)[sel.object_idx], sel.volume });
+        }
         if (sel.volume->emboss_shape.has_value() && Slic3r::Emboss::type_change_needs_new_mesh(old_type, target))
             remake_emboss.push_back(sel.volume->id());
 
@@ -6152,6 +6164,10 @@ void ObjectList::set_volume_type(ModelVolumeType new_type, bool preserve_ps_subt
         SetSelections(new_selection);
         m_prevent_list_events = false;
     }
+
+    // Support groups: the badge follows the type change (a label may have been dropped above).
+    update_support_group_badges();
+    support_groups_dialog_refresh();
 
     for (const ObjectID &id : remake_emboss)
         for (const ModelObject *object : *m_objects)
