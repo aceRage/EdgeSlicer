@@ -69,6 +69,7 @@ void* win_pipe_security_attributes() { return nullptr; }
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -200,6 +201,8 @@ constexpr DWORD k_acl_ro            = GENERIC_READ | GENERIC_EXECUTE;
 constexpr DWORD k_acl_rw            = GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | DELETE;
 constexpr DWORD k_acl_inherit       = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
 constexpr DWORD k_data_dir_traverse = FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE;
+// An ACL step at or over this is logged as a warning (the owner's log keeps warnings only).
+constexpr long long k_slow_acl_step_ms = 250;
 
 bool acl_target_already_gone(DWORD rc) { return rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND; }
 
@@ -1625,8 +1628,12 @@ void revoke_grants()
     std::vector<DirGrant> leftover;
     leftover.reserve(g_win.grants.size());
     for (const auto& grant : g_win.grants) {
+        const auto start = std::chrono::steady_clock::now();
         if (!revoke_one_grant(g_win.sid, grant, GrantActionSource::Live))
             leftover.push_back(grant);
+        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= k_slow_acl_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL revoke took " << ms << " ms for " << grant.path;
     }
     g_win.grants = leftover;
     if (leftover.empty())
@@ -1748,6 +1755,60 @@ PackageRxKind package_rx_kind(const std::string& path, PSID package_sid)
     if (any_ok)
         return PackageRxKind::AllApplicationPackages;
     return PackageRxKind::None;
+}
+
+// True when an inherited ALLOW ACE for this package SID or ALL APPLICATION PACKAGES already gives
+// the path read and execute (and no inherited or explicit DENY for them takes it away): the grant
+// on a folder above it reaches it, so a grant of its own would only rewrite that tree once more.
+// An explicit ACE (a leftover a crashed run journaled) does not count: the journal still owns it.
+bool package_rx_inherited(const std::string& path, PSID package_sid)
+{
+    PSID any_sid = nullptr;
+    if (!::ConvertStringSidToSidW(L"S-1-15-2-1", &any_sid) || any_sid == nullptr)
+        any_sid = nullptr;
+    const std::wstring   wide = boost::nowide::widen(path);
+    PACL                 dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd   = nullptr;
+    const DWORD rc = ::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                             &dacl, nullptr, &sd);
+    bool inherited_ok = false;
+    bool denied       = false;
+    if (rc == ERROR_SUCCESS && dacl != nullptr) {
+        ACL_SIZE_INFORMATION info{};
+        if (::GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation)) {
+            GENERIC_MAPPING   mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+            const ACCESS_MASK need = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+            for (DWORD i = 0; i < info.AceCount; ++i) {
+                LPVOID ace = nullptr;
+                if (!::GetAce(dacl, i, &ace) || ace == nullptr)
+                    continue;
+                auto* header = static_cast<ACE_HEADER*>(ace);
+                if ((header->AceFlags & INHERIT_ONLY_ACE) != 0)
+                    continue;
+                if (header->AceType != ACCESS_ALLOWED_ACE_TYPE && header->AceType != ACCESS_DENIED_ACE_TYPE)
+                    continue;
+                auto*      allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+                PSID       ace_sid     = reinterpret_cast<PSID>(&allowed_ace->SidStart);
+                const bool ours        = (package_sid != nullptr && ::EqualSid(ace_sid, package_sid)) ||
+                                  (any_sid != nullptr && ::EqualSid(ace_sid, any_sid));
+                if (!ours)
+                    continue;
+                ACCESS_MASK mask = allowed_ace->Mask;
+                ::MapGenericMask(&mask, &mapping);
+                if (header->AceType == ACCESS_DENIED_ACE_TYPE && (mask & need) != 0) {
+                    denied = true;
+                    break;
+                }
+                if (header->AceType == ACCESS_ALLOWED_ACE_TYPE && (mask & need) == need && (header->AceFlags & INHERITED_ACE) != 0)
+                    inherited_ok = true;
+            }
+        }
+    }
+    if (sd)
+        ::LocalFree(sd);
+    if (any_sid)
+        ::LocalFree(any_sid);
+    return inherited_ok && !denied;
 }
 
 bool path_has_low_integrity_label(const std::string& path)
@@ -1890,8 +1951,24 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
     // it or helper-created files from the earlier spawn look pre-grant on close.
     const std::uint64_t prior_granted_at = g_win.granted_at;
     const std::wstring  prior_profile    = g_win.profile_name;
+    const auto          prepare_start    = std::chrono::steady_clock::now();
     clear_win_state();
     sweep_win_acl_journal();
+    const long long revoke_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - prepare_start).count();
+    struct PrepareTimer
+    {
+        std::chrono::steady_clock::time_point start;
+        long long                             revoke_ms;
+        const std::string&                    key;
+        ~PrepareTimer()
+        {
+            const long long total = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            if (total >= k_slow_acl_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "AppContainer grant session for " << key << ": " << total << " ms (previous grants off "
+                                           << revoke_ms << " ms, new grants " << (total - revoke_ms) << " ms)";
+        }
+    } prepare_timer{prepare_start, revoke_ms, spec.plugin_key};
     if (!g_apis_ok) {
         error = "AppContainer APIs are not available; refusing to start the plugin host unsandboxed";
         return false;
@@ -1947,9 +2024,24 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         return false;
     }
 
-    auto grant_or_fail = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low = false, bool own_storage = false) {
+    // Read-only grants inside another read-only folder grant of this spec are granted last, and only
+    // when the outer grant's inherited ACE does not already reach them (nested_readonly_grants).
+    const std::vector<std::string> nested_readonly = nested_readonly_grants(spec);
+    std::vector<std::string>       deferred_readonly;
+    bool                           granting_deferred = false;
+    auto grant_or_fail_inner = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low, bool own_storage) {
         if (path.empty())
             return true;
+        if (!write && !granting_deferred &&
+            std::find(nested_readonly.begin(), nested_readonly.end(), path) != nested_readonly.end()) {
+            if (std::find(deferred_readonly.begin(), deferred_readonly.end(), path) == deferred_readonly.end())
+                deferred_readonly.push_back(path);
+            return true;
+        }
+        if (!write && granting_deferred && package_rx_inherited(path, sid)) {
+            BOOST_LOG_TRIVIAL(info) << "AppContainer ACL grant skipped (inherited from a folder grant above it): " << path;
+            return true;
+        }
         const DWORD perms = write ? k_acl_rw : k_acl_ro;
         // Every read-only grant (helper dir, resources_dir, python_home, packages, plugin_root,
         // extras): skip applying when the package half of the AppContainer check already allows RX.
@@ -2029,6 +2121,15 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
             }
         }
         return true;
+    };
+    // An inheritable ACE on a folder rewrites every entry below it (about 2 s per 20,000 entries).
+    auto grant_or_fail = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low = false, bool own_storage = false) {
+        const auto      start = std::chrono::steady_clock::now();
+        const bool      ok    = grant_or_fail_inner(path, write, apply_low, fail_closed_low, own_storage);
+        const long long ms    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= k_slow_acl_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL grant took " << ms << " ms for " << path;
+        return ok;
     };
     if (!grant_or_fail(spec.python_home, false, false)) {
         clear_win_state();
@@ -2112,6 +2213,13 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
                 BOOST_LOG_TRIVIAL(warning) << "AppContainer: " << failed << " entr" << (failed == 1 ? "y" : "ies") << " in plugin storage "
                                            << extra.path << " stay read-only to the plugin helper (no Low label)";
             }
+        }
+    }
+    granting_deferred = true;
+    for (const std::string& path : deferred_readonly) {
+        if (!grant_or_fail(path, false, false)) {
+            clear_win_state();
+            return false;
         }
     }
 

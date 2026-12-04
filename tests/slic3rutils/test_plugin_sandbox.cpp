@@ -22,6 +22,7 @@
 #include <slic3r/Utils/HomePluginsLogic.hpp>
 
 #include <algorithm>
+#include <boost/algorithm/string/case_conv.hpp>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -3737,3 +3738,112 @@ TEST_CASE("Sandbox spec cache: a trust revocation takes effect on the next call"
     CHECK_FALSE(f.build().allow_localhost);
     CHECK(misses() == m + 1);
 }
+
+TEST_CASE("Sandbox spec: read-only grants inside another read-only folder grant are found", "[PluginSandbox]")
+{
+    // Owner hand test 2026-12-04: an installed copy's python and resources folders sit inside the
+    // helper's folder; granting them on their own rewrote those trees once more on every switch.
+    const fs::path root = fs::temp_directory_path() / fs::unique_path("orca-nested-ro-%%%%-%%%%");
+    struct RemoveDir
+    {
+        fs::path p;
+        ~RemoveDir()
+        {
+            boost::system::error_code ignore;
+            fs::remove_all(p, ignore);
+        }
+    } cleanup{root};
+    const fs::path install   = root / "install";
+    const fs::path python    = install / "python";
+    const fs::path resources = install / "resources";
+    const fs::path log_dir   = install / "plugin_host";
+    const fs::path plugin    = root / "data" / "orca_plugins" / "x.py";
+    const fs::path sibling   = root / "install-other";
+    for (const fs::path& dir : {python, resources, log_dir, plugin, sibling})
+        fs::create_directories(dir);
+
+    plugin_ipc::SandboxSpec spec;
+    spec.python_home = python.string();
+    spec.plugin_root = plugin.string();
+    spec.extra_paths.push_back({install.string(), false, false});
+    spec.extra_paths.push_back({resources.string(), false, false});
+    spec.extra_paths.push_back({log_dir.string(), true, true});  // writable: never skipped
+    spec.extra_paths.push_back({sibling.string(), false, false}); // "install-other" is not inside "install"
+    auto nested = plugin_ipc::nested_readonly_grants(spec);
+    std::sort(nested.begin(), nested.end());
+    std::vector<std::string> expected = {python.string(), resources.string()};
+    std::sort(expected.begin(), expected.end());
+    CHECK(nested == expected);
+
+#ifdef _WIN32
+    // Either slash and any letter case name the same folder on Windows.
+    spec.extra_paths[1].path = boost::algorithm::to_upper_copy(resources.generic_string());
+    nested                   = plugin_ipc::nested_readonly_grants(spec);
+    CHECK(std::find(nested.begin(), nested.end(), spec.extra_paths[1].path) != nested.end());
+#endif
+
+    // An outer grant that is not an existing folder covers nothing.
+    spec.extra_paths[0].path = (root / "missing").string();
+    spec.python_home         = (root / "missing" / "python").string();
+    nested                   = plugin_ipc::nested_readonly_grants(spec);
+    CHECK(std::find(nested.begin(), nested.end(), resources.string()) == nested.end());
+}
+
+#ifdef _WIN32
+TEST_CASE("AppContainer grants a nested read-only folder through its parent's inherited ACE only",
+          "[PluginSandbox][windows][acl]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+
+    ScopedDataDir             data("plugin-sandbox-nested-ro");
+    boost::system::error_code ec;
+    const fs::path            outer = fs::temp_directory_path() / fs::unique_path("orca-nested-acl-%%%%-%%%%");
+    const fs::path            inner = outer / "python";
+    const fs::path            deep  = outer / "resources" / "profiles";
+    fs::create_directories(inner, ec);
+    fs::create_directories(deep, ec);
+    REQUIRE_FALSE(ec);
+    struct RemoveDir
+    {
+        fs::path p;
+        ~RemoveDir()
+        {
+            boost::system::error_code ignore;
+            fs::remove_all(p, ignore);
+        }
+    } cleanup{outer};
+    CloseSandbox close_guard;
+
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key("Nested_RO");
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    spec.python_home       = inner.string(); // granted first before this change
+    spec.extra_paths.push_back({outer.string(), false, false});
+    spec.extra_paths.push_back({(outer / "resources").string(), false, false});
+    std::string error;
+    const bool  ok = plugin_ipc::prepare_parent_sandbox(spec, error);
+    INFO("prepare error: " << error);
+    REQUIRE(ok);
+    // One grant (and later one revoke) on the outer folder; the nested ones are neither granted
+    // nor journaled, so a helper switch rewrites the tree once.
+    CHECK(granted_paths_contain(outer.string()));
+    CHECK_FALSE(granted_paths_contain(inner.string()));
+    CHECK_FALSE(granted_paths_contain((outer / "resources").string()));
+    const std::wstring sid_str = plugin_ipc::win_current_package_sid_string_for_testing();
+    REQUIRE_FALSE(sid_str.empty());
+    LocalSid package(sid_str.c_str());
+    REQUIRE(package.sid != nullptr);
+    // The helper still reads them: the outer ACE is inherited below.
+    CHECK(path_dacl_has_sid(inner.string(), package.sid));
+    CHECK(path_dacl_has_sid(deep.string(), package.sid));
+
+    // Closing the session takes the inherited ACEs away with the outer one.
+    plugin_ipc::close_parent_sandbox();
+    CHECK_FALSE(path_dacl_has_sid(outer.string(), package.sid));
+    CHECK_FALSE(path_dacl_has_sid(inner.string(), package.sid));
+    CHECK_FALSE(path_dacl_has_sid(deep.string(), package.sid));
+}
+#endif

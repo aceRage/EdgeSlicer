@@ -714,6 +714,59 @@ void narrow_grants_around_secret_stores(SandboxSpec& spec)
         }
 }
 
+namespace {
+// Component-wise "child lies strictly inside parent", after lexical normalisation; on Windows
+// either slash and any letter case.
+std::vector<std::string> path_components_for_compare(const std::string& path)
+{
+    std::vector<std::string> out;
+    for (const auto& part : boost::filesystem::path(path).lexically_normal()) {
+        std::string s = part.string();
+        if (s.empty() || s == "." || s == "/" || s == "\\")
+            continue;
+#ifdef _WIN32
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+#endif
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+bool path_strictly_inside(const std::string& child, const std::string& parent)
+{
+    const auto c = path_components_for_compare(child);
+    const auto p = path_components_for_compare(parent);
+    if (p.empty() || c.size() <= p.size())
+        return false;
+    return std::equal(p.begin(), p.end(), c.begin());
+}
+} // namespace
+
+std::vector<std::string> nested_readonly_grants(const SandboxSpec& spec)
+{
+    std::vector<std::string> readonly;
+    if (!spec.python_home.empty())
+        readonly.push_back(spec.python_home);
+    if (!spec.plugin_root.empty())
+        readonly.push_back(spec.plugin_root);
+    for (const SandboxPath& extra : spec.extra_paths)
+        if (!extra.write && !extra.path.empty())
+            readonly.push_back(extra.path);
+    std::vector<std::string> outer;
+    for (const std::string& path : readonly) {
+        boost::system::error_code ec;
+        if (boost::filesystem::is_directory(path, ec) && !ec)
+            outer.push_back(path);
+    }
+    std::vector<std::string> nested;
+    for (const std::string& path : readonly) {
+        const bool inside = std::any_of(outer.begin(), outer.end(), [&](const std::string& root) { return path_strictly_inside(path, root); });
+        if (inside && std::find(nested.begin(), nested.end(), path) == nested.end())
+            nested.push_back(path);
+    }
+    return nested;
+}
+
 bool apply_os_sandbox(const SandboxSpec& spec, SandboxReport& report, std::string& error)
 {
     report = {};

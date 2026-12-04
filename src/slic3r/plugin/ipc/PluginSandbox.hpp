@@ -164,6 +164,13 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
 // make_sandbox_spec() calls it last; public for tests.
 void narrow_grants_around_secret_stores(SandboxSpec& spec);
 
+// The read-only grants of a spec (python_home, plugin_root, read-only extra paths) that lie inside
+// another read-only grant of the same spec that is an existing folder: an installed copy's python and
+// resources folders inside the helper's folder. On Windows the outer inheritable ACE already reaches
+// them; granting them again rewrote the whole tree on every helper switch (owner hand test
+// 2026-12-04: 7-12 s per switch). Windows grants these last and only when access is not inherited.
+std::vector<std::string> nested_readonly_grants(const SandboxSpec& spec);
+
 // make_sandbox_spec caches each plugin's narrowing (keyed on every input). Called on any trust.json
 // save and on plugin install / update / remove / permission changes; the next spec is built afresh.
 void invalidate_sandbox_spec_cache();

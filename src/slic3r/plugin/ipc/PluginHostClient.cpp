@@ -48,6 +48,15 @@ std::atomic<bool>          g_force_in_process{false};
 std::atomic<int>           g_execute_timeout_ms{k_default_timeout_ms};
 std::atomic<int>           g_event_timeout_ms{k_event_timeout_ms};
 std::atomic<std::uint64_t> g_spawn_count{0};
+std::atomic<std::uint64_t> g_regrant_count{0};
+// Lifecycle events for other plugins wait this long after the last job someone is waiting on (a page
+// click, a run, a load) for plugin P, so a burst of clicks on P's page is not cut up by grant
+// switches to listening plugins (owner hand test 2026-12-04: each switch 7-12 s, two or three per
+// click). The events are then sent in one batch per plugin.
+std::atomic<int>           g_event_defer_ms{1500};
+// After deferred events ran for other plugins, P's page tab helper gets its grants back while
+// nothing else is queued, if P was used this recently, so the next click finds it live.
+constexpr long long        k_rewarm_window_ms = 60000;
 std::atomic<std::uint64_t> g_next_generation{1};
 // Helpers without open windows: at most this many at once. The Windows AppContainer setup keeps a
 // single grant session per EdgeSlicer process (PluginSandboxWin.cpp, g_win): only one helper's
@@ -131,6 +140,8 @@ struct Job
     std::shared_ptr<nlohmann::json>                                        geometry_out;
     // Set once the caller has been told the outcome, so an error path never reports twice.
     bool                                                                   finished{false};
+    // For the per-job timing line: how long it waited behind other jobs.
+    std::chrono::steady_clock::time_point                                  queued_at{std::chrono::steady_clock::now()};
 };
 
 } // namespace
@@ -220,6 +231,77 @@ struct PluginHostClient::Impl
         bool                                  drain_queued{false};
     };
     std::unordered_map<std::string, PendingUi> ui_queues;
+
+    // The plugin of the last job someone was waiting on (Script, Load, UiEvents) and when it
+    // started or ended, under state_mutex. Events for other plugins wait g_event_defer_ms after it.
+    std::string                           interactive_plugin_key;
+    std::chrono::steady_clock::time_point interactive_at{};
+    // Set when events for another plugin ran after interactive_plugin_key's last job: its helper
+    // lost its grants and gets them back when the worker is idle (rewarm_interactive_helper).
+    bool                                  rewarm_pending{false};
+
+    static bool job_is_interactive(const Job& job)
+    {
+        return job.kind == Job::Kind::Script || job.kind == Job::Kind::Load || job.kind == Job::Kind::UiEvents;
+    }
+
+    // The next job to run: the first in the queue, except that an Events batch for a plugin other
+    // than the one in interactive use waits out g_event_defer_ms. `wait_ms` is how long until a
+    // waiting batch may go. Shutdown takes everything in order.
+    std::deque<std::shared_ptr<Job>>::iterator pick_job_locked(long long& wait_ms)
+    {
+        wait_ms = 0;
+        if (stopping.load(std::memory_order_acquire) || queue.empty())
+            return queue.begin();
+        const int defer_ms = g_event_defer_ms.load(std::memory_order_acquire);
+        long long remaining = 0;
+        if (defer_ms > 0 && !interactive_plugin_key.empty()) {
+            const long long since =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - interactive_at).count();
+            remaining = since < defer_ms ? defer_ms - since : 0;
+        }
+        for (auto it = queue.begin(); it != queue.end(); ++it) {
+            const Job& job = **it;
+            if (remaining > 0 && job.kind == Job::Kind::Events && job.plugin_key != interactive_plugin_key)
+                continue;
+            return it;
+        }
+        wait_ms = remaining;
+        return queue.end();
+    }
+
+    void mark_interactive_locked(const std::string& plugin_key)
+    {
+        interactive_plugin_key = plugin_key;
+        interactive_at         = std::chrono::steady_clock::now();
+        rewarm_pending         = false;
+    }
+
+    // Idle only: gives the page tab helper of the plugin in interactive use its grants back after
+    // events for other plugins took them, so the next click does not wait for the switch.
+    void rewarm_interactive_helper()
+    {
+        std::string key;
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            if (!rewarm_pending || !queue.empty() || stopping.load(std::memory_order_acquire))
+                return;
+            rewarm_pending = false;
+            const long long since =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - interactive_at).count();
+            if (since > k_rewarm_window_ms)
+                return;
+            key = interactive_plugin_key;
+        }
+        std::unique_lock<std::mutex> io(io_mutex, std::try_to_lock);
+        if (!io.owns_lock())
+            return;
+        const auto it = slots.find(key);
+        if (it == slots.end() || !slot_is_tab_held(key, *it->second) || granted == it->second.get())
+            return;
+        BOOST_LOG_TRIVIAL(info) << "plugin helper for " << key << ": grants back while idle (page tab in use)";
+        select_slot_locked(key, /*background=*/false, /*evict=*/false);
+    }
 
     // The helper for plugin_key becomes `cur` (created empty when there is none). Evicts the
     // least recently used helper without open windows when k_max_helpers would be exceeded.
@@ -333,6 +415,7 @@ struct PluginHostClient::Impl
             granted = nullptr;
             std::string why;
             const auto  regrant_start = std::chrono::steady_clock::now();
+            g_regrant_count.fetch_add(1, std::memory_order_relaxed);
             const bool  regranted     = regrant_host_sandbox(cur->sandbox_spec, why);
             const long long regrant_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - regrant_start).count();
@@ -1519,25 +1602,41 @@ struct PluginHostClient::Impl
     {
         for (;;) {
             std::shared_ptr<Job> job;
+            bool                 interactive = false;
             {
                 std::unique_lock<std::mutex> lock(state_mutex);
-                const bool ready = cv.wait_for(lock, std::chrono::milliseconds(k_idle_service_ms),
-                                               [&] { return stopping.load(std::memory_order_acquire) || !queue.empty(); });
+                long long                    wait_ms  = 0;
+                auto                         pickable = [&] {
+                    return stopping.load(std::memory_order_acquire) || pick_job_locked(wait_ms) != queue.end();
+                };
+                bool ready = pickable();
+                if (!ready) {
+                    const long long wait = wait_ms > 0 ? std::min<long long>(wait_ms, k_idle_service_ms) : k_idle_service_ms;
+                    ready                = cv.wait_for(lock, std::chrono::milliseconds(std::max<long long>(wait, 1)), pickable);
+                }
                 if (stopping.load(std::memory_order_acquire) && queue.empty())
                     break;
-                if (!ready || queue.empty()) {
+                const auto it = ready ? pick_job_locked(wait_ms) : queue.end();
+                if (it == queue.end()) {
                     lock.unlock();
                     if (any_live_helper()) {
                         try {
                             service_idle_helpers();
+                            rewarm_interactive_helper();
                         } catch (const std::exception& ex) {
                             BOOST_LOG_TRIVIAL(error) << "plugin helper call between jobs failed: " << ex.what();
                         } catch (...) {}
                     }
                     continue;
                 }
-                job = std::move(queue.front());
-                queue.pop_front();
+                job = std::move(*it);
+                queue.erase(it);
+                interactive = job && job_is_interactive(*job);
+                if (interactive)
+                    mark_interactive_locked(job->plugin_key);
+                else if (job && job->kind == Job::Kind::Events && !interactive_plugin_key.empty() &&
+                         job->plugin_key != interactive_plugin_key)
+                    rewarm_pending = true;
                 // An event batch is never a cancel target (cancel() binds to a script or
                 // post-process request id).
                 if (job && job->kind != Job::Kind::Unload && job->kind != Job::Kind::Events && job->kind != Job::Kind::UiEvents) {
@@ -1552,10 +1651,35 @@ struct PluginHostClient::Impl
                     continue;
                 }
             }
+            const auto start = std::chrono::steady_clock::now();
             run_job_contained(*job);
+            if (interactive) {
+                const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+                const long long waited = std::chrono::duration_cast<std::chrono::milliseconds>(start - job->queued_at).count();
+                if (ms + waited >= k_slow_helper_step_ms)
+                    BOOST_LOG_TRIVIAL(warning) << "plugin " << job->plugin_key << ": " << job_kind_name(*job) << " waited " << waited
+                                               << " ms in the queue, ran " << ms << " ms";
+                std::lock_guard<std::mutex> lock(state_mutex);
+                if (interactive_plugin_key == job->plugin_key)
+                    interactive_at = std::chrono::steady_clock::now();
+            }
             if (job->kind == Job::Kind::Events)
                 event_job_done();
         }
+    }
+
+    static const char* job_kind_name(const Job& job)
+    {
+        switch (job.kind) {
+        case Job::Kind::Script: return "script";
+        case Job::Kind::Load: return "load";
+        case Job::Kind::UiEvents: return "page/window event";
+        case Job::Kind::Events: return "lifecycle event";
+        case Job::Kind::PostProcess: return "post-process";
+        case Job::Kind::LayerGeometry: return "layer geometry";
+        case Job::Kind::Unload: return "unload";
+        }
+        return "job";
     }
 
     // H2: nothing that comes back from the helper may end the app. Any exception from a job
@@ -1654,6 +1778,10 @@ void PluginHostClient::set_job_hook_for_testing(std::function<void()> hook)
 }
 
 std::uint64_t PluginHostClient::spawn_count() { return g_spawn_count.load(std::memory_order_acquire); }
+
+std::uint64_t PluginHostClient::regrant_count() { return g_regrant_count.load(std::memory_order_acquire); }
+
+void PluginHostClient::set_event_defer_ms_for_testing(int ms) { g_event_defer_ms.store(ms < 0 ? 0 : ms, std::memory_order_release); }
 
 bool PluginHostClient::should_use_host()
 {
