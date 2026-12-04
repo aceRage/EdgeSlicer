@@ -1245,6 +1245,7 @@ struct BedSliceOptions
     bool   support_matching { false }; // support filament matching on
     bool   owner_eye { false };        // the owner's plate: a 10 mm 0.8 body with a 0.2 part inside it from z 5
     bool   single_filament { false };  // the 0.2 parts print on the 0.8's filament too (no 0.2 in use: the A/B control)
+    bool   all_fine { false };         // the 0.8 parts print on the 0.2's filament too (no 0.8 in use: the A/B control)
     double sink { 0. };                // the object sunk this far through the bed
     double eye_z { 5. };               // where the owner's 0.2 part starts
 };
@@ -1313,9 +1314,9 @@ BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
         object->ensure_on_bed();
         if (opt.sink > 0.)
             object->instances.front()->set_offset(Z, object->instances.front()->get_offset(Z) - opt.sink);
-        if (opt.single_filament)
+        if (opt.single_filament || opt.all_fine)
             for (ModelVolume *v : object->volumes)
-                v->config.set("extruder", 1);
+                v->config.set("extruder", opt.all_fine ? 2 : 1);
     };
     ModelObject *object = model.add_object();
     object->name        = "base";
@@ -1415,6 +1416,7 @@ struct SlabMove
     double      height { 0. };
     int         accel { 0 };
     double      width { 0. };
+    int         fan { 0 };
     bool        tower { false };
     std::string feature;
     double      x { 0. }, y { 0. };
@@ -1439,6 +1441,9 @@ std::vector<SlabMove> slab_moves(const std::string &gcode)
         if (line.rfind("; WIPE_TOWER_END", 0) == 0) { cur.tower = false; continue; }
         if (line.rfind("; LAYER_HEIGHT: ", 0) == 0) { cur.height = std::stod(line.substr(16)); continue; }
         if (line.rfind("; LINE_WIDTH: ", 0) == 0) { cur.width = std::stod(line.substr(14)); continue; }
+        // The part cooling fan (M106 without P, or P1).
+        if (line.rfind("M106 S", 0) == 0 || line.rfind("M106 P1 S", 0) == 0) { cur.fan = std::stoi(line.substr(line.find('S') + 1)); continue; }
+        if (line.rfind("M107", 0) == 0) { cur.fan = 0; continue; }
         if (line.rfind("M620 S", 0) == 0) { cur.feature.clear(); continue; }
         if (std::regex_search(line, m, a_re)) { cur.accel = int(std::stod(m[1].str())); continue; }
         if (std::regex_search(line, m, t_re) && std::stoi(m[1].str()) < 16) { cur.tool = std::stoi(m[1].str()); cur.feature.clear(); continue; }
@@ -1883,6 +1888,119 @@ TEST_CASE("A/B: the 0.8 object's layer 1 is the same with and without the 0.2 in
         // Same first layer footprint; the mixed plate prints it at the 0.8's 0.4 mm, the single one at the plate's own.
         CHECK(mixed.first > 0.8 * single.first);
         CHECK(mixed.second == Approx(0.4));
+    }
+}
+
+// Owner decision 2026-12-03 (rule (a), option 1): with a 0.2 part on the bed too, the 0.8 object keeps its thick first slab,
+// and that slab prints as its first layer, not as an ordinary later layer: the same wall speed, line width, acceleration
+// and fan as the 0.8's first layer on a plate without the 0.2 (path_touches_bed, Bambu Studio), its first layer nozzle
+// temperature, a bottom surface fill and a bead for the slab's height. The 0.2's own first layer does not change.
+TEST_CASE("Rule (a): the 0.8's thick first slab prints with first layer settings, the 0.2's first layer is unchanged",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    // The 0.8's first printed layer: its moves, per feature.
+    auto first_moves = [](const std::string &gcode, int tool) {
+        std::vector<SlabMove> out;
+        int layer = -1;
+        for (const SlabMove &mv : slab_moves(gcode))
+            if (mv.tool == tool && ! mv.tower && ! mv.feature.empty()) {
+                if (layer < 0)
+                    layer = mv.layer;
+                if (mv.layer == layer)
+                    out.push_back(mv);
+            }
+        return out;
+    };
+    auto feed_of = [](const std::string &gcode, int tool, int layer, const std::string &feature) {
+        // The F set for a feature's moves on a layer (the highest, as moves keep the last F).
+        std::istringstream in(gcode);
+        std::string        line, feat;
+        int                l = -1, t = -1, f = 0, best = 0;
+        bool               in_cfg = false;
+        static const std::regex f_re(R"(\bF([0-9.]+))"), e_re(R"(\bE[0-9.])");
+        while (std::getline(in, line)) {
+            if (line.rfind("; CONFIG_BLOCK_START", 0) == 0) in_cfg = true;
+            if (line.rfind("; CONFIG_BLOCK_END", 0) == 0) { in_cfg = false; continue; }
+            if (in_cfg) continue;
+            std::smatch m;
+            if (line.rfind("; CHANGE_LAYER", 0) == 0) { ++ l; continue; }
+            if (line.rfind("; FEATURE: ", 0) == 0) { feat = line.substr(11); continue; }
+            if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1])) { t = std::atoi(line.c_str() + 1); feat.clear(); continue; }
+            if (line.rfind("G1", 0) != 0) continue;
+            if (std::regex_search(line, m, f_re)) f = int(std::stod(m[1].str()));
+            if (l == layer && t == tool && feat == feature && std::regex_search(line, e_re))
+                best = std::max(best, f);
+        }
+        return best;
+    };
+
+    BedSliceOptions mixed_opt;
+    mixed_opt.fine_on_bed = true;
+    const BedSlice mixed = slice_h2d_08_02(mixed_opt);
+    INFO("G-code in " << dump_gcode(mixed.gcode, "mixed_rule_a_slab"));
+    BedSliceOptions coarse_opt;
+    coarse_opt.fine_on_bed     = true;
+    coarse_opt.single_filament = true;
+    const BedSlice coarse = slice_h2d_08_02(coarse_opt);
+    INFO("0.8 only: " << dump_gcode(coarse.gcode, "mixed_rule_a_08_only"));
+    BedSliceOptions fine_opt;
+    fine_opt.fine_on_bed = true;
+    fine_opt.all_fine    = true;
+    const BedSlice fine_only = slice_h2d_08_02(fine_opt);
+    INFO("0.2 only: " << dump_gcode(fine_only.gcode, "mixed_rule_a_02_only"));
+    CHECK(mixed.first_layer == Approx(0.1));
+
+    // The 0.8: its slab is its first printed layer, after the plate's first layer.
+    const std::vector<SlabMove> slab = first_moves(mixed.gcode, 0);
+    const std::vector<SlabMove> ref  = first_moves(coarse.gcode, 0);
+    REQUIRE(! slab.empty());
+    REQUIRE(! ref.empty());
+    REQUIRE(slab.front().layer > 0);
+    CHECK(ref.front().layer == 0);
+    std::set<std::string> slab_features;
+    for (const SlabMove &mv : slab) {
+        INFO("slab move " << mv.feature << " on layer " << mv.layer);
+        slab_features.insert(mv.feature);
+        CHECK(mv.height == Approx(0.4));
+        CHECK(mv.accel == 500);
+        CHECK(mv.fan == 0);
+    }
+    CHECK(slab_features.count("Bottom surface") == 1);
+    CHECK(slab_features.count("Internal solid infill") == 0);
+    CHECK(slab_features.count("Sparse infill") == 0);
+    for (const char *wall : { "Outer wall", "Inner wall" }) {
+        INFO(wall);
+        double slab_width = 0., ref_width = 0.;
+        for (const SlabMove &mv : slab) if (mv.feature == wall) slab_width = mv.width;
+        for (const SlabMove &mv : ref)  if (mv.feature == wall) ref_width  = mv.width;
+        CHECK(slab_width > 0.);
+        CHECK(slab_width == Approx(ref_width));
+        const int slab_feed = feed_of(mixed.gcode, 0, slab.front().layer, wall);
+        CHECK(slab_feed > 0);
+        CHECK(slab_feed == feed_of(coarse.gcode, 0, 0, wall));
+    }
+    // First layer nozzle temperature (230) through the slab; the later one (220) only above it.
+    CHECK(first_layer_with_temperature(mixed.gcode, 220) > slab.front().layer);
+
+    // The 0.2: its first layer is the plate's first layer, the same as on a 0.2-only plate.
+    const std::vector<SlabMove> fine     = first_moves(mixed.gcode, 1);
+    const std::vector<SlabMove> fine_ref = first_moves(fine_only.gcode, 1);
+    REQUIRE(! fine.empty());
+    REQUIRE(! fine_ref.empty());
+    CHECK(fine.front().layer == 0);
+    CHECK(fine_ref.front().layer == 0);
+    for (const SlabMove &mv : fine) {
+        CHECK(mv.height == Approx(0.1));
+        CHECK(mv.accel == 500);
+    }
+    for (const char *wall : { "Outer wall", "Inner wall" }) {
+        INFO("0.2 " << wall);
+        double w = 0., w_ref = 0.;
+        for (const SlabMove &mv : fine)     if (mv.feature == wall) w     = mv.width;
+        for (const SlabMove &mv : fine_ref) if (mv.feature == wall) w_ref = mv.width;
+        CHECK(w > 0.);
+        CHECK(w == Approx(w_ref));
+        CHECK(feed_of(mixed.gcode, 1, 0, wall) == feed_of(fine_only.gcode, 1, 0, wall));
     }
 }
 
