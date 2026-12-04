@@ -1789,14 +1789,16 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
     struct ModifierClaimSource {
         size_t                order;  // index in ModelObject::volumes
         size_t                group;
+        size_t                slot;   // index in groups[group].modifier_volumes
         std::vector<Polygons> mask;
     };
     std::vector<ModifierClaimSource> modifiers;
     if (const ModelObject *model_object = object.model_object(); model_object != nullptr) {
         for (size_t g = 0; g < groups.size(); ++ g)
-            for (const ModelVolume *volume : groups[g].modifier_volumes) {
+            for (size_t k = 0; k < groups[g].modifier_volumes.size(); ++ k) {
+                const ModelVolume *volume = groups[g].modifier_volumes[k];
                 const auto it = std::find(model_object->volumes.begin(), model_object->volumes.end(), volume);
-                ModifierClaimSource src { size_t(it - model_object->volumes.begin()), g, object.slice_volumes_at_layers({ volume }) };
+                ModifierClaimSource src { size_t(it - model_object->volumes.begin()), g, k, object.slice_volumes_at_layers({ volume }) };
                 src.mask.resize(num_layers);
                 modifiers.emplace_back(std::move(src));
             }
@@ -1849,9 +1851,7 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
     // The normal generator projects nothing: its contacts carry idx_object_layer_above and land on
     // the right layer exactly, so Stage 3's output is untouched.
     if (is_tree(object.config().support_type.value) && ! object.layers().empty()) {
-        const double layer_height = std::max(EPSILON, object.config().layer_height.value);
-        const size_t project_down = size_t(shared_params.num_top_interface_layers) +
-            size_t(std::ceil(object.config().support_top_z_distance.value / layer_height)) + 2;
+        const size_t project_down = support_group_tree_projection_depth(object, shared_params);
         auto project = [project_down](std::vector<Polygons> &mask) {
             if (mask.empty())
                 return;
@@ -1907,6 +1907,16 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
         reach += float(scale_(0.5 * object_config.tree_support_branch_diameter.value));
 
     claims.assign(groups.size(), std::vector<Polygons>(num_layers));
+    // D5 (PR 3): keep who took what in the modifier pass, and who owned it before, so the sliver
+    // rule can hand a narrow piece back to the right group. Nothing is kept without a modifier.
+    for (PrintObject::SupportGroup &group : groups) {
+        group.modifier_claims.clear();
+        group.part_claim.clear();
+        if (! modifiers.empty()) {
+            group.modifier_claims.assign(group.modifier_volumes.size(), std::vector<Polygons>(num_layers));
+            group.part_claim.assign(num_layers, Polygons());
+        }
+    }
     tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers),
         [&groups, &claims, &modifiers, reach, block](const tbb::blocked_range<size_t> &range) {
             for (size_t i = range.begin(); i < range.end(); ++ i) {
@@ -1937,6 +1947,7 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
                         if (c.empty())
                             continue;
                         append(mod_claim[src.group], c);
+                        groups[src.group].modifier_claims[src.slot][i] = c;
                         append(mod_taken, std::move(c));
                     }
                     if (! mod_taken.empty())
@@ -1978,6 +1989,7 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
                 Polygons all;
                 for (size_t g = 1; g < groups.size(); ++ g) {
                     Polygons &c = claims[g][i];
+                    groups[g].part_claim[i] = c;
                     if (! c.empty() && ! mod_taken.empty())
                         c = diff(c, mod_taken);
                     if (! mod_claim[g].empty())
@@ -1989,6 +2001,164 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
         });
     BOOST_LOG_TRIVIAL(info) << "Support generator - " << groups.size() << " support groups";
     return claims;
+}
+
+size_t support_group_tree_projection_depth(const PrintObject &object, const SupportParameters &shared_params)
+{
+    const double layer_height = std::max(EPSILON, object.config().layer_height.value);
+    return size_t(shared_params.num_top_interface_layers) +
+        size_t(std::ceil(object.config().support_top_z_distance.value / layer_height)) + 2;
+}
+
+bool support_groups_have_modifier_claims(const std::vector<PrintObject::SupportGroup> &groups)
+{
+    return std::any_of(groups.begin(), groups.end(),
+                       [](const PrintObject::SupportGroup &group) { return ! group.modifier_claims.empty(); });
+}
+
+// Modifier support groups, D5 (tests/design_modifier_support_groups.md 3.3). A filament change
+// for a 1 mm scrap is a bad trade, so after the split:
+//  1. a piece of a modifier's interface too narrow for two interface lines (it vanishes under an
+//     opening of one interface line width) goes back to the group that owns that spot without the
+//     modifier - the part pass's claim there, or the object's own (group 0);
+//  2. a scrap the surviving modifier pieces leave of an interface island, that narrow and touching
+//     one of them, is taken by that modifier (the later one in the object list, as D4, on a tie).
+// Whole connected pieces move; the opening only decides which. Hand-backs run first, so a scrap is
+// only ever measured against the pieces that survived and nothing moves twice. The decision is
+// written into the claims - serially, top surface first - so every later split of the same
+// surface (the interface layers under a contact, the extrusion-time split, ironing, a tree's roof
+// layers below its tips, which read the projected claims) reads the same answer instead of
+// re-deciding a borderline piece. Part-group claims are touched only where a modifier claim is.
+std::vector<const ModelVolume*> support_group_resolve_slivers(const PrintObject                         &object,
+                                                              std::vector<PrintObject::SupportGroup>    &groups,
+                                                              std::vector<std::vector<Polygons>>        &claims,
+                                                              const SupportParameters                   &shared_params,
+                                                              std::vector<SupportGroupSurface>           surfaces)
+{
+    std::vector<const ModelVolume*> out;
+    const ModelObject *model_object = object.model_object();
+    if (claims.empty() || claims.size() != groups.size() || model_object == nullptr || ! support_groups_have_modifier_claims(groups))
+        return out;
+    const size_t num_layers = claims.front().size();
+
+    struct Mod { size_t order; size_t group; size_t slot; bool active; };
+    std::vector<Mod> mods;
+    for (size_t g = 0; g < groups.size(); ++ g)
+        for (size_t k = 0; k < groups[g].modifier_volumes.size() && k < groups[g].modifier_claims.size(); ++ k) {
+            const auto it = std::find(model_object->volumes.begin(), model_object->volumes.end(), groups[g].modifier_volumes[k]);
+            mods.push_back({ size_t(it - model_object->volumes.begin()), g, k, false });
+        }
+    // The later modifier in the object list first, as in the claim builder (D4).
+    std::sort(mods.begin(), mods.end(), [](const Mod &l, const Mod &r) { return l.order > r.order; });
+    auto mclaim = [&groups](const Mod &m) -> std::vector<Polygons> & { return groups[m.group].modifier_claims[m.slot]; };
+
+    const float  width = float(shared_params.support_material_interface_flow.scaled_width());
+    // A moved piece takes a margin of half a line with it, so a split of a slightly different
+    // outline of the same surface (polygons_to_extrude(), a tree's roof) does not leave a hair of
+    // the old owner behind. The margin is always cut to what the giving side owns.
+    const float  grow  = 0.5f * width;
+    const size_t depth = is_tree(object.config().support_type.value) ? support_group_tree_projection_depth(object, shared_params) : 0;
+    auto narrow = [width](const ExPolygon &piece) { return opening(ExPolygons{ piece }, width).empty(); };
+    auto rebuild_union = [&claims, &groups](size_t j) {
+        Polygons all;
+        for (size_t g = 1; g < groups.size(); ++ g)
+            append(all, claims[g][j]);
+        claims[0][j] = all.empty() ? Polygons() : union_(all);
+    };
+    // The object layers one decision is written to: the surface's own and, for a tree roof, the
+    // layers its roof is printed at, which read the claims projected down from it.
+    auto layers_of = [depth, num_layers](const SupportGroupSurface &surface) {
+        const size_t hi = surface.idx_object_layer;
+        const size_t lo = surface.top && hi >= depth ? hi - depth : (surface.top ? 0 : hi);
+        return std::make_pair(lo, std::min(hi, num_layers - 1));
+    };
+    // Modifier `m` gives `area` back to whoever owns it without the modifier.
+    auto hand_back = [&](const Mod &m, const Polygons &area, const SupportGroupSurface &surface) {
+        const auto [lo, hi] = layers_of(surface);
+        for (size_t j = lo; j <= hi; ++ j) {
+            std::vector<Polygons> &mc = mclaim(m);
+            if (mc[j].empty())
+                continue;
+            const Polygons e = intersection(area, mc[j]);
+            if (e.empty())
+                continue;
+            mc[j] = diff(mc[j], e);
+            if (m.group > 0)
+                claims[m.group][j] = diff(claims[m.group][j], e);
+            for (size_t h = 1; h < groups.size(); ++ h)
+                if (j < groups[h].part_claim.size() && ! groups[h].part_claim[j].empty())
+                    if (Polygons bits = intersection(e, groups[h].part_claim[j]); ! bits.empty())
+                        claims[h][j] = claims[h][j].empty() ? union_(bits) : union_(claims[h][j], bits);
+            rebuild_union(j);
+        }
+    };
+    // Modifier `m` takes `area`, except what another modifier holds.
+    auto take = [&](const Mod &m, const Polygons &area, const SupportGroupSurface &surface) {
+        const auto [lo, hi] = layers_of(surface);
+        for (size_t j = lo; j <= hi; ++ j) {
+            Polygons held;
+            for (const Mod &other : mods)
+                append(held, mclaim(other)[j]);
+            const Polygons e = held.empty() ? area : diff(area, held);
+            if (e.empty())
+                continue;
+            for (size_t h = 1; h < groups.size(); ++ h)
+                if (h != m.group && ! claims[h][j].empty())
+                    claims[h][j] = diff(claims[h][j], e);
+            if (m.group > 0)
+                claims[m.group][j] = claims[m.group][j].empty() ? union_(e) : union_(claims[m.group][j], e);
+            std::vector<Polygons> &mc = mclaim(m);
+            mc[j] = mc[j].empty() ? union_(e) : union_(mc[j], e);
+            rebuild_union(j);
+        }
+    };
+
+    // Top surface first; the order is the decision order, so keep it deterministic.
+    std::stable_sort(surfaces.begin(), surfaces.end(),
+                     [](const SupportGroupSurface &l, const SupportGroupSurface &r) { return l.idx_object_layer > r.idx_object_layer; });
+    for (const SupportGroupSurface &surface : surfaces) {
+        const size_t i = surface.idx_object_layer;
+        if (i >= num_layers || surface.polygons.empty())
+            continue;
+        if (std::none_of(mods.begin(), mods.end(), [&](const Mod &m) { return ! mclaim(m)[i].empty(); }))
+            continue;
+        const Polygons &src = surface.polygons;
+        // 1. Modifier slivers go back.
+        for (const Mod &m : mods) {
+            if (mclaim(m)[i].empty())
+                continue;
+            for (const ExPolygon &piece : intersection_ex(src, mclaim(m)[i]))
+                if (narrow(piece))
+                    hand_back(m, expand(ExPolygons{ piece }, grow), surface);
+        }
+        // 2. Scraps of the island next to a surviving modifier piece are taken by it.
+        std::vector<Polygons> kept(mods.size());
+        Polygons              kept_all;
+        for (size_t k = 0; k < mods.size(); ++ k)
+            if (! mclaim(mods[k])[i].empty()) {
+                kept[k] = intersection(src, mclaim(mods[k])[i]);
+                append(kept_all, kept[k]);
+            }
+        if (! kept_all.empty())
+            for (const ExPolygon &scrap : diff_ex(src, kept_all)) {
+                if (! narrow(scrap))
+                    continue;
+                const Polygons near = expand(ExPolygons{ scrap }, grow);
+                for (size_t k = 0; k < mods.size(); ++ k)
+                    if (! kept[k].empty() && ! intersection(near, kept[k]).empty()) {
+                        take(mods[k], near, surface);
+                        break;
+                    }
+            }
+        for (Mod &m : mods)
+            if (! m.active && ! mclaim(m)[i].empty() && ! intersection(src, mclaim(m)[i]).empty())
+                m.active = true;
+    }
+    std::sort(mods.begin(), mods.end(), [](const Mod &l, const Mod &r) { return l.order < r.order; });
+    for (const Mod &m : mods)
+        if (m.active)
+            out.emplace_back(groups[m.group].modifier_volumes[m.slot]);
+    return out;
 }
 
 // Ultra (support groups, plan Stage 3 3.5): a sibling of every contact layer holding only the part

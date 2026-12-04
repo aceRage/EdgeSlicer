@@ -1931,3 +1931,213 @@ TEST_CASE("Modifier support groups: classic tree roof fill follows the modifier"
     CHECK(b > control_b * 1.20);
     CHECK(std::abs(a - control_a) <= control_a * 0.01);
 }
+
+// ============================================================================================
+// Modifier support groups, PR 3 (tests/design_modifier_support_groups.md 3.3 D5 and section 5):
+// the sliver rule and the notices.
+// ============================================================================================
+
+namespace {
+
+struct SliverOutcome
+{
+    double before   = 0.; // mm2 of B's underside the modifier's group claims, before the rule
+    double after    = 0.; // the same, after support_group_resolve_slivers()
+    double union_ok = 0.; // |area(claims[0]) - area(union of the others)| after the rule
+    size_t active   = 0;  // modifiers the rule reports as keeping interface
+    bool   valid    = false;
+};
+
+// A dense modifier box x0..x1 over B, the claims built as the generators build them, and the
+// sliver rule run on B's underside as the surface.
+SliverOutcome run_sliver_rule(double x0, double x1)
+{
+    SliverOutcome out;
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_floating_two_part_print(print, model, group_fixture_config(), [x0, x1](ModelObject &object) {
+        make_dense(*add_box_modifier(object, x0, x1, -2., 22., 8., 12., "M"));
+    });
+    const PrintObject &object = *print.objects().front();
+    std::vector<PrintObject::SupportGroup> groups = object.support_groups();
+    if (groups.size() != 2)
+        return out;
+    const size_t gm = group_with_modifier(groups, object.model_object()->volumes.back());
+    if (gm != 1)
+        return out;
+    SupportParameters params(object);
+    auto claims = support_group_claims(object, groups, params);
+    const size_t i = underside_layer(object);
+    if (i == size_t(-1) || claims.empty())
+        return out;
+    // B's footprint at its underside: the default group's mask right of the gap between A and B.
+    const coord_t split = scaled<coord_t>(split_x_between_parts(object));
+    BoundingBox bb = get_extents(groups[0].mask[i]);
+    bb.min.x() = split;
+    const Polygons b = intersection(groups[0].mask[i], Polygons{ bb.polygon() });
+    out.before = area_mm2(intersection(b, claims[gm][i]));
+    const std::vector<const ModelVolume*> active =
+        support_group_resolve_slivers(object, groups, claims, params, { SupportGroupSurface{ i, b, true } });
+    out.after    = area_mm2(intersection(b, claims[gm][i]));
+    out.union_ok = std::abs(area_mm2(claims[0][i]) - area_mm2(union_(claims[1][i])));
+    out.active   = active.size();
+    out.valid    = true;
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Modifier support groups: slivers go to the neighbour, scraps to the modifier (D5)",
+          "[SupportMaterial][support_groups][modifier_groups]")
+{
+    SECTION("a 0.4 mm strip of modifier is handed back") {
+        const SliverOutcome o = run_sliver_rule(49.8, 50.2);
+        REQUIRE(o.valid);
+        CHECK(o.before > 6.);
+        CHECK(o.after < 0.5);
+        CHECK(o.active == 0);
+        CHECK(o.union_ok < 0.5);
+    }
+    SECTION("the 0.4 mm scrap the modifier leaves of the island is taken by it") {
+        const SliverOutcome o = run_sliver_rule(38., 59.6);
+        REQUIRE(o.valid);
+        CHECK(o.before < 395.);
+        CHECK(o.after > 399.);
+        CHECK(o.active == 1);
+        CHECK(o.union_ok < 0.5);
+    }
+    SECTION("pieces wider than two interface lines do not move") {
+        const SliverOutcome o = run_sliver_rule(38., 55.);
+        REQUIRE(o.valid);
+        CHECK(o.before > 290.);
+        CHECK(std::abs(o.after - o.before) < 0.5);
+        CHECK(o.active == 1);
+    }
+}
+
+TEST_CASE("Modifier support groups: a sliver modifier prints no interface of its own and says so",
+          "[SupportMaterial][support_groups][modifier_groups]")
+{
+    DynamicPrintConfig config = group_fixture_config();
+    config.set_deserialize_strict({
+        { "nozzle_diameter",           "0.4,0.4" },
+        { "filament_diameter",         "1.75,1.75" },
+        { "filament_type",             "PLA;PETG" },
+        { "filament_soluble",          "0,0" },
+        { "support_filament_matching", "0" },
+    });
+    auto petg_length = [](const PrintObject &object) {
+        double len = 0.;
+        for (const SupportLayer *layer : object.support_layers())
+            if (auto it = layer->interface_by_extruder.find(1u); it != layer->interface_by_extruder.end())
+                len += total_path_length_mm(it->second);
+        return len;
+    };
+    SECTION("strip: no PETG, and the notice names the modifier") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            ModelVolume *m = add_box_modifier(object, 49.8, 50.2, -2., 22., 8., 12., "PETG");
+            m->name = "strip";
+            m->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+        });
+        const PrintObject &object = *print.objects().front();
+        REQUIRE(object.support_groups().size() == 2);
+        CHECK(petg_length(object) == 0.);
+        CHECK(has_warning_containing(object, "covers no support interface"));
+        CHECK(has_warning_containing(object, "strip"));
+    }
+    SECTION("wide: PETG under it, no notice") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            add_box_modifier(object, 38., 62., -2., 22., 8., 12., "PETG")
+                ->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+        });
+        const PrintObject &object = *print.objects().front();
+        CHECK(petg_length(object) > 1.);
+        CHECK_FALSE(has_warning_containing(object, "covers no support interface"));
+    }
+    SECTION("far below every surface: the notice fires") {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            add_box_modifier(object, 38., 62., -2., 22., 2., 5., "PETG")
+                ->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+        });
+        CHECK(has_warning_containing(*print.objects().front(), "covers no support interface"));
+    }
+}
+
+TEST_CASE("Modifier support groups: notices for supports off, the object-wide gap and the nozzle's layer height",
+          "[SupportMaterial][support_groups][modifier_groups]")
+{
+    SECTION("supports off: a labelled modifier covers no interface") {
+        DynamicPrintConfig config = group_fixture_config();
+        config.set_deserialize_strict({ { "enable_support", "0" } });
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            make_dense(*add_box_modifier(object, 38., 62., -2., 22., 8., 12., "M"));
+        });
+        CHECK(has_warning_containing(*print.objects().front(), "covers no support interface"));
+    }
+    SECTION("unlabelled modifier: no notice (D8)") {
+        DynamicPrintConfig config = group_fixture_config();
+        config.set_deserialize_strict({ { "enable_support", "0" } });
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            make_dense(*add_box_modifier(object, 38., 62., -2., 22., 8., 12., nullptr));
+        });
+        CHECK_FALSE(has_warning_containing(*print.objects().front(), "covers no support interface"));
+    }
+    SECTION("a modifier group asking for its own top Z distance is told the object's") {
+        DynamicPrintConfig config = group_fixture_config();
+        config.set_deserialize_strict({ { "support_top_z_distance", "0.2" } });
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            ModelVolume *m = add_box_modifier(object, 38., 62., -2., 22., 8., 12., "M");
+            make_dense(*m);
+            m->config.set_key_value("support_top_z_distance", new ConfigOptionFloat(0.1));
+        });
+        const PrintObject &object = *print.objects().front();
+        CHECK(has_warning_containing(object, "top Z distance is object-wide"));
+        CHECK(has_warning_containing(object, "0.2 mm"));
+    }
+    SECTION("same gap: no gap notice") {
+        DynamicPrintConfig config = group_fixture_config();
+        config.set_deserialize_strict({ { "support_top_z_distance", "0.2" } });
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            ModelVolume *m = add_box_modifier(object, 38., 62., -2., 22., 8., 12., "M");
+            make_dense(*m);
+            m->config.set_key_value("support_top_z_distance", new ConfigOptionFloat(0.2));
+        });
+        CHECK_FALSE(has_warning_containing(*print.objects().front(), "top Z distance is object-wide"));
+    }
+    SECTION("a group filament on a 0.2 mm nozzle under 0.3 mm layers") {
+        DynamicPrintConfig config = group_fixture_config();
+        config.set_deserialize_strict({
+            { "nozzle_diameter",           "0.4,0.2" },
+            { "min_layer_height",          "0.08,0.04" },
+            { "max_layer_height",          "0.32,0.14" },
+            { "filament_diameter",         "1.75,1.75" },
+            { "filament_soluble",          "0,0" },
+            { "support_filament_matching", "0" },
+            { "layer_height",              "0.3" },
+            { "initial_layer_print_height", "0.3" },
+        });
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+            add_box_modifier(object, 38., 62., -2., 22., 8., 12., "fine")
+                ->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+        });
+        const PrintObject &object = *print.objects().front();
+        REQUIRE(object.support_groups().size() == 2);
+        CHECK(has_warning_containing(object, "cannot print this object's 0.3 mm layer height"));
+    }
+}

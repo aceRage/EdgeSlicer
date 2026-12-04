@@ -521,6 +521,19 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
         // interface stage is per group: each group projects only the contacts over its own parts,
         // with its own SupportParameters, and carves its interface out of what the previous groups
         // left in intermediate_layers (generate_interface_layers already subtracts from them).
+        // Modifier support groups, D5: settle the slivers once, on the contacts every later split
+        // of them starts from. A no-op without a labelled modifier.
+        if (support_groups_have_modifier_claims(m_groups)) {
+            std::vector<SupportGroupSurface> surfaces;
+            for (const auto *contacts : { &top_contacts, &bottom_contacts })
+                for (const SupportGeneratorLayer *layer : *contacts)
+                    if (layer != nullptr && ! layer->polygons.empty()) {
+                        const bool top = contacts == &top_contacts;
+                        surfaces.push_back({ support_group_object_layer_index(*layer, top, object_layer_zs), layer->polygons, top });
+                    }
+            object.set_support_group_modifiers_with_interface(
+                support_group_resolve_slivers(object, m_groups, m_group_claims, m_support_params, std::move(surfaces)));
+        }
         for (size_t g = 0; g < m_groups.size(); ++ g) {
             const SupportParameters &params_g = m_group_params[g];
             if (! params_g.has_interfaces())

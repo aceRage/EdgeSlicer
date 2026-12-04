@@ -37,6 +37,7 @@
 #include "Format/STL.hpp"
 #include "Fill/AdaptiveInfillField.hpp"
 #include "format.hpp"
+#include "LocalesUtils.hpp"
 
 #include <algorithm>
 #include <float.h>
@@ -1122,6 +1123,9 @@ void PrintObject::generate_support_material()
 #endif
         }
 
+        // Modifier support groups (PR 3): the generators say which labelled modifiers kept interface.
+        m_support_group_modifiers_with_interface.clear();
+        m_support_group_modifiers_checked = false;
         if ((this->has_support() && m_layers.size() > 1) || (this->has_raft() && !m_layers.empty())) {
             m_print->set_status(50, L("Generating support"));
 
@@ -1365,6 +1369,39 @@ void PrintObject::generate_support_material()
                 Slic3r::format(_u8L("A support group asks for interface filament %1%, which is not loaded on this printer."),
                                slots),
                 PrintStateBase::SlicingSupportGroupInterfaceFilament);
+        }
+        // Modifier support groups (design section 5, PR 3).
+        // 4. A labelled modifier whose group never got any interface - nothing supported inside it,
+        //    supports off, or every piece of it was a sliver handed back (D5).
+        if (const std::vector<std::string> idle = this->support_group_idle_modifier_names(); ! idle.empty()) {
+            std::string names;
+            for (const std::string &n : idle)
+                names += (names.empty() ? "\"" : ", \"") + n + "\"";
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("Modifier %1% covers no support interface, so its support group has no effect."), names),
+                PrintStateBase::SlicingSupportGroupModifierIdle);
+        }
+        // 5. D1(a): a modifier group prints at the object's top Z distance, whatever it asks for.
+        if (const std::vector<std::string> gap = this->support_group_modifier_gap_names(); ! gap.empty()) {
+            std::string names;
+            for (const std::string &n : gap)
+                names += (names.empty() ? "\"" : ", \"") + n + "\"";
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("The top Z distance is object-wide; support group %1% uses the object's %2% mm."), names,
+                               float_to_string_decimal_point(m_config.support_top_z_distance.value)),
+                PrintStateBase::SlicingSupportGroupModifierGap);
+        }
+        // 6. A group's interface filament on a nozzle that cannot print this object's layer height. The
+        //    multi-diameter support merge, which would otherwise re-plan such a roof, is off whenever groups
+        //    are active, so nothing else catches it.
+        if (const std::vector<int> slots = this->support_group_interface_filaments_layer_height(); ! slots.empty()) {
+            std::string list;
+            for (int slot : slots)
+                list += (list.empty() ? "" : ", ") + std::to_string(slot);
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("A support group's interface filament (%1%) is on a nozzle that cannot print this object's %2% mm layer height."),
+                               list, float_to_string_decimal_point(m_config.layer_height.value)),
+                PrintStateBase::SlicingSupportGroupInterfaceLayerHeight);
         }
         this->set_done(posSupportMaterial);
     }
@@ -5133,6 +5170,79 @@ std::vector<int> PrintObject::support_group_unresolvable_interface_filaments() c
                 out.push_back(slot);
     }
     sort_remove_duplicates(out);
+    return out;
+}
+
+// The display name of a labelled modifier: its group label, or the volume's own name.
+static std::string support_group_volume_label(const ModelVolume &volume)
+{
+    std::string name;
+    if (const ConfigOption *opt = volume.config.option("support_group"); opt != nullptr)
+        name = opt->serialize();
+    return name.empty() ? volume.name : volume.name + " (" + name + ")";
+}
+
+std::vector<std::string> PrintObject::support_group_modifier_gap_names() const
+{
+    std::vector<std::string> out;
+    const ModelObject *object = this->model_object();
+    if (object == nullptr || ! this->has_support())
+        return out;
+    // m_config is the EFFECTIVE gap - a soluble part group may already have forced it to 0 - and
+    // it is what the modifier group prints at (support_groups(), D1(a)).
+    const double gap = m_config.support_top_z_distance.value;
+    for (const ModelVolume *volume : object->volumes) {
+        if (volume == nullptr || volume->is_model_part() || ! volume_carries_support_group(*volume))
+            continue;
+        if (const ConfigOption *opt = volume->config.option("support_top_z_distance"); opt != nullptr &&
+            std::abs(opt->getFloat() - gap) > EPSILON)
+            out.emplace_back(support_group_volume_label(*volume));
+    }
+    return out;
+}
+
+std::vector<int> PrintObject::support_group_interface_filaments_layer_height() const
+{
+    std::vector<int> out;
+    if (m_print == nullptr || ! this->has_support())
+        return out;
+    const double layer_height = m_config.layer_height.value;
+    for (unsigned int extruder : this->support_group_interface_extruders()) {
+        // The same window the multi-diameter support merge sizes a roof slab with
+        // (SupportMergePlan.cpp, make_candidate): the nozzle's diameter window narrowed by the
+        // printer's min/max layer height where they describe that nozzle.
+        const AdaptiveLayerHeightRange window = adaptive_layer_height_range_for_filament(m_print->config(), extruder + 1);
+        if (window.max_height > EPSILON && ! window.contains(layer_height))
+            out.push_back(int(extruder + 1));
+    }
+    return out;
+}
+
+std::vector<std::string> PrintObject::support_group_idle_modifier_names() const
+{
+    std::vector<std::string> out;
+    const ModelObject *object = this->model_object();
+    if (object == nullptr)
+        return out;
+    std::vector<const ModelVolume*> labelled;
+    for (const ModelVolume *volume : object->volumes)
+        if (volume != nullptr && ! volume->is_model_part() && volume_carries_support_group(*volume))
+            labelled.emplace_back(volume);
+    if (labelled.empty())
+        return out;
+    if (this->has_support()) {
+        // A single group: the modifier's values equal the object's, so there is nothing to split
+        // and nothing to say here (the menu shows that group as the object's own).
+        if (! m_support_group_modifiers_checked && this->support_groups().size() <= 1)
+            return out;
+        for (const ModelVolume *volume : labelled)
+            if (std::find(m_support_group_modifiers_with_interface.begin(), m_support_group_modifiers_with_interface.end(), volume) ==
+                m_support_group_modifiers_with_interface.end())
+                out.emplace_back(support_group_volume_label(*volume));
+    } else {
+        for (const ModelVolume *volume : labelled)
+            out.emplace_back(support_group_volume_label(*volume));
+    }
     return out;
 }
 

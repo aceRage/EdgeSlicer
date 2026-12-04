@@ -209,7 +209,14 @@ public:
         SlicingTowerFlushLarge,
         // Per-object Auto-Drop (tests/design_per_object_auto_drop.md, D6): the object floats above the bed, so its first
         // layers are empty and it prints only on supports. Raised in posSlice; appended, own id. Not tied to the flag.
-        SlicingObjectFloating
+        SlicingObjectFloating,
+        // Modifier support groups (tests/design_modifier_support_groups.md section 5, PR 3). Appended, own ids.
+        // A labelled modifier that ends up with no support interface, so its group does nothing.
+        SlicingSupportGroupModifierIdle,
+        // A labelled modifier asks for its own top Z distance; it prints at the object's (D1a).
+        SlicingSupportGroupModifierGap,
+        // A group's interface filament sits on a nozzle that cannot print the object's layer height.
+        SlicingSupportGroupInterfaceLayerHeight
     };
 
     typedef size_t TimeStamp;
