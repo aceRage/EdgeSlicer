@@ -1202,7 +1202,7 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
                                                                   { Style::Shell, _L("Shell") } } };
         const std::array<wxString, 3> tips{ { _L("The nearest skin cut, as in earlier versions."),
                                               _L("The piece is the material nearer to the selected skin than to any other skin of the part. On the skin the cut runs along the paint line; inside it runs where the two skins are equally near. It parts bands, holes and regions fused into a neighbour."),
-                                              _L("The painted skin comes off as a shell of even depth that follows the surface: its floor is the paint pushed inward by Depth, and short walls lean from the paint line by Taper. A feature painted all round (a leg, an arm) comes off solid.") } };
+                                              _L("The painted skin comes off as a shell of even depth that follows the surface: its floor is the paint pushed inward by Depth, and its walls run from the paint line into the part, square to the painted surface or leaning by Taper. A feature painted all round (a leg, an arm) comes off solid.") } };
         for (size_t i = 0; i < styles.size(); ++i) {
             if (i != 0)
                 ImGui::SameLine();
@@ -1221,11 +1221,11 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
             m_imgui->warning_text(_L("The Projected style was removed: this selection now uses Shell."));
             ImGui::PopTextWrapPos();
         }
-        note(_L("A shell of even depth under the paint, with short tapered walls on the paint line. Show cut draws it."));
+        note(_L("A shell of even depth under the paint, its walls starting exactly on the paint line. Show cut draws the walls (where the piece parts from the rest), not the floor under the paint."));
         cut_changed |= slider("##ps_shell_depth", m_desc.at("depth"), &m_shell_depth, 0.2f, 10.f, "%.1f mm", 0.1f,
-                              _L("How thick the shell is, in mm: the piece's floor follows the painted skin this far inside it. Where the floor wraps the material behind it (a leg painted all round), that material comes with the piece."));
+                              _L("How thick the shell is, in mm: the piece's floor follows the painted skin this far inside it, and the walls on the paint line are this deep. Where the floor wraps the material behind it (a leg painted all round), that material comes with the piece and the walls close across it."));
         cut_changed |= slider("##ps_shell_taper", m_desc.at("taper"), &m_shell_taper, 0.f, 100.f, "%.0f %%", 1.f,
-                              _L("Leans the walls from the paint line, as a share of the depth: the floor's edge moves this share of Depth sideways (100 % is 45 degrees; 50 % at 3 mm deep moves it 1.5 mm). 0 is straight walls (in fact a 3-degree lean in, which keeps the cut clean where the region is fused into a neighbour)."));
+                              _L("Leans the walls from the paint line, as a share of the depth: the floor's edge moves this share of Depth sideways (100 % is 45 degrees; 50 % at 3 mm deep moves it 1.5 mm). 0 is straight walls, square to the painted surface (In and Out are then the same)."));
         // R7d: which way the walls lean, beside the slider's label column.
         ImGui::AlignTextToFramePadding();
         m_imgui->text(_L("Lean"));

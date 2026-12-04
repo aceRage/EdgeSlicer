@@ -193,15 +193,15 @@ indexed_triangle_set paint_split_slab(const PaintSplitPlane& plane, const Boundi
 
 // R7 (design 3.3c, 4.3c and 9): how the piece's inner wall is made.
 //   NearestSkin  the claim above: the wall meets the skin on the paint line and runs where the two skins are equally near.
-//   Shell        (R7c, the owner's R7b hand test, 2026-12-03) the nearest skin's claim no deeper than Depth: a skin of
-//                constant depth that follows the surface, its floor the paint offset inward by Depth, its walls short and
-//                leaning by Taper (into the piece, or out of it: taper_out). Where the floor wraps the material behind it (a leg painted all round) that core
-//                joins the piece, so a thin feature comes off solid, not as a stripped skin (shell_enclose).
+//   Shell        (R7c, the owner's R7b hand test, 2026-12-03) a skin of constant depth that follows the surface, its floor
+//                the paint offset inward by Depth. R7e (the owner's psr7b hand test, 2026-12-04): its walls are built
+//                from the paint line itself, a ruled surface along the selection's inward normal (averaged near the line
+//                and smoothed along it), leaning by Taper into the piece or out of it (taper_out), Depth long, cut
+//                with booleans, so the cut face is the line's own sweep. Where the floor wraps the material behind it
+//                (a leg painted all round) that core joins the piece, closed across the opening by a cap from the
+//                walls' feet, so a thin feature comes off solid, not as a stripped skin (shell_enclose).
 //   (1 was R7's Projected prism, removed in R7d after the owner's hand tests: its value is not reused.)
 enum class PaintSplitStyle : int { NearestSkin = 0, Shell = 2 };
-// R7d: the Shell leans its walls at least this much (percent, into the piece; below it Taper and its direction are
-// ignored), so a "straight" wall stays clean in a crease (PaintSplitField.cpp, ps_shell_cutter).
-constexpr double PaintSplitShellMinTaper = 6.;
 
 // R1 (design 8.2 E1, 8.3 S1/S2, D22, D23 a; PaintSplitField.cpp): the same field, sampled coarse to fine only
 // near its zero set, meshed by marching tetrahedra with exact roots, refined near the skin and smoothed with the
@@ -287,6 +287,11 @@ struct PaintSplitClaimStats
     size_t              shell_cores{ 0 };
     size_t              shell_cores_filled{ 0 };
     std::vector<double> shell_core_floor;
+    // R7e Shell: the walls' samples along the paint line, the loops closed by a cap across the core, and the seconds the
+    // walls' solids and booleans took.
+    size_t              shell_wall_samples{ 0 };
+    size_t              shell_caps{ 0 };
+    double              shell_wall_s{ 0. };
 };
 
 struct PaintSplitClaim
@@ -297,6 +302,9 @@ struct PaintSplitClaim
     uint64_t             key{ 0 };            // paint_split_claim_key() of what it was computed from (0 = unknown)
     // Why the mesh is empty when it is (None: unknown, reported as VoxelFailed).
     PaintSplitError      error{ PaintSplitError::None };
+    // R7e Shell: per facet of `mesh`, 1 where it is a wall (the sweep of the paint line, or a cap across a core), 0 on
+    // the floor. Show cut draws the walls only (the floor follows the paint Depth under it). Empty: no such split.
+    std::vector<uint8_t> wall;
 };
 
 // R2 (E4/E7): a part prepared once for any number of claims and one cut: repaired (when open), hashed, and its

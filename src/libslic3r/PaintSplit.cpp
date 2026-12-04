@@ -1255,6 +1255,34 @@ void pss_runs_in_order(manifold::MeshGL64& gl, const std::vector<uint32_t>& ids)
         gl.runTransform.assign(run_tr.begin(), run_tr.end());
 }
 
+// R7e: a closed mesh as a Manifold whose facets keep their own index as the face ID (so a boolean's output facet names the
+// claim facet it came from).
+Manifold ps_to_manifold_face_ids(const indexed_triangle_set& its, manifold::ExecutionContext& ctx, uint32_t& id)
+{
+    manifold::MeshGL64 m;
+    m.numProp = 3;
+    m.vertProperties.reserve(its.vertices.size() * 3);
+    for (const Vec3f& v : its.vertices) {
+        m.vertProperties.push_back(v.x());
+        m.vertProperties.push_back(v.y());
+        m.vertProperties.push_back(v.z());
+    }
+    m.triVerts.reserve(its.indices.size() * 3);
+    m.faceID.reserve(its.indices.size());
+    for (size_t f = 0; f < its.indices.size(); ++f) {
+        for (int k = 0; k < 3; ++k)
+            m.triVerts.push_back(uint64_t(its.indices[f][k]));
+        m.faceID.push_back(uint64_t(f));
+    }
+    m.tolerance = 1e-5;
+    // One run with an ID of its own (not AsOriginal(), which regroups the face IDs by coplanarity).
+    id              = manifold::Manifold::ReserveIDs(1);
+    m.runOriginalID = { id };
+    m.runIndex      = { 0, uint64_t(m.triVerts.size()) };
+    m.Merge();
+    return ctx.FromMeshGL(m);
+}
+
 // One export of `m`, with a flag per facet: 1 when it comes from the input stamped `src_id` (the part's skin). With
 // `run_order`, the facet runs in that order of inputs (pss_runs_in_order).
 indexed_triangle_set ps_export_tagged(const Manifold& m, uint32_t src_id, std::vector<uint8_t>& from_src,
@@ -1595,16 +1623,31 @@ std::vector<indexed_triangle_set> paint_split_claim_cut_surfaces(const indexed_t
             for (size_t k = 0; k < claims.size() && !canceled(); ++k) {
                 if (claims[k] == nullptr || claims[k]->mesh.indices.empty())
                     continue;
-                const Manifold C = ColorSplitDetail::to_manifold64(claims[k]->mesh, ctx);
+                // R7e: a Shell's claim says which of its facets are walls; then only they are drawn (not the floor, which
+                // follows the paint Depth under it and at a small Depth shows through the skin as speckle).
+                const std::vector<uint8_t>& wall   = claims[k]->wall;
+                const bool                  tagged = !wall.empty() && wall.size() == claims[k]->mesh.indices.size();
+                uint32_t       c_id = 0;
+                const Manifold C = tagged ? ps_to_manifold_face_ids(claims[k]->mesh, ctx, c_id) : ColorSplitDetail::to_manifold64(claims[k]->mesh, ctx);
                 if (C.Status() != Manifold::Error::NoError || C.IsEmpty())
                     continue;
                 const Manifold       piece = claims[k]->complement ? rest - C : rest ^ C;
                 std::vector<uint8_t> from;
                 const indexed_triangle_set its = ps_export_tagged(piece, src_id, from);
                 out[k].vertices                = its.vertices;
-                for (size_t f = 0; f < its.indices.size(); ++f)
-                    if (!from[f])
-                        out[k].indices.push_back(its.indices[f]);
+                if (tagged) {
+                    // The facets from the claim's own run whose source facet is a wall.
+                    const manifold::MeshGL64 gl = piece.GetMeshGL64();
+                    if (gl.runIndex.size() == gl.runOriginalID.size() + 1 && gl.faceID.size() * 3 == gl.triVerts.size())
+                        for (size_t run = 0; run < gl.runOriginalID.size(); ++run)
+                            if (gl.runOriginalID[run] == c_id)
+                                for (size_t f = size_t(gl.runIndex[run]) / 3; f < size_t(gl.runIndex[run + 1]) / 3 && f < its.indices.size(); ++f)
+                                    if (size_t(gl.faceID[f]) < wall.size() && wall[size_t(gl.faceID[f])])
+                                        out[k].indices.push_back(its.indices[f]);
+                } else
+                    for (size_t f = 0; f < its.indices.size(); ++f)
+                        if (!from[f])
+                            out[k].indices.push_back(its.indices[f]);
                 its_compactify_vertices(out[k]);
                 rest = rest - piece;
             }
