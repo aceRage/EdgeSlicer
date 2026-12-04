@@ -6,6 +6,7 @@
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/AdaptiveLayerMerge.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/NozzleProcess.hpp"
@@ -496,6 +497,101 @@ TEST_CASE("A width error on a mixed printer names the tool and jumps to its proc
     CHECK(err.opt_key == "outer_wall_line_width@T2");
 }
 
+namespace {
+
+// Owner hand test 2026-12-03: an H2D 0.4 printer preset carrying a 0.8 (T1) and a 0.2 (T2), the Plate on the 0.2 nozzle's
+// "0.12mm Balanced Quality" (every width 0.22 mm), plate layer 0.12, first layer 0.1.
+DynamicPrintConfig h2d_fine_plate_config(bool plate_process_names_fine_nozzle)
+{
+    DynamicPrintConfig config = four_tool_config({ 0.4, 0.4 });
+    config.set_key_value("printer_variant", new ConfigOptionString("0.4"));
+    config.set_key_value(NOZZLE_DIAMETER_OVERRIDE_KEY, new ConfigOptionFloats({ 0.8, 0.2 }));
+    if (plate_process_names_fine_nozzle)
+        config.set_key_value("print_compatible_printers", new ConfigOptionStrings({ "Bambu Lab H2D 0.2 nozzle" }));
+    config.option<ConfigOptionFloat>("layer_height")->value               = 0.12;
+    config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+    for (const char *key : { "line_width", "inner_wall_line_width", "outer_wall_line_width", "sparse_infill_line_width",
+                             "internal_solid_infill_line_width", "top_surface_line_width", "support_line_width", "initial_layer_line_width" }) {
+        auto *opt    = config.option<ConfigOptionFloatOrPercent>(key);
+        opt->value   = 0.22;
+        opt->percent = false;
+    }
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("The finest nozzle's process on Plate keeps its widths on that nozzle", "[NozzleToolProcess][PlateProcess][Validate]")
+{
+    // The widths each filament resolves to, as Print::apply() does it.
+    auto resolved = [](DynamicPrintConfig config) {
+        apply_nozzle_diameter_override(config);
+        resolve_nozzle_line_widths(config);
+        std::vector<double> out;
+        if (const auto *inner = config.option<ConfigOptionFloatsOrPercents>("nozzle_inner_wall_line_width"))
+            for (const FloatOrPercent &w : inner->values)
+                out.push_back(w.value);
+        return out;
+    };
+
+    // The process is for the 0.2: its 0.22 stays 0.22 on T2, and T1's 0.8 gets 0.88.
+    const std::vector<double> fine = resolved(h2d_fine_plate_config(true));
+    REQUIRE(fine.size() == 2);
+    CHECK(fine[0] == Approx(0.88));
+    CHECK(fine[1] == Approx(0.22));
+    const std::string message = validate_message(h2d_fine_plate_config(true), 2);
+    INFO(message);
+    // The bare test config may trip an unrelated check later on; nothing about the widths or the layer height is refused.
+    CHECK(message.find("not wider than the layer height") == std::string::npos);
+    CHECK(message.find("line width") == std::string::npos);
+    CHECK(message.find("layer height") == std::string::npos);
+
+    // A user copy that lists no printers is read by its name.
+    DynamicPrintConfig by_name = h2d_fine_plate_config(false);
+    by_name.set_key_value("print_settings_id", new ConfigOptionString("0.12mm Balanced Quality @BBL H2D 0.2 nozzle - mine"));
+    CHECK(resolved(by_name)[1] == Approx(0.22));
+
+    // Control: a process for the printer preset's 0.4 still scales its mm widths to each nozzle.
+    DynamicPrintConfig std_process = h2d_fine_plate_config(false);
+    std_process.set_key_value("print_compatible_printers", new ConfigOptionStrings({ "Bambu Lab H2D 0.4 nozzle" }));
+    const std::vector<double> scaled = resolved(std_process);
+    REQUIRE(scaled.size() == 2);
+    CHECK(scaled[0] == Approx(0.44));
+    CHECK(scaled[1] == Approx(0.11));
+    CHECK(validate_message(std_process, 2).find("is not wider than the layer height 0.12 mm") != std::string::npos);
+}
+
+TEST_CASE("Support on Default too wide for the finest nozzle names the filament and tool on it", "[NozzleToolProcess][Validate]")
+{
+    // Owner hand test 2026-12-03: 0.8 on T1 (Left), 0.2 on T2 (Right), a 0.4 process's 0.42 mm support on "Default", the object
+    // on the 0.2. The error named "filament 0" and Left (T1) and jumped to T1's support width.
+    DynamicPrintConfig config = four_tool_config({ 0.8, 0.2 });
+    config.option<ConfigOptionFloat>("layer_height")->value               = 0.1;
+    config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+    config.set_deserialize_strict({ { "enable_support", "1" }, { "support_type", "normal(auto)" }, { "support_filament", "0" },
+                                    { "support_interface_filament", "0" }, { "support_line_width", "0.42" } });
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    object->ensure_on_bed();
+    for (const char *key : { "extruder", "wall_filament", "sparse_infill_filament", "solid_infill_filament" })
+        object->config.set_key_value(key, new ConfigOptionInt(2));
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.apply(model, config);
+    const StringObjectException err = print.validate();
+    INFO(err.string);
+    // Either the "Default" explanation (when the 0.8 also counts for the object) or the nozzle check names filament 2.
+    REQUIRE(err.string.find("0.42") != std::string::npos);
+    CHECK(err.string.find("filament 2") != std::string::npos);
+    CHECK(err.string.find("filament 0") == std::string::npos);
+    CHECK(err.string.find("T1") == std::string::npos);
+    if (err.opt_key != "support_filament")
+        CHECK(err.opt_key == "support_line_width@T2");
+}
+
 // ---- 7. An older project's per-nozzle width table -------------------------------------------------------------
 
 TEST_CASE("An older project's per-nozzle width table is still read", "[NozzleToolProcess][Legacy]")
@@ -509,4 +605,186 @@ TEST_CASE("An older project's per-nozzle width table is still read", "[NozzleToo
     REQUIRE(outer.size() == 2);
     CHECK(outer[0].value == Approx(0.42));
     CHECK(outer[1].value == Approx(0.7));
+}
+
+// ---- 8. Owner report 2026-12-01: an H2D carrying a 0.8 and a 0.2 on the 0.4 printer preset ----------------------------
+
+TEST_CASE("Picking another process does not carry an edited layer height over", "[NozzleToolProcess][PlateProcess]")
+{
+    CHECK_FALSE(process_switch_carries_option("layer_height"));
+    CHECK(process_switch_carries_option("wall_loops"));
+    CHECK(process_switch_carries_option("initial_layer_print_height"));
+    CHECK(process_switch_carries_option("brim_type"));
+}
+
+namespace {
+
+std::vector<std::string> mixed_plate_warnings(double layer_height)
+{
+    DynamicPrintConfig config = four_tool_config({ 0.8, 0.2 });
+    config.option<ConfigOptionFloats>("min_layer_height")->values = { 0.08, 0.08 };
+    config.option<ConfigOptionFloats>("max_layer_height")->values = { 0.56, 0.14 };
+    config.option<ConfigOptionFloat>("layer_height")->value               = layer_height;
+    config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+    // Wider than the 0.2 layer on the 0.2 nozzle, so only the layer height is at issue.
+    for (const char *key : { "line_width", "inner_wall_line_width", "outer_wall_line_width", "sparse_infill_line_width",
+                             "internal_solid_infill_line_width", "top_surface_line_width", "support_line_width", "initial_layer_line_width" })
+        config.option<ConfigOptionFloatOrPercent>(key)->value = 125.;
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    object->ensure_on_bed();
+    object->config.set_key_value("wall_filament", new ConfigOptionInt(1));
+    for (const char *key : { "sparse_infill_filament", "solid_infill_filament" })
+        object->config.set_key_value(key, new ConfigOptionInt(2));
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.apply(model, config);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException        err = print.validate(&warnings);
+    INFO(err.string);
+    // The bare test config trips the relative-E check later on; nothing about the layer height or the widths is refused.
+    CHECK(err.string.find("layer height") == std::string::npos);
+    CHECK(err.string.find("line width") == std::string::npos);
+    std::vector<std::string> out;
+    for (const StringObjectException &w : warnings)
+        out.push_back(w.string);
+    return out;
+}
+
+bool any_contains(const std::vector<std::string> &messages, const std::string &text)
+{
+    return std::any_of(messages.begin(), messages.end(), [&text](const std::string &m) { return m.find(text) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("A mixed plate warns when its layer height is outside the finest nozzle's range", "[NozzleToolProcess][PlateProcess][Validate]")
+{
+    // The owner's 0.2: above the 0.2 nozzle's 0.08-0.14.
+    const std::vector<std::string> at_02 = mixed_plate_warnings(0.2);
+    CHECK(any_contains(at_02, "outside the range of the finest nozzle on this plate: filament 2 prints with a 0.2 mm nozzle, "
+                              "whose layer height range is 0.08-0.14 mm"));
+    // 0.1: the 0.2 prints it, the 0.8 merges 2-5 of them into 0.2-0.5 mm slabs. No layer height warning.
+    const std::vector<std::string> at_01 = mixed_plate_warnings(0.1);
+    CHECK_FALSE(any_contains(at_01, "finest nozzle"));
+    CHECK_FALSE(any_contains(at_01, "no whole number"));
+}
+
+TEST_CASE("A bigger nozzle that no whole number of base layers fits is named", "[AdaptiveLayerMerge][PlateProcess]")
+{
+    CHECK(adaptive_first_reachable_slab({ 0.16, 0.56 }, 0.1) == Approx(0.2));
+    CHECK(adaptive_first_reachable_slab({ 0.16, 0.56 }, 0.08) == Approx(0.16));
+    CHECK(adaptive_first_reachable_slab({ 0.30, 0.32 }, 0.14) == 0.);
+    CHECK(adaptive_first_reachable_slab({ 0.30, 0.32 }, 0.0) == 0.);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_extruders(2);
+    config.set_num_filaments(2);
+    config.set_deserialize_strict({ { "nozzle_diameter", "0.4,0.6" },
+                                    { "single_extruder_multi_material", "0" },
+                                    { "min_layer_height", "0.08,0.3" },
+                                    { "max_layer_height", "0.28,0.32" } });
+    PrintConfig pc;
+    pc.apply(config, true);
+    // 0.14 on the 0.4 is fine; the 0.6 is held to 0.30-0.32, which 0.28 and 0.42 both miss.
+    std::vector<MixedPlateLayerHeightIssue> issues = mixed_plate_layer_height_issues(pc, { 0, 1 }, 0.14);
+    REQUIRE(issues.size() == 1);
+    CHECK_FALSE(issues.front().finest);
+    CHECK(issues.front().filament_id == 2);
+    CHECK(issues.front().nozzle_diameter == Approx(0.6));
+    // 0.16: 2 x 0.16 = 0.32 fits.
+    CHECK(mixed_plate_layer_height_issues(pc, { 0, 1 }, 0.16).empty());
+    // One nozzle size used: nothing to say.
+    CHECK(mixed_plate_layer_height_issues(pc, { 0 }, 0.14).empty());
+}
+
+TEST_CASE("Support on Default with a width too wide for the finest nozzle says how to fix it", "[NozzleToolProcess][PlateProcess][Validate]")
+{
+    auto support_error = [](int support_filament) {
+        DynamicPrintConfig config = four_tool_config({ 0.8, 0.2 });
+        config.option<ConfigOptionFloat>("layer_height")->value               = 0.1;
+        config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+        // The 0.4 process's absolute support width (the owner's Plate), the other widths fit both nozzles.
+        auto *support    = config.option<ConfigOptionFloatOrPercent>("support_line_width");
+        support->value   = 0.42;
+        support->percent = false;
+        config.option<ConfigOptionBool>("enable_support")->value = true;
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->add_volume(make_cube(20., 20., 20.));
+        object->add_instance();
+        object->ensure_on_bed();
+        object->config.set_key_value("wall_filament", new ConfigOptionInt(1));
+        for (const char *key : { "sparse_infill_filament", "solid_infill_filament" })
+            object->config.set_key_value(key, new ConfigOptionInt(2));
+        object->config.set_key_value("support_filament", new ConfigOptionInt(support_filament));
+        object->config.set_key_value("support_interface_filament", new ConfigOptionInt(support_filament));
+        Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+        print.apply(model, config);
+        return print.validate();
+    };
+    const StringObjectException on_default = support_error(0);
+    INFO(on_default.string);
+    CHECK(on_default.string.find("Support line width 0.42 mm is too wide for the 0.2 mm nozzle of filament 2") != std::string::npos);
+    CHECK(on_default.string.find("filament 0") == std::string::npos);
+    CHECK(on_default.opt_key == "support_filament");
+    // Support on the 0.8's filament: 0.42 is fine there.
+    const StringObjectException on_08 = support_error(1);
+    INFO(on_08.string);
+    CHECK(on_08.string.find("Support line width") == std::string::npos);
+    CHECK(on_08.string.find("support_line_width") == std::string::npos);
+}
+
+TEST_CASE("The first layer is raised only when the finest nozzle stays off the bed", "[AdaptiveLayerMerge][FirstLayer]")
+{
+    // A 0.8 (filament 1) and a 0.2 (filament 2) on a toolchanger, first layer 0.1.
+    auto bed = [](double fine_z, bool support_default) {
+        DynamicPrintConfig config = four_tool_config({ 0.8, 0.2 });
+        config.option<ConfigOptionFloat>("layer_height")->value               = 0.1;
+        config.option<ConfigOptionFloat>("initial_layer_print_height")->value = 0.1;
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->add_volume(make_cube(20., 20., 5.))->config.set("extruder", 1);
+        ModelVolume *fine = object->add_volume(make_cube(5., 5., 5.));
+        fine->config.set("extruder", 2);
+        // add_volume() centres the mesh on its offset: the 5 mm cube's bottom is at fine_z.
+        fine->set_offset(Vec3d(5., 5., fine_z + 2.5));
+        object->add_instance();
+        object->ensure_on_bed();
+        if (support_default)
+            object->config.set("enable_support", true);
+        return mixed_plate_bed_first_layer(model, config);
+    };
+    // The 0.2 starts at 5 mm: the first layer is half the 0.8, 0.4 mm.
+    MixedPlateBedFirstLayer raised = bed(5., false);
+    REQUIRE(raised.raised());
+    CHECK(raised.height == Approx(0.4));
+    CHECK(raised.original == Approx(0.1));
+    CHECK(raised.nozzle_diameter == Approx(0.8));
+    CHECK(raised.filament_id == 1);
+    CHECK(raised.finest_nozzle == Approx(0.2));
+    // At 0.3 mm a 0.4 layer would reach it: the highest first layer it clears, 0.3.
+    CHECK(bed(0.3, false).height == Approx(0.3));
+    // At 0.1 mm nothing from 0.2 to 0.4 clears it: not raised, and the 0.8 printing the 0.1 first layer is named.
+    MixedPlateBedFirstLayer low = bed(0.1, false);
+    CHECK_FALSE(low.raised());
+    CHECK(low.thin_nozzle == Approx(0.8));
+    // On the bed: not raised, the 0.8 is too thin at 0.1 (its range starts at 0.16).
+    MixedPlateBedFirstLayer both = bed(0., false);
+    CHECK_FALSE(both.raised());
+    CHECK(both.thin_nozzle == Approx(0.8));
+    CHECK(both.thin_nozzle_filament == 1);
+    // Owner hand test 2026-12-03 (plate 4): support on Default prints its first layer with a nozzle already on the bed,
+    // so a 0.8-only bed is still raised to the 0.8's first layer (not an empty 0.1 layer under a slab).
+    MixedPlateBedFirstLayer with_support = bed(5., true);
+    REQUIRE(with_support.raised());
+    CHECK(with_support.height == Approx(0.4));
+    CHECK(with_support.filament_id == 1);
+    // With the 0.2 on the bed too, Default support changes nothing: not raised.
+    CHECK_FALSE(bed(0., true).raised());
 }

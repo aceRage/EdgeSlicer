@@ -206,6 +206,9 @@ const std::vector<std::string> &nozzle_width_option_keys();
 // The nozzle diameter a process's absolute widths were made for: line_width_nozzle_diameter when set (> 0), else the
 // first number of the printer's printer_variant ("0.4", "0.4+0.6": the nozzle the printer preset, and so the
 // processes made for it, is for), else the first extruder's nozzle_diameter. 0 when none is known.
+// Owner hand test 2026-12-03 (H2D 0.8 + 0.2 on the 0.4 printer preset): the finest nozzle's process on Plate
+// (process_fits_finest_project_nozzle) is made for the finest size, not the printer_variant's, so that size is the
+// reference then (finest_nozzle_plate_process_size).
 double line_width_reference_diameter(const ConfigBase &config);
 // The value process_nozzle_line_widths gives `key` on 1-based tool `tool` (0 = unknown) with a `diameter` nozzle;
 // false when no entry matches.
@@ -271,6 +274,10 @@ bool                            is_nozzle_region_option(const std::string &key);
 bool                            is_per_tool_process_option(const std::string &key);
 // Whether a process key is plate-wide: one value for the whole plate, edited on Plate.
 bool                            is_plate_process_option(const std::string &key);
+// Owner report 2026-12-01: whether a changed process value is carried over when another process is picked (the automatic
+// "transfer" of unsaved changes). The layer height is not: the new process is picked for its own, and carrying an edited
+// 0.2 over kept a mixed H2D plate at 0.2 whichever finer process was chosen.
+bool                            process_switch_carries_option(const std::string &key);
 // Every plate-wide process key, sorted (the PR's list; tests).
 std::vector<std::string>        plate_process_option_keys();
 
@@ -319,6 +326,12 @@ struct NozzleProcessCandidate
 // The automatic choice: system presets first, then the plate's quality word ("Standard", "Strength"...), then the layer
 // height nearest the plate's, then "Standard", then by name. Empty when there is no candidate.
 std::string pick_nozzle_process(std::vector<NozzleProcessCandidate> candidates, double plate_layer_height, const std::string &plate_name);
+// Owner hand test 2026-12-03: the process that replaces one made for another nozzle size (a project saved with a 0.4 process
+// on the Plate of a mixed 0.8 + 0.2 H2D). `candidates` fit the nozzle. The one with the old process's layer height, a user
+// preset before a system one (then by name); else `default_name` (the nozzle's printer variant's default process) when it is a
+// candidate; else the automatic choice (pick_nozzle_process). Empty when there is no candidate.
+std::string choose_process_replacement(const std::vector<NozzleProcessCandidate> &candidates, double layer_height,
+                                       const std::string &default_name);
 
 // Writes nozzle_region_values of a full config: for each filament the region settings of its tool's process (nullptr = the
 // plate's) for every region key some tool's process sets differently from the plate; empty when none does. Called by

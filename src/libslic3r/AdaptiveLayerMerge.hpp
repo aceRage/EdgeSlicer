@@ -18,6 +18,8 @@
 namespace Slic3r {
 
 class Layer;
+class Model;
+class DynamicPrintConfig;
 class PrintConfig;
 class PrintObject;
 
@@ -243,6 +245,50 @@ bool rack_nozzle_layer_height_limits(const PrintConfig &print_config, const std:
 // A clamp under which the nozzle does not merge at all (band size 1) is returned unchanged.
 AdaptiveLayerHeightRange adaptive_ladder_height_range(const AdaptiveLayerHeightRange &clamp, double nozzle_diameter,
                                                       double min_nozzle_diameter, double base_layer_height);
+
+// Owner report 2026-12-01 (H2D 0.8 + 0.2): on a plate with several nozzle sizes the plate's layer height is the base layer.
+// The finest nozzle prints it as it is; every bigger nozzle merges whole base layers into slabs. The thinnest slab of
+// `range` on that grid (k * base_layer_height, k >= 1), or 0 when no whole number of base layers lands inside it.
+double adaptive_first_reachable_slab(const AdaptiveLayerHeightRange &range, double base_layer_height);
+
+// What Print::validate warns about on a mixed plate's layer height (warnings only, no G-code change). `finest`: the base
+// layer is outside the finest nozzle's range. Otherwise a bigger nozzle that no whole number of base layers fits.
+struct MixedPlateLayerHeightIssue
+{
+    unsigned int             filament_id { 0 }; // 1-based, the first used filament on that nozzle size
+    double                   nozzle_diameter { 0. };
+    AdaptiveLayerHeightRange range;
+    bool                     finest { false };
+};
+// `used_filaments` 0-based (Print::extruders()). Empty when the plate prints one nozzle size only.
+std::vector<MixedPlateLayerHeightIssue> mixed_plate_layer_height_issues(const PrintConfig &print_config,
+                                                                        const std::vector<unsigned int> &used_filaments,
+                                                                        double base_layer_height);
+
+// Owner hand test 2026-12-02 (H2D 0.8 + 0.2, plate at 0.1): the 0.8 printed the plate's 0.1 mm first layer and it did not
+// stick. When only bigger nozzles print on the bed (the finest nozzle starts above the first layer), the plate's first
+// layer is sized for the finest nozzle that does print there: half its diameter, as Bambu's stock processes do (0.4 for
+// 0.8), or the largest height down to a quarter of it that the finer filaments still clear. Print::apply() writes the
+// result into initial_layer_print_height, so slicing, brim, skirt, the prime tower and the G-code all share it.
+// Anything that cannot be placed before slicing counts as on the bed and leaves the first layer alone: a raft on
+// Default, a mixed (virtual) filament, a filament on an automatic map of a grouping printer that no per-nozzle chip
+// places. Then nothing is raised and the bigger nozzle prints the plate's first layer. Support on Default prints its first
+// layer with a nozzle already on the bed, so it leaves the decision to the parts.
+struct MixedPlateBedFirstLayer
+{
+    double       height { 0. };          // the raised first layer height, 0 when nothing is raised
+    double       original { 0. };        // initial_layer_print_height before
+    double       nozzle_diameter { 0. }; // the finest nozzle printing on the bed
+    unsigned int filament_id { 0 };      // 1-based, a filament printing on the bed with that nozzle
+    double       finest_nozzle { 0. };   // the finest nozzle on the plate (not on the bed when raised)
+    // Not raised because the finest nozzle prints on the bed too: the widest bed nozzle the first layer is thinner than
+    // its range for (0 when none), and a filament on it. Print::validate() warns.
+    double       thin_nozzle { 0. };
+    unsigned int thin_nozzle_filament { 0 };
+
+    bool raised() const { return height > 0.; }
+};
+MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const DynamicPrintConfig &config);
 
 // Test accessor for PrintObject::compute_adaptive_merge_groups(). The planner runs from PrintObject::make_perimeters()
 // since step 3; this lets a unit test re-run it on a sliced object without the perimeter step.

@@ -3669,6 +3669,63 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (object->config().layer_height.value < EPSILON)
             return {L("Layer height must be greater than zero."), object, "layer_height"};
 
+    // Owner report 2026-12-01 (H2D 0.8 + 0.2): with several nozzle sizes the layer height is the base layer. The finest nozzle
+    // prints it as it is, so it belongs in that nozzle's range; a bigger nozzle merges whole base layers into slabs inside its
+    // own range (AdaptiveLayerMerge). Warn where either does not hold. Nothing here changes the G-code.
+    {
+        std::vector<double> base_heights;
+        for (const PrintObject *object : m_objects)
+            base_heights.push_back(object->config().layer_height.value);
+        sort_remove_duplicates(base_heights);
+        for (double base : base_heights) {
+            bool warned = false;
+            for (const MixedPlateLayerHeightIssue &issue : mixed_plate_layer_height_issues(m_config, extruders, base)) {
+                const std::string height = float_to_string_decimal_point(base);
+                const std::string nozzle = float_to_string_decimal_point(issue.nozzle_diameter);
+                const std::string lo     = float_to_string_decimal_point(issue.range.min_height);
+                const std::string hi     = float_to_string_decimal_point(issue.range.max_height);
+                if (issue.finest)
+                    // TRN %1% layer height, %2% filament number, %3% nozzle size, %4%-%5% its layer height range (all mm).
+                    warn(Slic3r::format(_u8L("The layer height %1% mm is outside the range of the finest nozzle on this plate: filament %2% "
+                                             "prints with a %3% mm nozzle, whose layer height range is %4%-%5% mm. With several nozzle sizes "
+                                             "the plate's layer height is the finest nozzle's, and the bigger nozzles print whole multiples of it. "
+                                             "Set the plate's layer height inside %4%-%5% mm (a process for the %3% mm nozzle)."),
+                                        height, issue.filament_id, nozzle, lo, hi),
+                         "layer_height");
+                else
+                    // TRN %1% filament number, %2% nozzle size, %3%-%4% its layer height range, %5% the plate's layer height (all mm).
+                    warn(Slic3r::format(_u8L("Filament %1% prints with a %2% mm nozzle, whose layer height range is %3%-%4% mm, but no whole "
+                                             "number of %5% mm layers fits in it, so that nozzle prints outside its range. Choose a plate "
+                                             "layer height that divides into %3%-%4% mm."),
+                                        issue.filament_id, nozzle, lo, hi, height),
+                         "layer_height");
+                warned = true;
+            }
+            if (warned)
+                break;
+        }
+    }
+
+    // Owner hand test 2026-12-02: apply() sized the first layer for the bigger nozzle that alone prints on the bed.
+    if (m_mixed_bed_first_layer.raised())
+        // TRN %1% the plate's first layer height, %2% the raised height, %3% nozzle size, %4% the finest nozzle size (all mm).
+        warn(Slic3r::format(_u8L("The first layer prints at %2% mm instead of %1% mm: only the %3% mm nozzle prints on the bed, "
+                                 "and a %1% mm layer is too thin for it to stick. The %4% mm nozzle starts above the first layer."),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.original),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.height),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.nozzle_diameter),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
+             "initial_layer_print_height");
+    else if (m_mixed_bed_first_layer.thin_nozzle > 0.)
+        // TRN %1% first layer height, %2% filament number, %3% its nozzle size, %4% the finest nozzle size (all mm).
+        warn(Slic3r::format(_u8L("Filament %2% prints the %1% mm first layer with a %3% mm nozzle, which is too thin for that "
+                                 "nozzle to stick well. The %4% mm nozzle prints on or just above the bed, so the first layer stays at its height. "
+                                 "Print the bottom of the model with one nozzle size, or raise the first layer height."),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.original), m_mixed_bed_first_layer.thin_nozzle_filament,
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.thin_nozzle),
+                            float_to_string_decimal_point(m_mixed_bed_first_layer.finest_nozzle)),
+             "initial_layer_print_height");
+
     // Cache of layer height profiles for checking:
     // 1) Whether all layers are synchronized if printing with wipe tower and / or unsynchronized supports.
     // 2) Whether layer height is constant for Organic supports.
@@ -4113,12 +4170,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 object_filaments = extruders;
 
             double object_min_nozzle_diameter = std::numeric_limits<double>::max();
+            double object_max_nozzle_diameter = 0.;
             unsigned int object_min_filament  = object_filaments.empty() ? 0 : object_filaments.front(); // 0-based
-            for (unsigned int filament_id : object_filaments)
-                if (const double d = nozzle_dmr_of_filament0(filament_id); d < object_min_nozzle_diameter) {
+            for (unsigned int filament_id : object_filaments) {
+                const double d = nozzle_dmr_of_filament0(filament_id);
+                object_max_nozzle_diameter = std::max(object_max_nozzle_diameter, d);
+                if (d < object_min_nozzle_diameter) {
                     object_min_nozzle_diameter = d;
                     object_min_filament        = filament_id;
                 }
+            }
 
             double initial_layer_print_height = m_config.initial_layer_print_height.value;
             double first_layer_min_nozzle_diameter;
@@ -4136,6 +4197,11 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             } else {
                 // if we don't have raft layers, any nozzle diameter of this object is potentially used in first layer
                 first_layer_min_nozzle_diameter = object_min_nozzle_diameter;
+                // Mixed nozzle sizes: apply() raised the first layer because only the bigger nozzles print on the bed.
+                if (m_mixed_bed_first_layer.raised() && m_mixed_bed_first_layer.nozzle_diameter > first_layer_min_nozzle_diameter) {
+                    first_layer_min_nozzle_diameter = m_mixed_bed_first_layer.nozzle_diameter;
+                    first_layer_min_filament        = m_mixed_bed_first_layer.filament_id - 1;
+                }
             }
             // Per-nozzle process P8 (owner design E): the message names the tool, its size and the setting.
             if (initial_layer_print_height > first_layer_min_nozzle_diameter)
@@ -4164,16 +4230,52 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                                                           nozzle_dmr_of_filament0(unsigned(std::max(supi, 1) - 1)));
                 if (sup == 0 || supi == 0)
                     support_nozzle_diameter = std::min(support_nozzle_diameter, object_min_nozzle_diameter);
+                // Owner hand test 2026-12-03 (H2D 0.8 left, 0.2 right, support on "Default"): the messages and the jump key name
+                // the 1-based filament on that finest support nozzle, not "filament 0" and the first tool (the 0.8 Left).
+                unsigned int support_filament = unsigned(std::max(sup, supi));
+                {
+                    double finest = std::numeric_limits<double>::max();
+                    auto   consider = [&](unsigned int filament_1based) {
+                        if (filament_1based == 0)
+                            return;
+                        const double d = nozzle_dmr_of_filament0(filament_1based - 1);
+                        if (d < finest - EPSILON) {
+                            finest           = d;
+                            support_filament = filament_1based;
+                        }
+                    };
+                    if (sup == 0 || supi == 0)
+                        consider(object_min_filament + 1);
+                    consider(unsigned(std::max(sup, 1))); // as support_nozzle_diameter reads it: "Default" counts filament 1 too
+                    consider(unsigned(std::max(supi, 1)));
+                    if (support_filament == 0)
+                        support_filament = object_min_filament + 1;
+                }
                 double support_width = object->config().get_abs_value("support_line_width", support_nozzle_diameter);
                 if (support_width == 0.)
                     support_width = object->config().get_abs_value("line_width", support_nozzle_diameter);
                 if (!validate_extrusion_width(support_width, support_nozzle_diameter, layer_height, err_msg))
-                    return {width_error(err_msg, "support_line_width", unsigned(std::max(sup, supi)), support_width, support_nozzle_diameter,
+                    return {width_error(err_msg, "support_line_width", support_filament, support_width, support_nozzle_diameter,
                                         layer_height),
-                            object, tool_opt_key("support_line_width", unsigned(std::max(sup, supi)))};
-                if (!validate_feature_width_vs_nozzle("support_line_width", unsigned(std::max(sup, supi)), support_width,
+                            object, tool_opt_key("support_line_width", support_filament)};
+                // Owner report 2026-12-01 (H2D 0.8 + 0.2, Plate on a 0.4 process): support on "Default" (filament 0) is printed by
+                // whichever nozzle is active, the finest one included, with the Plate's support width. Say so, instead of naming
+                // "filament 0" and the first tool.
+                if ((sup == 0 || supi == 0) && support_nozzle_diameter < object_max_nozzle_diameter - EPSILON &&
+                    support_width > support_nozzle_diameter * MAX_FEATURE_WIDTH_TO_NOZZLE_RATIO + EPSILON) {
+                    char buf_w[32], buf_n[32];
+                    snprintf(buf_w, sizeof(buf_w), "%g", std::round(support_width * 1000.) / 1000.);
+                    snprintf(buf_n, sizeof(buf_n), "%g", std::round(support_nozzle_diameter * 1000.) / 1000.);
+                    // TRN %1% support line width, %2% the finest nozzle, %3% the filament on it (all mm / numbers).
+                    return {Slic3r::format(_u8L("Support line width %1% mm is too wide for the %2% mm nozzle of filament %3%. Support and support "
+                                                "interface on \"Default\" print with whichever nozzle is active, this one included. Choose the "
+                                                "filaments under Support filament (Support/raft base, Support/raft interface), or use a process for the %2% mm nozzle on Plate."),
+                                           buf_w, buf_n, support_filament),
+                            object, "support_filament"};
+                }
+                if (!validate_feature_width_vs_nozzle("support_line_width", support_filament, support_width,
                                                       support_nozzle_diameter, err_msg))
-                    return {err_msg, object, tool_opt_key("support_line_width", unsigned(std::max(sup, supi)))};
+                    return {err_msg, object, tool_opt_key("support_line_width", support_filament)};
             }
             // Each width option is bounded against the nozzle of the filament its own FlowRole is
             // routed to (PrintRegion::extruder), the same mapping PrintRegion::flow() uses to size

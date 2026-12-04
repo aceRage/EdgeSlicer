@@ -4,8 +4,10 @@
 
 #include <catch2/catch.hpp>
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/NozzleOverride.hpp"
 #include "libslic3r/NozzleProcess.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -1036,4 +1038,318 @@ TEST_CASE("Switching an H3C project to an H2C resets its rack pins and map, a no
     CHECK_FALSE(b.update_filament_routing_for_printer());
     CHECK(b.project_config.option<ConfigOptionInts>("filament_side_pin")->values == std::vector<int>{ 2 });
     b.project_config.option<ConfigOptionInts>("filament_side_pin", true)->values = { 0 };
+}
+
+// ---- 8. Owner report 2026-12-01: an H2D carrying a 0.8 and a 0.2 on the 0.4 printer preset ----------------------------
+
+namespace {
+
+// The H2D 0.4 printer and its 0.20 Standard process with this project's sizes.
+PresetBundle &h2d_bundle(const std::vector<double> &sizes)
+{
+    PresetBundle &b = vendor_bundle("BBL");
+    b.end_nozzle_tool_view();
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2D 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H2D", true));
+    b.project_config.option<ConfigOptionStrings>("nozzle_process_presets", true)->values.clear();
+    b.set_nozzle_diameter_override(sizes);
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    return b;
+}
+
+bool print_listed(const PresetBundle &b, const std::string &name)
+{
+    const Preset *p = b.prints.find_preset(name, false);
+    REQUIRE(p != nullptr);
+    return p->is_compatible;
+}
+
+} // namespace
+
+TEST_CASE("A mixed H2D plate lists the processes of its finest nozzle", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    PresetBundle &b = h2d_bundle({ 0.8, 0.2 });
+    CHECK(b.plate_process_nozzle() == Approx(0.2));
+    CHECK(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    CHECK(print_listed(b, "0.08mm Extra Fine @BBL H2D 0.2 nozzle"));
+    // Not the printer preset's 0.4 processes, nor the 0.8 nozzle's (that one is chosen on its chip).
+    CHECK_FALSE(print_listed(b, "0.16mm Standard @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.08mm Extra Fine @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.40mm Standard @BBL H2D 0.8 nozzle"));
+    // Nothing is reselected: the plate's 0.4 process stays selected and listed.
+    CHECK(b.prints.get_selected_preset_name() == "0.20mm Standard @BBL H2D");
+    CHECK(print_listed(b, "0.20mm Standard @BBL H2D"));
+    // The 0.8 chip still lists the 0.8 processes.
+    const std::vector<std::string> chip = b.nozzle_process_candidates(0);
+    CHECK(std::find(chip.begin(), chip.end(), "0.40mm Standard @BBL H2D 0.8 nozzle") != chip.end());
+
+    // One size again: the printer preset's list, untouched.
+    h2d_bundle({ 0. });
+    CHECK(b.plate_process_nozzle() == 0.);
+    CHECK(print_listed(b, "0.16mm Standard @BBL H2D"));
+    CHECK_FALSE(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    // Both 0.2: one size, the printer preset's list as well (the project's sizes are not mixed).
+    h2d_bundle({ 0.2, 0.2 });
+    CHECK(b.plate_process_nozzle() == 0.);
+    h2d_bundle({ 0. });
+}
+
+TEST_CASE("The finest nozzle's process picked on a mixed H2D Plate stays selected", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    PresetBundle     &b    = h2d_bundle({ 0.8, 0.2 });
+    const std::string fine = "0.10mm Standard @BBL H2D 0.2 nozzle";
+    REQUIRE(b.prints.select_preset_by_name(fine, true));
+    for (PresetSelectCompatibleType mode : { PresetSelectCompatibleType::Never, PresetSelectCompatibleType::OnlyIfWasCompatible,
+                                             PresetSelectCompatibleType::Always }) {
+        b.update_compatible(mode);
+        CHECK(b.prints.get_selected_preset_name() == fine);
+        CHECK(b.prints.get_selected_preset().is_compatible);
+    }
+    // Back to one size: the printer preset's own processes again (the 0.2 one is no longer kept).
+    b.set_nozzle_diameter_override({ 0. });
+    b.update_compatible(PresetSelectCompatibleType::Always);
+    CHECK(b.prints.get_selected_preset_name() != fine);
+    h2d_bundle({ 0. });
+}
+
+TEST_CASE("A mixed H2D's remembered sizes coming back refresh the Plate's process list", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    // Owner hand test 2026-12-03: the Plate listed the 0.4 processes with a 0.2 one selected. The marks were set for the printer
+    // before its remembered 0.8 + 0.2 came back (startup, a switch from another model), and nothing refreshed them.
+    PresetBundle &b = h2d_bundle({ 0. });
+    AppConfig     app;
+    app.set("nozzle_diameter_override", "Bambu Lab H2D", "0.8,0.2");
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab X1 Carbon 0.4 nozzle", true));
+    b.update_nozzle_diameter_override_for_printer(app);
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H2D 0.4 nozzle", true));
+    b.update_compatible(PresetSelectCompatibleType::Never); // as the Printer tab's switch does, before the sizes are back
+    CHECK_FALSE(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    b.update_nozzle_diameter_override_for_printer(app);
+    REQUIRE(b.plate_process_nozzle() == Approx(0.2));
+    CHECK(print_listed(b, "0.10mm Standard @BBL H2D 0.2 nozzle"));
+    CHECK(print_listed(b, "0.12mm Balanced Quality @BBL H2D 0.2 nozzle"));
+    CHECK_FALSE(print_listed(b, "0.16mm Standard @BBL H2D"));
+    b.set_nozzle_diameter_override({ 0. });
+    h2d_bundle({ 0. });
+}
+
+TEST_CASE("A process made for another nozzle size is replaced by one of the same layer height", "[NozzleProcess][PlateProcess]")
+{
+    const std::vector<NozzleProcessCandidate> candidates = {
+        { "0.08mm Extra Fine @BBL H2D 0.2 nozzle", 0.08, true },
+        { "0.10mm Standard @BBL H2D 0.2 nozzle", 0.10, true },
+        { "0.12mm Balanced Quality @BBL H2D 0.2 nozzle", 0.12, true },
+        { "My 0.12 fine", 0.12, false },
+        { "Another 0.12", 0.12, false },
+    };
+    // The same layer height, a user preset before a system one (then by name).
+    CHECK(choose_process_replacement(candidates, 0.12, "0.10mm Standard @BBL H2D 0.2 nozzle") == "Another 0.12");
+    std::vector<NozzleProcessCandidate> system_only(candidates.begin(), candidates.begin() + 3);
+    CHECK(choose_process_replacement(system_only, 0.12, "0.10mm Standard @BBL H2D 0.2 nozzle") == "0.12mm Balanced Quality @BBL H2D 0.2 nozzle");
+    CHECK(choose_process_replacement(system_only, 0.0801, "") == "0.08mm Extra Fine @BBL H2D 0.2 nozzle");
+    // No such layer height: the nozzle's default process.
+    CHECK(choose_process_replacement(candidates, 0.20, "0.10mm Standard @BBL H2D 0.2 nozzle") == "0.10mm Standard @BBL H2D 0.2 nozzle");
+    // ... and without one listed, the automatic choice (system first, nearest layer height).
+    CHECK(choose_process_replacement(candidates, 0.20, "Not a candidate") == "0.12mm Balanced Quality @BBL H2D 0.2 nozzle");
+    CHECK(choose_process_replacement({}, 0.12, "0.10mm Standard @BBL H2D 0.2 nozzle").empty());
+}
+
+TEST_CASE("A mixed H2D project's 0.4 Plate process is replaced by one for the finest nozzle", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    // Owner hand test 2026-12-03: a project saved with a 0.4 process on the Plate of a 0.8 + 0.2 H2D kept it selected.
+    PresetBundle &b = h2d_bundle({ 0.8, 0.2 });
+    (void)b.take_process_replacements();
+    REQUIRE(b.prints.select_preset_by_name("0.12mm Fine @BBL H2D", true));
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    CHECK(b.replace_incompatible_plate_process());
+    CHECK(b.prints.get_selected_preset_name() == "0.12mm Balanced Quality @BBL H2D 0.2 nozzle");
+    std::vector<PresetBundle::ProcessReplacement> replaced = b.take_process_replacements();
+    REQUIRE(replaced.size() == 1);
+    CHECK(replaced.front().extruder == -1);
+    CHECK(replaced.front().old_name == "0.12mm Fine @BBL H2D");
+    CHECK(replaced.front().made_for == Approx(0.4));
+    CHECK(replaced.front().nozzle == Approx(0.2));
+    // Already for the finest nozzle: kept.
+    CHECK_FALSE(b.replace_incompatible_plate_process());
+    // No 0.2 process at 0.20 mm: the 0.2 variant's default process.
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H2D", true));
+    b.update_compatible(PresetSelectCompatibleType::Never);
+    CHECK(b.replace_incompatible_plate_process());
+    CHECK(b.prints.get_selected_preset_name() == "0.10mm Standard @BBL H2D 0.2 nozzle");
+    (void)b.take_process_replacements();
+
+    // One size: today's handling, nothing replaced.
+    h2d_bundle({ 0. });
+    CHECK_FALSE(b.replace_incompatible_plate_process());
+    CHECK(b.prints.get_selected_preset_name() == "0.20mm Standard @BBL H2D");
+    CHECK(b.take_process_replacements().empty());
+}
+
+TEST_CASE("The CLI takes the finest nozzle's process of a mixed project by printer name", "[NozzleOverride][PlateProcess]")
+{
+    const std::vector<std::string> fine_h2d = { "Bambu Lab H2D 0.2 nozzle" };
+    const std::vector<std::string> std_h2d  = { "Bambu Lab H2D 0.4 nozzle" };
+    CHECK(process_fits_finest_project_nozzle(fine_h2d, "Bambu Lab H2D 0.4 nozzle", { 0.8, 0.2 }));
+    // Not the 0.8's, not another model's, not on a one-size project.
+    CHECK_FALSE(process_fits_finest_project_nozzle({ "Bambu Lab H2D 0.8 nozzle" }, "Bambu Lab H2D 0.4 nozzle", { 0.8, 0.2 }));
+    CHECK_FALSE(process_fits_finest_project_nozzle({ "Bambu Lab H2D Pro 0.2 nozzle" }, "Bambu Lab H2D 0.4 nozzle", { 0.8, 0.2 }));
+    CHECK_FALSE(process_fits_finest_project_nozzle(fine_h2d, "Bambu Lab H2D 0.4 nozzle", { 0.4, 0.4 }));
+    CHECK_FALSE(process_fits_finest_project_nozzle(std_h2d, "Bambu Lab H2D 0.4 nozzle", { 0.8, 0.2 }));
+    // The U1 naming.
+    CHECK(process_fits_finest_project_nozzle({ "Snapmaker U1 (0.2 nozzle)" }, "Snapmaker U1 (0.4 nozzle)", { 0.2, 0.4, 0.4, 0.6 }));
+}
+
+TEST_CASE("A mixed H2D plate's layer height is held to the finest nozzle's limits", "[NozzleToolProcess][PlateProcess][PresetBundle]")
+{
+    PresetBundle            &b       = h2d_bundle({ 0.8, 0.2 });
+    const DynamicPrintConfig printer = b.printer_config_with_project_sizes();
+    double                   lo = 0., hi = 0.;
+    // Both nozzles print: the 0.2's limits (the 0.4 preset's 0.08 floor, its 0.28 ceiling scaled to 0.14).
+    layer_height_limits_for_nozzles(printer, { 0, 1 }, lo, hi);
+    CHECK(lo == Approx(0.08));
+    CHECK(hi == Approx(0.14));
+    // Only the 0.8 prints: its own, the ceiling scaled to 0.56 (0.1 or 0.08 is still allowed).
+    layer_height_limits_for_nozzles(printer, { 0 }, lo, hi);
+    CHECK(lo == Approx(0.08));
+    CHECK(hi == Approx(0.56));
+    // The printer preset alone (what the Process tab read before): the uniform 0.4's 0.08-0.28.
+    layer_height_limits_for_nozzles(b.printers.get_edited_preset().config, { 0, 1 }, lo, hi);
+    CHECK(hi == Approx(0.28));
+    h2d_bundle({ 0. });
+}
+
+
+// ---- 9. Owner hand test 2026-12-02: the 0.8 printed the 0.2 plate's 0.1 mm first layer and it did not stick ----------------
+
+namespace {
+
+struct BedSlice
+{
+    std::string              gcode;
+    std::vector<std::string> warnings;
+    double                   first_layer { 0. };
+};
+
+// H2D 0.8 (filament 1, left map slot 1) + 0.2 (filament 2) at the 0.2's 0.10 process. A 20 mm block on filament 1; on top of
+// it, or beside it on the bed, a 10 mm block on filament 2.
+BedSlice slice_h2d_08_02(bool fine_on_bed)
+{
+    PresetBundle &b = vendor_bundle("BBL");
+    b.end_nozzle_tool_view();
+    prepare_h2d(b);
+    b.set_nozzle_diameter_override({ 0.8, 0.2 });
+    REQUIRE(b.prints.select_preset_by_name("0.10mm Standard @BBL H2D 0.2 nozzle", true));
+    DynamicPrintConfig cfg = b.full_config();
+    cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,2" }, { "enable_prime_tower", "0" },
+                                 { "enable_arc_fitting", "0" }, { "slow_down_for_layer_cooling", "0,0" } });
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "base";
+    TriangleMesh big    = Test::mesh(Test::TestMesh::cube_20x20x20);
+    big.scale(Vec3f(1.f, 1.f, 0.1f));
+    object->add_volume(big)->config.set("extruder", 1);
+    TriangleMesh small = Test::mesh(Test::TestMesh::cube_20x20x20);
+    small.scale(Vec3f(0.5f, 0.5f, 0.1f));
+    ModelVolume *top = object->add_volume(small);
+    top->config.set("extruder", 2);
+    // On top of the 2 mm block, or beside it from the bed up.
+    top->set_offset(fine_on_bed ? Vec3d(30., 0., 0.) : Vec3d(5., 5., 2.));
+    object->config.set("extruder", 1);
+    object->add_instance();
+    object->center_around_origin(false);
+    object->instances.front()->set_offset(Vec3d(150., 150., 0.));
+    object->ensure_on_bed();
+    Print print;
+    print.is_BBL_printer() = true;
+    print.set_status_silent();
+    print.apply(model, cfg);
+    BedSlice out;
+    std::vector<StringObjectException> warnings;
+    print.validate(&warnings);
+    for (const StringObjectException &w : warnings)
+        out.warnings.push_back(w.string);
+    out.first_layer = print.config().initial_layer_print_height.value;
+    out.gcode       = Test::gcode(print);
+    b.set_nozzle_diameter_override({ 0. });
+    return out;
+}
+
+// Per tool, the (layer height, F) of every extruding move of a print feature, with the layer number it is on. Moves of the
+// tool change macro (its purge) are not a feature and are skipped.
+struct ToolMove { int layer; double height; int feed; };
+std::map<int, std::vector<ToolMove>> moves_per_tool(const std::string &gcode)
+{
+    std::map<int, std::vector<ToolMove>> out;
+    std::istringstream                   in(gcode);
+    std::string                          line;
+    int                                  tool = 0, feed = 0, layer = -1;
+    double                               height = 0.;
+    bool                                 in_cfg = false, in_feature = false;
+    static const std::regex t_re(R"(^T([0-9]+)\b)"), f_re(R"(\bF([0-9.]+))"), e_re(R"(\bE[0-9.])"), h_re(R"(^; LAYER_HEIGHT: ([0-9.]+))");
+    while (std::getline(in, line)) {
+        if (line.rfind("; CONFIG_BLOCK_START", 0) == 0) in_cfg = true;
+        if (line.rfind("; CONFIG_BLOCK_END", 0) == 0) { in_cfg = false; continue; }
+        if (in_cfg) continue;
+        std::smatch m;
+        if (line.rfind("; CHANGE_LAYER", 0) == 0) { ++ layer; in_feature = false; continue; }
+        if (line.rfind("; FEATURE:", 0) == 0) { in_feature = true; continue; }
+        if (line.rfind("M620 S", 0) == 0) { in_feature = false; continue; }
+        if (std::regex_search(line, m, h_re)) { height = std::stod(m[1].str()); continue; }
+        if (std::regex_search(line, m, t_re) && std::stoi(m[1].str()) < 16) { tool = std::stoi(m[1].str()); in_feature = false; continue; }
+        if (line.rfind("G1", 0) != 0) continue;
+        if (std::regex_search(line, m, f_re)) feed = int(std::stod(m[1].str()));
+        if (layer >= 0 && in_feature && std::regex_search(line, e_re)) out[tool].push_back({ layer, height, feed });
+    }
+    return out;
+}
+
+bool any_has(const std::vector<std::string> &messages, const std::string &text)
+{
+    return std::any_of(messages.begin(), messages.end(), [&text](const std::string &m) { return m.find(text) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("Only the 0.8 on the bed: the first layer is sized for it and keeps the first layer settings",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    const BedSlice slice = slice_h2d_08_02(false);
+    INFO(slice.gcode.substr(0, 400));
+    CHECK(slice.first_layer == Approx(0.4));
+    CHECK(any_has(slice.warnings, "The first layer prints at 0.4 mm instead of 0.1 mm: only the 0.8 mm nozzle prints on the bed"));
+    const auto moves = moves_per_tool(slice.gcode);
+    REQUIRE(moves.count(0));
+    REQUIRE(moves.count(1));
+    // Every 0.8 extrusion is inside its range (0.16-0.56), the first layer included.
+    double thinnest = 1.;
+    int    first_feed_max = 0, later_feed_max = 0;
+    for (const ToolMove &mv : moves.at(0)) {
+        thinnest = std::min(thinnest, mv.height);
+        (mv.layer == 0 ? first_feed_max : later_feed_max) = std::max(mv.layer == 0 ? first_feed_max : later_feed_max, mv.feed);
+    }
+    if (thinnest < 0.16 - EPSILON) {
+        const boost::filesystem::path dump = boost::filesystem::temp_directory_path() / "mixed_bed_first_layer.gcode";
+        { boost::nowide::ofstream os(dump.string()); os << slice.gcode; }
+        for (const ToolMove &mv : moves.at(0))
+            if (mv.height < 0.16 - EPSILON) {
+                INFO("0.8 at height " << mv.height << " on layer " << mv.layer << "; G-code in " << dump.string());
+                CHECK(mv.height >= 0.16 - EPSILON);
+                break;
+            }
+    }
+    // Layer 0 is the 0.8's and runs at the (slower) first layer speeds.
+    CHECK(moves.at(0).front().layer == 0);
+    CHECK(moves.at(0).front().height == Approx(0.4));
+    CHECK(first_feed_max < later_feed_max);
+    // The 0.2 starts above the first layer.
+    CHECK(moves.at(1).front().layer > 0);
+}
+
+TEST_CASE("Both nozzles on the bed: the first layer stays the finest nozzle's and the thin one is named",
+          "[AdaptiveLayerMerge][FirstLayer][GCode]")
+{
+    const BedSlice slice = slice_h2d_08_02(true);
+    CHECK(slice.first_layer == Approx(0.1));
+    CHECK(any_has(slice.warnings, "prints the 0.1 mm first layer with a 0.8 mm nozzle"));
+    CHECK_FALSE(any_has(slice.warnings, "The first layer prints at"));
 }

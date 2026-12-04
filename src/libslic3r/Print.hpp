@@ -24,6 +24,7 @@
 #include "MixedFilament.hpp"
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "libslic3r.h"
 
 #include <Eigen/Geometry>
@@ -1731,6 +1732,9 @@ public:
     // printing any object's gated walls on this plate. The support merge plan (SupportMergePlan.cpp) asks for it so
     // its ladders are the ones the walls stack on. 0 when nothing resolves. Defined in PrintObject.cpp.
     double              adaptive_merge_reference_nozzle() const;
+    // Mixed nozzle sizes: the first layer Print::apply() raised because only bigger nozzles print on the bed
+    // (mixed_plate_bed_first_layer()). Not raised() otherwise.
+    const MixedPlateBedFirstLayer &mixed_bed_first_layer() const { return m_mixed_bed_first_layer; }
     // The 0-based filament ids the plate prints with, from print regions and object configs only (never from the
     // model volumes, so it is safe inside the parallel slicing steps). Mixed virtual filaments are expanded to
     // their physical components. This plate-wide list feeds the mixed-diameter gate above; the band planner's
@@ -2090,6 +2094,7 @@ private:
     // dual-nozzle Bambu printer overwrites m_config.filament_map with the map it computed (ToolOrdering),
     // so apply() compares an incoming map with this, not with that output (see keep_sliced_filament_map).
     std::vector<int>                                      m_filament_map_input;
+    MixedPlateBedFirstLayer                               m_mixed_bed_first_layer;
     // filament_volume_type as the config last handed it to apply(). On a dual-nozzle printer with High Flow
     // support the slice rewrites m_config.filament_volume_type from the final filament_map (ToolOrdering,
     // BambuFlowSupport::apply_filament_volume_types_from_map); same keep rule as m_filament_map_input.

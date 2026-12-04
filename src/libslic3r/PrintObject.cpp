@@ -6908,7 +6908,10 @@ void PrintObject::combine_adaptive_infill()
 //   * The first object layer is never merged. Every merged ladder starts on layer 1, and layer 0 prints as
 //     sliced. Bambu anchors the first band on the bed and then needs per-filament first-layer temperatures,
 //     bed temperature, brim, skirt and the empty-first-layer check to follow a bed contact printed one or more
-//     layers up; none of that exists here, so the bed contact stays a plain first layer.
+//     layers up; none of that exists here, so the bed contact stays a plain first layer. Instead, when only the
+//     bigger nozzles print on the bed, Print::apply() raises the plate's first layer to suit them
+//     (mixed_plate_bed_first_layer(), owner hand test 2026-12-02), and the ladder above it starts on layer 1 as before.
+//     When the finest nozzle prints on the bed too, the first layer stays its height and Print::validate() warns.
 //
 // Id conventions, per the F3 precedent of PR #850: the filament ids in here are 1-based when handed to
 // nozzle_diameter_for_filament() (Edge-wide convention) and 0-based everywhere else.
