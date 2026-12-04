@@ -634,26 +634,29 @@ Points dots_in(const ExtrusionEntityCollection &coll)
 
 TEST_CASE("Support anchors: a floating point narrower than the tip gets one tine under it", "[SupportMaterial][SupportAnchors][slow]")
 {
-    AnchorPrint p;
+    AnchorPrint off_p, p;
+    add_hanging_point(off_p, 5.);
     add_hanging_point(p, 5.);
+    process(off_p, anchor_config(false));
     process(p, anchor_config(true));
     const PrintObject &po = p.po();
     REQUIRE(anchors::auto_site_kind(po) == anchors::SiteKind::Floating);
     const Layer *first = first_printing_layer(po);
     REQUIRE(first != nullptr);
     const Point tip = get_extents(first->lslices).center();
-    // One tine, under the point (the wider layers above have no candidates: each adds a ring narrower than the tip).
-    const anchors::AnchorPlan plan = anchors::plan_support_anchors(po);
-    REQUIRE(plan.tines.size() == 1);
-    CHECK((plan.tines.front().point - tip).cast<double>().norm() <= scaled<double>(0.5));
-    // It is printed: a dot under the point on the gap layer (which also carries the generator's interface under the
-    // cone's wider layers).
+    // The gap layer also carries the generator's interface under the cone's wider layers: the anchors add the dots
+    // that are not there with anchors Off. One, under the point (the wider layers above add rings narrower than the tip,
+    // so they have no candidates).
     const SupportLayer *gap = support_layer_at_z(po, first->bottom_z());
     REQUIRE(gap != nullptr);
-    bool dot_under = false;
+    const SupportLayer *gap_off = support_layer_at_z(off_p.po(), first->bottom_z());
+    const Points        off     = gap_off == nullptr ? Points{} : dot_centres(*gap_off);
+    Points added;
     for (const Point &d : dot_centres(*gap))
-        dot_under |= (d - tip).cast<double>().norm() <= scaled<double>(0.5);
-    CHECK(dot_under);
+        if (std::none_of(off.begin(), off.end(), [&](const Point &o) { return (o - d).cast<double>().norm() < scaled<double>(0.01); }))
+            added.push_back(d);
+    REQUIRE(added.size() == 1);
+    CHECK((added.front() - tip).cast<double>().norm() <= scaled<double>(0.5));
 }
 
 TEST_CASE("Support anchors: the gap rounds up to whole layers", "[SupportMaterial][SupportAnchors][slow]")
