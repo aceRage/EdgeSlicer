@@ -342,6 +342,11 @@ bool fill_nozzle_region_values(DynamicPrintConfig &config, const std::vector<con
 // bridge / ironing settings through the solid infill filament, other infill settings through the sparse infill filament,
 // everything else through the wall filament.
 void stamp_nozzle_region_values(PrintRegionConfig &config);
+// A painted region starts from its parent region's config, whose region settings were stamped for the parent's filaments.
+// Every role the paint moved to another filament takes that filament's tool settings (wall loops, infill pattern...), unless
+// the parent's value was set on the object, part, modifier or layer range instead of stamped (that one still wins; a value
+// set there that equals the parent tool's own cannot be told apart and follows the paint). No-op without per-nozzle processes.
+void restamp_painted_nozzle_region_values(PrintRegionConfig &painted, const PrintRegionConfig &parent);
 
 // Validation messages that name the tool, its size and the setting (owner design E).
 std::string nozzle_layer_height_error(const ConfigBase &config, unsigned int filament_id, bool first_layer, double layer_height, double nozzle);
