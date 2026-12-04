@@ -340,14 +340,22 @@ def _timed(fn):
 
 def try_shared():
     # The shared runtime trees (python here): readable, never writable (owner 2026-12-04, proposal C).
-    base = os.path.dirname(os.__file__)
+    # The helper's os module is frozen (no os.__file__, job 2774); json is a package in the
+    # standard library folder of the bundled python.
+    def lib_dir():
+        import json
+        return os.path.dirname(os.path.dirname(json.__file__))
     def read():
         try:
-            os.listdir(base)
+            os.listdir(lib_dir())
             return "ok"
         except BaseException as e:
             return _why(e)
     def write():
+        try:
+            base = lib_dir()
+        except BaseException as e:
+            return "nobase " + _why(e)
         probe = os.path.join(base, "edge_shared_write_probe_%d.tmp" % os.getpid())
         try:
             with open(probe, "w", encoding="utf-8") as f:
