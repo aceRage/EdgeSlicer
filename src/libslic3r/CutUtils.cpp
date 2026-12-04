@@ -2565,7 +2565,7 @@ const ModelObjectPtrs& Cut::perform_paint_split_one_pass(const PaintSplitKeep& k
     const ModelVolume*    mask_volume = mo->volumes[size_t(keep.mask_volume_idx)];
     const TriangleMesh    mask_mesh   = mesh_in_cut_frame(mask_volume);
     PaintSplitMultiPieces pieces;
-    // R7: an external engine computes the nearest skin only; the Projected prism is built here.
+    // R7: an external engine computes the nearest skin only; the Shell is built here.
     if (keep.engine && keep.skin.style == PaintSplitStyle::NearestSkin) {
         PaintSplitEngineControl ctl;
         ctl.canceled = keep.engine_canceled;

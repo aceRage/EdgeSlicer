@@ -1,5 +1,5 @@
-// Paint Split R7 (tests/design_paint_split.md section 9): the Projected style, and the cut-wall smoothness metrics
-// section 9 measures every style with (also the hidden harness over the owner's models, [PaintSplitSmoothness]).
+// Paint Split R7 (tests/design_paint_split.md section 9): the Shell style (R7c/R7d; R7's Projected was removed in R7d),
+// and the cut-wall smoothness metrics section 9 measures every style with (also the hidden harness over the owner's models, [PaintSplitSmoothness]).
 #include <catch2/catch.hpp>
 
 #include <libslic3r/AABBMesh.hpp>
@@ -380,323 +380,8 @@ PaintSplitSkinParams r7_shell(double depth = 2., double taper = 10., double encl
     return p;
 }
 
-PaintSplitSkinParams r7_projected(double depth = 2., double smooth = 1.0, double draft = 0.)
-{
-    PaintSplitSkinParams p;
-    p.style          = PaintSplitStyle::Projected;
-    p.proj_depth     = depth;
-    p.proj_smooth    = smooth;
-    p.proj_draft_deg = draft;
-    return p;
-}
-
 } // namespace
 
-// ------------------------------------------------------------------------------------------------ R7 Projected
-
-TEST_CASE("Paint split R7: the projected badge is a straight-walled closed piece with a flat floor", "[PaintSplit][PaintSplitR7]")
-{
-    const R7Badge         b    = r7_badge();
-    const PaintSplitPart  part = paint_split_prepare_part(b.mesh);
-    REQUIRE(part.ok);
-    const PaintSplitClaim claim = paint_split_nearest_cutter(part, b.region, 0, r7_projected());
-    REQUIRE(claim.error == PaintSplitError::None);
-    REQUIRE(!claim.mesh.indices.empty());
-    r7_require_closed(claim.mesh);
-    CHECK(its_volume(claim.mesh) > 0.);
-    // The direction is against the region's mean normal: into the sphere along -axis.
-    CHECK(claim.stats.proj_dir.dot(-b.axis) > 0.999);
-    CHECK(claim.key != 0);
-
-    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(b.mesh, b.region, { 0 }, r7_projected());
-    REQUIRE(m.ok());
-    REQUIRE(m.pieces.size() == 1);
-    r7_require_closed(m.pieces[0]);
-    r7_require_closed(m.body);
-    CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
-    CHECK(claim.stats.proj_patches == 1);
-    CHECK_FALSE(claim.stats.proj_fallback);
-    // R7b: the piece reaches 2 mm behind its own skin along the direction, at every point (not 2 mm behind the
-    // deepest painted point, which on this cap would be 8 mm behind its centre).
-    const Vec3d dir = claim.stats.proj_dir;
-    auto behind = [&dir](const Vec3f& pf) {
-        const Vec3d  p = pf.cast<double>();
-        const Vec3d  q = p - p.dot(dir) * dir;
-        const double r = std::sqrt(std::max(0., 15. * 15. - q.squaredNorm()));
-        return p.dot(dir) + r; // the skin's first hit along dir is at -r
-    };
-    double deepest = 0.;
-    for (const Vec3f& p : m.pieces[0].vertices)
-        deepest = std::max(deepest, behind(p));
-    CHECK(deepest < 2.15);
-    CHECK(deepest > 1.85);
-
-    // The walls run along the direction (draft 0); the rest of the cut is the floor, 2 mm behind the skin.
-    const indexed_triangle_set walls = r7_walls(b.mesh, claim);
-    REQUIRE(!walls.indices.empty());
-    size_t wall = 0, floor = 0, off = 0, at_two = 0;
-    for (size_t f = 0; f < walls.indices.size(); ++f) {
-        const Vec3i32& t = walls.indices[f];
-        const Vec3d    c = (walls.vertices[t[1]] - walls.vertices[t[0]]).cast<double>().cross((walls.vertices[t[2]] - walls.vertices[t[0]]).cast<double>());
-        if (0.5 * c.norm() < 1e-4)
-            continue; // a sliver's normal says nothing
-        if (std::abs(c.normalized().dot(dir)) < 1e-2) {
-            ++wall;
-            continue;
-        }
-        ++floor;
-        for (int k = 0; k < 3; ++k) {
-            const double d = behind(walls.vertices[t[k]]);
-            off += d > 2.15;
-            at_two += std::abs(d - 2.) < 0.15;
-        }
-    }
-    // (Just outside the painted rim, where the smoothed outline overhangs the staircase, the floor carries the rim's
-    // depth while the sphere drops away: shallower there, never deeper.)
-    CAPTURE(wall, floor, off, at_two);
-    CHECK(wall > 0);
-    CHECK(floor > 0);
-    CHECK(off == 0);
-    CHECK(at_two > 3 * floor * 8 / 10);
-}
-
-TEST_CASE("Paint split R7: smoothness of the projected wall against the nearest skin (regression thresholds)", "[PaintSplit][PaintSplitR7]")
-{
-    const R7Badge        b    = r7_badge();
-    const PaintSplitPart part = paint_split_prepare_part(b.mesh);
-    REQUIRE(part.ok);
-    const PaintSplitClaim nsk = paint_split_nearest_cutter(part, b.region, 0, PaintSplitSkinParams());
-    const PaintSplitClaim proj = paint_split_nearest_cutter(part, b.region, 0, r7_projected());
-    const PaintSplitClaim raw  = paint_split_nearest_cutter(part, b.region, 0, r7_projected(2., 0.));
-    REQUIRE(!nsk.mesh.indices.empty());
-    REQUIRE(!proj.mesh.indices.empty());
-    REQUIRE(!raw.mesh.indices.empty());
-    const std::vector<Vec3d> v  = proj.stats.proj_dirs, vr = raw.stats.proj_dirs;
-    const R7Wall             wn = r7_wall(r7_walls(b.mesh, nsk));
-    const R7Wall             wp = r7_wall(r7_walls(b.mesh, proj), &v);
-    const R7Wall             wr = r7_wall(r7_walls(b.mesh, raw), &vr);
-    WARN("nearest skin: " << wn);
-    WARN("projected, smooth 1 mm: " << wp);
-    WARN("projected, raw outline: " << wr);
-    // The paint line is a circle of radius 12 on the sphere (57.3 / 12 = 4.8 deg/mm when perfectly smooth); its seam
-    // where the smoothed prism meets the sphere stays close to that, the nearest skin's follows the facets' staircase.
-    CHECK(wp.seam_turn > 0.);
-    // (The seam also turns where it crosses the sphere's own facets: about 23 deg/mm on this 96-segment sphere.)
-    CHECK(wp.seam_turn < 30.);
-    // The wall itself: a ruled surface along the direction over a smoothed curve.
-    CHECK(wp.dih_mean < 3.);
-    CHECK(wp.gt30 < 0.005);
-    CHECK(wp.dev_p95 < 0.05);
-    CHECK(wp.dev_p95 < 0.5 * wn.dev_p95);
-    CHECK(wp.dih_mean < 0.5 * wn.dih_mean);
-    // Smoothing the outline is what removes the staircase from the projected wall.
-    CHECK(wp.seam_turn < 0.6 * wr.seam_turn);
-    CHECK(wp.dih_mean < wr.dih_mean);
-}
-
-TEST_CASE("Paint split R7: draft tilts the walls so the piece pulls out; through cuts the whole part", "[PaintSplit][PaintSplitR7]")
-{
-    const R7Badge        b    = r7_badge();
-    const PaintSplitPart part = paint_split_prepare_part(b.mesh);
-    REQUIRE(part.ok);
-    SECTION("draft 10 degrees")
-    {
-        const PaintSplitClaim claim = paint_split_nearest_cutter(part, b.region, 0, r7_projected(2., 1.0, 10.));
-        REQUIRE(!claim.mesh.indices.empty());
-        r7_require_closed(claim.mesh);
-        CHECK_FALSE(claim.stats.proj_draft_clamped);
-        CHECK_THAT(claim.stats.proj_draft_used, WithinAbs(10., 1e-9));
-        // The prism runs straight in front of the paint and narrows towards its floor (+v) from where the outline meets
-        // the skin: no wall's outward normal leans against v (nothing of the socket overhangs the piece as it comes out
-        // along -v), and the drafted walls lean by the draft.
-        const Vec3d  v     = claim.stats.proj_dir;
-        const double sin_d = std::sin(10. * R7_PI / 180.);
-        size_t       walls = 0, drafted = 0, under = 0;
-        for (size_t f = 0; f < claim.mesh.indices.size(); ++f) {
-            const Vec3i32& t = claim.mesh.indices[f];
-            const Vec3d    c = (claim.mesh.vertices[t[1]] - claim.mesh.vertices[t[0]]).cast<double>().cross((claim.mesh.vertices[t[2]] - claim.mesh.vertices[t[0]]).cast<double>());
-            if (c.norm() < 1e-6)
-                continue;
-            const double d = c.normalized().dot(v);
-            if (std::abs(d) > 0.99 || d > 0.5)
-                continue; // the caps, and the floor behind the skin (R7b), which faces +v
-            ++walls;
-            drafted += std::abs(d - sin_d) < 0.02;
-            under += d < -1e-3;
-        }
-        CAPTURE(walls, drafted, under);
-        CHECK(walls > 0);
-        CHECK(drafted > walls / 4);
-        CHECK(under == 0);
-        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(b.mesh, b.region, { 0 }, r7_projected(2., 1.0, 10.));
-        REQUIRE(m.ok());
-        r7_require_closed(m.pieces[0]);
-        CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
-    }
-    SECTION("through")
-    {
-        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(b.mesh, b.region, { 0 }, r7_projected(0.));
-        REQUIRE(m.ok());
-        r7_require_closed(m.pieces[0]);
-        // A cylinder of the silhouette's radius (12 mm) through the whole sphere: most of it.
-        const double cyl = 4. / 3. * R7_PI * 15. * 15. * 15. - 4. / 3. * R7_PI * std::pow(15. * 15. - 12. * 12., 1.5);
-        CHECK_THAT(m.piece_volume[0], WithinRel(cyl, 0.06));
-        CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
-    }
-}
-
-TEST_CASE("Paint split R7: an axis is pushed into the part, a band is cut as patches, another shell is never cut", "[PaintSplit][PaintSplitR7]")
-{
-    const R7Badge        b    = r7_badge();
-    const PaintSplitPart part = paint_split_prepare_part(b.mesh);
-    REQUIRE(part.ok);
-    SECTION("an axis given either way round runs into the part")
-    {
-        PaintSplitSkinParams p = r7_projected();
-        p.proj_dir             = Vec3d::UnitZ();
-        const PaintSplitClaim a = paint_split_nearest_cutter(part, b.region, 0, p);
-        p.proj_dir              = -Vec3d::UnitZ();
-        const PaintSplitClaim c = paint_split_nearest_cutter(part, b.region, 0, p);
-        REQUIRE(!a.mesh.indices.empty());
-        CHECK(a.stats.proj_dir.isApprox(-Vec3d::UnitZ()));
-        CHECK(c.stats.proj_dir.isApprox(-Vec3d::UnitZ()));
-    }
-    SECTION("a band round a sphere faces every way: it is cut as patches, each along its own direction, 2 mm deep")
-    {
-        const indexed_triangle_set sph = its_make_sphere(15., 2. * R7_PI / 64.); // an equator band on a sphere
-        const PaintSplitRegion     r   = paint_split_region(sph, r7_mask_where(sph, [&](int, const Vec3d& g) { return std::abs(g.z()) < 4.; }));
-        REQUIRE(r.error == PaintSplitError::None);
-        const PaintSplitClaim c = paint_split_nearest_cutter(sph, r, 0, r7_projected());
-        CHECK(c.error == PaintSplitError::None);
-        REQUIRE(!c.mesh.indices.empty());
-        CHECK_FALSE(c.stats.proj_fallback);
-        CHECK(c.stats.proj_patches >= 3);
-        CHECK(c.stats.proj_patches == c.stats.proj_patches_own);
-        CHECK(c.stats.proj_outline > 0);
-        r7_require_closed(c.mesh);
-        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(sph, r, { 0 }, r7_projected());
-        REQUIRE(m.ok());
-        r7_require_closed(m.pieces[0]);
-        r7_require_closed(m.body);
-        CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
-        // A shell about 2 mm thick under 754 mm2 of band: never deeper than the floor behind the skin.
-        double rmin = 15.;
-        for (const Vec3f& v : m.pieces[0].vertices)
-            rmin = std::min(rmin, double(v.norm()));
-        CHECK(rmin > 12.7);
-        CHECK(m.piece_volume[0] > 600.);
-    }
-    SECTION("a separate shell where the prism starts is left whole")
-    {
-        // A small sphere floating just in front of the badge, on the axis: the prism's first millimetre passes through it.
-        indexed_triangle_set mesh = b.mesh;
-        indexed_triangle_set blob = its_make_sphere(1.5, 2. * R7_PI / 32.);
-        for (Vec3f& p : blob.vertices)
-            p += (b.axis * 17.).cast<float>();
-        its_merge(mesh, blob);
-        const Vec3d            ax = b.axis;
-        const PaintSplitRegion r  = paint_split_region(mesh, r7_mask_where(mesh, [ax](int, const Vec3d& g) {
-            return g.dot(ax) > 9. && g.norm() < 15.5;
-        }));
-        REQUIRE(r.error == PaintSplitError::None);
-        int comp = 0;
-        for (int c = 1; c < int(r.num_components()); ++c)
-            if (r.area[size_t(c)] > r.area[size_t(comp)])
-                comp = c;
-        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(mesh, r, { comp }, r7_projected());
-        REQUIRE(m.ok());
-        // The piece is the badge's alone, and the blob went whole to the body (the booleans may leave hairline slivers
-        // along the blob, which the keep-connected rule returns to the body).
-        const PaintSplitMultiPieces alone = paint_split_assign_nearest_multi(b.mesh, b.region, { 0 }, r7_projected());
-        REQUIRE(alone.ok());
-        CHECK_THAT(m.piece_volume[0], WithinRel(alone.piece_volume[0], 1e-3));
-        CHECK_THAT(m.body_volume + m.loose_volume, WithinRel(alone.body_volume + alone.loose_volume + its_volume(blob), 1e-4));
-        CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
-    }
-}
-
-TEST_CASE("Paint split R7b: a wrapped band seen along one view stays near its skin instead of crossing the part", "[PaintSplit][PaintSplitR7]")
-{
-    // A band round a cylinder (r 10, painted 11..19 mm up), cut along a view looking down +X. Before R7b its silhouette
-    // was the whole band seen side-on, and the prism ran from the front to 2 mm behind the band's far side: through the
-    // cylinder. Now the half facing the view goes along it, the far half along its own directions, each 2 mm deep.
-    const indexed_triangle_set cyl = r7_cylinder(10., 30., 90, 60);
-    const PaintSplitRegion     r   = paint_split_region(cyl, r7_mask_where(cyl, [&](int i, const Vec3d& g) {
-        return std::abs(g.z() - 15.) < 4. && std::abs(its_face_normal(cyl, i).z()) < 0.5;
-    }));
-    REQUIRE(r.error == PaintSplitError::None);
-    REQUIRE(r.num_components() == 1);
-    PaintSplitSkinParams p = r7_projected();
-    p.proj_dir             = Vec3d::UnitX();
-    p.proj_dir_signed      = true;
-    const PaintSplitClaim c = paint_split_nearest_cutter(cyl, r, 0, p);
-    REQUIRE(!c.mesh.indices.empty());
-    CHECK_FALSE(c.stats.proj_fallback);
-    CHECK(c.stats.proj_dir.isApprox(Vec3d::UnitX()));
-    CHECK(c.stats.proj_patches >= 2);
-    CHECK(c.stats.proj_patches_own >= 1);
-    CHECK(c.stats.proj_patches_own < c.stats.proj_patches);
-    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(cyl, r, { 0 }, p);
-    REQUIRE(m.ok());
-    r7_require_closed(m.pieces[0]);
-    r7_require_closed(m.body);
-    CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
-    // Nothing of the piece lies more than the floor (2 mm, measured along a direction at most 60 degrees off the
-    // radius, so less radially) inside the skin: the cylinder's core stays with the body.
-    double rmin = 10.;
-    for (const Vec3f& v : m.pieces[0].vertices)
-        rmin = std::min(rmin, std::hypot(double(v.x()), double(v.y())));
-    CHECK(rmin > 7.7);
-    CHECK(m.body_volume > R7_PI * 7.7 * 7.7 * 30.);
-    // The same with Region: the band is cut as patches along their own directions only.
-    const PaintSplitClaim cr = paint_split_nearest_cutter(cyl, r, 0, r7_projected());
-    REQUIRE(!cr.mesh.indices.empty());
-    CHECK(cr.stats.proj_patches >= 3);
-    CHECK(cr.stats.proj_patches_own == cr.stats.proj_patches);
-}
-
-TEST_CASE("Paint split R7b: a region no projection fits falls back to the nearest skin", "[PaintSplit][PaintSplitR7]")
-{
-    // A band round a sphere needs at least three patches; allowed one, it cannot be projected, and the region is cut by
-    // the nearest skin instead of being refused.
-    const indexed_triangle_set sph = its_make_sphere(15., 2. * R7_PI / 64.);
-    const PaintSplitRegion     r   = paint_split_region(sph, r7_mask_where(sph, [&](int, const Vec3d& g) { return std::abs(g.z()) < 4.; }));
-    REQUIRE(r.error == PaintSplitError::None);
-    PaintSplitSkinParams p = r7_projected();
-    p.proj_max_patches     = 1;
-    const PaintSplitClaim c = paint_split_nearest_cutter(sph, r, 0, p);
-    CHECK(c.error == PaintSplitError::None);
-    REQUIRE(!c.mesh.indices.empty());
-    CHECK(c.stats.proj_fallback);
-    CHECK(c.stats.proj_outline == 0);
-    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(sph, r, { 0 }, p);
-    REQUIRE(m.ok());
-    CHECK(m.claims[0].proj_fallback);
-    CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
-}
-
-TEST_CASE("Paint split R7: the style is part of a claim's key, and the nearest skin's key ignores the projected settings", "[PaintSplit][PaintSplitR7]")
-{
-    const R7Badge        b    = r7_badge();
-    const PaintSplitPart part = paint_split_prepare_part(b.mesh);
-    REQUIRE(part.ok);
-    PaintSplitSkinParams nsk, nsk2 = PaintSplitSkinParams(), proj = r7_projected(), proj2 = r7_projected(3.);
-    nsk2.proj_depth  = 7.;
-    nsk2.proj_smooth = 2.;
-    const uint64_t kn = paint_split_claim_key(part, b.region, 0, nsk), kn2 = paint_split_claim_key(part, b.region, 0, nsk2);
-    const uint64_t kp = paint_split_claim_key(part, b.region, 0, proj), kp2 = paint_split_claim_key(part, b.region, 0, proj2);
-    CHECK(kn == kn2);
-    CHECK(kn != kp);
-    CHECK(kp != kp2);
-    // A projected claim handed to Apply is reused, not computed again.
-    auto cached = std::make_shared<const PaintSplitClaim>(paint_split_nearest_cutter(part, b.region, 0, proj));
-    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(b.mesh, b.region, { 0 }, proj, { cached });
-    REQUIRE(m.ok());
-    CHECK(m.claims_reused == 1);
-}
-
-
-// ------------------------------------------------------------------------------------------------ R7c Shell
 // The owner's R7b hand test (2026-12-03): Projected "cut straight down and too deep, and stripped the skin off the legs".
 // The reference he showed: a skin of constant depth that follows the surface, short walls with a slight taper, and a leg
 // painted all round coming off solid.
@@ -847,6 +532,143 @@ TEST_CASE("Paint split R7c: a separate shell in front of the paint is never cut 
     CHECK_THAT(m.body_volume + m.loose_volume, WithinRel(alone.body_volume + alone.loose_volume + blob_volume, 0.002));
 }
 
+// R7d (the owner's R7c hand test, 2026-12-04: "Taper 40 % looks straight; 0 % does a poor job"). A thick disc (radius 20,
+// 20 mm) painted on its top inside radius 8, cut as a 3 mm Shell: the wall's lean, measured on the piece, follows Taper and
+// its direction; every cut is one closed piece with no flaps.
+namespace {
+struct R7Plate
+{
+    indexed_triangle_set mesh;
+    PaintSplitRegion     region;
+};
+R7Plate r7_plate()
+{
+    R7Plate                                p;
+    std::vector<std::pair<double, double>> prof{ { 20., 0. }, { 20., 20. } };
+    for (int j = 1; j < 40; ++j)
+        prof.emplace_back(20. - 0.5 * double(j), 20.);
+    p.mesh   = r7_revolve(prof, 192);
+    p.region = paint_split_region(p.mesh, r7_mask_where(p.mesh, [](int, const Vec3d& g) { return g.z() > 19.9 && std::hypot(g.x(), g.y()) < 8.; }));
+    REQUIRE(p.region.error == PaintSplitError::None);
+    REQUIRE(p.region.num_components() == 1);
+    return p;
+}
+// The wall's lean as the slope of its radius over depth (positive = the piece widens towards the floor, out), fitted to
+// the piece's vertices between 0.6 and 2.4 mm deep (clear of the skin and the floor, which are flat).
+double r7_plate_lean(const indexed_triangle_set& piece)
+{
+    double n = 0., sx = 0., sy = 0., sxx = 0., sxy = 0.;
+    for (const Vec3f& v : piece.vertices) {
+        const double d = 20. - double(v.z());
+        if (d < 0.6 || d > 2.4)
+            continue;
+        const double r = std::hypot(double(v.x()), double(v.y()));
+        n += 1., sx += d, sy += r, sxx += d * d, sxy += d * r;
+    }
+    REQUIRE(n > 20.);
+    return (n * sxy - sx * sy) / (n * sxx - sx * sx);
+}
+} // namespace
+
+TEST_CASE("Paint split R7d: the shell's wall leans by Taper, in or out", "[PaintSplit][PaintSplitR7]")
+{
+    const R7Plate        pl   = r7_plate();
+    const PaintSplitPart part = paint_split_prepare_part(pl.mesh);
+    REQUIRE(part.ok);
+    struct Case { double taper; bool out; };
+    for (const Case c : { Case{ 0., false }, Case{ 15., false }, Case{ 40., false }, Case{ 100., false }, Case{ 40., true }, Case{ 100., true } }) {
+        PaintSplitSkinParams p = r7_shell(3., c.taper);
+        p.taper_out            = c.out;
+        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(pl.mesh, pl.region, { 0 }, p);
+        REQUIRE(m.ok());
+        REQUIRE(m.pieces.size() == 1);
+        r7_require_closed(m.pieces[0]);
+        r7_require_closed(m.body);
+        CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-5)); // 25 cm3 in float vertices
+        CHECK(m.loose.empty());
+        CHECK(m.claims[0].shell_cores_filled == 0);
+        const double lean = r7_plate_lean(m.pieces[0]);
+        const double want = (c.out ? 1. : -1.) * c.taper / 100.;
+        CAPTURE(c.taper, c.out, lean, want, m.piece_volume[0]);
+        CHECK(std::abs(lean - want) < 0.06);
+        // The volume: a frustum 3 mm deep from radius 8 at the paint line to 8 -/+ 3 taper at the floor.
+        const double r1 = 8. + 3. * want;
+        CHECK_THAT(m.piece_volume[0], WithinRel(R7_PI * 3. / 3. * (64. + 8. * r1 + r1 * r1), 0.06));
+        // Clean: the cut face inside the part is one piece (wall and floor), no flaps or slivers beside it.
+        const PaintSplitClaim                   claim = paint_split_nearest_cutter(part, pl.region, 0, p);
+        const std::vector<indexed_triangle_set> cs    = paint_split_claim_cut_surfaces(part.mesh, { &claim }, nullptr, true);
+        REQUIRE(cs.size() == 1);
+        // (r7_cut_stats lives with the harness below; here the piece count by its own pass.) Show cut draws a Shell exactly.
+        std::map<std::pair<int, int>, std::vector<int>> edges;
+        for (size_t f = 0; f < cs[0].indices.size(); ++f)
+            for (int k = 0; k < 3; ++k) {
+                const int a = cs[0].indices[f][k], b = cs[0].indices[f][(k + 1) % 3];
+                edges[{ std::min(a, b), std::max(a, b) }].push_back(int(f));
+            }
+        std::vector<int> parent(cs[0].indices.size());
+        for (size_t f = 0; f < parent.size(); ++f)
+            parent[f] = int(f);
+        std::function<int(int)> find = [&](int x) { return parent[size_t(x)] == x ? x : parent[size_t(x)] = find(parent[size_t(x)]); };
+        for (const auto& [e, fs] : edges)
+            for (size_t k = 1; k < fs.size(); ++k)
+                parent[size_t(find(fs[k]))] = find(fs[0]);
+        std::map<int, double> root_area;
+        double                total = 0.;
+        for (size_t f = 0; f < parent.size(); ++f) {
+            const Vec3d  a0 = cs[0].vertices[cs[0].indices[f][0]].cast<double>(), a1 = cs[0].vertices[cs[0].indices[f][1]].cast<double>(),
+                         a2 = cs[0].vertices[cs[0].indices[f][2]].cast<double>();
+            const double ar = 0.5 * (a1 - a0).cross(a2 - a0).norm();
+            root_area[find(int(f))] += ar;
+            total += ar;
+        }
+        double biggest = 0.;
+        for (const auto& [rt, ar] : root_area)
+            biggest = std::max(biggest, ar);
+        CAPTURE(root_area.size(), biggest, total);
+        CHECK(biggest > 0.99 * total);
+        // And the coarse Show cut stage draws the same wall, to about its voxel.
+        const PaintSplitMultiPieces mc = paint_split_assign_nearest_multi(pl.mesh, pl.region, { 0 }, paint_split_coarse_params(p));
+        REQUIRE(mc.ok());
+        CAPTURE(mc.piece_volume[0]);
+        CHECK(std::abs(r7_plate_lean(mc.pieces[0]) - want) < 0.15);
+        CHECK_THAT(mc.piece_volume[0], WithinRel(m.piece_volume[0], 0.15));
+    }
+}
+
+TEST_CASE("Paint split R7d: Projected is gone; a saved Projected cut loads as Shell; the taper's direction is in the key", "[PaintSplit][PaintSplitR7]")
+{
+    bool was = false;
+    // The gizmo's archive: 0 Auto, 1 Nearest skin, 2 Projected (versions 8 and 9), 3 Shell (9 on).
+    CHECK(paint_split_saved_style(8, 2, &was) == 3);
+    CHECK(was);
+    CHECK(paint_split_saved_style(9, 2, &was) == 3);
+    CHECK(was);
+    CHECK(paint_split_saved_style(9, 3, &was) == 3);
+    CHECK_FALSE(was);
+    CHECK(paint_split_saved_style(10, 3, &was) == 3);
+    CHECK_FALSE(was);
+    CHECK(paint_split_saved_style(10, 1) == 1);
+    CHECK(paint_split_saved_style(10, 2, &was) == 0); // never written from version 10 on
+    CHECK_FALSE(was);
+    CHECK(paint_split_saved_style(8, 3) == 0);        // Shell came with version 9
+    CHECK(paint_split_saved_style(7, 2) == 0);        // the retired styles before version 8
+    CHECK(paint_split_saved_style(10, 7) == 0);
+    CHECK(paint_split_saved_style(10, -1) == 0);
+    // The library's styles: the nearest skin and Shell (1 was Projected and is not reused).
+    CHECK(int(PaintSplitStyle::NearestSkin) == 0);
+    CHECK(int(PaintSplitStyle::Shell) == 2);
+
+    const R7Badge        b    = r7_badge();
+    const PaintSplitPart part = paint_split_prepare_part(b.mesh);
+    REQUIRE(part.ok);
+    PaintSplitSkinParams in = r7_shell(3., 40.), out = in, flat = r7_shell(3., 0.), flat_out = flat;
+    out.taper_out      = true;
+    flat_out.taper_out = true;
+    CHECK(paint_split_claim_key(part, b.region, 0, in) != paint_split_claim_key(part, b.region, 0, out));
+    // At taper 0 the direction means nothing, and the key ignores it.
+    CHECK(paint_split_claim_key(part, b.region, 0, flat) == paint_split_claim_key(part, b.region, 0, flat_out));
+}
+
 // ------------------------------------------------------------------------------------------------ section 9 harness
 // The owner's models (run by hand): every connected colour patch of the painted figure (PAINT_SPLIT_GRINCH) and a
 // one-sided patch on the bunny (PAINT_SPLIT_BUNNY, the handy model), cut by every style and setting section 9 compares.
@@ -893,6 +715,84 @@ indexed_triangle_set r7_draw_cut_cutter(const indexed_triangle_set& mesh, const 
     return draw_cut_cutter_solid(stroke, params, bb, 0., &mesh);
 }
 
+// R7d: the harness's Shell modes, s<depth>_<taper>[o][c]: o leans out, c is the coarse Show cut stage.
+bool r7_parse_shell_mode(const std::string& m, PaintSplitSkinParams& p, bool& coarse)
+{
+    if (m.size() < 4 || m[0] != 's' || !std::isdigit(static_cast<unsigned char>(m[1])))
+        return false;
+    const size_t us = m.find('_');
+    if (us == std::string::npos)
+        return false;
+    size_t e = us + 1;
+    while (e < m.size() && (std::isdigit(static_cast<unsigned char>(m[e])) || m[e] == '.'))
+        ++e;
+    if (e == us + 1)
+        return false;
+    p           = r7_shell(std::stod(m.substr(1, us - 1)), std::stod(m.substr(us + 1, e - us - 1)));
+    p.taper_out = m.find('o', e) != std::string::npos;
+    coarse      = m.find('c', e) != std::string::npos;
+    return true;
+}
+
+// A cut surface's shape: its area, its edge-connected pieces, how much of it lies in pieces under 5 % of the largest (the
+// flaps and slivers a ragged cut shows), its open edges' length, and its triangles thinner than 5 degrees.
+struct R7CutStats
+{
+    double area{ 0. }, small_area{ 0. }, open_len{ 0. };
+    size_t comps{ 0 }, small_comps{ 0 }, thin{ 0 }, tris{ 0 };
+};
+std::ostream& operator<<(std::ostream& os, const R7CutStats& c)
+{
+    os << c.tris << " tris, " << c.area << " mm2 in " << c.comps << " piece(s), " << c.small_comps << " small (" << c.small_area << " mm2), open edges "
+       << c.open_len << " mm, " << c.thin << " tris under 5 deg";
+    return os;
+}
+R7CutStats r7_cut_stats(const indexed_triangle_set& its)
+{
+    R7CutStats out;
+    out.tris = its.indices.size();
+    std::map<std::pair<int, int>, std::vector<int>> edges;
+    for (size_t f = 0; f < its.indices.size(); ++f)
+        for (int k = 0; k < 3; ++k) {
+            const int a = its.indices[f][k], b = its.indices[f][(k + 1) % 3];
+            edges[{ std::min(a, b), std::max(a, b) }].push_back(int(f));
+        }
+    std::vector<int> parent(its.indices.size());
+    for (size_t f = 0; f < parent.size(); ++f)
+        parent[f] = int(f);
+    std::function<int(int)> find = [&](int x) { return parent[size_t(x)] == x ? x : parent[size_t(x)] = find(parent[size_t(x)]); };
+    for (const auto& [e, fs] : edges) {
+        if (fs.size() == 1)
+            out.open_len += (its.vertices[size_t(e.first)] - its.vertices[size_t(e.second)]).cast<double>().norm();
+        for (size_t k = 1; k < fs.size(); ++k)
+            parent[size_t(find(fs[k]))] = find(fs[0]);
+    }
+    std::map<int, double> comp_area;
+    for (size_t f = 0; f < its.indices.size(); ++f) {
+        const Vec3d  a = its.vertices[its.indices[f][0]].cast<double>(), b = its.vertices[its.indices[f][1]].cast<double>(),
+                     c = its.vertices[its.indices[f][2]].cast<double>();
+        const double ar = 0.5 * (b - a).cross(c - a).norm();
+        out.area += ar;
+        comp_area[find(int(f))] += ar;
+        double amin = 180.;
+        for (int k = 0; k < 3; ++k) {
+            const Vec3d p0 = k == 0 ? a : k == 1 ? b : c, p1 = k == 0 ? b : k == 1 ? c : a, p2 = k == 0 ? c : k == 1 ? a : b;
+            const double l1 = (p1 - p0).norm(), l2 = (p2 - p0).norm();
+            if (l1 > 0. && l2 > 0.)
+                amin = std::min(amin, std::acos(std::clamp((p1 - p0).dot(p2 - p0) / (l1 * l2), -1., 1.)) * 180. / R7_PI);
+        }
+        out.thin += amin < 5.;
+    }
+    double big = 0.;
+    for (const auto& [c, ar] : comp_area)
+        big = std::max(big, ar);
+    out.comps = comp_area.size();
+    for (const auto& [c, ar] : comp_area)
+        if (ar < 0.05 * big)
+            ++out.small_comps, out.small_area += ar;
+    return out;
+}
+
 void r7_measure(const std::string& name, const indexed_triangle_set& mesh, const PaintSplitRegion& r, int comp, const char* dump)
 {
     const PaintSplitPart part = paint_split_prepare_part(mesh);
@@ -900,10 +800,7 @@ void r7_measure(const std::string& name, const indexed_triangle_set& mesh, const
         WARN(name << ": the part could not be prepared");
         return;
     }
-    double     coherence = 0.;
-    const Vec3d nrm      = paint_split_region_normal(r, comp, &coherence);
-    WARN(name << ": " << r.loops[size_t(comp)].size() << " edge(s), area " << r.area[size_t(comp)] << " mm2, normal coherence " << coherence
-              << " (" << nrm.transpose() << ")");
+    WARN(name << ": " << r.loops[size_t(comp)].size() << " edge(s), area " << r.area[size_t(comp)] << " mm2");
     auto run = [&](const std::string& what, const PaintSplitClaim& c, double secs, const std::vector<Vec3d>* skip) {
         if (c.mesh.indices.empty()) {
             WARN("  " << what << ": no cutter (" << paint_split_error_message(c.error) << ")");
@@ -928,40 +825,6 @@ void r7_measure(const std::string& name, const indexed_triangle_set& mesh, const
         const PaintSplitClaim c = timed(PaintSplitSkinParams(), secs);
         run("nearest default", c, secs, nullptr);
     }
-    // R7b: Projected end to end (the one-pass cut with the keep-connected rule), by direction. "ok" = the split
-    // succeeded with closed pieces and conserved volume; the old (R7) rule refused Region below coherence 0.25.
-    {
-        WARN("  R7 rule: Region " << (coherence < 0.25 ? "refused (EdgeOn)" : "projected"));
-        auto closed = [](const indexed_triangle_set& its) {
-            std::map<std::pair<int, int>, int> use;
-            for (const Vec3i32& t : its.indices)
-                for (int k = 0; k < 3; ++k)
-                    ++use[{ std::min(t[k], t[(k + 1) % 3]), std::max(t[k], t[(k + 1) % 3]) }];
-            for (const auto& [e, n] : use)
-                if (n != 2)
-                    return false;
-            return true;
-        };
-        struct Dir { const char* name; Vec3d d; bool sign; };
-        for (const Dir& d : { Dir{ "region", Vec3d::Zero(), false }, Dir{ "view +Y", Vec3d::UnitY(), true }, Dir{ "view -Y", -Vec3d::UnitY(), true },
-                              Dir{ "axis X", Vec3d::UnitX(), false }, Dir{ "axis Z", Vec3d::UnitZ(), false } }) {
-            PaintSplitSkinParams p = r7_projected();
-            p.proj_dir             = d.d;
-            p.proj_dir_signed      = d.sign;
-            const PaintSplitClaim c = timed(p, secs);
-            const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(part.mesh, r, { comp }, p);
-            const bool ok = m.ok() && !m.pieces.empty() && closed(m.pieces[0]) && closed(m.body) &&
-                            std::abs(m.piece_volume[0] + m.body_volume + m.loose_volume - m.source_volume) <= 1e-5 * m.source_volume;
-            WARN("  R7b " << d.name << ": " << (ok ? "ok" : "FAILED") << (c.stats.proj_fallback ? " (nearest skin fallback)" : "") << ", "
-                          << c.stats.proj_patches << " patches (" << c.stats.proj_patches_own << " own), " << c.stats.proj_smooth_reduced
-                          << " smoothing lowered, piece " << (m.ok() ? m.piece_volume[0] : 0.) << " mm3, returned " << m.returned_components
-                          << ", error " << paint_split_error_message(m.error));
-            if (!c.stats.proj_fallback)
-                run(std::string("R7b ") + d.name, c, secs, &c.stats.proj_dirs);
-        }
-    }
-    if (std::getenv("PAINT_SPLIT_R7B_ONLY") != nullptr)
-        return;
     {
         PaintSplitSkinParams p;
         p.voxel                 = 0.3;
@@ -993,9 +856,9 @@ void r7_measure(const std::string& name, const indexed_triangle_set& mesh, const
         secs   = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         run("draw cut edge 1", c, secs, nullptr);
     }
-    for (double smooth : { 0.5, 1.0, 0. }) {
-        const PaintSplitClaim c = timed(r7_projected(2., smooth), secs);
-        run("projected smooth " + std::to_string(smooth).substr(0, 3), c, secs, &c.stats.proj_dirs);
+    for (const double taper : { 0., 40. }) {
+        const PaintSplitClaim c = timed(r7_shell(3., taper), secs);
+        run("shell 3 mm taper " + std::to_string(int(taper)), c, secs, nullptr);
     }
 }
 
@@ -1090,7 +953,9 @@ TEST_CASE("Paint split R7: cut-wall smoothness on the owner's models", "[.][Pain
 // R7c (by hand): the owner's figure's colour patches cut by each style end to end, the pieces and the rest near them dumped
 // as OBJ for offscreen renders. PAINT_SPLIT_GRINCH=<copy of the 3MF>,
 // PAINT_SPLIT_DUMP=<dir>; PAINT_SPLIT_SHELL_PICK=<comma list of the listed patch numbers> (none: list only);
-// PAINT_SPLIT_SHELL_MODES=<comma list of auto, nearest2, projected, shell, shell0> (default all but shell0).
+// PAINT_SPLIT_SHELL_MODES=<comma list of auto, nearest2, shell, shell0, or s<depth>_<taper>[o][c]: Shell at that
+// depth and taper, o = leaning out, c = the coarse Show cut stage (the claim's cut surface only, no Apply)> (default auto,
+// nearest2, shell).
 TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for renders", "[.][PaintSplitShellRender]")
 {
     const char* path = std::getenv("PAINT_SPLIT_GRINCH");
@@ -1112,7 +977,7 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
         return out;
     };
     const std::vector<std::string> picks = list_of(std::getenv("PAINT_SPLIT_SHELL_PICK"), "");
-    const std::vector<std::string> modes = list_of(std::getenv("PAINT_SPLIT_SHELL_MODES"), "auto,nearest2,projected,shell");
+    const std::vector<std::string> modes = list_of(std::getenv("PAINT_SPLIT_SHELL_MODES"), "auto,nearest2,shell");
     DynamicPrintConfig        config;
     ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
     Model                     model = Model::read_from_file(path, &config, &ctxt, LoadStrategy::LoadModel | LoadStrategy::Silence);
@@ -1200,10 +1065,8 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
                 if (r.facet_comp[f] == comp)
                     for (int k = 0; k < 3; ++k)
                         rb.merge(r.surface.vertices[r.surface.indices[f][k]].cast<double>());
-            double      coh = 0.;
-            const Vec3d nrm = paint_split_region_normal(r, comp, &coh);
             WARN("patch " << n << ": state " << s << ", " << r.num_components() << " component(s), area " << r.area[size_t(comp)] << " mm2, bbox "
-                          << rb.min.transpose() << " .. " << rb.max.transpose() << ", normal " << nrm.transpose() << " (coherence " << coh << ")");
+                          << rb.min.transpose() << " .. " << rb.max.transpose());
             if (std::find(picks.begin(), picks.end(), std::to_string(n)) == picks.end())
                 continue;
             if (dump != nullptr && *dump != 0) {
@@ -1217,10 +1080,45 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
             }
             for (const std::string& mode : modes) {
                 PaintSplitSkinParams p;
-                if (mode == "nearest2")
+                bool                 coarse = false;
+                if (r7_parse_shell_mode(mode, p, coarse)) {
+                    // The Show cut's view of it: the claim (coarse or fine) and its cut surface as the preview draws it.
+                    const PaintSplitSkinParams pc = coarse ? paint_split_coarse_params(p) : p;
+                    const auto                 t0 = std::chrono::steady_clock::now();
+                    const PaintSplitClaim      c  = paint_split_nearest_cutter(part, r, comp, pc);
+                    const double               secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                    // As Show cut draws a Shell (R7d): from the booleans.
+                    const std::vector<indexed_triangle_set> cs = paint_split_claim_cut_surfaces(part.mesh, { &c }, nullptr, true);
+                    const R7CutStats                       st = r7_cut_stats(cs.empty() ? indexed_triangle_set() : cs.front());
+                    // The wall's lean: at a wall vertex 0.6-2.4 mm under the skin (d = the nearer skin's distance), L the
+                    // farther one's (the paint line's, next to it) gives the sideways run sqrt(L^2 - d^2) over d; positive
+                    // under the rest's skin (out), negative under the selection (in). The median over the wall.
+                    std::vector<double> leans;
+                    {
+                        indexed_triangle_set S, U;
+                        S.vertices = U.vertices = r.surface.vertices;
+                        for (size_t f = 0; f < r.surface.indices.size(); ++f)
+                            (r.facet_comp[f] == comp ? S : U).indices.push_back(r.surface.indices[f]);
+                        const AABBMesh ts(S), tu(U);
+                        if (!cs.empty())
+                            for (const Vec3f& v : cs.front().vertices) {
+                                const double ds = std::sqrt(ts.squared_distance(v.cast<double>())), du = std::sqrt(tu.squared_distance(v.cast<double>()));
+                                const double d = std::min(ds, du), L = std::max(ds, du);
+                                if (d < 0.6 || d > 2.4 || L > d + 6.)
+                                    continue;
+                                leans.push_back((du < ds ? 1. : -1.) * std::sqrt(std::max(0., L * L - d * d)) / d);
+                            }
+                        std::sort(leans.begin(), leans.end());
+                    }
+                    WARN("  " << mode << " preview (" << secs << " s, voxel " << c.stats.voxel << "): claim " << c.mesh.indices.size() << " tris, cores "
+                              << c.stats.shell_cores << " filled " << c.stats.shell_cores_filled << "; cut surface " << st << "; wall lean median "
+                              << (leans.empty() ? 0. : leans[leans.size() / 2]) << " over " << leans.size() << " vertices");
+                    if (dump != nullptr && *dump != 0 && !cs.empty())
+                        r7_dump_obj(std::string(dump) + "/patch" + std::to_string(n) + "_" + mode + "_cut.obj", cs.front());
+                    if (coarse)
+                        continue;
+                } else if (mode == "nearest2")
                     p.depth = 2.;
-                else if (mode == "projected")
-                    p = r7_projected();
                 else if (mode == "shell")
                     p = r7_shell();
                 else if (mode == "shell0")
@@ -1244,7 +1142,7 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
                 WARN("  " << mode << " (" << secs << " s): piece " << m.piece_volume[0] << " mm3, body " << m.body_volume << ", loose "
                           << m.loose_volume << " (" << m.loose.size() << "), returned " << m.returned_components << ", conserved "
                           << std::abs(m.piece_volume[0] + m.body_volume + m.loose_volume - m.source_volume) / m.source_volume
-                          << (m.claims[0].proj_fallback ? ", nearest skin fallback" : "") << "; cores " << m.claims[0].shell_cores << " filled "
+                          << "; cores " << m.claims[0].shell_cores << " filled "
                           << m.claims[0].shell_cores_filled << " floor shares" << cores.str() << "; claim field " << m.claims[0].field_s
                           << " s, mesh " << m.claims[0].mesh_s << " s, smooth " << m.claims[0].smooth_s << " s, cells " << m.claims[0].cells
                           << ", closure " << m.claims[0].closure << ", cut " << m.times[0].cut << " s");
@@ -1289,4 +1187,65 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
             }
         }
     }
+}
+
+TEST_CASE("Paint split R7d: a rod in a funnel (a 45 degree crease) comes off solid and clean at every taper", "[PaintSplit][PaintSplitR7]")
+{
+    // A disc (radius 20) whose top falls as a funnel at 45 degrees to a rod (radius 4, up to z 35) standing in it: the
+    // owner's legs in the sack, where the paint line runs along a crease tighter than 90 degrees (the tie wedge).
+    std::vector<std::pair<double, double>> prof{ { 20., 0. }, { 20., 26. } };
+    for (int j = 1; j <= 32; ++j)
+        prof.emplace_back(20. - 0.5 * double(j), 26. - 0.5 * double(j));
+    for (int j = 1; j <= 50; ++j)
+        prof.emplace_back(4., 10. + 25. * double(j) / 50.);
+    const indexed_triangle_set rod = r7_revolve(prof, 96);
+    const PaintSplitRegion     r   = paint_split_region(rod, r7_mask_where(rod, [](int, const Vec3d& g) { return g.z() > 10.1 && std::hypot(g.x(), g.y()) < 4.05; }));
+    REQUIRE(r.error == PaintSplitError::None);
+    REQUIRE(r.num_components() == 1);
+    const PaintSplitPart part = paint_split_prepare_part(rod);
+    REQUIRE(part.ok);
+    const double rod_volume = R7_PI * 16. * 25.;
+    for (const double taper : { 0., 15., 40. })
+        for (const bool coarse : { false, true }) {
+            PaintSplitSkinParams p = r7_shell(3., taper);
+            if (coarse)
+                p = paint_split_coarse_params(p);
+            CAPTURE(taper, coarse);
+            const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(rod, r, { 0 }, p);
+            REQUIRE(m.ok());
+            r7_require_closed(m.pieces[0]);
+            r7_require_closed(m.body);
+            CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
+            CHECK(m.claims[0].shell_cores_filled == 1);
+            CAPTURE(m.piece_volume[0], m.loose_volume, m.claims[0].shell_core_floor);
+            CHECK(m.piece_volume[0] > 0.85 * rod_volume);
+            CHECK(m.piece_volume[0] < 1.1 * rod_volume);
+            CHECK(m.loose_volume < 1.);
+            // The cut face as Show cut draws it: one piece, no flaps or slivers beside it.
+            const PaintSplitClaim                   claim = paint_split_nearest_cutter(part, r, 0, p);
+            // (Show cut draws a Shell's walls exactly, from the booleans; the centroid test is printed for comparison.)
+            const std::vector<indexed_triangle_set> cs    = paint_split_claim_cut_surfaces(part.mesh, { &claim });
+            REQUIRE(cs.size() == 1);
+            const R7CutStats st = r7_cut_stats(cs[0]);
+            // As Apply cuts it (the booleans), for comparison.
+            const std::vector<indexed_triangle_set> cx = paint_split_claim_cut_surfaces(part.mesh, { &claim }, nullptr, true);
+            REQUIRE(cx.size() == 1);
+            const R7CutStats sx = r7_cut_stats(cx[0]);
+            CAPTURE(sx);
+            WARN("funnel taper " << taper << (coarse ? " coarse" : "") << ": piece " << m.piece_volume[0] << " mm3, core share "
+                                 << (m.claims[0].shell_core_floor.empty() ? -1. : m.claims[0].shell_core_floor[0]) << "; centroid cut surface " << st
+                                 << "; exact (Show cut) " << sx);
+            // One wall across the leg's foot (the disc where it meets the funnel), no flaps: crumbs under 1 % of it at most.
+            CHECK(sx.small_area < 0.01 * sx.area);
+            CHECK(sx.area > 0.8 * R7_PI * 16.);
+            CHECK(sx.area < 1.5 * R7_PI * 16.);
+            if (const char* dump = std::getenv("PAINT_SPLIT_DUMP"); dump != nullptr && *dump != 0) {
+                const std::string base = std::string(dump) + "/funnel_t" + std::to_string(int(taper)) + (coarse ? "c" : "");
+                r7_dump_obj(base + "_cut.obj", cs[0]);
+                if (!cx.empty())
+                    r7_dump_obj(base + "_cutx.obj", cx[0]);
+                r7_dump_obj(base + "_piece.obj", m.pieces[0]);
+                r7_dump_obj(base + "_body.obj", m.body);
+            }
+        }
 }

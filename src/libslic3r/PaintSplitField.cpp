@@ -481,8 +481,16 @@ struct PsField
     const PaintSplitOutside* outside{ nullptr };
     double           reach{ 0. }, depth{ 0. }, clip{ 0. };
     // R7c taper: f = ds - taper_c du, taper_c = cos(atan(taper)); 1 = R3's ds - du. On a flat patch the zero set then runs
-    // from the paint line inward at atan(taper) off the normal, leaning into the claim (still 2-Lipschitz).
+    // from the paint line inward at atan(taper) off the normal, leaning into the claim (still 2-Lipschitz). R7d
+    // taper_out: f = taper_c ds - du, the same wall mirrored about the paint line's normal (leaning out of the claim).
     double           taper_c{ 1. };
+    bool             taper_out{ false };
+    // R7d Shell: the wedge under a paint line in a crease (ds == du: the paint line is both skins' nearest point) is the
+    // taper's limit, not R3's tie rule: leaning in (or straight) it is the rest's, so the wall runs straight on from the
+    // selected skin's side of the crease; leaning out the piece takes the part of it within atan(taper) of the selected
+    // skin's inward normal. R3's rule handed the leg the material under it inside the sack at taper 0 only (the owner's
+    // flaps and holes at 0 %, 2026-12-04), and the formulas above hand a leaning-out piece the whole wedge.
+    bool             shell_ties{ false };
     // R7c Shell (internal): floor_min > 0 claims only what lies deeper than it under the selection (the core); `fill`
     // (closed meshes) lifts Depth inside them (the cores the floor wraps, which go whole to the piece).
     double           floor_min{ 0. };
@@ -497,31 +505,49 @@ struct PsField
     // selected point cs on S facet fs, ds and du its distances to S and U; `nq` counts the extra queries.
     double claim_f(const Vec3d& p, double ds, int fs, const Vec3d& cs, double du, int fu, const Vec3d& cu, size_t& nq) const
     {
-        double f = std::max(ds - taper_c * du, ds - reach);
-        if (floor_min > 0.)
-            f = std::max(f, floor_min - ds);
-        if (depth > 0. && ds > depth && f < 0. && fill != nullptr) {
-            // Inside a filled core the depth does not count.
-            int   ff = -1;
-            Vec3d cf;
-            fill->squared_distance(p, ff, cf);
-            ++nq;
-            if (ff < 0 || (p - cf).dot(fill->normal_by_face_id(ff)) >= 0.)
-                f = std::max(f, ds - depth);
-        } else if (depth > 0.)
-            f = std::max(f, ds - depth);
+        // The depth under the skin: ds where the claim lies under its own skin. R7d: leaning out it also lies under the
+        // rest's skin next to the paint line, where its depth is du (so the floor runs on under the rest, flat to the wall).
+        const double dd     = taper_out ? std::min(ds, du) : ds;
+        // The Shell's floors (the core's floor_min, Depth, and Depth lifted inside a filled core) on a claim term g.
+        auto         floors = [&](double g) {
+            if (floor_min > 0.)
+                g = std::max(g, floor_min - dd);
+            if (depth > 0. && dd > depth && g < 0. && fill != nullptr) {
+                // Inside a filled core the depth does not count.
+                int   ff = -1;
+                Vec3d cf;
+                fill->squared_distance(p, ff, cf);
+                ++nq;
+                if (ff < 0 || (p - cf).dot(fill->normal_by_face_id(ff)) >= 0.)
+                    g = std::max(g, dd - depth);
+            } else if (depth > 0.)
+                g = std::max(g, dd - depth);
+            return g;
+        };
+        double f = floors(std::max(taper_out ? taper_c * ds - du : ds - taper_c * du, ds - reach));
+        // A tie: both skins' nearest point is the same point of the paint line (to float rounding: the two trees find it
+        // on different facets).
+        if (shell_ties && std::abs(ds - du) <= 1e-6 * (1. + ds) && (cs - cu).squaredNorm() <= 1e-8 * (1. + ds * ds)) {
+            if (!taper_out || fs < 0)
+                return std::max(f, 1e-9);
+            const Vec3d  v = p - cs;
+            const double l = v.norm();
+            if (l <= 0. || -v.dot(ts->normal_by_face_id(fs)) < taper_c * l)
+                return std::max(f, 1e-9);
+            f = floors(std::max(-1e-9, ds - reach));
+        }
         if (cone == nullptr || !cone->on)
             return f;
         // With a taper a tie (ds == du) is never claimed already: the tie rule is R3's, for straight walls only.
-        if (taper_c >= 1. && std::abs(ds - du) <= 1e-9 * (1. + ds) && fu >= 0) {
+        if (!shell_ties && taper_c >= 1. && std::abs(ds - du) <= 1e-9 * (1. + ds) && fu >= 0) {
             // As near to the selected skin as to the rest: the wedge under a paint line in a crease, which R2 left to
             // rounding. It is the rest's where it lies under the rest's skin there (inside the sack a leg is fused
             // into), else the selection's (the leg's own inside next to the sack's wall).
             if ((p - cs).dot(tie != nullptr ? tie->normal_at(fu, cu) : tu->normal_by_face_id(fu)) < 0.)
                 return std::max(f, 1e-9);
-            f = std::max(-1e-9, ds - reach);
-            if (depth > 0.)
-                f = std::max(f, ds - depth);
+            // R7d: with the Shell's floors (the core's and a filled core's lift), which R7c dropped here: in a crease at
+            // taper 0 the core then took the shallow wedge and a filled core lost its deep one (flaps and holes).
+            f = floors(std::max(-1e-9, ds - reach));
         }
         if (cone->te != nullptr) {
             // Inside an earlier cut's territory nothing is gated: that wall is the earlier cut alone.
@@ -844,6 +870,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
 // R7c: the Shell's internal variants of the field (PsField::floor_min, PsField::fill).
 struct PsShellExtra
 {
+    bool            shell{ true };
     double          floor_min{ 0. };
     const AABBMesh* fill{ nullptr };
 };
@@ -854,23 +881,6 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     PaintSplitClaim out;
     if (region.error != PaintSplitError::None || comp < 0 || size_t(comp) >= region.num_components() || mesh.indices.empty())
         return out;
-    // R7: the Projected style is a prism, not a field.
-    if (params.style == PaintSplitStyle::Projected) {
-        PaintSplitClaim proj = paint_split_projected_cutter(mesh, region, comp, params);
-        if (!proj.mesh.indices.empty() || (params.cancel != nullptr && params.cancel->load(std::memory_order_relaxed)))
-            return proj;
-        // R7b: no projection gave a sound prism (every patch lost to the smoothing, or the booleans failed): the region is
-        // cut by the nearest skin instead of being refused, and the panel says so.
-        BOOST_LOG_TRIVIAL(warning) << "Paint split Projected: region " << comp + 1 << " could not be projected ("
-                                   << paint_split_error_message(proj.error) << "); using the nearest skin";
-        PaintSplitSkinParams nearest = params;
-        nearest.style                = PaintSplitStyle::NearestSkin;
-        PaintSplitClaim out          = ps_nearest_cutter(mesh, part, region, comp, nearest);
-        out.stats.proj_fallback      = true;
-        if (out.mesh.indices.empty() && out.error == PaintSplitError::None)
-            out.error = proj.error;
-        return out;
-    }
     // R7c: the Shell style is two field claims (Depth and unlimited) and the cores between them.
     if (params.style == PaintSplitStyle::Shell)
         return ps_shell_cutter(mesh, part, region, comp, params);
@@ -916,7 +926,11 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     const double depth = std::max(0., params.depth);
     // With filled cores the depth is lifted inside them: the reach is the unlimited one.
     const bool   filled = extra != nullptr && extra->fill != nullptr;
-    const double reach = depth > 0. && !filled ? depth : std::min(0.5 * sb.size().norm() + 5., 0.5 * mb.size().norm());
+    const double taper_c = params.taper_pct > 0. ? std::cos(std::atan(std::min(params.taper_pct, 100.) / 100.)) : 1.;
+    const bool   taper_out = params.taper_out && taper_c < 1.;
+    // R7d: leaning out, the wall's foot lies Depth under the rest's skin, Depth / taper_c from the selection.
+    const double reach = depth > 0. && !filled ? (taper_out ? depth / taper_c : depth) :
+                                                 std::min(0.5 * sb.size().norm() + 5., 0.5 * mb.size().norm());
     BoundingBoxf3 box(sb.min - Vec3d::Constant(reach + 1.), sb.max + Vec3d::Constant(reach + 1.));
     box.min = box.min.cwiseMax(mb.min - Vec3d::Constant(1.));
     box.max = box.max.cwiseMin(mb.max + Vec3d::Constant(1.));
@@ -941,7 +955,9 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     field.outside    = &outside;
     field.reach      = reach + h0;
     field.depth      = depth;
-    field.taper_c    = params.taper_pct > 0. ? std::cos(std::atan(std::min(params.taper_pct, 50.) / 100.)) : 1.;
+    field.taper_c    = taper_c;
+    field.taper_out  = taper_out;
+    field.shell_ties = extra != nullptr && extra->shell;
     if (extra != nullptr) {
         field.floor_min = extra->floor_min;
         field.fill      = extra->fill;
@@ -1348,8 +1364,9 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     sp.dense                = false;
     sp.allow_complement     = false;
     auto canceled = [&params]() { return params.cancel != nullptr && params.cancel->load(std::memory_order_relaxed); };
+    const PsShellExtra plain; // the Shell's tie rule, no floors
     if (sp.depth <= 0. || !(params.shell_enclose > 0. && params.shell_enclose <= 1.))
-        return ps_nearest_cutter(mesh, part, region, comp, sp);
+        return ps_nearest_cutter(mesh, part, region, comp, sp, &plain);
     const auto t0 = PsClock::now();
     // The cores: the unlimited claim deeper than Depth.
     PaintSplitSkinParams cp = sp;
@@ -1373,12 +1390,22 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 throw std::runtime_error("the core or the part is not a solid");
             // The selected skin, for the floor test: a core facet is on the floor when its centroid lies Depth (to about a
             // voxel) under the selection.
-            indexed_triangle_set S;
+            // R7d: leaning out, the floor also runs under the rest's skin next to the paint line, Depth under it.
+            indexed_triangle_set S, U;
             S.vertices = region.surface.vertices;
-            for (size_t f = 0; f < region.surface.indices.size(); ++f)
-                if (region.facet_comp[f] == comp)
+            U.vertices = region.surface.vertices;
+            for (size_t f = 0; f < region.surface.indices.size(); ++f) {
+                const int c = region.facet_comp[f];
+                if (c == comp)
                     S.indices.push_back(region.surface.indices[f]);
+                else if (c < 0 || std::find(sp.exclude_components.begin(), sp.exclude_components.end(), c) == sp.exclude_components.end())
+                    U.indices.push_back(region.surface.indices[f]);
+            }
+            const bool     out_floor = sp.taper_out && sp.taper_pct > 0. && !U.indices.empty();
             const AABBMesh tree_s(S);
+            std::unique_ptr<AABBMesh> tree_u;
+            if (out_floor)
+                tree_u = std::make_unique<AABBMesh>(U);
             const double   tol = std::max(0.3, 0.75 * core.stats.voxel);
             for (manifold::Manifold& c : (Cm ^ Pm).Decompose()) {
                 if (c.Volume() < 1.)
@@ -1390,7 +1417,11 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                                  v2 = its.vertices[t[2]].cast<double>();
                     const double a  = 0.5 * (v1 - v0).cross(v2 - v0).norm();
                     a_all += a;
-                    if (std::abs(std::sqrt(tree_s.squared_distance((v0 + v1 + v2) / 3.)) - sp.depth) <= tol)
+                    const Vec3d  g  = (v0 + v1 + v2) / 3.;
+                    double       dd = std::sqrt(tree_s.squared_distance(g));
+                    if (out_floor)
+                        dd = std::min(dd, std::sqrt(tree_u->squared_distance(g)));
+                    if (std::abs(dd - sp.depth) <= tol)
                         a_floor += a;
                 }
                 const double share = a_all > 0. ? a_floor / a_all : 0.;
@@ -1412,7 +1443,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     PaintSplitClaim out;
     size_t          n_filled = 0;
     if (filled.indices.empty())
-        out = ps_nearest_cutter(mesh, part, region, comp, sp);
+        out = ps_nearest_cutter(mesh, part, region, comp, sp, &plain);
     else {
         const AABBMesh tree_f(filled);
         PsShellExtra   fill_extra;
@@ -1474,21 +1505,18 @@ uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegio
             h = ps_hash_val(h, v);
     // R7: the style, hashed only when it is not the nearest skin, so a nearest-skin claim keeps its key.
     if (p.style != PaintSplitStyle::NearestSkin) {
-        h = ps_hash_val(h, uint32_t(0x5238u)); // the Projected prism's version (R7b: patches, bounded depth)
         h = ps_hash_val(h, int(p.style));
-        h = ps_hash_val(h, int(p.proj_dir_signed));
-        for (double v : { p.proj_dir.x(), p.proj_dir.y(), p.proj_dir.z(), p.proj_depth, p.proj_smooth, p.proj_draft_deg, p.proj_patch_cone,
-                          p.proj_min_patch, p.proj_view_cone })
-            h = ps_hash_val(h, v);
-        h = ps_hash_val(h, p.proj_max_patches);
         if (p.style == PaintSplitStyle::Shell) {
-            h = ps_hash_val(h, uint32_t(0x5244u)); // R7c Shell (the cores as their own field)
+            h = ps_hash_val(h, uint32_t(0x5245u)); // R7d Shell (the cores as their own field; taper to 100 %, in or out)
             h = ps_hash_val(h, p.shell_enclose);
         }
     }
-    // R7c: the taper, hashed only when on, so a straight claim keeps its key.
-    if (p.taper_pct > 0.)
+    // R7c: the taper, hashed only when on, so a straight claim keeps its key; R7d: its direction only when out.
+    if (p.taper_pct > 0.) {
         h = ps_hash_val(h, p.taper_pct);
+        if (p.taper_out)
+            h = ps_hash_val(h, uint32_t(0x4F55u));
+    }
     return h == 0 ? 1 : h;
 }
 

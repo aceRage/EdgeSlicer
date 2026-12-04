@@ -37,7 +37,6 @@ enum class PaintSplitError {
     EmptyBody,     // the piece would take the whole part
     RepairFailed,  // the part has holes or slivers that the automatic repair could not close
     VoxelFailed,      // the nearest-skin field could not be meshed (no OpenVDB in this build, or a broken claim)
-    EdgeOn,           // R7 Projected: the region faces too many ways (or is edge-on) to project along one direction
 };
 const char* paint_split_error_message(PaintSplitError err);
 
@@ -194,14 +193,12 @@ indexed_triangle_set paint_split_slab(const PaintSplitPlane& plane, const Boundi
 
 // R7 (design 3.3c, 4.3c and 9): how the piece's inner wall is made.
 //   NearestSkin  the claim above: the wall meets the skin on the paint line and runs where the two skins are equally near.
-//   Projected    the region's silhouette along one direction, smoothed in 2D and extruded into a prism from outside the
-//                part to a flat floor behind the paint: straight smooth walls, a flat back (badges, faces). The wall meets
-//                the skin where the smoothed silhouette does, not on the paint line, and it takes any skin inside it.
 //   Shell        (R7c, the owner's R7b hand test, 2026-12-03) the nearest skin's claim no deeper than Depth: a skin of
 //                constant depth that follows the surface, its floor the paint offset inward by Depth, its walls short and
-//                leaning in by Taper. Where the floor wraps the material behind it (a leg painted all round) that core
+//                leaning by Taper (into the piece, or out of it: taper_out). Where the floor wraps the material behind it (a leg painted all round) that core
 //                joins the piece, so a thin feature comes off solid, not as a stripped skin (shell_enclose).
-enum class PaintSplitStyle : int { NearestSkin = 0, Projected = 1, Shell = 2 };
+//   (1 was R7's Projected prism, removed in R7d after the owner's hand tests: its value is not reused.)
+enum class PaintSplitStyle : int { NearestSkin = 0, Shell = 2 };
 
 // R1 (design 8.2 E1, 8.3 S1/S2, D22, D23 a; PaintSplitField.cpp): the same field, sampled coarse to fine only
 // near its zero set, meshed by marching tetrahedra with exact roots, refined near the skin and smoothed with the
@@ -247,45 +244,28 @@ struct PaintSplitSkinParams
     double cone_normal_mm{ 0. };
     // The gate rejects nothing within this depth (mm) under the skin, so a sharp bump keeps its skin side (-1 = 2 voxels).
     double cone_ramp{ -1. };
-    // R7c: the walls lean into the piece by this share of the depth (percent, 0..50): on a flat patch the wall runs from
-    // the paint line inward at atan(taper / 100) off the normal, so the floor's edge lies taper % of its depth inside the
-    // paint line. 0 = Auto's straight walls (the field then is R3's bit for bit). The Shell style sets it.
+    // R7c: the walls lean by this share of the depth (percent, 0..100): on a flat patch the wall runs from the paint line
+    // at atan(taper / 100) off the normal (100 = 45 degrees), so the floor's edge lies taper % of its depth inside the
+    // paint line (or outside it, taper_out). 0 = Auto's straight walls (the field then is R3's bit for bit). The Shell
+    // style sets it.
     double taper_pct{ 0. };
+    // R7d: the walls lean out of the piece instead (the piece is wider at its floor than at the paint line, an undercut):
+    // the claim is taper_c ds - du rather than ds - taper_c du. Ignored at taper 0.
+    bool   taper_out{ false };
     // R7c Shell: the material deeper than Depth under the selection (the core, out to where another skin is nearer) joins
     // the piece where the floor wraps it: a core component with at least this share of its surface on the floor (a leg or
     // an arm painted all round) goes whole to the piece; one that the rest of the part bounds (under a band, behind a
     // badge, a plate painted on one side) stays with the rest. 0 = never (always a skin); above 1 = never.
     double shell_enclose{ 0.55 };
 
-    // R7: the style (PaintSplitProjected.cpp). Everything below is the Projected style's and ignored by NearestSkin.
+    // R7: the style.
     PaintSplitStyle style{ PaintSplitStyle::NearestSkin };
-    // The line the prism runs along, in the region's (cut) frame; need not be unit, and its sense does not matter: the
-    // prism always runs INTO the part, against the region's mean normal. Zero: along that mean normal
-    // (paint_split_region_normal).
-    Vec3d  proj_dir{ Vec3d::Zero() };
-    // The direction's sense is meant (the camera's forward, View): the prism runs along proj_dir as given. Off (an axis):
-    // the sense facing more of the region is taken.
-    bool   proj_dir_signed{ false };
-    // The floor: this far (mm) behind the deepest selected point along the direction (D10: 2 mm). 0 or less: through
-    // the whole part.
-    double proj_depth{ 2. };
-    // The silhouette's smoothing radius (mm): a closing then an opening of this radius (drops the paint's staircase and
-    // features narrower than 2x it), then a curve smoothing of the outline. 0: the raw silhouette. 1 mm by default (section
-    // 9.3: on the badge, bunny and Grinch patches 1 mm halved the wall's deviation from a smooth surface against 0.5 mm).
-    double proj_smooth{ 1.0 };
-    // Draft (degrees, 0..30): the walls lean inward going towards the floor, so the piece pulls out along the direction.
-    double proj_draft_deg{ 0. };
-    // R7b (wrapped regions): a region facing several ways is projected as patches, each along its own mean direction
-    // (and, with a given direction, the part facing it along that). A patch's facets lie within this angle (degrees) of
-    // its running mean normal; patches under proj_min_patch mm2 join their best-aligned neighbour.
-    double proj_patch_cone{ 70. };
-    double proj_min_patch{ 4. };
-    // With a given direction, the facets within this angle (degrees) of facing it are projected along it.
-    double proj_view_cone{ 75. };
-    // More patches than this is a shredded region (a noisy scan, a crumpled surface): it is not projected, and the nearest
-    // skin cuts it instead.
-    int    proj_max_patches{ 64 };
 };
+
+// R7d: the Paint Split gizmo's saved cut style (its undo snapshots, archive `version`: 0 Auto, 1 Nearest skin, 2 R7's
+// Projected, 3 Shell) as it loads now. Projected, removed in R7d, loads as Shell (3) and sets `was_projected`; versions
+// before 8 held retired styles and load as Auto (0); anything out of range loads as Auto.
+int paint_split_saved_style(int version, int saved, bool* was_projected = nullptr);
 
 inline bool paint_split_cone_on(const PaintSplitSkinParams& p) { return !p.dense && p.cone_deg < 180. - 1e-9; }
 
@@ -299,20 +279,6 @@ struct PaintSplitClaimStats
     size_t simplified{ 0 };           // triangles of the cutter after Manifold's simplify (paint_split_assign_nearest)
     double setup_s{ 0. }, field_s{ 0. }, mesh_s{ 0. }, smooth_s{ 0. };
     size_t closure{ 0 };              // cells the closure pass added (R3: the gate breaks the field's Lipschitz bound)
-    // R7 Projected: the direction used (unit, into the part), the floor's distance along it from the deepest selected
-    // point (mm, negative = through), the silhouette's outline vertices, and whether the draft had to be reduced.
-    Vec3d  proj_dir{ Vec3d::Zero() };
-    double proj_draft_used{ 0. };
-    size_t proj_outline{ 0 };
-    bool   proj_draft_clamped{ false };
-    // R7b: the patches the region was projected as (1 = one direction), how many of them run along their own direction
-    // rather than the given (or the region's) one, and each patch's direction. proj_smooth_reduced: patches whose outline
-    // smoothing was lowered so it kept the paint. proj_fallback: no projection worked, the claim is the nearest skin's.
-    size_t             proj_patches{ 0 };
-    size_t             proj_patches_own{ 0 };
-    size_t             proj_smooth_reduced{ 0 };
-    std::vector<Vec3d> proj_dirs;
-    bool               proj_fallback{ false };
     // R7c Shell: the cores found under the floor, how many of them joined the piece, and each core's share of surface on
     // the floor (the shell_enclose test).
     size_t              shell_cores{ 0 };
@@ -326,18 +292,9 @@ struct PaintSplitClaim
     bool                 complement{ false }; // the mesh is the claim's complement near the part: piece = part - mesh
     PaintSplitClaimStats stats;
     uint64_t             key{ 0 };            // paint_split_claim_key() of what it was computed from (0 = unknown)
-    // Why the mesh is empty when it is (None: unknown, reported as VoxelFailed). R7: EdgeOn.
+    // Why the mesh is empty when it is (None: unknown, reported as VoxelFailed).
     PaintSplitError      error{ PaintSplitError::None };
 };
-
-// R7 Projected (PaintSplitProjected.cpp): component `comp`'s silhouette along params.proj_dir (or against the region's
-// mean normal), smoothed by params.proj_smooth, extruded from outside `mesh` (same frame) to the floor. A closed,
-// outward prism used as a claim (never a complement); empty with error EdgeOn when the region cannot be projected.
-PaintSplitClaim paint_split_projected_cutter(const indexed_triangle_set& mesh, const PaintSplitRegion& region, int comp,
-                                             const PaintSplitSkinParams& params);
-// The region component's area-weighted mean OUTWARD normal (unit), and in `coherence` its length over the area (1 = a
-// flat patch, near 0 = a band or a closed wrap). Zero when the component is empty.
-Vec3d paint_split_region_normal(const PaintSplitRegion& region, int comp, double* coherence = nullptr);
 
 // R2 (E4/E7): a part prepared once for any number of claims and one cut: repaired (when open), hashed, and its
 // "surely outside" flood grid built once per voxel size and shared.
@@ -370,7 +327,7 @@ indexed_triangle_set paint_split_nearest_claim(const indexed_triangle_set& mesh,
 indexed_triangle_set paint_split_claim_cut_surface(const indexed_triangle_set& mesh, const indexed_triangle_set& claim);
 // One pass's claims (each computed with the earlier ones excluded): claim k's surface inside the part and outside
 // every earlier claim, so a shared wall is drawn once, where the cut will be.
-// `exact` (always on when a claim is a Projected prism, whose long wall triangles a centroid test cannot place): the
+// `exact`: the
 // walls are taken from the booleans themselves, piece k = rest AND claim k, rest minus it, so they are clipped at the
 // skin exactly as Apply cuts them (without the keep-connected rule). About one boolean per claim.
 std::vector<indexed_triangle_set> paint_split_claim_cut_surfaces(const indexed_triangle_set& mesh,

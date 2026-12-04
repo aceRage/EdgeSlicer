@@ -102,7 +102,6 @@ set(lisbslic3r_sources
     PaintSplitField.cpp
     PaintSplitInternal.hpp
     PaintSplitPreview.cpp
-    PaintSplitProjected.cpp
     PaintSplitPreview.hpp
     PaintSplitWorkerClient.cpp
     PaintSplitWorkerClient.hpp
@@ -934,7 +933,6 @@ slic3r_unity_build(libslic3r SKIP
     Showcase/ShowcaseVideo.cpp      # file-local vector helpers (V3, v_add, PI) with common names
     Showcase/ShowcaseEncoder.cpp    # boost::process pulls in <windows.h>; png.h setjmp
     PaintSplitWorkerClient.cpp      # boost::process and <windows.h> (the Job Object)
-    PaintSplitProjected.cpp         # Manifold polygon.h (its Polygons/vec2) next to Slic3r's; file-local pspj_ helpers
     Showcase/ShowcasePath.cpp       # file-local helpers (lower, edit_distance, pv_*) with common names
     Showcase/ShowcaseRenderCli.cpp  # file-local helpers (cli_lower, parse_number) with common names
     Showcase/ShowcaseHdr.cpp        # file-local hdr_* helpers and a TBB include; kept out of the unity batches
