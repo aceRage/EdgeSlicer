@@ -3,6 +3,7 @@
 #include "SupportCommon.hpp"
 #include "SupportLayerAt.hpp"
 #include "SupportParameters.hpp"
+#include "Stabilizers.hpp"
 
 #include "../BoundingBox.hpp"
 #include "../ClipperUtils.hpp"
@@ -12,6 +13,7 @@
 #include "../Model.hpp"
 #include "../Print.hpp"
 #include "../PrintConfig.hpp"
+#include "../TriangleSelector.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -235,17 +237,73 @@ struct Candidate
 
 } // namespace
 
+// --- painted sites -------------------------------------------------------------------------------------------------
+
+std::vector<PaintedSite> painted_anchor_sites(const PrintObject &object)
+{
+    std::vector<PaintedSite> out;
+    if (object.model_object() == nullptr)
+        return out;
+    const auto layers = object.layers();
+    if (layers.empty())
+        return out;
+    const std::vector<stabilizers::PaintedPatch> patches =
+        stabilizers::painted_patches(*object.model_object(), object.trafo_centered(), EnforcerBlockerType::ANCHOR);
+    for (const stabilizers::PaintedPatch &patch : patches) {
+        PaintedSite site;
+        site.z_min = std::numeric_limits<double>::max();
+        for (const stabilizers::PaintedTriangle &t : patch)
+            site.z_min = std::min({ site.z_min, t.a.z(), t.b.z(), t.c.z() });
+        for (size_t i = 0; i < layers.size(); ++ i) {
+            const Layer &l = *layers[i];
+            if (l.lslices.empty())
+                continue;
+            // The underside new on layer i lies between the slicing planes of layer i - 1 and layer i.
+            const double lo = i == 0 ? std::numeric_limits<double>::lowest() : layers[i - 1]->slice_z;
+            const double hi = l.slice_z;
+            Polygons proj;
+            for (const stabilizers::PaintedTriangle &t : patch) {
+                if (t.normal.z() > - ANCHOR_DOWN_FACING)
+                    continue;
+                const double zmin = std::min({ t.a.z(), t.b.z(), t.c.z() });
+                const double zmax = std::max({ t.a.z(), t.b.z(), t.c.z() });
+                if (zmax < lo - EPSILON || zmin > hi + EPSILON)
+                    continue;
+                Polygon p({ Point::new_scale(t.a.x(), t.a.y()), Point::new_scale(t.b.x(), t.b.y()), Point::new_scale(t.c.x(), t.c.y()) });
+                if (p.area() < 0.)
+                    p.reverse();
+                if (p.area() > 0.)
+                    proj.push_back(std::move(p));
+            }
+            if (proj.empty())
+                continue;
+            const ExPolygons under = i == 0 || layers[i - 1]->lslices.empty() ? l.lslices : diff_ex(l.lslices, layers[i - 1]->lslices);
+            // The projection of a facet split by the brush can be a sliver that only grazes the underside it paints:
+            // grow it by a hair so it meets it.
+            ExPolygons f = intersection_ex(under, offset(union_(proj), float(scaled<double>(ANCHOR_PAINT_GROW))));
+            if (! f.empty())
+                site.field.emplace_back(i, std::move(f));
+        }
+        out.push_back(std::move(site));
+    }
+    return out;
+}
+
 AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<void()> &throw_if_canceled)
 {
     AnchorPlan plan;
     const PrintObjectConfig &cfg = object.config();
-    if (cfg.support_anchors.value == samOff || ! object.has_support())
+    const SupportAnchorsMode mode = cfg.support_anchors.value;
+    if (mode == samOff || ! object.has_support())
         return plan;
     const auto layers = object.layers();
     if (layers.size() < 2)
         return plan;
-    plan.kind = auto_site_kind(object);
-    if (plan.kind == SiteKind::None)
+    // Auto: the automatic site (if the bed does not hold the object) plus the painted patches; Painted: the patches only.
+    if (mode == samAuto)
+        plan.kind = auto_site_kind(object);
+    const std::vector<PaintedSite> painted = painted_anchor_sites(object);
+    if (plan.kind == SiteKind::None && painted.empty())
         return plan;
 
     const double tip      = cfg.support_anchor_tip_diameter.value;
@@ -253,9 +311,10 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
     const size_t count    = size_t(std::max(1, cfg.support_anchor_count.value));
     const float  xy_clear = float(scaled<double>(cfg.support_object_xy_distance.value));
     const double top_z    = cfg.support_top_z_distance.value;
+    const double gap      = cfg.support_anchor_gap.value;
     // Design 2.4: a gap equal to or larger than the top Z distance leaves no room for a tine (stated, not left to the
     // coverage test, which sparse support at the tip layer could pass).
-    if (cfg.support_anchor_gap.value >= top_z - EPSILON)
+    if (gap >= top_z - EPSILON)
         return plan;
 
     size_t first = 0;
@@ -263,42 +322,33 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
         ++ first;
     if (first + 1 >= layers.size())
         return plan;
-    // The field's layers: the floating object's first layer and the layers just above it; for a bed contact the
-    // layers above the contact (the contact itself has no support under it). A tine never holds object layer 0 (its tip
-    // layer would be under the object's first layer, where only the bed or a raft is), so no tine stands between a
-    // raft and the part (D9) by construction.
-    const size_t field_lo = plan.kind == SiteKind::Floating ? first : first + 1;
-    size_t       field_hi = field_lo;
-    while (field_hi + 1 < layers.size() && layers[field_hi + 1]->bottom_z() < layers[field_lo]->bottom_z() + ANCHOR_FIELD_HEIGHT - EPSILON)
-        ++ field_hi;
 
     CoverageCache cov(object);
-    plan.gap_layers = gap_in_layers(object, field_lo, cfg.support_anchor_gap.value);
+    plan.gap_layers = gap_in_layers(object, first + 1, gap);
 
-    // Candidates on a grid aligned to the bed, inside each field layer's underside, inset by the tip radius, where
-    // support stands under the tip within the scan range and none prints at the tip already.
+    // Candidates on a grid aligned to the bed, inside `area` (an underside on layer i) inset by the tip radius, where
+    // support stands under the tip within the scan range and none prints at the tip already. `keep_small`: an area the
+    // inset removes (a small painted patch) is used as it is.
     const coord_t step = coord_t(scaled<double>(std::clamp(spacing / 4., 0.5, 2.)));
-    std::vector<Candidate> cands;
-    for (size_t i = field_lo; i <= field_hi; ++ i) {
+    auto field_candidates = [&](size_t i, const ExPolygons &area, bool keep_small, std::vector<Candidate> &out) {
         if (throw_if_canceled)
             throw_if_canceled();
-        const size_t g = gap_in_layers(object, i, cfg.support_anchor_gap.value);
-        const std::optional<size_t> t = top_slab_layer(i, g);
-        if (! t)
-            continue;
-        ExPolygons under = i == first ? layers[i]->lslices : diff_ex(layers[i]->lslices, layers[i - 1]->lslices);
-        if (under.empty())
-            continue;
-        under = offset_ex(under, -float(scaled<double>(0.5 * tip)));
-        if (under.empty())
-            continue;
-        const double h     = layers[*t]->height;
-        const size_t scan  = size_t(std::ceil(top_z / h - EPSILON)) + ANCHOR_SCAN_EXTRA_LAYERS;
+        const std::optional<size_t> t = top_slab_layer(i, gap_in_layers(object, i, gap));
+        if (! t || area.empty())
+            return;
+        ExPolygons under = offset_ex(area, -float(scaled<double>(0.5 * tip)));
+        if (under.empty()) {
+            if (! keep_small)
+                return;
+            under = area;
+        }
+        const double h    = layers[*t]->height;
+        const size_t scan = size_t(std::ceil(top_z / h - EPSILON)) + ANCHOR_SCAN_EXTRA_LAYERS;
         ExPolygons   below;
         for (size_t j = *t; j > 0 && *t - j < scan; --j)
             expolygons_append(below, cov.at(j - 1));
         if (below.empty())
-            continue;
+            return;
         ExPolygons blocked = cov.at(*t);
         expolygons_append(blocked, offset_ex(layers[*t]->lslices, xy_clear));
         const ExPolygons field = diff_ex(intersection_ex(under, union_ex(below)), blocked);
@@ -308,47 +358,13 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
             for (coord_t y = (bb.min.y() / step) * step; y <= bb.max.y(); y += step)
                 for (coord_t x = (bb.min.x() / step) * step; x <= bb.max.x(); x += step)
                     if (Point p(x, y); e.contains(p, false)) {
-                        cands.push_back({ p, i });
+                        out.push_back({ p, i });
                         ++ got;
                     }
             if (got == 0)
-                cands.push_back({ deepest_point(e), i });
+                out.push_back({ deepest_point(e), i });
         }
-    }
-    // A floating island narrower than the tip (a horn or cone point) has no candidates; its primary (the island's own
-    // deepest point) is still tried below, so only a bed contact gives up here.
-    if (cands.empty() && plan.kind != SiteKind::Floating)
-        return plan;
-
-    // The sites and their primary points.
-    struct Site { Point target; size_t layer; };
-    std::vector<Site> sites;
-    if (plan.kind == SiteKind::Floating) {
-        for (const ExPolygon &island : layers[first]->lslices)
-            sites.push_back({ deepest_point(island), first });
-    } else {
-        // The bed contact's middle (or the lowest field layer's when the first layer is empty).
-        const ExPolygons &contact = layers[first]->lslices;
-        const ExPolygon  &big     = *std::max_element(contact.begin(), contact.end(),
-                                                      [](const ExPolygon &a, const ExPolygon &b) { return a.area() < b.area(); });
-        sites.push_back({ deepest_point(big), first });
-    }
-    plan.sites = sites.size();
-
-    // Each candidate joins the site whose target is nearest (XY).
-    std::vector<std::vector<size_t>> site_cands(sites.size());
-    for (size_t c = 0; c < cands.size(); ++ c) {
-        size_t best = 0;
-        double bd   = std::numeric_limits<double>::max();
-        for (size_t s = 0; s < sites.size(); ++ s) {
-            const double d = (cands[c].p - sites[s].target).cast<double>().squaredNorm();
-            if (d < bd) {
-                bd   = d;
-                best = s;
-            }
-        }
-        site_cands[best].push_back(c);
-    }
+    };
 
     // Support groups (K > 1): who claims the surface a tine holds decides its filament (design 3).
     std::vector<PrintObject::SupportGroup> groups = object.support_groups();
@@ -378,7 +394,7 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
 
     // One tine at `p` holding layer `base`, or nothing when no support stands under its tip or the tip is cut away.
     auto build = [&](const Point &p, size_t base) -> std::optional<Tine> {
-        const size_t g = gap_in_layers(object, base, cfg.support_anchor_gap.value);
+        const size_t g = gap_in_layers(object, base, gap);
         const std::optional<size_t> t = top_slab_layer(base, g);
         if (! t || cov.contains(*t, p))
             return std::nullopt;
@@ -394,6 +410,7 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
         Tine tine;
         tine.point      = p;
         tine.base_layer = base;
+        tine.gap_layers = g;
         double grow = 0.;
         for (size_t m = *t; m > *support_top; --m) {
             const double d    = std::min(std::max(ANCHOR_SHAFT_DIAMETER, tip), tip + 2. * grow);
@@ -432,63 +449,158 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
         return tine;
     };
 
-    for (size_t s = 0; s < sites.size(); ++ s) {
-        std::vector<size_t> &sc = site_cands[s];
-        if (sc.empty() && plan.kind != SiteKind::Floating)
-            continue;
+    // A painted pick within the spacing of a tine of another site, on about the same height, is left out (an automatic
+    // site and a patch painted over it do not double up).
+    auto crowded = [&](const Point &p, size_t base, size_t site) {
+        const double z = layers[base]->bottom_z();
+        for (const Tine &t : plan.tines)
+            if (t.site != site && std::abs(layers[t.base_layer]->bottom_z() - z) < ANCHOR_FIELD_HEIGHT &&
+                (t.point - p).cast<double>().norm() < scaled<double>(spacing))
+                return true;
+        return false;
+    };
+
+    // Set when a pick was left out for crowding: a patch painted over another site's tines is served by them.
+    bool crowded_hit = false;
+
+    // The tines of one site: the primary (the target itself when `target_first` and the support reaches it, else the
+    // candidate nearest the target on the lowest layer with candidates), then the rest by farthest-point sampling from
+    // it; a pick that cannot take a tine is left out and the sampling goes on without it. Returns the tines made.
+    auto plan_site = [&](size_t s, const Point &target, size_t target_layer, bool target_first, bool painted_site,
+                         const std::vector<Candidate> &sc) -> size_t {
         if (throw_if_canceled)
             throw_if_canceled();
-        // The primary: the candidate nearest the site's target on its lowest layer with candidates (a floating
-        // island's middle; the supported underside nearest a bed contact).
-        size_t lowest = std::numeric_limits<size_t>::max();
-        for (size_t c : sc)
-            lowest = std::min(lowest, cands[c].layer);
-        std::vector<size_t> order;
-        for (size_t c : sc)
-            if (cands[c].layer == lowest)
-                order.push_back(c);
-        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-            return (cands[a].p - sites[s].target).cast<double>().squaredNorm() < (cands[b].p - sites[s].target).cast<double>().squaredNorm();
-        });
-        // Floating island: its target itself is the primary when the support reaches it.
+        const size_t before = plan.tines.size();
+        auto make = [&](const Point &p, size_t base) -> std::optional<Tine> {
+            if (painted_site && crowded(p, base, s)) {
+                crowded_hit = true;
+                return std::nullopt;
+            }
+            std::optional<Tine> t = build(p, base);
+            if (t) {
+                t->site    = s;
+                t->painted = painted_site;
+            }
+            return t;
+        };
         std::optional<Tine> primary;
-        if (plan.kind == SiteKind::Floating)
-            primary = build(sites[s].target, sites[s].layer);
-        Point primary_pt = sites[s].target;
-        size_t primary_layer = sites[s].layer;
-        for (size_t k = 0; ! primary && k < order.size(); ++ k) {
-            primary = build(cands[order[k]].p, cands[order[k]].layer);
-            if (! primary)
-                ++ plan.dropped;
-            else {
-                primary_pt    = cands[order[k]].p;
-                primary_layer = cands[order[k]].layer;
+        Point  primary_pt    = target;
+        size_t primary_layer = target_layer;
+        if (target_first)
+            primary = make(target, target_layer);
+        if (! primary && ! sc.empty()) {
+            size_t lowest = std::numeric_limits<size_t>::max();
+            for (const Candidate &c : sc)
+                lowest = std::min(lowest, c.layer);
+            std::vector<size_t> order;
+            for (size_t c = 0; c < sc.size(); ++ c)
+                if (sc[c].layer == lowest)
+                    order.push_back(c);
+            std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+                return (sc[a].p - target).cast<double>().squaredNorm() < (sc[b].p - target).cast<double>().squaredNorm();
+            });
+            for (size_t k = 0; ! primary && k < order.size(); ++ k) {
+                primary = make(sc[order[k]].p, sc[order[k]].layer);
+                if (! primary)
+                    ++ plan.dropped;
+                else {
+                    primary_pt    = sc[order[k]].p;
+                    primary_layer = sc[order[k]].layer;
+                }
             }
         }
         if (! primary)
-            continue;
-        primary->site = s;
+            return 0;
         plan.tines.push_back(std::move(*primary));
-        if (count <= 1)
-            continue;
-        // The rest by farthest-point sampling from the primary; a pick that cannot take a tine is left out and the
-        // sampling goes on without it.
-        Points              pts { primary_pt };
-        std::vector<size_t> lay { primary_layer };
-        for (size_t c : sc) {
-            pts.push_back(cands[c].p);
-            lay.push_back(cands[c].layer);
-        }
-        farthest_point_pick(pts, lay, 0, count, scaled<double>(spacing), [&](size_t idx) {
-            std::optional<Tine> t = build(pts[idx], lay[idx]);
-            if (! t) {
-                ++ plan.dropped;
-                return false;
+        if (count > 1 && ! sc.empty()) {
+            Points              pts { primary_pt };
+            std::vector<size_t> lay { primary_layer };
+            for (const Candidate &c : sc) {
+                pts.push_back(c.p);
+                lay.push_back(c.layer);
             }
-            t->site = s;
-            plan.tines.push_back(std::move(*t));
-            return true;
-        });
+            farthest_point_pick(pts, lay, 0, count, scaled<double>(spacing), [&](size_t idx) {
+                std::optional<Tine> t = make(pts[idx], lay[idx]);
+                if (! t) {
+                    ++ plan.dropped;
+                    return false;
+                }
+                plan.tines.push_back(std::move(*t));
+                return true;
+            });
+        }
+        return plan.tines.size() - before;
+    };
+
+    // --- the automatic site (Auto) ---
+    if (plan.kind != SiteKind::None) {
+        // The field's layers: the floating object's first layer and the layers just above it; for a bed contact the
+        // layers above the contact (the contact itself has no support under it). A tine never holds object layer 0
+        // (its tip layer would be under the object's first layer, where only the bed or a raft is), so no tine stands
+        // between a raft and the part (D9) by construction.
+        const size_t field_lo = plan.kind == SiteKind::Floating ? first : first + 1;
+        size_t       field_hi = field_lo;
+        while (field_hi + 1 < layers.size() && layers[field_hi + 1]->bottom_z() < layers[field_lo]->bottom_z() + ANCHOR_FIELD_HEIGHT - EPSILON)
+            ++ field_hi;
+        plan.gap_layers = gap_in_layers(object, field_lo, gap);
+        std::vector<Candidate> cands;
+        for (size_t i = field_lo; i <= field_hi; ++ i)
+            field_candidates(i, i == first ? layers[i]->lslices : diff_ex(layers[i]->lslices, layers[i - 1]->lslices), false, cands);
+
+        // The sites and their targets.
+        struct Site { Point target; size_t layer; };
+        std::vector<Site> sites;
+        if (plan.kind == SiteKind::Floating) {
+            for (const ExPolygon &island : layers[first]->lslices)
+                sites.push_back({ deepest_point(island), first });
+        } else {
+            // The bed contact's middle.
+            const ExPolygons &contact = layers[first]->lslices;
+            const ExPolygon  &big     = *std::max_element(contact.begin(), contact.end(),
+                                                          [](const ExPolygon &a, const ExPolygon &b) { return a.area() < b.area(); });
+            sites.push_back({ deepest_point(big), first });
+        }
+        // Each candidate joins the site whose target is nearest (XY).
+        std::vector<std::vector<Candidate>> site_cands(sites.size());
+        for (const Candidate &c : cands) {
+            size_t best = 0;
+            double bd   = std::numeric_limits<double>::max();
+            for (size_t s = 0; s < sites.size(); ++ s) {
+                const double d = (c.p - sites[s].target).cast<double>().squaredNorm();
+                if (d < bd) {
+                    bd   = d;
+                    best = s;
+                }
+            }
+            site_cands[best].push_back(c);
+        }
+        // A floating island narrower than the tip (a horn or cone point) has no candidates; its primary (the island's
+        // own deepest point) is still tried.
+        for (size_t s = 0; s < sites.size(); ++ s)
+            if (! site_cands[s].empty() || plan.kind == SiteKind::Floating)
+                plan_site(s, sites[s].target, sites[s].layer, plan.kind == SiteKind::Floating, false, site_cands[s]);
+        plan.sites = cands.empty() && plan.kind != SiteKind::Floating ? 0 : sites.size();
+    }
+
+    // --- the painted patches (Auto and Painted) ---
+    for (const PaintedSite &ps : painted) {
+        const size_t s = plan.sites ++;
+        std::vector<Candidate> sc;
+        for (const auto &[i, f] : ps.field)
+            field_candidates(i, f, true, sc);
+        size_t made = 0;
+        crowded_hit = false;
+        if (! ps.field.empty()) {
+            // The target: the point farthest inside the patch's underside on its lowest layer.
+            const ExPolygons &low = ps.field.front().second;
+            const ExPolygon  &big = *std::max_element(low.begin(), low.end(),
+                                                      [](const ExPolygon &a, const ExPolygon &b) { return a.area() < b.area(); });
+            made = plan_site(s, deepest_point(big), ps.field.front().first, true, true, sc);
+        }
+        if (made == 0 && ! crowded_hit) {
+            if (plan.painted_unreachable ++ == 0)
+                plan.first_unreachable_z = ps.field.empty() ? ps.z_min : layers[ps.field.front().first]->bottom_z();
+        }
     }
     return plan;
 }
@@ -502,6 +614,8 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
     report.sites   = plan.sites;
     report.dropped = plan.dropped;
     report.tines   = plan.tines.size();
+    report.painted_unreachable = plan.painted_unreachable;
+    report.first_unreachable_z = plan.first_unreachable_z;
     if (plan.tines.empty())
         return report;
 
@@ -542,7 +656,7 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
 
     // D7: a tip touching the part (gap 0) welds when it prints in the part's own material type, or in whatever
     // filament is loaded when no interface filament is set (flush into support may then repaint it to any filament).
-    if (plan.gap_layers == 0) {
+    {
         const PrintConfig &pcfg = object.print()->config();
         const bool matching = object.config().support_filament_matching.value;
         std::vector<std::string> part_types;
@@ -550,6 +664,8 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
             if (e < pcfg.filament_type.values.size())
                 part_types.push_back(pcfg.filament_type.get_at(e));
         for (const Tine &t : plan.tines) {
+            if (t.gap_layers > 0)
+                continue;
             // No interface filament set, or support filament matching on (it moves interface paths, tines included, to
             // the object's own filaments after this pass): the tine may print in any of the object's filaments.
             if (t.filament <= 0 || matching) {

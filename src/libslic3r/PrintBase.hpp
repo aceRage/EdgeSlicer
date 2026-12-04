@@ -219,7 +219,9 @@ public:
         SlicingSupportGroupInterfaceLayerHeight,
         // Support anchors (Support/SupportAnchors.hpp, design D7): tips at gap 0 in the part's own material (or with no
         // interface filament set) weld to the part. Raised in posSupportMaterial, one per object; appended, own id.
-        SlicingSupportAnchorsWeld
+        SlicingSupportAnchorsWeld,
+        // Support anchors (SA-2, design 4.3): painted anchor patches that got no tine. One per object; appended, own id.
+        SlicingSupportAnchorsUnreachable
     };
 
     typedef size_t TimeStamp;
