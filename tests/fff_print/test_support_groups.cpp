@@ -334,9 +334,9 @@ TEST_CASE("support_groups: a labelled modifier makes a group of its own at the o
     REQUIRE(groups[1].modifier_volumes.size() == 1);
     CHECK(groups[1].modifier_volumes[0] == obj.model_object()->volumes[2]);
     CHECK(groups[1].config.support_interface_top_layers.value == 9);
-    // D1(a): the modifier asked for 0 mm, but a modifier group prints at the object's gap, and it
-    // never makes the object soluble (that rule stays parts-only).
-    CHECK_THAT(groups[1].config.support_top_z_distance.value, WithinAbs(0.2, 1e-9));
+    // PR 5: a 0 mm modifier gap is honoured under the modifier (normal supports), the object keeps
+    // its own gap, and it never makes the object soluble (that rule stays parts-only).
+    CHECK_THAT(groups[1].config.support_top_z_distance.value, WithinAbs(0., 1e-9));
     CHECK_THAT(obj.config().support_top_z_distance.value, WithinAbs(0.2, 1e-9));
     CHECK(! PrintObject::support_groups_want_soluble(*model.objects.front()));
     CHECK(obj.support_group_soluble_name().empty());
@@ -353,7 +353,26 @@ TEST_CASE("support_groups: a labelled modifier asking only for a 0 mm gap collap
                             add_modifier(object, 0., 0., 0., "gap only",
                                          {{"support_top_z_distance", new ConfigOptionFloat(0.)}});
                         });
-    // With the gap pinned there is nothing left that differs, so K stays 1: today's path.
+    // PR 5: the 0 mm gap is honoured, so it is a difference of its own and makes a second group.
+    auto groups = first_object(print).support_groups();
+    REQUIRE(groups.size() == 2);
+    CHECK(groups[1].modifier_volumes.size() == 1);
+    CHECK_THAT(groups[1].config.support_top_z_distance.value, WithinAbs(0., 1e-9));
+}
+
+TEST_CASE("support_groups: on a classic tree a 0 mm modifier gap is pinned and collapses into the default group",
+          "[SupportGroups][modifier_groups]")
+{
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_two_part_print(print, model,
+                        {{"enable_support", "1"}, {"support_top_z_distance", "0.2"},
+                         {"support_type", "tree(auto)"}, {"support_style", "tree_slim"}},
+                        [](ModelObject &object) {
+                            add_modifier(object, 0., 0., 0., "gap only",
+                                         {{"support_top_z_distance", new ConfigOptionFloat(0.)}});
+                        });
+    // Classic trees take the gap object-wide: pinned, nothing left differs, K stays 1.
     auto groups = first_object(print).support_groups();
     REQUIRE(groups.size() == 1);
     CHECK(groups[0].modifier_volumes.size() == 1);

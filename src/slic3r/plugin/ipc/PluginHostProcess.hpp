@@ -93,6 +93,8 @@ void kill_host(SpawnedHost& host);
 void kill_host_pid(std::int64_t pid);
 #ifdef _WIN32
 void kill_host_handle(void* process);
+// Waits up to timeout_ms for a killed helper to have exited (tests: TerminateProcess is async).
+void wait_host_handle_exit(void* process, unsigned timeout_ms);
 #endif
 void close_host(SpawnedHost& host);
 // close_host for a parked helper: Windows keeps one AppContainer grant session per process, and

@@ -1254,6 +1254,8 @@ struct BedSliceOptions
     std::string support_style;         // support_style when set (tree_hybrid runs TreeSupport.cpp)
     std::string support_widths;        // nozzle_support_line_width when set (a per-nozzle process), one per filament
     double overhang_z { 1. };          // low_overhang: where the higher block starts
+    std::string tower_brim;            // prime_tower_brim_width when set
+    bool   uniform_04 { false };       // both nozzles 0.4 at the 0.4's 0.20 process (the single-diameter control)
 };
 
 // H2D 0.8 (filament 1, left map slot 1) + 0.2 (filament 2) at the 0.2's 0.10 process. A 20 mm block on filament 1; on top of
@@ -1264,9 +1266,16 @@ BedSlice slice_h2d_08_02(const BedSliceOptions &opt)
     PresetBundle &b = vendor_bundle("BBL");
     b.end_nozzle_tool_view();
     prepare_h2d(b);
-    b.set_nozzle_diameter_override({ 0.8, 0.2 });
-    REQUIRE(b.prints.select_preset_by_name("0.10mm Standard @BBL H2D 0.2 nozzle", true));
+    if (opt.uniform_04) {
+        b.set_nozzle_diameter_override({ 0. });
+        REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H2D", true));
+    } else {
+        b.set_nozzle_diameter_override({ 0.8, 0.2 });
+        REQUIRE(b.prints.select_preset_by_name("0.10mm Standard @BBL H2D 0.2 nozzle", true));
+    }
     DynamicPrintConfig cfg = b.full_config();
+    if (! opt.tower_brim.empty())
+        cfg.set_deserialize_strict({ { "prime_tower_brim_width", opt.tower_brim } });
     cfg.set_deserialize_strict({ { "filament_map_mode", "Manual" }, { "filament_map", "1,2" },
                                  { "enable_prime_tower", opt.tower ? "1" : "0" },
                                  { "enable_arc_fitting", "0" }, { "slow_down_for_layer_cooling", "0,0" },
@@ -1910,6 +1919,104 @@ TEST_CASE("Raised first layer: each tool prints the prime tower at its own line 
     CHECK(thin_08 == 0);
     CHECK(own_02 * 10 >= moves_02 * 8);
     CHECK(wide_02 == 0);
+}
+
+namespace {
+
+// The prime tower's X extent and its extrusion widths on one layer.
+struct TowerLayer
+{
+    double           min_x { 1e9 }, max_x { -1e9 };
+    std::set<double> widths;
+    bool             any() const { return max_x >= min_x; }
+};
+TowerLayer tower_layer(const std::vector<SlabMove> &moves, int layer)
+{
+    TowerLayer out;
+    for (const SlabMove &mv : moves)
+        if (mv.tower && mv.layer == layer) {
+            out.min_x = std::min(out.min_x, mv.x);
+            out.max_x = std::max(out.max_x, mv.x);
+            out.widths.insert(std::round(mv.width * 1000.) / 1000.);
+        }
+    return out;
+}
+
+// How far the tower reaches past the same plate's tower without a brim, per side, on a layer.
+double brim_reach(const TowerLayer &with, const TowerLayer &without)
+{
+    return 0.5 * ((without.min_x - with.min_x) + (with.max_x - without.max_x));
+}
+
+} // namespace
+
+// Owner hand test 2026-12-04 (H2D 0.8 + 0.2): the 0.8 laid the prime tower brim about four times the brim width, with a
+// stepped chamfer some 15 mm wide, and the brim width setting changed nothing visible. The loops were counted at the 0.2's
+// 0.25 mm structure width and laid at the 0.8's 1.0 mm. They are now counted at the width they are laid at (Bambu Studio
+// 2.9.1 brim_chamfer_loops_num(..., line_width)).
+TEST_CASE("Mixed nozzles: the prime tower brim follows its width setting at the width of the nozzle that lays it",
+          "[AdaptiveLayerMerge][FirstLayer][GCode][TowerBrim]")
+{
+    auto slice = [](const char *brim) {
+        BedSliceOptions opt;
+        opt.low_overhang = true;
+        opt.tower        = true;
+        opt.tower_brim   = brim;
+        const BedSlice s = slice_h2d_08_02(opt);
+        REQUIRE(s.first_layer == Approx(0.4));
+        return slab_moves(s.gcode);
+    };
+    const std::vector<SlabMove> none  = slice("0");
+    const std::vector<SlabMove> three = slice("3");
+    const std::vector<SlabMove> six   = slice("6");
+    const TowerLayer base0 = tower_layer(none, 0), base1 = tower_layer(none, 1);
+    const TowerLayer b3_0 = tower_layer(three, 0), b3_1 = tower_layer(three, 1);
+    const TowerLayer b6_0 = tower_layer(six, 0);
+    REQUIRE(base0.any());
+    REQUIRE(b3_0.any());
+    REQUIRE(b6_0.any());
+    // The tower's first layer, brim included, is the 0.8's at its own 1.0 mm.
+    CHECK(b3_0.widths == std::set<double>{ 1. });
+    CHECK(b6_0.widths == std::set<double>{ 1. });
+    // Loops at the 1.0 mm line spaced 1.0 - 0.4 x (1 - pi/4) = 0.914 mm: 3 mm -> 3 loops (2.74 mm), 6 mm -> 7 (6.40 mm).
+    // Before: 18 and 37 loops (16 mm and 34 mm).
+    const double reach3 = brim_reach(b3_0, base0), reach6 = brim_reach(b6_0, base0);
+    INFO("brim reach 3 mm: " << reach3 << ", 6 mm: " << reach6);
+    CHECK(reach3 > 1.5);
+    CHECK(reach3 < 3. + 1.);
+    CHECK(reach6 > 4.5);
+    CHECK(reach6 < 6. + 1.);
+    // The setting shows: 3 mm more brim reaches about 3 mm further.
+    CHECK(reach6 - reach3 > 2.);
+    // The chamfer above the first layer stays within its 3 mm (before: 16 loops, some 15 mm).
+    if (b3_1.any() && base1.any())
+        CHECK(brim_reach(b3_1, base1) < 3. + 0.5);
+}
+
+// A tower on two nozzles of one size keeps its brim: counted and laid at the structure width as before.
+TEST_CASE("One nozzle size: the prime tower brim is unchanged", "[NozzleProcess][GCode][TowerBrim]")
+{
+    auto slice = [](const char *brim) {
+        BedSliceOptions opt;
+        opt.uniform_04 = true;
+        opt.tower      = true;
+        opt.tower_brim = brim;
+        return slab_moves(slice_h2d_08_02(opt).gcode);
+    };
+    const std::vector<SlabMove> none  = slice("0");
+    const std::vector<SlabMove> three = slice("3");
+    const TowerLayer base0 = tower_layer(none, 0), b3_0 = tower_layer(three, 0);
+    REQUIRE(base0.any());
+    REQUIRE(b3_0.any());
+    REQUIRE(b3_0.widths.size() == 1);
+    // Loops of the structure width w at the first layer height h, spaced s = w - h x (1 - pi/4): int((3 + s / 2) / s) of them.
+    const double w = *b3_0.widths.begin(), h = 0.2, s = w - h * (1. - PI / 4.);
+    const int    loops = int((3. + s / 2.) / s);
+    const double reach = brim_reach(b3_0, base0);
+    INFO("width " << w << ", spacing " << s << ", loops " << loops << ", reach " << reach);
+    // A rib wall's loops grow a little less than one spacing each at the rib tips.
+    CHECK(reach > 0.75 * loops * s);
+    CHECK(reach < loops * s + s);
 }
 
 // Owner A/B 2026-12-03: the same objects on the 0.8's filament alone print a normal first layer; mixed with the 0.2 (off the

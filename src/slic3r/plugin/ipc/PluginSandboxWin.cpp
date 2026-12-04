@@ -27,6 +27,8 @@ void  delete_win_test_created_appcontainer_profile(const std::string&) {}
 void  set_test_only_plugin_keys_for_testing(bool) {}
 void* win_security_capabilities() { return nullptr; }
 void* win_pipe_security_attributes() { return nullptr; }
+std::string   shared_runtime_capability_sid() { return {}; }
+std::uint64_t shared_runtime_ace_writes_for_testing() { return 0; }
 
 } // namespace Slic3r::plugin_ipc
 
@@ -69,12 +71,14 @@ void* win_pipe_security_attributes() { return nullptr; }
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
 #include <iterator>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -200,6 +204,8 @@ constexpr DWORD k_acl_ro            = GENERIC_READ | GENERIC_EXECUTE;
 constexpr DWORD k_acl_rw            = GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | DELETE;
 constexpr DWORD k_acl_inherit       = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
 constexpr DWORD k_data_dir_traverse = FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE;
+// An ACL step at or over this is logged as a warning (the owner's log keeps warnings only).
+constexpr long long k_slow_acl_step_ms = 250;
 
 bool acl_target_already_gone(DWORD rc) { return rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND; }
 
@@ -1625,8 +1631,12 @@ void revoke_grants()
     std::vector<DirGrant> leftover;
     leftover.reserve(g_win.grants.size());
     for (const auto& grant : g_win.grants) {
+        const auto start = std::chrono::steady_clock::now();
         if (!revoke_one_grant(g_win.sid, grant, GrantActionSource::Live))
             leftover.push_back(grant);
+        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= k_slow_acl_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL revoke took " << ms << " ms for " << grant.path;
     }
     g_win.grants = leftover;
     if (leftover.empty())
@@ -1748,6 +1758,185 @@ PackageRxKind package_rx_kind(const std::string& path, PSID package_sid)
     if (any_ok)
         return PackageRxKind::AllApplicationPackages;
     return PackageRxKind::None;
+}
+
+// True when an inherited ALLOW ACE for this package SID or ALL APPLICATION PACKAGES already gives
+// the path read and execute (and no inherited or explicit DENY for them takes it away): the grant
+// on a folder above it reaches it, so a grant of its own would only rewrite that tree once more.
+// An explicit ACE (a leftover a crashed run journaled) does not count: the journal still owns it.
+bool package_rx_inherited(const std::string& path, PSID package_sid)
+{
+    PSID any_sid = nullptr;
+    if (!::ConvertStringSidToSidW(L"S-1-15-2-1", &any_sid) || any_sid == nullptr)
+        any_sid = nullptr;
+    const std::wstring   wide = boost::nowide::widen(path);
+    PACL                 dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd   = nullptr;
+    const DWORD rc = ::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                             &dacl, nullptr, &sd);
+    bool inherited_ok = false;
+    bool denied       = false;
+    if (rc == ERROR_SUCCESS && dacl != nullptr) {
+        ACL_SIZE_INFORMATION info{};
+        if (::GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation)) {
+            GENERIC_MAPPING   mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+            const ACCESS_MASK need = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+            for (DWORD i = 0; i < info.AceCount; ++i) {
+                LPVOID ace = nullptr;
+                if (!::GetAce(dacl, i, &ace) || ace == nullptr)
+                    continue;
+                auto* header = static_cast<ACE_HEADER*>(ace);
+                if ((header->AceFlags & INHERIT_ONLY_ACE) != 0)
+                    continue;
+                if (header->AceType != ACCESS_ALLOWED_ACE_TYPE && header->AceType != ACCESS_DENIED_ACE_TYPE)
+                    continue;
+                auto*      allowed_ace = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+                PSID       ace_sid     = reinterpret_cast<PSID>(&allowed_ace->SidStart);
+                const bool ours        = (package_sid != nullptr && ::EqualSid(ace_sid, package_sid)) ||
+                                  (any_sid != nullptr && ::EqualSid(ace_sid, any_sid));
+                if (!ours)
+                    continue;
+                ACCESS_MASK mask = allowed_ace->Mask;
+                ::MapGenericMask(&mask, &mapping);
+                if (header->AceType == ACCESS_DENIED_ACE_TYPE && (mask & need) != 0) {
+                    denied = true;
+                    break;
+                }
+                if (header->AceType == ACCESS_ALLOWED_ACE_TYPE && (mask & need) == need && (header->AceFlags & INHERITED_ACE) != 0)
+                    inherited_ok = true;
+            }
+        }
+    }
+    if (sd)
+        ::LocalFree(sd);
+    if (any_sid)
+        ::LocalFree(any_sid);
+    return inherited_ok && !denied;
+}
+
+// ---- Shared runtime ACEs (owner decision 2026-12-04, proposal C) --------------------------------
+// The Chromium lpacChromeInstallFiles pattern: every plugin helper token carries one custom
+// capability SID, and the shared read-only runtime trees (install folder, python, resources, shared
+// packages) carry one permanent read-only, inheritable ACE for it. Written once (the first spawn
+// after install or update walks each tree once), checked at every spawn by reading the root's DACL
+// only, never journaled and never revoked at exit. Per-plugin grants stay on the per-plugin SIDs.
+// Remove by hand with: icacls <folder> /remove:g *<shared_runtime_capability_sid()> /t /c
+constexpr const wchar_t* k_shared_runtime_capability = L"edgeSlicerPluginRuntime";
+std::atomic<std::uint64_t> g_shared_runtime_writes{0};
+
+PSID shared_runtime_sid()
+{
+    static std::once_flag once;
+    static PSID           sid = nullptr; // process lifetime, never freed
+    std::call_once(once, [] {
+        resolve_apis();
+        if (!p_DeriveCaps)
+            return;
+        PSID* group_sids = nullptr;
+        DWORD group_n    = 0;
+        PSID* cap_sids   = nullptr;
+        DWORD cap_count  = 0;
+        if (p_DeriveCaps(k_shared_runtime_capability, &group_sids, &group_n, &cap_sids, &cap_count) && cap_count > 0) {
+            sid = cap_sids[0];
+            for (DWORD i = 1; i < cap_count; ++i)
+                ::LocalFree(cap_sids[i]);
+            ::LocalFree(cap_sids);
+            for (DWORD i = 0; i < group_n; ++i)
+                ::LocalFree(group_sids[i]);
+            ::LocalFree(group_sids);
+        }
+    });
+    return sid;
+}
+
+enum class SharedAce { None, Inherited, Explicit };
+
+// The shared capability's read+execute ALLOW on the path (an explicit one on a root, or one inherited
+// from a root above it). Any ACE for it that allows writing counts as None, so it is rewritten
+// read-only.
+SharedAce shared_ace_state(const std::string& path, PSID sid)
+{
+    const std::wstring   wide = boost::nowide::widen(path);
+    PACL                 dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd   = nullptr;
+    SharedAce            out  = SharedAce::None;
+    bool                 bad  = false;
+    if (::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
+                                nullptr, &sd) == ERROR_SUCCESS &&
+        dacl != nullptr) {
+        ACL_SIZE_INFORMATION info{};
+        if (::GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation)) {
+            GENERIC_MAPPING   mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+            const ACCESS_MASK need  = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+            const ACCESS_MASK write = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC |
+                                      WRITE_OWNER | FILE_DELETE_CHILD;
+            for (DWORD i = 0; i < info.AceCount; ++i) {
+                LPVOID ace = nullptr;
+                if (!::GetAce(dacl, i, &ace) || ace == nullptr)
+                    continue;
+                auto* header = static_cast<ACE_HEADER*>(ace);
+                if (header->AceType != ACCESS_ALLOWED_ACE_TYPE)
+                    continue;
+                auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+                if (!::EqualSid(reinterpret_cast<PSID>(&allowed->SidStart), sid))
+                    continue;
+                ACCESS_MASK mask = allowed->Mask;
+                ::MapGenericMask(&mask, &mapping);
+                if ((mask & write) != 0)
+                    bad = true;
+                if ((header->AceFlags & INHERIT_ONLY_ACE) != 0 || (mask & need) != need)
+                    continue;
+                if ((header->AceFlags & INHERITED_ACE) == 0)
+                    out = SharedAce::Explicit;
+                else if (out == SharedAce::None)
+                    out = SharedAce::Inherited;
+            }
+        }
+    }
+    if (sd)
+        ::LocalFree(sd);
+    return bad ? SharedAce::None : out;
+}
+
+// True when every AppContainer helper can read the tree without a per-plugin grant: ALL APPLICATION
+// PACKAGES already has read+execute (a Program Files install, which a non-admin process could not
+// change anyway), or the shared capability ACE is there, or this call wrote it. False: the caller
+// falls back to today's per-plugin grant for this tree (one warning line).
+bool ensure_shared_runtime_grant(const std::string& path)
+{
+    if (path.empty())
+        return true;
+    if (package_rx_kind(path, nullptr) == PackageRxKind::AllApplicationPackages)
+        return true;
+    PSID sid = shared_runtime_sid();
+    if (sid == nullptr) {
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime capability unavailable; per-plugin grant for " << path;
+        return false;
+    }
+    if (shared_ace_state(path, sid) != SharedAce::None)
+        return true;
+    const auto start = std::chrono::steady_clock::now();
+    // SET_ACCESS replaces any ACE this SID had (a wrong one with write bits included) with read-only.
+    const bool ok = apply_dir_acl(sid, path, k_acl_ro, k_acl_inherit, SET_ACCESS);
+    const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    if (!ok) {
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: could not add the shared read-only plugin runtime ACE; per-plugin grant for " << path;
+        return false;
+    }
+    g_shared_runtime_writes.fetch_add(1, std::memory_order_relaxed);
+    BOOST_LOG_TRIVIAL(warning) << "AppContainer: permanent read-only ACE for the plugin runtime capability "
+                               << boost::nowide::narrow(sid_to_string(sid)) << " added to " << path << " in " << ms << " ms";
+    return true;
+}
+
+// A shared root that now reaches a secret store: drop the permanent ACE written on it earlier.
+void withdraw_shared_runtime_grant(const std::string& path)
+{
+    PSID sid = shared_runtime_sid();
+    if (path.empty() || sid == nullptr || shared_ace_state(path, sid) != SharedAce::Explicit)
+        return;
+    if (apply_dir_acl(sid, path, k_acl_ro, k_acl_inherit, REVOKE_ACCESS))
+        BOOST_LOG_TRIVIAL(warning) << "AppContainer: plugin runtime ACE removed from " << path << " (it now reaches a secret store)";
 }
 
 bool path_has_low_integrity_label(const std::string& path)
@@ -1890,8 +2079,24 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
     // it or helper-created files from the earlier spawn look pre-grant on close.
     const std::uint64_t prior_granted_at = g_win.granted_at;
     const std::wstring  prior_profile    = g_win.profile_name;
+    const auto          prepare_start    = std::chrono::steady_clock::now();
     clear_win_state();
     sweep_win_acl_journal();
+    const long long revoke_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - prepare_start).count();
+    struct PrepareTimer
+    {
+        std::chrono::steady_clock::time_point start;
+        long long                             revoke_ms;
+        const std::string&                    key;
+        ~PrepareTimer()
+        {
+            const long long total = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            if (total >= k_slow_acl_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "AppContainer grant session for " << key << ": " << total << " ms (previous grants off "
+                                           << revoke_ms << " ms, new grants " << (total - revoke_ms) << " ms)";
+        }
+    } prepare_timer{prepare_start, revoke_ms, spec.plugin_key};
     if (!g_apis_ok) {
         error = "AppContainer APIs are not available; refusing to start the plugin host unsandboxed";
         return false;
@@ -1947,9 +2152,38 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         return false;
     }
 
-    auto grant_or_fail = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low = false, bool own_storage = false) {
+    // Read-only grants inside another read-only folder grant of this spec are granted last, and only
+    // when the outer grant's inherited ACE does not already reach them (nested_readonly_grants).
+    const std::vector<std::string> nested_readonly = nested_readonly_grants(spec);
+    // Shared runtime trees read through the plugin runtime capability need no per-plugin grant, so a
+    // helper switch no longer rewrites them (owner decision 2026-12-04, proposal C).
+    // Outer folders first: python and resources inside the install folder then inherit its ACE and
+    // need no walk of their own.
+    std::vector<std::string> shared_roots = spec.shared_runtime_paths;
+    std::stable_sort(shared_roots.begin(), shared_roots.end(), [](const std::string& a, const std::string& b) { return a.size() < b.size(); });
+    std::vector<std::string> shared_covered;
+    for (const std::string& path : shared_roots)
+        if (ensure_shared_runtime_grant(path))
+            shared_covered.push_back(path);
+    for (const std::string& path : spec.shared_runtime_withdrawn)
+        withdraw_shared_runtime_grant(path);
+    std::vector<std::string>       deferred_readonly;
+    bool                           granting_deferred = false;
+    auto grant_or_fail_inner = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low, bool own_storage) {
         if (path.empty())
             return true;
+        if (!write && std::find(shared_covered.begin(), shared_covered.end(), path) != shared_covered.end())
+            return true;
+        if (!write && !granting_deferred &&
+            std::find(nested_readonly.begin(), nested_readonly.end(), path) != nested_readonly.end()) {
+            if (std::find(deferred_readonly.begin(), deferred_readonly.end(), path) == deferred_readonly.end())
+                deferred_readonly.push_back(path);
+            return true;
+        }
+        if (!write && granting_deferred && package_rx_inherited(path, sid)) {
+            BOOST_LOG_TRIVIAL(info) << "AppContainer ACL grant skipped (inherited from a folder grant above it): " << path;
+            return true;
+        }
         const DWORD perms = write ? k_acl_rw : k_acl_ro;
         // Every read-only grant (helper dir, resources_dir, python_home, packages, plugin_root,
         // extras): skip applying when the package half of the AppContainer check already allows RX.
@@ -2029,6 +2263,15 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
             }
         }
         return true;
+    };
+    // An inheritable ACE on a folder rewrites every entry below it (about 2 s per 20,000 entries).
+    auto grant_or_fail = [&](const std::string& path, bool write, bool apply_low, bool fail_closed_low = false, bool own_storage = false) {
+        const auto      start = std::chrono::steady_clock::now();
+        const bool      ok    = grant_or_fail_inner(path, write, apply_low, fail_closed_low, own_storage);
+        const long long ms    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= k_slow_acl_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "AppContainer ACL grant took " << ms << " ms for " << path;
+        return ok;
     };
     if (!grant_or_fail(spec.python_home, false, false)) {
         clear_win_state();
@@ -2114,6 +2357,13 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
             }
         }
     }
+    granting_deferred = true;
+    for (const std::string& path : deferred_readonly) {
+        if (!grant_or_fail(path, false, false)) {
+            clear_win_state();
+            return false;
+        }
+    }
 
     // One capability SID per network grant: internetClient for a network grant, and
     // privateNetworkClientServer only when the user allowed this plugin on the local network.
@@ -2143,6 +2393,14 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
     for (PSID cap : g_win.cap_sids) {
         SID_AND_ATTRIBUTES attr{};
         attr.Sid        = cap;
+        attr.Attributes = SE_GROUP_ENABLED;
+        g_win.cap_attrs.push_back(attr);
+    }
+    // Every helper reads the shared runtime trees through this capability (never freed: it is the
+    // process-lifetime shared_runtime_sid(), not one of cap_sids).
+    if (PSID shared = shared_runtime_sid()) {
+        SID_AND_ATTRIBUTES attr{};
+        attr.Sid        = shared;
         attr.Attributes = SE_GROUP_ENABLED;
         g_win.cap_attrs.push_back(attr);
     }
@@ -2279,6 +2537,14 @@ void sweep_win_acl_journal()
         persist_sessions_at(path, leftover);
     }
 }
+
+std::string shared_runtime_capability_sid()
+{
+    PSID sid = shared_runtime_sid();
+    return sid ? boost::nowide::narrow(sid_to_string(sid)) : std::string();
+}
+
+std::uint64_t shared_runtime_ace_writes_for_testing() { return g_shared_runtime_writes.load(std::memory_order_acquire); }
 
 std::vector<std::string> win_granted_paths_for_testing()
 {

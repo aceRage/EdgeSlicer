@@ -41,6 +41,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,6 +65,9 @@ inline constexpr int                  k_rate_limit = 60;
 inline constexpr std::chrono::seconds k_rate_window{10};
 // How long "Allow" (and "Don't allow") answers for the plugin.
 inline constexpr std::chrono::seconds k_once_window{120};
+// A begin_update / commit slower than this (UI thread work included) is logged as a warning with
+// its stages; faster ones at info.
+inline constexpr long long k_slow_call_ms = 250;
 
 enum class Category { Process, Filament, Printer };
 const char* category_name(Category c); // "process", "filament", "printer"
@@ -114,6 +118,7 @@ struct ApplyRequest
 struct ApplyResult
 {
     bool             ok = false;
+    bool             invalid = false; // the batch failed validation (error has no prefix)
     std::string      error;
     bool             dirty   = false; // the edited preset differs from its saved state
     int              changed = 0;     // options whose value actually changed
@@ -149,6 +154,23 @@ public:
     // holds `slot_snapshot`). false + error otherwise.
     virtual bool        edited_config(const ApplyRequest& target, DynamicPrintConfig& out, std::string& error) = 0;
     virtual ApplyResult apply(const ApplyRequest& request)     = 0;
+    // A whole commit: checks the target, runs `validate` against the edited preset's config (it
+    // fills request.delta; false = an invalid batch, nothing applied), then applies. The GUI does
+    // all of it in ONE trip to the UI thread (owner 2026-12-03: writes felt slow); this default is
+    // the three-step form, for test doubles.
+    using Validator = std::function<bool(const DynamicPrintConfig& edited, ApplyRequest& request, std::string& error)>;
+    virtual ApplyResult validate_and_apply(ApplyRequest& request, const Validator& validate)
+    {
+        ApplyResult        failed;
+        DynamicPrintConfig edited;
+        if (!edited_config(request, edited, failed.error))
+            return failed;
+        if (!validate(edited, request, failed.error)) {
+            failed.invalid = true;
+            return failed;
+        }
+        return apply(request);
+    }
     // One commit done; the GUI sums a burst into one notification.
     virtual void        notify(const std::string& plugin_name, const ApplyRequest& request, const ApplyResult& result) = 0;
 };

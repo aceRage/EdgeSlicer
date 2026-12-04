@@ -134,6 +134,16 @@ def main():
                ("partA", deck_a_v, deck_a_t),
                ("partB", deck_b_v, deck_b_t)])
 
+    # Modifier support groups (tests/design_modifier_support_groups.md, PR 4): the same bridge
+    # with a fourth box laid around partB's underside (x 0..15, z 9..11). It imports as a fourth
+    # MODEL_PART; make_group_fixture.py --profile modifier turns it into a labelled MODIFIER.
+    mod_v, mod_t = box(0, -9, 9, 15, 18, 2)
+    write_3mf(os.path.join(HERE, "twopart_bridge_modbox.3mf"),
+              [("pillar", pillar_v, pillar_t),
+               ("partA", deck_a_v, deck_a_t),
+               ("partB", deck_b_v, deck_b_t),
+               ("modbox", mod_v, mod_t)])
+
     # A stubby leg under one end of a long ledge: a single overhang region, two volumes, and the
     # simplest thing that still exercises contact / base / interface generation.
     p_v, p_t = box(-15, -6, 0, 6, 12, 6)

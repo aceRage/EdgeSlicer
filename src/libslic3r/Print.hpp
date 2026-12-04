@@ -737,6 +737,14 @@ public:
         // the claim builder on today's part-only path. They are sliced one by one (not into a
         // group mask) because the later modifier in the object list wins across groups (D4).
         std::vector<const ModelVolume*>  modifier_volumes;
+        // Modifier support groups, D5 (tests/design_modifier_support_groups.md 3.3): filled by
+        // support_group_claims() only when the object has a labelled modifier, empty otherwise.
+        // Per modifier_volumes entry, per object layer: the area that modifier took in the
+        // modifier pass. support_group_resolve_slivers() edits it with the claims.
+        std::vector<std::vector<Polygons>> modifier_claims;
+        // Per object layer: this group's part-pass claim BEFORE the modifier claims were cut out
+        // of it, i.e. who owns a spot when no modifier is there. A modifier sliver goes back to it.
+        std::vector<Polygons>            part_claim;
     };
     // Modifier support groups (tests/design_modifier_support_groups.md 2.2, D8): true for a volume
     // that takes part in support groups - every MODEL_PART, plus a plain modifier carrying a
@@ -797,6 +805,32 @@ public:
     // Ultra (support groups, Stage 5): the 1-based interface filament slots some group asks for
     // that this printer does not have. Sorted and unique; empty on every well-formed project.
     std::vector<int>            support_group_unresolvable_interface_filaments() const;
+    // Modifier support groups (design section 5, PR 3): the labelled modifiers that ask for a
+    // top Z distance other than the object's. D1(a) pins them to the object's gap, so the user is
+    // told. Group label (or volume name), in ModelObject::volumes order.
+    std::vector<std::string>    support_group_modifier_gap_names() const;
+    // Modifier support groups, PR 5 (per-area top Z distance): a labelled modifier asking for a 0 mm
+    // top Z distance gets it in its own area while the rest of the object keeps the object's gap -
+    // when the object has supports on a gap above 0 and they are normal supports or an organic tree.
+    // Every other modifier gap still prints at the object's gap (D1(a), and the notice above).
+    bool                        support_group_zero_gap_supported() const;
+    bool                        support_group_honours_zero_gap(const ModelVolume &volume) const;
+    // Per object layer: where a bottom surface lands on such a 0 mm interface, so detect_surfaces_type
+    // prints it as a plain bottom (not a bridge), as it does object-wide at 0 mm. Empty without one.
+    std::vector<Polygons>       support_group_zero_gap_bottom_areas() const;
+    // Modifier support groups (PR 3): the 1-based interface filaments a group pins whose nozzle
+    // cannot print this object's layer height (the nozzle's layer height window, as the
+    // multi-diameter support merge reads it, does not contain it). Sorted and unique.
+    std::vector<int>            support_group_interface_filaments_layer_height() const;
+    // Modifier support groups (PR 3): the labelled modifiers that ended up with no support
+    // interface at all - no supported surface inside them, supports off, or every piece handed
+    // back as a sliver (D5). Names, in ModelObject::volumes order. Read after posSupportMaterial's
+    // generator ran; it reports nothing when no generator looked (a single support group).
+    std::vector<std::string>    support_group_idle_modifier_names() const;
+    // Set by the support generators (support_group_resolve_slivers): the labelled modifiers that
+    // kept a piece of support interface. Cleared at the start of posSupportMaterial.
+    void                        set_support_group_modifiers_with_interface(std::vector<const ModelVolume*> modifiers)
+        { m_support_group_modifiers_with_interface = std::move(modifiers); m_support_group_modifiers_checked = true; }
 
     // Modifier volumes that cannot affect this slice, by name, in ModelObject::volumes order.
     // Both are read off m_shared_regions after the regions are built, so they say what the region
@@ -1082,6 +1116,9 @@ private:
     ExtrusionEntityCollection               m_skirt;
 
     PrintObject*                            m_shared_object{ nullptr };
+    // Modifier support groups (PR 3): see set_support_group_modifiers_with_interface().
+    std::vector<const ModelVolume*>         m_support_group_modifiers_with_interface;
+    bool                                    m_support_group_modifiers_checked { false };
     // The fin walls' plan, held only while posSupportMaterial runs (fin_wall_plan()).
     std::shared_ptr<const fins::WallPlan>   m_fin_wall_plan;
     // The support fins' plan, kept from its first use until posSupportMaterial ends (fin_step_plan()).

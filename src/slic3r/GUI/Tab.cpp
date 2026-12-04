@@ -2854,6 +2854,11 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             plater->notify_vhl_dithering_conflict(local_z_enabled);
     }
 
+    // The purge mode greys the filament tab's prime volumes (Saving) and swaps its flush temperature line (Fast).
+    if (opt_key == "prime_volume_mode" && m_type == Preset::TYPE_PRINT)
+        if (Tab *filament_tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT); filament_tab != nullptr && filament_tab->completed())
+            filament_tab->toggle_options();
+
     if (opt_key == "enable_prime_tower") {
         auto timelapse_type = m_config->option<ConfigOptionEnum<TimelapseType>>("timelapse_type");
         bool timelapse_enabled = timelapse_type->value == TimelapseType::tlSmooth;
@@ -4120,6 +4125,8 @@ void TabPrint::build()
             optgroup->append_line(tower_defaults_line);
         }
         optgroup->append_single_option_line("prime_tower_width", "multimaterial_settings_prime_tower#width");
+        // Bambu Studio's purge mode (its PurgeModeDialog), directly above the prime volume it overrides in Saving mode.
+        optgroup->append_single_option_line("prime_volume_mode", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_volume", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_tower_brim_width", "multimaterial_settings_prime_tower#brim-width");
         optgroup->append_single_option_line("prime_tower_brim_chamfer", "multimaterial_settings_prime_tower#brim-chamfer");
@@ -4903,6 +4910,22 @@ void TabPrint::on_support_set_edit()
         return;
     }
     support_set_reload_list(name);
+    // "Apply to Groups" (owner decision for #1337, ticked by default): put the saved values to work
+    // on every group that uses this set, in every object - what "Re-apply set" in the Support groups
+    // window does for one group, under one undo snapshot, and assign_support_group() re-slices.
+    if (dlg.apply_to_groups() && wxGetApp().plater() != nullptr) {
+        const std::vector<ModelVolume*> volumes = support_set_group_volumes(wxGetApp().plater()->model(), name);
+        if (!volumes.empty()) {
+            std::string warning;
+            const DynamicPrintConfig values = support_set_values_by_name(name, &warning);
+            assign_support_group(volumes, name, &values, "Support set applied to groups");
+            if (!warning.empty())
+                MessageDialog(this, from_u8(warning), _L("Edit support set"), wxICON_INFORMATION | wxOK).ShowModal();
+            support_set_set_note(format_wxstr(_L("Saved changes to \"%1%\" and applied them to the groups that use it."),
+                                              from_u8(name)), false);
+            return;
+        }
+    }
     // A group references its set by name and shows "(modified)" when the parts no longer match
     // the set's values; those values just changed, so an open window has to look again.
     support_groups_dialog_refresh();
@@ -6988,8 +7011,8 @@ void TabFilament::build()
         optgroup->append_single_option_line("filament_prime_volume_nc");
         // BBS: flush settings and extruder-change long retraction (BBL machines such as H2D). Upstream
         // shows these on its own "Multi Filament" page, in this order; this group is the fork's nearest
-        // equivalent. Only one flush temperature line shows: the Fast one when the project's
-        // prime_volume_mode is Fast (toggle_options), as Bambu Studio's purge-mode switch does.
+        // equivalent. Only one flush temperature line shows: the Fast one when the process's
+        // purge mode (prime_volume_mode) is Fast on a printer that supports it (toggle_options), as Bambu Studio's purge-mode switch does.
         optgroup->append_single_option_line("filament_flush_temp");
         optgroup->append_single_option_line("filament_flush_temp_fast");
         optgroup->append_single_option_line("filament_flush_volumetric_speed");
@@ -7665,12 +7688,16 @@ void TabFilament::toggle_options()
         toggle_option("filament_multitool_ramming_volume", multitool_ramming);
         toggle_option("filament_multitool_ramming_flow", multitool_ramming);
 
-        // BBS: the G-code reads filament_flush_temp_fast instead of filament_flush_temp in Fast
-        // prime-volume mode (a project setting, e.g. from a Bambu Studio project).
-        const ConfigOption *prime_volume_mode = m_preset_bundle->project_config.option("prime_volume_mode");
-        const bool          fast_purge        = prime_volume_mode != nullptr && prime_volume_mode->getInt() == int(PrimeVolumeMode::pvmFast);
+        // BBS: the G-code reads filament_flush_temp_fast instead of filament_flush_temp in Fast purge mode (the process's
+        // prime_volume_mode, on a printer that supports it: effective_prime_volume_mode()).
+        const ConfigOption *prime_volume_mode = m_preset_bundle->prints.get_edited_preset().config.option("prime_volume_mode");
+        const ConfigOption *fast_supported    = cfg.option("support_fast_purge_mode");
+        const bool          fast_purge        = prime_volume_mode != nullptr && prime_volume_mode->getInt() == int(PrimeVolumeMode::pvmFast) &&
+                                    fast_supported != nullptr && fast_supported->getBool();
         toggle_line("filament_flush_temp", !fast_purge);
         toggle_line("filament_flush_temp_fast", fast_purge);
+        // Bambu Studio Tab.cpp:5462: Saving primes 15 mm3 whatever the filament's prime volumes say.
+        const bool prime_saving = prime_volume_mode != nullptr && prime_volume_mode->getInt() == int(PrimeVolumeMode::pvmSaving);
         // Bambu Studio 2.9.1 (Tab.cpp:5276-5281): the firmware interface purge exists where Bambu offers the tower
         // interface features, multi-extruder and hotend-as-extruder printers. The other interface rows also serve
         // the Edge interface options on every printer and stay.
@@ -7688,6 +7715,8 @@ void TabFilament::toggle_options()
                                         (rack && nozzles != nullptr && nozzles->values.size() == 1 && rack_counts->values.size() == 1);
         toggle_line("filament_prime_volume", is_BBL_printer);
         toggle_line("filament_prime_volume_nc", is_BBL_printer && rack && !hotend_as_extruder);
+        toggle_option("filament_prime_volume", !prime_saving);
+        toggle_option("filament_prime_volume_nc", !prime_saving);
     }
 
     // Per-nozzle process P5: with a nozzle size selected, only the values that can differ per nozzle are editable.

@@ -50,6 +50,10 @@ public:
     // D3 tests: rewrites every message read from the helper before validation (a hostile helper).
     static void          set_reply_filter_for_testing(std::function<void(nlohmann::json&)> filter);
     static std::uint64_t spawn_count();
+    // Times a parked helper got its OS grants back (a Windows grant session switch), since start.
+    static std::uint64_t regrant_count();
+    // Lifecycle events for other plugins wait this long after a page click, run or load (default 1500).
+    static void          set_event_defer_ms_for_testing(int ms);
 
     // Snapshot of print config for a post-process execute. Omits the same banned keys
     // append_full_config skips (print_host credentials, visual-only, ...).

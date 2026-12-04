@@ -38,6 +38,7 @@
 #include "Format/STL.hpp"
 #include "Fill/AdaptiveInfillField.hpp"
 #include "format.hpp"
+#include "LocalesUtils.hpp"
 
 #include <algorithm>
 #include <float.h>
@@ -1160,6 +1161,9 @@ void PrintObject::generate_support_material()
 #endif
         }
 
+        // Modifier support groups (PR 3): the generators say which labelled modifiers kept interface.
+        m_support_group_modifiers_with_interface.clear();
+        m_support_group_modifiers_checked = false;
         if ((this->has_support() && m_layers.size() > 1) || (this->has_raft() && !m_layers.empty())) {
             m_print->set_status(50, L("Generating support"));
 
@@ -1403,6 +1407,40 @@ void PrintObject::generate_support_material()
                 Slic3r::format(_u8L("A support group asks for interface filament %1%, which is not loaded on this printer."),
                                slots),
                 PrintStateBase::SlicingSupportGroupInterfaceFilament);
+        }
+        // Modifier support groups (design section 5, PR 3).
+        // 4. A labelled modifier whose group never got any interface - nothing supported inside it,
+        //    supports off, or every piece of it was a sliver handed back (D5).
+        if (const std::vector<std::string> idle = this->support_group_idle_modifier_names(); ! idle.empty()) {
+            std::string names;
+            for (const std::string &n : idle)
+                names += (names.empty() ? "\"" : ", \"") + n + "\"";
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("Modifier %1% covers no support interface, so its support group has no effect."), names),
+                PrintStateBase::SlicingSupportGroupModifierIdle);
+        }
+        // 5. PR 5: only a 0 mm modifier gap on an object with a gap, on normal supports or an organic tree,
+        //    is honoured under the modifier; any other gap a modifier group asks for stays the object's.
+        if (const std::vector<std::string> gap = this->support_group_modifier_gap_names(); ! gap.empty()) {
+            std::string names;
+            for (const std::string &n : gap)
+                names += (names.empty() ? "\"" : ", \"") + n + "\"";
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("Only a 0 mm top Z distance on normal or organic supports can differ under a modifier; support group %1% uses the object's %2% mm."), names,
+                               float_to_string_decimal_point(m_config.support_top_z_distance.value)),
+                PrintStateBase::SlicingSupportGroupModifierGap);
+        }
+        // 6. A group's interface filament on a nozzle that cannot print this object's layer height. The
+        //    multi-diameter support merge, which would otherwise re-plan such a roof, is off whenever groups
+        //    are active, so nothing else catches it.
+        if (const std::vector<int> slots = this->support_group_interface_filaments_layer_height(); ! slots.empty()) {
+            std::string list;
+            for (int slot : slots)
+                list += (list.empty() ? "" : ", ") + std::to_string(slot);
+            this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                Slic3r::format(_u8L("A support group's interface filament (%1%) is on a nozzle that cannot print this object's %2% mm layer height."),
+                               list, float_to_string_decimal_point(m_config.layer_height.value)),
+                PrintStateBase::SlicingSupportGroupInterfaceLayerHeight);
         }
         this->set_done(posSupportMaterial);
     }
@@ -2691,6 +2729,9 @@ void PrintObject::detect_surfaces_type()
     const coord_t                over_support_bridgeable  = over_support.bridgeable;
     const std::vector<Polygons> &over_support_enforcers   = over_support.enforcers;
     const std::vector<Polygons> &over_support_blockers    = over_support.blockers;
+    // Modifier support groups, PR 5: where a 0 mm modifier group's interface reaches the part, its
+    // bottom is printed as at an object-wide 0 mm gap - a plain bottom, not a bridge. Empty otherwise.
+    const std::vector<Polygons>  zero_gap_bottoms         = this->support_group_zero_gap_bottom_areas();
 
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         // Ultra (over-support surfaces, Stage 5): per PART, i.e. per region. A part whose config
@@ -2721,7 +2762,7 @@ void PrintObject::detect_surfaces_type()
             		// In non-spiral vase mode, go over all layers.
             		m_layers.size()),
             [this, region_id, interface_shells, &surfaces_new, over_support_active, over_support_auto, over_support_bridgeable,
-             &over_support_enforcers, &over_support_blockers](const tbb::blocked_range<size_t>& range) {
+             &over_support_enforcers, &over_support_blockers, &zero_gap_bottoms](const tbb::blocked_range<size_t>& range) {
                 // If we have soluble support material, don't bridge. The overhang will be squished against a soluble layer separating
                 // the support from the print.
                 // BBS: the above logic only applys for normal(auto) support. Complete logic:
@@ -2810,6 +2851,32 @@ void PrintObject::detect_surfaces_type()
                         bottom = layerm->slices.surfaces;
                         for (Surface &surface : bottom)
                             surface.surface_type = stBottom;
+                    }
+
+                    // Modifier support groups, PR 5: the part of a bottom bridge inside a 0 mm group's
+                    // area lands directly on its interface, so it is a plain bottom there.
+                    if (lower_layer != nullptr && idx_layer < zero_gap_bottoms.size() && ! zero_gap_bottoms[idx_layer].empty() && ! bottom.empty()) {
+                        const Polygons &area = zero_gap_bottoms[idx_layer];
+                        Surfaces retyped;
+                        retyped.reserve(bottom.size());
+                        for (Surface &surface : bottom) {
+                            if (surface.surface_type != stBottomBridge) {
+                                retyped.emplace_back(std::move(surface));
+                                continue;
+                            }
+                            ExPolygons in = intersection_ex(surface.expolygon, area);
+                            if (in.empty()) {
+                                retyped.emplace_back(std::move(surface));
+                                continue;
+                            }
+                            ExPolygons rest = diff_ex(surface.expolygon, area);
+                            Surface templ(surface);
+                            templ.surface_type = stBottom;
+                            surfaces_append(retyped, std::move(in), templ);
+                            if (! rest.empty())
+                                surfaces_append(retyped, std::move(rest), surface);
+                        }
+                        bottom = std::move(retyped);
                     }
 
                     // Ultra (over-support surfaces): retype the part of every bottom bridge that
@@ -5015,7 +5082,8 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
         // asking for 0 mm over a modifier's patch would otherwise force 0 mm on the whole object
         // or - pinned here - be a state no per-group code was checked against. So the modifier
         // group prints at the object's gap; support_groups_want_soluble() stays parts-only.
-        if (is_modifier)
+        // PR 5: except a 0 mm gap where support_group_fill_zero_gap() can honour it.
+        if (is_modifier && ! this->support_group_honours_zero_gap(*volume))
             cfg.support_top_z_distance.value = m_config.support_top_z_distance.value;
 
         std::string name;
@@ -5171,6 +5239,135 @@ std::vector<int> PrintObject::support_group_unresolvable_interface_filaments() c
                 out.push_back(slot);
     }
     sort_remove_duplicates(out);
+    return out;
+}
+
+// The display name of a labelled modifier: its group label, or the volume's own name.
+static std::string support_group_volume_label(const ModelVolume &volume)
+{
+    std::string name;
+    if (const ConfigOption *opt = volume.config.option("support_group"); opt != nullptr)
+        name = opt->serialize();
+    return name.empty() ? volume.name : volume.name + " (" + name + ")";
+}
+
+std::vector<std::string> PrintObject::support_group_modifier_gap_names() const
+{
+    std::vector<std::string> out;
+    const ModelObject *object = this->model_object();
+    if (object == nullptr || ! this->has_support())
+        return out;
+    // m_config is the EFFECTIVE gap - a soluble part group may already have forced it to 0 - and
+    // it is what the modifier group prints at (support_groups(), D1(a)).
+    const double gap = m_config.support_top_z_distance.value;
+    for (const ModelVolume *volume : object->volumes) {
+        if (volume == nullptr || volume->is_model_part() || ! volume_carries_support_group(*volume))
+            continue;
+        // PR 5: a 0 mm modifier group on normal supports or an organic tree gets its own gap.
+        if (this->support_group_honours_zero_gap(*volume))
+            continue;
+        if (const ConfigOption *opt = volume->config.option("support_top_z_distance"); opt != nullptr &&
+            std::abs(opt->getFloat() - gap) > EPSILON)
+            out.emplace_back(support_group_volume_label(*volume));
+    }
+    return out;
+}
+
+bool PrintObject::support_group_zero_gap_supported() const
+{
+    if (! this->has_support() || m_config.support_top_z_distance.value < EPSILON)
+        return false;
+    if (! is_tree(m_config.support_type.value))
+        return true;
+    // The same style resolution as the classic-tree notice above: only the organic generator
+    // builds its roof through the per-group interface stage the 0 mm slabs are added after.
+    const auto style = m_config.support_style.value;
+    return ! (style == smsTreeSlim || style == smsTreeStrong || style == smsTreeHybrid);
+}
+
+bool PrintObject::support_group_honours_zero_gap(const ModelVolume &volume) const
+{
+    if (volume.is_model_part() || ! volume_carries_support_group(volume))
+        return false;
+    const ConfigOption *opt = volume.config.option("support_top_z_distance");
+    return opt != nullptr && opt->getFloat() < EPSILON && this->support_group_zero_gap_supported();
+}
+
+std::vector<Polygons> PrintObject::support_group_zero_gap_bottom_areas() const
+{
+    std::vector<Polygons> out;
+    const ModelObject *object = this->model_object();
+    if (object == nullptr || ! is_auto(m_config.support_type.value))
+        return out;
+    std::vector<const ModelVolume*> volumes;
+    for (const ModelVolume *volume : object->volumes) {
+        if (volume == nullptr || ! this->support_group_honours_zero_gap(*volume))
+            continue;
+        // detect_surfaces_type's object-wide 0 mm rule, read with the group's own values.
+        if (m_config.support_type.value == stNormalAuto) {
+            if (m_config.bridge_no_support.value)
+                continue;
+        } else {
+            int top = m_config.support_interface_top_layers.value;
+            if (const ConfigOption *opt = volume->config.option("support_interface_top_layers"); opt != nullptr)
+                top = opt->getInt();
+            if (top <= 0 || m_config.max_bridge_length.value != 0 || m_config.support_critical_regions_only.value)
+                continue;
+        }
+        volumes.push_back(volume);
+    }
+    if (volumes.empty())
+        return out;
+    const std::vector<Polygons> slices = this->slice_volumes_at_layers(volumes);
+    out.assign(m_layers.size(), Polygons());
+    for (size_t i = 0; i < m_layers.size() && i < slices.size(); ++ i)
+        // The modifier claims a surface it covers, or whose interface it covers just below (D2).
+        out[i] = i > 0 ? union_(slices[i], slices[i - 1]) : slices[i];
+    return out;
+}
+
+std::vector<int> PrintObject::support_group_interface_filaments_layer_height() const
+{
+    std::vector<int> out;
+    if (m_print == nullptr || ! this->has_support())
+        return out;
+    const double layer_height = m_config.layer_height.value;
+    for (unsigned int extruder : this->support_group_interface_extruders()) {
+        // The same window the multi-diameter support merge sizes a roof slab with
+        // (SupportMergePlan.cpp, make_candidate): the nozzle's diameter window narrowed by the
+        // printer's min/max layer height where they describe that nozzle.
+        const AdaptiveLayerHeightRange window = adaptive_layer_height_range_for_filament(m_print->config(), extruder + 1);
+        if (window.max_height > EPSILON && ! window.contains(layer_height))
+            out.push_back(int(extruder + 1));
+    }
+    return out;
+}
+
+std::vector<std::string> PrintObject::support_group_idle_modifier_names() const
+{
+    std::vector<std::string> out;
+    const ModelObject *object = this->model_object();
+    if (object == nullptr)
+        return out;
+    std::vector<const ModelVolume*> labelled;
+    for (const ModelVolume *volume : object->volumes)
+        if (volume != nullptr && ! volume->is_model_part() && volume_carries_support_group(*volume))
+            labelled.emplace_back(volume);
+    if (labelled.empty())
+        return out;
+    if (this->has_support()) {
+        // A single group: the modifier's values equal the object's, so there is nothing to split
+        // and nothing to say here (the menu shows that group as the object's own).
+        if (! m_support_group_modifiers_checked && this->support_groups().size() <= 1)
+            return out;
+        for (const ModelVolume *volume : labelled)
+            if (std::find(m_support_group_modifiers_with_interface.begin(), m_support_group_modifiers_with_interface.end(), volume) ==
+                m_support_group_modifiers_with_interface.end())
+                out.emplace_back(support_group_volume_label(*volume));
+    } else {
+        for (const ModelVolume *volume : labelled)
+            out.emplace_back(support_group_volume_label(*volume));
+    }
     return out;
 }
 

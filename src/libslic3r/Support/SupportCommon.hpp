@@ -123,6 +123,60 @@ std::vector<std::vector<Polygons>> support_group_claims(const PrintObject &objec
                                                         std::vector<PrintObject::SupportGroup> &groups,
                                                         const SupportParameters &shared_params);
 
+// Modifier support groups: how many object layers below a surface a tree's roof can be printed
+// at. support_group_claims() projects every mask down that far for tree supports.
+size_t support_group_tree_projection_depth(const PrintObject &object, const SupportParameters &shared_params);
+
+// Modifier support groups: true when support_group_claims() recorded modifier claims, i.e. the
+// object has a labelled modifier and more than one support group.
+bool support_groups_have_modifier_claims(const std::vector<PrintObject::SupportGroup> &groups);
+
+// Modifier support groups, PR 5 (per-area top Z distance): true for a group that asks for 0 mm on an
+// object whose own gap is above 0. PrintObject::support_groups() only lets a modifier group keep a
+// 0 mm gap where it can be honoured (PrintObject::support_group_honours_zero_gap()).
+bool support_group_is_zero_gap(const PrintObject &object, const PrintObject::SupportGroup &group);
+// The number of object layers the object's top Z distance spans, i.e. how many interface slabs
+// support_group_fill_zero_gap() adds above a contact (at least 1).
+size_t support_group_zero_gap_layers(const PrintObject &object);
+// The SupportParameters of one support group. A 0 mm group asks the interface stage for that many
+// fewer layers below the shared contact, so contact + interface + slabs stay at its configured count
+// (never fewer than the contact itself), and its ironing moves to the topmost slab.
+SupportParameters support_group_parameters(const PrintObject &object, const PrintObject::SupportGroup &group);
+// The interface slabs that fill the object's gap in every 0 mm group's area: for each source layer
+// (top contacts, interface layers) holding a piece the group claims for the surface it supports, the
+// part of it under that surface, on every object layer between the source and the surface, minus
+// the model at that layer grown by gap_xy. TopInterface layers tagged with the group; the one
+// directly under the surface is marked zero_gap_top. Empty when no group is a 0 mm group.
+SupportGeneratorLayersPtr support_group_fill_zero_gap(
+    const PrintObject                               &object,
+    const std::vector<PrintObject::SupportGroup>    &groups,
+    const std::vector<std::vector<Polygons>>        &claims,
+    const std::vector<coordf_t>                     &object_layer_zs,
+    std::initializer_list<const SupportGeneratorLayersPtr*> sources,
+    coordf_t                                         gap_xy,
+    SupportGeneratorLayerStorage                    &layer_storage);
+
+// One support surface a generator splits between the groups: the polygons and the object layer
+// its claims are read at. `top` is a roof / top contact (it supports the layer above it).
+struct SupportGroupSurface
+{
+    size_t   idx_object_layer;
+    Polygons polygons;
+    bool     top;
+};
+
+// Modifier support groups, D5 (design 3.3): the sliver rule. Moves modifier pieces too narrow
+// for two interface lines back to their neighbour, and island scraps that narrow next to a
+// modifier piece to the modifier, by editing `claims` (and the groups' modifier_claims) once, so
+// every later split of the same surface agrees. Returns the labelled modifiers that kept some
+// interface, in ModelObject::volumes order. A no-op returning nothing when there is no modifier
+// claim - every object without a labelled modifier - so part-group output cannot move.
+std::vector<const ModelVolume*> support_group_resolve_slivers(const PrintObject                      &object,
+                                                              std::vector<PrintObject::SupportGroup> &groups,
+                                                              std::vector<std::vector<Polygons>>     &claims,
+                                                              const SupportParameters                &shared_params,
+                                                              std::vector<SupportGroupSurface>        surfaces);
+
 // Ultra (support groups, plan Stage 3 3.5): a sibling of every layer in `contacts` holding only the
 // part of it group `g` owns. The clones are input to generate_interface_layers and are NEVER added
 // to the layer graph, so generate_support_layers' assert(num_top_contacts <= 1) is untouched.

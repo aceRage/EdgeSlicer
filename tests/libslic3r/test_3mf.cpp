@@ -8,6 +8,7 @@
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/ProjectSwapGuard.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Semver.hpp"
@@ -32,6 +33,7 @@
 #include <chrono>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <thread>
 
 #ifndef _WIN32
@@ -768,6 +770,101 @@ SCENARIO("Support group data survives a project 3MF round trip", "[3mf][SupportG
                 // reader nothing but the key.
                 REQUIRE(dst_model.mesh().its.vertices.size() == src_model.mesh().its.vertices.size());
                 REQUIRE(dst_model.mesh().its.indices.size() == src_model.mesh().its.indices.size());
+            }
+        }
+    }
+}
+
+// Modifier support groups (tests/design_modifier_support_groups.md section 6, PR 4): a plain
+// modifier carrying a support_group label is saved like any other volume config - no new keys -
+// and must come back a labelled MODIFIER, not a part, with every value intact.
+SCENARIO("A labelled modifier's support group survives a project 3MF round trip", "[3mf][SupportGroups]") {
+    GIVEN("a two-part object with a box modifier in group \"PETG\" under the plate") {
+        Model src_model;
+        ModelObject* src_object = src_model.add_object();
+        src_object->name = "modifier_group";
+        src_object->add_volume(make_cube(10., 10., 20.))->name = "pillar";
+        src_object->add_volume(make_cube(30., 10.,  2.))->name = "plate";
+        src_object->volumes[1]->set_offset({ -10., 0., 20. });
+        ModelVolume* m = src_object->add_volume(make_cube(12., 12., 4.));
+        m->name = "petg_box";
+        m->set_type(ModelVolumeType::PARAMETER_MODIFIER);
+        m->set_offset({ 5., -1., 18. });
+        m->config.set_key_value("support_group",                new ConfigOptionString("PETG"));
+        m->config.set_key_value("support_interface_filament",    new ConfigOptionInt(2));
+        m->config.set_key_value("support_interface_top_layers",  new ConfigOptionInt(3));
+        m->config.set_key_value("support_interface_spacing",     new ConfigOptionFloat(0.));
+        // An unlabelled modifier with a stray support key: stays inert (D8) and must stay unlabelled.
+        ModelVolume* plain = src_object->add_volume(make_cube(4., 4., 4.));
+        plain->name = "plain_modifier";
+        plain->set_type(ModelVolumeType::PARAMETER_MODIFIER);
+        plain->config.set_key_value("support_interface_top_layers", new ConfigOptionInt(4));
+        src_object->add_instance();
+        src_object->ensure_on_bed();
+
+        WHEN("the project is stored and loaded again") {
+            const std::string test_file = std::string(TEST_DATA_DIR) + "/test_3mf/support_groups_modifier.3mf";
+            DynamicPrintConfig store_config = DynamicPrintConfig::full_print_config();
+            const boost::filesystem::path tmp_root = edge_test::snorca_tests_dir();
+            boost::filesystem::create_directories(tmp_root);
+            Slic3r::set_temporary_dir(tmp_root.string());
+            // Same coEnums keys_map workaround as the scenario above.
+            for (const std::string& key : store_config.keys())
+                if (const ConfigOption* opt = store_config.option(key); opt != nullptr && opt->type() == coEnums) {
+                    store_config.erase(key);
+                    store_config.option(key, true);
+                }
+
+            StoreParams store_params;
+            store_params.path     = test_file.c_str();
+            store_params.model    = &src_model;
+            store_params.config   = &store_config;
+            store_params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+            const bool stored = store_bbs_3mf(store_params);
+
+            Model                 dst_model;
+            DynamicPrintConfig    dst_config;
+            ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::EnableSilent };
+            PlateDataPtrs         plate_data;
+            std::vector<Preset*>  project_presets;
+            bool                  is_bbl_3mf = false;
+            Semver                file_version;
+            const bool loaded = stored && load_bbs_3mf(test_file.c_str(), &dst_config, &ctxt, &dst_model,
+                                                       &plate_data, &project_presets, &is_bbl_3mf, &file_version,
+                                                       nullptr,
+                                                       LoadStrategy::LoadModel | LoadStrategy::LoadConfig |
+                                                       LoadStrategy::AddDefaultInstances | LoadStrategy::Silence);
+            release_PlateData_list(plate_data);
+            boost::filesystem::remove(test_file);
+
+            THEN("the modifiers come back as modifiers, with their configs byte-identical") {
+                REQUIRE(stored);
+                REQUIRE(loaded);
+                REQUIRE(dst_model.objects.size() == 1);
+                const ModelObject* dst_object = dst_model.objects.front();
+                REQUIRE(dst_object->volumes.size() == 4);
+                std::map<std::string, const ModelVolume*> by_name;
+                for (const ModelVolume* v : dst_object->volumes)
+                    by_name[v->name] = v;
+                for (const ModelVolume* want : src_object->volumes) {
+                    INFO("volume " << want->name);
+                    REQUIRE(by_name.count(want->name) == 1);
+                    const ModelVolume* have = by_name[want->name];
+                    REQUIRE(have->type() == want->type());
+                    REQUIRE(have->config.get().keys() == want->config.get().keys());
+                    for (const std::string& key : want->config.get().keys()) {
+                        INFO("key " << key);
+                        REQUIRE(*have->config.get().option(key) == *want->config.get().option(key));
+                    }
+                }
+                const ModelVolume* petg = by_name["petg_box"];
+                REQUIRE(petg->is_modifier());
+                REQUIRE(petg->config.get().opt_string("support_group") == "PETG");
+                REQUIRE(PrintObject::volume_carries_support_group(*petg));
+                REQUIRE_FALSE(PrintObject::volume_carries_support_group(*by_name["plain_modifier"]));
+                // The resolver sees one modifier group with its own interface filament.
+                const std::vector<unsigned int> extruders = PrintObject::support_group_interface_extruders(*dst_object, 0);
+                REQUIRE(extruders == std::vector<unsigned int>{ 1u });
             }
         }
     }

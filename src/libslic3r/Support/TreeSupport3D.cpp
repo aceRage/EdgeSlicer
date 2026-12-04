@@ -3627,7 +3627,7 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
         if (! group_claims.empty()) {
             group_params.reserve(support_groups.size());
             for (const PrintObject::SupportGroup &group : support_groups) {
-                group_params.emplace_back(print_object, group.config);
+                group_params.emplace_back(support_group_parameters(print_object, group));
                 // with_sheath follows the shared parameters: it is a BASE property of a tree, not
                 // an interface one, and the base geometry is shared (R4.3).
                 group_params.back().with_sheath = true;
@@ -3675,6 +3675,18 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
             // value is the area where support may be placed. As this is calculated in CreateLayerPathing it is saved and reused in draw_areas
             std::vector<SupportElements> move_bounds(num_support_layers);
 
+            // Modifier support groups, D5: settle the slivers once, on the overhangs the tips are
+            // split on (overhangs[] is indexed by object layer + raft layers), before the
+            // parallel tip placement reads the claims. A no-op without a labelled modifier.
+            if (! group_claims.empty() && support_groups_have_modifier_claims(support_groups)) {
+                const size_t num_raft = config.raft_layers.size();
+                std::vector<SupportGroupSurface> surfaces;
+                for (size_t oi = num_raft; oi < overhangs.size(); ++ oi)
+                    if (! overhangs[oi].empty())
+                        surfaces.push_back({ oi - num_raft, overhangs[oi], true });
+                print_object.set_support_group_modifiers_with_interface(
+                    support_group_resolve_slivers(print_object, support_groups, group_claims, support_params, std::move(surfaces)));
+            }
             // ### Place tips of the support tree
             for (size_t mesh_idx : processing.second)
                 generate_initial_areas(*print.get_object(mesh_idx), volumes, config, overhangs, 
@@ -3758,6 +3770,11 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                                  [](const SupportGeneratorLayer *l, const SupportGeneratorLayer *r) { return *l < *r; });
                 interface_layers      = std::move(out_interface);
                 base_interface_layers = std::move(out_base_interface);
+                // Modifier support groups, PR 5: the slabs up to the part under a 0 mm group.
+                append(interface_layers, support_group_fill_zero_gap(print_object, support_groups, group_claims, object_layer_zs,
+                                                                     { &top_contacts, &interface_layers }, support_params.gap_xy, layer_storage));
+                std::stable_sort(interface_layers.begin(), interface_layers.end(),
+                                 [](const SupportGeneratorLayer *l, const SupportGeneratorLayer *r) { return *l < *r; });
             }
 
             auto t_draw = std::chrono::high_resolution_clock::now();

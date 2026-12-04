@@ -58,6 +58,16 @@ struct SandboxSpec
     // Parent AppContainer grants a non-inherited traverse ACE on this folder (not list/read).
     std::string              data_dir;
     std::vector<SandboxPath> extra_paths;
+    // Owner decision 2026-12-04 (proposal C, the Chromium lpacChromeInstallFiles pattern): the shared
+    // read-only runtime trees every helper reads (python_home and the helper folder, resources and
+    // shared packages entries of extra_paths, after the secret-store narrowing). Windows gives them
+    // one permanent read-only ACE for the EdgeSlicer plugin runtime capability SID, which every
+    // helper token carries, instead of a per-plugin grant that each helper switch rewrote. Parent
+    // only; never write, never a secret store.
+    std::vector<std::string> shared_runtime_paths;
+    // Shared runtime roots the narrowing dropped or split (they reach a secret store, e.g. a portable
+    // copy whose data folder sits inside the install folder): a permanent ACE on one is removed.
+    std::vector<std::string> shared_runtime_withdrawn;
     bool                     allow_network = false;
     // Owner 2026-12-01: local-network access, only for a plugin the user allowed (per plugin and
     // version, trust.json). Windows: the AppContainer also gets privateNetworkClientServer, which
@@ -163,6 +173,40 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
 // grants that contain one to their direct entries (PluginAuditManager::secret_store_paths()).
 // make_sandbox_spec() calls it last; public for tests.
 void narrow_grants_around_secret_stores(SandboxSpec& spec);
+
+// The read-only grants of a spec (python_home, plugin_root, read-only extra paths) that lie inside
+// another read-only grant of the same spec that is an existing folder: an installed copy's python and
+// resources folders inside the helper's folder. On Windows the outer inheritable ACE already reaches
+// them; granting them again rewrote the whole tree on every helper switch (owner hand test
+// 2026-12-04: 7-12 s per switch). Windows grants these last and only when access is not inherited.
+std::vector<std::string> nested_readonly_grants(const SandboxSpec& spec);
+
+// Windows: the capability every plugin helper token carries for the shared runtime ACEs
+// (SandboxSpec::shared_runtime_paths), as an SDDL SID string; empty elsewhere or when it cannot be
+// derived. Remove the ACE with: icacls <folder> /remove:g *<this SID> /t /c
+std::string shared_runtime_capability_sid();
+// Windows: how many times this process wrote a shared runtime ACE (a tree walk). Tests.
+std::uint64_t shared_runtime_ace_writes_for_testing();
+
+// make_sandbox_spec caches each plugin's narrowing (keyed on every input). Called on any trust.json
+// save and on plugin install / update / remove / permission changes; the next spec is built afresh.
+void invalidate_sandbox_spec_cache();
+// Invalidates when it goes out of scope, i.e. after the change it guards (every return path).
+struct ScopedSandboxSpecInvalidation
+{
+    ScopedSandboxSpecInvalidation() = default;
+    ScopedSandboxSpecInvalidation(const ScopedSandboxSpecInvalidation&) = delete;
+    ScopedSandboxSpecInvalidation& operator=(const ScopedSandboxSpecInvalidation&) = delete;
+    ~ScopedSandboxSpecInvalidation() { invalidate_sandbox_spec_cache(); }
+};
+struct SandboxSpecCacheStats
+{
+    std::uint64_t hits   = 0;
+    std::uint64_t misses = 0;
+};
+SandboxSpecCacheStats sandbox_spec_cache_stats();
+// Tests: false always narrows afresh (the reference for "a hit equals a fresh build"). Clears the cache.
+void set_sandbox_spec_cache_enabled_for_testing(bool enabled);
 
 // Writable directory for the helper diagnostic log: write_root if set, else <data_dir>/plugin_host.
 std::string host_child_log_dir(const SandboxSpec& spec);

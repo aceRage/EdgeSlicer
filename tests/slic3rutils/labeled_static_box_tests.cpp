@@ -34,10 +34,24 @@ void ensure_wx_gui()
     REQUIRE(wxEntryStart(argc, argv));
 }
 
+// A process running as a service (the self-hosted release runner) sits on a window station that is
+// not visible: windows are created but never get a WM_PAINT, so the paint DC can't be inspected.
+bool window_station_is_visible()
+{
+    USEROBJECTFLAGS flags{};
+    if (!::GetUserObjectInformationW(::GetProcessWindowStation(), UOI_FLAGS, &flags, sizeof(flags), nullptr))
+        return true; // unknown: run the test
+    return (flags.dwFlags & WSF_VISIBLE) != 0;
+}
+
 } // namespace
 
 TEST_CASE("Group-box repainting preserves visible controls and repaints hidden-control space", "[LabeledStaticBox]")
 {
+    if (!window_station_is_visible()) {
+        WARN("No visible window station (running as a service): windows never paint here, test skipped");
+        return;
+    }
     ensure_wx_gui();
 
     wxDialog dialog(nullptr, wxID_ANY, "Group-box painting", wxPoint(150, 180), wxSize(320, 280));

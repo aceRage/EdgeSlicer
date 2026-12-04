@@ -48,6 +48,15 @@ std::atomic<bool>          g_force_in_process{false};
 std::atomic<int>           g_execute_timeout_ms{k_default_timeout_ms};
 std::atomic<int>           g_event_timeout_ms{k_event_timeout_ms};
 std::atomic<std::uint64_t> g_spawn_count{0};
+std::atomic<std::uint64_t> g_regrant_count{0};
+// Lifecycle events for other plugins wait this long after the last job someone is waiting on (a page
+// click, a run, a load) for plugin P, so a burst of clicks on P's page is not cut up by grant
+// switches to listening plugins (owner hand test 2026-12-04: each switch 7-12 s, two or three per
+// click). The events are then sent in one batch per plugin.
+std::atomic<int>           g_event_defer_ms{1500};
+// After deferred events ran for other plugins, P's page tab helper gets its grants back while
+// nothing else is queued, if P was used this recently, so the next click finds it live.
+constexpr long long        k_rewarm_window_ms = 60000;
 std::atomic<std::uint64_t> g_next_generation{1};
 // Helpers without open windows: at most this many at once. The Windows AppContainer setup keeps a
 // single grant session per EdgeSlicer process (PluginSandboxWin.cpp, g_win): only one helper's
@@ -58,6 +67,8 @@ constexpr std::size_t      k_max_helpers = 1;
 // plugin needs a helper (a slice with a pipeline plugin used to close the Dock Panel Demo panel,
 // owner hand test 2026-12-01). At most this many; past that the least recently used one stops.
 constexpr std::size_t      k_max_parked_helpers = 3;
+// A helper start or grant switch at least this slow is logged as a warning.
+constexpr long long        k_slow_helper_step_ms = 250;
 std::atomic<bool>          g_logged_fallback{false};
 std::function<void()>      g_job_hook_for_testing;
 std::mutex                 g_windowed_for_testing_mutex;
@@ -129,6 +140,8 @@ struct Job
     std::shared_ptr<nlohmann::json>                                        geometry_out;
     // Set once the caller has been told the outcome, so an error path never reports twice.
     bool                                                                   finished{false};
+    // For the per-job timing line: how long it waited behind other jobs.
+    std::chrono::steady_clock::time_point                                  queued_at{std::chrono::steady_clock::now()};
 };
 
 } // namespace
@@ -219,6 +232,77 @@ struct PluginHostClient::Impl
     };
     std::unordered_map<std::string, PendingUi> ui_queues;
 
+    // The plugin of the last job someone was waiting on (Script, Load, UiEvents) and when it
+    // started or ended, under state_mutex. Events for other plugins wait g_event_defer_ms after it.
+    std::string                           interactive_plugin_key;
+    std::chrono::steady_clock::time_point interactive_at{};
+    // Set when events for another plugin ran after interactive_plugin_key's last job: its helper
+    // lost its grants and gets them back when the worker is idle (rewarm_interactive_helper).
+    bool                                  rewarm_pending{false};
+
+    static bool job_is_interactive(const Job& job)
+    {
+        return job.kind == Job::Kind::Script || job.kind == Job::Kind::Load || job.kind == Job::Kind::UiEvents;
+    }
+
+    // The next job to run: the first in the queue, except that an Events batch for a plugin other
+    // than the one in interactive use waits out g_event_defer_ms. `wait_ms` is how long until a
+    // waiting batch may go. Shutdown takes everything in order.
+    std::deque<std::shared_ptr<Job>>::iterator pick_job_locked(long long& wait_ms)
+    {
+        wait_ms = 0;
+        if (stopping.load(std::memory_order_acquire) || queue.empty())
+            return queue.begin();
+        const int defer_ms = g_event_defer_ms.load(std::memory_order_acquire);
+        long long remaining = 0;
+        if (defer_ms > 0 && !interactive_plugin_key.empty()) {
+            const long long since =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - interactive_at).count();
+            remaining = since < defer_ms ? defer_ms - since : 0;
+        }
+        for (auto it = queue.begin(); it != queue.end(); ++it) {
+            const Job& job = **it;
+            if (remaining > 0 && job.kind == Job::Kind::Events && job.plugin_key != interactive_plugin_key)
+                continue;
+            return it;
+        }
+        wait_ms = remaining;
+        return queue.end();
+    }
+
+    void mark_interactive_locked(const std::string& plugin_key)
+    {
+        interactive_plugin_key = plugin_key;
+        interactive_at         = std::chrono::steady_clock::now();
+        rewarm_pending         = false;
+    }
+
+    // Idle only: gives the page tab helper of the plugin in interactive use its grants back after
+    // events for other plugins took them, so the next click does not wait for the switch.
+    void rewarm_interactive_helper()
+    {
+        std::string key;
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            if (!rewarm_pending || !queue.empty() || stopping.load(std::memory_order_acquire))
+                return;
+            rewarm_pending = false;
+            const long long since =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - interactive_at).count();
+            if (since > k_rewarm_window_ms)
+                return;
+            key = interactive_plugin_key;
+        }
+        std::unique_lock<std::mutex> io(io_mutex, std::try_to_lock);
+        if (!io.owns_lock())
+            return;
+        const auto it = slots.find(key);
+        if (it == slots.end() || !slot_is_tab_held(key, *it->second) || granted == it->second.get())
+            return;
+        BOOST_LOG_TRIVIAL(info) << "plugin helper for " << key << ": grants back while idle (page tab in use)";
+        select_slot_locked(key, /*background=*/false, /*evict=*/false);
+    }
+
     // The helper for plugin_key becomes `cur` (created empty when there is none). Evicts the
     // least recently used helper without open windows when k_max_helpers would be exceeded.
     // Background work (lifecycle events) never evicts a helper whose plugin has windows open:
@@ -251,6 +335,31 @@ struct PluginHostClient::Impl
                (slot.host.valid() && (PluginHostUi::hosted_pending_click_count(key) > 0 || plugin_pages::view_count(key) > 0));
     }
 
+    // Kept warm (owner decision 2026-12-03): a running helper whose plugin has a page tab open is
+    // never stopped to make room for another plugin, lifecycle-event-only plugins included, so
+    // each click on the page does not start a new helper and import the plugin again (about 3-4 s
+    // under the AppContainer). One per open tab, on top of the parked cap; a hidden tab (Home >
+    // tab gear) is still open. When the tab closes (page disabled, plugin unloaded) the helper is
+    // an ordinary parked or plain helper again.
+    bool slot_is_tab_held(const std::string& key, const Slot& slot) const
+    {
+        return slot.host.valid() && plugin_pages::view_count(key) > 0;
+    }
+
+    // make_sandbox_spec reads the plugin's grants and narrows them around the secret stores; it
+    // runs for every job, so its time is logged (owner 2026-12-03: preset writes felt slow).
+    static SandboxSpec timed_sandbox_spec(const std::string& plugin_key, const std::string& write_root)
+    {
+        const auto        start = std::chrono::steady_clock::now();
+        SandboxSpec       spec  = make_sandbox_spec(plugin_key, write_root);
+        const long long   ms    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= k_slow_helper_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << plugin_key << ": sandbox spec took " << ms << " ms";
+        else
+            BOOST_LOG_TRIVIAL(debug) << "plugin " << plugin_key << ": sandbox spec took " << ms << " ms";
+        return spec;
+    }
+
     bool select_slot_locked(const std::string& plugin_key, bool background = false, bool evict = true)
     {
         auto it = slots.find(plugin_key);
@@ -265,9 +374,10 @@ struct PluginHostClient::Impl
         const bool target_windowed = it != slots.end() && slot_is_parkable(it->first, *it->second);
         for (int pass = 0; evict && pass < 2; ++pass) {
             for (;;) {
-                std::size_t plain = target_windowed ? 0 : 1, windowed = target_windowed ? 1 : 0;
+                const bool  target_held = it != slots.end() && slot_is_tab_held(it->first, *it->second);
+                std::size_t plain = target_windowed ? 0 : 1, windowed = target_windowed && !target_held ? 1 : 0;
                 for (const auto& [key, slot] : slots) {
-                    if (key == plugin_key)
+                    if (key == plugin_key || slot_is_tab_held(key, *slot))
                         continue;
                     if (slot_is_parkable(key, *slot))
                         ++windowed;
@@ -278,7 +388,8 @@ struct PluginHostClient::Impl
                     break;
                 auto victim = slots.end();
                 for (auto s = slots.begin(); s != slots.end(); ++s) {
-                    if (s->first == plugin_key || slot_is_parkable(s->first, *s->second) != (pass == 1))
+                    if (s->first == plugin_key || slot_is_tab_held(s->first, *s->second) ||
+                        slot_is_parkable(s->first, *s->second) != (pass == 1))
                         continue;
                     if (victim == slots.end() || s->second->last_used < victim->second->last_used)
                         victim = s;
@@ -303,7 +414,16 @@ struct PluginHostClient::Impl
         if (cur->host.valid() && granted != cur) {
             granted = nullptr;
             std::string why;
-            if (regrant_host_sandbox(cur->sandbox_spec, why)) {
+            const auto  regrant_start = std::chrono::steady_clock::now();
+            g_regrant_count.fetch_add(1, std::memory_order_relaxed);
+            const bool  regranted     = regrant_host_sandbox(cur->sandbox_spec, why);
+            const long long regrant_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - regrant_start).count();
+            if (regrant_ms >= k_slow_helper_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << plugin_key << ": sandbox grants back in " << regrant_ms << " ms (helper switch)";
+            else
+                BOOST_LOG_TRIVIAL(info) << "plugin helper for " << plugin_key << ": sandbox grants back in " << regrant_ms << " ms (helper switch)";
+            if (regranted) {
                 granted = cur;
             } else {
                 BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << plugin_key << " could not get its sandbox grants back (" << why
@@ -536,11 +656,20 @@ struct PluginHostClient::Impl
         // A spawn replaces whichever helper's grants were live (that helper, if still running,
         // is parked from now on).
         granted = nullptr;
+        const auto spawn_start = std::chrono::steady_clock::now();
         if (!spawn_host(cur->host, spec, error)) {
             error = "The plugin helper (edge-plugin-host) could not start, so the plugin did not run: " + error;
             return false;
         }
         granted = cur;
+        {
+            const long long spawn_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - spawn_start).count();
+            if (spawn_ms >= k_slow_helper_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << spec.plugin_key << " started in " << spawn_ms << " ms";
+            else
+                BOOST_LOG_TRIVIAL(info) << "plugin helper for " << spec.plugin_key << " started in " << spawn_ms << " ms";
+        }
         // A new helper is a new session of the plugin: a No given to the last one is asked again.
         plugin_net::PromptGate::instance().forget(spec.plugin_key);
         g_spawn_count.fetch_add(1, std::memory_order_relaxed);
@@ -653,12 +782,21 @@ struct PluginHostClient::Impl
         attach_plugin_identity(msg, plugin_key);
         const std::uint64_t id         = msg["id"].get<std::uint64_t>();
         const int           timeout_ms = g_execute_timeout_ms.load();
+        const auto          load_start = std::chrono::steady_clock::now();
         if (!cur->host.channel.write_json(msg, timeout_ms, error)) {
             reset_child_locked();
             return false;
         }
         nlohmann::json reply;
-        if (!pump_until_result(plugin_key, std::string(), id, timeout_ms, reply, error, k_type_load_ok, /*during_load=*/true)) {
+        const bool     loaded = pump_until_result(plugin_key, std::string(), id, timeout_ms, reply, error, k_type_load_ok, /*during_load=*/true);
+        {
+            const long long load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - load_start).count();
+            if (load_ms >= k_slow_helper_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << plugin_key << ": plugin imported in " << load_ms << " ms";
+            else
+                BOOST_LOG_TRIVIAL(info) << "plugin helper for " << plugin_key << ": plugin imported in " << load_ms << " ms";
+        }
+        if (!loaded) {
             if (error.empty())
                 error = "plugin host load failed";
             PluginHostUi::finish_hosted_load(plugin_key, false, false);
@@ -1076,7 +1214,7 @@ struct PluginHostClient::Impl
                                     << " lifecycle event(s) not delivered: another plugin's window is open in the plugin helper";
             return;
         }
-        const SandboxSpec            spec       = make_sandbox_spec(job.plugin_key, std::string());
+        const SandboxSpec            spec       = timed_sandbox_spec(job.plugin_key, std::string());
         const int                    timeout_ms = g_event_timeout_ms.load(std::memory_order_acquire);
         std::string                  error;
         for (int attempt = 0; attempt < 2; ++attempt) {
@@ -1196,7 +1334,7 @@ struct PluginHostClient::Impl
                 // A page tab outlives its plugin's helper: start one (and import the plugin) when
                 // there is none. The person is using the plugin (its tab was opened), so its first
                 // use may ask the local network / this computer questions, as a script run does.
-                const SandboxSpec spec = make_sandbox_spec(job.plugin_key, std::string());
+                const SandboxSpec spec = timed_sandbox_spec(job.plugin_key, std::string());
                 if (!ensure_started_locked(io, spec, error) || !load_plugin_locked(job.plugin_key, error)) {
                     BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << page_events.size()
                                                << " page message(s) not delivered: " << error;
@@ -1280,7 +1418,7 @@ struct PluginHostClient::Impl
         } catch (...) {}
         std::unique_lock<std::mutex> io(io_mutex);
         select_slot_locked(job.plugin_key);
-        const SandboxSpec            spec = make_sandbox_spec(job.plugin_key, job.write_root);
+        const SandboxSpec            spec = timed_sandbox_spec(job.plugin_key, job.write_root);
         if (job.kind == Job::Kind::Load) {
             std::vector<HostedCapabilityInfo> capabilities;
             if (!ensure_started_locked(io, spec, error) || !load_plugin_locked(job.plugin_key, error, &capabilities)) {
@@ -1464,25 +1602,41 @@ struct PluginHostClient::Impl
     {
         for (;;) {
             std::shared_ptr<Job> job;
+            bool                 interactive = false;
             {
                 std::unique_lock<std::mutex> lock(state_mutex);
-                const bool ready = cv.wait_for(lock, std::chrono::milliseconds(k_idle_service_ms),
-                                               [&] { return stopping.load(std::memory_order_acquire) || !queue.empty(); });
+                long long                    wait_ms  = 0;
+                auto                         pickable = [&] {
+                    return stopping.load(std::memory_order_acquire) || pick_job_locked(wait_ms) != queue.end();
+                };
+                bool ready = pickable();
+                if (!ready) {
+                    const long long wait = wait_ms > 0 ? std::min<long long>(wait_ms, k_idle_service_ms) : k_idle_service_ms;
+                    ready                = cv.wait_for(lock, std::chrono::milliseconds(std::max<long long>(wait, 1)), pickable);
+                }
                 if (stopping.load(std::memory_order_acquire) && queue.empty())
                     break;
-                if (!ready || queue.empty()) {
+                const auto it = ready ? pick_job_locked(wait_ms) : queue.end();
+                if (it == queue.end()) {
                     lock.unlock();
                     if (any_live_helper()) {
                         try {
                             service_idle_helpers();
+                            rewarm_interactive_helper();
                         } catch (const std::exception& ex) {
                             BOOST_LOG_TRIVIAL(error) << "plugin helper call between jobs failed: " << ex.what();
                         } catch (...) {}
                     }
                     continue;
                 }
-                job = std::move(queue.front());
-                queue.pop_front();
+                job = std::move(*it);
+                queue.erase(it);
+                interactive = job && job_is_interactive(*job);
+                if (interactive)
+                    mark_interactive_locked(job->plugin_key);
+                else if (job && job->kind == Job::Kind::Events && !interactive_plugin_key.empty() &&
+                         job->plugin_key != interactive_plugin_key)
+                    rewarm_pending = true;
                 // An event batch is never a cancel target (cancel() binds to a script or
                 // post-process request id).
                 if (job && job->kind != Job::Kind::Unload && job->kind != Job::Kind::Events && job->kind != Job::Kind::UiEvents) {
@@ -1497,10 +1651,35 @@ struct PluginHostClient::Impl
                     continue;
                 }
             }
+            const auto start = std::chrono::steady_clock::now();
             run_job_contained(*job);
+            if (interactive) {
+                const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+                const long long waited = std::chrono::duration_cast<std::chrono::milliseconds>(start - job->queued_at).count();
+                if (ms + waited >= k_slow_helper_step_ms)
+                    BOOST_LOG_TRIVIAL(warning) << "plugin " << job->plugin_key << ": " << job_kind_name(*job) << " waited " << waited
+                                               << " ms in the queue, ran " << ms << " ms";
+                std::lock_guard<std::mutex> lock(state_mutex);
+                if (interactive_plugin_key == job->plugin_key)
+                    interactive_at = std::chrono::steady_clock::now();
+            }
             if (job->kind == Job::Kind::Events)
                 event_job_done();
         }
+    }
+
+    static const char* job_kind_name(const Job& job)
+    {
+        switch (job.kind) {
+        case Job::Kind::Script: return "script";
+        case Job::Kind::Load: return "load";
+        case Job::Kind::UiEvents: return "page/window event";
+        case Job::Kind::Events: return "lifecycle event";
+        case Job::Kind::PostProcess: return "post-process";
+        case Job::Kind::LayerGeometry: return "layer geometry";
+        case Job::Kind::Unload: return "unload";
+        }
+        return "job";
     }
 
     // H2: nothing that comes back from the helper may end the app. Any exception from a job
@@ -1599,6 +1778,10 @@ void PluginHostClient::set_job_hook_for_testing(std::function<void()> hook)
 }
 
 std::uint64_t PluginHostClient::spawn_count() { return g_spawn_count.load(std::memory_order_acquire); }
+
+std::uint64_t PluginHostClient::regrant_count() { return g_regrant_count.load(std::memory_order_acquire); }
+
+void PluginHostClient::set_event_defer_ms_for_testing(int ms) { g_event_defer_ms.store(ms < 0 ? 0 : ms, std::memory_order_release); }
 
 bool PluginHostClient::should_use_host()
 {
@@ -2100,6 +2283,11 @@ bool PluginHostClient::kill_child_for_testing()
         return false;
 #endif
     i.kill_live();
+#ifdef _WIN32
+    // TerminateProcess returns before the helper has gone: a test that sends the next message at
+    // once (now that the sandbox spec is cached) must find it dead, not half-alive.
+    wait_host_handle_exit(i.live_process.load(std::memory_order_acquire), 5000);
+#endif
     return true;
 }
 
