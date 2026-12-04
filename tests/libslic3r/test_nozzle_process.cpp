@@ -1868,25 +1868,36 @@ TEST_CASE("Raised first layer: each tool prints the prime tower at its own line 
     const BedSlice slice = slice_h2d_08_02(opt);
     INFO("G-code in " << dump_gcode(slice.gcode, "mixed_raised_tower_widths"));
     REQUIRE(slice.first_layer == Approx(0.4));
-    double thinnest_08 = 10., widest_02 = 0.;
-    int    moves_08 = 0, moves_02 = 0, first_layer_08 = 0;
+    // Per tool: tower moves at its own width (0.8: 1.0 mm; 0.2: 0.25 mm), and none at the other nozzle's. A band the 0.8
+    // tops up under the 0.2's next purge rows keeps that row pitch (0.375 mm, review #1072 (d)), and nozzle change lines
+    // have their own width, so the own width is the majority, not every move.
+    int    moves_08 = 0, own_08 = 0, thin_08 = 0, first_layer_08 = 0, first_layer_08_own = 0;
+    int    moves_02 = 0, own_02 = 0, wide_02 = 0;
     for (const SlabMove &mv : slab_moves(slice.gcode))
         if (mv.tower && mv.width > 0.) {
             if (mv.tool == 0) {
                 ++ moves_08;
-                first_layer_08 += mv.layer == 0;
-                thinnest_08 = std::min(thinnest_08, mv.width);
+                own_08  += mv.width > 0.9 && mv.width < 1.1;
+                thin_08 += mv.width < 0.3;
+                if (mv.layer == 0) {
+                    ++ first_layer_08;
+                    first_layer_08_own += mv.width > 0.9;
+                }
             } else if (mv.tool == 1) {
                 ++ moves_02;
-                widest_02 = std::max(widest_02, mv.width);
+                own_02  += std::abs(mv.width - 0.25) < 0.02;
+                wide_02 += mv.width > 0.8;
             }
         }
     REQUIRE(moves_08 > 0);
     REQUIRE(moves_02 > 0);
-    // The tower's first layer is the 0.8's, on the bed.
+    // The tower's first layer is the 0.8's, on the bed, at its own width.
     CHECK(first_layer_08 > 0);
-    CHECK(thinnest_08 >= 0.6);
-    CHECK(widest_02 <= 0.45);
+    CHECK(first_layer_08_own == first_layer_08);
+    CHECK(own_08 * 10 >= moves_08 * 8);
+    CHECK(thin_08 == 0);
+    CHECK(own_02 * 10 >= moves_02 * 8);
+    CHECK(wide_02 == 0);
 }
 
 // Owner A/B 2026-12-03: the same objects on the 0.8's filament alone print a normal first layer; mixed with the 0.2 (off the
