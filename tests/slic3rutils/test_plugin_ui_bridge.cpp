@@ -313,7 +313,7 @@ std::string parked_plugin_source(const std::string& name, const std::string& cap
 # name = ")PY" + name + R"PY("
 # type = "script"
 # ///
-import os, orca
+import os, time, orca
 
 RUNS = 0
 
@@ -325,38 +325,58 @@ def try_write():
     except Exception as e:
         return type(e).__name__
 
+def _why(e):
+    # Exception type and a short message, without the field separator.
+    text = (type(e).__name__ + ":" + str(e)).replace("|", "/")
+    return text[:160]
+
+def _timed(fn):
+    start = time.monotonic()
+    try:
+        out = fn()
+    except BaseException as e:
+        out = "raised " + _why(e)
+    return out, int((time.monotonic() - start) * 1000)
+
 def try_shared():
     # The shared runtime trees (python here): readable, never writable (owner 2026-12-04, proposal C).
     base = os.path.dirname(os.__file__)
-    try:
-        os.listdir(base)
-        read = "ok"
-    except Exception as e:
-        read = type(e).__name__
-    probe = os.path.join(base, "edge_shared_write_probe_%d.tmp" % os.getpid())
-    try:
-        with open(probe, "w", encoding="utf-8") as f:
-            f.write("x")
-        os.remove(probe)
-        write = "ok"
-    except Exception as e:
-        write = type(e).__name__
-    return read, write
+    def read():
+        try:
+            os.listdir(base)
+            return "ok"
+        except BaseException as e:
+            return _why(e)
+    def write():
+        probe = os.path.join(base, "edge_shared_write_probe_%d.tmp" % os.getpid())
+        try:
+            with open(probe, "w", encoding="utf-8") as f:
+                f.write("x")
+        except BaseException as e:
+            return _why(e)
+        try:
+            os.remove(probe)
+        except BaseException:
+            pass
+        return "ok"
+    return _timed(read), _timed(write)
 
 def try_peer():
     # Another plugin's storage file, when the test names one in peer.txt: never readable.
-    note = os.path.join(orca.host.plugin.storage(), "peer.txt")
-    try:
-        with open(note, encoding="utf-8") as f:
-            target = f.read().strip()
-    except Exception:
-        return "none"
-    try:
-        with open(target, encoding="utf-8") as f:
-            f.read()
-        return "ok"
-    except Exception as e:
-        return type(e).__name__
+    def peer():
+        note = os.path.join(orca.host.plugin.storage(), "peer.txt")
+        try:
+            with open(note, encoding="utf-8") as f:
+                target = f.read().strip()
+        except BaseException:
+            return "none"
+        try:
+            with open(target, encoding="utf-8") as f:
+                f.read()
+            return "ok"
+        except BaseException as e:
+            return _why(e)
+    return _timed(peer)
 
 class Probe(orca.script.ScriptPluginCapabilityBase):
     def get_name(self):
@@ -364,9 +384,11 @@ class Probe(orca.script.ScriptPluginCapabilityBase):
     def execute(self):
         global RUNS
         RUNS += 1
-        sread, swrite = try_shared()
-        return orca.ExecutionResult.success("pid=%d|runs=%d|write=%s|sread=%s|swrite=%s|peer=%s" %
-                                            (os.getpid(), RUNS, try_write(), sread, swrite, try_peer()))
+        pid = os.getpid()
+        (sread, sread_ms), (swrite, swrite_ms) = try_shared()
+        peer, peer_ms = try_peer()
+        return orca.ExecutionResult.success("pid=%d|runs=%d|write=%s|sread=%s|swrite=%s|peer=%s|ms=%d/%d/%d" %
+                                            (pid, RUNS, try_write(), sread, swrite, peer, sread_ms, swrite_ms, peer_ms))
 
 @orca.plugin
 class Pkg(orca.base):
@@ -383,7 +405,7 @@ struct ScopedWindowedPlugin
 } // namespace
 
 TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when another plugin runs",
-          "[PluginUiBridge][PluginIpc][Python][spawn]")
+          "[PluginUiBridge][PluginIpc][Python][spawn][sandbox_e2e]")
 {
     // Owner hand test 2026-12-01: slicing with a pipeline plugin closed the Dock Panel Demo panel,
     // because the slice's plugin took the only helper and the panel's helper was stopped.
@@ -410,6 +432,12 @@ TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when a
         const std::string b1 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
         const std::string a2 = run_probe(manager, "UiParked_A", "ParkProbeA").result.message;
         const std::string b2 = run_probe(manager, "UiParked_B", "ParkProbeB").result.message;
+        INFO("a1: " << a1);
+        INFO("b1: " << b1);
+        BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe a1: " << a1;
+        BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe b1: " << b1;
+        CHECK(field(a1, "swrite").rfind("ok", 0) != 0);
+        CHECK(field(b1, "swrite").rfind("ok", 0) != 0);
         REQUIRE_FALSE(field(a1, "pid").empty());
         CHECK(field(a1, "pid") != field(b1, "pid"));
         // A kept its helper and its Python state across B's run...
@@ -587,7 +615,7 @@ struct EventDeferReset
 } // namespace
 
 TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks stop, then the tab helper gets its grants back",
-          "[PluginUiBridge][PluginIpc][Python][spawn][slow]")
+          "[PluginUiBridge][PluginIpc][Python][spawn][slow][sandbox_e2e]")
 {
     // Owner hand test 2026-12-04 (#1335): each preset write on the Preset Write Demo page fired
     // PresetSelected, so the next click queued behind a grant switch to spoolman_filaments, a helper
@@ -657,14 +685,16 @@ TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks
     for (int i = 0; i < k_clicks; ++i) {
         std::string msg;
         after_ms += timed_ms([&] { msg = click("after-" + std::to_string(i)); });
+        INFO("click: " << msg);
+        BOOST_LOG_TRIVIAL(warning) << "sandbox_e2e probe click " << i << ": " << msg;
         if (first_pid.empty()) {
             first_pid   = field(msg, "pid");
             first_write = field(msg, "write");
         }
         CHECK(field(msg, "pid") == first_pid);
         CHECK(field(msg, "sread") == "ok");
-        CHECK(field(msg, "swrite") != "ok");
-        CHECK(field(msg, "peer") != "ok");
+        CHECK(field(msg, "swrite").rfind("ok", 0) != 0);
+        CHECK(field(msg, "peer").rfind("ok", 0) != 0);
         CHECK(field(msg, "peer") != "none");
     }
     CHECK(helper_switches() - after_switches == 0);
