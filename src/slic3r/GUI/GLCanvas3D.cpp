@@ -7502,7 +7502,17 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
         ModelObject* model_object = m_model->objects[object_idx];
         if (model_object != nullptr) {
             if (selection_mode == Selection::Instance) {
-                model_object->instances[instance_idx]->set_transformation(v->get_instance_transformation());
+                ModelInstance* instance = model_object->instances[instance_idx];
+                // ORCA: Apply the same change of scale to the pose in the assembly view.
+                // Done here, after the snapshot is taken, so that undo reverts it.
+                const Transform3d change = instance->get_transformation().get_matrix_no_offset().inverse() *
+                                           v->get_instance_transformation().get_matrix_no_offset();
+                // Edge: only on the plate canvas, where the GLVolume holds the plate pose. The assembly view has no scale
+                // tool today; if it ever calls do_scale(), its GLVolumes hold the assembly pose and this would apply twice.
+                if (m_canvas_type != ECanvasType::CanvasAssembleView && instance->is_assemble_initialized() &&
+                    !change.isApprox(Transform3d::Identity()))
+                    instance->set_assemble_from_transform(instance->get_assemble_transformation().get_matrix() * change);
+                instance->set_transformation(v->get_instance_transformation());
             }
             else if (selection_mode == Selection::Volume) {
                 auto cur_mv = model_object->volumes[volume_idx];
@@ -9008,7 +9018,12 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
+            // ORCA simple_render() brightens the painted colors of a selected volume
+            // A thumbnail shows the filament colors, so the selection highlight must stay out of it
+            const bool is_selected = vol->selected;
+            vol->selected = false;
             vol->simple_render(shader,  model_objects, extruder_colors, ban_light);
+            vol->selected = is_selected;
             vol->is_active = is_active;
         }
         shader->stop_using();

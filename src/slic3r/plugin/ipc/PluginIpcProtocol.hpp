@@ -21,7 +21,9 @@ namespace Slic3r::plugin_ipc {
 // 2 (D3, 2026-11-20): load_ok carries the capabilities the helper imported, and the helper may
 // forward a load-time permission request ("plugin.request_permissions") to EdgeSlicer.
 // 3 (2026-11-29): the UI bridge (host.ui.* / host.plater.* host calls, ui_event / ui_event_ok).
-inline constexpr int         k_protocol_version     = 3;
+// 4 (2026-12-03): plugin page tabs (load_ok carries a page's HTML, "page_message" ui events and
+// the host.ui.page_post host call).
+inline constexpr int         k_protocol_version     = 4;
 inline constexpr uint32_t    k_max_payload_bytes    = 16u * 1024u * 1024u;
 inline constexpr const char* k_helper_name          = "edge-plugin-host";
 inline constexpr int         k_default_timeout_ms   = 120000;
@@ -58,6 +60,10 @@ inline constexpr const char* k_ui_kind_message    = "message";
 inline constexpr const char* k_ui_kind_submit     = "submit";
 inline constexpr const char* k_ui_kind_close      = "close";
 inline constexpr const char* k_ui_kind_click      = "click";
+// A message from a plugin page tab (orca.pages) for the page's on_message. Not tied to a window
+// id or a helper generation: window is 0 and data is {"page": <capability name>, "data": <value>}.
+// Any helper of the plugin can take it (each import registers the page again).
+inline constexpr const char* k_ui_kind_page       = "page_message";
 inline constexpr std::size_t k_max_ui_event_queue = 256;
 // A page message or a window post: at most this much JSON.
 inline constexpr std::size_t k_max_ui_payload_bytes = 1024u * 1024u;
@@ -122,6 +128,12 @@ inline constexpr std::size_t k_max_capabilities           = 64;
 inline constexpr std::size_t k_max_capability_name_bytes  = 256;
 inline constexpr std::size_t k_max_config_ui_bytes        = 1024u * 1024u;
 inline constexpr std::size_t k_max_permission_entries     = 256;
+// A plugin page's HTML (orca.pages get_ui(), called when the helper imports the plugin). Catalog
+// pages with an inlined app bundle reach 2 MiB.
+inline constexpr std::size_t k_max_page_ui_bytes          = 4u * 1024u * 1024u;
+// The helper keeps the config and page HTML of one load_ok under this, so the reply always fits
+// k_max_payload_bytes; a page past it is reported without HTML (no tab).
+inline constexpr std::size_t k_max_load_ui_total_bytes    = 12u * 1024u * 1024u;
 
 struct HostedCapabilityInfo
 {
@@ -131,13 +143,15 @@ struct HostedCapabilityInfo
     std::string          config_ui;      // the plugin's custom config HTML, empty without one
     nlohmann::json       default_config = nlohmann::json::object();
     bool                 lifecycle_events{false}; // the capability overrides on_lifecycle_event
+    std::string          page_ui;        // Pages only: the HTML get_ui() returned at import, empty when none
 };
 
 // Strict parse of load_ok's "capabilities" list, the helper being untrusted input. At least one
 // and at most k_max_capabilities entries; each an object with a non-empty "name" (at most
 // k_max_capability_name_bytes, no ';' and no control characters), a known "type" string, and
 // optional "has_config_ui" (bool), "config_ui" (string, at most k_max_config_ui_bytes),
-// "default_config" (object) and "lifecycle_events" (bool). A (type, name) pair may appear once.
+// "default_config" (object), "lifecycle_events" (bool) and, for a Pages capability only,
+// "page_ui" (string, at most k_max_page_ui_bytes). A (type, name) pair may appear once.
 // Anything else refuses the whole reply. Never throws.
 bool parse_hosted_capabilities(const nlohmann::json& load_ok, std::vector<HostedCapabilityInfo>& out, std::string& error);
 // The helper side of the same list.

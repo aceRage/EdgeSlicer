@@ -102,6 +102,13 @@ public:
     // The theme a plugin's config page gets ({"theme": "light"|"dark", "css": ":root{--orca-*}"}),
     // the same variables as a plugin window. UI thread.
     static nlohmann::json config_page_theme();
+    // For a plugin page tab (GUI/PluginPageTabs): the hosted-page policy of plugin_key's current
+    // grants, the document a hosted page is loaded as (policy, theme variables and the window.orca
+    // bridge in front of the plugin's HTML), and the theme variables alone (to re-theme a page in
+    // place; the style element is #orca-host-theme-vars). UI thread.
+    static std::string hosted_page_csp(const std::string& plugin_key);
+    static std::string hosted_page_document(const std::string& csp, const std::string& html);
+    static std::string theme_css();
 
     // Test seam: with a sink set, host.ui.notify hands the notification (and the click action,
     // empty without one) to it instead of the plater, also without a GUI. Empty = off.

@@ -1,9 +1,10 @@
 // Owner go 2026-12-01 (PR A, feat/plugins-picker-pages):
 //  - the plugin picker field for slicing_pipeline_plugin (logic and the whole-list dirty check);
-//  - the orca.pages compatibility stub: a plugin that subclasses Orca 2.5's
-//    orca.pages.PagesPluginCapabilityBase still imports, its page is accepted and logged
-//    ("pages are not supported yet"), and its script still registers and runs, in-process and in
-//    the sandboxed helper. Only the fixture plugins written here run.
+//  - orca.pages import compatibility: a plugin that subclasses Orca 2.5's
+//    orca.pages.PagesPluginCapabilityBase still imports, its page is accepted, and its script still
+//    registers and runs, in-process and in the sandboxed helper. In-process pages stay inert (logged);
+//    a hosted page brings its HTML with it and becomes a main-window tab (test_plugin_page_tabs.cpp,
+//    2026-12-03). Only the fixture plugins written here run.
 
 #include <catch2/catch.hpp>
 
@@ -399,5 +400,11 @@ TEST_CASE("Pages: in the sandboxed helper the page crosses the wire and the scri
     REQUIRE(load_and_wait(manager, "Pages_Hosted", error));
     CHECK(PluginHostClient::spawn_count() >= 1);
     check_page_and_script(manager, "Pages_Hosted", /*expect_hosted=*/true);
+    // The page's HTML (get_ui() in the helper) came back with the capability list.
+    auto page = manager.get_plugin_capability({PluginCapabilityType::Pages, "Fixture Dashboard", "Pages_Hosted"}, false);
+    REQUIRE(page);
+    const plugin_import::HostedCapability* hosted = plugin_import::as_hosted(page.get());
+    REQUIRE(hosted != nullptr);
+    CHECK(hosted->hosted_info().page_ui == "<html><body>page</body></html>");
     manager.unload_plugin("Pages_Hosted");
 }
