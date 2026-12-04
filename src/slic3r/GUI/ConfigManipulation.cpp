@@ -1145,6 +1145,15 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         for (auto el : {"support_fin_thickness", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows"})
             toggle_line(el, fins_on || walls_on);
     }
+    // Support anchors: they stand on the support, so they need Enable supports; the rest shows while they are on.
+    {
+        const bool supports   = config->opt_bool("enable_support");
+        const bool anchors_on = supports && config->has("support_anchors") &&
+                                config->opt_enum<SupportAnchorsMode>("support_anchors") != samOff;
+        toggle_field("support_anchors", supports);
+        for (auto el : {"support_anchor_tip_diameter", "support_anchor_gap", "support_anchor_count", "support_anchor_spacing"})
+            toggle_line(el, anchors_on);
+    }
     // The threshold angle (and, at 0, the overlap) is what the fin walls call an overhang and what the stabilizers and
     // fins are shown against, so it stays editable while any of them is on, with Enable supports off or a manual
     // support type (owner 2026-11-28).
