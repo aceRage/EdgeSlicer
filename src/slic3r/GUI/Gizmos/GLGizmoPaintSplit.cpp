@@ -1265,7 +1265,6 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         ImGui::TreePop();
     } else
         m_advanced_open = false;
-    } // the nearest skin's settings
     // A region Show cut could not cut says why (Apply would refuse it the same way).
     for (size_t k = 0; k < m_claims.size() && k < m_claim_comps.size(); ++k)
         if (m_claims[k] && m_claims[k]->error != PaintSplitError::None) {
