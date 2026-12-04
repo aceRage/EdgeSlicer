@@ -1351,6 +1351,12 @@ void PrintObject::generate_support_material()
                                             "another material to avoid that."),
                                        this->model_object()->name),
                     PrintStateBase::SlicingSupportAnchorsWeld);
+            if (ar.painted_unreachable > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% painted anchor point(s) got no anchor, because no support stands under them "
+                                        "within reach (the first at Z %3% mm). Paint a support enforcer under them."),
+                                   this->model_object()->name, ar.painted_unreachable, Slic3r::float_to_string_decimal_point(ar.first_unreachable_z, 2)),
+                    PrintStateBase::SlicingSupportAnchorsUnreachable);
         }
         // Ultra (support groups, plan 2026-09-02 3.7): both this feature and support filament
         // matching (Chameleon) write SupportLayer::interface_by_extruder, so running both would

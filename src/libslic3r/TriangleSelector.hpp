@@ -31,6 +31,9 @@ enum class EnforcerBlockerType : int16_t {
     // And a fourth: support fin spots (Support/Fins.hpp), where a fin must stand beside the part.
     // Serialized with the 2-bit prefix and one nibble, as any state above STABILIZER.
     SUPPORT_FIN = 4,
+    // And a fifth: support anchor points (Support/SupportAnchors.hpp), where a tine of interface material must
+    // hold the part. Shared with the future anchor tips (design D8). Serialized like SUPPORT_FIN.
+    ANCHOR = 5,
     // Extruder states are serialized using a 2-bit prefix plus one or more 4-bit nibbles.
     // This allows more than 16 painted states while keeping backward compatibility.
     Extruder1 = ENFORCER,

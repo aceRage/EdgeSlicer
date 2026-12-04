@@ -36,6 +36,8 @@ namespace Slic3r::GUI {
 static const ColorRGBA STABILIZER_POINT_COLOR = { 0.62f, 0.36f, 0.90f, 1.f };
 // The colour of painted support fin spots (EnforcerBlockerType::SUPPORT_FIN).
 static const ColorRGBA SUPPORT_FIN_SPOT_COLOR = { 0.10f, 0.70f, 0.66f, 1.f };
+// The colour of painted support anchor points (EnforcerBlockerType::ANCHOR).
+static const ColorRGBA SUPPORT_ANCHOR_COLOR = { 0.95f, 0.55f, 0.10f, 1.f };
 // "By layer": red where the support holds the face up, a clear yellow where it does not. Both are
 // see-through over the painted mesh; the yellow stays apart from the red on light and dark filament.
 static const ColorRGBA LAYER_PREVIEW_SUPPORTED_COLOR   = { 0.92f, 0.10f, 0.10f, 0.60f };
@@ -140,6 +142,9 @@ bool GLGizmoFdmSupports::on_init()
     m_desc["fin_spots"]             = _L("Paint fin spots");
     m_desc["fin_caption"]           = _L("Left mouse button");
     m_desc["fin"]                   = _L("Paint fin spots");
+    m_desc["anchor_points"]         = _L("Paint anchor points");
+    m_desc["anchor_caption"]        = _L("Left mouse button");
+    m_desc["anchor"]                = _L("Paint anchor points");
     m_desc["unpaint_caption"]       = _L("Right mouse button");
     m_desc["unpaint"]               = _L("Erase");
     m_desc["highlight_like_auto"]   = _L("Simulate Auto Supports");
@@ -343,7 +348,7 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
                             "Manual (only these)."),
                          max_tooltip_width);
     if (m_paint_stabilizers && ! was_stabilizers)
-        m_paint_fins = false;
+        m_paint_fins = m_paint_anchors = false;
     // Support fins (Support/Fins.hpp): spots where a fin must stand beside the part.
     const bool was_fins = m_paint_fins;
     m_imgui->bbl_checkbox(m_desc["fin_spots"], m_paint_fins);
@@ -353,7 +358,18 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
                             "or Painted (only these)."),
                          max_tooltip_width);
     if (m_paint_fins && ! was_fins)
-        m_paint_stabilizers = false;
+        m_paint_stabilizers = m_paint_anchors = false;
+    // Support anchors (Support/SupportAnchors.hpp): points where a tine of interface material holds the part.
+    const bool was_anchors = m_paint_anchors;
+    m_imgui->bbl_checkbox(m_desc["anchor_points"], m_paint_anchors);
+    if (ImGui::IsItemHovered())
+        m_imgui->tooltip(_L("Paint points on the underside of the part where a support anchor (a small tine of support interface "
+                            "material) must hold it. Left mouse button paints, right mouse button erases. Used when the object's "
+                            "Support anchors are Auto (on top of the automatic ones) or Painted (only these); support must stand "
+                            "under the painted points."),
+                         max_tooltip_width);
+    if (m_paint_anchors && ! was_anchors)
+        m_paint_stabilizers = m_paint_fins = false;
     ImGui::Separator();
 
     if (m_current_tool != old_tool)
@@ -711,14 +727,16 @@ void GLGizmoFdmSupports::show_tooltip_information(float caption_max, float x, fl
         std::vector<std::string> tip_items;
         switch (m_tool_type) {
             case ToolType::BRUSH:
-                tip_items = m_paint_fins ? std::vector<std::string>{"fin", "unpaint", "remove", "cursor_size", "clipping_of_view"} :
+                tip_items = m_paint_anchors ? std::vector<std::string>{"anchor", "unpaint", "remove", "cursor_size", "clipping_of_view"} :
+                            m_paint_fins ? std::vector<std::string>{"fin", "unpaint", "remove", "cursor_size", "clipping_of_view"} :
                             m_paint_stabilizers ? std::vector<std::string>{"stabilizer", "unpaint", "remove", "cursor_size", "clipping_of_view"} :
                                                   std::vector<std::string>{"enforce", "block", "remove", "cursor_size", "clipping_of_view"};
                 break;
             case ToolType::BUCKET_FILL:
                 break;
             case ToolType::SMART_FILL:
-                tip_items = m_paint_fins ? std::vector<std::string>{"fin", "unpaint", "remove", "smart_fill_angle", "clipping_of_view"} :
+                tip_items = m_paint_anchors ? std::vector<std::string>{"anchor", "unpaint", "remove", "smart_fill_angle", "clipping_of_view"} :
+                            m_paint_fins ? std::vector<std::string>{"fin", "unpaint", "remove", "smart_fill_angle", "clipping_of_view"} :
                             m_paint_stabilizers ? std::vector<std::string>{"stabilizer", "unpaint", "remove", "smart_fill_angle", "clipping_of_view"} :
                                                   std::vector<std::string>{"enforce", "block", "remove", "smart_fill_angle", "clipping_of_view"};
                 break;
@@ -1316,6 +1334,7 @@ void GLGizmoFdmSupports::update_from_model_object(bool first_update)
     ebt_colors.push_back(TriangleSelectorGUI::blockers_color);
     ebt_colors.push_back(STABILIZER_POINT_COLOR);
     ebt_colors.push_back(SUPPORT_FIN_SPOT_COLOR);
+    ebt_colors.push_back(SUPPORT_ANCHOR_COLOR);
     for (const ModelVolume* mv : mo->volumes) {
         if (! mv->is_model_part())
             continue;
@@ -1326,9 +1345,9 @@ void GLGizmoFdmSupports::update_from_model_object(bool first_update)
         const TriangleMesh* mesh = &mv->mesh();
         m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors));
         // Reset of TriangleSelector is done inside TriangleSelectorGUI's constructor, so we don't need it to perform it again in deserialize().
-        // The colour table has NONE/ENFORCER/BLOCKER and the Edge STABILIZER and SUPPORT_FIN states only: a
+        // The colour table has NONE/ENFORCER/BLOCKER and the Edge STABILIZER, SUPPORT_FIN and ANCHOR states only: a
         // higher state in the file is reset to NONE instead of indexing past ebt_colors.
-        m_triangle_selectors.back()->deserialize(mv->supported_facets.get_data(), false, EnforcerBlockerType::SUPPORT_FIN);
+        m_triangle_selectors.back()->deserialize(mv->supported_facets.get_data(), false, EnforcerBlockerType::ANCHOR);
         m_triangle_selectors.back()->request_update_render_data();
 
         //BBS: add timestamp logic
@@ -1352,7 +1371,9 @@ wxString GLGizmoFdmSupports::handle_snapshot_action_name(bool shift_down, GLGizm
     if (shift_down)
         action_name = _L("Remove selection");
     else {
-        if (m_paint_fins)
+        if (m_paint_anchors)
+            action_name = button_down == Button::Left ? _L("Paint anchor points") : _L("Erase painting");
+        else if (m_paint_fins)
             action_name = button_down == Button::Left ? _L("Paint fin spots") : _L("Erase painting");
         else if (m_paint_stabilizers)
             action_name = button_down == Button::Left ? _L("Paint stabilizer points") : _L("Erase painting");

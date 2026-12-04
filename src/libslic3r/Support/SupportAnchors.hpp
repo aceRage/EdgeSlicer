@@ -9,8 +9,9 @@
 // support style without touching a generator, and it never changes what they made. It only adds pure
 // erSupportMaterialInterface collections to the support layers at the object's own layer heights.
 //
-// SA-1 covers Auto sites only (the lowest supported point of a floating object, or of one resting on the
-// bed on a point or a sliver) and vertical tines. Painted sites (SA-2) and horizontal tines (SA-3) follow.
+// Sites: the automatic one (Auto: the lowest supported point of a floating object, or of one resting on the bed on a
+// point or a sliver, SA-1) and the patches painted with the anchor state (Auto and Painted, SA-2). Vertical tines;
+// horizontal tines follow (SA-3).
 
 #include "../ExPolygon.hpp"
 #include "../ExtrusionEntity.hpp"
@@ -45,6 +46,10 @@ constexpr double ANCHOR_TIP_MIN_SHARE   = 0.5;
 constexpr double ANCHOR_MIN_LOOP_LENGTH = 0.5;
 // The shortest stroke (mm).
 constexpr double ANCHOR_MIN_STROKE      = 0.3;
+// A painted facet asks for a vertical tine when its normal points at most 45 degrees from straight down.
+constexpr double ANCHOR_DOWN_FACING     = 0.7071;
+// A painted facet's projection is grown by this much (mm) to meet the underside it paints.
+constexpr double ANCHOR_PAINT_GROW      = 0.05;
 
 // Why the object gets automatic anchors.
 enum class SiteKind {
@@ -67,6 +72,19 @@ struct Tine
     // True when it goes into SupportLayer::interface_by_extruder[filament - 1] (a support group pinning its own
     // interface filament), false when into support_fills.
     bool                   group_bucket { false };
+    // Object layers of gap between its tip and the part (support_anchor_gap rounded up).
+    size_t                 gap_layers { 0 };
+    // Placed for a painted patch rather than for the automatic site.
+    bool                   painted { false };
+};
+
+// A patch painted with the anchor state (paint state 5, EnforcerBlockerType::ANCHOR), in the object's layer frame.
+struct PaintedSite
+{
+    // Object layer index -> the patch's downward-facing part over the underside new on that layer (not inset), bottom up.
+    std::vector<std::pair<size_t, ExPolygons>> field;
+    // The patch's lowest point (mm, the object's slicing frame).
+    double z_min { 0. };
 };
 
 struct AnchorPlan
@@ -76,8 +94,12 @@ struct AnchorPlan
     std::vector<Tine>  tines;
     // Points that were picked but could not take a tine (no support under them, or the tip cut by the clearance).
     size_t             dropped { 0 };
-    // Object layers of gap between a tip and the part (support_anchor_gap rounded up).
+    // Object layers of gap between a tip and the part (support_anchor_gap rounded up), at the automatic site.
     size_t             gap_layers { 0 };
+    // Painted patches that got no tine (no support within reach under them, or no downward-facing paint), and the
+    // height of the first.
+    size_t             painted_unreachable { 0 };
+    double             first_unreachable_z { 0. };
 };
 
 struct AnchorReport
@@ -89,6 +111,8 @@ struct AnchorReport
     bool   weld { false };
     // ... of which: printed with a "don't care" interface filament (may become any of the object's filaments).
     bool   weld_any_filament { false };
+    size_t painted_unreachable { 0 };
+    double first_unreachable_z { 0. };
 };
 
 // --- pure helpers, exposed for the unit tests -----------------------------------------------------------------
@@ -116,6 +140,9 @@ double extruded_volume(const ExtrusionEntitiesPtr &entities);
 
 // What kind of automatic site the object has. Needs posSlice.
 SiteKind auto_site_kind(const PrintObject &object);
+
+// The object's patches painted with the anchor state, one per connected patch.
+std::vector<PaintedSite> painted_anchor_sites(const PrintObject &object);
 
 // Plan the object's tines from its layers and its current support layers. Reads nothing when support_anchors is Off.
 AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<void()> &throw_if_canceled = {});
