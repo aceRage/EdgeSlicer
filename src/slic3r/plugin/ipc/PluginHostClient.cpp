@@ -58,6 +58,8 @@ constexpr std::size_t      k_max_helpers = 1;
 // plugin needs a helper (a slice with a pipeline plugin used to close the Dock Panel Demo panel,
 // owner hand test 2026-12-01). At most this many; past that the least recently used one stops.
 constexpr std::size_t      k_max_parked_helpers = 3;
+// A helper start or grant switch at least this slow is logged as a warning.
+constexpr long long        k_slow_helper_step_ms = 250;
 std::atomic<bool>          g_logged_fallback{false};
 std::function<void()>      g_job_hook_for_testing;
 std::mutex                 g_windowed_for_testing_mutex;
@@ -251,6 +253,17 @@ struct PluginHostClient::Impl
                (slot.host.valid() && (PluginHostUi::hosted_pending_click_count(key) > 0 || plugin_pages::view_count(key) > 0));
     }
 
+    // Kept warm (owner decision 2026-12-03): a running helper whose plugin has a page tab open is
+    // never stopped to make room for another plugin, lifecycle-event-only plugins included, so
+    // each click on the page does not start a new helper and import the plugin again (about 3-4 s
+    // under the AppContainer). One per open tab, on top of the parked cap; a hidden tab (Home >
+    // tab gear) is still open. When the tab closes (page disabled, plugin unloaded) the helper is
+    // an ordinary parked or plain helper again.
+    bool slot_is_tab_held(const std::string& key, const Slot& slot) const
+    {
+        return slot.host.valid() && plugin_pages::view_count(key) > 0;
+    }
+
     bool select_slot_locked(const std::string& plugin_key, bool background = false, bool evict = true)
     {
         auto it = slots.find(plugin_key);
@@ -265,9 +278,10 @@ struct PluginHostClient::Impl
         const bool target_windowed = it != slots.end() && slot_is_parkable(it->first, *it->second);
         for (int pass = 0; evict && pass < 2; ++pass) {
             for (;;) {
-                std::size_t plain = target_windowed ? 0 : 1, windowed = target_windowed ? 1 : 0;
+                const bool  target_held = it != slots.end() && slot_is_tab_held(it->first, *it->second);
+                std::size_t plain = target_windowed ? 0 : 1, windowed = target_windowed && !target_held ? 1 : 0;
                 for (const auto& [key, slot] : slots) {
-                    if (key == plugin_key)
+                    if (key == plugin_key || slot_is_tab_held(key, *slot))
                         continue;
                     if (slot_is_parkable(key, *slot))
                         ++windowed;
@@ -278,7 +292,8 @@ struct PluginHostClient::Impl
                     break;
                 auto victim = slots.end();
                 for (auto s = slots.begin(); s != slots.end(); ++s) {
-                    if (s->first == plugin_key || slot_is_parkable(s->first, *s->second) != (pass == 1))
+                    if (s->first == plugin_key || slot_is_tab_held(s->first, *s->second) ||
+                        slot_is_parkable(s->first, *s->second) != (pass == 1))
                         continue;
                     if (victim == slots.end() || s->second->last_used < victim->second->last_used)
                         victim = s;
@@ -303,7 +318,15 @@ struct PluginHostClient::Impl
         if (cur->host.valid() && granted != cur) {
             granted = nullptr;
             std::string why;
-            if (regrant_host_sandbox(cur->sandbox_spec, why)) {
+            const auto  regrant_start = std::chrono::steady_clock::now();
+            const bool  regranted     = regrant_host_sandbox(cur->sandbox_spec, why);
+            const long long regrant_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - regrant_start).count();
+            if (regrant_ms >= k_slow_helper_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << plugin_key << ": sandbox grants back in " << regrant_ms << " ms (helper switch)";
+            else
+                BOOST_LOG_TRIVIAL(info) << "plugin helper for " << plugin_key << ": sandbox grants back in " << regrant_ms << " ms (helper switch)";
+            if (regranted) {
                 granted = cur;
             } else {
                 BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << plugin_key << " could not get its sandbox grants back (" << why
@@ -536,11 +559,20 @@ struct PluginHostClient::Impl
         // A spawn replaces whichever helper's grants were live (that helper, if still running,
         // is parked from now on).
         granted = nullptr;
+        const auto spawn_start = std::chrono::steady_clock::now();
         if (!spawn_host(cur->host, spec, error)) {
             error = "The plugin helper (edge-plugin-host) could not start, so the plugin did not run: " + error;
             return false;
         }
         granted = cur;
+        {
+            const long long spawn_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - spawn_start).count();
+            if (spawn_ms >= k_slow_helper_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << spec.plugin_key << " started in " << spawn_ms << " ms";
+            else
+                BOOST_LOG_TRIVIAL(info) << "plugin helper for " << spec.plugin_key << " started in " << spawn_ms << " ms";
+        }
         // A new helper is a new session of the plugin: a No given to the last one is asked again.
         plugin_net::PromptGate::instance().forget(spec.plugin_key);
         g_spawn_count.fetch_add(1, std::memory_order_relaxed);
@@ -653,12 +685,21 @@ struct PluginHostClient::Impl
         attach_plugin_identity(msg, plugin_key);
         const std::uint64_t id         = msg["id"].get<std::uint64_t>();
         const int           timeout_ms = g_execute_timeout_ms.load();
+        const auto          load_start = std::chrono::steady_clock::now();
         if (!cur->host.channel.write_json(msg, timeout_ms, error)) {
             reset_child_locked();
             return false;
         }
         nlohmann::json reply;
-        if (!pump_until_result(plugin_key, std::string(), id, timeout_ms, reply, error, k_type_load_ok, /*during_load=*/true)) {
+        const bool     loaded = pump_until_result(plugin_key, std::string(), id, timeout_ms, reply, error, k_type_load_ok, /*during_load=*/true);
+        {
+            const long long load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - load_start).count();
+            if (load_ms >= k_slow_helper_step_ms)
+                BOOST_LOG_TRIVIAL(warning) << "plugin helper for " << plugin_key << ": plugin imported in " << load_ms << " ms";
+            else
+                BOOST_LOG_TRIVIAL(info) << "plugin helper for " << plugin_key << ": plugin imported in " << load_ms << " ms";
+        }
+        if (!loaded) {
             if (error.empty())
                 error = "plugin host load failed";
             PluginHostUi::finish_hosted_load(plugin_key, false, false);

@@ -11,6 +11,7 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/host/PluginHostUi.hpp>
+#include <slic3r/plugin/host/PluginPages.hpp>
 #include <slic3r/plugin/ipc/PluginHostClient.hpp>
 #include <slic3r/plugin/ipc/PluginHostProcess.hpp>
 #include <slic3r/plugin/ipc/PluginHostRpc.hpp>
@@ -18,7 +19,13 @@
 
 #include <boost/filesystem.hpp>
 
+#include <boost/log/trivial.hpp>
+
 #include <chrono>
+#include <functional>
+#include <map>
+#include <memory>
+#include <vector>
 #include <condition_variable>
 #include <fstream>
 #include <mutex>
@@ -386,4 +393,108 @@ TEST_CASE("UI bridge: a helper with a window open is parked, not stopped, when a
     CHECK(field(b3, "runs") == "3");
     manager.unload_plugin("UiParked_A");
     manager.unload_plugin("UiParked_B");
+}
+
+namespace {
+struct ScopedPageView
+{
+    int token = 0;
+    explicit ScopedPageView(const std::string& plugin_key)
+    {
+        PluginCapabilityId id;
+        id.type       = PluginCapabilityType::Pages;
+        id.name       = "Tab";
+        id.plugin_key = plugin_key;
+        token         = plugin_pages::register_view(id, plugin_pages::PageViewCallbacks{});
+    }
+    void close()
+    {
+        if (token != 0)
+            plugin_pages::unregister_view(token);
+        token = 0;
+    }
+    ~ScopedPageView() { close(); }
+};
+
+long long timed_ms(const std::function<void()>& fn)
+{
+    const auto start = std::chrono::steady_clock::now();
+    fn();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+}
+} // namespace
+
+TEST_CASE("UI bridge: a plugin with an open page tab keeps its helper warm; a closed tab makes it evictable again",
+          "[PluginUiBridge][PluginIpc][Python][spawn]")
+{
+    // Owner decision 2026-12-03 (preset writes felt slow): a plugin whose page tab is open is never
+    // stopped for another plugin (four tabs here, one more than the parked cap), lifecycle-only
+    // plugins included, so a click on its page does not start and import it again.
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-ui-tabwarm");
+    const std::vector<std::string> tabs = {"UiTab_1", "UiTab_2", "UiTab_3", "UiTab_4"};
+    for (const std::string& key : tabs)
+        write_plugin(data_dir_guard, key, parked_plugin_source(key, "TabProbe"));
+    write_plugin(data_dir_guard, "UiTab_Other", parked_plugin_source("UiTab Other", "OtherProbe"));
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    for (const std::string& key : tabs)
+        REQUIRE(load_and_wait(manager, key, error));
+    REQUIRE(load_and_wait(manager, "UiTab_Other", error));
+    const std::string& first = tabs.front();
+
+    // Before (no tab open): another plugin's run stops the first one's helper; its next call starts
+    // and imports it again.
+    run_probe(manager, first, "TabProbe");
+    run_probe(manager, "UiTab_Other", "OtherProbe");
+    std::string     cold_msg;
+    const long long cold_ms = timed_ms([&] { cold_msg = run_probe(manager, first, "TabProbe").result.message; });
+    CHECK(field(cold_msg, "runs") == "1");
+
+    // After: with their tabs open, every tab plugin keeps its helper and Python state across the
+    // others' runs.
+    std::vector<std::unique_ptr<ScopedPageView>> views;
+    std::map<std::string, std::string>           pid, write;
+    for (const std::string& key : tabs) {
+        views.push_back(std::make_unique<ScopedPageView>(key));
+        const std::string msg = run_probe(manager, key, "TabProbe").result.message;
+        pid[key]              = field(msg, "pid");
+        write[key]            = field(msg, "write");
+    }
+    PluginHostClient::reset_spawn_count_for_testing();
+    run_probe(manager, "UiTab_Other", "OtherProbe");
+    std::string     warm_msg;
+    const long long warm_ms = timed_ms([&] { warm_msg = run_probe(manager, first, "TabProbe").result.message; });
+    CHECK(field(warm_msg, "pid") == pid[first]);
+    CHECK(field(warm_msg, "write") == write[first]); // its folder grants came back
+    for (const std::string& key : tabs) {
+        run_probe(manager, "UiTab_Other", "OtherProbe");
+        const std::string msg = run_probe(manager, key, "TabProbe").result.message;
+        CHECK(field(msg, "pid") == pid[key]);
+    }
+    CHECK(PluginHostClient::spawn_count() <= 1); // at most the other plugin's own helper
+    run_probe(manager, first, "TabProbe");
+    const long long   same_ms = timed_ms([&] { run_probe(manager, first, "TabProbe"); });
+    BOOST_LOG_TRIVIAL(warning) << "tab helper timing: call after eviction " << cold_ms << " ms, after another plugin ran (tab open) "
+                               << warm_ms << " ms, repeat call " << same_ms << " ms";
+    CHECK(warm_ms < cold_ms);
+
+    // Closed tabs: back to normal eviction (one plain helper at a time).
+    for (auto& view : views)
+        view->close();
+    run_probe(manager, "UiTab_Other", "OtherProbe");
+    const std::string after_close = run_probe(manager, first, "TabProbe").result.message;
+    CHECK(field(after_close, "pid") != pid[first]);
+    CHECK(field(after_close, "runs") == "1");
+
+    for (const std::string& key : tabs)
+        manager.unload_plugin(key);
+    manager.unload_plugin("UiTab_Other");
 }
