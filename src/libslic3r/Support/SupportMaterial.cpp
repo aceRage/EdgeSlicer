@@ -350,7 +350,7 @@ PrintObjectSupportMaterial::PrintObjectSupportMaterial(const PrintObject *object
     // nothing reads it, because every group-aware branch is guarded on m_groups.size() > 1.
     m_group_params.reserve(m_groups.size());
     for (const PrintObject::SupportGroup &group : m_groups)
-        m_group_params.emplace_back(support_group_parameters(*object, group));
+        m_group_params.emplace_back(*object, group.config);
 }
 
 // Using the std::deque as an allocator.

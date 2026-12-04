@@ -25,6 +25,8 @@
 namespace Slic3r {
 
 class DynamicPrintConfig;
+class Model;
+class ModelVolume;
 
 // Bumped only when the on-disk shape changes incompatibly. Readers accept anything <= this.
 static constexpr int SUPPORT_SET_VERSION = 1;
@@ -96,6 +98,13 @@ std::string support_set_interface_filament_type(const DynamicPrintConfig &full_c
 // Replace every character outside [A-Za-z0-9 _.-] with '_' and trim. Never returns an empty
 // string. The result is a file *stem*, without the .json suffix.
 std::string sanitize_support_set_filename(const std::string &name);
+
+// Every volume of `model` in the support group that references the set `set_name` (a group references
+// the set of the same name): the parts and plain modifiers whose support_group label is exactly
+// `set_name`, in object then volume order. What "Apply to Groups" in the set editor re-applies the
+// edited set to. Enforcers, blockers and negative volumes never carry a group.
+std::vector<ModelVolume*> support_set_group_volumes(const Model &model, const std::string &set_name);
+
 
 // JSON round trip. `dropped` collects keys that were skipped because they are not in
 // support_set_keys() - a file carrying them still loads.

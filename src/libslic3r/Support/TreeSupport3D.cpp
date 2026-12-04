@@ -3627,7 +3627,7 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
         if (! group_claims.empty()) {
             group_params.reserve(support_groups.size());
             for (const PrintObject::SupportGroup &group : support_groups) {
-                group_params.emplace_back(support_group_parameters(print_object, group));
+                group_params.emplace_back(print_object, group.config);
                 // with_sheath follows the shared parameters: it is a BASE property of a tree, not
                 // an interface one, and the base geometry is shared (R4.3).
                 group_params.back().with_sheath = true;

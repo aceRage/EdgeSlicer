@@ -13,6 +13,8 @@
 
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SupportSet.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
 
 using namespace Slic3r;
@@ -648,4 +650,35 @@ SCENARIO("Support set: the on-disk store", "[SupportSet]")
     set_data_dir(saved_data_dir);
     boost::system::error_code ec;
     boost::filesystem::remove_all(scratch, ec);
+}
+
+// "Apply to Groups" in the set editor (owner decision for #1337): Save re-applies the set to every
+// group that references it - the parts and labelled modifiers whose label is the set's name, in
+// every object - and to nothing else.
+TEST_CASE("support_set_group_volumes finds every part and modifier labelled with the set", "[SupportSet]")
+{
+    Model model;
+    auto label = [](ModelVolume *v, const char *name) { v->config.set_key_value("support_group", new ConfigOptionString(name)); };
+    ModelObject *a = model.add_object();
+    ModelVolume *a_part      = a->add_volume(make_cube(10., 10., 10.));
+    ModelVolume *a_other     = a->add_volume(make_cube(10., 10., 10.));
+    ModelVolume *a_modifier  = a->add_volume(make_cube(5., 5., 5.));
+    a_modifier->set_type(ModelVolumeType::PARAMETER_MODIFIER);
+    ModelVolume *a_enforcer  = a->add_volume(make_cube(5., 5., 5.));
+    a_enforcer->set_type(ModelVolumeType::SUPPORT_ENFORCER);
+    ModelObject *b = model.add_object();
+    ModelVolume *b_part      = b->add_volume(make_cube(10., 10., 10.));
+    ModelVolume *b_unlabelled = b->add_volume(make_cube(10., 10., 10.));
+    label(a_part, "PETG Interface");
+    label(a_other, "PETG");
+    label(a_modifier, "PETG Interface");
+    label(a_enforcer, "PETG Interface");
+    label(b_part, "PETG Interface");
+
+    const std::vector<ModelVolume*> got = support_set_group_volumes(model, "PETG Interface");
+    CHECK(got == std::vector<ModelVolume*>{ a_part, a_modifier, b_part });
+    CHECK(support_set_group_volumes(model, "PETG") == std::vector<ModelVolume*>{ a_other });
+    CHECK(support_set_group_volumes(model, "").empty());
+    CHECK(support_set_group_volumes(model, "petg interface").empty());
+    (void) b_unlabelled;
 }

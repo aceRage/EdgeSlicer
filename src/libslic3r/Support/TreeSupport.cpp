@@ -2036,7 +2036,7 @@ void TreeSupport::generate()
         group_context.object_layer_zs = object_layer_print_zs(*m_object);
         group_context.params.reserve(group_context.groups.size());
         for (const PrintObject::SupportGroup &group : group_context.groups)
-            group_context.params.emplace_back(support_group_parameters(*m_object, group));
+            group_context.params.emplace_back(*m_object, group.config);
         // Modifier support groups, D5: settle the slivers once, on the roofs and floors
         // draw_circles() made, before generate_toolpaths() splits them layer by layer. Top roof
         // first, so the layers under it read the same answer. A no-op without a labelled modifier.

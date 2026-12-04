@@ -2147,8 +2147,9 @@ TEST_CASE("Modifier support groups: notices for supports off, the object-wide ga
 // Owner hand test of #1337 (copy modgrp3): a PETG-interface modifier group over PLA base support
 // printed the right number of interface layers, but the bottom one of the stack in PLA. That was
 // the BBS adhesion layer (SupportParameters: with an interface filament other than the base one,
-// the lowest configured interface layer becomes a base interface on the base filament). A labelled
-// group drops it, so every interface layer it asks for prints with its own interface filament.
+// the lowest configured interface layer becomes a base interface on the base filament). The owner's
+// decision: that rule (and Orca's soluble twin) is gone everywhere, for groups and object-wide alike, so
+// every interface layer a group or object asks for prints with its interface filament.
 namespace {
 
 // The support layers between z_lo and z_hi that carry interface on 0-based extruder `extruder` in
@@ -2244,12 +2245,12 @@ TEST_CASE("Modifier support groups: every bottom interface layer of a group prin
     CHECK(layers_with_group_interface(object, 1u, 8., 10.) == 3);
 }
 
-TEST_CASE("Support groups: the object-wide interface filament keeps the BBS adhesion layer",
+TEST_CASE("SupportMaterial: an object-wide interface filament prints every interface layer, no adhesion layer",
           "[SupportMaterial][support_groups]")
 {
-    // Control for the two cases above: the same counter on an object-wide PETG interface with no
-    // group sees one layer fewer, because the bottom one of the stack is the base-filament adhesion
-    // layer (erSupportMaterial, not interface). Only labelled groups drop it.
+    // The object-wide twin of the cases above (owner decision on #1337): with a PETG interface over
+    // PLA base support and no group, all three configured interface layers are interface, none of
+    // them the Bambu base-filament adhesion layer. Upstream counts 2 here.
     DynamicPrintConfig config = pla_petg_config(group_fixture_config());
     config.set_deserialize_strict({
         { "support_interface_filament",   "2" },
@@ -2260,5 +2261,5 @@ TEST_CASE("Support groups: the object-wide interface filament keeps the BBS adhe
     make_floating_two_part_print(print, model, config, nullptr);
     const PrintObject &object = *print.objects().front();
     REQUIRE(object.support_groups().size() <= 1);
-    CHECK(layers_with_fills_interface(object, 8., 10.) == 2);
+    CHECK(layers_with_fills_interface(object, 8., 10.) == 3);
 }
