@@ -237,7 +237,8 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
     if (a.plugin_key != b.plugin_key || a.python_home != b.python_home || a.plugin_root != b.plugin_root || a.write_root != b.write_root ||
         a.data_dir != b.data_dir || a.allow_network != b.allow_network || a.allow_lan != b.allow_lan ||
         a.allow_localhost != b.allow_localhost || a.allow_exec != b.allow_exec ||
-        a.dev_seatbelt_probe != b.dev_seatbelt_probe)
+        a.dev_seatbelt_probe != b.dev_seatbelt_probe || a.shared_runtime_paths != b.shared_runtime_paths ||
+        a.shared_runtime_withdrawn != b.shared_runtime_withdrawn)
         return false;
     if (a.extra_paths.size() != b.extra_paths.size())
         return false;
@@ -652,7 +653,23 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
             add_unique_path(spec.extra_paths, path, true, true, true);
         }
     }
+    // Shared runtime trees (python, the helper folder, shared packages, resources): read-only for
+    // every plugin. Only those the narrowing kept whole count; one it dropped or split is withdrawn.
+    std::vector<std::string> shared_candidates;
+    for (const std::string& path : {helper_dir.string(), packages, resources})
+        if (!path.empty() && path_exists(path))
+            shared_candidates.push_back(path);
     narrow_with_cache(spec, descriptor);
+    if (!spec.python_home.empty() && !PluginAuditManager::grant_reaches_secret_store(spec.python_home))
+        spec.shared_runtime_paths.push_back(spec.python_home);
+    for (const std::string& path : shared_candidates) {
+        const auto kept = std::find_if(spec.extra_paths.begin(), spec.extra_paths.end(),
+                                       [&](const SandboxPath& p) { return p.path == path && !p.write; });
+        if (kept != spec.extra_paths.end())
+            spec.shared_runtime_paths.push_back(path);
+        else
+            spec.shared_runtime_withdrawn.push_back(path);
+    }
     return spec;
 }
 
