@@ -2214,6 +2214,9 @@ TEST_CASE("Modifier support groups: every top interface layer of a group prints 
     for (const char *style : { "normal", "organic", "tree_slim", "tree_hybrid" }) {
         DYNAMIC_SECTION("style " << style) {
             DynamicPrintConfig config = pla_petg_config(std::string(style) == "normal" ? group_fixture_config() : tree_fixture_config(style));
+            // Object-wide 3 as well: a classic tree (tree_slim, tree_hybrid) takes the interface layer
+            // COUNT object-wide (its own notice says so), so only the filament is the group's there.
+            config.set_deserialize_strict({ { "support_interface_top_layers", "3" } });
             Slic3r::Print print;
             Slic3r::Model model;
             make_floating_two_part_print(print, model, config, [](ModelObject &object) { add_petg_modifier(object, 8., 12.); });
