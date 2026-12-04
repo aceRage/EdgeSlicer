@@ -649,11 +649,19 @@ TEST_CASE("Support anchors: a floating point narrower than the tip gets one tine
     REQUIRE(anchors::auto_site_kind(po) == anchors::SiteKind::Floating);
     const Layer *first = first_printing_layer(po);
     REQUIRE(first != nullptr);
+    const Point tip = get_extents(first->lslices).center();
+    // One tine, under the point (the wider layers above have no candidates: each adds a ring narrower than the tip).
+    const anchors::AnchorPlan plan = anchors::plan_support_anchors(po);
+    REQUIRE(plan.tines.size() == 1);
+    CHECK((plan.tines.front().point - tip).cast<double>().norm() <= scaled<double>(0.5));
+    // It is printed: a dot under the point on the gap layer (which also carries the generator's interface under the
+    // cone's wider layers).
     const SupportLayer *gap = support_layer_at_z(po, first->bottom_z());
     REQUIRE(gap != nullptr);
-    const Points dots = dot_centres(*gap);
-    REQUIRE(dots.size() == 1);
-    CHECK((dots.front() - get_extents(first->lslices).center()).cast<double>().norm() <= scaled<double>(0.5));
+    bool dot_under = false;
+    for (const Point &d : dot_centres(*gap))
+        dot_under |= (d - tip).cast<double>().norm() <= scaled<double>(0.5);
+    CHECK(dot_under);
 }
 
 TEST_CASE("Support anchors: the gap rounds up to whole layers", "[SupportMaterial][SupportAnchors][slow]")
