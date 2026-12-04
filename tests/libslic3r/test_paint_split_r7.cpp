@@ -565,11 +565,12 @@ TEST_CASE("Paint split R7: an axis is pushed into the part, a band is cut as pat
                 comp = c;
         const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(mesh, r, { comp }, r7_projected());
         REQUIRE(m.ok());
-        CHECK(m.returned_components == 0);
-        // The piece is the badge's alone, and the blob went untouched to the body.
+        // The piece is the badge's alone, and the blob went whole to the body (the booleans may leave hairline slivers
+        // along the blob, which the keep-connected rule returns to the body).
         const PaintSplitMultiPieces alone = paint_split_assign_nearest_multi(b.mesh, b.region, { 0 }, r7_projected());
         REQUIRE(alone.ok());
         CHECK_THAT(m.piece_volume[0], WithinRel(alone.piece_volume[0], 1e-3));
+        CHECK_THAT(m.body_volume + m.loose_volume, WithinRel(alone.body_volume + alone.loose_volume + its_volume(blob), 1e-4));
         CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
     }
 }
