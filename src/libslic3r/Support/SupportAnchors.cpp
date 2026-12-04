@@ -401,8 +401,23 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
             ExPolygons    clr = offset_ex(layers[m]->lslices, xy_clear);
             expolygons_append(clr, cov.at(m));
             ExPolygons slab = diff_ex(ExPolygons{ ExPolygon(c) }, clr);
-            if (m == *t && area(slab) < ANCHOR_TIP_MIN_SHARE * c.area())
-                return std::nullopt;
+            if (m == *t && area(slab) < ANCHOR_TIP_MIN_SHARE * c.area()) {
+                // A floating island narrower than the tip (a cone or horn point): the support under the wider layers
+                // above may reach round it, leaving only its XY clearance hole free under the point. That hole is the
+                // tine; anywhere else a cut tip is dropped.
+                bool narrow = false;
+                if (plan.kind == SiteKind::Floating && base == first)
+                    for (const ExPolygon &e : layers[base]->lslices)
+                        narrow |= e.contains(p) && e.area() < c.area();
+                ExPolygons keep;
+                if (narrow)
+                    for (ExPolygon &e : slab)
+                        if (e.contains(p))
+                            keep.push_back(std::move(e));
+                if (keep.empty())
+                    return std::nullopt;
+                slab = std::move(keep);
+            }
             // A lower slab's piece cut to a sliver by the clearance would get a stroke reaching past it: drop pieces
             // under half a tip's disc.
             if (m != *t)
