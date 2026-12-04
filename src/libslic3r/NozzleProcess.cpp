@@ -10,6 +10,7 @@
 #include "ToolSlots.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <memory>
@@ -1994,7 +1995,7 @@ struct RegionRoleFilaments
         // Ironing: its own filament, else the top surface's (the surface it irons in every mode but "All solid layers").
         ironing = c.ironing_filament.value > 0 ? c.ironing_filament.value : top;
     }
-    std::initializer_list<int> all() const { return { wall, sparse, solid, top, bottom, ironing }; }
+    std::array<int, 6> all() const { return { wall, sparse, solid, top, bottom, ironing }; }
     int of(RegionRole role) const
     {
         return role == RegionRole::Wall          ? wall :
