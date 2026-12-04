@@ -440,7 +440,7 @@ TEST_CASE("UI bridge: a plugin with an open page tab keeps its helper warm; a cl
     ScopedDataDir data_dir_guard("plugin-ui-tabwarm");
     const std::vector<std::string> tabs = {"UiTab_1", "UiTab_2", "UiTab_3", "UiTab_4"};
     for (const std::string& key : tabs)
-        write_plugin(data_dir_guard, key, parked_plugin_source(key, "TabProbe"));
+        write_plugin(data_dir_guard, key, parked_plugin_source(key, key + "Probe"));
     write_plugin(data_dir_guard, "UiTab_Other", parked_plugin_source("UiTab Other", "OtherProbe"));
     PluginManager& manager = PluginManager::instance();
     manager.discover_plugins(/*async=*/false, /*clear=*/true);
@@ -452,10 +452,10 @@ TEST_CASE("UI bridge: a plugin with an open page tab keeps its helper warm; a cl
 
     // Before (no tab open): another plugin's run stops the first one's helper; its next call starts
     // and imports it again.
-    run_probe(manager, first, "TabProbe");
+    run_probe(manager, first, first + "Probe");
     run_probe(manager, "UiTab_Other", "OtherProbe");
     std::string     cold_msg;
-    const long long cold_ms = timed_ms([&] { cold_msg = run_probe(manager, first, "TabProbe").result.message; });
+    const long long cold_ms = timed_ms([&] { cold_msg = run_probe(manager, first, first + "Probe").result.message; });
     CHECK(field(cold_msg, "runs") == "1");
 
     // After: with their tabs open, every tab plugin keeps its helper and Python state across the
@@ -464,24 +464,24 @@ TEST_CASE("UI bridge: a plugin with an open page tab keeps its helper warm; a cl
     std::map<std::string, std::string>           pid, write;
     for (const std::string& key : tabs) {
         views.push_back(std::make_unique<ScopedPageView>(key));
-        const std::string msg = run_probe(manager, key, "TabProbe").result.message;
+        const std::string msg = run_probe(manager, key, key + "Probe").result.message;
         pid[key]              = field(msg, "pid");
         write[key]            = field(msg, "write");
     }
     PluginHostClient::reset_spawn_count_for_testing();
     run_probe(manager, "UiTab_Other", "OtherProbe");
     std::string     warm_msg;
-    const long long warm_ms = timed_ms([&] { warm_msg = run_probe(manager, first, "TabProbe").result.message; });
+    const long long warm_ms = timed_ms([&] { warm_msg = run_probe(manager, first, first + "Probe").result.message; });
     CHECK(field(warm_msg, "pid") == pid[first]);
     CHECK(field(warm_msg, "write") == write[first]); // its folder grants came back
     for (const std::string& key : tabs) {
         run_probe(manager, "UiTab_Other", "OtherProbe");
-        const std::string msg = run_probe(manager, key, "TabProbe").result.message;
+        const std::string msg = run_probe(manager, key, key + "Probe").result.message;
         CHECK(field(msg, "pid") == pid[key]);
     }
     CHECK(PluginHostClient::spawn_count() <= 1); // at most the other plugin's own helper
-    run_probe(manager, first, "TabProbe");
-    const long long   same_ms = timed_ms([&] { run_probe(manager, first, "TabProbe"); });
+    run_probe(manager, first, first + "Probe");
+    const long long   same_ms = timed_ms([&] { run_probe(manager, first, first + "Probe"); });
     BOOST_LOG_TRIVIAL(warning) << "tab helper timing: call after eviction " << cold_ms << " ms, after another plugin ran (tab open) "
                                << warm_ms << " ms, repeat call " << same_ms << " ms";
     CHECK(warm_ms < cold_ms);
@@ -490,7 +490,7 @@ TEST_CASE("UI bridge: a plugin with an open page tab keeps its helper warm; a cl
     for (auto& view : views)
         view->close();
     run_probe(manager, "UiTab_Other", "OtherProbe");
-    const std::string after_close = run_probe(manager, first, "TabProbe").result.message;
+    const std::string after_close = run_probe(manager, first, first + "Probe").result.message;
     CHECK(field(after_close, "pid") != pid[first]);
     CHECK(field(after_close, "runs") == "1");
 

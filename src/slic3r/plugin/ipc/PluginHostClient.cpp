@@ -264,6 +264,20 @@ struct PluginHostClient::Impl
         return slot.host.valid() && plugin_pages::view_count(key) > 0;
     }
 
+    // make_sandbox_spec reads the plugin's grants and narrows them around the secret stores; it
+    // runs for every job, so its time is logged (owner 2026-12-03: preset writes felt slow).
+    static SandboxSpec timed_sandbox_spec(const std::string& plugin_key, const std::string& write_root)
+    {
+        const auto        start = std::chrono::steady_clock::now();
+        SandboxSpec       spec  = make_sandbox_spec(plugin_key, write_root);
+        const long long   ms    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= k_slow_helper_step_ms)
+            BOOST_LOG_TRIVIAL(warning) << "plugin " << plugin_key << ": sandbox spec took " << ms << " ms";
+        else
+            BOOST_LOG_TRIVIAL(debug) << "plugin " << plugin_key << ": sandbox spec took " << ms << " ms";
+        return spec;
+    }
+
     bool select_slot_locked(const std::string& plugin_key, bool background = false, bool evict = true)
     {
         auto it = slots.find(plugin_key);
@@ -1117,7 +1131,7 @@ struct PluginHostClient::Impl
                                     << " lifecycle event(s) not delivered: another plugin's window is open in the plugin helper";
             return;
         }
-        const SandboxSpec            spec       = make_sandbox_spec(job.plugin_key, std::string());
+        const SandboxSpec            spec       = timed_sandbox_spec(job.plugin_key, std::string());
         const int                    timeout_ms = g_event_timeout_ms.load(std::memory_order_acquire);
         std::string                  error;
         for (int attempt = 0; attempt < 2; ++attempt) {
@@ -1237,7 +1251,7 @@ struct PluginHostClient::Impl
                 // A page tab outlives its plugin's helper: start one (and import the plugin) when
                 // there is none. The person is using the plugin (its tab was opened), so its first
                 // use may ask the local network / this computer questions, as a script run does.
-                const SandboxSpec spec = make_sandbox_spec(job.plugin_key, std::string());
+                const SandboxSpec spec = timed_sandbox_spec(job.plugin_key, std::string());
                 if (!ensure_started_locked(io, spec, error) || !load_plugin_locked(job.plugin_key, error)) {
                     BOOST_LOG_TRIVIAL(warning) << "plugin " << job.plugin_key << ": " << page_events.size()
                                                << " page message(s) not delivered: " << error;
@@ -1321,7 +1335,7 @@ struct PluginHostClient::Impl
         } catch (...) {}
         std::unique_lock<std::mutex> io(io_mutex);
         select_slot_locked(job.plugin_key);
-        const SandboxSpec            spec = make_sandbox_spec(job.plugin_key, job.write_root);
+        const SandboxSpec            spec = timed_sandbox_spec(job.plugin_key, job.write_root);
         if (job.kind == Job::Kind::Load) {
             std::vector<HostedCapabilityInfo> capabilities;
             if (!ensure_started_locked(io, spec, error) || !load_plugin_locked(job.plugin_key, error, &capabilities)) {
