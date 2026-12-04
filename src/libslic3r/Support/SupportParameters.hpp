@@ -31,38 +31,19 @@ struct SupportParameters {
 
         this->zero_gap_interface_top = slicing_params.zero_gap_interface_top;
         this->zero_gap_interface_bottom = slicing_params.zero_gap_interface_bottom;
-        const bool soluble_interface_non_soluble_base =
-            // Interface extruder soluble.
-            object_config.support_interface_filament.value > 0 && print_config.filament_soluble.get_at(object_config.support_interface_filament.value - 1) &&
-            // Base extruder: Either "print with active extruder" not soluble.
-            (object_config.support_filament.value == 0 || ! print_config.filament_soluble.get_at(object_config.support_filament.value - 1));
-        const bool non_soluble_base_top = this->zero_gap_interface_top && soluble_interface_non_soluble_base;
-        const bool non_soluble_base_bottom = this->zero_gap_interface_bottom && soluble_interface_non_soluble_base;
 
 	    {
 	        this->num_top_interface_layers    = std::max(0, object_config.support_interface_top_layers.value);
 	        this->num_bottom_interface_layers = std::max(0, number_of_support_interface_bottom_layers(object_config));
 	        this->has_top_contacts              = num_top_interface_layers    > 0;
 	        this->has_bottom_contacts           = num_bottom_interface_layers > 0;
-            // BBS: if support interface and support base do not use the same filament, add a base layer to improve their adhesion
-            // Note: support materials (such as Supp.W) can't be used as support base now, so support interface and base are still using different filaments even if
-            // support_filament==0
-            bool different_support_interface_filament = object_config.support_interface_filament != 0 &&
-                                                       object_config.support_interface_filament != object_config.support_filament;
- 
-            if (non_soluble_base_top) { // ORCA: Try to support soluble dense interfaces with non-soluble dense interfaces.
-                this->num_top_base_interface_layers = size_t(std::min(int(num_top_interface_layers) / 2, 2));
-            } else {
-                // Keep at least one configured layer on the interface filament.
-                this->num_top_base_interface_layers = different_support_interface_filament && num_top_interface_layers > 1 ? 1 : 0;
-            }
-
-            if (non_soluble_base_bottom) { // ORCA: Try to support soluble dense interfaces with non-soluble dense interfaces.
-                this->num_bottom_base_interface_layers = size_t(std::min(int(num_bottom_interface_layers) / 2, 2));
-            } else {
-                // Keep at least one configured layer on the interface filament.
-                this->num_bottom_base_interface_layers = different_support_interface_filament && num_bottom_interface_layers > 1 ? 1 : 0;
-            }
+            // EdgeSlicer, owner decision on #1337 (deliberate change vs Bambu Studio / Orca): every configured
+            // interface layer prints with the interface filament. Upstream turned the lowest one (or, for a
+            // soluble interface on a 0 mm gap, up to two) into a dense "base interface" layer on the BASE
+            // filament - for PETG on PLA support that printed the bottom of the PETG stack in PLA. Both rules
+            // fed these two counts, so both are gone (the base-interface code paths stay, now unused at 0).
+            this->num_top_base_interface_layers    = 0;
+            this->num_bottom_base_interface_layers = 0;
 	    }
         this->first_layer_flow = Slic3r::support_material_1st_layer_flow(&object, object_config, float(slicing_params.first_print_layer_height));
         this->support_material_flow = Slic3r::support_material_flow(&object, object_config, float(slicing_params.layer_height));

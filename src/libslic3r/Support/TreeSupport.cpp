@@ -2037,6 +2037,22 @@ void TreeSupport::generate()
         group_context.params.reserve(group_context.groups.size());
         for (const PrintObject::SupportGroup &group : group_context.groups)
             group_context.params.emplace_back(*m_object, group.config);
+        // Modifier support groups, D5: settle the slivers once, on the roofs and floors
+        // draw_circles() made, before generate_toolpaths() splits them layer by layer. Top roof
+        // first, so the layers under it read the same answer. A no-op without a labelled modifier.
+        if (support_groups_have_modifier_claims(group_context.groups)) {
+            std::vector<SupportGroupSurface> surfaces;
+            for (const SupportLayer *ts_layer : m_object->support_layers()) {
+                if (! ts_layer->roof_areas.empty())
+                    surfaces.push_back({ support_group_object_layer_index_at(ts_layer->print_z, group_context.object_layer_zs, true),
+                                         to_polygons(ts_layer->roof_areas), true });
+                if (! ts_layer->floor_areas.empty())
+                    surfaces.push_back({ support_group_object_layer_index_at(ts_layer->print_z, group_context.object_layer_zs, false),
+                                         to_polygons(ts_layer->floor_areas), false });
+            }
+            m_object->set_support_group_modifiers_with_interface(
+                support_group_resolve_slivers(*m_object, group_context.groups, group_context.claims, m_support_params, std::move(surfaces)));
+        }
     }
     generate_toolpaths(group_context.active() ? &group_context : nullptr);
     profiler.stage_finish(STAGE_GENERATE_TOOLPATHS);

@@ -4903,6 +4903,22 @@ void TabPrint::on_support_set_edit()
         return;
     }
     support_set_reload_list(name);
+    // "Apply to Groups" (owner decision for #1337, ticked by default): put the saved values to work
+    // on every group that uses this set, in every object - what "Re-apply set" in the Support groups
+    // window does for one group, under one undo snapshot, and assign_support_group() re-slices.
+    if (dlg.apply_to_groups() && wxGetApp().plater() != nullptr) {
+        const std::vector<ModelVolume*> volumes = support_set_group_volumes(wxGetApp().plater()->model(), name);
+        if (!volumes.empty()) {
+            std::string warning;
+            const DynamicPrintConfig values = support_set_values_by_name(name, &warning);
+            assign_support_group(volumes, name, &values, "Support set applied to groups");
+            if (!warning.empty())
+                MessageDialog(this, from_u8(warning), _L("Edit support set"), wxICON_INFORMATION | wxOK).ShowModal();
+            support_set_set_note(format_wxstr(_L("Saved changes to \"%1%\" and applied them to the groups that use it."),
+                                              from_u8(name)), false);
+            return;
+        }
+    }
     // A group references its set by name and shows "(modified)" when the parts no longer match
     // the set's values; those values just changed, so an open window has to look again.
     support_groups_dialog_refresh();
