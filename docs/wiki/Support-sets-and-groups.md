@@ -76,6 +76,7 @@ Warnings appear in the Support groups window and during slicing when something w
 | Group has its own interface filament | Turns **Support Filament Matching** off for that object. |
 | Interface filament on a different nozzle, or not loaded | Called out in the UI / slice warnings. |
 | Group has its own interface filament | **Flush into support** is off for that object too. |
+| Interface filament differs from the support (base) filament | **Every** configured interface layer prints in the interface filament, for a group and object-wide alike. Bambu Studio and OrcaSlicer print the lowest one (two on a soluble 0 mm interface) in the base filament instead; EdgeSlicer does not. |
 | Labelled modifier covers no support interface (nothing supported inside it, or supports off) | Notice: the modifier's group has no effect. |
 | Modifier group asks for its own top Z distance | Notice: it uses the object's value. |
 | Group interface filament on a nozzle that cannot print the object's layer height | Notice naming the filament. |
@@ -85,6 +86,7 @@ Other limits:
 
 - Support **base** geometry is always object-wide, never per group.
 - Applying a support set is a value copy, not a live link: after Apply, editing the process settings does not rewrite the saved set until you save again.
+- The pop-out set editor has **Apply to Groups** above *Save*, ticked each time it opens: Save then also re-applies the set to every group (parts and labelled modifiers, in every object) named after it, as one undo step. Untick it to save the set only.
 - Projects with groups remain openable in upstream OrcaSlicer; group keys are simply ignored there.
 
 ## Related
