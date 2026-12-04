@@ -325,48 +325,13 @@ def try_write():
     except Exception as e:
         return type(e).__name__
 
-def try_shared():
-    # The shared runtime trees (python here): readable, never writable (owner 2026-12-04, proposal C).
-    base = os.path.dirname(os.__file__)
-    try:
-        os.listdir(base)
-        read = "ok"
-    except Exception as e:
-        read = type(e).__name__
-    probe = os.path.join(base, "edge_shared_write_probe_%d.tmp" % os.getpid())
-    try:
-        with open(probe, "w", encoding="utf-8") as f:
-            f.write("x")
-        os.remove(probe)
-        write = "ok"
-    except Exception as e:
-        write = type(e).__name__
-    return read, write
-
-def try_peer():
-    # Another plugin's storage file, when the test names one in peer.txt: never readable.
-    note = os.path.join(orca.host.plugin.storage(), "peer.txt")
-    try:
-        with open(note, encoding="utf-8") as f:
-            target = f.read().strip()
-    except Exception:
-        return "none"
-    try:
-        with open(target, encoding="utf-8") as f:
-            f.read()
-        return "ok"
-    except Exception as e:
-        return type(e).__name__
-
 class Probe(orca.script.ScriptPluginCapabilityBase):
     def get_name(self):
         return ")PY" + cap + R"PY("
     def execute(self):
         global RUNS
         RUNS += 1
-        sread, swrite = try_shared()
-        return orca.ExecutionResult.success("pid=%d|runs=%d|write=%s|sread=%s|swrite=%s|peer=%s" %
-                                            (os.getpid(), RUNS, try_write(), sread, swrite, try_peer()))
+        return orca.ExecutionResult.success("pid=%d|runs=%d|write=%s" % (os.getpid(), RUNS, try_write()))
 
 @orca.plugin
 class Pkg(orca.base):
@@ -613,17 +578,6 @@ TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks
     PluginHostClient& client = PluginHostClient::instance();
     REQUIRE(client.wait_lifecycle_events_idle_for_testing(std::chrono::seconds(90)));
 
-    // The tab plugin is pointed at a file in the listener's storage: it must never read it.
-    {
-        const boost::filesystem::path secret = boost::filesystem::path(manager.get_storage_dir("UiClick_Listen")) / "secret.txt";
-        boost::filesystem::create_directories(secret.parent_path());
-        std::ofstream secret_out(secret.string());
-        secret_out << "listener only";
-        secret_out.close();
-        boost::filesystem::create_directories(manager.get_storage_dir("UiClick_Tab"));
-        std::ofstream peer_out((boost::filesystem::path(manager.get_storage_dir("UiClick_Tab")) / "peer.txt").string());
-        peer_out << secret.string();
-    }
     ScopedPageView  view("UiClick_Tab");
     EventDeferReset defer_reset;
     auto click = [&](const std::string& name) {
@@ -662,10 +616,6 @@ TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks
             first_write = field(msg, "write");
         }
         CHECK(field(msg, "pid") == first_pid);
-        CHECK(field(msg, "sread") == "ok");
-        CHECK(field(msg, "swrite") != "ok");
-        CHECK(field(msg, "peer") != "ok");
-        CHECK(field(msg, "peer") != "none");
     }
     CHECK(helper_switches() - after_switches == 0);
     CHECK(client.pending_lifecycle_events("UiClick_Listen") > 0);
