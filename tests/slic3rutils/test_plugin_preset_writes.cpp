@@ -10,6 +10,7 @@
 #include "plugin_test_utils.hpp"
 
 #include <libslic3r/Preset.hpp>
+#include <atomic>
 #include <libslic3r/PrintConfig.hpp>
 
 #include <slic3r/plugin/HostedPluginImport.hpp>
@@ -63,6 +64,10 @@ struct FakePresetUi : pp::PresetUi
     bool                                     cancel_selection = false;
     int                                      binds = 0, applies = 0, notified = 0;
     std::vector<std::string>                 applied_keys;
+    // Trips to the "UI thread": every PresetUi call the core makes, except edited_config / apply
+    // made from inside validate_and_apply (the GUI does those in the same trip).
+    std::atomic<int>                         ui_trips{0};
+    std::atomic<bool>                        in_combined{false};
 
     FakePresetUi()
     {
@@ -72,10 +77,24 @@ struct FakePresetUi : pp::PresetUi
         saved                          = edited;
     }
 
-    bool window_shown() override { return shown; }
+    bool window_shown() override
+    {
+        ++ui_trips;
+        return shown;
+    }
+
+    pp::ApplyResult validate_and_apply(pp::ApplyRequest& request, const Validator& validate) override
+    {
+        ++ui_trips;
+        in_combined = true;
+        pp::ApplyResult r = pp::PresetUi::validate_and_apply(request, validate);
+        in_combined = false;
+        return r;
+    }
 
     pp::WriteAnswer ask(const pp::WriteQuestion& q) override
     {
+        ++ui_trips;
         std::lock_guard<std::mutex> lock(mutex);
         ++asked;
         questions.push_back(q);
@@ -84,6 +103,7 @@ struct FakePresetUi : pp::PresetUi
 
     pp::BindResult bind(const pp::BindRequest& r) override
     {
+        ++ui_trips;
         std::lock_guard<std::mutex> lock(mutex);
         ++binds;
         pp::BindResult out;
@@ -119,6 +139,8 @@ struct FakePresetUi : pp::PresetUi
 
     bool edited_config(const pp::ApplyRequest& t, DynamicPrintConfig& out, std::string& error) override
     {
+        if (!in_combined)
+            ++ui_trips;
         std::lock_guard<std::mutex> lock(mutex);
         if (edited_name[t.category] != t.target_name) {
             error = "the edited preset is now \"" + edited_name[t.category] + "\"; nothing was applied";
@@ -134,6 +156,8 @@ struct FakePresetUi : pp::PresetUi
 
     pp::ApplyResult apply(const pp::ApplyRequest& r) override
     {
+        if (!in_combined)
+            ++ui_trips;
         std::lock_guard<std::mutex> lock(mutex);
         pp::ApplyResult out;
         ++applies;
@@ -321,6 +345,37 @@ TEST_CASE("Preset writes: a commit is all or nothing and never touches the saved
     o = pp::run_preset_call(commit_call("process", "Some Other Process", {{"layer_height", "0.2"}}));
     CHECK_FALSE(o.ok);
     CHECK(fake.ui.applies == 1);
+}
+
+TEST_CASE("Preset writes: one update() is four trips to the UI thread, the commit one of them", "[PluginPresetWrites]")
+{
+    // Owner 2026-12-03: writes felt slow. A commit checks the target, validates and applies in ONE
+    // trip (validate_and_apply), never edited_config + apply as separate trips; begin_update is the
+    // window check plus the bind.
+    ScopedDataDir data_dir_guard("preset-writes-trips");
+    ScopedFakeUi  fake;
+    clear_trust();
+    std::string error;
+    REQUIRE(plugin_trust::set_network_access(plugin_trust::NetworkScope::Presets, k_plugin, "1.0", true, error));
+
+    fake.ui.ui_trips = 0;
+    pp::PresetOutcome b = pp::run_preset_call(begin_call("process"));
+    REQUIRE(b.ok);
+    CHECK(fake.ui.ui_trips == 2); // window check, bind
+    fake.ui.ui_trips = 0;
+    pp::PresetOutcome c = pp::run_preset_call(commit_call("process", b.value.value("target_name", std::string()), {{"layer_height", "0.16"}}));
+    REQUIRE(c.ok);
+    CHECK(fake.ui.ui_trips == 2); // window check, validate_and_apply
+    CHECK(fake.ui.applies == 1);
+
+    // An invalid batch is a ValueError from the same single trip, and nothing is applied.
+    fake.ui.ui_trips = 0;
+    c = pp::run_preset_call(commit_call("process", b.value.value("target_name", std::string()), {{"wall_loops", "-2"}}));
+    CHECK(invalid(c));
+    CHECK(c.error.find("nothing was applied") != std::string::npos);
+    CHECK(fake.ui.ui_trips == 2);
+    CHECK(fake.ui.applies == 1);
+    clear_trust();
 }
 
 TEST_CASE("Preset writes: consent is asked first, Allow covers a while, Always is remembered per version and revocable",

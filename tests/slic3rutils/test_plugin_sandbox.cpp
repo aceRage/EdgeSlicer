@@ -22,6 +22,7 @@
 #include <slic3r/Utils/HomePluginsLogic.hpp>
 
 #include <algorithm>
+#include <boost/algorithm/string/case_conv.hpp>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -29,6 +30,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <ctime>
+#include <functional>
 #include <iterator>
 #include <mutex>
 #include <string>
@@ -3612,3 +3615,438 @@ TEST_CASE("AppContainer teardown leaves a pre-existing profile in place", "[Plug
     REQUIRE(plugin_ipc::win_appcontainer_profile_exists_for_testing(key));
 }
 #endif
+
+namespace {
+// Owner 2026-12-03 (option A): the narrowing is cached per plugin, keyed on every input.
+struct SpecCacheFixture
+{
+    ScopedDataDir    data{"plugin-sandbox-spec-cache"};
+    PluginDescriptor descriptor;
+    PluginPermissions permissions;
+    fs::path         root;
+    SpecCacheFixture()
+    {
+        plugin_ipc::set_sandbox_spec_cache_enabled_for_testing(true);
+        boost::system::error_code ec;
+        root = data.dir / "plugin_src" / "SpecCache_A";
+        fs::create_directories(root, ec);
+        std::ofstream entry((root / "plugin.py").string());
+        entry << "# probe\n";
+        descriptor.plugin_key  = "SpecCache_A";
+        descriptor.version     = "1.0";
+        descriptor.plugin_root = root.string();
+        descriptor.entry_path  = (root / "plugin.py").string();
+    }
+    ~SpecCacheFixture()
+    {
+        std::string error;
+        plugin_trust::clear_localhost_access(descriptor.plugin_key, error);
+        plugin_ipc::set_sandbox_spec_cache_enabled_for_testing(true);
+    }
+    plugin_ipc::SandboxSpec build(const std::string& write_root = {}) const
+    {
+        return plugin_ipc::make_sandbox_spec(descriptor, permissions, write_root);
+    }
+};
+
+std::uint64_t misses() { return plugin_ipc::sandbox_spec_cache_stats().misses; }
+std::uint64_t hits() { return plugin_ipc::sandbox_spec_cache_stats().hits; }
+} // namespace
+
+TEST_CASE("Sandbox spec cache: a hit gives exactly the spec a fresh build gives", "[PluginSandbox]")
+{
+    SpecCacheFixture f;
+    boost::system::error_code ec;
+    const fs::path user_ro = f.data.dir / "user-ro";
+    fs::create_directories(user_ro, ec);
+    f.permissions.fs_read = {user_ro.string() + "/*"};
+
+    plugin_ipc::set_sandbox_spec_cache_enabled_for_testing(false);
+    const nlohmann::json fresh = plugin_ipc::sandbox_spec_to_json(f.build());
+    plugin_ipc::set_sandbox_spec_cache_enabled_for_testing(true);
+
+    const std::uint64_t m0 = misses(), h0 = hits();
+    const nlohmann::json first = plugin_ipc::sandbox_spec_to_json(f.build());
+    CHECK(misses() == m0 + 1);
+    const nlohmann::json second = plugin_ipc::sandbox_spec_to_json(f.build());
+    CHECK(hits() == h0 + 1);
+    CHECK(first == fresh);
+    CHECK(second == fresh);
+
+    // Never shared between plugins: another plugin with the same grants builds its own.
+    PluginDescriptor other = f.descriptor;
+    other.plugin_key       = "SpecCache_B";
+    const std::uint64_t m1 = misses();
+    const plugin_ipc::SandboxSpec b = plugin_ipc::make_sandbox_spec(other, f.permissions, {});
+    CHECK(misses() == m1 + 1);
+    CHECK(b.plugin_key == "SpecCache_B");
+}
+
+TEST_CASE("Sandbox spec cache: every input change builds the spec again", "[PluginSandbox]")
+{
+    SpecCacheFixture f;
+    f.build();
+    auto rebuilt = [&](const std::function<void()>& change, const std::string& write_root = {}) {
+        f.build(write_root); // settle on the current inputs
+        change();
+        const std::uint64_t m = misses();
+        f.build(write_root);
+        return misses() == m + 1;
+    };
+    boost::system::error_code ec;
+    const fs::path extra = f.data.dir / "more";
+    fs::create_directories(extra, ec);
+
+    CHECK(rebuilt([&] { f.permissions.fs_read = {extra.string() + "/*"}; }));         // permissions
+    CHECK(rebuilt([&] { f.permissions.fs_readwrite = {extra.string() + "/*"}; }));    // write grants
+    CHECK(rebuilt([&] { f.permissions.process = {"git"}; }));                          // exec
+    CHECK(rebuilt([&] { f.descriptor.version = "1.1"; }));                             // version
+    CHECK(rebuilt([&] {                                                                // entry rewritten
+        const std::time_t t = fs::last_write_time(f.descriptor.entry_path, ec);
+        fs::last_write_time(f.descriptor.entry_path, t - 3600, ec);
+    }));
+    CHECK(rebuilt([&] { f.descriptor.plugin_root = extra.string(); }));                // plugin path
+    {
+        const std::uint64_t m = misses();
+        f.build((f.data.dir / "wr1").string());
+        f.build((f.data.dir / "wr2").string());                                        // write_root
+        CHECK(misses() == m + 2);
+    }
+    CHECK(rebuilt([&] { plugin_ipc::invalidate_sandbox_spec_cache(); }));              // install / update / remove / permission edits
+    CHECK(rebuilt([&] {                                                                // any trust.json save
+        std::string error;
+        REQUIRE(plugin_trust::set_localhost_access(f.descriptor.plugin_key, f.descriptor.version, true, error));
+    }));
+    {
+        f.build();
+        ScopedDataDir       other_data("plugin-sandbox-spec-cache-2");                 // data_dir
+        const std::uint64_t m = misses();
+        f.build();
+        CHECK(misses() == m + 1);
+    }
+}
+
+TEST_CASE("Sandbox spec cache: a trust revocation takes effect on the next call", "[PluginSandbox]")
+{
+    SpecCacheFixture f;
+    std::string      error;
+    REQUIRE(plugin_trust::set_localhost_access(f.descriptor.plugin_key, f.descriptor.version, true, error));
+    CHECK(f.build().allow_localhost);
+    CHECK(f.build().allow_localhost); // cached
+    REQUIRE(plugin_trust::clear_localhost_access(f.descriptor.plugin_key, error));
+    const std::uint64_t m = misses();
+    CHECK_FALSE(f.build().allow_localhost);
+    CHECK(misses() == m + 1);
+}
+
+TEST_CASE("Sandbox spec: read-only grants inside another read-only folder grant are found", "[PluginSandbox]")
+{
+    // Owner hand test 2026-12-04: an installed copy's python and resources folders sit inside the
+    // helper's folder; granting them on their own rewrote those trees once more on every switch.
+    const fs::path root = fs::temp_directory_path() / fs::unique_path("orca-nested-ro-%%%%-%%%%");
+    struct RemoveDir
+    {
+        fs::path p;
+        ~RemoveDir()
+        {
+            boost::system::error_code ignore;
+            fs::remove_all(p, ignore);
+        }
+    } cleanup{root};
+    const fs::path install   = root / "install";
+    const fs::path python    = install / "python";
+    const fs::path resources = install / "resources";
+    const fs::path log_dir   = install / "plugin_host";
+    const fs::path plugin    = root / "data" / "orca_plugins" / "x.py";
+    const fs::path sibling   = root / "install-other";
+    for (const fs::path& dir : {python, resources, log_dir, plugin, sibling})
+        fs::create_directories(dir);
+
+    plugin_ipc::SandboxSpec spec;
+    spec.python_home = python.string();
+    spec.plugin_root = plugin.string();
+    spec.extra_paths.push_back({install.string(), false, false});
+    spec.extra_paths.push_back({resources.string(), false, false});
+    spec.extra_paths.push_back({log_dir.string(), true, true});  // writable: never skipped
+    spec.extra_paths.push_back({sibling.string(), false, false}); // "install-other" is not inside "install"
+    auto nested = plugin_ipc::nested_readonly_grants(spec);
+    std::sort(nested.begin(), nested.end());
+    std::vector<std::string> expected = {python.string(), resources.string()};
+    std::sort(expected.begin(), expected.end());
+    CHECK(nested == expected);
+
+#ifdef _WIN32
+    // Either slash and any letter case name the same folder on Windows.
+    spec.extra_paths[1].path = boost::algorithm::to_upper_copy(resources.generic_string());
+    nested                   = plugin_ipc::nested_readonly_grants(spec);
+    CHECK(std::find(nested.begin(), nested.end(), spec.extra_paths[1].path) != nested.end());
+#endif
+
+    // An outer grant that is not an existing folder covers nothing.
+    spec.extra_paths[0].path = (root / "missing").string();
+    spec.python_home         = (root / "missing" / "python").string();
+    nested                   = plugin_ipc::nested_readonly_grants(spec);
+    CHECK(std::find(nested.begin(), nested.end(), resources.string()) == nested.end());
+}
+
+#ifdef _WIN32
+TEST_CASE("AppContainer grants a nested read-only folder through its parent's inherited ACE only",
+          "[PluginSandbox][windows][acl]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+
+    ScopedDataDir             data("plugin-sandbox-nested-ro");
+    boost::system::error_code ec;
+    const fs::path            outer = fs::temp_directory_path() / fs::unique_path("orca-nested-acl-%%%%-%%%%");
+    const fs::path            inner = outer / "python";
+    const fs::path            deep  = outer / "resources" / "profiles";
+    fs::create_directories(inner, ec);
+    fs::create_directories(deep, ec);
+    REQUIRE_FALSE(ec);
+    struct RemoveDir
+    {
+        fs::path p;
+        ~RemoveDir()
+        {
+            boost::system::error_code ignore;
+            fs::remove_all(p, ignore);
+        }
+    } cleanup{outer};
+    CloseSandbox close_guard;
+
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key("Nested_RO");
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    spec.python_home       = inner.string(); // granted first before this change
+    spec.extra_paths.push_back({outer.string(), false, false});
+    spec.extra_paths.push_back({(outer / "resources").string(), false, false});
+    std::string error;
+    const bool  ok = plugin_ipc::prepare_parent_sandbox(spec, error);
+    INFO("prepare error: " << error);
+    REQUIRE(ok);
+    // One grant (and later one revoke) on the outer folder; the nested ones are neither granted
+    // nor journaled, so a helper switch rewrites the tree once.
+    CHECK(granted_paths_contain(outer.string()));
+    CHECK_FALSE(granted_paths_contain(inner.string()));
+    CHECK_FALSE(granted_paths_contain((outer / "resources").string()));
+    const std::wstring sid_str = plugin_ipc::win_current_package_sid_string_for_testing();
+    REQUIRE_FALSE(sid_str.empty());
+    LocalSid package(sid_str.c_str());
+    REQUIRE(package.sid != nullptr);
+    // The helper still reads them: the outer ACE is inherited below.
+    CHECK(path_dacl_has_sid(inner.string(), package.sid));
+    CHECK(path_dacl_has_sid(deep.string(), package.sid));
+
+    // Closing the session takes the inherited ACEs away with the outer one.
+    plugin_ipc::close_parent_sandbox();
+    CHECK_FALSE(path_dacl_has_sid(outer.string(), package.sid));
+    CHECK_FALSE(path_dacl_has_sid(inner.string(), package.sid));
+    CHECK_FALSE(path_dacl_has_sid(deep.string(), package.sid));
+}
+#endif
+
+#ifdef _WIN32
+namespace {
+// Mask of the first non-inherited ALLOW ACE for sid on path (0 when there is none).
+ACCESS_MASK explicit_allow_mask(const std::string& path, PSID sid)
+{
+    const std::wstring   wide = boost::nowide::widen(path);
+    PACL                 dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd   = nullptr;
+    ACCESS_MASK          out  = 0;
+    if (::GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
+                                nullptr, &sd) == ERROR_SUCCESS &&
+        dacl != nullptr) {
+        ACL_SIZE_INFORMATION info{};
+        if (::GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation)) {
+            for (DWORD i = 0; i < info.AceCount && out == 0; ++i) {
+                LPVOID ace = nullptr;
+                if (!::GetAce(dacl, i, &ace) || ace == nullptr)
+                    continue;
+                auto* header = static_cast<ACE_HEADER*>(ace);
+                if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || (header->AceFlags & INHERITED_ACE) != 0)
+                    continue;
+                auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+                if (::EqualSid(reinterpret_cast<PSID>(&allowed->SidStart), sid))
+                    out = allowed->Mask;
+            }
+        }
+    }
+    if (sd)
+        ::LocalFree(sd);
+    return out;
+}
+} // namespace
+
+TEST_CASE("AppContainer shared runtime ACE: written once, read-only, kept; a switch does not rewrite the shared trees",
+          "[PluginSandbox][windows][acl]")
+{
+    // Owner decision 2026-12-04 (proposal C): the install, python, resources and shared packages
+    // trees carry one permanent read-only ACE for the plugin runtime capability that every helper
+    // token carries; per-plugin grants stay on the per-plugin SIDs.
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    const std::string cap_str = plugin_ipc::shared_runtime_capability_sid();
+    REQUIRE_FALSE(cap_str.empty());
+    LocalSid cap(boost::nowide::widen(cap_str).c_str());
+    REQUIRE(cap.sid != nullptr);
+
+    ScopedDataDir             data("plugin-sandbox-shared-runtime");
+    boost::system::error_code ec;
+    const fs::path            install   = fs::temp_directory_path() / fs::unique_path("orca-shared-rt-%%%%-%%%%");
+    const fs::path            python    = install / "python";
+    const fs::path            resources = install / "resources";
+    const fs::path            deep      = resources / "profiles" / "BBL";
+    const fs::path            store_a   = data.dir / "plugin_data" / "SharedA";
+    const fs::path            store_b   = data.dir / "plugin_data" / "SharedB";
+    for (const fs::path& dir : {python, deep, store_a, store_b})
+        fs::create_directories(dir, ec);
+    REQUIRE_FALSE(ec);
+    struct RemoveDir
+    {
+        fs::path p;
+        ~RemoveDir()
+        {
+            boost::system::error_code ignore;
+            fs::remove_all(p, ignore);
+        }
+    } cleanup{install};
+    CloseSandbox close_a;
+    CloseSandbox close_b;
+
+    auto make_spec = [&](const char* stem, const fs::path& storage) {
+        plugin_ipc::SandboxSpec spec;
+        spec.plugin_key  = unique_test_plugin_key(stem);
+        spec.data_dir    = data.dir.string();
+        spec.python_home = python.string();
+        spec.extra_paths.push_back({install.string(), false, false});
+        spec.extra_paths.push_back({resources.string(), false, false});
+        spec.extra_paths.push_back({storage.string(), true, true, false, /*own_storage=*/true});
+        spec.shared_runtime_paths = {python.string(), install.string(), resources.string()};
+        return spec;
+    };
+    const plugin_ipc::SandboxSpec spec_a = make_spec("Shared_A", store_a);
+    const plugin_ipc::SandboxSpec spec_b = make_spec("Shared_B", store_b);
+    close_a.plugin_key = spec_a.plugin_key;
+    close_b.plugin_key = spec_b.plugin_key;
+
+    const std::uint64_t writes0 = plugin_ipc::shared_runtime_ace_writes_for_testing();
+    std::string         error;
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error));
+    // One tree walk: the install folder; python and resources inherit it.
+    CHECK(plugin_ipc::shared_runtime_ace_writes_for_testing() - writes0 == 1);
+    const ACCESS_MASK mask = explicit_allow_mask(install.string(), cap.sid);
+    REQUIRE(mask != 0);
+    const ACCESS_MASK write_bits = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC |
+                                   WRITE_OWNER | FILE_DELETE_CHILD | GENERIC_WRITE | GENERIC_ALL;
+    CHECK((mask & write_bits) == 0); // read-only, never write
+    CHECK(path_dacl_has_sid(deep.string(), cap.sid));
+    CHECK_FALSE(path_dacl_has_sid(store_a.string(), cap.sid)); // per-plugin folders are not shared
+    CHECK_FALSE(granted_paths_contain(install.string()));
+    CHECK_FALSE(granted_paths_contain(python.string()));
+    CHECK_FALSE(granted_paths_contain(resources.string()));
+    CHECK(granted_paths_contain(store_a.string()));
+    LocalSid sid_a(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+    REQUIRE(sid_a.sid != nullptr);
+    CHECK_FALSE(path_dacl_has_sid(install.string(), sid_a.sid));
+
+    // A switch to B: no shared tree is written again, A keeps nothing of its own (a parked A reads the
+    // shared trees through the read-only capability only), and A cannot reach B's storage.
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_b, error));
+    CHECK(plugin_ipc::shared_runtime_ace_writes_for_testing() - writes0 == 1);
+    LocalSid sid_b(plugin_ipc::win_current_package_sid_string_for_testing().c_str());
+    REQUIRE(sid_b.sid != nullptr);
+    CHECK(granted_paths_contain(store_b.string()));
+    CHECK_FALSE(granted_paths_contain(store_a.string()));
+    CHECK_FALSE(path_dacl_has_sid(store_a.string(), sid_a.sid));
+    CHECK_FALSE(path_dacl_has_sid(store_b.string(), sid_a.sid));
+    CHECK_FALSE(path_dacl_has_sid(store_a.string(), sid_b.sid));
+    CHECK_FALSE(path_dacl_has_sid(store_b.string(), cap.sid));
+    CHECK(explicit_allow_mask(install.string(), cap.sid) == mask);
+
+    // Back to A, and the session closed: still no rewrite, and the ACE stays (permanent).
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error));
+    plugin_ipc::close_parent_sandbox();
+    CHECK(plugin_ipc::shared_runtime_ace_writes_for_testing() - writes0 == 1);
+    CHECK(explicit_allow_mask(install.string(), cap.sid) == mask);
+
+    // A moved or freshly updated install folder (no ACE yet) gets it at the next spawn, once.
+    const fs::path moved = install.string() + "-moved";
+    fs::rename(install, moved, ec);
+    REQUIRE_FALSE(ec);
+    cleanup.p = moved;
+    fs::create_directories(python, ec);
+    fs::create_directories(resources, ec);
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec_a, error));
+    CHECK(plugin_ipc::shared_runtime_ace_writes_for_testing() - writes0 == 2);
+    plugin_ipc::close_parent_sandbox();
+    boost::system::error_code ignore;
+    fs::remove_all(install, ignore);
+}
+
+TEST_CASE("AppContainer shared runtime ACE: a root that now reaches a secret store loses it", "[PluginSandbox][windows][acl]")
+{
+    const auto probe = plugin_ipc::probe_os_sandbox();
+    if (!probe.appcontainer)
+        SKIP("AppContainer unavailable: " + probe.reason);
+    LocalSid cap(boost::nowide::widen(plugin_ipc::shared_runtime_capability_sid()).c_str());
+    REQUIRE(cap.sid != nullptr);
+    ScopedDataDir             data("plugin-sandbox-shared-withdraw");
+    boost::system::error_code ec;
+    const fs::path            root = fs::temp_directory_path() / fs::unique_path("orca-shared-wd-%%%%-%%%%");
+    fs::create_directories(root / "python", ec);
+    REQUIRE_FALSE(ec);
+    struct RemoveDir
+    {
+        fs::path p;
+        ~RemoveDir()
+        {
+            boost::system::error_code ignore;
+            fs::remove_all(p, ignore);
+        }
+    } cleanup{root};
+    CloseSandbox            close_guard;
+    plugin_ipc::SandboxSpec spec;
+    spec.plugin_key        = unique_test_plugin_key("Shared_WD");
+    close_guard.plugin_key = spec.plugin_key;
+    spec.data_dir          = data.dir.string();
+    spec.extra_paths.push_back({root.string(), false, false});
+    spec.shared_runtime_paths = {root.string()};
+    std::string error;
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(spec, error));
+    REQUIRE(explicit_allow_mask(root.string(), cap.sid) != 0);
+    plugin_ipc::close_parent_sandbox();
+
+    plugin_ipc::SandboxSpec narrowed;
+    narrowed.plugin_key               = spec.plugin_key;
+    narrowed.data_dir                 = spec.data_dir;
+    narrowed.shared_runtime_withdrawn = {root.string()};
+    REQUIRE(plugin_ipc::prepare_parent_sandbox(narrowed, error));
+    CHECK(explicit_allow_mask(root.string(), cap.sid) == 0);
+    CHECK_FALSE(path_dacl_has_sid((root / "python").string(), cap.sid));
+}
+#endif
+
+TEST_CASE("make_sandbox_spec: shared runtime trees are read-only and never a plugin's own folder", "[PluginSandbox]")
+{
+    ScopedDataDir                 data("plugin-sandbox-shared-spec");
+    const plugin_ipc::SandboxSpec spec = plugin_ipc::make_sandbox_spec("Shared_Spec", {});
+    REQUIRE_FALSE(spec.shared_runtime_paths.empty());
+    if (!spec.python_home.empty())
+        CHECK(std::find(spec.shared_runtime_paths.begin(), spec.shared_runtime_paths.end(), spec.python_home) !=
+              spec.shared_runtime_paths.end());
+    const std::string packages = PythonInterpreter::shared_packages_dir();
+    CHECK(std::find(spec.shared_runtime_paths.begin(), spec.shared_runtime_paths.end(), packages) != spec.shared_runtime_paths.end());
+    for (const std::string& shared : spec.shared_runtime_paths) {
+        INFO(shared);
+        for (const auto& extra : spec.extra_paths)
+            if (extra.path == shared)
+                CHECK_FALSE(extra.write);
+        CHECK_FALSE(PluginAuditManager::grant_reaches_secret_store(shared));
+        CHECK(shared != spec.data_dir);
+    }
+}
