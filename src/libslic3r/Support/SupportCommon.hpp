@@ -131,6 +131,17 @@ size_t support_group_tree_projection_depth(const PrintObject &object, const Supp
 // object has a labelled modifier and more than one support group.
 bool support_groups_have_modifier_claims(const std::vector<PrintObject::SupportGroup> &groups);
 
+// The SupportParameters of one support group. A labelled group drops the adhesion base interface layer
+// (SupportParameters::drop_adhesion_base_interfaces), so all of its interface layers print with its interface
+// filament; the default group (unlabelled parts) keeps the object-wide behaviour.
+inline SupportParameters support_group_parameters(const PrintObject &object, const PrintObject::SupportGroup &group)
+{
+    SupportParameters params(object, group.config);
+    if (! group.name.empty())
+        params.drop_adhesion_base_interfaces();
+    return params;
+}
+
 // One support surface a generator splits between the groups: the polygons and the object layer
 // its claims are read at. `top` is a roof / top contact (it supports the layer above it).
 struct SupportGroupSurface

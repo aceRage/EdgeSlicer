@@ -55,6 +55,7 @@ struct SupportParameters {
             } else {
                 // Keep at least one configured layer on the interface filament.
                 this->num_top_base_interface_layers = different_support_interface_filament && num_top_interface_layers > 1 ? 1 : 0;
+                this->adhesion_base_interface_top = this->num_top_base_interface_layers > 0;
             }
 
             if (non_soluble_base_bottom) { // ORCA: Try to support soluble dense interfaces with non-soluble dense interfaces.
@@ -62,6 +63,7 @@ struct SupportParameters {
             } else {
                 // Keep at least one configured layer on the interface filament.
                 this->num_bottom_base_interface_layers = different_support_interface_filament && num_bottom_interface_layers > 1 ? 1 : 0;
+                this->adhesion_base_interface_bottom = this->num_bottom_base_interface_layers > 0;
             }
 	    }
         this->first_layer_flow = Slic3r::support_material_1st_layer_flow(&object, object_config, float(slicing_params.first_print_layer_height));
@@ -303,6 +305,17 @@ struct SupportParameters {
     size_t                  num_top_base_interface_layers;
     // Number of bottom base interface layers.
     size_t                  num_bottom_base_interface_layers;
+    // True when the base interface layer above is the BBS adhesion layer (interface filament differs from the base
+    // filament), not the Orca soluble-interface one.
+    bool                    adhesion_base_interface_top { false };
+    bool                    adhesion_base_interface_bottom { false };
+    // Support groups (owner hand test of #1337): a labelled group prints every interface layer it asks for with its
+    // own interface filament, so it drops the adhesion layer, which would print the bottom one of its stack with the
+    // base filament. The soluble-interface base layers stay.
+    void                    drop_adhesion_base_interfaces() {
+        if (this->adhesion_base_interface_top)    { this->num_top_base_interface_layers = 0;    this->adhesion_base_interface_top = false; }
+        if (this->adhesion_base_interface_bottom) { this->num_bottom_base_interface_layers = 0; this->adhesion_base_interface_bottom = false; }
+    }
 
     bool                    has_contacts() const { return this->has_top_contacts || this->has_bottom_contacts; }
     bool                    has_interfaces() const { return this->num_top_interface_layers + this->num_bottom_interface_layers > 0; }
