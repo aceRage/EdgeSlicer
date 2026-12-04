@@ -265,7 +265,7 @@ struct PaintSplitSkinParams
     // R7b (wrapped regions): a region facing several ways is projected as patches, each along its own mean direction
     // (and, with a given direction, the part facing it along that). A patch's facets lie within this angle (degrees) of
     // its running mean normal; patches under proj_min_patch mm2 join their best-aligned neighbour.
-    double proj_patch_cone{ 55. };
+    double proj_patch_cone{ 70. };
     double proj_min_patch{ 4. };
     // With a given direction, the facets within this angle (degrees) of facing it are projected along it.
     double proj_view_cone{ 75. };

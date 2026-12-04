@@ -293,7 +293,8 @@ namespace {
 // A patch of the region projected along one direction (R7b).
 struct PspjPatch
 {
-    std::vector<int> facets;                // region.surface facet ids
+    std::vector<int> facets;                // region.surface facet ids: its own first, then the overlap into its neighbours
+    size_t           n_own{ 0 };            // facets[0, n_own) are the patch's own
     Vec3d            nsum{ Vec3d::Zero() }; // area-weighted outward normal sum
     double           area{ 0. };
     Vec3d            dir{ Vec3d::Zero() };  // unit, into the part
@@ -346,9 +347,10 @@ bool pspj_patch_solids(const indexed_triangle_set& mesh, const PaintSplitRegion&
     double             t_min = std::numeric_limits<double>::max(), t_max = -std::numeric_limits<double>::max();
     Polygons           tris;
     std::vector<Point> centroids;
-    for (int f : patch.facets) {
-        Polygon tri;
-        Vec3d   c = Vec3d::Zero();
+    for (size_t fi = 0; fi < patch.facets.size(); ++fi) {
+        const int f = patch.facets[fi];
+        Polygon   tri;
+        Vec3d     c = Vec3d::Zero();
         for (int k = 0; k < 3; ++k) {
             const Vec3d q = uvt(S.vertices[S.indices[size_t(f)][k]]);
             t_min         = std::min(t_min, q.z());
@@ -362,7 +364,8 @@ bool pspj_patch_solids(const indexed_triangle_set& mesh, const PaintSplitRegion&
         if (a < 0.)
             tri.reverse();
         tris.push_back(std::move(tri));
-        centroids.emplace_back(coord_t(std::llround(scale_(c.x()))), coord_t(std::llround(scale_(c.y()))));
+        if (fi < patch.n_own) // the smoothing must keep the patch's own paint; the overlap may go
+            centroids.emplace_back(coord_t(std::llround(scale_(c.x()))), coord_t(std::llround(scale_(c.y()))));
     }
     const ExPolygons raw = union_ex(tris, ClipperLib::pftNonZero);
     tris.clear();
@@ -514,8 +517,50 @@ bool pspj_patch_solids(const indexed_triangle_set& mesh, const PaintSplitRegion&
                 hv         = std::min(hv, l0 * a.z() + l1 * b.z() + l2 * c.z());
             }
     }
-    // Nodes no facet covers (outside the silhouette, or between a sliver's grid points) take their nearest covered
-    // node's depth (a breadth-first fill).
+    // Nodes the patch does not cover (notches of the paint's staircase the smoothed outline takes in, the rim) take the
+    // part's own skin there: its first front-facing hit along v near the patch's depth. Copying a painted neighbour's
+    // depth instead would put the floor deeper than Floor behind a steep skin.
+    {
+        std::vector<double> H2(H.size(), inf);
+        const double        lo = t_front - 1., hi = t_max + depth;
+        for (size_t f = 0; f < S.indices.size(); ++f) {
+            const Vec3i32& t = S.indices[f];
+            const Vec3d    a = uvt(S.vertices[t[0]]), b = uvt(S.vertices[t[1]]), c = uvt(S.vertices[t[2]]);
+            if (std::max({ a.z(), b.z(), c.z() }) < lo || std::min({ a.z(), b.z(), c.z() }) > hi)
+                continue;
+            const double det = (b.x() - a.x()) * (c.y() - a.y()) - (c.x() - a.x()) * (b.y() - a.y());
+            // Facing -v (towards where the prism comes from) is clockwise in the right-handed (u, w, v): edge-on or
+            // facing away is skipped.
+            if (det >= -1e-12)
+                continue;
+            if (std::max({ a.x(), b.x(), c.x() }) < umin || std::min({ a.x(), b.x(), c.x() }) > umax ||
+                std::max({ a.y(), b.y(), c.y() }) < wmin || std::min({ a.y(), b.y(), c.y() }) > wmax)
+                continue;
+            const int i0 = std::max(0, int(std::floor((std::min({ a.x(), b.x(), c.x() }) - umin) / h)));
+            const int i1 = std::min(nx - 1, int(std::ceil((std::max({ a.x(), b.x(), c.x() }) - umin) / h)));
+            const int j0 = std::max(0, int(std::floor((std::min({ a.y(), b.y(), c.y() }) - wmin) / h)));
+            const int j1 = std::min(ny - 1, int(std::ceil((std::max({ a.y(), b.y(), c.y() }) - wmin) / h)));
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) {
+                    const size_t k = size_t(j) * size_t(nx) + size_t(i);
+                    if (H[k] < inf)
+                        continue;
+                    const double x  = umin + i * h, y = wmin + j * h;
+                    const double l1 = ((x - a.x()) * (c.y() - a.y()) - (c.x() - a.x()) * (y - a.y())) / det;
+                    const double l2 = ((b.x() - a.x()) * (y - a.y()) - (x - a.x()) * (b.y() - a.y())) / det;
+                    const double l0 = 1. - l1 - l2;
+                    if (l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9)
+                        continue;
+                    const double z = l0 * a.z() + l1 * b.z() + l2 * c.z();
+                    if (z >= lo && z <= hi)
+                        H2[k] = std::min(H2[k], z);
+                }
+        }
+        for (size_t k = 0; k < H.size(); ++k)
+            if (H[k] == inf && H2[k] < inf)
+                H[k] = H2[k];
+    }
+    // Nodes still without a depth (no skin there within reach) take their nearest set node's (a breadth-first fill).
     {
         std::vector<size_t> cur, next;
         for (size_t k = 0; k < H.size(); ++k)
@@ -793,6 +838,93 @@ PaintSplitClaim paint_split_projected_cutter(const indexed_triangle_set& mesh, c
     for (PspjPatch& p : patches)
         if (!p.dead && p.own)
             p.dir = p.nsum.norm() > 1e-12 ? Vec3d(-p.nsum.normalized()) : Vec3d::Zero();
+    // Neighbouring own-direction patches whose directions nearly agree join, as long as every facet of the pair still
+    // faces the joint direction (within 80 degrees): fewer patches, fewer creases where their prisms meet.
+    {
+        const double     cos_join = std::cos(30. * PI / 180.), cos_face = std::cos(80. * PI / 180.);
+        std::vector<int> local(S.indices.size(), -1);
+        for (size_t k = 0; k < nF; ++k)
+            local[size_t(F[k])] = int(k);
+        for (bool joined = true; joined;) {
+            joined = false;
+            // The pairs of neighbouring own-direction patches, each tried once per round, closest directions first.
+            std::vector<std::pair<int, int>> pairs;
+            for (size_t k = 0; k < nF; ++k)
+                for (int j : adj[k])
+                    if (j >= 0 && patch_of[k] >= 0 && patch_of[size_t(j)] >= 0 && patch_of[k] < patch_of[size_t(j)])
+                        pairs.emplace_back(patch_of[k], patch_of[size_t(j)]);
+            std::sort(pairs.begin(), pairs.end());
+            pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+            std::sort(pairs.begin(), pairs.end(), [&patches](const std::pair<int, int>& x, const std::pair<int, int>& y) {
+                return patches[size_t(x.first)].dir.dot(patches[size_t(x.second)].dir) > patches[size_t(y.first)].dir.dot(patches[size_t(y.second)].dir);
+            });
+            std::vector<char> touched(patches.size(), 0);
+            for (const auto& [pa, pb] : pairs) {
+                PspjPatch &A_ = patches[size_t(pa)], &B_ = patches[size_t(pb)];
+                if (touched[size_t(pa)] || touched[size_t(pb)] || A_.dead || B_.dead || !A_.own || !B_.own || A_.dir.dot(B_.dir) < cos_join)
+                    continue;
+                const Vec3d nsum = A_.nsum + B_.nsum;
+                if (nsum.norm() < 1e-12)
+                    continue;
+                const Vec3d nm   = nsum.normalized();
+                bool        fits = true;
+                for (const PspjPatch* P : { &A_, &B_ })
+                    for (size_t q = 0; q < P->facets.size() && fits; ++q)
+                        fits = N[size_t(local[size_t(P->facets[q])])].dot(nm) >= cos_face;
+                if (!fits)
+                    continue;
+                for (int f : B_.facets)
+                    patch_of[size_t(local[size_t(f)])] = pa;
+                A_.facets.insert(A_.facets.end(), B_.facets.begin(), B_.facets.end());
+                A_.nsum = nsum;
+                A_.area += B_.area;
+                A_.dir  = -nm;
+                B_.dead = true;
+                B_.facets.clear();
+                touched[size_t(pa)] = touched[size_t(pb)] = 1;
+                joined                                     = true;
+            }
+        }
+    }
+    // Each patch overlaps its neighbours by the smoothing radius and a millimetre, so the smoothed outlines of two
+    // neighbouring patches still meet under the paint (a strip of paint between them would otherwise stay on the body).
+    {
+        std::vector<Vec3d> cen(nF);
+        for (size_t i = 0; i < nF; ++i) {
+            const Vec3i32& t = S.indices[size_t(F[i])];
+            cen[i]           = (S.vertices[t[0]] + S.vertices[t[1]] + S.vertices[t[2]]).cast<double>() / 3.;
+        }
+        const double margin = std::max(0., params.proj_smooth) + 1.;
+        std::vector<int> seen(nF, -1);
+        for (size_t p = 0; p < patches.size(); ++p) {
+            PspjPatch& P = patches[p];
+            if (P.dead)
+                continue;
+            P.n_own = P.facets.size();
+            // Breadth-first into the other patches from this one's border facets, within `margin` of the border facet
+            // the walk started from.
+            std::vector<std::pair<size_t, size_t>> stack; // (facet, the border facet it came from)
+            for (size_t i = 0; i < nF; ++i)
+                if (patch_of[i] == int(p))
+                    for (int j : adj[i])
+                        if (j >= 0 && patch_of[size_t(j)] != int(p) && seen[size_t(j)] != int(p)) {
+                            seen[size_t(j)] = int(p);
+                            stack.emplace_back(size_t(j), i);
+                        }
+            while (!stack.empty()) {
+                const auto [k, src] = stack.back();
+                stack.pop_back();
+                if ((cen[k] - cen[src]).norm() > margin)
+                    continue;
+                P.facets.push_back(F[k]);
+                for (int j : adj[k])
+                    if (j >= 0 && patch_of[size_t(j)] != int(p) && seen[size_t(j)] != int(p)) {
+                        seen[size_t(j)] = int(p);
+                        stack.emplace_back(size_t(j), src);
+                    }
+            }
+        }
+    }
     patches.erase(std::remove_if(patches.begin(), patches.end(), [](const PspjPatch& p) { return p.dead || p.dir.squaredNorm() == 0.; }),
                   patches.end());
     if (patches.empty() || patches.size() > size_t(std::max(1, params.proj_max_patches))) {
