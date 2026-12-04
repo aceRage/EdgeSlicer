@@ -2269,7 +2269,9 @@ TEST_CASE("Support the 0.8 prints from layer 2 up takes the 0.8's width and line
     // The 0.10 mm 0.2 process: 0.22 mm support, 2.5 mm between support lines. The bundle's per-nozzle process gives the 0.8
     // 0.82 (nozzle_support_line_width 0.82,0.22); "0,0" takes it away, and the plate's 0.22 scales to 0.88 on the 0.8.
     const double gap = 2.5;
-    auto check = [gap](const BedSlice &slice, double width, const char *stem) {
+    // pitch: the support column is wide enough for parallel base lines (the owner's plate shape); a small column under
+    // the 0.8 block is mostly its wall, so only its widths are checked.
+    auto check = [gap](const BedSlice &slice, double width, const char *stem, bool pitch = false) {
         INFO("G-code in " << dump_gcode(slice.gcode, stem));
         const SupportLines coarse = support_lines(slice.gcode, 0);
         REQUIRE(! coarse.widths.empty());
@@ -2277,7 +2279,8 @@ TEST_CASE("Support the 0.8 prints from layer 2 up takes the 0.8's width and line
             INFO(n << " 0.8 support moves at " << w);
             CHECK(w == Approx(width).margin(0.006));
         }
-        if (coarse.pitch_layer >= 0) {
+        if (pitch) {
+            REQUIRE(coarse.pitch_layer >= 0);
             INFO("pitch " << coarse.pitch << " on layer " << coarse.pitch_layer << " at " << coarse.pitch_height);
             const double spacing = Flow(float(width), float(coarse.pitch_height), 0.8f).spacing();
             CHECK(coarse.pitch == Approx(spacing + gap).margin(0.12));
@@ -2288,7 +2291,6 @@ TEST_CASE("Support the 0.8 prints from layer 2 up takes the 0.8's width and line
             INFO(n << " 0.8 interface slab moves at " << w);
             CHECK(w == Approx(width).margin(0.006));
         }
-        return coarse.pitch_layer >= 0;
     };
     BedSliceOptions opt;
     SECTION("support on Default, nothing of the 0.2 on the bed (the owner's plate 4)") {
@@ -2296,11 +2298,11 @@ TEST_CASE("Support the 0.8 prints from layer 2 up takes the 0.8's width and line
         opt.overhang_z   = 5.;
         SECTION("normal support, per-nozzle process: the 0.8's 0.82") {
             // Its base column (z 0.4 to 2) has five 0.82 lines per layer: the pitch is measured.
-            CHECK(check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_nozzle"));
+            check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_nozzle", true);
         }
         SECTION("normal support, no per-nozzle width: the plate's 0.22 scaled to the 0.8, 0.88") {
             opt.support_widths = "0,0";
-            CHECK(check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_scaled"));
+            check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_scaled", true);
         }
         SECTION("tree support, default style (organic): the 0.8's 0.82") {
             opt.support_style = "default";
