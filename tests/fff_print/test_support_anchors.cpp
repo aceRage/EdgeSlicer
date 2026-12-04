@@ -650,11 +650,19 @@ TEST_CASE("Support anchors: a floating point narrower than the tip gets one tine
     REQUIRE(anchors::auto_site_kind(po) == anchors::SiteKind::Floating);
     const Layer *first = first_printing_layer(po);
     REQUIRE(first != nullptr);
+    const Point tip = get_extents(first->lslices).center();
+    // One tine, under the point (the wider layers above have no candidates: each adds a ring narrower than the tip).
+    const anchors::AnchorPlan plan = anchors::plan_support_anchors(po);
+    REQUIRE(plan.tines.size() == 1);
+    CHECK((plan.tines.front().point - tip).cast<double>().norm() <= scaled<double>(0.5));
+    // It is printed: a dot under the point on the gap layer (which also carries the generator's interface under the
+    // cone's wider layers).
     const SupportLayer *gap = support_layer_at_z(po, first->bottom_z());
     REQUIRE(gap != nullptr);
-    const Points dots = dot_centres(*gap);
-    REQUIRE(dots.size() == 1);
-    CHECK((dots.front() - get_extents(first->lslices).center()).cast<double>().norm() <= scaled<double>(0.5));
+    bool dot_under = false;
+    for (const Point &d : dot_centres(*gap))
+        dot_under |= (d - tip).cast<double>().norm() <= scaled<double>(0.5);
+    CHECK(dot_under);
 }
 
 TEST_CASE("Support anchors: the gap rounds up to whole layers", "[SupportMaterial][SupportAnchors][slow]")
@@ -795,7 +803,9 @@ void paint_anchor_spot(ModelObject &object, const Vec3d &world, const Vec3d &wor
         const double d00 = v0.dot(v0), d01 = v0.dot(v1), d11 = v1.dot(v1), d20 = v2.dot(v0), d21 = v2.dot(v1);
         const double den = d00 * d11 - d01 * d01;
         const double v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den, u = 1. - v - w;
-        if (u < -1e-4 || v < -1e-4 || w < -1e-4 || un.dot(n) < 0.5)
+        // A point on a curved surface sits just outside the facets; over an edge it projects just outside both facets
+        // that share it, so the containment test has some slack.
+        if (u < -0.02 || v < -0.02 || w < -0.02 || un.dot(n) < 0.5)
             continue;
         if (d < best) {
             best  = d;
