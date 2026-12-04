@@ -2105,7 +2105,7 @@ TEST_CASE("Modifier support groups: notices for supports off, the object-wide ga
             m->config.set_key_value("support_top_z_distance", new ConfigOptionFloat(0.1));
         });
         const PrintObject &object = *print.objects().front();
-        CHECK(has_warning_containing(object, "top Z distance is object-wide"));
+        CHECK(has_warning_containing(object, "top Z distance on normal or organic supports can differ under a modifier"));
         CHECK(has_warning_containing(object, "0.2 mm"));
     }
     SECTION("same gap: no gap notice") {
@@ -2118,7 +2118,7 @@ TEST_CASE("Modifier support groups: notices for supports off, the object-wide ga
             make_dense(*m);
             m->config.set_key_value("support_top_z_distance", new ConfigOptionFloat(0.2));
         });
-        CHECK_FALSE(has_warning_containing(*print.objects().front(), "top Z distance is object-wide"));
+        CHECK_FALSE(has_warning_containing(*print.objects().front(), "top Z distance on normal or organic supports can differ under a modifier"));
     }
     SECTION("a group filament on a 0.2 mm nozzle under 0.3 mm layers") {
         DynamicPrintConfig config = group_fixture_config();
@@ -2398,7 +2398,7 @@ TEST_CASE("Modifier support groups: a 0 mm modifier group reaches the part, the 
             // Never inside the model.
             CHECK(interface_points_inside_model(object, 1u) == 0);
             // The gap is honoured, so the object-wide notice does not fire.
-            CHECK_FALSE(has_warning_containing(object, "top Z distance is object-wide"));
+            CHECK_FALSE(has_warning_containing(object, "top Z distance on normal or organic supports can differ under a modifier"));
             if (std::string(style) == "normal") {
                 // The part's bottom over the 0 mm interface is no bridge; A's still is. (An organic
                 // tree keeps bridging there unless max_bridge_length is 0, as at an object-wide 0 mm.)
@@ -2463,7 +2463,7 @@ TEST_CASE("Modifier support groups: where a modifier's gap cannot be honoured it
         Slic3r::Model model;
         make_floating_two_part_print(print, model, config, [](ModelObject &object) { add_zero_gap_modifier(object); });
         const PrintObject &object = *print.objects().front();
-        CHECK(has_warning_containing(object, "top Z distance is object-wide"));
+        CHECK(has_warning_containing(object, "top Z distance on normal or organic supports can differ under a modifier"));
         const double z = top_interface_z_right(object, 1u, split_x_between_parts(object));
         CHECK(z < 9.9);
     }
@@ -2473,7 +2473,7 @@ TEST_CASE("Modifier support groups: where a modifier's gap cannot be honoured it
         Slic3r::Model model;
         make_floating_two_part_print(print, model, config, [](ModelObject &object) { add_zero_gap_modifier(object, 0.1); });
         const PrintObject &object = *print.objects().front();
-        CHECK(has_warning_containing(object, "top Z distance is object-wide"));
+        CHECK(has_warning_containing(object, "top Z distance on normal or organic supports can differ under a modifier"));
         CHECK_THAT(top_interface_z_right(object, 1u, split_x_between_parts(object)), Catch::Matchers::WithinAbs(9.8, 1e-6));
         const auto [left, right] = bridge_infill_left_right(object, split_x_between_parts(object));
         CHECK(right > 1.);

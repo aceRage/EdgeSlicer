@@ -1419,13 +1419,14 @@ void PrintObject::generate_support_material()
                 Slic3r::format(_u8L("Modifier %1% covers no support interface, so its support group has no effect."), names),
                 PrintStateBase::SlicingSupportGroupModifierIdle);
         }
-        // 5. D1(a): a modifier group prints at the object's top Z distance, whatever it asks for.
+        // 5. PR 5: only a 0 mm modifier gap on an object with a gap, on normal supports or an organic tree,
+        //    is honoured under the modifier; any other gap a modifier group asks for stays the object's.
         if (const std::vector<std::string> gap = this->support_group_modifier_gap_names(); ! gap.empty()) {
             std::string names;
             for (const std::string &n : gap)
                 names += (names.empty() ? "\"" : ", \"") + n + "\"";
             this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                Slic3r::format(_u8L("The top Z distance is object-wide; support group %1% uses the object's %2% mm."), names,
+                Slic3r::format(_u8L("Only a 0 mm top Z distance on normal or organic supports can differ under a modifier; support group %1% uses the object's %2% mm."), names,
                                float_to_string_decimal_point(m_config.support_top_z_distance.value)),
                 PrintStateBase::SlicingSupportGroupModifierGap);
         }
