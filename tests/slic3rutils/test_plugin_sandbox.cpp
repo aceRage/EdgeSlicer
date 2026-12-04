@@ -3629,7 +3629,8 @@ struct SpecCacheFixture
         boost::system::error_code ec;
         root = data.dir / "plugin_src" / "SpecCache_A";
         fs::create_directories(root, ec);
-        std::ofstream(root / "plugin.py") << "# probe\n";
+        std::ofstream entry((root / "plugin.py").string());
+        entry << "# probe\n";
         descriptor.plugin_key  = "SpecCache_A";
         descriptor.version     = "1.0";
         descriptor.plugin_root = root.string();
