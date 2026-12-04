@@ -258,6 +258,7 @@
 #include "libslic3r/Platform.hpp"
 #include "libslic3r/Support/StabilizerBake.hpp"
 #include "libslic3r/Support/Fins.hpp"
+#include "libslic3r/Support/SupportAnchors.hpp"
 #include "nlohmann/json.hpp"
 
 #include "PhysicalPrinterDialog.hpp"
@@ -26543,6 +26544,25 @@ static void warn_live_fins_dropped(NotificationManager *notifications, const Mod
                list));
 }
 
+// Support anchors are EdgeSlicer-only settings too (tests/design_support_anchor_tines.md 6.3). They are part of the
+// support, so there is nothing to bake: Bambu Studio prints its own support without them.
+static void warn_live_anchors_dropped(NotificationManager *notifications, const Model &model)
+{
+    const std::vector<std::string> names =
+        anchors::objects_with_live_anchors(model, wxGetApp().preset_bundle->prints.get_edited_preset().config);
+    if (names.empty() || notifications == nullptr)
+        return;
+    std::string list;
+    for (size_t i = 0; i < names.size() && i < 3; ++i)
+        list += (i == 0 ? "\"" : ", \"") + names[i] + "\"";
+    if (names.size() > 3)
+        list += " " + format(_u8L("and %1% more"), names.size() - 3);
+    notifications->push_plater_warning_notification(
+        format(_u8L("The support anchors of %1% are EdgeSlicer settings and were left out, so Bambu Studio will print its "
+                    "supports without them."),
+               list));
+}
+
 void Plater::export_bambu_3mf()
 {
     wxString path = p->get_export_file(FT_3MF);
@@ -26561,6 +26581,7 @@ void Plater::export_bambu_3mf()
                                                NotificationManager::NotificationLevel::RegularNotificationLevel, into_u8(msg));
     warn_live_stabilizers_dropped(p->notification_manager.get(), p->model);
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
+    warn_live_anchors_dropped(p->notification_manager.get(), p->model);
 }
 
 // "Bambu Connect is not installed" (or could not be opened): a link to Bambu's own page, nothing else.
@@ -26685,6 +26706,7 @@ void Plater::export_and_open_in_bambu_studio()
                                                NotificationManager::NotificationLevel::RegularNotificationLevel, into_u8(msg));
     warn_live_stabilizers_dropped(p->notification_manager.get(), p->model);
     warn_live_fins_dropped(p->notification_manager.get(), p->model);
+    warn_live_anchors_dropped(p->notification_manager.get(), p->model);
 
     // The export succeeded regardless of what happens below - never turn a launch problem into
     // an export failure.

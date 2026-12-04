@@ -4002,6 +4002,15 @@ void TabPrint::build()
         optgroup->append_single_option_line("support_interface_interlock_layers");
         optgroup->append_single_option_line("support_interface_interlock_beam_lines");
 
+        // Support anchors (libslic3r/Support/SupportAnchors.hpp): interface tines in the top Z gap under a part the bed
+        // does not hold (tests/design_support_anchor_tines.md, D15: own group after "Support filament").
+        optgroup = page->new_optgroup(L("Support anchors"), L"param_support_filament");
+        optgroup->append_single_option_line("support_anchors");
+        optgroup->append_single_option_line("support_anchor_tip_diameter");
+        optgroup->append_single_option_line("support_anchor_gap");
+        optgroup->append_single_option_line("support_anchor_count");
+        optgroup->append_single_option_line("support_anchor_spacing");
+
         optgroup = page->new_optgroup(L("Support ironing"), L"param_ironing");
         optgroup->append_single_option_line("support_ironing", "support_settings_ironing");
         optgroup->append_single_option_line("support_ironing_pattern", "support_settings_ironing#pattern");

@@ -498,6 +498,14 @@ static const t_config_enum_values s_keys_map_SupportFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
 
+// Support anchors: "painted" is added with SA-2 (anchor paint). Until then a file carrying it loads with the
+// usual forward-compatibility substitution (Off).
+static const t_config_enum_values s_keys_map_SupportAnchorsMode = {
+    { "off",  samOff  },
+    { "auto", samAuto }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorsMode)
+
 static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
     { "off",  sfwOff  },
     { "auto", sfwAuto },
@@ -10144,6 +10152,68 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Diamond"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SupportFinWallCutouts>(sfwcNone));
+
+    // Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md): tines of interface
+    // material that fill the support's top Z gap under the lowest points of a part the bed does not hold.
+    def = this->add("support_anchors", coEnum);
+    def->label = L("Support anchors");
+    def->category = L("Support");
+    def->tooltip = L("Small tines of support interface material that fill the top Z gap between the support and the "
+                     "part at a few points, so a part that prints entirely on supports is held to them and its first "
+                     "layer is laid onto material that touches it. Needs Enable supports.\n\n"
+                     "Off: no anchors.\n"
+                     "Auto: anchors under the lowest supported points of an object the build plate does not hold "
+                     "(lifted above the bed, or resting on it on a point or a sliver).\n\n"
+                     "Each layer that holds tines and would not use the interface filament otherwise gets one more "
+                     "visit by it (a tool change on multi-filament printers).");
+    def->enum_keys_map = &ConfigOptionEnum<SupportAnchorsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportAnchorsMode>(samOff));
+
+    def = this->add("support_anchor_tip_diameter", coFloat);
+    def->label = L("Anchor tip diameter");
+    def->category = L("Support");
+    def->tooltip = L("Diameter of the tip of each anchor where it meets the part. A tip narrower than two interface "
+                     "lines prints as one small closed loop (or a short stroke under one line wide).");
+    def->sidetext = L("mm");
+    def->min = 0.4;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.8));
+
+    def = this->add("support_anchor_gap", coFloat);
+    def->label = L("Anchor gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between the anchor tips and the part. 0 = touching. Rounded up to whole layers; a gap "
+                     "equal to or larger than the top Z distance makes no anchors. With 0 and the same material as the "
+                     "part (or no support interface filament set) the tips weld to the part.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 2;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("support_anchor_count", coInt);
+    def->label = L("Anchors per site");
+    def->category = L("Support");
+    def->tooltip = L("Most anchors at each anchor site, the first (lowest) one included. 1 = only the lowest point.");
+    def->min = 1;
+    def->max = 50;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(6));
+
+    def = this->add("support_anchor_spacing", coFloat);
+    def->label = L("Anchor spacing");
+    def->category = L("Support");
+    def->tooltip = L("Least distance between two anchors of a site. Never less than twice the tip diameter.");
+    def->sidetext = L("mm");
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(5.));
 
     // FDM hollowing: an even-thickness shell around an empty cavity (FDMHollowing.hpp).
     def = this->add("hollow_interior", coBool);

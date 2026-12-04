@@ -582,6 +582,12 @@ enum SupportFinWallsMode {
     sfwOff, sfwAuto, sfwFull
 };
 
+// Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md): off, or automatic sites
+// (the lowest supported point of an object the bed does not hold). "painted" arrives with SA-2.
+enum SupportAnchorsMode {
+    samOff, samAuto
+};
+
 // Cutouts through the overhang fin walls (Support/FinWalls.hpp, PR 4): none, or diamond windows.
 enum SupportFinWallCutouts {
     sfwcNone, sfwcDiamond
@@ -1358,6 +1364,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(StabilizerMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FanDirection)
@@ -2134,6 +2141,12 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<SupportFinWallsMode>, support_fin_walls))
     ((ConfigOptionFloat,              support_fin_wall_spacing))
     ((ConfigOptionEnum<SupportFinWallCutouts>, support_fin_wall_cutouts))
+    // Support anchors (Support/SupportAnchors.hpp)
+    ((ConfigOptionEnum<SupportAnchorsMode>, support_anchors))
+    ((ConfigOptionFloat,              support_anchor_tip_diameter))
+    ((ConfigOptionFloat,              support_anchor_gap))
+    ((ConfigOptionInt,                support_anchor_count))
+    ((ConfigOptionFloat,              support_anchor_spacing))
     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
     // ((ConfigOptionBool,               adaptive_layer_height))
     ((ConfigOptionFloat,              support_bottom_interface_spacing))

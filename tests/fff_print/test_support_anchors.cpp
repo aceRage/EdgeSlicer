@@ -1,0 +1,587 @@
+// Support anchors, phase SA-1 (libslic3r/Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md 8.1):
+// automatic sites, count and spacing, the gap in whole layers, the tine's pure interface role and its filament
+// (support groups included), the clearance and the cone, tree supports, the weld notice, the shared copy, and
+// off = unchanged. Plus the pure helpers: the farthest-point pick and the dot's extrusions.
+
+#include <catch2/catch.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Flow.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/Layer.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Support/SupportAnchors.hpp"
+#include "libslic3r/Support/SupportLayerAt.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+
+using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+struct AnchorPrint
+{
+    Print print;
+    Model model;
+    const PrintObject &po(size_t i = 0) const { return *print.objects()[i]; }
+};
+
+DynamicPrintConfig anchor_config(bool anchors, const char *style = "normal(auto)")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "enable_support",             "1" },
+        { "support_type",               style },
+        { "support_top_z_distance",     "0.2" },
+        { "support_bottom_z_distance",  "0.2" },
+        { "support_object_xy_distance", "0.35" },
+        { "skirt_loops",                "0" },
+        { "brim_type",                  "no_brim" },
+        { "support_anchors",            anchors ? "auto" : "off" },
+    });
+    return config;
+}
+
+DynamicPrintConfig two_filaments(DynamicPrintConfig config, int interface_filament)
+{
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4,0.4,0.4" },
+        { "filament_diameter",          "1.75,1.75,1.75" },
+        { "filament_type",              "PLA;PETG;PETG" },
+        { "filament_soluble",           "0,0,0" },
+        { "filament_colour",            "#FF0000;#00FF00;#0000FF" },
+        { "support_filament",           "1" },
+        { "support_interface_filament", std::to_string(interface_filament) },
+    });
+    return config;
+}
+
+// A cube of `size` mm whose lowest point is `lift` mm above the bed (Auto-Drop off), centred on (100, 100).
+ModelObject *add_cube(AnchorPrint &p, double size, double lift, const char *name = "cube")
+{
+    ModelObject *object = p.model.add_object();
+    object->name        = name;
+    object->add_volume(TriangleMesh(its_make_cube(size, size, size)));
+    object->add_instance()->set_offset(Vec3d(100. - 0.5 * size, 100. - 0.5 * size, lift));
+    object->auto_drop = false;
+    object->ensure_on_bed();
+    return object;
+}
+
+// A shallow cone standing on its tip (8.5 degrees from flat): it rests on the bed on a point.
+ModelObject *add_tip_cone(AnchorPrint &p)
+{
+    ModelObject *object = p.model.add_object();
+    object->name        = "tip_cone";
+    TriangleMesh mesh(its_make_cone(20., 3., PI / 45.));
+    mesh.rotate_x(float(PI));
+    object->add_volume(mesh);
+    object->add_instance()->set_offset(Vec3d(100., 100., 3.));
+    object->auto_drop = true;
+    object->ensure_on_bed();
+    return object;
+}
+
+ModelObject *add_ball(AnchorPrint &p, double radius, double lift)
+{
+    ModelObject *object = p.model.add_object();
+    object->name        = "ball";
+    object->add_volume(TriangleMesh(its_make_sphere(radius, PI / 45.)));
+    object->add_instance()->set_offset(Vec3d(100., 100., radius + lift));
+    object->auto_drop = lift <= 0.;
+    object->ensure_on_bed();
+    return object;
+}
+
+void process(AnchorPrint &p, const DynamicPrintConfig &config)
+{
+    for (ModelObject *object : p.model.objects)
+        p.print.auto_assign_extruders(object);
+    p.print.apply(p.model, config);
+    p.print.set_status_silent();
+    p.print.process();
+}
+
+const SupportLayer *support_layer_at_z(const PrintObject &po, double z)
+{
+    for (const SupportLayer *sl : po.support_layers())
+        if (std::abs(sl->print_z - z) < 1e-6)
+            return sl;
+    return nullptr;
+}
+
+void collect(const ExtrusionEntityCollection &c, std::vector<const ExtrusionEntity *> &out)
+{
+    for (const ExtrusionEntity *ee : c.entities) {
+        if (const auto *sub = dynamic_cast<const ExtrusionEntityCollection *>(ee))
+            collect(*sub, out);
+        else
+            out.push_back(ee);
+    }
+}
+
+std::vector<const ExtrusionEntity *> leaves(const SupportLayer &sl)
+{
+    std::vector<const ExtrusionEntity *> out;
+    collect(sl.support_fills, out);
+    for (const auto &kv : sl.interface_by_extruder)
+        collect(kv.second, out);
+    return out;
+}
+
+// Centres of the interface loops / strokes on a support layer: one per 0.8 mm tip.
+Points dot_centres(const SupportLayer &sl)
+{
+    Points out;
+    for (const ExtrusionEntity *ee : leaves(sl)) {
+        if (ee->role() != erSupportMaterialInterface)
+            continue;
+        Points pts;
+        if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(ee))
+            pts = loop->polygon().points;
+        else if (const auto *path = dynamic_cast<const ExtrusionPath *>(ee))
+            pts = path->polyline.points;
+        if (pts.empty())
+            continue;
+        out.push_back(get_extents(pts).center());
+    }
+    return out;
+}
+
+// What the anchors added to a support layer: its islands with anchors on, less those with anchors off at that height.
+ExPolygons tine_area(const PrintObject &on, const PrintObject &off, double z)
+{
+    const SupportLayer *a = support_layer_at_z(on, z);
+    if (a == nullptr)
+        return {};
+    const SupportLayer *b = support_layer_at_z(off, z);
+    return b == nullptr ? a->support_islands : diff_ex(a->support_islands, b->support_islands);
+}
+
+std::vector<double> tine_layers(const PrintObject &on, const PrintObject &off)
+{
+    std::vector<double> zs;
+    for (const SupportLayer *sl : on.support_layers())
+        if (area(tine_area(on, off, sl->print_z)) > scaled<double>(0.05) * scaled<double>(1.))
+            zs.push_back(sl->print_z);
+    return zs;
+}
+
+bool has_warning(const PrintObject &po, PrintStateBase::SlicingNotificationType id)
+{
+    for (const PrintStateBase::Warning &w : po.step_state_with_warnings(posSupportMaterial).warnings)
+        if (w.message_id == int(id))
+            return true;
+    return false;
+}
+
+std::string support_signature(const PrintObject &po)
+{
+    std::string s;
+    for (const SupportLayer *sl : po.support_layers()) {
+        s += std::to_string(sl->print_z) + ":" + std::to_string(sl->support_fills.entities.size()) + ":" +
+             std::to_string(area(sl->support_islands)) + ";";
+    }
+    return s;
+}
+
+} // namespace
+
+// --- pure helpers ------------------------------------------------------------------------------------------------------
+
+TEST_CASE("Support anchors: farthest-point pick spreads anchors and respects count and spacing", "[SupportMaterial][SupportAnchors]")
+{
+    // A 30 x 30 mm grid at 1 mm, primary at the middle.
+    Points              pts;
+    std::vector<size_t> lay;
+    size_t              mid = 0;
+    for (int y = 0; y <= 30; ++ y)
+        for (int x = 0; x <= 30; ++ x) {
+            if (x == 15 && y == 15)
+                mid = pts.size();
+            pts.emplace_back(scaled(double(x)), scaled(double(y)));
+            lay.push_back(0);
+        }
+    const std::vector<size_t> pick = anchors::farthest_point_pick(pts, lay, mid, 6, scaled<double>(5.));
+    REQUIRE(pick.size() == 6);
+    CHECK(pick.front() == mid);
+    for (size_t i = 0; i < pick.size(); ++ i)
+        for (size_t j = i + 1; j < pick.size(); ++ j)
+            CHECK((pts[pick[i]] - pts[pick[j]]).cast<double>().norm() >= scaled<double>(5.));
+    // Spacing wider than the grid allows: fewer than the count.
+    CHECK(anchors::farthest_point_pick(pts, lay, mid, 50, scaled<double>(15.)).size() < 10);
+    // Count 1: the primary only.
+    CHECK(anchors::farthest_point_pick(pts, lay, mid, 1, scaled<double>(5.)).size() == 1);
+    // A pick turned down leaves the pool and does not count.
+    size_t asked = 0;
+    const std::vector<size_t> some = anchors::farthest_point_pick(pts, lay, mid, 3, scaled<double>(5.), [&asked](size_t) { return ++ asked > 2; });
+    CHECK(some.size() == 3);
+    CHECK(asked == 4);
+}
+
+TEST_CASE("Support anchors: a dot's extruded volume grows with the tip and fills the disc", "[SupportMaterial][SupportAnchors]")
+{
+    const Flow flow(0.42f, 0.2f, 0.4f);
+    double     last = 0.;
+    for (double d : { 0.4, 0.6, 0.8, 1.0, 1.2, 1.6, 2.0 }) {
+        CAPTURE(d);
+        Polygon c = make_circle_num_segments(scaled<double>(0.5 * d), 32);
+        ExtrusionEntitiesPtr ents;
+        anchors::tine_extrusions(ExPolygons{ ExPolygon(c) }, flow, ents);
+        REQUIRE(! ents.empty());
+        const double v    = anchors::extruded_volume(ents);
+        const double disc = PI * 0.25 * d * d * 0.2;
+        CHECK(v > last);
+        CHECK(v >= 0.6 * disc);
+        CHECK(v <= 1.6 * disc + 0.03);
+        for (const ExtrusionEntity *ee : ents)
+            CHECK(ee->role() == erSupportMaterialInterface);
+        if (std::abs(d - 0.8) < 1e-9) {
+            // The default tip: exactly one closed loop.
+            REQUIRE(ents.size() == 1);
+            CHECK(dynamic_cast<const ExtrusionLoop *>(ents.front()) != nullptr);
+        }
+        last = v;
+        for (ExtrusionEntity *ee : ents)
+            delete ee;
+    }
+}
+
+// --- the pass ----------------------------------------------------------------------------------------------------------
+
+TEST_CASE("Support anchors: a lifted cube gets six tips on the gap layer, spread and centred", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint p;
+    add_cube(p, 30., 5.);
+    process(p, anchor_config(true));
+    const PrintObject &po = p.po();
+    REQUIRE(anchors::auto_site_kind(po) == anchors::SiteKind::Floating);
+    const SupportLayer *gap = support_layer_at_z(po, 5.0);
+    REQUIRE(gap != nullptr);
+    const Points dots = dot_centres(*gap);
+    REQUIRE(dots.size() == 6);
+    // The cube's footprint in the object's own coordinates (its first real layer).
+    const Layer *first = nullptr;
+    for (const Layer *l : po.layers())
+        if (! l->lslices.empty()) {
+            first = l;
+            break;
+        }
+    REQUIRE(first != nullptr);
+    CHECK_THAT(first->bottom_z(), WithinAbs(5.0, 1e-6));
+    const Point centre = get_extents(first->lslices).center();
+    size_t near_centre = 0;
+    for (size_t i = 0; i < dots.size(); ++ i) {
+        bool inside = false;
+        for (const ExPolygon &e : first->lslices)
+            inside |= e.contains(dots[i]);
+        CHECK(inside);
+        if ((dots[i] - centre).cast<double>().norm() <= scaled<double>(0.4))
+            ++ near_centre;
+        for (size_t j = i + 1; j < dots.size(); ++ j)
+            CHECK((dots[i] - dots[j]).cast<double>().norm() >= scaled<double>(5.) - SCALED_EPSILON);
+    }
+    CHECK(near_centre == 1);
+    // Every tine extrusion is pure interface, on a support layer that is never the first one (stInnerTree is read only
+    // there outside tree code).
+    for (const ExtrusionEntity *ee : leaves(*gap))
+        CHECK(ee->role() == erSupportMaterialInterface);
+    CHECK(gap->id() > 0);
+    // Nothing else on that layer, and the tine's own support stands one layer below.
+    CHECK(support_layer_at_z(po, 4.8) != nullptr);
+}
+
+TEST_CASE("Support anchors: the gap counts in whole layers", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint off_p;
+    add_cube(off_p, 20., 5.);
+    DynamicPrintConfig off_cfg = anchor_config(false);
+    off_cfg.set_deserialize_strict({ { "support_top_z_distance", "0.4" } });
+    process(off_p, off_cfg);
+
+    SECTION("gap 0: the tip's top is z0") {
+        AnchorPrint p;
+        add_cube(p, 20., 5.);
+        DynamicPrintConfig cfg = anchor_config(true);
+        cfg.set_deserialize_strict({ { "support_top_z_distance", "0.4" } });
+        process(p, cfg);
+        const std::vector<double> zs = tine_layers(p.po(), off_p.po());
+        REQUIRE(zs.size() == 2);
+        CHECK_THAT(zs.back(), WithinAbs(5.0, 1e-6));
+        CHECK_THAT(zs.front(), WithinAbs(4.8, 1e-6));
+    }
+    SECTION("gap 0.2 with a 0.4 top Z distance: one layer shorter") {
+        AnchorPrint p;
+        add_cube(p, 20., 5.);
+        DynamicPrintConfig cfg = anchor_config(true);
+        cfg.set_deserialize_strict({ { "support_top_z_distance", "0.4" }, { "support_anchor_gap", "0.2" } });
+        process(p, cfg);
+        const std::vector<double> zs = tine_layers(p.po(), off_p.po());
+        REQUIRE(zs.size() == 1);
+        CHECK_THAT(zs.front(), WithinAbs(4.8, 1e-6));
+    }
+    SECTION("gap equal to the top Z distance: no tines") {
+        AnchorPrint p;
+        add_cube(p, 20., 5.);
+        DynamicPrintConfig cfg = anchor_config(true);
+        cfg.set_deserialize_strict({ { "support_top_z_distance", "0.4" }, { "support_anchor_gap", "0.4" } });
+        process(p, cfg);
+        CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+    }
+}
+
+TEST_CASE("Support anchors: tines print in the interface filament and the tool ordering schedules it", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint p;
+    add_cube(p, 20., 5.);
+    process(p, two_filaments(anchor_config(true), 2));
+    const PrintObject  &po  = p.po();
+    const SupportLayer *gap = support_layer_at_z(po, 5.0);
+    REQUIRE(gap != nullptr);
+    REQUIRE(! gap->support_fills.entities.empty());
+    CHECK(gap->support_fills.role() == erSupportMaterialInterface);
+    CHECK(gap->interface_by_extruder.empty());
+    ToolOrdering        ordering(po, (unsigned int) -1);
+    const LayerTools   &lt = ordering.tools_for_layer(5.0);
+    CHECK(std::find(lt.extruders.begin(), lt.extruders.end(), 1u) != lt.extruders.end());
+    // D7: PETG under a PLA part does not weld.
+    CHECK(! has_warning(po, PrintStateBase::SlicingSupportAnchorsWeld));
+}
+
+TEST_CASE("Support anchors: a support group's own interface filament takes the tines over its part", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint p;
+    // One object, two 10 mm cube parts 2 mm apart, lifted 5 mm; the second part's group pins filament 3.
+    ModelObject *object = p.model.add_object();
+    object->name        = "two_part";
+    TriangleMesh a(its_make_cube(10., 10., 10.));
+    TriangleMesh b(its_make_cube(10., 10., 10.));
+    b.translate(12.f, 0.f, 0.f);
+    object->add_volume(a);
+    object->add_volume(b);
+    object->volumes[1]->config.set_key_value("support_interface_filament", new ConfigOptionInt(3));
+    object->volumes[1]->config.set_key_value("support_group", new ConfigOptionString("B"));
+    object->add_instance()->set_offset(Vec3d(90., 95., 5.));
+    object->auto_drop = false;
+    object->ensure_on_bed();
+    process(p, two_filaments(anchor_config(true), 2));
+    const PrintObject &po = p.po();
+    REQUIRE(po.support_groups().size() == 2);
+    const SupportLayer *gap = support_layer_at_z(po, 5.0);
+    REQUIRE(gap != nullptr);
+    const auto it = gap->interface_by_extruder.find(2u);
+    REQUIRE(it != gap->interface_by_extruder.end());
+    CHECK(! it->second.entities.empty());
+    // The default group's part keeps its tines in support_fills (filament 2).
+    CHECK(! gap->support_fills.entities.empty());
+    ToolOrdering      ordering(po, (unsigned int) -1);
+    const LayerTools &lt = ordering.tools_for_layer(5.0);
+    CHECK(std::find(lt.extruders.begin(), lt.extruders.end(), 2u) != lt.extruders.end());
+    CHECK(std::find(lt.extruders.begin(), lt.extruders.end(), 1u) != lt.extruders.end());
+}
+
+TEST_CASE("Support anchors: the cone widens one layer height per side under a tall gap", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint off_p, p;
+    add_cube(off_p, 20., 5.);
+    add_cube(p, 20., 5.);
+    DynamicPrintConfig cfg = anchor_config(false);
+    cfg.set_deserialize_strict({ { "support_top_z_distance", "0.6" } });
+    process(off_p, cfg);
+    cfg.set_deserialize_strict({ { "support_anchors", "auto" } });
+    process(p, cfg);
+    const std::vector<double> zs = tine_layers(p.po(), off_p.po());
+    REQUIRE(zs.size() == 3);
+    for (size_t i = 0; i + 1 < zs.size(); ++ i) {
+        const ExPolygons lower = tine_area(p.po(), off_p.po(), zs[i]);
+        const ExPolygons upper = tine_area(p.po(), off_p.po(), zs[i + 1]);
+        CHECK(area(diff_ex(upper, offset_ex(lower, float(scaled<double>(0.2 + 0.01))))) < scaled<double>(0.01) * scaled<double>(0.01));
+        CHECK(area(lower) > area(upper));
+    }
+}
+
+TEST_CASE("Support anchors: a part resting on the bed on a point is anchored on its supported underside, clear of the part", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint off_p, p;
+    add_tip_cone(off_p);
+    add_tip_cone(p);
+    process(off_p, anchor_config(false));
+    process(p, anchor_config(true));
+    REQUIRE(anchors::auto_site_kind(p.po()) == anchors::SiteKind::Contact);
+    const std::vector<double> zs = tine_layers(p.po(), off_p.po());
+    REQUIRE(! zs.empty());
+    CHECK(zs.back() <= anchors::ANCHOR_FIELD_HEIGHT + 0.2 + 1e-6);
+    // No tine area within the support XY distance of the ball's slice on the same layer.
+    for (double z : zs) {
+        CAPTURE(z);
+        const Layer *layer = nullptr;
+        for (const Layer *l : p.po().layers())
+            if (std::abs(l->print_z - z) < 1e-6)
+                layer = l;
+        REQUIRE(layer != nullptr);
+        const ExPolygons clash = intersection_ex(tine_area(p.po(), off_p.po(), z), offset_ex(layer->lslices, float(scaled<double>(0.3))));
+        CHECK(area(clash) < scaled<double>(0.01) * scaled<double>(0.01));
+    }
+}
+
+TEST_CASE("Support anchors: a hanging ball gets its first tip at the pole and the rest within the field height", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint off_p, p;
+    add_ball(off_p, 10., 5.);
+    add_ball(p, 10., 5.);
+    process(off_p, anchor_config(false));
+    process(p, anchor_config(true));
+    REQUIRE(anchors::auto_site_kind(p.po()) == anchors::SiteKind::Floating);
+    const std::vector<double> zs = tine_layers(p.po(), off_p.po());
+    REQUIRE(! zs.empty());
+    const Layer *first = nullptr;
+    for (const Layer *l : p.po().layers())
+        if (! l->lslices.empty()) {
+            first = l;
+            break;
+        }
+    REQUIRE(first != nullptr);
+    CHECK_THAT(zs.front(), WithinAbs(first->bottom_z(), 1e-6));
+    CHECK(zs.back() <= first->bottom_z() + anchors::ANCHOR_FIELD_HEIGHT + 1e-6);
+    // The pole's tip is one dot near the ball's axis.
+    const SupportLayer *pole = support_layer_at_z(p.po(), zs.front());
+    REQUIRE(pole != nullptr);
+    const Points dots = dot_centres(*pole);
+    REQUIRE(! dots.empty());
+    const Point axis = get_extents(first->lslices).center();
+    double nearest = std::numeric_limits<double>::max();
+    for (const Point &d : dots)
+        nearest = std::min(nearest, (d - axis).cast<double>().norm());
+    CHECK(nearest <= scaled<double>(0.5));
+}
+
+TEST_CASE("Support anchors: tree supports carry tines too", "[SupportMaterial][SupportAnchors]")
+{
+    const std::string style = GENERATE(std::string("tree(auto)"));
+    const std::string tree_style = GENERATE(std::string("organic"), std::string("tree_slim"), std::string("tree_hybrid"));
+    CAPTURE(tree_style);
+    AnchorPrint p;
+    add_cube(p, 15., 5.);
+    DynamicPrintConfig cfg = anchor_config(true, style.c_str());
+    cfg.set_deserialize_strict({ { "support_style", tree_style } });
+    process(p, cfg);
+    const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+    REQUIRE(gap != nullptr);
+    CHECK(! dot_centres(*gap).empty());
+}
+
+TEST_CASE("Support anchors: with an independent support layer height tines keep out of the support", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint off_p, p;
+    add_cube(off_p, 15., 5.);
+    add_cube(p, 15., 5.);
+    DynamicPrintConfig cfg = anchor_config(false);
+    cfg.set_deserialize_strict({ { "independent_support_layer_height", "1" }, { "support_top_z_distance", "0.3" },
+                                 { "enable_prime_tower", "0" } });
+    process(off_p, cfg);
+    cfg.set_deserialize_strict({ { "support_anchors", "auto" } });
+    process(p, cfg);
+    for (const Layer *l : p.po().layers()) {
+        const ExPolygons tines = tine_area(p.po(), off_p.po(), l->print_z);
+        if (tines.empty())
+            continue;
+        CAPTURE(l->print_z);
+        const ExPolygons other = support_layer_util::support_coverage(off_p.po(), l->bottom_z(), l->print_z);
+        CHECK(area(intersection_ex(tines, other)) < scaled<double>(0.01) * scaled<double>(0.01));
+    }
+}
+
+TEST_CASE("Support anchors: no tines at top Z distance 0, nor for an object on the bed", "[SupportMaterial][SupportAnchors]")
+{
+    SECTION("top Z distance 0") {
+        AnchorPrint off_p, p;
+        add_cube(off_p, 15., 5.);
+        add_cube(p, 15., 5.);
+        DynamicPrintConfig cfg = anchor_config(false);
+        cfg.set_deserialize_strict({ { "support_top_z_distance", "0" } });
+        process(off_p, cfg);
+        cfg.set_deserialize_strict({ { "support_anchors", "auto" } });
+        process(p, cfg);
+        CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+    }
+    SECTION("object on the bed") {
+        AnchorPrint off_p, p;
+        add_cube(off_p, 15., 0.);
+        add_cube(p, 15., 0.);
+        process(off_p, anchor_config(false));
+        process(p, anchor_config(true));
+        CHECK(anchors::auto_site_kind(p.po()) == anchors::SiteKind::None);
+        CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+    }
+}
+
+TEST_CASE("Support anchors: off is unchanged, count 1 makes one tip, and the weld notice", "[SupportMaterial][SupportAnchors]")
+{
+    SECTION("off equals no anchor keys at all") {
+        AnchorPrint a, b;
+        add_cube(a, 15., 5.);
+        add_cube(b, 15., 5.);
+        DynamicPrintConfig with_keys = anchor_config(false);
+        with_keys.set_deserialize_strict({ { "support_anchor_tip_diameter", "1.5" }, { "support_anchor_count", "20" } });
+        process(a, with_keys);
+        DynamicPrintConfig plain = anchor_config(false);
+        process(b, plain);
+        CHECK(support_signature(a.po()) == support_signature(b.po()));
+        CHECK(support_layer_at_z(a.po(), 5.0) == nullptr);
+    }
+    SECTION("count 1") {
+        AnchorPrint p;
+        add_cube(p, 30., 5.);
+        DynamicPrintConfig cfg = anchor_config(true);
+        cfg.set_deserialize_strict({ { "support_anchor_count", "1" } });
+        process(p, cfg);
+        const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+        REQUIRE(gap != nullptr);
+        CHECK(dot_centres(*gap).size() == 1);
+    }
+    SECTION("weld notice with no interface filament at gap 0") {
+        AnchorPrint p;
+        add_cube(p, 15., 5.);
+        process(p, anchor_config(true));
+        CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsWeld));
+    }
+    SECTION("weld notice with a PLA interface under a PLA part") {
+        AnchorPrint p;
+        add_cube(p, 15., 5.);
+        DynamicPrintConfig cfg = two_filaments(anchor_config(true), 2);
+        cfg.set_deserialize_strict({ { "filament_type", "PLA;PLA;PETG" } });
+        process(p, cfg);
+        CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsWeld));
+    }
+}
+
+TEST_CASE("Support anchors: a shared copy shows its source's tines", "[SupportMaterial][SupportAnchors]")
+{
+    AnchorPrint p;
+    ModelObject *a = add_cube(p, 15., 5., "a");
+    a->config.set_key_value("extruder", new ConfigOptionInt(1));
+    ModelObject *b = p.model.add_object(*a);
+    for (ModelInstance *instance : b->instances)
+        instance->set_offset(instance->get_offset() + Vec3d(40., 0., 0.));
+    process(p, anchor_config(true));
+    REQUIRE(p.print.objects().size() == 2);
+    const PrintObject &pa = p.po(0);
+    const PrintObject &pb = p.po(1);
+    REQUIRE(pb.get_shared_object() == &pa);
+    const SupportLayer *gap = support_layer_at_z(pb, 5.0);
+    REQUIRE(gap != nullptr);
+    // Tines once (the source's), not twice.
+    CHECK(dot_centres(*gap).size() == dot_centres(*support_layer_at_z(pa, 5.0)).size());
+    CHECK(dot_centres(*gap).size() == 6);
+}

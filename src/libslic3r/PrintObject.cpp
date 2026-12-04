@@ -31,6 +31,7 @@
 #include "Support/Stabilizers.hpp"
 #include "Support/Fins.hpp"
 #include "Support/FinWalls.hpp"
+#include "Support/SupportAnchors.hpp"
 #include "ExtruderAreas.hpp"
 #include "Fill/FillAdaptive.hpp"
 #include "Fill/Fill.hpp"
@@ -1330,6 +1331,27 @@ void PrintObject::generate_support_material()
                                    name, std::round(wr.beyond_footprint * 10.) / 10.),
                     PrintStateBase::SlicingFinsByObjectFootprint);
         }
+        // Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md SA-1): interface tines in the
+        // top Z gap under the lowest points of a part the bed does not hold. After every other add-on, so they keep out
+        // of all of them. The mode is read first: Off reads no other anchor key. A shared copy aliases its source's
+        // support layers, which already carry the source's tines.
+        if (m_config.support_anchors.value != samOff && this->has_support() && m_layers.size() > 1 && !m_shared_object) {
+            m_print->set_status(50, L("Generating support anchors"));
+            const anchors::AnchorReport ar = anchors::generate_support_anchors(*this, [this]() { this->throw_if_canceled(); });
+            if (ar.weld)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    ar.weld_any_filament ?
+                        Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) and no support interface filament "
+                                            "is set, so they print in whatever filament is loaded, which may be any of the object's "
+                                            "filaments, and weld to the part. Removing them leaves small pips. Set a support interface "
+                                            "filament of another material to avoid that."),
+                                       this->model_object()->name) :
+                        Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) in the same material as the part, "
+                                            "so they weld to it. Removing them leaves small pips. Use a support interface filament of "
+                                            "another material to avoid that."),
+                                       this->model_object()->name),
+                    PrintStateBase::SlicingSupportAnchorsWeld);
+        }
         // Ultra (support groups, plan 2026-09-02 3.7): both this feature and support filament
         // matching (Chameleon) write SupportLayer::interface_by_extruder, so running both would
         // make the result depend on which ran last. The group wins and Chameleon stands down for
@@ -2101,6 +2123,15 @@ bool PrintObject::invalidate_state_by_config_options(
         } else if (opt_key == "support_fin_wall_cutouts") {
             // Windows through the walls change only what they print: their footprint and held areas are those of
             // the solid walls, so the slices and the support blockers stay.
+            steps.emplace_back(posSupportMaterial);
+        } else if (
+               opt_key == "support_anchors"
+            || opt_key == "support_anchor_tip_diameter"
+            || opt_key == "support_anchor_gap"
+            || opt_key == "support_anchor_count"
+            || opt_key == "support_anchor_spacing") {
+            // Support anchors (Support/SupportAnchors.hpp) are added to the support layers after the generators;
+            // nothing at slice time reads them.
             steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "hollow_interior"
