@@ -2316,6 +2316,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 for (const PrintObjectStatus &print_object_status : print_objects_range)
                     update_apply_status(print_object_status.print_object->invalidate_step(posSupportMaterial));
             }
+            // Modifier support groups, PR 5: a 0 mm modifier group retypes the part's bottom above it
+            // (detect_surfaces_type, posPerimeters), so turning one on or off re-runs that step too.
+            if (model_support_group_zero_gap_changed(model_object, model_object_new))
+                for (const PrintObjectStatus &print_object_status : print_objects_range)
+                    update_apply_status(print_object_status.print_object->invalidate_step(posPerimeters));
             if (precise_seam_differ) {
                 // First stop background processing before shuffling or deleting the ModelVolumes in the ModelObject's list.
                 this->call_cancel_callback();

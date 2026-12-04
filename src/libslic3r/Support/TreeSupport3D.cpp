@@ -3627,7 +3627,7 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
         if (! group_claims.empty()) {
             group_params.reserve(support_groups.size());
             for (const PrintObject::SupportGroup &group : support_groups) {
-                group_params.emplace_back(print_object, group.config);
+                group_params.emplace_back(support_group_parameters(print_object, group));
                 // with_sheath follows the shared parameters: it is a BASE property of a tree, not
                 // an interface one, and the base geometry is shared (R4.3).
                 group_params.back().with_sheath = true;
@@ -3770,6 +3770,11 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                                  [](const SupportGeneratorLayer *l, const SupportGeneratorLayer *r) { return *l < *r; });
                 interface_layers      = std::move(out_interface);
                 base_interface_layers = std::move(out_base_interface);
+                // Modifier support groups, PR 5: the slabs up to the part under a 0 mm group.
+                append(interface_layers, support_group_fill_zero_gap(print_object, support_groups, group_claims, object_layer_zs,
+                                                                     { &top_contacts, &interface_layers }, support_params.gap_xy, layer_storage));
+                std::stable_sort(interface_layers.begin(), interface_layers.end(),
+                                 [](const SupportGeneratorLayer *l, const SupportGeneratorLayer *r) { return *l < *r; });
             }
 
             auto t_draw = std::chrono::high_resolution_clock::now();

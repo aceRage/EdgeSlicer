@@ -2266,3 +2266,234 @@ TEST_CASE("SupportMaterial: an object-wide interface filament prints every inter
     REQUIRE(object.support_groups().size() <= 1);
     CHECK(layers_with_fills_interface(object, 8., 10.) == 3);
 }
+
+// ============================================================================================
+// Modifier support groups, PR 5 (tests/design_modifier_support_groups.md D1(c)): a labelled
+// modifier asking for a 0 mm top Z distance gets it in its own area - the interface reaches up to
+// the part there, and the part's bottom over it is a plain bottom, not a bridge - while the rest of
+// the object keeps the object's gap. Normal supports and organic trees; classic trees keep the
+// object's gap and say so.
+// ============================================================================================
+
+namespace {
+
+DynamicPrintConfig pla_pva_config(DynamicPrintConfig config)
+{
+    config.set_deserialize_strict({
+        { "nozzle_diameter",           "0.4,0.4" },
+        { "filament_diameter",         "1.75,1.75" },
+        { "filament_type",             "PLA;PVA" },
+        { "filament_soluble",          "0,1" },
+        { "support_filament_matching", "0" },
+        { "support_top_z_distance",    "0.2" },
+        { "layer_height",              "0.2" },
+    });
+    return config;
+}
+
+// The PVA interface modifier over part B, asking for 0 mm.
+ModelVolume* add_zero_gap_modifier(ModelObject &object, double gap = 0.)
+{
+    ModelVolume *m = add_box_modifier(object, 38., 62., -2., 22., 8., 12., "PVA");
+    m->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+    m->config.set_key_value("support_top_z_distance", new ConfigOptionFloat(gap));
+    return m;
+}
+
+template<typename Fn> void for_each_path(const ExtrusionEntityCollection &collection, Fn &&fn)
+{
+    for (const ExtrusionEntity *ee : collection.entities) {
+        if (const auto *c = dynamic_cast<const ExtrusionEntityCollection*>(ee))
+            for_each_path(*c, fn);
+        else
+            fn(*ee);
+    }
+}
+
+// The highest print_z of a support layer carrying interface on the right (x > split, part B, the
+// group's own filament bucket) or on the left (x < split, part A, support_fills).
+double top_interface_z_right(const PrintObject &object, unsigned extruder, double split_x)
+{
+    double z = 0.;
+    for (const SupportLayer *layer : object.support_layers())
+        if (auto it = layer->interface_by_extruder.find(extruder); it != layer->interface_by_extruder.end())
+            for_each_path(it->second, [&](const ExtrusionEntity &ee) {
+                if (ee.role() == erSupportMaterialInterface && unscale<double>(ee.first_point().x()) > split_x)
+                    z = std::max(z, layer->print_z);
+            });
+    return z;
+}
+
+double top_interface_z_left(const PrintObject &object, double split_x)
+{
+    double z = 0.;
+    for (const SupportLayer *layer : object.support_layers())
+        for_each_path(layer->support_fills, [&](const ExtrusionEntity &ee) {
+            if (ee.role() == erSupportMaterialInterface && unscale<double>(ee.first_point().x()) < split_x)
+                z = std::max(z, layer->print_z);
+        });
+    return z;
+}
+
+// Points of the group's interface (and its ironing) that lie inside the model at their own print_z,
+// shrunk by 0.3 mm so a line running along the XY gap does not count.
+size_t interface_points_inside_model(const PrintObject &object, unsigned extruder)
+{
+    size_t n = 0;
+    for (const SupportLayer *layer : object.support_layers()) {
+        auto it = layer->interface_by_extruder.find(extruder);
+        if (it == layer->interface_by_extruder.end())
+            continue;
+        const Layer *model = nullptr;
+        for (const Layer *l : object.layers())
+            if (std::abs(l->print_z - layer->print_z) < EPSILON)
+                model = l;
+        if (model == nullptr)
+            continue;
+        const ExPolygons inside = offset_ex(model->lslices, -float(scale_(0.3)));
+        for_each_path(it->second, [&](const ExtrusionEntity &ee) {
+            for (const Point &p : ee.as_polyline().points)
+                for (const ExPolygon &ex : inside)
+                    if (ex.contains(p))
+                        ++ n;
+        });
+    }
+    return n;
+}
+
+// Bridge infill length on the first layer of the floating parts (just above z = 10), left and right.
+std::pair<double, double> bridge_infill_left_right(const PrintObject &object, double split_x)
+{
+    double left = 0., right = 0.;
+    for (const Layer *layer : object.layers()) {
+        if (layer->print_z < 10.1 || layer->print_z > 10.3)
+            continue;
+        for (const LayerRegion *region : layer->regions())
+            for_each_path(region->fills, [&](const ExtrusionEntity &ee) {
+                if (ee.role() == erBridgeInfill)
+                    (unscale<double>(ee.first_point().x()) < split_x ? left : right) += unscale<double>(ee.length());
+            });
+    }
+    return { left, right };
+}
+
+} // namespace
+
+TEST_CASE("Modifier support groups: a 0 mm modifier group reaches the part, the rest keeps the object's gap",
+          "[SupportMaterial][support_groups][modifier_groups][zero_gap]")
+{
+    for (const char *style : { "normal", "organic" }) {
+        DYNAMIC_SECTION("style " << style) {
+            DynamicPrintConfig config = pla_pva_config(std::string(style) == "normal" ? group_fixture_config() : tree_fixture_config(style));
+            Slic3r::Print print;
+            Slic3r::Model model;
+            make_floating_two_part_print(print, model, config, [](ModelObject &object) { add_zero_gap_modifier(object); });
+            const PrintObject &object = *print.objects().front();
+            REQUIRE(object.support_groups().size() == 2);
+            const double split_x = split_x_between_parts(object);
+            // Under B (the 0 mm group): the PVA interface's top is the layer right under B's underside at z = 10.
+            CHECK_THAT(top_interface_z_right(object, 1u, split_x), Catch::Matchers::WithinAbs(10.0, 1e-6));
+            // Under A (the object's 0.2 mm): one layer lower.
+            CHECK_THAT(top_interface_z_left(object, split_x), Catch::Matchers::WithinAbs(9.8, 1e-6));
+            // Never inside the model.
+            CHECK(interface_points_inside_model(object, 1u) == 0);
+            // The gap is honoured, so the object-wide notice does not fire.
+            CHECK_FALSE(has_warning_containing(object, "top Z distance is object-wide"));
+            if (std::string(style) == "normal") {
+                // The part's bottom over the 0 mm interface is no bridge; A's still is. (An organic
+                // tree keeps bridging there unless max_bridge_length is 0, as at an object-wide 0 mm.)
+                const auto [left, right] = bridge_infill_left_right(object, split_x);
+                CHECK(left > 1.);
+                CHECK(right == 0.);
+                // The configured 2 interface layers, the slab included: 10.0 and 9.8.
+                CHECK(layers_with_group_interface(object, 1u, 8., 10.05) == 2);
+            }
+        }
+    }
+}
+
+TEST_CASE("Modifier support groups: a 0 mm group irons its top slab, under the part",
+          "[SupportMaterial][support_groups][modifier_groups][zero_gap][ironing]")
+{
+    DynamicPrintConfig config = pla_pva_config(group_fixture_config());
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+        add_zero_gap_modifier(object)->config.set_key_value("support_ironing", new ConfigOptionBool(true));
+    });
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.support_groups().size() == 2);
+    double ironed_top = 0., ironed_below = 0.;
+    for (const SupportLayer *layer : object.support_layers())
+        if (auto it = layer->interface_by_extruder.find(1u); it != layer->interface_by_extruder.end())
+            for_each_path(it->second, [&](const ExtrusionEntity &ee) {
+                if (ee.role() == erIroning)
+                    (std::abs(layer->print_z - 10.0) < 1e-6 ? ironed_top : ironed_below) += unscale<double>(ee.length());
+            });
+    CHECK(ironed_top > 1.);
+    CHECK(ironed_below == 0.);
+}
+
+TEST_CASE("Modifier support groups: a stepped part keeps the 0 mm slab out of the model",
+          "[SupportMaterial][support_groups][modifier_groups][zero_gap]")
+{
+    DynamicPrintConfig config = pla_pva_config(group_fixture_config());
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+        // A step under half of B: x 40..50, z 8..10, so B overhangs only at x 50..60 and the slab at
+        // z 10.0 runs right next to the step's top layer.
+        TriangleMesh step = Slic3r::make_cube(10., 20., 2.);
+        step.translate(40.f, 0.f, 8.f);
+        object.add_volume(step);
+        add_zero_gap_modifier(object);
+    });
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.support_groups().size() == 2);
+    CHECK(interface_points_inside_model(object, 1u) == 0);
+    CHECK_THAT(top_interface_z_right(object, 1u, split_x_between_parts(object)), Catch::Matchers::WithinAbs(10.0, 1e-6));
+}
+
+TEST_CASE("Modifier support groups: where a modifier's gap cannot be honoured it keeps the object's and says so",
+          "[SupportMaterial][support_groups][modifier_groups][zero_gap]")
+{
+    SECTION("classic tree") {
+        DynamicPrintConfig config = pla_pva_config(tree_fixture_config("tree_slim"));
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) { add_zero_gap_modifier(object); });
+        const PrintObject &object = *print.objects().front();
+        CHECK(has_warning_containing(object, "top Z distance is object-wide"));
+        const double z = top_interface_z_right(object, 1u, split_x_between_parts(object));
+        CHECK(z < 9.9);
+    }
+    SECTION("a gap other than 0 mm") {
+        DynamicPrintConfig config = pla_pva_config(group_fixture_config());
+        Slic3r::Print print;
+        Slic3r::Model model;
+        make_floating_two_part_print(print, model, config, [](ModelObject &object) { add_zero_gap_modifier(object, 0.1); });
+        const PrintObject &object = *print.objects().front();
+        CHECK(has_warning_containing(object, "top Z distance is object-wide"));
+        CHECK_THAT(top_interface_z_right(object, 1u, split_x_between_parts(object)), Catch::Matchers::WithinAbs(9.8, 1e-6));
+        const auto [left, right] = bridge_infill_left_right(object, split_x_between_parts(object));
+        CHECK(right > 1.);
+    }
+}
+
+TEST_CASE("Modifier support groups: without a 0 mm group nothing reaches the part",
+          "[SupportMaterial][support_groups][modifier_groups][zero_gap]")
+{
+    // The same PVA group at the object's gap: both sides top out one layer under the parts.
+    DynamicPrintConfig config = pla_pva_config(group_fixture_config());
+    Slic3r::Print print;
+    Slic3r::Model model;
+    make_floating_two_part_print(print, model, config, [](ModelObject &object) {
+        ModelVolume *m = add_box_modifier(object, 38., 62., -2., 22., 8., 12., "PVA");
+        m->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+    });
+    const PrintObject &object = *print.objects().front();
+    const double split_x = split_x_between_parts(object);
+    CHECK_THAT(top_interface_z_right(object, 1u, split_x), Catch::Matchers::WithinAbs(9.8, 1e-6));
+    CHECK_THAT(top_interface_z_left(object, split_x), Catch::Matchers::WithinAbs(9.8, 1e-6));
+    CHECK(layers_with_group_interface(object, 1u, 8., 10.05) == 2);
+}

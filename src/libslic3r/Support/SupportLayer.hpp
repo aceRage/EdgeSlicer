@@ -112,6 +112,11 @@ public:
 	// and are never merged into one another.
 	uint16_t support_group { 0 };
 
+	// Modifier support groups, PR 5 (per-area top Z distance): this is the topmost of the interface
+	// slabs support_group_fill_zero_gap() adds in a 0 mm group's area, directly under the part. Ironing
+	// for that group follows it here instead of the shared contact below the object's gap.
+	bool     zero_gap_top { false };
+
 	// EdgeSlicer (support interface interlock, phase 1): the woven stripes of this interface or base
 	// interface layer, each with the direction its stripes (and their fill lines) run in. Every part
 	// is also inside `polygons`. generate_support_toolpaths takes them out of what it fills normally
