@@ -2155,6 +2155,11 @@ bool PluginHostClient::kill_child_for_testing()
         return false;
 #endif
     i.kill_live();
+#ifdef _WIN32
+    // TerminateProcess returns before the helper has gone: a test that sends the next message at
+    // once (now that the sandbox spec is cached) must find it dead, not half-alive.
+    wait_host_handle_exit(i.live_process.load(std::memory_order_acquire), 5000);
+#endif
     return true;
 }
 

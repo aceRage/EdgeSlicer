@@ -811,6 +811,12 @@ void kill_host_handle(void* process)
         ::TerminateProcess(static_cast<HANDLE>(process), 1);
 }
 
+void wait_host_handle_exit(void* process, unsigned timeout_ms)
+{
+    if (process)
+        ::WaitForSingleObject(static_cast<HANDLE>(process), timeout_ms);
+}
+
 void kill_host(SpawnedHost& host)
 {
     if (host.job)
