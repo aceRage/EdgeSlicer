@@ -131,7 +131,7 @@ private:
     float m_cone_deg{ 75.f };        // R3, Advanced "Fused-neighbour cone": degrees, 180 = off (R2's cut)
     bool  m_advanced_open{ false };
     // R7: the cut style row. Auto is the nearest skin (unchanged for existing users).
-    enum class Style : int { Auto = 0, NearestSkin = 1, Projected = 2 };
+    enum class Style : int { Auto = 0, NearestSkin = 1, Projected = 2, Shell = 3 };
     enum class ProjDir : int { RegionNormal = 0, View = 1, AxisX = 2, AxisY = 3, AxisZ = 4 };
     Style   m_style{ Style::Auto };
     ProjDir m_proj_dir{ ProjDir::RegionNormal };
@@ -139,7 +139,13 @@ private:
     float   m_proj_depth{ 2.f };            // mm behind the deepest painted point; 0 = through the part (D10: 2 mm)
     float   m_proj_smooth{ 1.f };            // mm, the outline's smoothing radius
     float   m_proj_draft{ 0.f };            // degrees
+    // R7c Shell: a skin of constant depth (mm) behind the paint, its walls leaning in by the taper (% of the depth).
+    float   m_shell_depth{ 2.f };
+    float   m_shell_taper{ 10.f };
     bool    projected() const { return m_style == Style::Projected; }
+    bool    shell() const { return m_style == Style::Shell; }
+    // The external engine computes the nearest skin only: Projected and Shell are built in.
+    bool    builtin_only() const { return projected() || shell(); }
     void    freeze_view_direction();
     bool  m_keep_as_parts{ false };
     bool  m_cut_only_painted_part{ false };

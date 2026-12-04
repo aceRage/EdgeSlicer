@@ -197,7 +197,11 @@ indexed_triangle_set paint_split_slab(const PaintSplitPlane& plane, const Boundi
 //   Projected    the region's silhouette along one direction, smoothed in 2D and extruded into a prism from outside the
 //                part to a flat floor behind the paint: straight smooth walls, a flat back (badges, faces). The wall meets
 //                the skin where the smoothed silhouette does, not on the paint line, and it takes any skin inside it.
-enum class PaintSplitStyle : int { NearestSkin = 0, Projected = 1 };
+//   Shell        (R7c, the owner's R7b hand test, 2026-12-03) the nearest skin's claim no deeper than Depth: a skin of
+//                constant depth that follows the surface, its floor the paint offset inward by Depth, its walls short and
+//                leaning in by Taper. Where the floor wraps the material behind it (a leg painted all round) that core
+//                joins the piece, so a thin feature comes off solid, not as a stripped skin (shell_enclose).
+enum class PaintSplitStyle : int { NearestSkin = 0, Projected = 1, Shell = 2 };
 
 // R1 (design 8.2 E1, 8.3 S1/S2, D22, D23 a; PaintSplitField.cpp): the same field, sampled coarse to fine only
 // near its zero set, meshed by marching tetrahedra with exact roots, refined near the skin and smoothed with the
@@ -243,6 +247,15 @@ struct PaintSplitSkinParams
     double cone_normal_mm{ 0. };
     // The gate rejects nothing within this depth (mm) under the skin, so a sharp bump keeps its skin side (-1 = 2 voxels).
     double cone_ramp{ -1. };
+    // R7c: the walls lean into the piece by this share of the depth (percent, 0..50): on a flat patch the wall runs from
+    // the paint line inward at atan(taper / 100) off the normal, so the floor's edge lies taper % of its depth inside the
+    // paint line. 0 = Auto's straight walls (the field then is R3's bit for bit). The Shell style sets it.
+    double taper_pct{ 0. };
+    // R7c Shell: the material deeper than Depth under the selection (the core, out to where another skin is nearer) joins
+    // the piece where the floor wraps it: a core component with at least this share of its surface on the floor (a leg or
+    // an arm painted all round) goes whole to the piece; one that the rest of the part bounds (under a band, behind a
+    // badge, a plate painted on one side) stays with the rest. 0 = never (always a skin); above 1 = never.
+    double shell_enclose{ 0.55 };
 
     // R7: the style (PaintSplitProjected.cpp). Everything below is the Projected style's and ignored by NearestSkin.
     PaintSplitStyle style{ PaintSplitStyle::NearestSkin };
@@ -300,6 +313,11 @@ struct PaintSplitClaimStats
     size_t             proj_smooth_reduced{ 0 };
     std::vector<Vec3d> proj_dirs;
     bool               proj_fallback{ false };
+    // R7c Shell: the cores found under the floor, how many of them joined the piece, and each core's share of surface on
+    // the floor (the shell_enclose test).
+    size_t              shell_cores{ 0 };
+    size_t              shell_cores_filled{ 0 };
+    std::vector<double> shell_core_floor;
 };
 
 struct PaintSplitClaim

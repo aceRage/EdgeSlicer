@@ -196,14 +196,16 @@ void GLGizmoPaintSplit::on_save(cereal::BinaryOutputArchive &ar) const
     // skin): the first is Depth (0 = unlimited), the other two were kept for the layout. Version 2 held Follow paint's
     // Depth, Lip angle and Smoothing.
     // Version 8 (R7): the style slot holds the style row again (0 Auto, 1 Nearest skin, 2 Projected), and the Projected
-    // settings follow, last: direction, the frozen view (3 doubles), floor depth, smoothing, draft.
-    const int      version = 8;
+    // settings follow: direction, the frozen view (3 doubles), floor depth, smoothing, draft. Version 9 (R7c): style 3 is
+    // Shell, and its depth and taper follow, last.
+    const int      version = 9;
     const uint64_t object  = uint64_t(m_committed_object);
     const int      style   = int(m_style);
     const bool     snap    = false;
     ar(version, object, m_committed, m_picked_filament, int(m_mode), style, m_fill_holes_pct, m_depth, m_skin_smoothing, m_smoothing, snap,
        m_keep_as_parts, m_cone_deg, m_every_colour_part);
     ar(int(m_proj_dir), m_proj_view.x(), m_proj_view.y(), m_proj_view.z(), m_proj_depth, m_proj_smooth, m_proj_draft);
+    ar(m_shell_depth, m_shell_taper);
 }
 
 void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
@@ -228,7 +230,8 @@ void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
     if (version >= 7)
         ar(m_loaded_every_colour);
     // Before version 8 the style slot held retired styles (Plane, Follow paint): those load as Auto.
-    m_style = version >= 8 ? Style(std::clamp(style, 0, int(Style::Projected))) : Style::Auto;
+    m_style = version >= 9 ? Style(std::clamp(style, 0, int(Style::Shell))) :
+              version >= 8 ? Style(std::clamp(style, 0, int(Style::Projected))) : Style::Auto;
     if (version >= 8) {
         int    dir = 0;
         double vx = 0., vy = 0., vz = -1.;
@@ -238,6 +241,11 @@ void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
         m_proj_depth  = std::clamp(m_proj_depth, 0.f, 50.f);
         m_proj_smooth = std::clamp(m_proj_smooth, 0.f, 5.f);
         m_proj_draft  = std::clamp(m_proj_draft, 0.f, 30.f);
+    }
+    if (version >= 9) {
+        ar(m_shell_depth, m_shell_taper);
+        m_shell_depth = std::clamp(m_shell_depth, 0.2f, 20.f);
+        m_shell_taper = std::clamp(m_shell_taper, 0.f, 50.f);
     }
     m_loaded_object = size_t(object);
     m_loaded_valid  = true;
@@ -630,6 +638,12 @@ PaintSplitSkinParams GLGizmoPaintSplit::skin_params() const
         sp.proj_smooth    = m_proj_smooth;
         sp.proj_draft_deg = m_proj_draft;
     }
+    // R7c: the Shell style, a skin Depth deep that follows the surface; a feature the floor wraps comes off solid.
+    if (shell()) {
+        sp.style     = PaintSplitStyle::Shell;
+        sp.depth     = m_shell_depth;
+        sp.taper_pct = m_shell_taper;
+    }
     return sp;
 }
 
@@ -709,7 +723,7 @@ void GLGizmoPaintSplit::start_preview()
     m_restart_region = false;
     in.claims        = m_show_cut;
     in.skin          = skin_params();
-    in.engine        = projected() ? nullptr : session_engine(); // R7: the external engine computes the nearest skin only
+    in.engine        = builtin_only() ? nullptr : session_engine(); // R7: the external engine computes the nearest skin only
     m_worker->start(std::move(in));
     m_parent.set_as_dirty();
 }
@@ -739,6 +753,9 @@ void GLGizmoPaintSplit::on_preview_results()
                 for (size_t k = 0; k < m_claims.size() && k < r.comps.size(); ++k) {
                     const PaintSplitClaimStats &st = m_claims[k]->stats;
                     const double                t  = k < r.region_seconds.size() ? r.region_seconds[k] : 0.;
+                    if (st.shell_cores > 0)
+                        m_show_log.push_back(GUI::format(_u8L("Region %1%: %2% of %3% core(s) behind the shell wrapped by it, so cut solid"),
+                                                         r.comps[k] + 1, st.shell_cores_filled, st.shell_cores));
                     if (st.proj_outline > 0) {
                         // R7: a prism, not a field.
                         m_show_log.push_back(GUI::format(_u8L("Region %1%: %2% s (projected, %3% outline points, draft %4% deg)"), r.comps[k] + 1,
@@ -1020,7 +1037,7 @@ void GLGizmoPaintSplit::apply()
     if (plan.pieces.empty() || plan.mask_volume_idx < 0)
         return;
 
-    plan.engine = projected() ? nullptr : session_engine(); // R7: the external engine computes the nearest skin only
+    plan.engine = builtin_only() ? nullptr : session_engine(); // R7: the external engine computes the nearest skin only
     wxGetApp().app_config->set_bool(PS_KEEP_AS_PARTS_KEY, m_keep_as_parts);
     auto job = std::make_unique<PaintSplitJob>(plater, *mo, std::move(plan));
     // Close first, as the Cut does: the object the gizmo shows is about to be replaced. The selection is
@@ -1210,11 +1227,13 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
     bool cut_changed = false;
     // R7: the style row. Auto is the nearest skin (the cut of earlier versions).
     {
-        const std::array<std::pair<Style, wxString>, 3> styles{ { { Style::Auto, _L("Auto") },
+        const std::array<std::pair<Style, wxString>, 4> styles{ { { Style::Auto, _L("Auto") },
                                                                   { Style::NearestSkin, _L("Nearest skin") },
+                                                                  { Style::Shell, _L("Shell") },
                                                                   { Style::Projected, _L("Projected") } } };
-        const std::array<wxString, 3> tips{ { _L("The nearest skin cut, as in earlier versions."),
+        const std::array<wxString, 4> tips{ { _L("The nearest skin cut, as in earlier versions."),
                                               _L("The piece is the material nearer to the selected skin than to any other skin of the part. On the skin the cut runs along the paint line; inside it runs where the two skins are equally near. It parts bands, holes and regions fused into a neighbour."),
+                                              _L("The painted skin comes off as a shell of even depth that follows the surface: its floor is the paint pushed inward by Depth, and short walls lean in from the paint line by Taper. A feature painted all round (a leg, an arm) comes off solid."),
                                               _L("The region's outline seen along one direction, smoothed and pushed straight into the part down to a floor behind the paint: straight, smooth walls, for badges, faces and other patches. A band or a wrap is cut as patches, each along its own direction. The cut meets the skin on the smoothed outline, not exactly on the paint line, and skin inside the outline goes with the piece.") } };
         for (size_t i = 0; i < styles.size(); ++i) {
             if (i != 0)
@@ -1266,12 +1285,20 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         cut_changed |= slider("##ps_proj_draft", m_desc.at("proj_draft"), &m_proj_draft, 0.f, 30.f, "%.0f deg", 1.f,
                               _L("Tilts the walls inward towards the floor, in degrees, so the piece lifts out of its socket."));
     } else {
+    if (shell()) {
+        note(_L("A shell of even depth under the paint, with short tapered walls on the paint line. Show cut draws it."));
+        cut_changed |= slider("##ps_shell_depth", m_desc.at("depth"), &m_shell_depth, 0.2f, 10.f, "%.1f mm", 0.1f,
+                              _L("How thick the shell is, in mm: the piece's floor follows the painted skin this far inside it. Where the floor wraps the material behind it (a leg painted all round), that material comes with the piece."));
+        cut_changed |= slider("##ps_shell_taper", _L("Taper"), &m_shell_taper, 0.f, 50.f, "%.0f %%", 1.f,
+                              _L("Leans the walls inward from the paint line, as a share of the depth (10 % moves the floor's edge 0.2 mm in at 2 mm deep), so the piece seats and lifts out easily. 0 is straight walls."));
+    } else {
     note(_L("The cut follows the paint line on the skin and stays near the region inside the part. Show cut draws it."));
     {
         const bool unlimited = m_depth <= 0.f;
         cut_changed |= slider("##ps_depth", m_desc.at("depth"), &m_depth, 0.f, 20.f, unlimited ? "Unlimited" : "%.1f mm", 0.1f,
                               _L("How deep under the selected skin the piece may reach, in mm. 0 is unlimited: as deep as the selected skin is the nearest one."));
     }
+    } // Shell or the nearest skin's depth
     cut_changed |= slider("##ps_smooth", m_desc.at("smooth_face"), &m_smoothing, 0.f, 1.f, "%.2f", 0.05f,
                           _L("How much the cut face inside the part is smoothed (0 = off). The cut still meets the skin exactly on the paint line."));
     // Advanced (R2, owner 2026-11-27): how far the smoothing reaches towards the skin.
