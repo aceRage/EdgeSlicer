@@ -23,6 +23,7 @@
 #include <functional>
 #include <map>
 #include <random>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -819,6 +820,33 @@ TEST_CASE("Paint split R7c: Shell and its taper are part of a claim's key; the n
     CHECK(ks != ks3);
 }
 
+TEST_CASE("Paint split R7c: a separate shell in front of the paint is never cut by the shell", "[PaintSplit][PaintSplitR7]")
+{
+    // The R7 fixture: a small sphere floating 0.5 mm in front of the badge.
+    const R7Badge        b    = r7_badge();
+    indexed_triangle_set mesh = b.mesh;
+    indexed_triangle_set blob = its_make_sphere(1.5, 2. * R7_PI / 32.);
+    for (Vec3f& p : blob.vertices)
+        p += (b.axis * 17.).cast<float>();
+    const double blob_volume = its_volume(blob);
+    its_merge(mesh, blob);
+    const Vec3d            ax = b.axis;
+    const PaintSplitRegion r  = paint_split_region(mesh, r7_mask_where(mesh, [ax](int, const Vec3d& g) { return g.dot(ax) > 9. && g.norm() < 15.5; }));
+    REQUIRE(r.error == PaintSplitError::None);
+    int comp = 0;
+    for (int c = 1; c < int(r.num_components()); ++c)
+        if (r.area[size_t(c)] > r.area[size_t(comp)])
+            comp = c;
+    const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(mesh, r, { comp }, r7_shell());
+    REQUIRE(m.ok());
+    CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
+    const PaintSplitMultiPieces alone = paint_split_assign_nearest_multi(b.mesh, b.region, { 0 }, r7_shell());
+    REQUIRE(alone.ok());
+    // The piece is the badge's shell alone; the blob stays whole on the rest's side.
+    CHECK_THAT(m.piece_volume[0], WithinRel(alone.piece_volume[0], 0.01));
+    CHECK_THAT(m.body_volume + m.loose_volume, WithinRel(alone.body_volume + alone.loose_volume + blob_volume, 0.002));
+}
+
 // ------------------------------------------------------------------------------------------------ section 9 harness
 // The owner's models (run by hand): every connected colour patch of the painted figure (PAINT_SPLIT_GRINCH) and a
 // one-sided patch on the bunny (PAINT_SPLIT_BUNNY, the handy model), cut by every style and setting section 9 compares.
@@ -1089,12 +1117,16 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
     ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
     Model                     model = Model::read_from_file(path, &config, &ctxt, LoadStrategy::LoadModel | LoadStrategy::Silence);
     const ModelVolume*        mv    = nullptr;
+    const ModelObject*        mo    = nullptr;
     for (const ModelObject* o : model.objects)
         for (const ModelVolume* v : o->volumes)
             if (v->is_model_part() && !v->mmu_segmentation_facets.empty() && (mv == nullptr || v->mesh().its.indices.size() > mv->mesh().its.indices.size()))
-                mv = v;
+                mv = v, mo = o;
     REQUIRE(mv != nullptr);
-    const TriangleMesh&                           tm    = mv->mesh();
+    // In the cut frame as the gizmo cuts it: the instance's scale and rotation (the owner's figure is scaled 2.28x).
+    TriangleMesh tm = mv->mesh();
+    tm.transform(mo->instances.front()->get_transformation().get_matrix_no_offset() * mv->get_matrix(), true);
+    WARN("instance scale " << mo->instances.front()->get_transformation().get_scaling_factor().transpose());
     const TriangleSelector::TriangleSplittingData paint = mv->mmu_segmentation_facets.get_data();
     const PaintSplitPart                          part  = paint_split_prepare_part(tm.its);
     REQUIRE(part.ok);
@@ -1102,6 +1134,10 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
     sel.deserialize(paint, true);
     std::vector<char> covered(tm.its.indices.size(), 0);
     int               n = 0;
+    // PAINT_SPLIT_SHELL_PAIR=a,b: the two listed patches' facets as ONE region, cut in one pass in both orders (the later
+    // component's claim excludes the earlier one's territory, as "Select every colour" cuts them).
+    const std::vector<std::string> pair = list_of(std::getenv("PAINT_SPLIT_SHELL_PAIR"), "");
+    std::vector<std::vector<int>>  pair_facets(pair.size());
     auto crop = [](const indexed_triangle_set& its, const BoundingBoxf3& box) {
         indexed_triangle_set out;
         std::vector<int>     remap(its.vertices.size(), -1);
@@ -1141,6 +1177,9 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
                 for (int f : msrc)
                     if (f >= 0)
                         covered[size_t(f)] = 1;
+                for (size_t k = 0; k < pair.size(); ++k)
+                    if (pair[k] == std::to_string(n + 1))
+                        pair_facets[k] = msrc;
             }
             const PaintSplitRegion r = paint_split_region(tm.its, mask);
             if (r.error != PaintSplitError::None || r.num_components() == 0)
@@ -1149,8 +1188,12 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
             for (int c = 1; c < int(r.num_components()); ++c)
                 if (r.area[size_t(c)] > r.area[size_t(comp)])
                     comp = c;
-            if (r.area[size_t(comp)] < 100.)
+            if (r.area[size_t(comp)] < 100.) {
+                for (size_t k = 0; k < pair.size(); ++k)
+                    if (pair[k] == std::to_string(n + 1))
+                        pair_facets[k].clear();
                 continue;
+            }
             ++n;
             BoundingBoxf3 rb;
             for (size_t f = 0; f < r.surface.indices.size(); ++f)
@@ -1215,6 +1258,33 @@ TEST_CASE("Paint split R7c: the owner's figure cut by every style, dumped for re
                     const std::string base = std::string(dump) + "/patch" + std::to_string(n) + "_" + mode;
                     r7_dump_obj(base + "_piece.obj", m.pieces[0]);
                     r7_dump_obj(base + "_body.obj", crop(m.body, pb));
+                }
+            }
+        }
+    }
+    if (pair.size() == 2 && !pair_facets[0].empty() && !pair_facets[1].empty()) {
+        std::set<int> a(pair_facets[0].begin(), pair_facets[0].end()), b(pair_facets[1].begin(), pair_facets[1].end());
+        const PaintSplitRegion r = paint_split_region(tm.its, r7_mask_where(tm.its, [&](int f, const Vec3d&) { return a.count(f) || b.count(f); }));
+        REQUIRE(r.error == PaintSplitError::None);
+        // The two biggest components (the patches; facet-level masks can add crumbs).
+        std::vector<int> big;
+        for (int c = 0; c < int(r.num_components()); ++c)
+            big.push_back(c);
+        std::sort(big.begin(), big.end(), [&r](int x, int y) { return r.area[size_t(x)] > r.area[size_t(y)]; });
+        if (big.size() >= 2) {
+            for (const std::vector<int>& order : { std::vector<int>{ big[0], big[1] }, std::vector<int>{ big[1], big[0] } }) {
+                const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(part.mesh, r, order, r7_shell());
+                if (!m.ok()) {
+                    WARN("  pair: FAILED (" << paint_split_error_message(m.error) << ")");
+                    continue;
+                }
+                for (size_t k = 0; k < order.size(); ++k) {
+                    std::ostringstream cores;
+                    for (double f : m.claims[k].shell_core_floor)
+                        cores << " " << f;
+                    WARN("  pair pass, " << (k == 0 ? "first" : "second") << ": component of " << r.area[size_t(order[k])] << " mm2, piece "
+                                         << m.piece_volume[k] << " mm3, cores " << m.claims[k].shell_cores << " filled "
+                                         << m.claims[k].shell_cores_filled << " floor shares" << cores.str());
                 }
             }
         }
