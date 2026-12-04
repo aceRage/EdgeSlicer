@@ -2245,7 +2245,8 @@ SupportLines support_lines(const std::string &gcode, int tool, const std::string
     size_t most = 0;
     for (auto *across : { &xs, &ys })
         for (auto &[layer, v] : *across)
-            if (v.size() > most) {
+            // At least four parallel lines, so the median is a pitch and not the width of the area.
+            if (v.size() > most && v.size() >= 4) {
                 std::sort(v.begin(), v.end());
                 std::vector<double> d;
                 for (size_t k = 1; k < v.size(); ++ k)
@@ -2287,17 +2288,19 @@ TEST_CASE("Support the 0.8 prints from layer 2 up takes the 0.8's width and line
             INFO(n << " 0.8 interface slab moves at " << w);
             CHECK(w == Approx(width).margin(0.006));
         }
+        return coarse.pitch_layer >= 0;
     };
     BedSliceOptions opt;
     SECTION("support on Default, nothing of the 0.2 on the bed (the owner's plate 4)") {
         opt.low_overhang = true;
         opt.overhang_z   = 5.;
         SECTION("normal support, per-nozzle process: the 0.8's 0.82") {
-            check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_nozzle");
+            // Its base column (z 0.4 to 2) has five 0.82 lines per layer: the pitch is measured.
+            CHECK(check(slice_h2d_08_02(opt), 0.82, "mixed_support_default_nozzle"));
         }
         SECTION("normal support, no per-nozzle width: the plate's 0.22 scaled to the 0.8, 0.88") {
             opt.support_widths = "0,0";
-            check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_scaled");
+            CHECK(check(slice_h2d_08_02(opt), 0.88, "mixed_support_default_scaled"));
         }
         SECTION("tree support, default style (organic): the 0.8's 0.82") {
             opt.support_style = "default";
