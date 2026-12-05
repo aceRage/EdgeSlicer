@@ -149,8 +149,26 @@ struct AnchorReport
 std::vector<size_t> farthest_point_pick(const Points &points, const std::vector<size_t> &layers, size_t primary,
                                         size_t count, double spacing, const std::function<bool(size_t)> &accept = {});
 
-// How far (scaled) along `dir` (unit) from `from` the ray last leaves `contour`, or nothing when it never crosses it.
-std::optional<double> ray_exit(const Polygon &contour, const Point &from, const Vec2d &dir);
+// A point on an island's outline where a horizontal tine may start: the point, its outward normal (unit) and its
+// distance (scaled) along the outline from the outline's first point.
+struct OutlineSpot
+{
+    Point  p;
+    Vec2d  normal;
+    double s;
+};
+
+// Spots every `step` (scaled) along the closed `contour` (either orientation), the first half a step from its first
+// point, each with the outward normal of the edge it lies on.
+std::vector<OutlineSpot> outline_spots(const Polygon &contour, double step);
+
+// Horizontal tine spots, spread along the outline (design 2.2: count and spacing apply along it, distances measured
+// along the closed outline of `length`, scaled): the first is the spot nearest `target` that `accept` takes; then as
+// many as fit at `spacing` (scaled), at most `count`, in even slots round the outline from the first; slots no spot
+// could fill are made up by farthest-point sampling while the best keeps the spacing. `accept` (optional) may turn a
+// spot down; it then leaves the pool. Returns indices into `spots` in pick order.
+std::vector<size_t> outline_pick(const std::vector<OutlineSpot> &spots, double length, const Point &target, size_t count,
+                                 double spacing, const std::function<bool(size_t)> &accept = {});
 
 // The point farthest inside `island` (a pole of inaccessibility found by shrinking it until it vanishes).
 Point deepest_point(const ExPolygon &island);

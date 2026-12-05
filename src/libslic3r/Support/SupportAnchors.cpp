@@ -65,24 +65,110 @@ std::vector<size_t> farthest_point_pick(const Points &points, const std::vector<
     return chosen;
 }
 
-std::optional<double> ray_exit(const Polygon &contour, const Point &from, const Vec2d &dir)
+std::vector<OutlineSpot> outline_spots(const Polygon &contour, double step)
 {
-    std::optional<double> best;
-    const Vec2d o = from.cast<double>();
-    for (size_t i = 0; i < contour.points.size(); ++ i) {
-        const Vec2d  a     = contour.points[i].cast<double>();
-        const Vec2d  b     = contour.points[(i + 1) % contour.points.size()].cast<double>();
-        const Vec2d  e     = b - a;
-        const double denom = dir.x() * e.y() - dir.y() * e.x();
-        if (std::abs(denom) < 1e-12)
+    std::vector<OutlineSpot> out;
+    const size_t n = contour.points.size();
+    if (n < 3 || step <= 0.)
+        return out;
+    // Outward normal of an edge e: (e.y, -e.x) on a counter-clockwise outline, the opposite on a clockwise one.
+    const double sign = contour.is_counter_clockwise() ? 1. : -1.;
+    double       s0   = 0.;          // outline length before the current edge
+    double       next = 0.5 * step;  // where the next spot falls
+    for (size_t i = 0; i < n; ++ i) {
+        const Vec2d  a   = contour.points[i].cast<double>();
+        const Vec2d  b   = contour.points[(i + 1) % n].cast<double>();
+        const Vec2d  e   = b - a;
+        const double len = e.norm();
+        if (len <= 0.)
             continue;
-        const Vec2d  w = a - o;
-        const double t = (w.x() * e.y() - w.y() * e.x()) / denom;
-        const double u = (w.x() * dir.y() - w.y() * dir.x()) / denom;
-        if (t >= 0. && u >= 0. && u <= 1. && (! best || t > *best))
-            best = t;
+        const Vec2d normal = Vec2d(e.y(), - e.x()) * (sign / len);
+        for (; next < s0 + len; next += step)
+            out.push_back({ (a + e * ((next - s0) / len)).cast<coord_t>(), normal, next });
+        s0 += len;
     }
-    return best;
+    return out;
+}
+
+std::vector<size_t> outline_pick(const std::vector<OutlineSpot> &spots, double length, const Point &target, size_t count,
+                                 double spacing, const std::function<bool(size_t)> &accept)
+{
+    std::vector<size_t> chosen;
+    if (spots.empty() || count == 0)
+        return chosen;
+    // -1 marks a spot turned down by `accept`.
+    std::vector<double> dist(spots.size(), 0.);
+    // The first: the spot nearest the target that takes a tine.
+    std::vector<size_t> order(spots.size());
+    for (size_t i = 0; i < order.size(); ++ i)
+        order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return (spots[a].p - target).cast<double>().squaredNorm() < (spots[b].p - target).cast<double>().squaredNorm();
+    });
+    for (size_t k : order) {
+        if (! accept || accept(k)) {
+            chosen.push_back(k);
+            break;
+        }
+        dist[k] = -1.;
+    }
+    if (chosen.empty())
+        return chosen;
+    auto along = [length](double a, double b) {
+        const double d = std::abs(a - b);
+        return length > 0. ? std::min(d, length - d) : d;
+    };
+    // As many as fit at the spacing round the outline, at most the count, in even slots from the first: each slot
+    // takes the spot nearest it (within half a slot) that keeps the spacing to those chosen and takes a tine.
+    const size_t n        = length > 0. ? std::min(count, std::max<size_t>(1, size_t(length / spacing + 1e-9))) : 1;
+    const double interval = length / double(n);
+    auto keeps_spacing = [&](size_t i) {
+        for (size_t c : chosen)
+            if (along(spots[i].s, spots[c].s) < spacing)
+                return false;
+        return true;
+    };
+    for (size_t k = 1; k < n; ++ k) {
+        const double slot = std::fmod(spots[chosen.front()].s + double(k) * interval, length);
+        std::vector<size_t> cands;
+        for (size_t i = 0; i < spots.size(); ++ i)
+            if (dist[i] >= 0. && along(spots[i].s, slot) < 0.5 * interval)
+                cands.push_back(i);
+        std::stable_sort(cands.begin(), cands.end(), [&](size_t a, size_t b) { return along(spots[a].s, slot) < along(spots[b].s, slot); });
+        for (size_t i : cands) {
+            if (! keeps_spacing(i))
+                continue;
+            if (! accept || accept(i)) {
+                chosen.push_back(i);
+                break;
+            }
+            dist[i] = -1.;
+        }
+    }
+    // Slots no spot could fill (no support beside that stretch): the rest by farthest-point sampling along the outline.
+    for (size_t i = 0; i < spots.size(); ++ i)
+        if (dist[i] >= 0.) {
+            dist[i] = std::numeric_limits<double>::max();
+            for (size_t c : chosen)
+                dist[i] = std::min(dist[i], along(spots[i].s, spots[c].s));
+        }
+    while (chosen.size() < n) {
+        size_t best = size_t(-1);
+        for (size_t i = 0; i < spots.size(); ++ i)
+            if (dist[i] > 0. && (best == size_t(-1) || dist[i] > dist[best]))
+                best = i;
+        if (best == size_t(-1) || dist[best] < spacing)
+            break;
+        if (accept && ! accept(best)) {
+            dist[best] = -1.;
+            continue;
+        }
+        chosen.push_back(best);
+        for (size_t i = 0; i < spots.size(); ++ i)
+            if (dist[i] > 0.)
+                dist[i] = std::min(dist[i], along(spots[i].s, spots[best].s));
+    }
+    return chosen;
 }
 
 Point deepest_point(const ExPolygon &island)
@@ -606,10 +692,12 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const PrintObjectConf
         }
         if (! enter)
             return std::nullopt;
-        const double t_end   = scaled<double>(side_gap) + 0.5 * w;
-        const double t_start = *enter + 0.25 * w;
-        if (t_start < t_end + scaled<double>(ANCHOR_MIN_STROKE))
+        const double t_end = scaled<double>(side_gap) + 0.5 * w;
+        if (*enter + 0.25 * w <= t_end)
             return std::nullopt;
+        // Support standing just the XY distance off a wall met square on (0.35 mm beside a 45 degree side) leaves a bead
+        // shorter than a stroke: it reaches a little deeper into the support instead.
+        const double t_start = std::max(*enter + 0.25 * w, t_end + scaled<double>(ANCHOR_MIN_STROKE));
         const Polyline centre(Point((qd + dir * t_end).cast<coord_t>()), Point((qd + dir * t_start).cast<coord_t>()));
         if (! intersection_pl(Polylines{ centre }, offset(layers[i]->lslices, - float(scaled<double>(0.01)))).empty())
             return std::nullopt;
@@ -635,14 +723,16 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const PrintObjectConf
         return tine;
     };
 
-    // Horizontal tines round the point `c`: on each layer from `from` up (at most ANCHOR_SIDE_SCAN_HEIGHT), the island
-    // holding `c` gets beads at `count` directions spread round it (fewer on a short outline: the spacing applies along
-    // it), until ANCHOR_SIDE_LAYERS layers have some. Returns the tines made.
+    // Horizontal tines from the point `c`: on each layer from `from` up (at most ANCHOR_SIDE_SCAN_HEIGHT), the island
+    // holding `c` gets up to `count` beads spread along its outline at the spacing (measured along it), the first
+    // nearest `c`, each straight out from the wall; until ANCHOR_SIDE_LAYERS layers have some. Spots where no bead can
+    // be made (no support within reach) are passed over, so the count is not spent on them. Returns the tines made.
     auto plan_side = [&](size_t s, const Point &c, size_t from, bool painted_site) -> size_t {
         if (throw_if_canceled)
             throw_if_canceled();
         size_t made = 0, layers_done = 0;
         const double z_lim = layers[from]->bottom_z() + ANCHOR_SIDE_SCAN_HEIGHT;
+        const double step  = scaled<double>(std::clamp(spacing / 10., 0.25, 0.5));
         for (size_t i = from; i < layers.size() && layers[i]->bottom_z() < z_lim && layers_done < ANCHOR_SIDE_LAYERS; ++ i) {
             const ExPolygon *island = nullptr;
             for (const ExPolygon &e : layers[i]->lslices)
@@ -650,26 +740,23 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const PrintObjectConf
                     island = &e;
                     break;
                 }
-            if (island == nullptr)
+            if (island == nullptr || cov.at(i).empty())
                 continue;
-            const size_t n = std::min(count, std::max<size_t>(1, size_t(unscaled<double>(island->contour.length()) / spacing)));
+            const std::vector<OutlineSpot> spots = outline_spots(island->contour, step);
             size_t here = 0;
-            for (size_t k = 0; k < n; ++ k) {
-                const double a = 2. * PI * double(k) / double(n);
-                const Vec2d  dir(std::cos(a), std::sin(a));
-                const std::optional<double> t = ray_exit(island->contour, c, dir);
-                if (! t)
-                    continue;
-                const Point q = (c.cast<double>() + dir * *t).cast<coord_t>();
+            outline_pick(spots, double(island->contour.length()), c, count, scaled<double>(spacing), [&](size_t k) {
+                const Point &q = spots[k].p;
                 if (painted_site && crowded(q, i, s)) {
                     crowded_hit = true;
-                    continue;
+                    return false;
                 }
-                if (std::optional<Tine> tine = bead(i, q, dir, s, painted_site)) {
-                    plan.tines.push_back(std::move(*tine));
-                    ++ here;
-                }
-            }
+                std::optional<Tine> tine = bead(i, q, spots[k].normal, s, painted_site);
+                if (! tine)
+                    return false;
+                plan.tines.push_back(std::move(*tine));
+                ++ here;
+                return true;
+            });
             if (here > 0) {
                 made += here;
                 ++ layers_done;

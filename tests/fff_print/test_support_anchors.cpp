@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -237,6 +238,64 @@ TEST_CASE("Support anchors: farthest-point pick spreads anchors and respects cou
     const std::vector<size_t> some = anchors::farthest_point_pick(pts, lay, mid, 3, scaled<double>(5.), [&asked](size_t) { return ++ asked > 2; });
     CHECK(some.size() == 3);
     CHECK(asked == 4);
+}
+
+TEST_CASE("Support anchors: horizontal tine spots spread along a thin outline, not round one point", "[SupportMaterial][SupportAnchors]")
+{
+    // The contact of a cube standing on an edge: a 20 x 0.6 mm strip centred on the origin.
+    Polygon strip({ Point::new_scale(-10., -0.3), Point::new_scale(10., -0.3), Point::new_scale(10., 0.3), Point::new_scale(-10., 0.3) });
+    const bool ccw = GENERATE(true, false);
+    CAPTURE(ccw);
+    if (! ccw)
+        strip.reverse();
+    const double length  = strip.length();
+    const double spacing = scaled<double>(5.);
+    const std::vector<anchors::OutlineSpot> spots = anchors::outline_spots(strip, scaled<double>(0.25));
+    REQUIRE(spots.size() > 100);
+    // Every normal points out of the strip, square to its edge.
+    for (const anchors::OutlineSpot &sp : spots) {
+        CHECK_THAT(sp.normal.norm(), WithinAbs(1., 1e-9));
+        CHECK_FALSE(strip.contains((sp.p.cast<double>() + sp.normal * scaled<double>(0.1)).cast<coord_t>()));
+        CHECK(strip.contains((sp.p.cast<double>() - sp.normal * scaled<double>(0.1)).cast<coord_t>()));
+    }
+    auto along = [&](size_t a, size_t b) {
+        const double d = std::abs(spots[a].s - spots[b].s);
+        return std::min(d, length - d);
+    };
+    auto check_spread = [&](const std::vector<size_t> &pick) {
+        REQUIRE(pick.size() == 6);
+        // The first next to the target (the lowest point).
+        CHECK(std::abs(unscaled<double>(spots[pick.front()].p.x())) < 0.5);
+        double xmin = std::numeric_limits<double>::max(), xmax = std::numeric_limits<double>::lowest();
+        bool   top = false, bottom = false;
+        for (size_t i = 0; i < pick.size(); ++ i) {
+            const Point &p = spots[pick[i]].p;
+            xmin = std::min(xmin, unscaled<double>(p.x()));
+            xmax = std::max(xmax, unscaled<double>(p.x()));
+            top    |= spots[pick[i]].normal.y() > 0.9;
+            bottom |= spots[pick[i]].normal.y() < -0.9;
+            for (size_t j = i + 1; j < pick.size(); ++ j)
+                CHECK(along(pick[i], pick[j]) >= spacing);
+        }
+        // Spread along the edge (six in even slots round a 41 mm outline: about 7 mm apart), on both sides of it.
+        CHECK(xmax - xmin >= 12.);
+        CHECK(top);
+        CHECK(bottom);
+    };
+    check_spread(anchors::outline_pick(spots, length, Point(0, 0), 6, spacing));
+    // Spots on the short ends (no support beside an end face) are turned down: the count goes to the long sides.
+    const std::vector<size_t> sides = anchors::outline_pick(spots, length, Point(0, 0), 6, spacing,
+                                                            [&](size_t k) { return std::abs(spots[k].normal.x()) < 0.5; });
+    check_spread(sides);
+    for (size_t k : sides)
+        CHECK(std::abs(spots[k].normal.x()) < 0.5);
+    // A short round outline (a ball's first ring, 15 mm round) takes as many as the spacing allows along it: three.
+    const Polygon ring = make_circle_num_segments(scaled<double>(2.43), 64);
+    const std::vector<anchors::OutlineSpot> rs = anchors::outline_spots(ring, scaled<double>(0.25));
+    CHECK(anchors::outline_pick(rs, ring.length(), Point(0, 0), 6, spacing).size() == 3);
+    // Count 1, and nothing when every spot is turned down.
+    CHECK(anchors::outline_pick(spots, length, Point(0, 0), 1, spacing).size() == 1);
+    CHECK(anchors::outline_pick(spots, length, Point(0, 0), 6, spacing, [](size_t) { return false; }).empty());
 }
 
 TEST_CASE("Support anchors: a dot's extruded volume grows with the tip and fills the disc", "[SupportMaterial][SupportAnchors]")
@@ -1160,4 +1219,87 @@ TEST_CASE("Support anchors: a point painted on a steep side gets a horizontal ti
         }
     CHECK(side >= 1);
     CHECK(plan.painted_unreachable == 0);
+}
+
+namespace {
+
+// A 20 mm cube turned 45 degrees about X so it stands on one edge (along X, through (100, 100)): its contact is a
+// 20 mm line, its two lower faces 45 degree undersides.
+ModelObject *add_edge_cube(AnchorPrint &p)
+{
+    ModelObject *object = p.model.add_object();
+    object->name        = "edge_cube";
+    TriangleMesh mesh(its_make_cube(20., 20., 20.));
+    mesh.translate(-10.f, -10.f, -10.f);
+    mesh.rotate_x(float(PI / 4.));
+    object->add_volume(mesh);
+    object->add_instance()->set_offset(Vec3d(100., 100., 20.));
+    object->auto_drop = true;
+    object->ensure_on_bed();
+    return object;
+}
+
+} // namespace
+
+TEST_CASE("Support anchors: a cube on its edge gets horizontal tines spread along the edge, not clumped at its middle", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint p;
+    add_edge_cube(p);
+    DynamicPrintConfig config = anchor_config(false);
+    config.set_deserialize_strict({ { "support_threshold_angle", "50" } });
+    process(p, config);
+    const PrintObject &po = p.po();
+    REQUIRE(anchors::auto_site_kind(po) == anchors::SiteKind::Contact);
+    const char *direction = GENERATE("horizontal", "both");
+    CAPTURE(direction);
+    const PrintObjectConfig cfg     = with_anchors(po, direction);
+    const double            spacing = cfg.support_anchor_spacing.value;
+    const size_t            count   = size_t(cfg.support_anchor_count.value);
+    const anchors::AnchorPlan plan  = anchors::plan_support_anchors(po, cfg);
+    CHECK_FALSE(plan.no_side);
+    // The beads per layer: where each starts at the wall, and which way it runs.
+    std::map<size_t, std::vector<const anchors::Tine *>> by_layer;
+    std::vector<const anchors::Tine *> vertical;
+    for (const anchors::Tine &t : plan.tines)
+        if (t.horizontal)
+            by_layer[t.base_layer].push_back(&t);
+        else
+            vertical.push_back(&t);
+    REQUIRE(! by_layer.empty());
+    CHECK(by_layer.size() <= anchors::ANCHOR_SIDE_LAYERS);
+    const double cx = 100. - unscaled<double>(po.instances().front().shift.x());
+    for (const auto &[layer, beads] : by_layer) {
+        CAPTURE(layer);
+        // Up to the count, at least four along a 20 mm edge at 5 mm spacing (before the fix: every bead within a
+        // fraction of a millimetre of the edge's middle).
+        CHECK(beads.size() >= 4);
+        CHECK(beads.size() <= count);
+        double xmin = std::numeric_limits<double>::max(), xmax = std::numeric_limits<double>::lowest();
+        bool   near_middle = false;
+        for (size_t i = 0; i < beads.size(); ++ i) {
+            const double x = unscaled<double>(beads[i]->point.x());
+            xmin = std::min(xmin, x);
+            xmax = std::max(xmax, x);
+            near_middle |= std::abs(x - cx) < 1.;
+            // Square off the long wall: the bead runs across the edge, not along it.
+            const Polyline &pl = beads[i]->beads.front().second.front();
+            const Vec2d     d  = (pl.points.back() - pl.points.front()).cast<double>();
+            CHECK(std::abs(d.x()) < 0.2 * std::abs(d.y()));
+            // Beads on the same side of the edge keep the spacing between them.
+            for (size_t j = i + 1; j < beads.size(); ++ j) {
+                const Polyline &pj = beads[j]->beads.front().second.front();
+                const Vec2d     dj = (pj.points.back() - pj.points.front()).cast<double>();
+                if ((d.y() > 0.) == (dj.y() > 0.))
+                    CHECK(unscaled<double>(std::abs(beads[i]->point.x() - beads[j]->point.x())) >= spacing - 0.05);
+            }
+        }
+        // The first next to the lowest point (the edge's middle), the rest spread along the edge.
+        CHECK(near_middle);
+        CHECK(xmax - xmin >= 10.);
+    }
+    // Vertical tines (Both), if any, keep the spacing on their layer too.
+    for (size_t i = 0; i < vertical.size(); ++ i)
+        for (size_t j = i + 1; j < vertical.size(); ++ j)
+            if (vertical[i]->base_layer == vertical[j]->base_layer)
+                CHECK(unscaled<double>((vertical[i]->point - vertical[j]->point).cast<double>().norm()) >= spacing - 0.05);
 }
