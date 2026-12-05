@@ -309,8 +309,14 @@ TEST_CASE("UM-1: no permission request, signature, print config or host call can
     {
         PluginPermissions requested;
         std::string       error;
-        const json        forged = {{"full_access", true}, {"unconfined", true}, {"sandbox", false}, {"no_sandbox", true}};
-        REQUIRE(plugin_ipc::permissions_from_json(forged, requested, error));
+        // Unknown fields are refused outright by the strict parser.
+        for (const char* field : {"unconfined", "sandbox", "no_sandbox"}) {
+            INFO(field);
+            PluginPermissions ignored;
+            CHECK_FALSE(plugin_ipc::permissions_from_json(json{{field, true}}, ignored, error));
+        }
+        // Full access is its own grant: it does not imply the mode.
+        REQUIRE(plugin_ipc::permissions_from_json(json{{"full_access", true}}, requested, error));
         const plugin_ipc::SandboxSpec spec = plugin_ipc::make_sandbox_spec(folder_descriptor(data, key), requested, {});
         CHECK_FALSE(spec.unconfined);
         CHECK(plugin_trust::unconfined_plugin_keys().empty());
