@@ -32,6 +32,7 @@
 #include "Support/Fins.hpp"
 #include "Support/FinWalls.hpp"
 #include "Support/SupportAnchors.hpp"
+#include "Support/BrimFins.hpp"
 #include "ExtruderAreas.hpp"
 #include "Fill/FillAdaptive.hpp"
 #include "Fill/Fill.hpp"
@@ -1109,6 +1110,7 @@ void PrintObject::generate_support_material()
 {
     if (this->set_started(posSupportMaterial)) {
         this->clear_support_layers();
+        m_brim_fin_foot.clear();
         // Overhang fin walls (Support/FinWalls.hpp) are planned before the support generators, which read what
         // they hold as blockers (append_fin_wall_blockers). The plan is held only while this step runs, even when
         // it is canceled, so nothing outside it ever reads a stale one. Walls off: nothing is planned.
@@ -1330,6 +1332,51 @@ void PrintObject::generate_support_material()
                                         "clearance do not see them, so leave that much more room around it."),
                                    name, std::round(wr.beyond_footprint * 10.) / 10.),
                     PrintStateBase::SlicingFinsByObjectFootprint);
+        }
+        // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): wedges at the first layer's corners.
+        // After the supports and the other add-ons, which they keep out of (D12); before the anchors, which keep out of
+        // them. Off: the mode is the only brim fin key read.
+        if (this->has_brim_fins() && !m_shared_object) {
+            m_print->set_status(50, L("Generating brim fins"));
+            brimfins::BrimFinReport br = generate_brim_fins(*this, [this]() { this->throw_if_canceled(); });
+            m_brim_fin_foot = std::move(br.foot);
+            const std::string &name = this->model_object()->name;
+            if (br.refused_raft)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: brim fins can't stand on a raft, so none were generated. "
+                                        "Set the raft layers to 0, or turn the brim fins off."), name),
+                    PrintStateBase::SlicingBrimFinsRefused);
+            if (br.fins_dropped > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% of its %3% brim fin(s) were left out, because other support, a support "
+                                        "blocker or the part itself takes more than half of their foot."),
+                                   name, br.fins_dropped, br.sites),
+                    PrintStateBase::SlicingBrimFinsDropped);
+            if (br.webs_skipped > 0)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: %2% brim fin web section(s) were left out, where the part draws away from "
+                                        "its fin by more than a web bridges or other support is in the way, so those fins hold less."),
+                                   name, br.webs_skipped),
+                    PrintStateBase::SlicingBrimFinsWebsSkipped);
+            // D6: v1 prints the fins in the support filament. A support filament of another type will not weld to the part.
+            const int sup = m_config.support_filament.value;
+            if (br.fins_standing > 0 && sup > 0 && this->num_printing_regions() > 0) {
+                const ConfigOptionStrings &types = m_print->config().filament_type;
+                const int                  wall  = this->printing_region(0).config().wall_filament.value;
+                if (! types.values.empty() && wall > 0 && types.get_at(size_t(sup - 1)) != types.get_at(size_t(wall - 1)))
+                    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                        Slic3r::format(_u8L("Object %1%: its brim fins print in the support filament (%2%), which is not the part's "
+                                            "material (%3%), so their webs may not weld to the part and hold. Set the support "
+                                            "filament to Default or to the part's filament."),
+                                       name, types.get_at(size_t(sup - 1)), types.get_at(size_t(wall - 1))),
+                        PrintStateBase::SlicingBrimFinsFilament);
+            }
+            if (m_print->config().print_sequence == PrintSequence::ByObject && br.beyond_footprint > EPSILON)
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                    Slic3r::format(_u8L("Object %1%: its brim fins reach up to %2% mm beyond the object. Arrange and the print-by-object "
+                                        "clearance do not see them, so leave that much more room around it."),
+                                   name, std::round(br.beyond_footprint * 10.) / 10.),
+                    PrintStateBase::SlicingBrimFinsByObjectFootprint);
         }
         // Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md SA-1): interface tines in the
         // top Z gap under the lowest points of a part the bed does not hold. After every other add-on, so they keep out
@@ -2153,6 +2200,19 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_anchor_spacing") {
             // Support anchors (Support/SupportAnchors.hpp) are added to the support layers after the generators;
             // nothing at slice time reads them.
+            steps.emplace_back(posSupportMaterial);
+        } else if (
+               opt_key == "brim_fins"
+            || opt_key == "brim_fin_radius"
+            || opt_key == "brim_fin_height"
+            || opt_key == "brim_fin_gap"
+            || opt_key == "brim_fin_web_gap"
+            || opt_key == "brim_fin_web_width"
+            || opt_key == "brim_fin_corner_angle"
+            || opt_key == "brim_fin_corner_radius"
+            || opt_key == "brim_fin_count") {
+            // Brim fins (Support/BrimFins.hpp) are added to the support layers after the other support; the brim, which
+            // keeps out of their foot, follows (posSupportMaterial invalidates psSkirtBrim).
             steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "hollow_interior"

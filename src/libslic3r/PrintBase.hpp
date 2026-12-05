@@ -224,7 +224,15 @@ public:
         SlicingSupportAnchorsUnreachable,
         // Support anchors (SA-3, design 2.2): horizontal tines asked for, none made (a flat bottom has no support beside
         // it). One per object; appended, own id.
-        SlicingSupportAnchorsNoSide
+        SlicingSupportAnchorsNoSide,
+        // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md 2.6-2.7). Raised in posSupportMaterial, one of each per
+        // object, except SlicingBrimFinsNeighbour, raised once in psSkirtBrim. Appended, own ids.
+        SlicingBrimFinsRefused,
+        SlicingBrimFinsDropped,
+        SlicingBrimFinsWebsSkipped,
+        SlicingBrimFinsFilament,
+        SlicingBrimFinsByObjectFootprint,
+        SlicingBrimFinsNeighbour
     };
 
     typedef size_t TimeStamp;

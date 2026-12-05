@@ -177,7 +177,10 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"support_fin_walls","",59},{"support_fin_wall_spacing","",60},{"support_fin_wall_cutouts","",61},
                     // Support anchors (tests/design_support_anchor_tines.md, SA-1).
                     {"support_anchors","",62},{"support_anchor_tip_diameter","",63},{"support_anchor_gap","",64},{"support_anchor_count","",65},{"support_anchor_spacing","",66},
-                    {"support_anchor_direction","",67}
+                    {"support_anchor_direction","",67},
+                    // Brim fins (tests/design_brim_upgrades.md, BF-1).
+                    {"brim_fins","",68},{"brim_fin_radius","",69},{"brim_fin_height","",70},{"brim_fin_gap","",71},{"brim_fin_web_gap","",72},
+                    {"brim_fin_web_width","",73},{"brim_fin_corner_angle","",74},{"brim_fin_corner_radius","",75},{"brim_fin_count","",76}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}
