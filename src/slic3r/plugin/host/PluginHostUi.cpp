@@ -1576,14 +1576,19 @@ std::string PluginHostUi::path_visible_to_plugin(const std::string& plugin_key, 
 
 bool PluginHostUi::is_plugin_window(const wxWindow* window) { return dynamic_cast<const PluginHtmlWindow*>(window) != nullptr; }
 
+namespace {
+const char* const k_bridge_methods[] = {"host.ui.message",  "host.ui.create_window", "host.ui.create_dock_panel",
+                                        "host.ui.post",     "host.ui.close",         "host.ui.show",
+                                        "host.ui.hide",     "host.ui.is_open",       "host.ui.progress",
+                                        "host.ui.notify",   "host.plater.state",     "host.ui.page_post"};
+} // namespace
+
 bool PluginHostUi::is_bridge_method(const std::string& method)
 {
-    static const char* const k_methods[] = {"host.ui.message",  "host.ui.create_window", "host.ui.create_dock_panel",
-                                            "host.ui.post",     "host.ui.close",         "host.ui.show",
-                                            "host.ui.hide",     "host.ui.is_open",       "host.ui.progress",
-                                            "host.ui.notify",   "host.plater.state",     "host.ui.page_post"};
-    return std::find(std::begin(k_methods), std::end(k_methods), method) != std::end(k_methods);
+    return std::find(std::begin(k_bridge_methods), std::end(k_bridge_methods), method) != std::end(k_bridge_methods);
 }
+
+std::vector<std::string> PluginHostUi::bridge_methods() { return {std::begin(k_bridge_methods), std::end(k_bridge_methods)}; }
 
 plugin_ipc::HostResult PluginHostUi::handle_bridge_call(const plugin_ipc::HostCall& call)
 {
