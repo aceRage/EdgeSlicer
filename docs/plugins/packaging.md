@@ -127,4 +127,22 @@ tests, and the runtime is already fail-closed.
 
 ## Isolation re-check on an installed tree
 
-See the PR description (2026-12-05) for the run on `C:\Dev\EdgeSlicerTest\plugpack`.
+Run 2026-12-05 on a copy of an installed ON tree (`cmake --install` layout, 1.1 GB, python home
+32 MB). The `[packaging]` probe plugin opens files with `CreateFileW` from inside the AppContainer:
+
+| Probe | Result |
+|---|---|
+| Write in its own plugin_data | allowed |
+| Read `python\Lib` | allowed |
+| Write `python\Lib`, `python\DLLs`, the install folder | denied (5) |
+| Read another plugin's storage | denied (5) |
+| Read the data-folder root | denied (5) |
+
+The same result held in three ACL states: the installer's ACE already present (no runtime grant
+written), ALL APPLICATION PACKAGES RX present (the helper reports nothing to add), and a plain
+portable copy (the runtime adds the ACE once, about 1.5 s). The `[PluginSandbox]` suite run from
+the installed copy passed 69 of 70; the miss is the handshake timing case, whose hand-built spec
+grants the whole tree instead of the shared runtime paths.
+
+Not tested here (needs admin): a real Program Files install by the installer, and the elevated
+custom-folder case.
