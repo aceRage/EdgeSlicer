@@ -2618,6 +2618,19 @@ int audit_plugin_event(PluginAuditManager& mgr, const std::string& event_name, A
     if (event_name == "socket.__new__")
         return 0;
 
+    // Unconfined helper (the user chose "Run without the sandbox", D3 a): no prompts and no grants.
+    // The secret-store deny-list still answers no to Python-level opens; best effort only (a plain
+    // process can bypass a Python hook, and EdgeSlicer says so).
+    if (plugin_ipc::child_unconfined()) {
+        if (fs_category) {
+            for (const auto& target : targets) {
+                if (mgr.is_denied_path(boost::filesystem::path(target)))
+                    return report_denied(mgr, event_name, {false, "denied path"}, target);
+            }
+        }
+        return 0;
+    }
+
     // Where the event goes, for the "all public HTTPS" grant: taken before a connect's address
     // target is replaced by the name it was looked up as, since the grant judges the address
     // itself and its port.
@@ -2924,6 +2937,11 @@ bool PluginAuditManager::request_permissions(const std::string& plugin_key, cons
     // D3: in the helper the plugin is being imported for EdgeSlicer, which owns the sidecar and
     // the prompt. The helper cannot write the sidecar (plugin_root is read-only to it) and has
     // no UI, so the request goes to EdgeSlicer, which honours it only during that import.
+    // An unconfined helper (the user's choice) needs no grants and asks nothing (D3 a). Nothing is
+    // stored, so the plugin asks again if the user puts it back in the sandbox, and nothing here can
+    // switch the mode (full_access stays its own install-state field, never set by this).
+    if (plugin_ipc::child_unconfined())
+        return true;
     if (plugin_ipc::in_child_process())
         return plugin_ipc::rpc_request_permissions(plugin_key, requested);
 

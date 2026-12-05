@@ -818,6 +818,17 @@ int run_child(Channel& channel)
     SandboxReport report;
     std::string   sandbox_error;
     child_diag("apply_os_sandbox start");
+    if (spec.unconfined) {
+        // The user chose "Run without the sandbox" for this plugin (EdgeSlicer decided; the parent
+        // also checks the token itself). The helper stays a separate process; nothing is applied.
+        set_child_unconfined(true);
+        report.applied = false;
+        report.kind    = k_sandbox_kind_none;
+        report.detail  = k_unconfined_detail;
+        report.network = true;
+        report.exec    = true;
+        child_diag("no OS sandbox: " + report.detail);
+    } else
 #ifdef __APPLE__
     if (spec.dev_seatbelt_probe) {
         // Always reply. A failed or restrictive probe used to die/block inside
@@ -845,8 +856,9 @@ int run_child(Channel& channel)
     }
 
     // Localhost relay (owner 2026-12-01): only for a plugin the user allowed localhost for.
-    // EdgeSlicer checks every relayed request again; this only routes them.
-    if (spec.allow_localhost) {
+    // EdgeSlicer checks every relayed request again; this only routes them. Unconfined: sockets
+    // are direct, no shim.
+    if (spec.allow_localhost && !spec.unconfined) {
         std::string shim_error;
         if (install_localhost_shim(spec.relay_hosts, shim_error))
             child_diag("localhost relay shim installed");
@@ -856,9 +868,11 @@ int run_child(Channel& channel)
 
     // Open shim (owner 2026-12-03): links, files and folders a plugin opens go to EdgeSlicer,
     // which checks and asks (PluginOpenApi.hpp). Every plugin: it only routes, it grants nothing.
+    // Unconfined (design 2.5): only the slicer-executable-with-model-files case is routed (so the
+    // plugin does not start a second EdgeSlicer); everything else goes to the OS directly.
     {
         std::string shim_error;
-        if (install_open_shim(shim_error))
+        if (install_open_shim(shim_error, /*slicer_only=*/spec.unconfined))
             child_diag("open shim installed");
         else
             child_diag("open shim not installed: " + shim_error);

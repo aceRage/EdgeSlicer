@@ -14,6 +14,7 @@
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/host/PluginPages.hpp>
+#include <slic3r/plugin/ipc/PluginHostChild.hpp>
 #include <slic3r/plugin/ipc/PluginHostClient.hpp>
 #include <slic3r/plugin/ipc/PluginHostProcess.hpp>
 #include <slic3r/plugin/ipc/PluginHostRpc.hpp>
@@ -21,6 +22,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
@@ -301,6 +303,46 @@ TEST_CASE("Open shim: a link is asked about, and Always is remembered per plugin
     CHECK(refused(po::run_open(url_call("javascript:alert(1)"))));
     CHECK(refused(po::run_open(url_call("file:///C:/x.exe"))));
     CHECK(fake.ui.asked == 4);
+}
+
+TEST_CASE("Open shim: an unconfined plugin's link is not asked about, but a turned-off card and the URL rules stay",
+          "[PluginOpenShim][PluginUnconfined]")
+{
+    // Unsandboxed mode (design 2.5): consent is treated as given; content checks stay.
+    ScopedDataDir data_dir_guard("open-shim-unconfined");
+    ScopedFakeUi  fake;
+    std::string   error;
+    plugin_trust::clear_network_access(plugin_trust::NetworkScope::Links, "OpenShim_Unit", error);
+
+    fake.ui.answer       = {false, false}; // would not open, if it were asked
+    po::OpenCall call    = url_call("https://example.com/u");
+    call.unconfined      = true;
+    po::OpenOutcome done = po::run_open(call);
+    REQUIRE(done.ok);
+    CHECK(done.value.value("opened", false));
+    CHECK(fake.ui.asked == 0);
+    CHECK(fake.ui.urls == std::vector<std::string>{"https://example.com/u"});
+    // Nothing is stored.
+    CHECK(plugin_trust::network_access(plugin_trust::NetworkScope::Links, "OpenShim_Unit", "1.0") == plugin_trust::LanAccess::Unknown);
+
+    // The URL rules stay.
+    po::OpenCall bad = url_call("javascript:alert(1)");
+    bad.unconfined   = true;
+    CHECK(refused(po::run_open(bad)));
+    po::OpenCall file = url_call("file:///C:/x.exe");
+    file.unconfined   = true;
+    CHECK(refused(po::run_open(file)));
+
+    // Turned off on the card: refused without a question.
+    REQUIRE(plugin_trust::set_network_access(plugin_trust::NetworkScope::Links, "OpenShim_Unit", "1.0", false, error));
+    CHECK(refused(po::run_open(call)));
+    CHECK(fake.ui.asked == 0);
+    plugin_trust::clear_network_access(plugin_trust::NetworkScope::Links, "OpenShim_Unit", error);
+
+    // The same plugin in the sandbox is asked.
+    po::reset_rate_limit_for_testing();
+    REQUIRE(po::run_open(url_call("https://example.com/s")).ok);
+    CHECK(fake.ui.asked == 1);
 }
 
 TEST_CASE("Open shim: refused while loading, in a slicing step, without a window, and when flooding", "[PluginOpenShim]")
@@ -646,4 +688,58 @@ TEST_CASE("Open shim: a slow answer to the link question does not count against 
 
     plugin_pages::unregister_view(token);
     manager.unload_plugin("OpenShim_Page");
+}
+
+TEST_CASE("Open shim: in an unconfined helper only the slicer-with-model-files case is routed", "[PluginOpenShim][PluginUnconfined][Python]")
+{
+    // Design 2.5: everything else goes to the OS directly. The plan comes from a scratch copy of the
+    // shim that patches nothing in this process.
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    struct Case
+    {
+        std::vector<std::string> argv;
+        const char*              sandboxed;
+        const char*              unconfined;
+    };
+    const std::vector<Case> cases = {
+        {{"explorer", "C:/x/notes.txt"}, "open", "none"},
+        {{"explorer", "/select,C:/x/notes.txt"}, "reveal", "none"},
+        {{"xdg-open", "https://example.com"}, "open", "none"},
+        {{"cmd", "/c", "start", "", "https://example.com"}, "open", "none"},
+        {{"open", "-R", "/tmp/x"}, "reveal", "none"},
+        {{"orca-slicer", "/tmp/a.stl", "/tmp/b.3mf"}, "import", "import"},
+        {{"EdgeSlicer.exe", "C:/x/a.stl"}, "import", "import"},
+        {{"open", "-a", "OrcaSlicer.app", "/tmp/a.stl"}, "import", "import"},
+        {{"orca-slicer", "--help"}, "none", "none"},
+        {{"blender", "/tmp/a.blend"}, "none", "none"},
+    };
+    for (size_t i = 0; i < cases.size(); ++i) {
+        DYNAMIC_SECTION("command " << i << " " << cases[i].argv.front())
+        {
+            std::string              kind_sandboxed, kind_unconfined, error;
+            std::vector<std::string> patched_sandboxed, patched_unconfined;
+            const bool ok_sandboxed = plugin_ipc::open_shim_plan_for_testing(cases[i].argv, false, kind_sandboxed, patched_sandboxed, error);
+            INFO(error);
+            REQUIRE(ok_sandboxed);
+            const bool ok_unconfined = plugin_ipc::open_shim_plan_for_testing(cases[i].argv, true, kind_unconfined, patched_unconfined, error);
+            INFO(error);
+            REQUIRE(ok_unconfined);
+            CHECK(kind_sandboxed == cases[i].sandboxed);
+            CHECK(kind_unconfined == cases[i].unconfined);
+        }
+    }
+
+    std::string              kind, error;
+    std::vector<std::string> patched;
+    REQUIRE(plugin_ipc::open_shim_plan_for_testing({"x"}, true, kind, patched, error));
+    CHECK(patched == std::vector<std::string>{"subprocess.Popen", "os.system"});
+    REQUIRE(plugin_ipc::open_shim_plan_for_testing({"x"}, false, kind, patched, error));
+    CHECK(std::find(patched.begin(), patched.end(), "webbrowser.open") != patched.end());
+    CHECK(std::find(patched.begin(), patched.end(), "subprocess.Popen") != patched.end());
+#ifdef _WIN32
+    CHECK(std::find(patched.begin(), patched.end(), "os.startfile") != patched.end());
+#endif
 }

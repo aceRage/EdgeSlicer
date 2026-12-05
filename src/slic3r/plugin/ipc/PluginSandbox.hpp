@@ -94,6 +94,13 @@ struct SandboxSpec
     // Parent-gated EDGE_PLUGIN_SANDBOX_SEATBELT_PROBE. Carried in hello so the child can apply
     // the labelled probe without honouring raw env (that would be reachable in release).
     bool dev_seatbelt_probe = false;
+    // Unsandboxed mode (tests/design_plugins_unsandboxed_mode.md, UM-1): the user chose "Run without
+    // the sandbox" for this plugin's current files and the global key is on (unconfined_effective).
+    // Set only by make_sandbox_spec on the EdgeSlicer side; nothing the plugin sends can set it. The
+    // helper then starts as a plain process: no AppContainer, no grant session, no Landlock/seccomp,
+    // a job that only kills on close (4 GiB cap, D7). Part of the spec equality, so switching either
+    // way restarts the helper and an unconfined and a sandboxed plugin never share one.
+    bool unconfined = false;
 };
 
 struct SandboxReport
@@ -168,6 +175,30 @@ bool running_inside_flatpak();
 // Build the spec for a plugin execute: python home, plugin dir, extra writable test root, p4 grants.
 SandboxSpec make_sandbox_spec(const std::string& plugin_key, const std::string& write_root = {});
 SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPermissions& permissions, const std::string& write_root);
+
+// ---- Unsandboxed mode (UM-1) -------------------------------------------------------------------
+// What EdgeSlicer saw of a running helper's token (observe_host_confinement, PluginHostProcess.hpp).
+enum class HostConfinement { Unknown, Confined, Unconfined };
+// The child's report for a helper started without the sandbox by the user's choice.
+inline constexpr const char* k_unconfined_detail = "user chose no sandbox";
+// Windows and Linux. macOS needs a second helper signed without the app-sandbox entitlement (UM-4).
+bool unconfined_platform_supported();
+// The per-plugin switch may be offered: platform supported, global key on, and the plugin is
+// trusted (signed or approved locally). The key only reveals the switch; it changes no plugin.
+bool unconfined_switch_available(const std::string& plugin_key);
+// This plugin's helper starts without the sandbox: platform supported, global key on, and a
+// trust.json "unconfined" entry for exactly the plugin's current tree hash. Hashes the tree only when
+// the key is on and an entry for the key exists; false (sandboxed) on any doubt.
+bool unconfined_effective(const std::string& plugin_key);
+// Records / drops the user's choice for the plugin's current files (UM-2's dialog and card call these;
+// UM-1 has no UI). set fails when the platform is unsupported, the global key is off, or the plugin
+// is not trusted.
+bool choose_unconfined(const std::string& plugin_key, std::string& error);
+bool choose_sandboxed(const std::string& plugin_key, std::string& error);
+// The one-time warning shown before the choice (UM-2 shows it). Says plainly that the plugin gets the
+// user's full rights and that EdgeSlicer cannot keep its secrets from it.
+std::string unconfined_warning_message(const std::string& plugin_name, const std::string& plugin_version,
+                                       const std::string& trust_line);
 
 // H5: drops grants that are or lie inside an EdgeSlicer secret store and narrows directory
 // grants that contain one to their direct entries (PluginAuditManager::secret_store_paths()).

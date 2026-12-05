@@ -39,6 +39,23 @@ struct UnsandboxedOverride
     std::string sha256;
 };
 
+// Plugins unsandboxed mode (tests/design_plugins_unsandboxed_mode.md, owner 2026-12-05): the user
+// chose "Run without the sandbox" for this plugin's files. A separate list from `unsandboxed`
+// ("sandbox unavailable, run anyway"); neither implies the other. Bound to the tree hash (D5): any
+// change to the plugin's files drops it. Only the parent writes it (the helper cannot read
+// trust.json); nothing a plugin, manifest, project or signature carries can add one.
+inline constexpr int k_unconfined_mode = 1;
+struct UnconfinedChoice
+{
+    std::string plugin_key;
+    std::string sha256;
+    std::string version;
+    std::string chosen; // UTC, ISO 8601
+    // What the mode meant when the user chose it. A later release that changes the meaning bumps
+    // k_unconfined_mode, and an entry with another number no longer matches (asks again).
+    int         mode{k_unconfined_mode};
+};
+
 // Owner 2026-12-01: a plugin may talk to devices on the local network only when the user allowed
 // it. One decision per plugin, bound to the plugin version it was made for: an update asks again.
 // Kept in trust.json (the helper cannot read it), never on the plugin's own sidecar.
@@ -57,6 +74,7 @@ struct TrustStore
     std::vector<Publisher>           user_publishers;
     std::vector<Pin>                 pins;
     std::vector<UnsandboxedOverride> unsandboxed;
+    std::vector<UnconfinedChoice>    unconfined;
     std::vector<LanDecision>         lan;
     // Owner 2026-12-01 (localhost relay): services on this computer, same shape as lan.
     std::vector<LanDecision>         localhost;
@@ -161,6 +179,17 @@ bool is_unsandboxed(const std::string& plugin_key, const std::string& sha256);
 bool is_unsandboxed(const std::string& plugin_key); // hashes the installed tree; false if missing
 bool allow_unsandboxed(const std::string& plugin_key, const std::string& sha256, std::string& error);
 bool clear_unsandboxed(const std::string& plugin_key, std::string& error);
+
+// Unconfined mode choices ("unconfined" in trust.json). is_unconfined is true only for an entry of
+// this plugin_key with exactly this 64-hex tree hash and the current k_unconfined_mode; an empty or
+// malformed hash, a corrupt trust.json or a legacy `unsandboxed` entry never matches. The global key
+// (plugin_prefs::k_allow_unconfined) is checked by the caller (plugin_ipc::unconfined_effective),
+// not here: with it off the list is kept but ignored.
+bool is_unconfined(const std::string& plugin_key, const std::string& sha256);
+bool set_unconfined(const std::string& plugin_key, const std::string& sha256, const std::string& version, std::string& error);
+bool clear_unconfined(const std::string& plugin_key, std::string& error);
+// The plugin keys with an entry (any hash), for the global-off path and the Home line.
+std::vector<std::string> unconfined_plugin_keys();
 
 // Local-network access (Windows: the helper also gets privateNetworkClientServer). Unknown when
 // no decision exists for this exact version (never asked, or the plugin was updated since), and

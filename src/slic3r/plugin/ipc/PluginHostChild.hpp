@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace Slic3r::plugin_ipc {
 
@@ -28,6 +29,13 @@ int run_child(Channel& channel);
 
 // The open shim (PluginOpenShim.cpp): webbrowser / os.startfile / subprocess "open" commands become
 // host.open.* calls. Installed in every helper after the sandbox, before any plugin is imported.
-bool install_open_shim(std::string& error);
+// slicer_only (an unconfined helper, design 2.5): only a Popen / os.system of the slicer executable
+// with model files is routed (to import_files); webbrowser, os.startfile and other commands are
+// left to the OS.
+bool install_open_shim(std::string& error, bool slicer_only = false);
+// Tests: the shim's plan for one command line in a mode ("open", "reveal", "import" or "none") and
+// the names that mode patches, from a scratch copy of the shim that patches nothing.
+bool open_shim_plan_for_testing(const std::vector<std::string>& argv, bool slicer_only, std::string& kind,
+                                std::vector<std::string>& patched, std::string& error);
 
 } // namespace Slic3r::plugin_ipc

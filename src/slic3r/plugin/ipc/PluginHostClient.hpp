@@ -143,6 +143,25 @@ public:
     std::int64_t  child_pid_for_testing() const;
     SandboxReport last_sandbox_report() const;
 
+    // The plugin's live helper as EdgeSlicer confirmed it at its start (unsandboxed mode, UM-1).
+    // `confinement` is EdgeSlicer's own look at the helper's token (observe_host_confinement), not
+    // the helper's report; `report` is kept for the log only. Not running: default values.
+    struct HelperSandboxStatus
+    {
+        bool            running{false};
+        bool            unconfined_spec{false}; // started for the user's "Run without the sandbox"
+        HostConfinement confinement{HostConfinement::Unknown};
+        SandboxReport   report;
+        std::uint64_t   generation{0};
+    };
+    HelperSandboxStatus helper_sandbox_status(const std::string& plugin_key) const;
+    // The "No sandbox" badge (UM-2): the plugin's helper is running and EdgeSlicer saw no sandbox on
+    // it. Driven by the token check, so a stored choice alone, or a helper's own claim, never sets it.
+    bool                helper_runs_without_sandbox(const std::string& plugin_key) const;
+    // Global key turned off (or a choice taken back): every running unconfined helper is stopped
+    // after the request it is running; the next use starts it with the current spec (sandboxed).
+    void                stop_unconfined_helpers();
+
     void shutdown();
 
 private:
