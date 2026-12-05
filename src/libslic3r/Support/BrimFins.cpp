@@ -103,53 +103,50 @@ std::vector<Corner> detect_corners(const Polygon &contour, double corner_angle_d
     auto prev = [n](size_t i) { return (i + n - 1) % n; };
     auto next = [n](size_t i) { return (i + 1) % n; };
 
-    // The turn at each vertex (positive: convex on a CCW outline), and whether it is part of a rounding no rounder
-    // than corner_radius: the radius a vertex stands for is its shorter side over its turn (a chord of a fillet of
-    // radius r over the angle it spans is about r times that angle). A sharp corner between two long sides is not
-    // part of a rounding; it is a corner on its own when it turns far enough.
-    const double min_turn  = 0.5 * M_PI / 180.;
+    // A corner sits between two straight sides. A side is an edge longer than any chord of a rounding no rounder than
+    // corner_radius (2 r for up to a half turn), so the chords of a rounded corner, or of a finely tessellated curve,
+    // are never sides. Between two sides the outline turns by `total` along the edges in between: a corner when it
+    // turns far enough (180 - corner_angle) within the arc length a rounding of radius corner_radius takes for that
+    // turn. A round outline, or one too small to have sides, has no corner.
+    const double side_len  = 2. * corner_radius + 0.1;
     const double threshold = std::max(1. * M_PI / 180., (180. - corner_angle_deg) * M_PI / 180.);
-    const double rho_limit = corner_radius * 1.15 + 0.02;
-    std::vector<double> turn(n, 0.);
-    std::vector<char>   rounding(n, 0);
+    std::vector<double> turn(n, 0.);  // at p[i], positive: convex on a CCW outline
     for (size_t i = 0; i < n; ++i) {
         const Vec2d &a = e[prev(i)], &b = e[i];
-        if (len[prev(i)] <= 0. || len[i] <= 0.)
-            continue;
-        turn[i] = std::atan2(cross2(a, b), a.dot(b));
-        if (turn[i] > min_turn)
-            rounding[i] = std::min(len[prev(i)], len[i]) / turn[i] <= rho_limit;
+        if (len[prev(i)] > 0. && len[i] > 0.)
+            turn[i] = std::atan2(cross2(a, b), a.dot(b));
     }
-    // Start the walk at a vertex that is not part of a rounding: an outline that is all rounding is round (or too small
-    // to have sides) and has no corner.
-    size_t start = n;
-    for (size_t i = 0; i < n && start == n; ++i)
-        if (! rounding[i])
-            start = i;
-    if (start == n)
+    // The sides, in outline order: e[i] is a side.
+    std::vector<size_t> sides;
+    for (size_t i = 0; i < n; ++i)
+        if (len[i] >= side_len)
+            sides.push_back(i);
+    if (sides.empty())
         return out;
 
-    auto add_corner = [&](size_t a, size_t b, size_t count) {
+    for (size_t k = 0; k < sides.size(); ++k) {
+        // The transition from the side e[sides[k]] to the next one, e[b]: vertices a .. b, inner edges a .. b - 1 (none at
+        // a sharp corner, where a == b).
+        const size_t a     = next(sides[k]);
+        const size_t b     = sides[(k + 1) % sides.size()];
+        const size_t count = (b + n - a) % n + 1;
         double total = 0., span = 0.;
-        for (size_t k = 0, i = a; k < count; ++k, i = next(i)) {
+        for (size_t j = 0, i = a; j < count; ++j, i = next(i)) {
             total += turn[i];
-            if (k + 1 < count)
+            if (j + 1 < count)
                 span += len[i];
         }
-        if (total < threshold)
-            return;
-        // A run of rounding as long as the arc of radius corner_radius over that turn, no longer.
-        if (count > 1 && span > corner_radius * total * 1.05 + 0.05)
-            return;
+        if (total < threshold || span > corner_radius * total * 1.05 + 0.05)
+            continue;
         Corner c;
         c.turn    = total;
-        c.in_dir  = e[prev(a)].normalized();
-        c.out_dir = e[b].normalized();
-        // Halfway along the run: the apex of a rounding too round to extend its sides to (a hairpin), and the corner's
-        // place along the outline.
+        c.in_dir  = e[prev(a)] / len[prev(a)];
+        c.out_dir = e[b] / len[b];
+        // Halfway along the transition: the corner's place along the outline, and the apex of a hairpin whose sides are
+        // too near parallel to meet.
         double half = 0.5 * span, s_mid = s0[a];
         Vec2d  mid  = p[a];
-        for (size_t k = 0, i = a; k + 1 < count; ++k, i = next(i)) {
+        for (size_t j = 0, i = a; j + 1 < count; ++j, i = next(i)) {
             if (half <= len[i]) {
                 mid = p[i] + e[i] * (len[i] > 0. ? half / len[i] : 0.);
                 s_mid += half;
@@ -172,24 +169,6 @@ std::vector<Corner> detect_corners(const Polygon &contour, double corner_angle_d
         c.bisector      = bis.norm() > 1e-6 ? Vec2d(bis.normalized()) : outward(c.in_dir);
         c.s             = std::fmod(s_mid, total_len);
         out.push_back(c);
-    };
-
-    for (size_t k = 0; k < n;) {
-        const size_t i = (start + k) % n;
-        if (rounding[i]) {
-            // A run of rounding vertices.
-            size_t count = 0, j = i;
-            while (count < n && rounding[j]) {
-                ++count;
-                j = next(j);
-            }
-            add_corner(i, (i + count - 1) % n, count);
-            k += count;
-        } else {
-            if (turn[i] >= threshold)
-                add_corner(i, i, 1);
-            ++k;
-        }
     }
     std::sort(out.begin(), out.end(), [](const Corner &a, const Corner &b) { return a.s < b.s; });
     return out;
