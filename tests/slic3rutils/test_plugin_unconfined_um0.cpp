@@ -422,15 +422,20 @@ TEST_CASE("UM-0: a plain spawn after a sandboxed run of the same plugin leaves n
     const std::string key  = unique_key("Switch");
     auto              spec = probe_spec(data, key);
 
-    std::vector<std::string> paths = {spec.plugin_root, spec.python_home, plugin_ipc::helper_path().parent_path().string()};
-    std::string              own_storage;
-    for (const plugin_ipc::SandboxPath& p : spec.extra_paths) {
-        paths.push_back(p.path);
-        if (p.own_storage)
-            own_storage = p.path;
-    }
+    // The plugin's own storage folder, with a file in it, as make_sandbox_spec gives an installed plugin.
+    const fs::path own_dir = data.dir / "plugin_data" / key;
+    write_file(own_dir / "state.json", "{}");
+    plugin_ipc::SandboxPath own;
+    own.path        = own_dir.string();
+    own.write       = true;
+    own.low_label   = true;
+    own.own_storage = true;
+    spec.extra_paths.push_back(own);
+    const std::string own_storage = own.path;
+    WARN("UM-0 own storage Low label before any run: " << (plugin_ipc::win_path_has_low_integrity_label(own_storage) ? "yes" : "no"));
 
-    std::wstring sid_text;
+    std::wstring             sid_text;
+    std::vector<std::string> granted; // the paths the sandboxed run's grant session touched
     {
         ScopedSpawnedHost sandboxed;
         sandboxed.sandbox_plugin_key = key;
@@ -443,7 +448,18 @@ TEST_CASE("UM-0: a plain spawn after a sandboxed run of the same plugin leaves n
         CHECK(report.kind == plugin_ipc::k_sandbox_kind_appcontainer);
         sid_text = plugin_ipc::win_current_package_sid_string_for_testing();
         REQUIRE_FALSE(sid_text.empty());
-        CHECK_FALSE(plugin_ipc::win_granted_paths_for_testing().empty());
+        granted = plugin_ipc::win_granted_paths_for_testing();
+        REQUIRE_FALSE(granted.empty());
+        PSID live = nullptr;
+        REQUIRE(::ConvertStringSidToSidW(sid_text.c_str(), &live));
+        size_t with_ace = 0;
+        for (const std::string& g : granted)
+            if (path_has_ace_for(g, live))
+                ++with_ace;
+        ::LocalFree(live);
+        WARN("UM-0 sandboxed run: " << granted.size() << " granted paths, " << with_ace << " carry the package-SID ACE; own storage Low label "
+                                    << (plugin_ipc::win_path_has_low_integrity_label(own_storage) ? "yes" : "no"));
+        REQUIRE(with_ace > 0); // the check below is not vacuous
         // ScopedSpawnedHost does not delete the profile here: the key is reused below.
         sandboxed.sandbox_plugin_key.clear();
         plugin_ipc::kill_host(sandboxed.host);
@@ -469,18 +485,14 @@ TEST_CASE("UM-0: a plain spawn after a sandboxed run of the same plugin leaves n
         CHECK_FALSE(report.applied);
         CHECK_FALSE(token_is_appcontainer(static_cast<HANDLE>(spawned.host.process)));
         CHECK(plugin_ipc::win_granted_paths_for_testing().empty());
-        for (size_t i = 0; i < paths.size(); ++i) {
-            if (paths[i].empty() || !fs::exists(paths[i]))
-                continue;
-            INFO("path " << paths[i]);
-            CHECK_FALSE(path_has_ace_for(paths[i], package));
+        for (const std::string& g : granted) {
+            INFO("path " << g);
+            CHECK_FALSE(path_has_ace_for(g, package));
         }
-        // The plugin's own storage keeps its Low label by design (SandboxPath::own_storage), so
-        // the next sandboxed run can write files the plain run makes. The design said "no Low
-        // label left"; that cannot hold for own storage and does not need to.
-        if (!own_storage.empty())
-            WARN("UM-0 own storage Low label after the switch: "
-                 << (plugin_ipc::win_path_has_low_integrity_label(own_storage) ? "kept (by design)" : "none"));
+        // The plugin's own storage keeps its Low label by design (SandboxPath::own_storage), so the
+        // next sandboxed run can write files a plain run makes.
+        WARN("UM-0 own storage Low label during the plain run: "
+             << (plugin_ipc::win_path_has_low_integrity_label(own_storage) ? "kept" : "none"));
     }
 }
 
