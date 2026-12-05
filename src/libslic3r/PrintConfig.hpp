@@ -1913,9 +1913,27 @@ protected: \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_ELEMENT_DEFINITION, _, PARAMETER_DEFINITION_SEQ), \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_ELEMENT_VISIT, _, PARAMETER_DEFINITION_SEQ))
 
-// This object is mapped to Perl as Slic3r::Config::PrintObject.
+// Brim fins (Support/BrimFins.hpp), a class of its own: PrintObjectConfig is at MSVC's limit of macro nesting
+// (fatal error C1009 with these nine options in it). PrintObjectConfig derives from it, so the keys are still
+// PrintObjectConfig keys. Also the overflow for later PrintObjectConfig options.
 PRINT_CONFIG_CLASS_DEFINE(
+    PrintObjectOverflowConfig,
+
+    ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
+    ((ConfigOptionFloat,              brim_fin_radius))
+    ((ConfigOptionFloat,              brim_fin_height))
+    ((ConfigOptionFloat,              brim_fin_gap))
+    ((ConfigOptionFloat,              brim_fin_web_gap))
+    ((ConfigOptionFloat,              brim_fin_web_width))
+    ((ConfigOptionFloat,              brim_fin_corner_angle))
+    ((ConfigOptionFloat,              brim_fin_corner_radius))
+    ((ConfigOptionInt,                brim_fin_count))
+)
+
+// This object is mapped to Perl as Slic3r::Config::PrintObject.
+PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     PrintObjectConfig,
+    (PrintObjectOverflowConfig),
 
     ((ConfigOptionFloat,               brim_object_gap))
     ((ConfigOptionFloat,               brim_flow_ratio))
@@ -2163,16 +2181,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              support_anchor_gap))
     ((ConfigOptionInt,                support_anchor_count))
     ((ConfigOptionFloat,              support_anchor_spacing))
-    // Brim fins (Support/BrimFins.hpp)
-    ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
-    ((ConfigOptionFloat,              brim_fin_radius))
-    ((ConfigOptionFloat,              brim_fin_height))
-    ((ConfigOptionFloat,              brim_fin_gap))
-    ((ConfigOptionFloat,              brim_fin_web_gap))
-    ((ConfigOptionFloat,              brim_fin_web_width))
-    ((ConfigOptionFloat,              brim_fin_corner_angle))
-    ((ConfigOptionFloat,              brim_fin_corner_radius))
-    ((ConfigOptionInt,                brim_fin_count))
     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
     // ((ConfigOptionBool,               adaptive_layer_height))
     ((ConfigOptionFloat,              support_bottom_interface_spacing))
