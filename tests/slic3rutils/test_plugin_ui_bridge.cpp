@@ -823,8 +823,8 @@ TEST_CASE("Packaging: the AppContainer itself denies install-tree writes, peer s
     const fs::path peer_dir    = data_dir_guard.plugins_dir() / "plugin_data" / "OsProbe_Peer";
     fs::create_directories(peer_dir);
     fs::create_directories(own);
-    std::ofstream(peer_dir / "peer_secret.txt") << "peer";
-    std::ofstream(data_dir_guard.dir / "secret_probe.txt") << "secret";
+    std::ofstream((peer_dir / "peer_secret.txt").string()) << "peer";
+    std::ofstream((data_dir_guard.dir / "secret_probe.txt").string()) << "secret";
     {
         std::ofstream targets((own / "targets.txt").string(), std::ios::binary);
         auto add = [&](const char* name, const char* mode, const fs::path& p) { targets << name << '\t' << mode << '\t' << p.string() << '\n'; };
