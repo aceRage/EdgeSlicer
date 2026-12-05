@@ -476,7 +476,7 @@ PresetOutcome run_preset_call(const PresetCall& call)
     if (!take_rate_slot(call.plugin_key, rate_reason))
         return refuse(rate_reason);
 
-    if (access != plugin_trust::LanAccess::Allowed) {
+    if (access != plugin_trust::LanAccess::Allowed && !call.unconfined) {
         const int remembered = remembered_answer(call.plugin_key, call.plugin_version);
         if (remembered < 0)
             return refuse("you did not allow this plugin to change your presets");

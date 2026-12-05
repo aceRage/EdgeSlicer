@@ -18,6 +18,12 @@
 //                                        means a plugin approved only by a local pin (not signed
 //                                        by a shipped publisher key) does not run there.
 //                                        Unsigned developer builds always allow local pins.
+//   python_plugins_allow_unconfined      Unsandboxed mode D1 (owner 2026-12-05). Off: every plugin
+//                                        runs in the sandbox and the stored "Run without the
+//                                        sandbox" choices are ignored (kept, not deleted). On: it
+//                                        only reveals the per-plugin switch; no plugin changes
+//                                        until the user switches that plugin. No "all plugins"
+//                                        switch exists.
 
 #include <string>
 
@@ -26,6 +32,7 @@ namespace Slic3r::plugin_prefs {
 inline constexpr const char* k_enable_python_plugins   = "enable_python_plugins";
 inline constexpr const char* k_in_process_steps        = "python_plugins_in_process_steps";
 inline constexpr const char* k_allow_unsigned_plugins  = "python_plugins_allow_unsigned";
+inline constexpr const char* k_allow_unconfined        = "python_plugins_allow_unconfined";
 
 // Reads one of the keys above from the running app's config; false without an app or a config.
 bool enabled(const char* key);

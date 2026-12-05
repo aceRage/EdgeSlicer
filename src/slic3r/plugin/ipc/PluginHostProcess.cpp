@@ -632,9 +632,16 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     SandboxSpec granted = spec;
     prepare_spawn_spec(out, granted);
 
-    const bool sandbox_on = !sandbox_env_disable_requested() && !sandbox_env_force_unavailable();
+    // Unconfined (the user's choice) and the test-only env overrides start a plain helper: no
+    // grant session is opened, so none may be revoked on the way out either (holds_grants).
+    const bool sandbox_on = !spec.unconfined && !sandbox_env_disable_requested() && !sandbox_env_force_unavailable();
     if (sandbox_on && !prepare_parent_sandbox(granted, error))
         return false;
+    // Every failure below revokes only a session this spawn opened.
+    const auto close_parent_sandbox = [sandbox_on]() {
+        if (sandbox_on)
+            ::Slic3r::plugin_ipc::close_parent_sandbox();
+    };
 
     wchar_t     pipe_name[128];
     static LONG counter = 0;
@@ -660,11 +667,12 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
         return false;
     }
     // DoS cap, not a security boundary, and not plugin-configurable (that would be an escape).
-    constexpr SIZE_T                     k_plugin_host_job_process_memory = 1024ull * 1024ull * 1024ull;
+    // Unconfined: 4 GiB (D7), so a runaway plugin cannot exhaust the PC; it applies to each
+    // program the plugin starts too (they stay in this job, D18 a).
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
     jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-    jeli.ProcessMemoryLimit               = k_plugin_host_job_process_memory;
-    if (!spec.allow_exec) {
+    jeli.ProcessMemoryLimit               = static_cast<SIZE_T>(host_job_memory_limit_bytes(spec.unconfined));
+    if (!spec.allow_exec && !spec.unconfined) {
         jeli.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
         jeli.BasicLimitInformation.ActiveProcessLimit = 1;
     }
@@ -678,11 +686,13 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     // M4: no UI side channels. The helper has no windows of its own; it may not read or write
     // the clipboard, use global atoms, use other processes' USER handles, switch desktops,
     // change system parameters or display settings, or log the user off.
+    // Unconfined: none (D7): the plugin runs like a normal program, and programs it starts (an
+    // editor) need the clipboard and their own windows.
     JOBOBJECT_BASIC_UI_RESTRICTIONS ui{};
     ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS |
                              JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD |
                              JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_WRITECLIPBOARD;
-    if (!::SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof(ui))) {
+    if (!spec.unconfined && !::SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof(ui))) {
         ::CloseHandle(job);
         ::CloseHandle(pipe);
         close_parent_sandbox();
@@ -802,6 +812,8 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
     out.job              = job;
     out.last_wait_status = 0;
     out.wait_reaped      = false;
+    out.holds_grants     = sandbox_on;
+    out.unconfined       = spec.unconfined;
     return true;
 }
 
@@ -870,8 +882,12 @@ void close_host_impl(SpawnedHost& host, bool release_grants)
         host.job = nullptr;
     }
     host.pid = 0;
-    if (release_grants)
+    // Only the helper that opened the live grant session revokes it: a plain (unconfined or
+    // test-env) helper or a never-started SpawnedHost leaves another helper's grants alone.
+    if (release_grants && host.holds_grants)
         close_parent_sandbox();
+    host.holds_grants = false;
+    host.unconfined   = false;
 }
 } // namespace
 
@@ -1172,6 +1188,8 @@ bool spawn_host(SpawnedHost& out, const SandboxSpec& spec, std::string& error)
         close_fd(stderrp[1]);
         return false;
     }
+    // The child skips Landlock/seccomp for an unconfined spec (it reads the flag from the hello).
+    out.unconfined = spec.unconfined;
     return true;
 }
 
@@ -1212,6 +1230,7 @@ void close_host(SpawnedHost& host)
         host.pid = 0;
     }
     close_fd(host.stderr_read_fd);
+    host.unconfined = false;
 }
 
 // The sandbox is applied inside the child here; the parent holds no grant session.
@@ -1313,6 +1332,50 @@ void enrich_host_error(SpawnedHost& host, std::string& error)
         else
             error += " (" + extra + ")";
     }
+}
+
+std::uint64_t host_job_memory_limit_bytes(bool unconfined)
+{
+    constexpr std::uint64_t k_gib = 1024ull * 1024ull * 1024ull;
+    return unconfined ? 4 * k_gib : k_gib;
+}
+
+const char* host_confinement_name(HostConfinement confinement)
+{
+    switch (confinement) {
+    case HostConfinement::Confined: return "confined";
+    case HostConfinement::Unconfined: return "unconfined";
+    default: return "unknown";
+    }
+}
+
+HostConfinement observe_host_confinement(const SpawnedHost& host)
+{
+#ifdef _WIN32
+    HANDLE token = nullptr;
+    if (host.process == nullptr || !::OpenProcessToken(static_cast<HANDLE>(host.process), TOKEN_QUERY, &token))
+        return HostConfinement::Unknown;
+    DWORD      is_app = 0;
+    DWORD      len    = 0;
+    const BOOL ok     = ::GetTokenInformation(token, TokenIsAppContainer, &is_app, sizeof(is_app), &len);
+    ::CloseHandle(token);
+    if (!ok)
+        return HostConfinement::Unknown;
+    return is_app != 0 ? HostConfinement::Confined : HostConfinement::Unconfined;
+#elif defined(__linux__)
+    if (host.pid <= 0)
+        return HostConfinement::Unknown;
+    boost::nowide::ifstream in("/proc/" + std::to_string(host.pid) + "/status");
+    if (!in)
+        return HostConfinement::Unknown;
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.find("\nSeccomp:") == std::string::npos && text.rfind("Seccomp:", 0) != 0)
+        return HostConfinement::Unknown;
+    return proc_status_shows_seccomp_filter(text) ? HostConfinement::Confined : HostConfinement::Unconfined;
+#else
+    (void) host;
+    return HostConfinement::Unknown;
+#endif
 }
 
 bool host_exceeded_job_memory_limit(const SpawnedHost& host)

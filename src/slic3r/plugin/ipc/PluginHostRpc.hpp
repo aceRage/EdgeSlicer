@@ -36,6 +36,10 @@ struct HostCall
     // False while a slicing step runs (the UI thread may be waiting for it): a call that would
     // wait on the person (host.plater.import_files) is refused instead.
     bool                  may_block_on_ui = true;
+    // Set by EdgeSlicer from the helper's spec (SandboxSpec::unconfined), never from the helper's
+    // message: the user chose "Run without the sandbox" for this plugin. Consent questions are then
+    // treated as answered (design 2.5); explicit "turned off" choices and content checks stay.
+    bool                  unconfined      = false;
 };
 
 struct HostResult

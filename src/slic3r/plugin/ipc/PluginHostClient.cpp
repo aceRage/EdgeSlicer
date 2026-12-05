@@ -201,7 +201,36 @@ struct PluginHostClient::Impl
         std::uint64_t                   generation{0}; // 0 = no helper; a new number per spawn
         std::string                     plugin_key;
         std::chrono::steady_clock::time_point last_used{};
+        // What EdgeSlicer saw of this helper's token at its start (observe_host_confinement).
+        HostConfinement                 confinement{HostConfinement::Unknown};
     };
+    // Per plugin, the live helper's sandbox as EdgeSlicer confirmed it (helper_sandbox_status), under
+    // status_mutex (never io_mutex, which a request holds for its whole run).
+    mutable std::mutex                                              status_mutex;
+    std::unordered_map<std::string, PluginHostClient::HelperSandboxStatus> sandbox_status;
+
+    void publish_status_locked(const Slot& slot, const SandboxReport& report)
+    {
+        if (slot.plugin_key.empty())
+            return;
+        PluginHostClient::HelperSandboxStatus st;
+        st.running         = slot.host.valid();
+        st.unconfined_spec = slot.sandbox_spec.unconfined;
+        st.confinement     = slot.confinement;
+        st.report          = report;
+        st.generation      = slot.generation;
+        std::lock_guard<std::mutex> lock(status_mutex);
+        sandbox_status[slot.plugin_key] = st;
+    }
+    void clear_status_locked(const Slot& slot)
+    {
+        if (slot.plugin_key.empty())
+            return;
+        std::lock_guard<std::mutex> lock(status_mutex);
+        const auto it = sandbox_status.find(slot.plugin_key);
+        if (it != sandbox_status.end() && it->second.generation == slot.generation)
+            sandbox_status.erase(it);
+    }
     std::unordered_map<std::string, std::unique_ptr<Slot>> slots;
     Slot                                                   idle_slot;
     Slot*                                                  cur{&idle_slot};
@@ -411,7 +440,8 @@ struct PluginHostClient::Impl
         cur->last_used = std::chrono::steady_clock::now();
         // A parked helper (still running, its grants handed to another helper since) gets its
         // folder grants back before it does anything.
-        if (cur->host.valid() && granted != cur) {
+        // An unconfined helper holds no grants and needs none.
+        if (cur->host.valid() && granted != cur && !cur->sandbox_spec.unconfined) {
             granted = nullptr;
             std::string why;
             const auto  regrant_start = std::chrono::steady_clock::now();
@@ -647,21 +677,26 @@ struct PluginHostClient::Impl
         // macOS: the parent is never in the helper's App Sandbox, so probe_os_sandbox() is
         // always false there and would prompt every user before spawn. Handshake is the
         // source of truth (child reports kind=app-sandbox via sandbox_check).
-        if (!os_sandbox_available() && !sandbox_env_disable_requested()) {
+        // Unconfined: the user already chose to run this plugin without the sandbox, so the
+        // "sandbox unavailable" question does not apply (design 2.1).
+        if (!spec.unconfined && !os_sandbox_available() && !sandbox_env_disable_requested()) {
             if (!prompt_unsandboxed(io, spec.plugin_key, probe_os_sandbox().reason, error, allow_prompt))
                 return false;
         }
 #endif
 
-        // A spawn replaces whichever helper's grants were live (that helper, if still running,
-        // is parked from now on).
-        granted = nullptr;
+        // A sandboxed spawn replaces whichever helper's grants were live (that helper, if still
+        // running, is parked from now on). An unconfined spawn opens no grant session, so the live
+        // one (another plugin's parked helper) stays as it is.
+        if (!spec.unconfined)
+            granted = nullptr;
         const auto spawn_start = std::chrono::steady_clock::now();
         if (!spawn_host(cur->host, spec, error)) {
             error = "The plugin helper (edge-plugin-host) could not start, so the plugin did not run: " + error;
             return false;
         }
-        granted = cur;
+        if (!spec.unconfined)
+            granted = cur;
         {
             const long long spawn_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - spawn_start).count();
@@ -720,6 +755,18 @@ struct PluginHostClient::Impl
                 sandbox_report.detail  = unconfirmed;
             }
         }
+        // EdgeSlicer's own look at the helper's token (the badge and the [AUDIT] line use this,
+        // never the helper's report).
+        cur->confinement = observe_host_confinement(cur->host);
+        if (spec.unconfined) {
+            // The user's choice. The mode comes from this side's spec only: a helper that reports
+            // "none" on its own for a sandboxed spec is a sandbox failure (below), not a choice.
+            BOOST_LOG_TRIVIAL(warning) << "[AUDIT] plugin=" << spec.plugin_key << " version=" << spec.plugin_version
+                                       << " helper pid=" << cur->host.pid << " started WITHOUT the sandbox (user's choice); token "
+                                       << host_confinement_name(cur->confinement);
+            publish_status_locked(*cur, sandbox_report);
+            return true;
+        }
         // M2: Landlock below ABI 3 leaves truncate() unhandled: not a shipping sandbox.
         const bool weak_landlock = sandbox_report.kind == k_sandbox_kind_landlock_seccomp && sandbox_report.landlock_abi < 3;
         const bool shipping = sandbox_report.applied && sandbox_kind_is_shipping(sandbox_report.kind) && !weak_landlock;
@@ -731,6 +778,7 @@ struct PluginHostClient::Impl
                 return false;
             }
         }
+        publish_status_locked(*cur, sandbox_report);
         return true;
     }
 
@@ -742,16 +790,19 @@ struct PluginHostClient::Impl
 #ifdef _WIN32
         live_process.store(nullptr, std::memory_order_release);
 #endif
+        clear_status_locked(*cur);
         if (cur->host.valid()) {
             kill_host(cur->host);
-            // A parked helper's grants were already handed on: leave the live session alone.
-            if (granted == cur)
+            // A parked helper's grants were already handed on, and an unconfined helper never held
+            // any: leave the live session alone.
+            if (granted == cur && !cur->sandbox_spec.unconfined)
                 close_host(cur->host);
             else
                 close_host_keep_grants(cur->host);
         }
         if (granted == cur)
             granted = nullptr;
+        cur->confinement = HostConfinement::Unknown;
         cur->loaded.clear();
         // The windows this helper opened have no Python object any more: close them (on the UI
         // thread; their on_close cannot run). Their queued UI events are dropped at send time.
@@ -860,6 +911,8 @@ struct PluginHostClient::Impl
             call.cancelled            = std::move(cancelled);
             call.remaining_ms         = remaining_ms;
             call.may_block_on_ui      = job_may_block_on_ui;
+            // From this side's spec of the helper, never from its message.
+            call.unconfined           = slot.sandbox_spec.unconfined;
             const HostResult hr       = handle_host_call(call);
             nlohmann::json   reply    = {{"type", k_type_host_result}, {"id", id}, {"ok", hr.ok}};
             if (hr.ok) {
@@ -883,6 +936,16 @@ struct PluginHostClient::Impl
         if (PluginAuditManager::instance().current_plugin() != plugin_key) {
             allowed = false;
             reason  = "audit_check plugin_key does not match the active Edge audit context";
+        } else if (slot.sandbox_spec.unconfined) {
+            // Unconfined (the user's choice, D3 a): no question and no grant; only the secret-store
+            // deny-list answers no (best effort). The helper normally decides this itself.
+            for (const std::string& target : targets) {
+                if (PluginAuditManager::instance().is_denied_path(boost::filesystem::path(target))) {
+                    allowed = false;
+                    reason  = "denied path";
+                    break;
+                }
+            }
         } else if (msg.value("decide", false)) {
             const int category = msg.value("category", 0);
             // Where the event goes, for the "all public HTTPS" grant. Malformed fields leave it empty
@@ -2304,6 +2367,38 @@ SandboxReport PluginHostClient::last_sandbox_report() const
         return {};
     std::lock_guard<std::mutex> io(m_impl->io_mutex);
     return m_impl->sandbox_report;
+}
+
+PluginHostClient::HelperSandboxStatus PluginHostClient::helper_sandbox_status(const std::string& plugin_key) const
+{
+    if (!m_impl)
+        return {};
+    std::lock_guard<std::mutex> lock(m_impl->status_mutex);
+    const auto                  it = m_impl->sandbox_status.find(plugin_key);
+    return it == m_impl->sandbox_status.end() ? HelperSandboxStatus{} : it->second;
+}
+
+bool PluginHostClient::helper_runs_without_sandbox(const std::string& plugin_key) const
+{
+    const HelperSandboxStatus st = helper_sandbox_status(plugin_key);
+    return st.running && st.confinement == HostConfinement::Unconfined;
+}
+
+void PluginHostClient::stop_unconfined_helpers()
+{
+    if (!m_impl)
+        return;
+    std::vector<std::string> keys;
+    {
+        std::lock_guard<std::mutex> lock(m_impl->status_mutex);
+        for (const auto& [key, st] : m_impl->sandbox_status)
+            if (st.running && st.unconfined_spec)
+                keys.push_back(key);
+    }
+    for (const std::string& key : keys) {
+        BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << key << " helper without the sandbox stopped (the mode was turned off)";
+        drop_helper(key);
+    }
 }
 
 void PluginHostClient::shutdown()

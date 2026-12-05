@@ -14,6 +14,7 @@
 #include "slic3r/plugin/EdgePythonInclude.hpp"
 #include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
+#include <slic3r/plugin/PluginPreferences.hpp>
 #include <slic3r/plugin/PluginTrust.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 
@@ -164,6 +165,7 @@ nlohmann::json sandbox_spec_to_json(const SandboxSpec& spec)
         {"allow_lan", spec.allow_lan},
         {"allow_localhost", spec.allow_localhost},
         {"relay_hosts", spec.relay_hosts},
+        {"unconfined", spec.unconfined},
     };
 }
 
@@ -189,6 +191,11 @@ bool sandbox_spec_from_json(const nlohmann::json& json, SandboxSpec& spec, std::
                 spec.relay_hosts.push_back(item.get<std::string>());
     }
     spec.dev_seatbelt_probe = json.value("dev_seatbelt_probe", false);
+    // Parent -> child only (the hello). A wrongly typed field is "sandboxed".
+    {
+        const auto it   = json.find("unconfined");
+        spec.unconfined = it != json.end() && it->is_boolean() && it->get<bool>();
+    }
     if (json.contains("extra_paths") && json["extra_paths"].is_array()) {
         for (const auto& item : json["extra_paths"]) {
             if (!item.is_object() || !item.contains("path") || !item["path"].is_string())
@@ -236,7 +243,7 @@ bool sandbox_specs_equal(const SandboxSpec& a, const SandboxSpec& b)
 {
     if (a.plugin_key != b.plugin_key || a.python_home != b.python_home || a.plugin_root != b.plugin_root || a.write_root != b.write_root ||
         a.data_dir != b.data_dir || a.allow_network != b.allow_network || a.allow_lan != b.allow_lan ||
-        a.allow_localhost != b.allow_localhost || a.allow_exec != b.allow_exec ||
+        a.allow_localhost != b.allow_localhost || a.allow_exec != b.allow_exec || a.unconfined != b.unconfined ||
         a.dev_seatbelt_probe != b.dev_seatbelt_probe || a.shared_runtime_paths != b.shared_runtime_paths ||
         a.shared_runtime_withdrawn != b.shared_runtime_withdrawn)
         return false;
@@ -669,6 +676,17 @@ SandboxSpec make_sandbox_spec(const PluginDescriptor& descriptor, const PluginPe
             spec.shared_runtime_paths.push_back(path);
         else
             spec.shared_runtime_withdrawn.push_back(path);
+    }
+    // Unsandboxed mode: the helper connects directly (no LAN / localhost questions, no relay) and
+    // the OS does not limit its network. The folder lists stay for the log; nothing is granted.
+    if (!descriptor.plugin_key.empty() && unconfined_effective(descriptor.plugin_key)) {
+        spec.unconfined       = true;
+        spec.allow_network    = true;
+        spec.allow_lan        = false;
+        spec.lan_wanted       = false;
+        spec.allow_localhost  = false;
+        spec.localhost_wanted = false;
+        spec.relay_hosts.clear();
     }
     return spec;
 }
@@ -1125,6 +1143,82 @@ bool request_lan_access(const std::string& plugin_key, const std::string& plugin
 bool request_localhost_access(const std::string& plugin_key, const std::string& plugin_version, std::string& error)
 {
     return request_network_consent(plugin_trust::NetworkScope::Localhost, plugin_key, plugin_version, error);
+}
+
+bool unconfined_platform_supported()
+{
+#if defined(_WIN32) || defined(__linux__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool unconfined_switch_available(const std::string& plugin_key)
+{
+    if (plugin_key.empty() || !unconfined_platform_supported() || !plugin_prefs::enabled(plugin_prefs::k_allow_unconfined))
+        return false;
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(plugin_key, descriptor))
+        return false;
+    return plugin_trust::evaluate(descriptor).allowed();
+}
+
+bool unconfined_effective(const std::string& plugin_key)
+{
+    if (plugin_key.empty() || in_child_process() || !unconfined_platform_supported() ||
+        !plugin_prefs::enabled(plugin_prefs::k_allow_unconfined))
+        return false;
+    // Cheap first: no entry for the key, no tree hash.
+    const std::vector<std::string> keys = plugin_trust::unconfined_plugin_keys();
+    if (std::find(keys.begin(), keys.end(), plugin_key) == keys.end())
+        return false;
+    return plugin_trust::is_unconfined(plugin_key, unsandboxed_bind_hash(plugin_key));
+}
+
+bool choose_unconfined(const std::string& plugin_key, std::string& error)
+{
+    if (!unconfined_switch_available(plugin_key)) {
+        error = "running without the sandbox is not available for this plugin";
+        return false;
+    }
+    PluginDescriptor descriptor;
+    PluginManager::instance().try_get_plugin_descriptor(plugin_key, descriptor);
+    const std::string hash = unsandboxed_bind_hash(plugin_key);
+    if (hash.empty()) {
+        error = "cannot record the choice without a plugin hash";
+        return false;
+    }
+    if (!plugin_trust::set_unconfined(plugin_key, hash, descriptor.version, error))
+        return false;
+    BOOST_LOG_TRIVIAL(warning) << "[AUDIT] plugin=" << plugin_key << " version=" << descriptor.version
+                               << " the user chose to run it without the sandbox (sha256 " << hash.substr(0, 12) << ")";
+    return true;
+}
+
+bool choose_sandboxed(const std::string& plugin_key, std::string& error)
+{
+    if (!plugin_trust::clear_unconfined(plugin_key, error))
+        return false;
+    BOOST_LOG_TRIVIAL(info) << "[AUDIT] plugin=" << plugin_key << " runs in the sandbox again (the user's choice)";
+    return true;
+}
+
+std::string unconfined_warning_message(const std::string& plugin_name, const std::string& plugin_version, const std::string& trust_line)
+{
+    std::string text = "Run \"" + plugin_name + "\" without the sandbox?\n\n" + plugin_name;
+    if (!plugin_version.empty())
+        text += " " + plugin_version;
+    if (!trust_line.empty())
+        text += ", " + trust_line;
+    text += "\n\nWithout the sandbox this plugin gets your full user rights on this computer: it can do anything you can do.\n"
+            "- It can read and change any of your files, including EdgeSlicer's saved printer access codes and sign-in data. "
+            "EdgeSlicer cannot keep these secrets from it.\n"
+            "- It can use the network and your local network freely.\n"
+            "- It can start other programs.\n"
+            "EdgeSlicer will stop asking before it does these things, and cannot undo what it does.\n"
+            "Only choose this for a plugin whose author you trust.";
+    return text;
 }
 
 bool unsandboxed_run_already_allowed(const std::string& plugin_key)

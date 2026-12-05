@@ -213,6 +213,11 @@ std::vector<std::string> lifecycle_snapshot_paths(const LifecycleEventSnapshot& 
 
 bool in_child_process();
 void set_in_child_process();
+// Child-only: this helper was started without the sandbox by the user's choice (the hello's
+// SandboxSpec::unconfined). Its audit hook then only enforces the secret-store deny-list (D3 a:
+// no prompts; best effort, a plain process can bypass a Python hook). Never true in EdgeSlicer.
+bool child_unconfined();
+void set_child_unconfined(bool unconfined);
 
 // Child-only: the plugin this helper hosts (one helper per plugin), set when it is first imported.
 // A thread the plugin started itself has no audit context of its own; in the helper it runs as
