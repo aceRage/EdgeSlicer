@@ -1900,9 +1900,11 @@ public: \
     void apply_members_to(CLASS_NAME &dst) const \
     { \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_PARENTS_TUPLE)) \
-        dst.for_each_option_pair(*this, [](const char*, const ConfigOption &a, const ConfigOption &b) { \
-            const_cast<ConfigOption&>(a).set(&b); return true; }); \
+        this->apply_own_members_to(dst); \
     } \
+    /* The own options only. Defined in PrintConfig.cpp, so the option list is expanded there once. */ \
+    void apply_own_members_to(CLASS_NAME &dst) const; \
+    bool own_options_less(const CLASS_NAME &rhs) const; \
     size_t hash() const throw() \
     { \
         size_t seed = 0; \
@@ -1923,9 +1925,7 @@ public: \
     bool operator<(const CLASS_NAME &rhs) const throw() \
     { \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_DERIVED_LESS, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_PARENTS_TUPLE)) \
-        int c = 0; \
-        this->for_each_option_pair(rhs, [&c](const char*, const auto &a, const auto &b) { if (a < b) c = -1; else if (! (a == b)) c = 1; return c == 0; }); \
-        return c < 0; \
+        return this->own_options_less(rhs); \
     } \
 protected: \
     CLASS_NAME(int) : PRINT_CONFIG_CLASS_DERIVED_INITIALIZER(CLASSES_PARENTS_TUPLE, 1) {} \

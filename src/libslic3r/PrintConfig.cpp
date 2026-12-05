@@ -14938,6 +14938,22 @@ BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowC
     (SLAMaterialConfig)(SLAPrintConfig)(SLAPrintObjectConfig)(SLAPrinterConfig))
 #undef PRINT_CONFIG_APPLY_TO_DEFINITION
 
+// The own options of the derived configs: the rest of their apply_members_to() and operator<.
+#define PRINT_CONFIG_DERIVED_OWN_DEFINITION(r, data, CLASS_NAME) \
+    void CLASS_NAME::apply_own_members_to(CLASS_NAME &dst) const \
+    { \
+        dst.for_each_option_pair(*this, [](const char*, const ConfigOption &a, const ConfigOption &b) { \
+            const_cast<ConfigOption&>(a).set(&b); return true; }); \
+    } \
+    bool CLASS_NAME::own_options_less(const CLASS_NAME &rhs) const \
+    { \
+        int c = 0; \
+        this->for_each_option_pair(rhs, [&c](const char*, const auto &a, const auto &b) { if (a < b) c = -1; else if (! (a == b)) c = 1; return c == 0; }); \
+        return c < 0; \
+    }
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_DERIVED_OWN_DEFINITION, _, (PrintObjectConfig)(PrintConfig)(FullPrintConfig)(SLAFullPrintConfig))
+#undef PRINT_CONFIG_DERIVED_OWN_DEFINITION
+
 //BBS: remove unused command currently
 CLIActionsConfigDef::CLIActionsConfigDef()
 {
