@@ -1,6 +1,10 @@
 #include "PluginHostChild.hpp"
 #include "PluginIpcChannel.hpp"
 #include "PluginIpcProtocol.hpp"
+#include "PluginSandbox.hpp"
+
+#include <boost/dll/runtime_symbol_info.hpp>
+#include <boost/nowide/convert.hpp>
 
 #include <csignal>
 #include <cstdint>
@@ -10,6 +14,7 @@
 #include <exception>
 #include <string>
 #include <thread>
+#include <vector>
 #ifndef _WIN32
 #include <cerrno>
 #include <fcntl.h>
@@ -34,6 +39,47 @@
 #endif
 
 namespace {
+
+// Installer commands (docs/plugins/packaging.md). The NSIS installer of an EDGE_PYTHON_PLUGINS=ON
+// package runs them, elevated:
+//   --runtime-acl install     after every install / upgrade / repair
+//   --runtime-acl remove      at uninstall
+//   --remove-plugin-profiles  at a real (not silent) uninstall
+// They act on this executable's own folder and on the current user's profiles only: no path is
+// taken from the command line, so an elevated caller cannot point them at another folder.
+// Returns -1 when argv is not one of them. Exit codes: 0 done, 2 failed, 64 bad usage.
+int run_installer_command(int argc, char** argv)
+{
+    using namespace Slic3r::plugin_ipc;
+    if (argc < 2)
+        return -1;
+    const bool acl      = std::strcmp(argv[1], "--runtime-acl") == 0;
+    const bool profiles = std::strcmp(argv[1], "--remove-plugin-profiles") == 0;
+    if (!acl && !profiles)
+        return -1;
+    std::vector<std::string> report;
+    int                      rc = 0;
+    if (profiles) {
+        if (argc != 2)
+            return 64;
+        delete_all_plugin_appcontainer_profiles(report);
+    } else {
+        if (argc != 3 || (std::strcmp(argv[2], "install") != 0 && std::strcmp(argv[2], "remove") != 0)) {
+            std::fputs("usage: edge-plugin-host --runtime-acl install|remove\n", stderr);
+            return 64;
+        }
+        const std::string root = boost::nowide::narrow(boost::dll::program_location().parent_path().wstring());
+        const bool        ok   = std::strcmp(argv[2], "install") == 0 ? install_shared_runtime_acl(root, report) :
+                                                                       remove_shared_runtime_acl(root, report);
+        rc = ok ? 0 : 2;
+    }
+    for (const std::string& line : report) {
+        std::fputs(line.c_str(), stdout);
+        std::fputc('\n', stdout);
+    }
+    std::fflush(stdout);
+    return rc;
+}
 
 int parse_fd_arg(int argc, char** argv, const char* flag)
 {
@@ -158,6 +204,8 @@ int main(int argc, char** argv)
             return 0;
         }
     }
+    if (const int installer_rc = run_installer_command(argc, argv); installer_rc >= 0)
+        std::_Exit(installer_rc);
     set_in_child_process();
     const std::string host_log = parse_string_arg(argc, argv, "--host-log");
     if (!host_log.empty())

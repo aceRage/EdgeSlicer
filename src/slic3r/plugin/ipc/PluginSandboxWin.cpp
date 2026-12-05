@@ -30,6 +30,23 @@ void* win_pipe_security_attributes() { return nullptr; }
 std::string   shared_runtime_capability_sid() { return {}; }
 std::uint64_t shared_runtime_ace_writes_for_testing() { return 0; }
 
+bool install_shared_runtime_acl(const std::string&, std::vector<std::string>& report)
+{
+    report.push_back("not Windows: the plugin sandbox needs no install-time permissions here");
+    return true;
+}
+bool remove_shared_runtime_acl(const std::string&, std::vector<std::string>& report)
+{
+    report.push_back("not Windows: nothing to remove");
+    return true;
+}
+int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report)
+{
+    report.push_back("not Windows: no AppContainer profiles");
+    return 0;
+}
+bool volume_keeps_file_permissions(const std::string&, std::string*) { return true; }
+
 } // namespace Slic3r::plugin_ipc
 
 #else
@@ -2101,6 +2118,22 @@ bool prepare_win_appcontainer(const SandboxSpec& spec, std::string& error)
         error = "AppContainer APIs are not available; refusing to start the plugin host unsandboxed";
         return false;
     }
+    // FAT32 / exFAT keep no file permissions, so none of the grants below would confine the helper
+    // there: the data folder (secret stores, other plugins' storage), the helper's own folder and the
+    // bundled Python (code EdgeSlicer itself loads) would all be writable from inside the sandbox. A
+    // portable copy on a USB stick is the likely case. Refuse to start (fail-closed).
+    {
+        const std::string python_home = !spec.python_home.empty() ? spec.python_home : PythonInterpreter::bundled_python_home();
+        for (const std::string& path : {journal_data_dir_from_spec(spec), helper_path().parent_path().string(), python_home}) {
+            std::string why;
+            if (!volume_keeps_file_permissions(path, &why)) {
+                error = "Plugin sandbox unavailable: " + why +
+                        ", so Windows cannot keep plugins confined. Move EdgeSlicer and its data folder to an NTFS drive to run plugins.";
+                BOOST_LOG_TRIVIAL(error) << error;
+                return false;
+            }
+        }
+    }
 
     // Pin the journal to spec.data_dir (fallback: global data_dir()) before the first ACE.
     // A missing plugin_host_acl folder is created; spawn fails only when no data dir exists.
@@ -2545,6 +2578,169 @@ std::string shared_runtime_capability_sid()
 }
 
 std::uint64_t shared_runtime_ace_writes_for_testing() { return g_shared_runtime_writes.load(std::memory_order_acquire); }
+
+// ---- Packaging -------------------------------------------------------------------------------------
+
+bool volume_keeps_file_permissions(const std::string& path, std::string* why)
+{
+    namespace fs = boost::filesystem;
+    if (path.empty())
+        return true;
+    // The nearest existing folder: a data dir that is not created yet sits on its parent's volume.
+    fs::path                  probe(boost::nowide::widen(path));
+    boost::system::error_code ec;
+    while (!probe.empty() && !fs::exists(probe, ec))
+        probe = probe.parent_path();
+    if (probe.empty())
+        return true;
+    std::wstring volume(MAX_PATH + 1, L'\0');
+    if (!::GetVolumePathNameW(probe.wstring().c_str(), volume.data(), static_cast<DWORD>(volume.size()))) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin sandbox: cannot tell which drive holds " << path << " (" << ::GetLastError() << ")";
+        return true;
+    }
+    volume.resize(std::wcslen(volume.c_str()));
+    DWORD        flags = 0;
+    std::wstring fs_name(MAX_PATH + 1, L'\0');
+    if (!::GetVolumeInformationW(volume.c_str(), nullptr, 0, nullptr, nullptr, &flags, fs_name.data(), static_cast<DWORD>(fs_name.size()))) {
+        BOOST_LOG_TRIVIAL(warning) << "Plugin sandbox: cannot read the file system of " << boost::nowide::narrow(volume) << " ("
+                                   << ::GetLastError() << ")";
+        return true;
+    }
+    if ((flags & FILE_PERSISTENT_ACLS) != 0)
+        return true;
+    fs_name.resize(std::wcslen(fs_name.c_str()));
+    if (why)
+        *why = path + " is on a " + (fs_name.empty() ? std::string("drive") : boost::nowide::narrow(fs_name) + " drive") +
+               " that keeps no file permissions";
+    return false;
+}
+
+namespace {
+
+// The installed tree's roots the shared ACE belongs on, outer folder first so the inner two inherit it.
+std::vector<std::string> install_tree_runtime_roots(const std::string& install_root)
+{
+    namespace fs = boost::filesystem;
+    const fs::path root(boost::nowide::widen(install_root));
+    std::vector<std::string> out;
+    for (const fs::path& p : {root, root / L"python", root / L"resources"}) {
+        boost::system::error_code ec;
+        if (fs::is_directory(p, ec))
+            out.push_back(boost::nowide::narrow(p.wstring()));
+    }
+    return out;
+}
+
+} // namespace
+
+bool install_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report)
+{
+    resolve_apis();
+    PSID sid = shared_runtime_sid();
+    if (sid == nullptr) {
+        report.push_back("this Windows version cannot derive the plugin runtime capability; plugins will not start from this install");
+        return false;
+    }
+    report.push_back("plugin runtime capability " + boost::nowide::narrow(sid_to_string(sid)));
+    const std::vector<std::string> roots = install_tree_runtime_roots(install_root);
+    if (roots.empty()) {
+        report.push_back("no such folder: " + install_root);
+        return false;
+    }
+    bool ok = true;
+    for (const std::string& path : roots) {
+        std::string why;
+        if (!volume_keeps_file_permissions(path, &why)) {
+            report.push_back(why + ": plugins will not start from this install");
+            ok = false;
+            continue;
+        }
+        if (package_rx_kind(path, nullptr) == PackageRxKind::AllApplicationPackages) {
+            report.push_back("readable by ALL APPLICATION PACKAGES already, nothing to add: " + path);
+            continue;
+        }
+        const SharedAce before = shared_ace_state(path, sid);
+        if (before != SharedAce::None) {
+            report.push_back(std::string(before == SharedAce::Explicit ? "read-only ACE already present: " : "read-only ACE inherited: ") + path);
+            continue;
+        }
+        if (ensure_shared_runtime_grant(path)) {
+            report.push_back("read-only ACE added: " + path);
+        } else {
+            report.push_back("could not add the read-only ACE: " + path);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool remove_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report)
+{
+    resolve_apis();
+    PSID sid = shared_runtime_sid();
+    if (sid == nullptr) {
+        report.push_back("plugin runtime capability unavailable on this Windows version: nothing to remove");
+        return true;
+    }
+    bool ok = true;
+    for (const std::string& path : install_tree_runtime_roots(install_root)) {
+        if (shared_ace_state(path, sid) != SharedAce::Explicit) {
+            report.push_back("no explicit plugin runtime ACE: " + path);
+            continue;
+        }
+        if (apply_dir_acl(sid, path, k_acl_ro, k_acl_inherit, REVOKE_ACCESS)) {
+            report.push_back("plugin runtime ACE removed: " + path);
+        } else {
+            report.push_back("could not remove the plugin runtime ACE: " + path);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report)
+{
+    resolve_apis();
+    if (!p_DeleteProfile) {
+        report.push_back("DeleteAppContainerProfile is not available: nothing deleted");
+        return 0;
+    }
+    // Every AppContainer profile of this user has a key named after its SID here, with its name in
+    // the "Moniker" value. Only EdgeSlicer.ph.* / EdgeSlicer.t.* (is_edgeslicer_profile_name) are ours.
+    constexpr const wchar_t* k_mappings =
+        L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+    std::vector<std::wstring> names;
+    HKEY                      key = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, k_mappings, 0, KEY_READ, &key) == ERROR_SUCCESS) {
+        for (DWORD i = 0;; ++i) {
+            wchar_t sub[256];
+            DWORD   sub_n = static_cast<DWORD>(std::size(sub));
+            if (::RegEnumKeyExW(key, i, sub, &sub_n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+                break;
+            wchar_t moniker[256] = {};
+            DWORD   bytes        = sizeof(moniker);
+            if (::RegGetValueW(key, sub, L"Moniker", RRF_RT_REG_SZ, nullptr, moniker, &bytes) == ERROR_SUCCESS &&
+                is_edgeslicer_profile_name(moniker))
+                names.emplace_back(moniker);
+        }
+        ::RegCloseKey(key);
+    }
+    int deleted = 0;
+    for (const std::wstring& name : names) {
+        const HRESULT hr = p_DeleteProfile(name.c_str());
+        if (SUCCEEDED(hr)) {
+            ++deleted;
+            report.push_back("deleted plugin sandbox profile " + boost::nowide::narrow(name));
+        } else {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "0x%08lx", static_cast<unsigned long>(hr));
+            report.push_back("could not delete plugin sandbox profile " + boost::nowide::narrow(name) + " (" + buf + ")");
+        }
+    }
+    if (names.empty())
+        report.push_back("no EdgeSlicer plugin sandbox profiles for this user");
+    return deleted;
+}
 
 std::vector<std::string> win_granted_paths_for_testing()
 {
