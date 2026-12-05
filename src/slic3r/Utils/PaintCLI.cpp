@@ -97,6 +97,7 @@ const std::vector<std::pair<EnforcerBlockerType, std::string>> &supports_states(
     static const std::vector<std::pair<EnforcerBlockerType, std::string>> s = {
         {EnforcerBlockerType::ENFORCER, "ENFORCER"},
         {EnforcerBlockerType::BLOCKER, "BLOCKER"},
+        {EnforcerBlockerType::ANCHOR, "ANCHOR"},
     };
     return s;
 }

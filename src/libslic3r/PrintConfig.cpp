@@ -498,11 +498,11 @@ static const t_config_enum_values s_keys_map_SupportFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
 
-// Support anchors: "painted" is added with SA-2 (anchor paint). Until then a file carrying it loads with the
-// usual forward-compatibility substitution (Off).
+// Support anchors: Auto (automatic sites plus painted patches) or Painted (painted patches only, SA-2).
 static const t_config_enum_values s_keys_map_SupportAnchorsMode = {
-    { "off",  samOff  },
-    { "auto", samAuto }
+    { "off",     samOff     },
+    { "auto",    samAuto    },
+    { "painted", samPainted }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorsMode)
 
@@ -10193,16 +10193,21 @@ void PrintConfigDef::init_fff_params()
                      "layer is laid onto material that touches it. Needs Enable supports.\n\n"
                      "Off: no anchors.\n"
                      "Auto: anchors under the lowest supported points of an object the build plate does not hold "
-                     "(lifted above the bed, or resting on it on a point or a sliver). A tine needs an underside wider "
-                     "than its tip, so a rounded or steep bottom (a ball) gets none.\n\n"
+                     "(lifted above the bed, or resting on it on a point or a sliver), plus every patch painted with "
+                     "\"Paint anchor points\" in Support painting. A tine needs an underside wider than its tip, so a "
+                     "rounded or steep bottom (a ball) gets no vertical tine.\n"
+                     "Painted: only the painted patches. A painted patch with no support under it gets no anchor "
+                     "(paint a support enforcer there).\n\n"
                      "Each layer that holds tines gets one more visit by each interface filament they print with that "
                      "would not print there otherwise (a tool change on multi-filament printers; support groups may "
                      "each have their own interface filament).");
     def->enum_keys_map = &ConfigOptionEnum<SupportAnchorsMode>::get_enum_values();
     def->enum_values.push_back("off");
     def->enum_values.push_back("auto");
+    def->enum_values.push_back("painted");
     def->enum_labels.push_back(L("Off"));
     def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Painted"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SupportAnchorsMode>(samOff));
 

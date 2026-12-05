@@ -22,6 +22,14 @@
 #include "libslic3r/Support/SupportAnchors.hpp"
 #include "libslic3r/Support/SupportLayerAt.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/Semver.hpp"
+#include "libslic3r/Utils.hpp"
+
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
@@ -766,5 +774,246 @@ TEST_CASE("Support anchors: with a raft no tine stands under the object's first 
         cfg.set_deserialize_strict({ { "support_anchors", "auto" } });
         process(p, cfg);
         CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+    }
+}
+
+// --- SA-2: painted anchor points (design 4.1, 6.2, tests 13-17) ---------------------------------------------------------
+
+namespace {
+
+// Paints anchor points (a disc of `radius` mm of the surface) around `world`, a point on the first volume's surface in
+// world coordinates, with the surface's outward normal there.
+void paint_anchor_spot(ModelObject &object, const Vec3d &world, const Vec3d &world_normal, float radius = 1.5f)
+{
+    ModelVolume                *mv  = object.volumes.front();
+    const Transform3d           m   = object.instances.front()->get_matrix() * mv->get_matrix();
+    const Vec3d                 p   = m.inverse() * world;
+    const Vec3d                 n   = (m.linear().inverse().transpose() * world_normal).normalized();
+    const indexed_triangle_set &its = mv->mesh().its;
+    int    facet = -1;
+    double best  = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < its.indices.size(); ++ i) {
+        const Vec3d a = its.vertices[its.indices[i](0)].cast<double>(), b = its.vertices[its.indices[i](1)].cast<double>(),
+                    c = its.vertices[its.indices[i](2)].cast<double>();
+        const Vec3d nrm = (b - a).cross(c - a);
+        if (nrm.norm() < 1e-12)
+            continue;
+        const Vec3d  un = nrm.normalized();
+        const double d  = std::abs((p - a).dot(un));
+        const Vec3d  q  = p - un * (p - a).dot(un);
+        const Vec3d  v0 = b - a, v1 = c - a, v2 = q - a;
+        const double d00 = v0.dot(v0), d01 = v0.dot(v1), d11 = v1.dot(v1), d20 = v2.dot(v0), d21 = v2.dot(v1);
+        const double den = d00 * d11 - d01 * d01;
+        const double v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den, u = 1. - v - w;
+        // A point on a curved surface sits just outside the facets; over an edge it projects just outside both facets
+        // that share it, so the containment test has some slack.
+        if (u < -0.02 || v < -0.02 || w < -0.02 || un.dot(n) < 0.5)
+            continue;
+        if (d < best) {
+            best  = d;
+            facet = int(i);
+        }
+    }
+    REQUIRE(facet >= 0);
+    TriangleSelector sel(mv->mesh());
+    sel.deserialize(mv->supported_facets.get_data(), false);
+    Transform3d linear = Transform3d::Identity();
+    linear.linear()    = m.linear();
+    sel.select_patch(facet,
+                     std::make_unique<TriangleSelector::Sphere>(p.cast<float>(), (p + n * 50.).cast<float>(), radius, linear,
+                                                                TriangleSelector::ClippingPlane()),
+                     EnforcerBlockerType::ANCHOR, linear, true, 0.f);
+    mv->supported_facets.set(sel);
+}
+
+DynamicPrintConfig painted_config()
+{
+    DynamicPrintConfig cfg = anchor_config(true);
+    cfg.set_deserialize_strict({ { "support_anchors", "painted" } });
+    return cfg;
+}
+
+// A point given in mm in the object's centred frame (the lifted cubes here are centred on (100, 100)).
+Point centred(double x, double y) { return Point::new_scale(x - 100., y - 100.); }
+
+} // namespace
+
+TEST_CASE("Support anchors: paint state 5 and the Painted mode survive a 3MF round trip", "[SupportMaterial][SupportAnchors]")
+{
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "anchors";
+    object->add_volume(TriangleMesh(its_make_cube(20., 20., 20.)));
+    object->add_instance();
+    object->ensure_on_bed();
+    {
+        DynamicPrintConfig c;
+        c.set_deserialize_strict({ { "support_anchors", "painted" }, { "support_anchor_tip_diameter", "1.2" } });
+        object->config.assign_config(std::move(c));
+    }
+    {
+        ModelVolume     *v = object->volumes.front();
+        TriangleSelector selector(v->mesh());
+        const auto      &its = v->mesh().its;
+        for (int f = 0; f < int(its.indices.size()); ++ f) {
+            const Vec3f a = its.vertices[its.indices[f](0)], b = its.vertices[its.indices[f](1)], c = its.vertices[its.indices[f](2)];
+            if ((b - a).cross(c - a).normalized().z() < -0.7f)
+                selector.set_facet(f, EnforcerBlockerType::ANCHOR);
+        }
+        v->supported_facets.set(selector);
+    }
+    const ModelVolume &v0      = *object->volumes.front();
+    const size_t       painted = v0.supported_facets.get_facets_strict(v0, EnforcerBlockerType::ANCHOR).indices.size();
+    REQUIRE(painted == 2);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    const boost::filesystem::path tmp_root = boost::filesystem::temp_directory_path() /
+        ("snorca_tests_anchors_" + std::to_string(get_current_pid()));
+    boost::filesystem::create_directories(tmp_root);
+    Slic3r::set_temporary_dir(tmp_root.string());
+    const std::string path = (tmp_root / "anchors.3mf").string();
+
+    PlateData *plate   = new PlateData();
+    plate->plate_index = 0;
+    plate->objects_and_instances.emplace_back(0, 0);
+    StoreParams sp;
+    sp.path            = path.c_str();
+    sp.model           = &model;
+    sp.config          = &config;
+    sp.plate_data_list = { plate };
+    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    const bool stored  = store_bbs_3mf(sp);
+    delete plate;
+    REQUIRE(stored);
+
+    Model                     loaded;
+    DynamicPrintConfig        loaded_config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::EnableSilent };
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    const bool ok = load_bbs_3mf(path.c_str(), &loaded_config, &ctxt, &loaded, &plates, &presets, &is_bbl, &version, nullptr,
+                                 LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::Silence);
+    release_PlateData_list(plates);
+    REQUIRE(ok);
+    REQUIRE(loaded.objects.size() == 1);
+    const ModelObject &lo = *loaded.objects.front();
+    REQUIRE(lo.config.has("support_anchors"));
+    CHECK(lo.config.option("support_anchors")->getInt() == int(samPainted));
+    CHECK_THAT(lo.config.option("support_anchor_tip_diameter")->getFloat(), WithinAbs(1.2, 1e-9));
+    const ModelVolume &lv = *lo.volumes.front();
+    CHECK(lv.supported_facets.get_facets_strict(lv, EnforcerBlockerType::ANCHOR).indices.size() == painted);
+    // The other paint states stay empty: anchor points never turn into enforcers, blockers or fin spots.
+    CHECK_FALSE(lv.supported_facets.has_facets(lv, EnforcerBlockerType::ENFORCER));
+    CHECK_FALSE(lv.supported_facets.has_facets(lv, EnforcerBlockerType::BLOCKER));
+    CHECK_FALSE(lv.supported_facets.has_facets(lv, EnforcerBlockerType::SUPPORT_FIN));
+    // The serialisation of a state above 4 (one extension nibble) reads back as it was written.
+    TriangleSelector sel(lv.mesh());
+    sel.deserialize(lv.supported_facets.get_data(), false, EnforcerBlockerType::ANCHOR);
+    CHECK(sel.get_facets_strict(EnforcerBlockerType::ANCHOR).indices.size() == painted);
+    boost::system::error_code ec;
+    boost::filesystem::remove_all(tmp_root, ec);
+}
+
+TEST_CASE("Support anchors: one site per painted patch, its first tip at the patch", "[SupportMaterial][SupportAnchors][slow]")
+{
+    SECTION("one small patch") {
+        AnchorPrint p;
+        ModelObject *o = add_cube(p, 30., 5.);
+        paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
+        process(p, painted_config());
+        REQUIRE(anchors::painted_anchor_sites(p.po()).size() == 1);
+        const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+        REQUIRE(gap != nullptr);
+        const Points dots = dot_centres(*gap);
+        REQUIRE(dots.size() == 1);
+        CHECK((dots.front() - centred(105., 100.)).cast<double>().norm() <= scaled<double>(0.6));
+        CHECK_FALSE(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsUnreachable));
+    }
+    SECTION("two patches far apart") {
+        AnchorPrint p;
+        ModelObject *o = add_cube(p, 30., 5.);
+        paint_anchor_spot(*o, Vec3d(92., 100., 5.), Vec3d(0., 0., -1.));
+        paint_anchor_spot(*o, Vec3d(108., 100., 5.), Vec3d(0., 0., -1.));
+        process(p, painted_config());
+        REQUIRE(anchors::painted_anchor_sites(p.po()).size() == 2);
+        const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+        REQUIRE(gap != nullptr);
+        const Points dots = dot_centres(*gap);
+        REQUIRE(dots.size() == 2);
+        size_t near_left = 0, near_right = 0;
+        for (const Point &d : dots) {
+            near_left  += (d - centred(92., 100.)).cast<double>().norm() <= scaled<double>(0.6) ? 1 : 0;
+            near_right += (d - centred(108., 100.)).cast<double>().norm() <= scaled<double>(0.6) ? 1 : 0;
+        }
+        CHECK(near_left == 1);
+        CHECK(near_right == 1);
+    }
+}
+
+TEST_CASE("Support anchors: a large painted patch spreads up to the count inside it", "[SupportMaterial][SupportAnchors][slow]")
+{
+    AnchorPrint p;
+    ModelObject *o = add_cube(p, 30., 5.);
+    paint_anchor_spot(*o, Vec3d(100., 100., 5.), Vec3d(0., 0., -1.), 9.f);
+    process(p, painted_config());
+    const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+    REQUIRE(gap != nullptr);
+    const Points dots = dot_centres(*gap);
+    CHECK(dots.size() >= 3);
+    CHECK(dots.size() <= 6);
+    for (size_t i = 0; i < dots.size(); ++ i) {
+        CHECK((dots[i] - centred(100., 100.)).cast<double>().norm() <= scaled<double>(9.));
+        for (size_t j = i + 1; j < dots.size(); ++ j)
+            CHECK((dots[i] - dots[j]).cast<double>().norm() >= scaled<double>(5.) - SCALED_EPSILON);
+    }
+}
+
+TEST_CASE("Support anchors: a painted point with no support under it gets no tine and one notice", "[SupportMaterial][SupportAnchors][slow]")
+{
+    // The cube stands on the bed: nothing can stand under its painted bottom.
+    AnchorPrint off_p, p;
+    add_cube(off_p, 20., 0.);
+    ModelObject *o = add_cube(p, 20., 0.);
+    paint_anchor_spot(*o, Vec3d(100., 100., 0.), Vec3d(0., 0., -1.));
+    process(off_p, anchor_config(false));
+    process(p, painted_config());
+    CHECK(support_signature(p.po()) == support_signature(off_p.po()));
+    CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsUnreachable));
+}
+
+TEST_CASE("Support anchors: paint with the mode Off changes nothing; Auto does not double up on painted points", "[SupportMaterial][SupportAnchors][slow]")
+{
+    SECTION("Off with paint equals no paint") {
+        AnchorPrint plain, painted;
+        add_cube(plain, 30., 5.);
+        ModelObject *o = add_cube(painted, 30., 5.);
+        paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
+        process(plain, anchor_config(false));
+        process(painted, anchor_config(false));
+        CHECK(support_signature(painted.po()) == support_signature(plain.po()));
+    }
+    SECTION("Auto with a point painted at the middle keeps six tips and no notice") {
+        AnchorPrint p;
+        ModelObject *o = add_cube(p, 30., 5.);
+        paint_anchor_spot(*o, Vec3d(100., 100., 5.), Vec3d(0., 0., -1.));
+        process(p, anchor_config(true));
+        const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+        REQUIRE(gap != nullptr);
+        CHECK(dot_centres(*gap).size() == 6);
+        CHECK_FALSE(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsUnreachable));
+    }
+    SECTION("Auto with a point painted off the automatic tips adds it") {
+        AnchorPrint p;
+        ModelObject *o = add_cube(p, 30., 5.);
+        // Count 1: the automatic tip is at the middle; the painted one 10 mm away is its own site.
+        paint_anchor_spot(*o, Vec3d(110., 100., 5.), Vec3d(0., 0., -1.));
+        DynamicPrintConfig cfg = anchor_config(true);
+        cfg.set_deserialize_strict({ { "support_anchor_count", "1" } });
+        process(p, cfg);
+        const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+        REQUIRE(gap != nullptr);
+        CHECK(dot_centres(*gap).size() == 2);
     }
 }

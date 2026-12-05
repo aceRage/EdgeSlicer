@@ -582,10 +582,10 @@ enum SupportFinWallsMode {
     sfwOff, sfwAuto, sfwFull
 };
 
-// Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md): off, or automatic sites
-// (the lowest supported point of an object the bed does not hold). "painted" arrives with SA-2.
+// Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md): off; automatic sites (the lowest
+// supported point of an object the bed does not hold) plus painted patches; or painted patches only (SA-2).
 enum SupportAnchorsMode {
-    samOff, samAuto
+    samOff, samAuto, samPainted
 };
 
 // Cutouts through the overhang fin walls (Support/FinWalls.hpp, PR 4): none, or diamond windows.
