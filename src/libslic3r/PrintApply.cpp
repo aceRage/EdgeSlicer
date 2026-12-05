@@ -1143,7 +1143,9 @@ bool verify_update_print_object_regions(
             // Orca #17314: an explicitly chosen sparse infill filament is kept; painting then only colors the surfaces.
             if (paint_sparse_infill && !has_explicit_sparse_infill_filament(layer_range, region.parent, default_region_config))
                 cfg.sparse_infill_filament.value = region.extruder_id;
-            // Per-nozzle process: as generate_print_object_regions() does, a painted role takes its own nozzle's width.
+            // Per-nozzle process: as generate_print_object_regions() does, a painted role takes its own nozzle's settings
+            // and width.
+            restamp_painted_nozzle_region_values(cfg, parent_region.region->config());
             restamp_painted_nozzle_line_widths(cfg, parent_region.region->config());
             if (cfg != region.region->config()) {
                 // Region configuration changed.
@@ -1499,6 +1501,9 @@ static PrintObjectRegions* generate_print_object_regions(
                         cfg.sparse_infill_filament.value = painted_extruder_id;
                     // Per-nozzle process: the parent's widths were stamped for the parent's filaments; a role the
                     // paint moved to another nozzle takes that nozzle's width (no-op without per-nozzle processes).
+                    // Its region settings too (wall loops, infill pattern...): the parent's were stamped for the
+                    // parent's tool. Settings first, so the widths see the painted region's own solid infill role.
+                    restamp_painted_nozzle_region_values(cfg, parent_region.region->config());
                     restamp_painted_nozzle_line_widths(cfg, parent_region.region->config());
                     // Keep PrintRegion config-interned. If a painted target resolves to the same
                     // config as its parent, alias it instead of creating a duplicate PrintRegion.
