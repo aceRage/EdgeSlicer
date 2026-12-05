@@ -383,3 +383,88 @@ TEST_CASE("A painted region prints the painted filament's nozzle widths", "[Nozz
                 CHECK(width > 0.5); // the 0.8 never prints the 0.2's line
         }
 }
+
+// The owner's H2D report (2026-12-04, h2d_mixedprint plate 4): a 0.8 model painted with filaments on the 0.2, each nozzle
+// with a process of its own (0.8: 2 walls, crosshatch; 0.2: 5 walls, gyroid). The painted region was copied from the base
+// region's config, whose region settings had been stamped for filament 1, so the 0.2 printed the 0.8's 2 walls and
+// crosshatch. Only the widths followed the paint.
+namespace {
+
+DynamicPrintConfig painted_region_config(int painted_walls)
+{
+    DynamicPrintConfig config = two_tool_config();
+    config.set_deserialize_strict({
+        { "nozzle_diameter", "0.8,0.2" },
+        { "layer_height", "0.12" },
+        { "initial_layer_print_height", "0.12" },
+        { "min_layer_height", "0.08,0.04" },
+        { "max_layer_height", "0.56,0.14" },
+        { "wall_generator", "classic" },
+        { "brim_type", "no_brim" },
+        { "skirt_loops", "0" },
+        { "sparse_infill_pattern", "grid" },
+    });
+    config.option<ConfigOptionStrings>("nozzle_process_presets", true)->values = { "p08", "p02" };
+    DynamicPrintConfig p08 = process_widths(0.82);
+    p08.set_key_value("wall_loops", new ConfigOptionInt(2));
+    p08.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipCrossHatch));
+    p08.set_key_value("top_shell_layers", new ConfigOptionInt(3));
+    DynamicPrintConfig p02 = process_widths(0.22);
+    p02.set_key_value("wall_loops", new ConfigOptionInt(painted_walls));
+    p02.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipGyroid));
+    p02.set_key_value("top_shell_layers", new ConfigOptionInt(8));
+    REQUIRE(fill_nozzle_process_slots(config, { &p08, &p02 }));
+    return config;
+}
+
+// Every printing region's wall loops, sparse pattern and top shells are those of the tool that prints each role.
+void check_regions_follow_their_tools(const PrintObject &object, int painted_walls)
+{
+    bool painted_found = false;
+    for (size_t idx = 0; idx < object.num_printing_regions(); ++ idx) {
+        const PrintRegionConfig &region = object.printing_region(idx).config();
+        INFO("region " << idx << " walls on filament " << region.wall_filament.value << ", sparse on "
+                       << region.sparse_infill_filament.value << ", solid on " << region.solid_infill_filament.value);
+        painted_found |= region.wall_filament.value == 2;
+        CHECK(region.wall_loops.value == (region.wall_filament.value == 2 ? painted_walls : 2));
+        CHECK(region.sparse_infill_pattern.value == (region.sparse_infill_filament.value == 2 ? ipGyroid : ipCrossHatch));
+        CHECK(region.top_shell_layers.value == (region.solid_infill_filament.value == 2 ? 8 : 3));
+        // The widths still follow the paint as before.
+        CHECK(region.inner_wall_line_width.value == Approx(region.wall_filament.value == 2 ? 0.22 : 0.82));
+    }
+    REQUIRE(painted_found);
+}
+
+} // namespace
+
+TEST_CASE("A painted region prints the painted filament's tool settings", "[NozzleProcess][Region][Paint]")
+{
+    Print print;
+    Model model;
+    add_painted_cube(model);
+
+    SECTION("first apply") {
+        print.apply(model, painted_region_config(5));
+        check_regions_follow_their_tools(*print.objects().front(), 5);
+        // And it slices.
+        print.validate();
+        print.set_status_silent();
+        std::string gcode;
+        REQUIRE_NOTHROW(gcode = Test::gcode(print));
+        CHECK(gcode.find(";TYPE:Inner wall") != std::string::npos);
+    }
+    SECTION("a later apply that changes the painted tool's process updates the painted region") {
+        print.apply(model, painted_region_config(5));
+        print.apply(model, painted_region_config(6));
+        check_regions_follow_their_tools(*print.objects().front(), 6);
+    }
+    SECTION("a setting made on the object still wins over both tools") {
+        model.objects.front()->config.set("wall_loops", 3);
+        print.apply(model, painted_region_config(5));
+        const PrintObject &object = *print.objects().front();
+        for (size_t idx = 0; idx < object.num_printing_regions(); ++ idx) {
+            INFO("region " << idx);
+            CHECK(object.printing_region(idx).config().wall_loops.value == 3);
+        }
+    }
+}
