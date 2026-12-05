@@ -430,6 +430,34 @@ TEST_CASE("Brim fins: close corners merge into one body with their webs kept", "
     CHECK(r.slices.front().tines.size() == 8);
 }
 
+TEST_CASE("Brim fins: a thin part keeps its webs", "[SupportMaterial][BrimFins]")
+{
+    // A 2 x 40 bar, thinner than the 3 mm a web ray starts behind its anchor: the fin's disc wraps round the bar's
+    // narrow end, so a ray starting 3 mm back met the fin body first and every web was refused (review item f).
+    // The two corners of each end are one corner (the end is under 2 x corner radius), its flank webs run from the
+    // bar's middle line 1.5 mm in from the end, square to each long side, and end on that side.
+    const Synth                     s  = synth(5., 0.2, [](double) { return ExPolygons{ rect(-1., -20., 1., 20.) }; });
+    const brimfins::BrimFinSettings st = auto_settings();
+    const Sliced                    r  = slice_synth(s, st);
+    REQUIRE(r.plan.sites.size() == 2);
+    CHECK(r.report.fins_standing == 2);
+    CHECK(r.report.fins_dropped == 0);
+    CHECK(r.report.webs_skipped == 0);
+    const size_t nf = fin_layer_count(r.slices);
+    REQUIRE(nf == 10);
+    for (size_t i = 0; i < nf; ++i) {
+        INFO("layer " << i);
+        REQUIRE(r.slices[i].tines.size() == 4);
+        for (const Polyline &t : r.slices[i].tines) {
+            const Vec2d part_end = unscaled(t.points.back());
+            CHECK_THAT(std::abs(part_end.x()), WithinAbs(1., 0.02));
+            CHECK_THAT(20. - std::abs(part_end.y()), WithinAbs(brimfins::FLANK_OFFSET, 0.05));
+            CHECK(inside(r.slices[i].body, t.points.front()));
+            CHECK(unscaled(t.length()) < st.gap + st.line_width + 0.01);
+        }
+    }
+}
+
 TEST_CASE("Brim fins: off plans nothing", "[SupportMaterial][BrimFins]")
 {
     brimfins::BrimFinSettings st;

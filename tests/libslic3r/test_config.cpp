@@ -1613,6 +1613,37 @@ TEST_CASE("Static print configs compare, order and hash by their option values",
         REQUIRE(c.optptr("skirt_distance") == &c.skirt_distance);
         REQUIRE(c.optptr("gcode_flavor") == &c.gcode_flavor);
     }
+
+    SECTION("a parent key of PrintObjectConfig (brim_fins) counts in ==, hash and <, ahead of the own keys")
+    {
+        PrintObjectConfig a, b;
+        REQUIRE(a.optptr("brim_fins") == &a.brim_fins);
+        REQUIRE(a.brim_fins.value == bfmOff);
+        b.brim_fins.value = bfmAuto;
+        REQUIRE(a != b);
+        REQUIRE(a.hash() != b.hash());
+        REQUIRE(a < b);
+        REQUIRE_FALSE(b < a);
+        // The parent key decides against an own key that points the other way.
+        a.layer_height.value = b.layer_height.value + 0.05;
+        REQUIRE(a < b);
+        REQUIRE_FALSE(b < a);
+    }
+
+    SECTION("a derived config orders by a parent key, then by its own keys")
+    {
+        PrintConfig a, b;
+        b.skirt_distance.value = a.skirt_distance.value + 1.0; // own key
+        REQUIRE(a < b);
+        REQUIRE_FALSE(b < a);
+
+        PrintConfig c, d;
+        c.gcode_flavor.value   = gcfMarlinLegacy; // GCodeConfig parent: c first
+        d.gcode_flavor.value   = gcfKlipper;
+        c.skirt_distance.value = d.skirt_distance.value + 1.0; // own key pointing the other way
+        REQUIRE(c < d);
+        REQUIRE_FALSE(d < c);
+    }
 }
 
 namespace {
@@ -1666,6 +1697,46 @@ TEST_CASE("A static config applies itself onto a config of its type as a lookup 
         FullPrintConfig full;
         REQUIRE(object.apply_to(full));
         check_member_apply_matches_key_apply(object);
+    }
+    SECTION("object config, a parent key (brim fins) and an own key")
+    {
+        PrintObjectConfig object;
+        object.brim_fins.value       = bfmAuto;
+        object.brim_fin_radius.value = 9.;
+        object.layer_height.value    = 0.12;
+        PrintObjectConfig dest;
+        REQUIRE(object.apply_to(dest));
+        REQUIRE(dest == object);
+        FullPrintConfig full;
+        REQUIRE(object.apply_to(full));
+        CHECK(full.brim_fins.value == bfmAuto);
+        CHECK(full.brim_fin_radius.value == 9.);
+        CHECK(full.layer_height.value == 0.12);
+        check_member_apply_matches_key_apply(object);
+    }
+    SECTION("print config onto a full config, parent and own keys")
+    {
+        PrintConfig print;
+        print.gcode_flavor.value   = print.gcode_flavor.value == gcfKlipper ? gcfMarlinLegacy : gcfKlipper; // GCodeConfig parent
+        print.skirt_distance.value = 7.; // own
+        FullPrintConfig full;
+        REQUIRE(print.apply_to(full));
+        CHECK(full.gcode_flavor.value == print.gcode_flavor.value);
+        CHECK(full.skirt_distance.value == 7.);
+        check_member_apply_matches_key_apply(print);
+    }
+    SECTION("full config onto a full config")
+    {
+        FullPrintConfig source;
+        source.brim_fins.value      = bfmAuto;  // PrintObjectConfig's parent
+        source.layer_height.value   = 0.12;     // PrintObjectConfig
+        source.wall_loops.value     = 4;        // PrintRegionConfig
+        source.gcode_flavor.value   = source.gcode_flavor.value == gcfKlipper ? gcfMarlinLegacy : gcfKlipper; // PrintConfig's parent
+        source.skirt_distance.value = 7.;       // PrintConfig
+        FullPrintConfig dest;
+        REQUIRE(source.apply_to(dest));
+        CHECK(dest == source);
+        check_member_apply_matches_key_apply(source);
     }
     SECTION("G-code config, whose enum lists carry their names through a keys map")
     {

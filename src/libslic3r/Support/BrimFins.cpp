@@ -252,6 +252,27 @@ BrimFinPlan plan_brim_fins(const std::vector<fins::FinLayer> &layers, const Brim
 
 namespace {
 
+// How far behind its anchor a web ray starts: back, but never past the part's far side. On a part thinner than back
+// (a rib, a bar's narrow end) the fin's own disc wraps round behind the part, and a ray starting there meets the fin
+// body before the part, so the web would be refused. The run is measured on the layer's part along -dir from the
+// anchor, in 0.05 mm steps; with no part behind the anchor the full back is kept.
+double ray_start_back(const ExPolygons *islands, const Vec2d &anchor, const Vec2d &dir, double back)
+{
+    if (islands == nullptr || islands->empty())
+        return back;
+    const double step   = 0.05;
+    double       inside = -1.;
+    for (double s = step; s <= back + EPSILON; s += step) {
+        const Vec2d p = anchor - dir * s;
+        const Point pt(scaled(p.x()), scaled(p.y()));
+        if (std::any_of(islands->begin(), islands->end(), [&pt](const ExPolygon &e) { return e.contains(pt); }))
+            inside = s;
+        else if (inside > 0.)
+            break;
+    }
+    return inside > 0. ? std::min(back, inside) : back;
+}
+
 Polygon circle(const Vec2d &c, double r)
 {
     // Fine enough that the inscribed polygon loses under 10 um on a 6 mm disc.
@@ -381,14 +402,15 @@ std::vector<fins::FinSlice> brim_fin_slices(const std::vector<fins::FinLayer> &l
                 break;
             expolygons_append(out[i].body, sections[i]);
             for (size_t k : group)
-                for (const BrimFinWeb &web : plan.sites[k].webs)
+                for (const BrimFinWeb &web : plan.sites[k].webs) {
+                    const double web_back = ray_start_back(layers[i].islands, web.anchor, web.dir, back);
                     for (size_t j = 0; j < beads; ++j) {
                         fins::Fin f;
                         f.dir          = web.dir;
                         const double o = (double(j) - 0.5 * double(beads - 1)) * w;
-                        f.origin       = web.anchor - web.dir * back + f.perp() * o;
+                        f.origin       = web.anchor - web.dir * web_back + f.perp() * o;
                         // Straight up to any height: the body, not the fin's outline, limits the web.
-                        f.reach = f.edge = back + 2. * plan.sites[k].radius + 1.;
+                        f.reach = f.edge = web_back + 2. * plan.sites[k].radius + 1.;
                         f.top_z          = std::numeric_limits<double>::max() / 4.;
                         Polyline  path;
                         ExPolygon area;
@@ -403,6 +425,7 @@ std::vector<fins::FinSlice> brim_fin_slices(const std::vector<fins::FinLayer> &l
                         if (report != nullptr)
                             ++report->webs;
                     }
+                }
         }
     }
     for (fins::FinSlice &s : out)
