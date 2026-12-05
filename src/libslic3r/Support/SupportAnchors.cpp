@@ -65,6 +65,112 @@ std::vector<size_t> farthest_point_pick(const Points &points, const std::vector<
     return chosen;
 }
 
+std::vector<OutlineSpot> outline_spots(const Polygon &contour, double step)
+{
+    std::vector<OutlineSpot> out;
+    const size_t n = contour.points.size();
+    if (n < 3 || step <= 0.)
+        return out;
+    // Outward normal of an edge e: (e.y, -e.x) on a counter-clockwise outline, the opposite on a clockwise one.
+    const double sign = contour.is_counter_clockwise() ? 1. : -1.;
+    double       s0   = 0.;          // outline length before the current edge
+    double       next = 0.5 * step;  // where the next spot falls
+    for (size_t i = 0; i < n; ++ i) {
+        const Vec2d  a   = contour.points[i].cast<double>();
+        const Vec2d  b   = contour.points[(i + 1) % n].cast<double>();
+        const Vec2d  e   = b - a;
+        const double len = e.norm();
+        if (len <= 0.)
+            continue;
+        const Vec2d normal = Vec2d(e.y(), - e.x()) * (sign / len);
+        for (; next < s0 + len; next += step)
+            out.push_back({ (a + e * ((next - s0) / len)).cast<coord_t>(), normal, next });
+        s0 += len;
+    }
+    return out;
+}
+
+std::vector<size_t> outline_pick(const std::vector<OutlineSpot> &spots, double length, const Point &target, size_t count,
+                                 double spacing, const std::function<bool(size_t)> &accept)
+{
+    std::vector<size_t> chosen;
+    if (spots.empty() || count == 0)
+        return chosen;
+    // -1 marks a spot turned down by `accept`.
+    std::vector<double> dist(spots.size(), 0.);
+    // The first: the spot nearest the target that takes a tine.
+    std::vector<size_t> order(spots.size());
+    for (size_t i = 0; i < order.size(); ++ i)
+        order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return (spots[a].p - target).cast<double>().squaredNorm() < (spots[b].p - target).cast<double>().squaredNorm();
+    });
+    for (size_t k : order) {
+        if (! accept || accept(k)) {
+            chosen.push_back(k);
+            break;
+        }
+        dist[k] = -1.;
+    }
+    if (chosen.empty())
+        return chosen;
+    auto along = [length](double a, double b) {
+        const double d = std::abs(a - b);
+        return length > 0. ? std::min(d, length - d) : d;
+    };
+    // As many as fit at the spacing round the outline, at most the count, in even slots from the first: each slot
+    // takes the spot nearest it (within half a slot) that keeps the spacing to those chosen and takes a tine.
+    const size_t n        = length > 0. ? std::min(count, std::max<size_t>(1, size_t(length / spacing + 1e-9))) : 1;
+    const double interval = length / double(n);
+    auto keeps_spacing = [&](size_t i) {
+        for (size_t c : chosen)
+            if (along(spots[i].s, spots[c].s) < spacing)
+                return false;
+        return true;
+    };
+    for (size_t k = 1; k < n; ++ k) {
+        const double slot = std::fmod(spots[chosen.front()].s + double(k) * interval, length);
+        std::vector<size_t> cands;
+        for (size_t i = 0; i < spots.size(); ++ i)
+            if (dist[i] >= 0. && along(spots[i].s, slot) < 0.5 * interval)
+                cands.push_back(i);
+        std::stable_sort(cands.begin(), cands.end(), [&](size_t a, size_t b) { return along(spots[a].s, slot) < along(spots[b].s, slot); });
+        for (size_t i : cands) {
+            if (! keeps_spacing(i))
+                continue;
+            if (! accept || accept(i)) {
+                chosen.push_back(i);
+                break;
+            }
+            dist[i] = -1.;
+        }
+    }
+    // Slots no spot could fill (no support beside that stretch): the rest by farthest-point sampling along the outline.
+    for (size_t i = 0; i < spots.size(); ++ i)
+        if (dist[i] >= 0.) {
+            dist[i] = std::numeric_limits<double>::max();
+            for (size_t c : chosen)
+                dist[i] = std::min(dist[i], along(spots[i].s, spots[c].s));
+        }
+    while (chosen.size() < n) {
+        size_t best = size_t(-1);
+        for (size_t i = 0; i < spots.size(); ++ i)
+            if (dist[i] > 0. && (best == size_t(-1) || dist[i] > dist[best]))
+                best = i;
+        if (best == size_t(-1) || dist[best] < spacing)
+            break;
+        if (accept && ! accept(best)) {
+            dist[best] = -1.;
+            continue;
+        }
+        chosen.push_back(best);
+        for (size_t i = 0; i < spots.size(); ++ i)
+            if (dist[i] > 0.)
+                dist[i] = std::min(dist[i], along(spots[i].s, spots[best].s));
+    }
+    return chosen;
+}
+
 Point deepest_point(const ExPolygon &island)
 {
     const BoundingBox bb = get_extents(island);
@@ -254,6 +360,28 @@ std::vector<PaintedSite> painted_anchor_sites(const PrintObject &object)
         site.z_min = std::numeric_limits<double>::max();
         for (const stabilizers::PaintedTriangle &t : patch)
             site.z_min = std::min({ site.z_min, t.a.z(), t.b.z(), t.c.z() });
+        // The steep part (SA-3): asks for horizontal tines.
+        {
+            Vec3d  sum_c = Vec3d::Zero(), sum_n = Vec3d::Zero();
+            double sum_a = 0.;
+            site.side_zmin = std::numeric_limits<double>::max();
+            site.side_zmax = std::numeric_limits<double>::lowest();
+            for (const stabilizers::PaintedTriangle &t : patch) {
+                if (t.normal.z() <= - ANCHOR_DOWN_FACING)
+                    continue;
+                sum_c += (t.a + t.b + t.c) / 3. * t.area;
+                sum_n += t.normal * t.area;
+                sum_a += t.area;
+                site.side_zmin = std::min({ site.side_zmin, t.a.z(), t.b.z(), t.c.z() });
+                site.side_zmax = std::max({ site.side_zmax, t.a.z(), t.b.z(), t.c.z() });
+            }
+            const Vec2d n2(sum_n.x(), sum_n.y());
+            if (sum_a > 0. && n2.norm() > EPSILON) {
+                site.side        = true;
+                site.side_pos    = sum_c / sum_a;
+                site.side_normal = n2.normalized();
+            }
+        }
         for (size_t i = 0; i < layers.size(); ++ i) {
             const Layer &l = *layers[i];
             if (l.lslices.empty())
@@ -291,8 +419,12 @@ std::vector<PaintedSite> painted_anchor_sites(const PrintObject &object)
 
 AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<void()> &throw_if_canceled)
 {
+    return plan_support_anchors(object, object.config(), throw_if_canceled);
+}
+
+AnchorPlan plan_support_anchors(const PrintObject &object, const PrintObjectConfig &cfg, const std::function<void()> &throw_if_canceled)
+{
     AnchorPlan plan;
-    const PrintObjectConfig &cfg = object.config();
     const SupportAnchorsMode mode = cfg.support_anchors.value;
     if (mode == samOff || ! object.has_support())
         return plan;
@@ -312,10 +444,11 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
     const float  xy_clear = float(scaled<double>(cfg.support_object_xy_distance.value));
     const double top_z    = cfg.support_top_z_distance.value;
     const double gap      = cfg.support_anchor_gap.value;
-    // Design 2.4: a gap equal to or larger than the top Z distance leaves no room for a tine (stated, not left to the
-    // coverage test, which sparse support at the tip layer could pass).
-    if (gap >= top_z - EPSILON)
-        return plan;
+    const SupportAnchorDirection direction = cfg.support_anchor_direction.value;
+    // Design 2.4: a gap equal to or larger than the top Z distance leaves no room for a vertical tine (stated, not left to
+    // the coverage test, which sparse support at the tip layer could pass). Horizontal tines keep their own sideways gap.
+    const bool want_vertical   = direction != sadHorizontal && gap < top_z - EPSILON;
+    const bool want_horizontal = direction != sadVertical;
 
     size_t first = 0;
     while (first < layers.size() && layers[first]->lslices.empty())
@@ -532,6 +665,145 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
         return plan.tines.size() - before;
     };
 
+    // --- horizontal tines (SA-3, design 2.2) ---
+    // A bead on layer i from the part's wall at `q` outwards along `dir` (unit) into the support beside it: it starts a
+    // quarter line inside the support and ends the sideways gap (exact, at most the XY distance) short of the wall, its
+    // edge on the wall at gap 0. Along its length it lies under layer i + 1, touching it. Nothing when no support stands
+    // within reach, the support already touches the wall, or the bead would cross the part.
+    const double xy_dist   = cfg.support_object_xy_distance.value;
+    const double side_gap  = std::clamp(gap, 0., xy_dist);
+    const double reach     = xy_dist + ANCHOR_SIDE_REACH;
+    auto bead = [&](size_t i, const Point &q, const Vec2d &dir, size_t s, bool painted_site) -> std::optional<Tine> {
+        const ExPolygons &support = cov.at(i);
+        if (support.empty())
+            return std::nullopt;
+        const double w  = support_material_interface_flow(&object, cfg, float(layers[i]->height)).scaled_width();
+        const Vec2d  qd = q.cast<double>();
+        std::optional<double> enter;
+        for (double t = 0.; t <= scaled<double>(reach); t += scaled<double>(0.05)) {
+            const Point p = (qd + dir * t).cast<coord_t>();
+            for (const ExPolygon &e : support)
+                if (e.contains(p)) {
+                    enter = t;
+                    break;
+                }
+            if (enter)
+                break;
+        }
+        if (! enter)
+            return std::nullopt;
+        const double t_end = scaled<double>(side_gap) + 0.5 * w;
+        if (*enter + 0.25 * w <= t_end)
+            return std::nullopt;
+        // Support standing just the XY distance off a wall met square on (0.35 mm beside a 45 degree side) leaves a bead
+        // shorter than a stroke: it reaches a little deeper into the support instead.
+        const double t_start = std::max(*enter + 0.25 * w, t_end + scaled<double>(ANCHOR_MIN_STROKE));
+        const Polyline centre(Point((qd + dir * t_end).cast<coord_t>()), Point((qd + dir * t_start).cast<coord_t>()));
+        if (! intersection_pl(Polylines{ centre }, offset(layers[i]->lslices, - float(scaled<double>(0.01)))).empty())
+            return std::nullopt;
+        Tine tine;
+        tine.point      = q;
+        tine.base_layer = i;
+        tine.site       = s;
+        tine.painted    = painted_site;
+        tine.horizontal = true;
+        Polylines pls;
+        if (scaled<double>(tip) >= 2. * w) {
+            // Two beads side by side, one line apart.
+            const Vec2d side = Vec2d(- dir.y(), dir.x()) * (0.5 * w);
+            for (const double k : { -1., 1. }) {
+                Polyline pl = centre;
+                pl.translate(Point((side * k).cast<coord_t>()));
+                pls.push_back(std::move(pl));
+            }
+        } else
+            pls.push_back(centre);
+        tine.beads.emplace_back(i, std::move(pls));
+        tine.filament = filament_at(q, i, tine.group_bucket);
+        return tine;
+    };
+
+    // Horizontal tines from the point `c`: on each layer from `from` up (at most ANCHOR_SIDE_SCAN_HEIGHT), the island
+    // holding `c` gets up to `count` beads spread along its outline at the spacing (measured along it), the first
+    // nearest `c`, each straight out from the wall; until ANCHOR_SIDE_LAYERS layers have some. Spots where no bead can
+    // be made (no support within reach) are passed over, so the count is not spent on them. Returns the tines made.
+    auto plan_side = [&](size_t s, const Point &c, size_t from, bool painted_site) -> size_t {
+        if (throw_if_canceled)
+            throw_if_canceled();
+        size_t made = 0, layers_done = 0;
+        const double z_lim = layers[from]->bottom_z() + ANCHOR_SIDE_SCAN_HEIGHT;
+        const double step  = scaled<double>(std::clamp(spacing / 10., 0.25, 0.5));
+        for (size_t i = from; i < layers.size() && layers[i]->bottom_z() < z_lim && layers_done < ANCHOR_SIDE_LAYERS; ++ i) {
+            const ExPolygon *island = nullptr;
+            for (const ExPolygon &e : layers[i]->lslices)
+                if (e.contains(c)) {
+                    island = &e;
+                    break;
+                }
+            if (island == nullptr || cov.at(i).empty())
+                continue;
+            const std::vector<OutlineSpot> spots = outline_spots(island->contour, step);
+            size_t here = 0;
+            outline_pick(spots, double(island->contour.length()), c, count, scaled<double>(spacing), [&](size_t k) {
+                const Point &q = spots[k].p;
+                if (painted_site && crowded(q, i, s)) {
+                    crowded_hit = true;
+                    return false;
+                }
+                std::optional<Tine> tine = bead(i, q, spots[k].normal, s, painted_site);
+                if (! tine)
+                    return false;
+                plan.tines.push_back(std::move(*tine));
+                ++ here;
+                return true;
+            });
+            if (here > 0) {
+                made += here;
+                ++ layers_done;
+            }
+        }
+        return made;
+    };
+
+    auto painted_site_crowded = [&](const Point &q, size_t i, size_t s) {
+        if (crowded(q, i, s)) {
+            crowded_hit = true;
+            return true;
+        }
+        return false;
+    };
+
+    // A painted steep side: a bead from the wall nearest the paint along the paint's own outward normal, on up to
+    // ANCHOR_SIDE_LAYERS layers within the painted height.
+    auto plan_painted_side = [&](size_t s, const PaintedSite &ps) -> size_t {
+        size_t made = 0, layers_done = 0;
+        const Point spot = Point::new_scale(ps.side_pos.x(), ps.side_pos.y());
+        for (size_t i = 0; i < layers.size() && layers_done < ANCHOR_SIDE_LAYERS; ++ i) {
+            const Layer &l = *layers[i];
+            if (l.slice_z < ps.side_zmin - l.height || l.slice_z > ps.side_zmax + l.height || l.lslices.empty())
+                continue;
+            // The wall point nearest the paint.
+            Point  q;
+            double bd = std::numeric_limits<double>::max();
+            for (const ExPolygon &e : l.lslices) {
+                const Point pr = e.contour.point_projection(spot);
+                const double d = (pr - spot).cast<double>().squaredNorm();
+                if (d < bd) {
+                    bd = d;
+                    q  = pr;
+                }
+            }
+            if (painted_site_crowded(q, i, s))
+                continue;
+            if (std::optional<Tine> tine = bead(i, q, ps.side_normal, s, true)) {
+                plan.tines.push_back(std::move(*tine));
+                ++ made;
+                ++ layers_done;
+            }
+        }
+        return made;
+    };
+
     // --- the automatic site (Auto) ---
     if (plan.kind != SiteKind::None) {
         // The field's layers: the floating object's first layer and the layers just above it; for a bed contact the
@@ -544,8 +816,9 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
             ++ field_hi;
         plan.gap_layers = gap_in_layers(object, field_lo, gap);
         std::vector<Candidate> cands;
-        for (size_t i = field_lo; i <= field_hi; ++ i)
-            field_candidates(i, i == first ? layers[i]->lslices : diff_ex(layers[i]->lslices, layers[i - 1]->lslices), false, cands);
+        if (want_vertical)
+            for (size_t i = field_lo; i <= field_hi; ++ i)
+                field_candidates(i, i == first ? layers[i]->lslices : diff_ex(layers[i]->lslices, layers[i - 1]->lslices), false, cands);
 
         // The sites and their targets.
         struct Site { Point target; size_t layer; };
@@ -576,18 +849,28 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
         }
         // A floating island narrower than the tip (a horn or cone point) has no candidates; its primary (the island's
         // own deepest point) is still tried.
-        for (size_t s = 0; s < sites.size(); ++ s)
-            if (! site_cands[s].empty() || plan.kind == SiteKind::Floating)
-                plan_site(s, sites[s].target, sites[s].layer, plan.kind == SiteKind::Floating, false, site_cands[s]);
-        plan.sites = cands.empty() && plan.kind != SiteKind::Floating ? 0 : sites.size();
+        if (want_vertical)
+            for (size_t s = 0; s < sites.size(); ++ s)
+                if (! site_cands[s].empty() || plan.kind == SiteKind::Floating)
+                    plan_site(s, sites[s].target, sites[s].layer, plan.kind == SiteKind::Floating, false, site_cands[s]);
+        // Horizontal tines round each site's target, from the floating island's first layer or from the layer above a
+        // bed contact (the contact layer itself stands on the bed).
+        if (want_horizontal) {
+            size_t side = 0;
+            for (size_t s = 0; s < sites.size(); ++ s)
+                side += plan_side(s, sites[s].target, field_lo, false);
+            plan.no_side = side == 0;
+        }
+        plan.sites = sites.size();
     }
 
     // --- the painted patches (Auto and Painted) ---
     for (const PaintedSite &ps : painted) {
         const size_t s = plan.sites ++;
         std::vector<Candidate> sc;
-        for (const auto &[i, f] : ps.field)
-            field_candidates(i, f, true, sc);
+        if (want_vertical)
+            for (const auto &[i, f] : ps.field)
+                field_candidates(i, f, true, sc);
         size_t made = 0;
         crowded_hit = false;
         if (! ps.field.empty()) {
@@ -595,11 +878,18 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const std::function<v
             const ExPolygons &low = ps.field.front().second;
             const ExPolygon  &big = *std::max_element(low.begin(), low.end(),
                                                       [](const ExPolygon &a, const ExPolygon &b) { return a.area() < b.area(); });
-            made = plan_site(s, deepest_point(big), ps.field.front().first, true, true, sc);
+            const Point target = deepest_point(big);
+            if (want_vertical)
+                made += plan_site(s, target, ps.field.front().first, true, true, sc);
+            if (want_horizontal)
+                made += plan_side(s, target, ps.field.front().first, true);
         }
+        // A painted steep side asks for a horizontal tine whatever the direction says (design 2.3).
+        if (ps.side)
+            made += plan_painted_side(s, ps);
         if (made == 0 && ! crowded_hit) {
             if (plan.painted_unreachable ++ == 0)
-                plan.first_unreachable_z = ps.field.empty() ? ps.z_min : layers[ps.field.front().first]->bottom_z();
+                plan.first_unreachable_z = ps.field.empty() ? (ps.side ? ps.side_zmin : ps.z_min) : layers[ps.field.front().first]->bottom_z();
         }
     }
     return plan;
@@ -616,15 +906,26 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
     report.tines   = plan.tines.size();
     report.painted_unreachable = plan.painted_unreachable;
     report.first_unreachable_z = plan.first_unreachable_z;
+    report.no_side = plan.no_side;
+    for (const Tine &t : plan.tines)
+        report.horizontal += t.horizontal ? 1 : 0;
     if (plan.tines.empty())
         return report;
 
     // The slabs per (object layer, bucket): bucket -1 = support_fills, else the 0-based extruder of a group's pinned
     // interface filament. Overlapping shafts of neighbouring tines are merged.
+    // Horizontal tines' beads likewise.
     std::map<std::pair<size_t, int>, ExPolygons> slabs;
-    for (const Tine &t : plan.tines)
+    std::map<std::pair<size_t, int>, Polylines>  beads;
+    for (const Tine &t : plan.tines) {
+        const int bucket = t.group_bucket ? t.filament - 1 : -1;
         for (const auto &[layer, area] : t.slabs)
-            expolygons_append(slabs[{ layer, t.group_bucket ? t.filament - 1 : -1 }], area);
+            expolygons_append(slabs[{ layer, bucket }], area);
+        for (const auto &[layer, pls] : t.beads) {
+            append(beads[{ layer, bucket }], pls);
+            slabs[{ layer, bucket }];
+        }
+    }
 
     bool inserted = false;
     for (auto &[key, area] : slabs) {
@@ -638,6 +939,12 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
         const Flow flow = support_material_interface_flow(&object, cfg, float(layer.height));
         auto *coll = new ExtrusionEntityCollection();
         tine_extrusions(merged, flow, coll->entities);
+        if (auto it = beads.find(key); it != beads.end() && ! it->second.empty()) {
+            // The beads print as plain interface lines; their footprint joins the layer's islands.
+            expolygons_append(merged, union_ex(offset(it->second, 0.5f * float(flow.scaled_width()))));
+            extrusion_entities_append_paths(coll->entities, Polylines(it->second), erSupportMaterialInterface, flow.mm3_per_mm(),
+                                            flow.width(), flow.height());
+        }
         if (coll->entities.empty()) {
             delete coll;
             continue;

@@ -1151,7 +1151,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         const bool anchors_on = supports && config->has("support_anchors") &&
                                 config->opt_enum<SupportAnchorsMode>("support_anchors") != samOff;
         toggle_field("support_anchors", supports);
-        for (auto el : {"support_anchor_tip_diameter", "support_anchor_gap", "support_anchor_count", "support_anchor_spacing"})
+        for (auto el : {"support_anchor_direction", "support_anchor_tip_diameter", "support_anchor_gap", "support_anchor_count", "support_anchor_spacing"})
             toggle_line(el, anchors_on);
     }
     // The threshold angle (and, at 0, the overlap) is what the fin walls call an overhang and what the stabilizers and

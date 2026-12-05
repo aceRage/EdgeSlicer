@@ -4011,6 +4011,7 @@ void TabPrint::build()
         // does not hold (tests/design_support_anchor_tines.md, D15: own group after "Support filament").
         optgroup = page->new_optgroup(L("Support anchors"), L"param_support_filament");
         optgroup->append_single_option_line("support_anchors");
+        optgroup->append_single_option_line("support_anchor_direction");
         optgroup->append_single_option_line("support_anchor_tip_diameter");
         optgroup->append_single_option_line("support_anchor_gap");
         optgroup->append_single_option_line("support_anchor_count");
