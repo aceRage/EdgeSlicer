@@ -489,8 +489,8 @@ TEST_CASE("UM-0: a plain spawn after a sandboxed run of the same plugin leaves n
             INFO("path " << g);
             CHECK_FALSE(path_has_ace_for(g, package));
         }
-        // The plugin's own storage keeps its Low label by design (SandboxPath::own_storage), so the
-        // next sandboxed run can write files a plain run makes.
+        // Recorded only: the folder's Low label is removed when the sandboxed grant session closes
+        // (files already inside keep theirs, SandboxPath::own_storage).
         WARN("UM-0 own storage Low label during the plain run: "
              << (plugin_ipc::win_path_has_low_integrity_label(own_storage) ? "kept" : "none"));
     }
