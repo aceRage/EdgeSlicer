@@ -3,7 +3,10 @@
 Status 2026-12-05: an ON package can be built and tested on Windows. **Every release build stays
 OFF** (`option(EDGE_PYTHON_PLUGINS ... OFF)`, CMakeLists.txt). Nothing here turns it on, and an OFF
 build gets the same binaries, the same install tree and the same NSIS script as before: every
-change below is either compiled only with the flag or guarded by `if (EDGE_PYTHON_PLUGINS)`.
+change below is either compiled only with the flag or guarded by `if (EDGE_PYTHON_PLUGINS)`. The
+one exception is the signature verifier's `-AllowPythonRuntimeFiles` switch, which the workflow
+and CPack staging check now always pass; it only matches files under `python\DLLs`, so on an OFF
+tree its output is identical (checked 2026-12-05).
 
 ## What an ON package ships (Windows)
 
