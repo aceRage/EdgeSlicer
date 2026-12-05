@@ -225,6 +225,14 @@ public:
         // Support anchors (SA-3, design 2.2): horizontal tines asked for, none made (a flat bottom has no support beside
         // it). One per object; appended, own id.
         SlicingSupportAnchorsNoSide,
+        // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md 2.6-2.7). Raised in posSupportMaterial, one of each per
+        // object, except SlicingBrimFinsNeighbour, raised once in psSkirtBrim. Appended, own ids.
+        SlicingBrimFinsRefused,
+        SlicingBrimFinsDropped,
+        SlicingBrimFinsWebsSkipped,
+        SlicingBrimFinsFilament,
+        SlicingBrimFinsByObjectFootprint,
+        SlicingBrimFinsNeighbour,
         // Chamber temperature control asked for by a filament (activate_chamber_temp_control) on a printer without it
         // (support_chamber_temp_control off): no chamber command is written. Raised during export_gcode; appended, own id.
         SlicingChamberNoControl

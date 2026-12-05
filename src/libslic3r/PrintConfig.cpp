@@ -506,6 +506,13 @@ static const t_config_enum_values s_keys_map_SupportAnchorsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorsMode)
 
+// Brim fins (Support/BrimFins.hpp): Auto (a fin at every sharp corner of the first layer). BF-2 appends "painted".
+static const t_config_enum_values s_keys_map_BrimFinsMode = {
+    { "off",  bfmOff  },
+    { "auto", bfmAuto }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinsMode)
+
 static const t_config_enum_values s_keys_map_SupportAnchorDirection = {
     { "vertical",   sadVertical   },
     { "horizontal", sadHorizontal },
@@ -2454,6 +2461,109 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Generate mouse ears only on the outer contour of the model, excluding holes and enclosed sections.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): a low cone-shaped wedge standing on the
+    // bed at a corner, a gap from the part, joined to it by full-height webs. Its own switch: it works with any brim
+    // type or none. Printed as support (support filament, speed and flow) in v1.
+    def = this->add("brim_fins", coEnum);
+    def->label = L("Brim fins");
+    def->category = L("Support");
+    def->tooltip = L("Low cone-shaped wedges standing on the build plate at the part's corners, where warping starts, "
+                     "joined to the part by thin vertical webs that are easy to break off. They work with any brim type "
+                     "or with no brim: a brim stops at a fin's foot, so nothing prints twice.\n"
+                     "Auto: a fin at every sharp corner of the first layer.\n"
+                     "Brim fins print as support, in the support filament. Arrange does not leave room for them.");
+    def->enum_keys_map = &ConfigOptionEnum<BrimFinsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<BrimFinsMode>(bfmOff));
+
+    def = this->add("brim_fin_radius", coFloat);
+    def->label = L("Brim fin radius");
+    def->category = L("Support");
+    def->tooltip = L("Radius of a brim fin's foot on the build plate, measured from the corner.");
+    def->sidetext = L("mm");
+    def->min = 2.;
+    def->max = 20.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(6.));
+
+    def = this->add("brim_fin_height", coFloat);
+    def->label = L("Brim fin height");
+    def->category = L("Support");
+    def->tooltip = L("How high a brim fin stands against the part. The fin narrows from its radius on the build plate "
+                     "to a small top, so radius and height set its slope.");
+    def->sidetext = L("mm");
+    def->min = 0.4;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("brim_fin_gap", coFloat);
+    def->label = L("Brim fin gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between a brim fin's body and the part, on every layer. The webs cross it. "
+                     "0 makes the whole fin touch the part, with no webs: it holds most and must be cut off.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 1.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.2));
+
+    def = this->add("brim_fin_web_gap", coFloat);
+    def->label = L("Brim fin web gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between the end of a web and the part. 0 makes the webs touch the part's wall and fuse "
+                     "to it. On the first layer the webs end on the uncompensated outline, so with elephant foot "
+                     "compensation they stop that much short there.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 0.3;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_web_width", coFloat);
+    def->label = L("Brim fin web width");
+    def->category = L("Support");
+    def->tooltip = L("Thickness of a web. 0 means one support line. A thicker web holds more and is harder to break off.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 2.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_corner_angle", coFloat);
+    def->label = L("Brim fin corner angle");
+    def->category = L("Support");
+    def->tooltip = L("The largest corner angle of the first layer that gets a brim fin. A square corner is 90 degrees.");
+    def->sidetext = "°";	// degrees, don't need translation
+    def->min = 0.;
+    def->max = 180.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(125.));
+
+    def = this->add("brim_fin_corner_radius", coFloat);
+    def->label = L("Brim fin corner radius");
+    def->category = L("Support");
+    def->tooltip = L("A corner rounded up to this radius still counts as a corner and gets a brim fin. Rounder corners, "
+                     "and round parts, get none.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("brim_fin_count", coInt);
+    def->label = L("Brim fin count");
+    def->category = L("Support");
+    def->tooltip = L("The most brim fins on one outline. The corner farthest from the part's middle comes first and the "
+                     "rest are spread evenly along the outline. 0 puts a fin at every corner.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("compatible_printers", coStrings);
     def->label = L("Select printers");
@@ -14805,7 +14915,7 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
         return 1; \
     }
 PRINT_CONFIG_CACHE_INITIALIZE((
-    PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
+    PrintObjectOverflowConfig, PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
     SLAMaterialConfig, SLAPrintConfig, SLAPrintObjectConfig, SLAPrinterConfig, SLAFullPrintConfig))
 static int print_config_static_initialized = print_config_static_initializer();
 
@@ -14817,12 +14927,32 @@ static int print_config_static_initialized = print_config_static_initializer();
         auto *dst = dynamic_cast<CLASS_NAME*>(&target); \
         if (dst == nullptr) \
             return false; \
-        visit_option_pairs(*dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
+        this->apply_members_to(*dst); \
         return true; \
+    } \
+    void CLASS_NAME::apply_members_to(CLASS_NAME &dst) const \
+    { \
+        visit_option_pairs(dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
     }
-BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
     (SLAMaterialConfig)(SLAPrintConfig)(SLAPrintObjectConfig)(SLAPrinterConfig))
 #undef PRINT_CONFIG_APPLY_TO_DEFINITION
+
+// The own options of the derived configs: the rest of their apply_members_to() and operator<.
+#define PRINT_CONFIG_DERIVED_OWN_DEFINITION(r, data, CLASS_NAME) \
+    void CLASS_NAME::apply_own_members_to(CLASS_NAME &dst) const \
+    { \
+        dst.for_each_option_pair(*this, [](const char*, const ConfigOption &a, const ConfigOption &b) { \
+            const_cast<ConfigOption&>(a).set(&b); return true; }); \
+    } \
+    bool CLASS_NAME::own_options_less(const CLASS_NAME &rhs) const \
+    { \
+        int c = 0; \
+        this->for_each_option_pair(rhs, [&c](const char*, const auto &a, const auto &b) { if (a < b) c = -1; else if (! (a == b)) c = 1; return c == 0; }); \
+        return c < 0; \
+    }
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_DERIVED_OWN_DEFINITION, _, (PrintObjectConfig)(PrintConfig)(FullPrintConfig)(SLAFullPrintConfig))
+#undef PRINT_CONFIG_DERIVED_OWN_DEFINITION
 
 //BBS: remove unused command currently
 CLIActionsConfigDef::CLIActionsConfigDef()

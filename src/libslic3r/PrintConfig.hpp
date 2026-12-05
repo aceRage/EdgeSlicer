@@ -588,6 +588,13 @@ enum SupportAnchorsMode {
     samOff, samAuto, samPainted
 };
 
+// Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or a low cone-shaped wedge at every
+// sharp corner of the first layer, joined to the part by full-height webs (BF-1). Painted sites from the Brim Ears points
+// are BF-2 and will be appended as a third value.
+enum BrimFinsMode {
+    bfmOff, bfmAuto
+};
+
 // Support anchors (SA-3): which tines are made. Vertical dots in the top Z gap, horizontal beads across the XY gap from
 // the support beside the part, or both. Painted points on a steep side ask for a horizontal tine whatever this says.
 enum SupportAnchorDirection {
@@ -1371,6 +1378,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimFinsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
@@ -1845,6 +1853,8 @@ public: \
     template<typename F> void for_each_option_pair(const CLASS_NAME &rhs, F &&f) const { visit_option_pairs(*this, rhs, f); } \
     /* Defined in PrintConfig.cpp. */ \
     bool apply_to(ConfigBase &target) const override; \
+    /* Writes every option onto dst, member by member (apply_to() for a target of this type). */ \
+    void apply_members_to(CLASS_NAME &dst) const; \
     PRINT_CONFIG_CLASS_COMMON_BODY(CLASS_NAME) \
 private: \
     /* The one expansion of the option list, for a const self and for apply_to()'s mutable target. */ \
@@ -1863,6 +1873,11 @@ private: \
 #define PRINT_CONFIG_CLASS_DERIVED_HASH(r, data, elem) boost::hash_combine(seed, static_cast<const elem*>(this)->hash());
 #define PRINT_CONFIG_CLASS_DERIVED_EQUAL(r, data, elem) \
     if (! (*static_cast<const elem*>(this) == static_cast<const elem&>(rhs))) return false;
+#define PRINT_CONFIG_CLASS_DERIVED_LESS(r, data, elem) \
+    if (*static_cast<const elem*>(this) < static_cast<const elem&>(rhs)) return true; \
+    if (static_cast<const elem&>(rhs) < *static_cast<const elem*>(this)) return false;
+#define PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS(r, data, elem) \
+    this->elem::apply_members_to(static_cast<elem&>(dst));
 
 // Generic version, with or without new parameters. Don't use this directly.
 #define PRINT_CONFIG_CLASS_DERIVED_DEFINE1(CLASS_NAME, CLASSES_PARENTS_TUPLE, PARAMETER_DEFINITION, PARAMETER_VISIT) \
@@ -1872,8 +1887,24 @@ class CLASS_NAME : PRINT_CONFIG_CLASS_DERIVED_CLASS_LIST(CLASSES_PARENTS_TUPLE) 
 public: \
     PARAMETER_DEFINITION \
     template<typename F> void for_each_option_pair(const CLASS_NAME &rhs, F &&f) const { PARAMETER_VISIT } \
-    /* Its parents each apply themselves to a target member by member, so this one keeps the lookup by name. */ \
-    bool apply_to(ConfigBase &/*target*/) const override { return false; } \
+    /* Onto a config of its own type member by member: each parent writes its options, then the own ones. */ \
+    /* Any other target returns false, and ConfigBase::apply() falls back to the lookup by name. */ \
+    bool apply_to(ConfigBase &target) const override \
+    { \
+        auto *dst = dynamic_cast<CLASS_NAME*>(&target); \
+        if (dst == nullptr) \
+            return false; \
+        this->apply_members_to(*dst); \
+        return true; \
+    } \
+    void apply_members_to(CLASS_NAME &dst) const \
+    { \
+        BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_PARENTS_TUPLE)) \
+        this->apply_own_members_to(dst); \
+    } \
+    /* The own options only. Defined in PrintConfig.cpp, so the option list is expanded there once. */ \
+    void apply_own_members_to(CLASS_NAME &dst) const; \
+    bool own_options_less(const CLASS_NAME &rhs) const; \
     size_t hash() const throw() \
     { \
         size_t seed = 0; \
@@ -1889,6 +1920,13 @@ public: \
         return eq; \
     } \
     bool operator!=(const CLASS_NAME &rhs) const throw() { return ! (*this == rhs); } \
+    /* Parents in their listed order, then the own options in declaration order (without this a parent's */ \
+    /* operator< would be inherited and order by that parent's options only). */ \
+    bool operator<(const CLASS_NAME &rhs) const throw() \
+    { \
+        BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_DERIVED_LESS, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_PARENTS_TUPLE)) \
+        return this->own_options_less(rhs); \
+    } \
 protected: \
     CLASS_NAME(int) : PRINT_CONFIG_CLASS_DERIVED_INITIALIZER(CLASSES_PARENTS_TUPLE, 1) {} \
     void initialize(StaticCacheBase &cache, const char* base_ptr) { \
@@ -1905,9 +1943,27 @@ protected: \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_ELEMENT_DEFINITION, _, PARAMETER_DEFINITION_SEQ), \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_ELEMENT_VISIT, _, PARAMETER_DEFINITION_SEQ))
 
-// This object is mapped to Perl as Slic3r::Config::PrintObject.
+// Brim fins (Support/BrimFins.hpp), a class of its own: PrintObjectConfig is at MSVC's limit of macro nesting
+// (fatal error C1009 with these nine options in it). PrintObjectConfig derives from it, so the keys are still
+// PrintObjectConfig keys. Also the overflow for later PrintObjectConfig options.
 PRINT_CONFIG_CLASS_DEFINE(
+    PrintObjectOverflowConfig,
+
+    ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
+    ((ConfigOptionFloat,              brim_fin_radius))
+    ((ConfigOptionFloat,              brim_fin_height))
+    ((ConfigOptionFloat,              brim_fin_gap))
+    ((ConfigOptionFloat,              brim_fin_web_gap))
+    ((ConfigOptionFloat,              brim_fin_web_width))
+    ((ConfigOptionFloat,              brim_fin_corner_angle))
+    ((ConfigOptionFloat,              brim_fin_corner_radius))
+    ((ConfigOptionInt,                brim_fin_count))
+)
+
+// This object is mapped to Perl as Slic3r::Config::PrintObject.
+PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     PrintObjectConfig,
+    (PrintObjectOverflowConfig),
 
     ((ConfigOptionFloat,               brim_object_gap))
     ((ConfigOptionFloat,               brim_flow_ratio))
@@ -3419,6 +3475,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE0(
 #undef PRINT_CONFIG_CLASS_DERIVED_DEFINE1
 #undef PRINT_CONFIG_CLASS_DERIVED_HASH
 #undef PRINT_CONFIG_CLASS_DERIVED_EQUAL
+#undef PRINT_CONFIG_CLASS_DERIVED_LESS
+#undef PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS
 #undef PRINT_CONFIG_CLASS_DERIVED_INITCACHE_ITEM
 #undef PRINT_CONFIG_CLASS_DERIVED_INITCACHE
 #undef PRINT_CONFIG_CLASS_DERIVED_INITIALIZER
