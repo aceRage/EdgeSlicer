@@ -3535,7 +3535,12 @@ bool GUI_App::on_init_inner()
                 return;
             auto rescale = [](auto* win) {
                 win->enable_force_rescale();
-                win->WXNotifyDPIChange(win->scale_factor(), win->scale_factor());
+                // wx 3.1.5 has no wxWindow::WXNotifyDPIChange (Orca's wx has it): send the DPI event
+                // ourselves with the unchanged DPI, so DPIAware rescales the window at the same scale.
+                const int dpi = int(std::lround(win->scale_factor() * DPI_DEFAULT));
+                wxDPIChangedEvent evt(wxSize(dpi, dpi), wxSize(dpi, dpi));
+                evt.SetEventObject(win);
+                win->GetEventHandler()->ProcessEvent(evt);
             };
             for (wxWindow* win : wxTopLevelWindows) {
                 if (win->IsBeingDeleted())
