@@ -1559,8 +1559,8 @@ TEST_CASE("Preview auto-slice syncs volume types on a clean plate when the dialo
 
 TEST_CASE("Static print configs compare, order and hash by their option values", "[Config]")
 {
-    // PrintObjectConfig comes from PRINT_CONFIG_CLASS_DEFINE; PrintConfig combines MachineEnvelopeConfig
-    // and GCodeConfig through PRINT_CONFIG_CLASS_DERIVED_DEFINE. Both generate hash(), operator==,
+    // PrintObjectConfig (since brim fins, over PrintObjectOverflowConfig) and PrintConfig (over
+    // MachineEnvelopeConfig, GCodeConfig, ...) come from PRINT_CONFIG_CLASS_DERIVED_DEFINE. Both generate hash(), operator==,
     // operator< and the option registration from the same option list. The hash inequalities use fixed
     // inputs, so they are deterministic; they check that hash() covers the changed option.
     // Edge's PrintObjectConfig lists brim_object_gap first, as Orca does (print_extruder_id /

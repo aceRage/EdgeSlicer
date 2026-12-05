@@ -14927,8 +14927,12 @@ static int print_config_static_initialized = print_config_static_initializer();
         auto *dst = dynamic_cast<CLASS_NAME*>(&target); \
         if (dst == nullptr) \
             return false; \
-        visit_option_pairs(*dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
+        this->apply_members_to(*dst); \
         return true; \
+    } \
+    void CLASS_NAME::apply_members_to(CLASS_NAME &dst) const \
+    { \
+        visit_option_pairs(dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
     }
 BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
     (SLAMaterialConfig)(SLAPrintConfig)(SLAPrintObjectConfig)(SLAPrinterConfig))

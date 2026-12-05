@@ -1853,6 +1853,8 @@ public: \
     template<typename F> void for_each_option_pair(const CLASS_NAME &rhs, F &&f) const { visit_option_pairs(*this, rhs, f); } \
     /* Defined in PrintConfig.cpp. */ \
     bool apply_to(ConfigBase &target) const override; \
+    /* Writes every option onto dst, member by member (apply_to() for a target of this type). */ \
+    void apply_members_to(CLASS_NAME &dst) const; \
     PRINT_CONFIG_CLASS_COMMON_BODY(CLASS_NAME) \
 private: \
     /* The one expansion of the option list, for a const self and for apply_to()'s mutable target. */ \
@@ -1871,6 +1873,11 @@ private: \
 #define PRINT_CONFIG_CLASS_DERIVED_HASH(r, data, elem) boost::hash_combine(seed, static_cast<const elem*>(this)->hash());
 #define PRINT_CONFIG_CLASS_DERIVED_EQUAL(r, data, elem) \
     if (! (*static_cast<const elem*>(this) == static_cast<const elem&>(rhs))) return false;
+#define PRINT_CONFIG_CLASS_DERIVED_LESS(r, data, elem) \
+    if (*static_cast<const elem*>(this) < static_cast<const elem&>(rhs)) return true; \
+    if (static_cast<const elem&>(rhs) < *static_cast<const elem*>(this)) return false;
+#define PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS(r, data, elem) \
+    this->elem::apply_members_to(static_cast<elem&>(dst));
 
 // Generic version, with or without new parameters. Don't use this directly.
 #define PRINT_CONFIG_CLASS_DERIVED_DEFINE1(CLASS_NAME, CLASSES_PARENTS_TUPLE, PARAMETER_DEFINITION, PARAMETER_VISIT) \
@@ -1880,8 +1887,22 @@ class CLASS_NAME : PRINT_CONFIG_CLASS_DERIVED_CLASS_LIST(CLASSES_PARENTS_TUPLE) 
 public: \
     PARAMETER_DEFINITION \
     template<typename F> void for_each_option_pair(const CLASS_NAME &rhs, F &&f) const { PARAMETER_VISIT } \
-    /* Its parents each apply themselves to a target member by member, so this one keeps the lookup by name. */ \
-    bool apply_to(ConfigBase &/*target*/) const override { return false; } \
+    /* Onto a config of its own type member by member: each parent writes its options, then the own ones. */ \
+    /* Any other target returns false, and ConfigBase::apply() falls back to the lookup by name. */ \
+    bool apply_to(ConfigBase &target) const override \
+    { \
+        auto *dst = dynamic_cast<CLASS_NAME*>(&target); \
+        if (dst == nullptr) \
+            return false; \
+        this->apply_members_to(*dst); \
+        return true; \
+    } \
+    void apply_members_to(CLASS_NAME &dst) const \
+    { \
+        BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_PARENTS_TUPLE)) \
+        dst.for_each_option_pair(*this, [](const char*, const ConfigOption &a, const ConfigOption &b) { \
+            const_cast<ConfigOption&>(a).set(&b); return true; }); \
+    } \
     size_t hash() const throw() \
     { \
         size_t seed = 0; \
@@ -1897,6 +1918,15 @@ public: \
         return eq; \
     } \
     bool operator!=(const CLASS_NAME &rhs) const throw() { return ! (*this == rhs); } \
+    /* Parents in their listed order, then the own options in declaration order (without this a parent's */ \
+    /* operator< would be inherited and order by that parent's options only). */ \
+    bool operator<(const CLASS_NAME &rhs) const throw() \
+    { \
+        BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_DERIVED_LESS, _, BOOST_PP_TUPLE_TO_SEQ(CLASSES_PARENTS_TUPLE)) \
+        int c = 0; \
+        this->for_each_option_pair(rhs, [&c](const char*, const auto &a, const auto &b) { if (a < b) c = -1; else if (! (a == b)) c = 1; return c == 0; }); \
+        return c < 0; \
+    } \
 protected: \
     CLASS_NAME(int) : PRINT_CONFIG_CLASS_DERIVED_INITIALIZER(CLASSES_PARENTS_TUPLE, 1) {} \
     void initialize(StaticCacheBase &cache, const char* base_ptr) { \
@@ -3445,6 +3475,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE0(
 #undef PRINT_CONFIG_CLASS_DERIVED_DEFINE1
 #undef PRINT_CONFIG_CLASS_DERIVED_HASH
 #undef PRINT_CONFIG_CLASS_DERIVED_EQUAL
+#undef PRINT_CONFIG_CLASS_DERIVED_LESS
+#undef PRINT_CONFIG_CLASS_DERIVED_APPLY_MEMBERS
 #undef PRINT_CONFIG_CLASS_DERIVED_INITCACHE_ITEM
 #undef PRINT_CONFIG_CLASS_DERIVED_INITCACHE
 #undef PRINT_CONFIG_CLASS_DERIVED_INITIALIZER
