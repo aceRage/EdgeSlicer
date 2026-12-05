@@ -15264,6 +15264,14 @@ CLITransformConfigDef::CLITransformConfigDef()
     def->tooltip = L("Convert the units of model.");
     def->set_default_value(new ConfigOptionBool(false));
 
+    // EdgeSlicer: the GUI's "Bake fins..." from the command line (tests/design_brim_upgrades.md BF-3).
+    def = this->add("bake_fins", coString);
+    def->label = "Bake fins";
+    def->tooltip = "Bake the support fins, fin walls and brim fins of every object that has them on into the model, as a part "
+                   "of the object (wide tines and webs), and switch the live settings off. Only `part` is supported.";
+    def->cli_params = "part";
+    def->set_default_value(new ConfigOptionString("part"));
+
     def = this->add("orient", coInt);
     def->label = L("Orient Options");
     def->tooltip = L("Orient options: 0-disable, 1-enable, others-auto");

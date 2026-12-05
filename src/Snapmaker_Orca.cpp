@@ -66,6 +66,7 @@ using namespace nlohmann;
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Platform.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Support/FinBake.hpp"
 #include "libslic3r/CurvedTops.hpp"
 #include "libslic3r/SlicingStatusCollector.hpp"
 #include "libslic3r/SLAPrint.hpp"
@@ -5168,6 +5169,8 @@ int CLI::run(int argc, char **argv)
                     model.delete_object(size_t(0));
                 }
             }
+        } else if (opt_key == "bake_fins") {
+            // Runs after orientation, below.
         } else if (opt_key == "repair") {
             // Models are repaired by default.
             //for (auto &model : m_models)
@@ -5201,6 +5204,71 @@ int CLI::run(int argc, char **argv)
     }
     //BBS: clear the orient objects lists
     orients_requirement.clear();
+
+    // --bake-fins part: the GUI's "Bake fins..." for every object with support fins, fin walls or brim fins on, as a
+    // part of the object (wide tines, brim ears kept), so a gate or a hand-test file can slice a baked model
+    // (tests/design_brim_upgrades.md 6.2, tests/cli_testing_gaps.md). The objects are sliced once with the command's
+    // settings, baked, and the live settings switched off; the rest of the command then runs on the baked model.
+    if (std::find(m_transforms.begin(), m_transforms.end(), "bake_fins") != m_transforms.end()) {
+        const std::string bake_mode = m_config.opt_string("bake_fins");
+        if (bake_mode != "part") {
+            boost::nowide::cerr << "Invalid value for option --bake-fins: `" << bake_mode << "`. Valid value: part." << std::endl;
+            record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
+            flush_and_exit(CLI_INVALID_PARAMS);
+        }
+        FinBakeOptions bake_options;
+        bake_options.placement = FinBakePlacement::PartOfObject;
+        DynamicPrintConfig bake_config = m_print_config;
+        bake_config.apply(m_extra_config, true);
+        size_t baked = 0;
+        for (Model &model : m_models) {
+            if (model.objects.empty())
+                continue;
+            try {
+                Print bake_print;
+                bake_print.apply(model, bake_config);
+                bake_print.set_status_silent();
+                bake_print.process();
+                // Every print object first, then the model: apply_fin_bake changes the model the print was made from.
+                std::vector<std::pair<ObjectID, FinBakeResult>> results;
+                for (const PrintObject *po : bake_print.objects()) {
+                    const PrintObjectConfig &oc = po->config();
+                    if (! PrintObject::has_fins(oc) && ! PrintObject::has_fin_walls(oc) && ! PrintObject::has_brim_fins(oc))
+                        continue;
+                    // One part is shared by every instance: only when they all share the sliced one's rotation and scale.
+                    if (po->instances().size() != po->model_object()->instances.size()) {
+                        boost::nowide::cerr << "bake-fins: " << po->model_object()->name
+                                            << ": its copies are rotated or scaled differently, so one part cannot hold their fins; skipped." << std::endl;
+                        continue;
+                    }
+                    FinBakeResult res = bake_fins(*po, bake_options);
+                    if (! res.error.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << "bake_fins: " << po->model_object()->name << ": " << res.error;
+                        boost::nowide::cerr << "bake-fins: " << po->model_object()->name << ": " << res.error << std::endl;
+                        continue;
+                    }
+                    results.emplace_back(po->model_object()->id(), std::move(res));
+                }
+                for (auto &[id, res] : results)
+                    for (ModelObject *mo : model.objects)
+                        if (mo->id() == id) {
+                            if (apply_fin_bake(model, *mo, res, bake_options) != nullptr) {
+                                ++baked;
+                                BOOST_LOG_TRIVIAL(info) << "bake_fins: baked " << mo->name << " (" << res.brim_report.fins_standing
+                                                        << " brim fins, " << res.plan.fins.size() << " fins, " << res.walls.size() << " fin walls)";
+                            }
+                            break;
+                        }
+            } catch (const std::exception &e) {
+                boost::nowide::cerr << "bake-fins failed: " << e.what() << std::endl;
+                record_exit_reson(outfile_dir, CLI_SLICING_ERROR, 0, cli_errors[CLI_SLICING_ERROR], sliced_info);
+                flush_and_exit(CLI_SLICING_ERROR);
+            }
+        }
+        BOOST_LOG_TRIVIAL(info) << "bake_fins: " << baked << " object(s) baked";
+        if (baked == 0)
+            boost::nowide::cerr << "bake-fins: no object was baked (none has support fins, fin walls or brim fins on that fit)." << std::endl;
+    }
 
     bool is_seq_print_for_curr_plate = false;
     if ((plate_to_slice < 0) || (plate_to_slice > partplate_list.get_plate_count()))
