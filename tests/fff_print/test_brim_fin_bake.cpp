@@ -409,20 +409,25 @@ TEST_CASE("Brim fin bake: sliced again, the webs join the part's first layer and
                         INFO("web at layer " << i);
                         CHECK(bb_inside(po2.layers()[i]->lslices, m));
                     }
-                    // An extrusion crosses the gap on the first layer: the slicer printed the web.
-                    Polylines paths;
-                    for (const LayerRegion *r : po2.layers().front()->regions()) {
-                        r->perimeters.collect_polylines(paths);
-                        r->fills.collect_polylines(paths);
-                    }
-                    const Vec2d u = web.dir, pp(-u.y(), u.x()), mid = web.anchor + u * (0.5 * gap);
-                    Polygon     box;
-                    for (const Vec2d &v : { Vec2d(mid - u * 0.05 - pp * 0.2), Vec2d(mid + u * 0.05 - pp * 0.2), Vec2d(mid + u * 0.05 + pp * 0.2),
-                                            Vec2d(mid - u * 0.05 + pp * 0.2) })
+                    // An extrusion crosses the gap on every fin layer: the slicer printed the web. The box spans the
+                    // web's width: Arachne may run its walls along the web's sides rather than down its middle.
+                    const Vec2d  u = web.dir, pp(-u.y(), u.x()), mid = web.anchor + u * (0.5 * gap);
+                    const double hw = 0.5 * res.tine_width;
+                    Polygon      box;
+                    for (const Vec2d &v : { Vec2d(mid - u * 0.05 - pp * hw), Vec2d(mid + u * 0.05 - pp * hw), Vec2d(mid + u * 0.05 + pp * hw),
+                                            Vec2d(mid - u * 0.05 + pp * hw) })
                         box.points.emplace_back(bb_point(v) + d);
                     if (box.is_clockwise())
                         box.reverse();
-                    CHECK_FALSE(intersection_pl(paths, Polygons{ box }).empty());
+                    for (size_t i = 0; i < 10; ++i) {
+                        Polylines paths;
+                        for (const LayerRegion *r : po2.layers()[i]->regions()) {
+                            r->perimeters.collect_polylines(paths);
+                            r->fills.collect_polylines(paths);
+                        }
+                        INFO("web extrusion at layer " << i);
+                        CHECK_FALSE(intersection_pl(paths, Polygons{ box }).empty());
+                    }
                     ++webs;
                 }
                 // The body keeps its gap: just off the corner, on its bisector between the two flank webs, nothing
