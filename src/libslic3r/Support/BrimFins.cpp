@@ -273,6 +273,24 @@ double ray_start_back(const ExPolygons *islands, const Vec2d &anchor, const Vec2
     return inside > 0. ? std::min(back, inside) : back;
 }
 
+// How far a web's anchor lies inside the part along dir (0 when the anchor is on or outside the outline): the
+// distance to where the web ray leaves the part. A hairpin corner's flank anchors sit on the part's middle line.
+double anchor_depth(const ExPolygons *islands, const Vec2d &anchor, const Vec2d &dir, double max)
+{
+    if (islands == nullptr || islands->empty())
+        return 0.;
+    const double step  = 0.05;
+    double       depth = 0.;
+    for (double s = step; s <= max + EPSILON; s += step) {
+        const Vec2d p = anchor + dir * s;
+        const Point pt(scaled(p.x()), scaled(p.y()));
+        if (! std::any_of(islands->begin(), islands->end(), [&pt](const ExPolygon &e) { return e.contains(pt); }))
+            break;
+        depth = s;
+    }
+    return depth;
+}
+
 Polygon circle(const Vec2d &c, double r)
 {
     // Fine enough that the inscribed polygon loses under 10 um on a 6 mm disc.
@@ -335,8 +353,19 @@ std::vector<fins::FinSlice> brim_fin_slices(const std::vector<fins::FinLayer> &l
         ++nf;
     const double top_bottom = layers[nf - 1].print_z - layers[nf - 1].height;
     const double r_top      = st.effective_top_radius();
+    // A site's top radius also covers its own webs: the body reaches gap + 2 lines + 0.1 past each web's anchor. On a
+    // square corner that is r_top already; on a narrow end (a hairpin corner) the anchors sit half the part's width off
+    // the apex, and without this the top layers would have no body to start the webs from.
+    const double        need_across = st.gap + 2. * w + 0.1;
+    std::vector<double> site_top(plan.sites.size(), r_top);
+    if (st.gap > EPSILON)
+        for (size_t k = 0; k < plan.sites.size(); ++k)
+            for (const BrimFinWeb &web : plan.sites[k].webs) {
+                const double depth = anchor_depth(layers.front().islands, web.anchor, web.dir, 2. * plan.sites[k].radius);
+                site_top[k] = std::max(site_top[k], (web.anchor + web.dir * (depth + need_across) - plan.sites[k].centre).norm());
+            }
     auto radius_at = [&](const BrimFinSite &site, size_t i) {
-        const double rt = std::min(site.radius, r_top);
+        const double rt = std::min(site.radius, site_top[size_t(&site - plan.sites.data())]);
         const double zb = layers[i].print_z - layers[i].height;
         const double t  = top_bottom > EPSILON ? std::clamp(zb / top_bottom, 0., 1.) : 0.;
         return site.radius - (site.radius - rt) * t;
