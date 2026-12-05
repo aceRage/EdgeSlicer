@@ -506,6 +506,13 @@ static const t_config_enum_values s_keys_map_SupportAnchorsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorsMode)
 
+static const t_config_enum_values s_keys_map_SupportAnchorDirection = {
+    { "vertical",   sadVertical   },
+    { "horizontal", sadHorizontal },
+    { "both",       sadBoth       }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorDirection)
+
 static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
     { "off",  sfwOff  },
     { "auto", sfwAuto },
@@ -10195,7 +10202,7 @@ void PrintConfigDef::init_fff_params()
                      "Auto: anchors under the lowest supported points of an object the build plate does not hold "
                      "(lifted above the bed, or resting on it on a point or a sliver), plus every patch painted with "
                      "\"Paint anchor points\" in Support painting. A tine needs an underside wider than its tip, so a "
-                     "rounded or steep bottom (a ball) gets no vertical tine.\n"
+                     "rounded or steep bottom (a ball) gets no vertical tine; horizontal ones (Anchor direction) can hold it.\n"
                      "Painted: only the painted patches. A painted patch with no support under it gets no anchor "
                      "(paint a support enforcer there).\n\n"
                      "Each layer that holds tines gets one more visit by each interface filament they print with that "
@@ -10211,6 +10218,26 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SupportAnchorsMode>(samOff));
 
+    def = this->add("support_anchor_direction", coEnum);
+    def->label = L("Anchor direction");
+    def->category = L("Support");
+    def->tooltip = L("Which anchors are made.\n"
+                     "Vertical: dots of interface material in the top Z gap under the part.\n"
+                     "Horizontal: short beads across the XY gap from the support beside the part to its outer wall, on its "
+                     "lowest supported layers. They hold rounded and tilted parts sideways; a flat bottom has no support "
+                     "beside it and gets none.\n"
+                     "Both: both kinds.\n"
+                     "A point painted on a steep side asks for a horizontal anchor whatever this says.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportAnchorDirection>::get_enum_values();
+    def->enum_values.push_back("vertical");
+    def->enum_values.push_back("horizontal");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Vertical"));
+    def->enum_labels.push_back(L("Horizontal"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportAnchorDirection>(sadVertical));
+
     def = this->add("support_anchor_tip_diameter", coFloat);
     def->label = L("Anchor tip diameter");
     def->category = L("Support");
@@ -10225,9 +10252,11 @@ void PrintConfigDef::init_fff_params()
     def = this->add("support_anchor_gap", coFloat);
     def->label = L("Anchor gap");
     def->category = L("Support");
-    def->tooltip = L("Distance between the anchor tips and the part. 0 = touching. Rounded up to whole layers; a gap "
-                     "equal to or larger than the top Z distance makes no anchors. With 0 and the same material as the "
-                     "part (or no support interface filament set) the tips weld to the part.");
+    def->tooltip = L("Distance between the anchor tips and the part. 0 = touching. Vertical anchors: rounded up to whole "
+                     "layers; a gap equal to or larger than the top Z distance makes no vertical anchors. Horizontal "
+                     "anchors: the exact sideways gap to the part's wall (at most the support XY distance); they always "
+                     "touch the layer above them. With 0 and the same material as the part (or no support interface "
+                     "filament set) the tips weld to the part.");
     def->sidetext = L("mm");
     def->min = 0;
     def->max = 2;
