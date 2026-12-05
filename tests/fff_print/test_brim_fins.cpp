@@ -412,11 +412,11 @@ TEST_CASE("Brim fins: other support at a corner", "[SupportMaterial][BrimFins]")
     for (const fins::FinSlice &sl : r.slices)
         CHECK(area_mm2(intersection_ex(sl.body, obstacles.front())) < 1e-3);
     // Something that takes only a sliver: the fin keeps out of it and stands.
-    std::vector<ExPolygons> small(s.layers.size(), ExPolygons{ rect(24., 24., 40., 40.) });
-    const Sliced            r2 = slice_synth(s, st, &small);
+    std::vector<ExPolygons> small_body(s.layers.size(), ExPolygons{ rect(24., 24., 40., 40.) });
+    const Sliced            r2 = slice_synth(s, st, &small_body);
     CHECK(r2.report.fins_dropped == 0);
     CHECK(r2.report.fins_standing == 4);
-    CHECK(area_mm2(intersection_ex(r2.slices.front().body, small.front())) < 1e-3);
+    CHECK(area_mm2(intersection_ex(r2.slices.front().body, small_body.front())) < 1e-3);
 }
 
 TEST_CASE("Brim fins: close corners merge into one body with their webs kept", "[SupportMaterial][BrimFins]")

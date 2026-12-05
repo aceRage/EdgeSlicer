@@ -221,15 +221,15 @@ BrimFinPlan plan_brim_fins(const std::vector<fins::FinLayer> &layers, const Brim
             // The corner farthest from the island's middle first (it lifts most), the rest spread evenly along the
             // outline from it, never by distance from one centre.
             const Vec2d c0 = unscaled(contour.centroid());
-            size_t      far = 0;
+            size_t      far_i = 0;
             for (size_t i = 1; i < corners.size(); ++i)
-                if ((corners[i].apex - c0).squaredNorm() > (corners[far].apex - c0).squaredNorm() + 1e-6)
-                    far = i;
+                if ((corners[i].apex - c0).squaredNorm() > (corners[far_i].apex - c0).squaredNorm() + 1e-6)
+                    far_i = i;
             std::vector<anchors::OutlineSpot> spots;
             spots.reserve(corners.size());
             for (const Corner &c : corners)
                 spots.push_back({ Point(scaled(c.apex.x()), scaled(c.apex.y())), c.bisector, scaled<double>(c.s) });
-            chosen = anchors::outline_pick(spots, double(contour.length()), spots[far].p, size_t(st.count), scaled<double>(0.1));
+            chosen = anchors::outline_pick(spots, double(contour.length()), spots[far_i].p, size_t(st.count), scaled<double>(0.1));
             std::sort(chosen.begin(), chosen.end());
         }
         for (size_t i : chosen) {
