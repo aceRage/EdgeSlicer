@@ -174,7 +174,9 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     // Per-object prime towers: the object's own tower on or off (design D13).
                     {"object_prime_tower","",58},
                     // Overhang fin walls (support fins phase 1).
-                    {"support_fin_walls","",59},{"support_fin_wall_spacing","",60},{"support_fin_wall_cutouts","",61}
+                    {"support_fin_walls","",59},{"support_fin_wall_spacing","",60},{"support_fin_wall_cutouts","",61},
+                    // Support anchors (tests/design_support_anchor_tines.md, SA-1).
+                    {"support_anchors","",62},{"support_anchor_tip_diameter","",63},{"support_anchor_gap","",64},{"support_anchor_count","",65},{"support_anchor_spacing","",66}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}

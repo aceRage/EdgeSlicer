@@ -216,7 +216,10 @@ public:
         // A labelled modifier asks for its own top Z distance; it prints at the object's (D1a).
         SlicingSupportGroupModifierGap,
         // A group's interface filament sits on a nozzle that cannot print the object's layer height.
-        SlicingSupportGroupInterfaceLayerHeight
+        SlicingSupportGroupInterfaceLayerHeight,
+        // Support anchors (Support/SupportAnchors.hpp, design D7): tips at gap 0 in the part's own material (or with no
+        // interface filament set) weld to the part. Raised in posSupportMaterial, one per object; appended, own id.
+        SlicingSupportAnchorsWeld
     };
 
     typedef size_t TimeStamp;
