@@ -588,6 +588,13 @@ enum SupportAnchorsMode {
     samOff, samAuto, samPainted
 };
 
+// Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or a low cone-shaped wedge at every
+// sharp corner of the first layer, joined to the part by full-height webs (BF-1). Painted sites from the Brim Ears points
+// are BF-2 and will be appended as a third value.
+enum BrimFinsMode {
+    bfmOff, bfmAuto
+};
+
 // Support anchors (SA-3): which tines are made. Vertical dots in the top Z gap, horizontal beads across the XY gap from
 // the support beside the part, or both. Painted points on a steep side ask for a horizontal tine whatever this says.
 enum SupportAnchorDirection {
@@ -1371,6 +1378,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimFinsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
@@ -2155,6 +2163,16 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              support_anchor_gap))
     ((ConfigOptionInt,                support_anchor_count))
     ((ConfigOptionFloat,              support_anchor_spacing))
+    // Brim fins (Support/BrimFins.hpp)
+    ((ConfigOptionEnum<BrimFinsMode>, brim_fins))
+    ((ConfigOptionFloat,              brim_fin_radius))
+    ((ConfigOptionFloat,              brim_fin_height))
+    ((ConfigOptionFloat,              brim_fin_gap))
+    ((ConfigOptionFloat,              brim_fin_web_gap))
+    ((ConfigOptionFloat,              brim_fin_web_width))
+    ((ConfigOptionFloat,              brim_fin_corner_angle))
+    ((ConfigOptionFloat,              brim_fin_corner_radius))
+    ((ConfigOptionInt,                brim_fin_count))
     ((ConfigOptionBool,               detect_narrow_internal_solid_infill))
     // ((ConfigOptionBool,               adaptive_layer_height))
     ((ConfigOptionFloat,              support_bottom_interface_spacing))

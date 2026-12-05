@@ -651,9 +651,13 @@ public:
     static bool                 has_stabilizers(const PrintObjectConfig &config)      { return config.stabilizer_supports.value != smOff; }
     static bool                 has_fins(const PrintObjectConfig &config)             { return config.support_fins.value != sfmOff; }
     static bool                 has_fin_walls(const PrintObjectConfig &config)        { return config.support_fin_walls.value != sfwOff; }
-    // Support-role additions that print without Enable supports: side stabilizers, support fins and fin walls.
+    // Brim fins (Support/BrimFins.hpp): wedges at the first layer's corners, printed as support.
+    static bool                 has_brim_fins(const PrintObjectConfig &config)        { return config.brim_fins.value != bfmOff; }
+    // Support-role additions that print without Enable supports: side stabilizers, support fins, fin walls and brim fins.
     // SupportActivity.hpp mirrors this for the Plater's per-plate filament checks; add a new add-on there too.
-    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config); }
+    // Brim fins belong here so the brim keeps out of their foot (Brim.cpp keeps out of first-layer support only for
+    // objects that use the support filament) and the support filament is in the tool ordering.
+    static bool                 has_support_addons(const PrintObjectConfig &config)   { return has_stabilizers(config) || has_fins(config) || has_fin_walls(config) || has_brim_fins(config); }
     bool                        has_support()           const { return has_support(m_config); }
     bool                        has_raft()              const { return has_raft(m_config); }
     // Per-object Auto-Drop (D6): the height of the first object layer that has slices when the object floats above the bed
@@ -667,6 +671,11 @@ public:
     // Support fins (Support/Fins.hpp) are configured for this object. Like the stabilizers they print as
     // support-role extrusions of their own, with or without Enable supports.
     bool                        has_fins()              const { return has_fins(m_config); }
+    // Brim fins (Support/BrimFins.hpp) are configured for this object.
+    bool                        has_brim_fins()         const { return has_brim_fins(m_config); }
+    // The brim fins' first-layer footprint (bodies and webs, object coordinates), set by the support step; empty when
+    // none were printed. The brim step checks it against neighbours, the tower and the bed edge.
+    const ExPolygons&           brim_fin_foot()         const { return m_brim_fin_foot; }
     // Overhang fin walls (Support/FinWalls.hpp): walls standing on the bed under overhangs, support-role
     // extrusions like the fins, with or without Enable supports.
     bool                        has_fin_walls()         const { return has_fin_walls(m_config); }
@@ -1124,6 +1133,8 @@ private:
     // The support fins' plan, kept from its first use until posSupportMaterial ends (fin_step_plan()).
     mutable std::shared_ptr<const fins::FinStepPlan> m_fin_step_plan;
     bool                                    m_fin_step_open { false };
+    // Brim fins' first-layer footprint (brim_fin_foot()), written by the support step.
+    ExPolygons                              m_brim_fin_foot;
 
     
     // SoftFever
@@ -2101,6 +2112,9 @@ private:
     // The plate tower's position, the left front corner (wipe_tower_x / wipe_tower_y of this plate).
     Vec2d               plate_wipe_tower_position() const;
     void                finalize_first_layer_convex_hull();
+    // Brim fins (Support/BrimFins.hpp, design 2.7): the support step does not see other objects, the tower or the bed
+    // edge, so the brim step warns once when a fin's foot crosses one of them. It moves nothing.
+    void                check_brim_fin_neighbours();
 
     static void append_model_object_extruders(const ModelObject &mo, std::vector<unsigned int> &extruders);
     // Orca #18065. Edge: a member, not static, as it checks the painted ids against the filament count.

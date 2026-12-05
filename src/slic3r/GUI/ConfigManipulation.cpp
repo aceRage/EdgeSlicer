@@ -1058,6 +1058,18 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("brim_ears_max_angle", have_auto_brim_ear);
     toggle_line("brim_ears_detection_length", have_auto_brim_ear);
     toggle_line("brim_ears_outer_only", have_auto_brim_ear || have_painted_brim_ear);
+    // Brim fins: their own switch, with any brim type or none; the rest shows while they are on. Not on a raft (refused),
+    // and the webs need a gap to cross.
+    {
+        const bool brim_fins_on = config->has("brim_fins") && config->opt_enum<BrimFinsMode>("brim_fins") != bfmOff;
+        toggle_field("brim_fins", config->opt_int("raft_layers") == 0);
+        for (auto el : {"brim_fin_radius", "brim_fin_height", "brim_fin_gap", "brim_fin_web_gap", "brim_fin_web_width",
+                        "brim_fin_corner_angle", "brim_fin_corner_radius", "brim_fin_count"})
+            toggle_line(el, brim_fins_on);
+        const bool webs = brim_fins_on && config->opt_float("brim_fin_gap") > 0.;
+        toggle_field("brim_fin_web_gap", webs);
+        toggle_field("brim_fin_web_width", webs);
+    }
 
     // Hide Elephant foot compensation layers if neither elefant_foot_compensation nor the
     // elephant foot layers density (Orca #11526) is in use.

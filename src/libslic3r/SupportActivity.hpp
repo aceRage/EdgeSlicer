@@ -20,7 +20,7 @@ namespace Slic3r {
 /// Edge also prints the support filament, never the interface filament, for its
 /// support add-ons without Enable supports: side stabilizers (rib stabilizers
 /// included, a stabilizer_column_shape), support fins and overhang fin walls
-/// (Auto or Full, any cutouts). This mirrors the config-level predicates in
+/// (Auto or Full, any cutouts) and brim fins. This mirrors the config-level predicates in
 /// Print.hpp: uses_support_material() is PrintObject::has_support_material(),
 /// uses_support_addons() is PrintObject::has_support_addons() and
 /// uses_support_filament() is PrintObject::uses_support_filament(). A parity
@@ -35,9 +35,10 @@ struct SupportActivity
     StabilizerMode      stabilizers    = smOff;
     SupportFinsMode     fins           = sfmOff;
     SupportFinWallsMode fin_walls      = sfwOff;
+    BrimFinsMode        brim_fins      = bfmOff;
 
     bool uses_support_material() const { return enable_support || raft_layers > 0 || enforce_layers > 0; }
-    bool uses_support_addons() const { return stabilizers != smOff || fins != sfmOff || fin_walls != sfwOff; }
+    bool uses_support_addons() const { return stabilizers != smOff || fins != sfmOff || fin_walls != sfwOff || brim_fins != bfmOff; }
     bool uses_support_filament() const { return uses_support_material() || uses_support_addons(); }
     bool uses_support_interface_filament() const { return uses_support_material(); }
     // Object / range leftover support_* keys count when this scope actually
@@ -49,7 +50,7 @@ struct SupportActivity
 inline const std::vector<const char*>& support_activity_keys()
 {
     static const std::vector<const char*> keys = { "enable_support", "raft_layers", "enforce_support_layers",
-                                                   "stabilizer_supports", "support_fins", "support_fin_walls" };
+                                                   "stabilizer_supports", "support_fins", "support_fin_walls", "brim_fins" };
     return keys;
 }
 
@@ -69,6 +70,8 @@ inline SupportActivity support_activity_from_config(const DynamicPrintConfig &cf
         out.fins = cfg.opt_enum<SupportFinsMode>("support_fins");
     if (cfg.has("support_fin_walls"))
         out.fin_walls = cfg.opt_enum<SupportFinWallsMode>("support_fin_walls");
+    if (cfg.has("brim_fins"))
+        out.brim_fins = cfg.opt_enum<BrimFinsMode>("brim_fins");
     return out;
 }
 
@@ -90,6 +93,8 @@ inline SupportActivity effective_support_activity(const ModelConfig &config, con
         config.get().opt_enum<SupportFinsMode>("support_fins") : fallback.fins;
     out.fin_walls = config.has("support_fin_walls") ?
         config.get().opt_enum<SupportFinWallsMode>("support_fin_walls") : fallback.fin_walls;
+    out.brim_fins = config.has("brim_fins") ?
+        config.get().opt_enum<BrimFinsMode>("brim_fins") : fallback.brim_fins;
     return out;
 }
 
