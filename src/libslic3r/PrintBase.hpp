@@ -224,7 +224,10 @@ public:
         SlicingSupportAnchorsUnreachable,
         // Support anchors (SA-3, design 2.2): horizontal tines asked for, none made (a flat bottom has no support beside
         // it). One per object; appended, own id.
-        SlicingSupportAnchorsNoSide
+        SlicingSupportAnchorsNoSide,
+        // Chamber temperature control asked for by a filament (activate_chamber_temp_control) on a printer without it
+        // (support_chamber_temp_control off): no chamber command is written. Raised during export_gcode; appended, own id.
+        SlicingChamberNoControl
     };
 
     typedef size_t TimeStamp;
