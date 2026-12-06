@@ -2024,7 +2024,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     size_t              n_filled = 0;
     try {
         manifold::ExecutionContext ctx;
-        std::vector<manifold::Manifold> blades, caps;
+        std::vector<manifold::Manifold> blades, caps, core_blades, core_caps;
         auto hull = [](const std::vector<Vec3d>& pts) {
             std::vector<manifold::vec3> v;
             v.reserve(pts.size());
@@ -2032,9 +2032,30 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 v.push_back(ps_mv(p));
             return manifold::Manifold::Hull(v);
         };
-        for (const PsWallLoop& wl : walls) {
+        // R7f (the owner's psr7d hand test, 2026-12-05: at the default Depth 2 the Grinch's legs came out a hollow skin
+        // open at the waist; psr7c does the same at Depth 2, it was hand tested at 0.2). Which material behind the floor
+        // goes with the piece (the cores) is decided behind a second, short barrier: the same walls and caps with the
+        // rulings Depth 0.2 gives. At Depth 2 the 2.8 mm rulings left the legs' core joined to the body past the waist's
+        // cap (one core, never taken); the short barrier closes it as at Depth 0.2. Depth still sets the floor and the
+        // walls of a skin; a core that comes off solid parts from the rest at the paint line's own cap.
+        const bool   use_cores = params.shell_enclose > 0. && params.shell_enclose <= 1.;
+        const double core_len  = 0.2 / cos_t + 0.05 + 0.3;
+        const bool   two       = use_cores && ruling > core_len + 1e-6;
+        std::vector<PsWallLoop> core_walls;
+        if (two) {
+            core_walls = walls;
+            for (PsWallLoop& w : core_walls)
+                for (double& l : w.len)
+                    l = std::min(l, core_len);
+        }
+        size_t n_core_caps = 0;
+        for (int stage = 0; stage < (two ? 2 : 1); ++stage)
+        for (const PsWallLoop& wl : stage == 0 ? walls : core_walls) {
+            std::vector<manifold::Manifold>& bl = stage == 0 ? blades : core_blades;
+            std::vector<manifold::Manifold>& cp = stage == 0 ? caps : core_caps;
             const size_t n = wl.b.size();
-            n_samples += n;
+            if (stage == 0)
+                n_samples += n;
             // A loop round the part: its rulings meet (least squares) well inside it. Badges and bands on one side do
             // not: their rulings are near parallel.
             // (Judged on the square rulings, so the lean cannot decide whether a loop is capped.)
@@ -2089,10 +2110,10 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 const size_t g  = (j + 1) % n;
                 const double lg = wl.len[g] + (capped ? 0.3 : 0.);
                 const Vec3d  eg = wl.b[g] + lg * wl.d[g], bg = wl.b[g] + wl.thick[g] * wl.m0[g], kg = wl.b[g] - wl.back[g] * wl.d[g];
-                blades.push_back(hull({ wl.b[i], ei, bi, ei + wl.thick[i] * wl.m[i], ki, ki + wl.thick[i] * wl.m[i], wl.b[j], ej, bj,
+                bl.push_back(hull({ wl.b[i], ei, bi, ei + wl.thick[i] * wl.m[i], ki, ki + wl.thick[i] * wl.m[i], wl.b[j], ej, bj,
                                         ej + wl.thick[j] * wl.m[j], kj, kj + wl.thick[j] * wl.m[j], wl.b[g], eg, bg, eg + wl.thick[g] * wl.m[g], kg,
                                         kg + wl.thick[g] * wl.m[g] }));
-                blades.push_back(hull({ wl.o[i], wl.b[i], wl.o[i] + wl.thick[i] * wl.mo[i], bi, wl.o[j], wl.b[j], wl.o[j] + wl.thick[j] * wl.mo[j], bj,
+                bl.push_back(hull({ wl.o[i], wl.b[i], wl.o[i] + wl.thick[i] * wl.mo[i], bi, wl.o[j], wl.b[j], wl.o[j] + wl.thick[j] * wl.mo[j], bj,
                                         wl.o[g], wl.b[g], wl.o[g] + wl.thick[g] * wl.mo[g], bg }));
             }
             if (capped) {
@@ -2109,21 +2130,13 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 // Seen first along the feet's plane normal, then along the loop's axis (the direction most across its
                 // rulings): a waist dipping far out of its plane folds over in the one and not the other.
                 const Vec3d cap_axis = es.eigenvectors().col(0);
-                // R7f: then the same two views of the paint line itself, each point lowered to its foot's height along
-                // the view (passes 2 and 3). At Depth 2 the feet of a wide, wavy loop (the Grinch's waist) lie 2.8 mm in
-                // and cross over each other in both views; with no cap the legs' core ran into the body and the legs
-                // came out a hollow skin (psr7c as well as psr7d; at Depth 0.2 the feet hug the line and stayed simple).
-                // The line's own outline is as simple as the loop is in that view, and a cap on it still meets the walls.
-                for (int pass = 0; pass < 4 && !projected && cap_n.squaredNorm() > 0.5; ++pass) {
-                    const Vec3d        cap_dir = pass % 2 == 0 ? cap_n : cap_axis;
-                    const bool         on_line = pass >= 2;
+                for (int pass = 0; pass < 2 && !projected && cap_n.squaredNorm() > 0.5; ++pass) {
+                    const Vec3d        cap_dir = pass == 0 ? cap_n : cap_axis;
                     const Vec3d        e1 = cap_dir.unitOrthogonal(), e2 = cap_dir.cross(e1);
                     Polygon            poly;
                     std::vector<Vec3d> feet;
                     for (size_t i = 0; i < n; ++i) {
-                        Vec3d f = wl.b[i] + wl.len[i] * wl.d[i];
-                        if (on_line)
-                            f = wl.b[i] + (f - wl.b[i]).dot(cap_dir) * cap_dir;
+                        const Vec3d f = wl.b[i] + wl.len[i] * wl.d[i];
                         const Point q(coord_t(scale_((f - cap_c).dot(e1))), coord_t(scale_((f - cap_c).dot(e2))));
                         if (poly.points.empty() || q != poly.points.back())
                             poly.points.push_back(q), feet.push_back(f);
@@ -2300,13 +2313,13 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                             std::swap(t[1], t[2]);
                     manifold::Manifold cm = ColorSplitDetail::to_manifold64(cap, ctx);
                     if (cm.Status() == manifold::Manifold::Error::NoError && !cm.IsEmpty())
-                        caps.push_back(std::move(cm));
+                        cp.push_back(std::move(cm));
                     else
                         capped = false;
                 } else
                     capped = false;
             }
-            n_caps += capped;
+            (stage == 0 ? n_caps : n_core_caps) += capped;
             if (canceled())
                 return stopped(std::move(out));
         }
@@ -2318,8 +2331,17 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
         const uint32_t id_b = uint32_t(Bm.OriginalID()), id_c = Cm.IsEmpty() ? 0xFFFFFFFFu : uint32_t(Cm.OriginalID()),
                        id_f = uint32_t(Fm.OriginalID());
         manifold::Manifold K = Fm - Bm;
+        // The short barrier for the cores (R7f), or the walls themselves at Depth 0.2 and under.
+        manifold::Manifold Bc = Bm, Cc = Cm;
+        if (two) {
+            Bc = manifold::Manifold::BatchBoolean(core_blades, manifold::OpType::Add).AsOriginal();
+            Cc = core_caps.empty() ? manifold::Manifold() : manifold::Manifold::BatchBoolean(core_caps, manifold::OpType::Add).AsOriginal();
+            if (Bc.Status() != manifold::Manifold::Error::NoError)
+                throw std::runtime_error("the short walls are not a solid");
+        }
+        const uint32_t id_bc = uint32_t(Bc.OriginalID()), id_cc = Cc.IsEmpty() ? 0xFFFFFFFFu : uint32_t(Cc.OriginalID());
         // The cores: the part behind the floor, closed by the walls and the caps.
-        if (params.shell_enclose > 0. && params.shell_enclose <= 1.) {
+        if (use_cores) {
             const manifold::Manifold Pm = ColorSplitDetail::to_manifold64(mesh, ctx);
             if (Pm.Status() != manifold::Manifold::Error::NoError)
                 throw std::runtime_error("the part is not a solid");
@@ -2327,9 +2349,9 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             // coarse voxel under a small Depth leaves ragged): one whose skin is the selection's, enclosed mostly by
             // that skin rather than by the walls and caps (a leg, not a thick limb under a narrow band), goes whole
             // to the piece.
-            manifold::Manifold inner = Pm - Bm;
-            if (!Cm.IsEmpty())
-                inner = inner - Cm;
+            manifold::Manifold inner = Pm - Bc;
+            if (!Cc.IsEmpty())
+                inner = inner - Cc;
             std::vector<manifold::Manifold> joined;
             for (manifold::Manifold& c : inner.Decompose()) {
                 if (canceled())
@@ -2348,7 +2370,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                     for (size_t f = size_t(gl.runIndex[run]) / 3; f < size_t(gl.runIndex[run + 1]) / 3; ++f) {
                         const double a = 0.5 * (vtx(f, 1) - vtx(f, 0)).cross(vtx(f, 2) - vtx(f, 0)).norm();
                         a_all += a;
-                        if (gl.runOriginalID[run] == id_b || gl.runOriginalID[run] == id_c)
+                        if (gl.runOriginalID[run] == id_bc || gl.runOriginalID[run] == id_cc)
                             a_wall += a;
                         else
                             skin_faces.emplace_back(f, a);
@@ -2364,10 +2386,30 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 }
                 const double share = a_s + a_wall > 0. ? a_s / (a_s + a_wall) : 0.;
                 shares.push_back(a_u > 0.02 * a_all ? 0. : share);
-                if (a_u <= 0.02 * a_all && share >= params.shell_enclose)
-                    joined.push_back(c);
+                if (a_u <= 0.02 * a_all && share >= params.shell_enclose) {
+                    ++n_filled;
+                    if (!two) {
+                        joined.push_back(c);
+                        continue;
+                    }
+                    // Decided behind the short barrier, cut by the real one: the piece keeps the Depth walls and
+                    // caps (and their In/Out lean) as its faces, not the short barrier's. The short barrier goes back
+                    // in first, so where its cap strays outside the real walls and cap it leaves no notch; what that
+                    // brings in across the real cap (on the rest's side) comes off as its own crumbs and stays out.
+                    std::vector<manifold::Manifold> fill{ c, Bc };
+                    if (!Cc.IsEmpty())
+                        fill.push_back(Cc);
+                    manifold::Manifold d = manifold::Manifold::BatchBoolean(fill, manifold::OpType::Add) - Bm;
+                    if (!Cm.IsEmpty())
+                        d = d - Cm;
+                    d = d ^ Pm;
+                    for (manifold::Manifold& e : d.Decompose()) {
+                        const double ve = e.Volume();
+                        if (ve >= 1. && (e ^ c).Volume() >= 0.5 * ve)
+                            joined.push_back(std::move(e));
+                    }
+                }
             }
-            n_filled = joined.size();
             if (!joined.empty()) {
                 joined.push_back(K);
                 K = manifold::Manifold::BatchBoolean(joined, manifold::OpType::Add);
@@ -2380,7 +2422,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
         out.wall.assign(its.indices.size(), 0);
         if (gl.runIndex.size() == gl.runOriginalID.size() + 1)
             for (size_t run = 0; run < gl.runOriginalID.size(); ++run)
-                if (gl.runOriginalID[run] == id_b || gl.runOriginalID[run] == id_c)
+                if (gl.runOriginalID[run] == id_b || gl.runOriginalID[run] == id_c || gl.runOriginalID[run] == id_bc || gl.runOriginalID[run] == id_cc)
                     for (size_t f = size_t(gl.runIndex[run]) / 3; f < size_t(gl.runIndex[run + 1]) / 3 && f < out.wall.size(); ++f)
                         out.wall[f] = 1;
         out.mesh = its;

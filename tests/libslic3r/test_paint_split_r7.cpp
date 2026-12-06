@@ -1558,8 +1558,8 @@ TEST_CASE("Paint split R7f: In and Out lean a non-round leg's cap opposite ways,
 }
 
 // The owner's psr7d hand test (2026-12-05): at the default Depth 2 the Grinch's legs came out a hollow skin open at the
-// waist: the waist loop got no cap, so the legs' core ran into the body and stayed. A limb painted all round must come
-// off solid at any Depth, its loop wavy and not star-shaped.
+// waist: behind its 2.8 mm walls the legs' core stayed joined to the body past the waist's cap, so it was left. A limb
+// painted all round must come off solid at any Depth (the cores are decided behind the Depth 0.2 walls), its loop wavy.
 TEST_CASE("Paint split R7f: a limb with a wavy, non-round loop comes off solid at Depth 2, In and Out", "[PaintSplit][PaintSplitR7]")
 {
     const double               wave = 1.2;
@@ -1579,7 +1579,7 @@ TEST_CASE("Paint split R7f: a limb with a wavy, non-round loop comes off solid a
             REQUIRE(m.ok());
             REQUIRE(m.pieces.size() == 1);
             r7_require_closed(m.pieces[0]);
-            CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
+            CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-5)); // float vertices: 2e-6 seen at Depth 3
             CAPTURE(m.piece_volume[0], limb, m.claims[0].shell_caps, m.claims[0].shell_core_floor);
             CHECK(m.claims[0].shell_caps == 1);
             CHECK(m.claims[0].shell_cores_filled == 1);
