@@ -769,17 +769,6 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
     // radius, whatever the brim type. The object's own setting first, then the process preset's.
     const BrimFinsMode brim_fins_mode = obj_cfg.option("brim_fins") ? obj_cfg.opt_enum<BrimFinsMode>("brim_fins") :
                                         glb_cfg.has("brim_fins")    ? glb_cfg.opt_enum<BrimFinsMode>("brim_fins") : bfmOff;
-    {
-        const float parent_width = ImGui::GetContentRegionAvail().x;
-        if (brim_fins_mode == bfmPainted)
-            m_imgui->text_wrapped(_L("Brim fins: Painted. Each point is also a brim fin of its radius (2 to 20 mm). "
-                                     "A point near a corner makes that corner's fin."), parent_width);
-        else if (brim_fins_mode == bfmAuto)
-            m_imgui->text_wrapped(_L("Brim fins: Auto. Each point adds a brim fin of its radius (2 to 20 mm) to the fins "
-                                     "at the corners. A point near a corner replaces that corner's fin."), parent_width);
-        else
-            m_imgui->text_wrapped(_L("Tip: set Brim fins (Others > Brim) to Painted to make these points brim fins too."), parent_width);
-    }
 
     if (brim_fins_mode == bfmOff && glb_cfg.opt_enum<BrimType>("brim_type") != btPainted) {
         ImGui::SameLine();
@@ -820,6 +809,19 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
             link_text();
         }
 
+    }
+
+    // Below the tooltip icon's line (the warning above sits beside the icon).
+    {
+        const float parent_width = ImGui::GetContentRegionAvail().x;
+        if (brim_fins_mode == bfmPainted)
+            m_imgui->text_wrapped(_L("Brim fins: Painted. Each point is also a brim fin of its radius (2 to 20 mm). "
+                                     "A point near a corner makes that corner's fin."), parent_width);
+        else if (brim_fins_mode == bfmAuto)
+            m_imgui->text_wrapped(_L("Brim fins: Auto. Each point adds a brim fin of its radius (2 to 20 mm) to the fins "
+                                     "at the corners. A point near a corner replaces that corner's fin."), parent_width);
+        else
+            m_imgui->text_wrapped(_L("Tip: set Brim fins (Others > Brim) to Painted to make these points brim fins too."), parent_width);
     }
 
     if (!m_single_brim.empty()) {
