@@ -3603,8 +3603,8 @@ RemoteAccess::ApiResponse RemoteAccess::api_process_revert()
     return r;
 }
 
-// Save under the same name; a system preset saves to its "<name> - Custom" shadow (the fork's
-// own no-prompt rule in Tab::save_preset), which then becomes the selected preset.
+// Save under the same name; a system preset saves to its "<name> - Custom" copy, which then
+// becomes the selected preset. The desktop asks for a name instead; the phone API cannot show a dialog.
 RemoteAccess::ApiResponse RemoteAccess::api_process_save()
 {
     auto state = std::make_shared<nlohmann::json>();
@@ -3614,8 +3614,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_process_save()
         if (!tab) return;
         const Preset& edited = bundle->prints.get_edited_preset();
         if (edited.is_dirty)
-            // An explicit name: SavePresetDialog (a text field nobody can fill) is never constructed,
-            // whatever the auto_shadow_system_presets preference says.
+            // An explicit name: SavePresetDialog (a text field nobody can fill) is never constructed.
             tab->save_preset(edited.is_system ? edited.name + " - Custom" : edited.name);
         *state = process_state_json();
     }, 30000);
@@ -3740,7 +3739,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_filament_revert(int slot)
 }
 
 // POST settings/filament/save?index=[&name=]: under the same name (a system preset to its
-// "<name> - Custom" shadow, as the process save; every slot using the preset follows, as on the
+// "<name> - Custom" copy, as the process save; every slot using the preset follows, as on the
 // desktop), or with `name` as a new preset for this slot only (Save as).
 RemoteAccess::ApiResponse RemoteAccess::api_filament_save(int slot, const std::string& name)
 {

@@ -11064,16 +11064,11 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         detach = detach || dlg.get_detach_value(m_type);
     }
 
-    // Ultra: instead of prompting for a name when saving a modified system preset,
-    // silently save to (and select) a "<name> - Custom" shadow preset.
-    if (name.empty() && !detach && m_presets->get_edited_preset().is_system &&
-        wxGetApp().app_config->get("auto_shadow_system_presets") == "true") {
-        name = m_presets->get_edited_preset().name + " - Custom";
-    }
-
     if (name.empty()) {
         SavePresetDialog dlg(m_parent, m_type, m_mode, detach ? _u8L("Detached") : "");
-        if (!m_just_edit) {
+        // Just-edit mode (filament editor from a filament's Edit button) saves a user preset under its own name
+        // without asking; a modified system preset still gets the name dialog (parent: the editor's panel).
+        if (!m_just_edit || m_presets->get_edited_preset().is_system) {
             if (dlg.ShowModal() != wxID_OK)
                 return;
         }
