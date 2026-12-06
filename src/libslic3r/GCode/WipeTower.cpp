@@ -2384,6 +2384,8 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     // Bambu Studio 2.9.1 get_next_pos(): with the interface features a contact change starts its purge outside the tower
     // (filament_tower_interface_pre_extrusion_dist), where GCode::append_tcr unretracts the extra pre-extrusion length; the
     // first row runs in through the wall gap get_wall_skip_points() cut on this layer and the three below.
+    // Edge (R2-1): the corner get_wall_skip_points() cut the notch for; -1 (no plan or no merged slabs): layer % 4.
+    m_cur_entry_phase      = planned != nullptr ? planned->entry_phase : -1;
     Vec2f initial_position = get_next_pos(cleaning_box, wipe_length, new_tool, solid_toolchange);
     if (m_enable_tower_interface_features && solid_toolchange)
         initial_position = contact_run_in_start(initial_position, new_tool);
@@ -2417,6 +2419,7 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     const float filament_before_wipe = writer.used_filament_length();
     toolchange_wipe_new(writer, cleaning_box, wipe_length, solid_toolchange, reheats_after_cooling,
                         !nozzle_change_result.gcode.empty());
+    m_cur_entry_phase = -1;
     // Edge (flush into the tower): what the purge really laid (the rows stop where the box ends), and the part of the
     // flush it did not lay goes back to the chute.
     if (flush_on_tower) {
@@ -2486,7 +2489,8 @@ Vec2f WipeTower::get_next_pos(const box_coordinates &cleaning_box, float wipe_le
         const int line_count = std::max(1, int(std::ceil(wipe_length / (xr - xl))));
         y_offset             = std::min(float(line_count - 1) * dy, y_offset);
     }
-    switch (m_cur_layer_id % 4) {
+    // Edge (R2-1): the corner of the change being generated; layer % 4 unless merged slabs planned its own.
+    switch (entry_phase()) {
     case 0: return cleaning_box.ld;
     case 1: return cleaning_box.rd + Vec2f(0.f, y_offset);
     case 2: return cleaning_box.rd;
@@ -3076,8 +3080,10 @@ void WipeTower::toolchange_wipe_new(WipeTowerWriter &writer, const box_coordinat
                            std::min(target_speed, 0.875f * target_speed + 50.f) };
     float wipe_speed = wipe_speed_map[0];
 
-    m_left_to_right       = ((m_cur_layer_id + 3) % 4 >= 2);
-    const bool is_from_up = (m_cur_layer_id % 2 == 1);
+    // In step with get_next_pos(): the corner's phase (layer % 4 unless merged slabs planned one, R2-1).
+    const int  phase      = entry_phase();
+    m_left_to_right       = ((phase + 3) % 4 >= 2);
+    const bool is_from_up = (phase % 2 == 1);
 
     // Bambu Studio 2.9.1 add_M104_by_requirement() (WipeTower.cpp:5087): format_line_M104(..., is_heating = true), i.e.
     // "M104 T<physical extruder> S<t> N0 W" (H3C: "M104 I<filament> ..."), no M400 before a heating line. Never on
@@ -6344,6 +6350,7 @@ void WipeTower::plan_tower_new()
     plan_merged_block_fill();
     plan_merged_outer_wall();
     audit_merged_slabs();
+    plan_entry_phases();
     get_all_wall_skip_points();
 
     if (m_use_rib_wall) {
@@ -6372,6 +6379,34 @@ std::vector<float> WipeTower::layer_y_shifts() const
 // Orca #15035 (Bambu Studio get_wall_skip_points()): every tool change's purge starts on the outer wall, where the
 // wall gets a gap (prime_tower_skip_points, here wipe_tower_wall_gap). Edge: also the tower interface run-ins'
 // gaps, on their layer and the GAP_LAYERS - 1 below (m_interface_gaps), at the same bed position.
+// Edge (R2-1, design_h2d_ooze_cooldown.md Rev 2): the purge start, its wall-gap notch and the row direction turn with
+// layer % 4 so the start blobs do not stack. On merged slabs a coarse nozzle visits its block every N base layers (0.8 over
+// 0.2 at 0.12 mm: N = 4), so its returns all landed on one corner and one notch, which no later wall covered; the restarts
+// piled up as tall as the nozzle tip. Here each block's slab visits take the four corners in turn instead: all changes into
+// a block on one layer share a phase, as they share layer % 4, and the phase moves on at the block's next visit. Without
+// merged slabs nothing is set and every change keeps layer % 4 (identical G-code on single-diameter plates, D19).
+void WipeTower::plan_entry_phases()
+{
+    for (WipeTowerInfo &layer : m_plan)
+        for (WipeTowerInfo::ToolChange &tc : layer.tool_changes)
+            tc.entry_phase = -1;
+    if (!m_merged_slabs_active)
+        return;
+    std::unordered_map<int, int> visits; // block key -> slab visits so far
+    for (size_t i = 0; i < m_plan.size(); ++i) {
+        if (layer_is_skipped(int(i)))
+            continue;
+        std::unordered_map<int, int> phase_on_layer;
+        for (WipeTowerInfo::ToolChange &tc : m_plan[i].tool_changes) {
+            const int key = get_block_key(tc.new_tool, int(i));
+            auto      it  = phase_on_layer.find(key);
+            if (it == phase_on_layer.end())
+                it = phase_on_layer.emplace(key, visits[key]++ % 4).first;
+            tc.entry_phase = it->second;
+        }
+    }
+}
+
 void WipeTower::get_all_wall_skip_points()
 {
     m_wall_skip_points.assign(m_plan.size(), {});
@@ -6453,7 +6488,8 @@ void WipeTower::get_wall_skip_points(WipeTowerInfo &layer, int layer_id, const s
 
         const float infill_gap_width = get_block_gap_width(new_filament, false);
         Vec2f       res;
-        switch (layer_id % 4) {
+        // Edge (R2-1): the change's planned phase on merged slabs, in step with get_next_pos(); else layer % 4.
+        switch (tc.entry_phase >= 0 ? tc.entry_phase : layer_id % 4) {
         case 0: res = Vec2f(0.f, process_depth); break;
         case 1: res = Vec2f(m_wipe_tower_width, process_depth + wipe_depth - layer.extra_spacing * infill_gap_width); break;
         case 2: res = Vec2f(m_wipe_tower_width, process_depth); break;

@@ -473,3 +473,86 @@ TEST_CASE("ALM tower, direct: geometry - no row in one spot, nothing over the fi
         CHECK(worst_band_fill(*t, segments, area, float(t->config.prime_tower_width.value)) < 1.3);
     }
 }
+
+// R2-1 (design_h2d_ooze_cooldown.md Rev 2): on merged slabs the coarse nozzle returns every 4 base layers, so layer % 4 put
+// every return on one corner and one wall-gap notch, and the restarts piled up. Each block's slab visits now take the four
+// corners in turn; the notch, the purge start and the row direction stay in step.
+TEST_CASE("ALM tower, direct: merged slabs - a block's purge start and notch turn per slab visit", "[ALMTower]")
+{
+    const std::vector<WipeTower::NozzleLadder> ladders{ { 0.04f, 0.14f, 1 }, { 0.16f, 0.56f, 4 } };
+    const auto t = plan("0.2,0.8", 0.1, 25, 4, &ladders);
+    REQUIRE(t->tower->merged_slabs_active());
+    REQUIRE(t->result.size() == 25);
+    const float width = t->tower->width();
+
+    for (int tool = 0; tool < 2; ++tool) {
+        CAPTURE(tool);
+        std::vector<int>    phases;
+        std::vector<Vec2f>  notches;
+        std::vector<Vec2f>  starts;
+        std::set<int>       layer_mod4;
+        for (size_t layer = 0; layer < t->result.size(); ++layer) {
+            for (const WipeTower::TestPlannedEntry &e : t->tower->test_planned_entries(layer)) {
+                if (e.new_tool != tool)
+                    continue;
+                const WipeTower::ToolChangeResult *tcr = change_to(t->result[layer], tool);
+                REQUIRE(tcr != nullptr);
+                phases.push_back(e.entry_phase);
+                notches.push_back(e.start_point);
+                REQUIRE(tcr->is_tool_change);
+                starts.push_back(tcr->tool_change_start_pos);
+                layer_mod4.insert(int(layer % 4));
+            }
+        }
+        REQUIRE(phases.size() >= 6);
+        // The old rule: every return of this nozzle on one layer % 4, so one corner.
+        CHECK(layer_mod4.size() == 1);
+        // Now the visits run through the four corners in turn.
+        for (size_t i = 0; i < phases.size(); ++i) {
+            CAPTURE(i);
+            CHECK(phases[i] == int(i % 4));
+        }
+        for (size_t i = 0; i + 1 < phases.size(); ++i) {
+            CAPTURE(i);
+            // Consecutive returns never share a notch or a start point.
+            CHECK((notches[i] - notches[i + 1]).norm() > 0.5f);
+            CHECK((starts[i] - starts[i + 1]).norm() > 0.5f);
+        }
+        // The notch is cut on the wall the purge starts at: phases 0 and 3 on the left, 1 and 2 on the right, for the
+        // notch (tower-local x 0 or the width) and for the emitted start alike.
+        float left_max = -1e9f, right_min = 1e9f;
+        for (size_t i = 0; i < phases.size(); ++i) {
+            CAPTURE(i, notches[i].x(), starts[i].x());
+            const bool left = phases[i] == 0 || phases[i] == 3;
+            CHECK((left ? notches[i].x() < 1e-3f : std::abs(notches[i].x() - width) < 1e-3f));
+            if (left)
+                left_max = std::max(left_max, starts[i].x());
+            else
+                right_min = std::min(right_min, starts[i].x());
+        }
+        CHECK(right_min - left_max > 0.5f * width);
+        // Four different entry points within any four consecutive returns.
+        std::set<std::pair<long, long>> distinct;
+        for (size_t i = 0; i < 4; ++i)
+            distinct.insert({ std::lround(starts[i].x() * 100.f), std::lround(starts[i].y() * 100.f) });
+        CHECK(distinct.size() == 4);
+    }
+}
+
+TEST_CASE("ALM tower, direct: without merged slabs the purge start keeps layer % 4", "[ALMTower]")
+{
+    // A single-diameter plate (no set_multi_diameter_print()): no planned phase, the notch on the old layer % 4 table.
+    const auto t = plan("0.4,0.4", 0.2, 8, 2, nullptr);
+    REQUIRE_FALSE(t->tower->merged_slabs_active());
+    const float width = t->tower->width();
+    size_t      seen  = 0;
+    for (size_t layer = 0; layer < t->tower->test_plan_size(); ++layer)
+        for (const WipeTower::TestPlannedEntry &e : t->tower->test_planned_entries(layer)) {
+            CAPTURE(layer, e.new_tool);
+            CHECK(e.entry_phase == -1);
+            const bool left = layer % 4 == 0 || layer % 4 == 3;
+            CHECK((left ? e.start_point.x() < 1e-3f : std::abs(e.start_point.x() - width) < 1e-3f));
+            ++seen;
+        }
+    CHECK(seen >= 4);
+}

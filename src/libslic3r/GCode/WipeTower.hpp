@@ -921,6 +921,9 @@ private:
             bool  is_interface = false;
             bool  run_in    = false;
             Vec2f start_point = Vec2f::Zero();
+            // Edge (R2-1): the purge's start corner, wall-gap notch and row direction (0-3, the old layer % 4 table),
+            // set by plan_entry_phases() when merged slabs are active; -1: layer % 4, as before.
+            int   entry_phase = -1;
             // Bambu Studio 2.9.1: the ramming before a nozzle change, part of required_depth.
             NozzleChangePlan nozzle_change;
             float nozzle_change_length = 0.f; // mm of ramming path
@@ -1029,6 +1032,12 @@ private:
     void  plan_merged_block_fill();
     void  plan_merged_outer_wall();
     void  audit_merged_slabs() const;
+    // Edge (R2-1): on merged slabs a coarse nozzle returns every N base layers, so layer % 4 can pin its purge start
+    // and wall notch to one corner (N = 4: every return). Turn them per slab visit of each block instead.
+    void  plan_entry_phases();
+    // The corner table index of the tool change being generated: its planned phase, else layer % 4.
+    int   entry_phase() const { return m_cur_entry_phase >= 0 ? m_cur_entry_phase : int(m_cur_layer_id % 4); }
+    int   m_cur_entry_phase = -1;
     void  merged_finish_block(const WipeTowerInfo &layer, WipeTowerBlock &block, int wall_idx, std::vector<ToolChangeResult> &layer_result,
                               ToolChangeResult &finish_layer_tcr);
     bool  plan_band_merge_ladder(const std::vector<int> &printed, int first_step, int last_step, double bottom_z,
@@ -1048,6 +1057,16 @@ public:
     bool  test_wall_reserved(size_t layer) const { return layer < m_wall_reserved.size() && m_wall_reserved[layer] != 0; }
     size_t test_plan_size() const { return m_plan.size(); }
     float test_plan_z(size_t layer) const { return layer < m_plan.size() ? m_plan[layer].z : 0.f; }
+    // R2-1, for the tests: the planned changes of a layer as (new tool, entry phase, wall-gap point, tower-local).
+    struct TestPlannedEntry { int new_tool; int entry_phase; Vec2f start_point; };
+    std::vector<TestPlannedEntry> test_planned_entries(size_t layer) const
+    {
+        std::vector<TestPlannedEntry> out;
+        if (layer < m_plan.size())
+            for (const WipeTowerInfo::ToolChange &tc : m_plan[layer].tool_changes)
+                out.push_back({ int(tc.new_tool), tc.entry_phase, tc.start_point });
+        return out;
+    }
 private:
 
     // Tower interface: marks the interface tool changes and sizes the run-in reserve.
