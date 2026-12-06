@@ -1116,9 +1116,7 @@ size_t tines_ending_near(const fins::FinSlice &slice, const Vec2d &p, double tol
 
 TEST_CASE("Brim fins BF-4: the settings choose the web layout and the side webs' offset", "[SupportMaterial][BrimFins]")
 {
-    DynamicPrintConfig full = DynamicPrintConfig::full_print_config();
-    PrintObjectConfig  cfg;
-    cfg.apply(full);
+    PrintObjectConfig cfg;
     // The default is Corner tip, 1.5 mm.
     CHECK(cfg.brim_fin_web_layout.value == bfwlCorner);
     CHECK_THAT(cfg.brim_fin_web_offset.value, WithinAbs(1.5, 1e-9));
