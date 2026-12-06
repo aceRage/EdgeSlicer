@@ -309,6 +309,48 @@ TEST_CASE("G-code sync: the shipped Snapmaker history is current", "[GcodeSync]"
     }
 }
 
+TEST_CASE("G-code sync: the shipped Bambu history follows include templates", "[GcodeSync]")
+{
+    // H2D, H2D Pro, H2C, H2S, X2D, P2S, P3C, A2L and H3C keep their G-code in template files pulled in by
+    // "include". The history generator has to merge them the way the loader does; before it did, the history
+    // held the base preset's fallback text and a template edit never showed up as a stale history.
+    History history;
+    history.add_search_dir((source_resources() / "gcode_history").string());
+
+    ScratchDir   scratch;
+    DataDirGuard dd(scratch.root);
+    const std::string profiles = (source_resources() / "profiles").string();
+    PresetBundle      library;
+    library.load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                          ForwardCompatibilitySubstitutionRule::EnableSilent);
+    PresetBundle bundle;
+    bundle.load_vendor_configs_from_json(profiles, "BBL", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent, &library);
+
+    size_t checked = 0;
+    for (const Preset &printer : bundle.printers) {
+        if (!printer.is_system)
+            continue;
+        for (const std::string &key : machine_gcode_keys()) {
+            const std::vector<std::string> texts = history.texts("BBL", printer.name, key);
+            if (texts.empty() || !printer.config.has(key))
+                continue;
+            INFO(printer.name << " / " << key << ": resources/gcode_history is out of date; run python scripts/gen_gcode_history.py");
+            CHECK(texts.back() == normalise(printer.config.opt_string(key)));
+            ++checked;
+        }
+    }
+    CHECK(checked > 200);
+
+    SECTION("a template-file printer has the template text, not the base fallback") {
+        const Preset *h2d = bundle.printers.find_preset("Bambu Lab H2D 0.4 nozzle", false);
+        REQUIRE(h2d != nullptr);
+        const std::vector<std::string> texts = history.texts("BBL", h2d->name, "change_filament_gcode");
+        REQUIRE(!texts.empty());
+        CHECK(texts.back() == normalise(h2d->config.opt_string("change_filament_gcode")));
+        CHECK(texts.back().rfind(";======== H2D ========", 0) == 0);
+    }
+}
+
 namespace {
 
 const char *const VENDOR  = "GcodeSyncVendor";
