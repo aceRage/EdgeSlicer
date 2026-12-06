@@ -121,6 +121,7 @@ add_executable(${_TEST_NAME}_tests
 	test_support_fins.cpp
 	test_support_anchors.cpp
 	test_brim_fins.cpp
+	test_brim_fin_bake.cpp
 	test_fin_bake.cpp
 	test_fin_walls.cpp
 	test_fin_walls_bake.cpp

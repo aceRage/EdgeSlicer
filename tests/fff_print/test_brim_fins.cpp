@@ -11,8 +11,15 @@
 #include <utility>
 #include <vector>
 
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
+
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/Semver.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -722,4 +729,353 @@ TEST_CASE("Brim fins: off is identical, and a raft refuses them", "[SupportMater
         CHECK(! p.po().support_layers().empty());
         CHECK(p.po().brim_fin_foot().size() == 4);
     }
+}
+
+// --- BF-2: painted sites from the Brim Ears points (design 2.4 D4 (a), 6.1 cases 15-18) ----------------------------
+
+namespace {
+
+brimfins::BrimFinSettings painted_settings()
+{
+    brimfins::BrimFinSettings st;
+    st.mode = bfmPainted;
+    return st;
+}
+
+const brimfins::BrimFinSite *site_at(const brimfins::BrimFinPlan &plan, const Vec2d &c, double tol = 1e-3)
+{
+    for (const brimfins::BrimFinSite &s : plan.sites)
+        if ((s.centre - c).norm() < tol)
+            return &s;
+    return nullptr;
+}
+
+size_t sites_near(const brimfins::BrimFinPlan &plan, const Vec2d &c, double tol)
+{
+    return size_t(std::count_if(plan.sites.begin(), plan.sites.end(), [&](const brimfins::BrimFinSite &s) { return (s.centre - c).norm() < tol; }));
+}
+
+} // namespace
+
+TEST_CASE("Brim fins BF-2: Painted makes one fin per Brim Ears point, of the point's radius, and none at the corners", "[SupportMaterial][BrimFins]")
+{
+    // Case 15.
+    const Synth                     s  = block();
+    const brimfins::BrimFinSettings st = painted_settings();
+
+    SECTION("two points on the sides, one too far from the part")
+    {
+        const std::vector<brimfins::BrimFinPoint> pts = { { Vec2d(0., -20.), 5. }, { Vec2d(20., 4.), 8. }, { Vec2d(0., -35.), 6. } };
+        brimfins::BrimFinReport                   rep;
+        const brimfins::BrimFinPlan               plan = brimfins::plan_brim_fins_with_points(s.layers, st, pts, &rep);
+        REQUIRE(plan.sites.size() == 2);
+        CHECK(rep.points == 2);
+        CHECK(rep.points_skipped == 1);
+        CHECK(rep.corners == 0);
+        CHECK(rep.sites == 2);
+        for (const brimfins::BrimFinSite &site : plan.sites)
+            CHECK(nearest_corner_distance(site.centre) > 10.);
+        const brimfins::BrimFinSite *a = site_at(plan, Vec2d(0., -20.));
+        const brimfins::BrimFinSite *b = site_at(plan, Vec2d(20., 4.));
+        REQUIRE(a != nullptr);
+        REQUIRE(b != nullptr);
+        CHECK_THAT(a->radius, WithinAbs(5., 1e-9));
+        CHECK_THAT(b->radius, WithinAbs(8., 1e-9));
+        // One web each, from the outline, square to it and outward.
+        REQUIRE(a->webs.size() == 1);
+        REQUIRE(b->webs.size() == 1);
+        CHECK_THAT((a->webs.front().anchor - Vec2d(0., -20.)).norm(), WithinAbs(0., 1e-6));
+        CHECK_THAT(a->webs.front().dir.y(), WithinAbs(-1., 1e-9));
+        CHECK_THAT(b->webs.front().dir.x(), WithinAbs(1., 1e-9));
+
+        // Sliced: one foot per point, inside the point's disc and off the part; one web on every fin layer.
+        brimfins::BrimFinReport           srep;
+        const std::vector<fins::FinSlice> slices = brimfins::brim_fin_slices(s.layers, st, plan, nullptr, &srep);
+        const ExPolygons                 &foot   = slices.front().body;
+        REQUIRE(foot.size() == 2);
+        CHECK(srep.fins_standing == 2);
+        for (const ExPolygon &e : foot) {
+            const Vec2d c0     = unscaled(e.contour.centroid());
+            const auto *site   = (c0 - a->centre).norm() < (c0 - b->centre).norm() ? a : b;
+            for (const Point &p : e.contour.points)
+                CHECK((unscaled(p) - site->centre).norm() <= site->radius + 0.01);
+        }
+        CHECK(area_mm2(intersection_ex(foot, offset_ex(s.islands.front(), scaled<float>(st.gap - 0.02)))) < 1e-3);
+        const size_t nf = fin_layer_count(slices);
+        CHECK(nf == 10);
+        for (size_t i = 0; i < nf; ++i) {
+            INFO("layer " << i);
+            CHECK(slices[i].tines.size() == 2);
+        }
+    }
+    SECTION("a point's radius is kept to 2-20 mm")
+    {
+        const std::vector<brimfins::BrimFinPoint> pts  = { { Vec2d(0., -20.), 0.5 }, { Vec2d(0., 20.), 50. } };
+        const brimfins::BrimFinPlan               plan = brimfins::plan_brim_fins_with_points(s.layers, st, pts);
+        REQUIRE(plan.sites.size() == 2);
+        REQUIRE(site_at(plan, Vec2d(0., -20.)) != nullptr);
+        REQUIRE(site_at(plan, Vec2d(0., 20.)) != nullptr);
+        CHECK_THAT(site_at(plan, Vec2d(0., -20.))->radius, WithinAbs(brimfins::POINT_RADIUS_MIN, 1e-9));
+        CHECK_THAT(site_at(plan, Vec2d(0., 20.))->radius, WithinAbs(brimfins::POINT_RADIUS_MAX, 1e-9));
+    }
+    SECTION("a point beside the outline is moved onto it; two points on one spot make one fin")
+    {
+        const std::vector<brimfins::BrimFinPoint> pts  = { { Vec2d(3., -21.), 6. }, { Vec2d(3.2, -20.), 4. } };
+        brimfins::BrimFinReport                   rep;
+        const brimfins::BrimFinPlan               plan = brimfins::plan_brim_fins_with_points(s.layers, st, pts, &rep);
+        REQUIRE(plan.sites.size() == 1);
+        CHECK(rep.points == 2);
+        CHECK_THAT(plan.sites.front().centre.y(), WithinAbs(-20., 1e-6));
+        CHECK_THAT(plan.sites.front().radius, WithinAbs(6., 1e-9));
+        CHECK(plan.sites.front().webs.size() == 1);
+    }
+    SECTION("a point at a corner makes that corner's fin, with its flank webs")
+    {
+        const std::vector<brimfins::BrimFinPoint> pts  = { { Vec2d(20.3, 19.6), 5. } };
+        const brimfins::BrimFinPlan               plan = brimfins::plan_brim_fins_with_points(s.layers, st, pts);
+        REQUIRE(plan.sites.size() == 1);
+        CHECK_THAT(nearest_corner_distance(plan.sites.front().centre), WithinAbs(0., 1e-3));
+        CHECK_THAT(plan.sites.front().radius, WithinAbs(5., 1e-9));
+        CHECK(plan.sites.front().webs.size() == 2);
+    }
+    SECTION("off, or no points: nothing")
+    {
+        CHECK(brimfins::plan_brim_fins_with_points(s.layers, st, {}).sites.empty());
+        brimfins::BrimFinSettings off;
+        CHECK(brimfins::plan_brim_fins_with_points(s.layers, off, { { Vec2d(0., -20.), 6. } }).sites.empty());
+    }
+}
+
+TEST_CASE("Brim fins BF-2: Auto adds the points to the corners, and a point on a corner gives one fin", "[SupportMaterial][BrimFins]")
+{
+    // Case 16.
+    const Synth                     s  = block();
+    const brimfins::BrimFinSettings st = auto_settings();
+
+    SECTION("two points at one corner and one on a side")
+    {
+        const std::vector<brimfins::BrimFinPoint> pts = { { Vec2d(20.5, 19.4), 4. }, { Vec2d(19., 20.), 3. }, { Vec2d(0., 20.), 6. } };
+        brimfins::BrimFinReport                   rep;
+        const brimfins::BrimFinPlan               plan = brimfins::plan_brim_fins_with_points(s.layers, st, pts, &rep);
+        REQUIRE(plan.sites.size() == 5);
+        CHECK(rep.corners == 4);
+        CHECK(rep.points == 3);
+        // One fin at the painted corner, the larger point's radius, the corner's two flank webs.
+        CHECK(sites_near(plan, Vec2d(20., 20.), 3.) == 1);
+        const brimfins::BrimFinSite *c = site_at(plan, Vec2d(20., 20.));
+        REQUIRE(c != nullptr);
+        CHECK_THAT(c->radius, WithinAbs(4., 1e-9));
+        CHECK(c->webs.size() == 2);
+        // The other corners keep the automatic radius.
+        for (const Vec2d &k : { Vec2d(-20., 20.), Vec2d(-20., -20.), Vec2d(20., -20.) }) {
+            const brimfins::BrimFinSite *o = site_at(plan, k);
+            REQUIRE(o != nullptr);
+            CHECK_THAT(o->radius, WithinAbs(st.radius, 1e-9));
+        }
+        const brimfins::BrimFinSite *e = site_at(plan, Vec2d(0., 20.));
+        REQUIRE(e != nullptr);
+        CHECK(e->webs.size() == 1);
+
+        const std::vector<fins::FinSlice> slices = brimfins::brim_fin_slices(s.layers, st, plan, nullptr, nullptr);
+        CHECK(slices.front().body.size() == 5);
+        // Flank webs at four corners plus the side's web.
+        CHECK(slices.front().tines.size() == 9);
+    }
+    SECTION("no points: the same plan as BF-1's")
+    {
+        const brimfins::BrimFinPlan a = brimfins::plan_brim_fins(s.layers, st);
+        const brimfins::BrimFinPlan b = brimfins::plan_brim_fins_with_points(s.layers, st, {});
+        REQUIRE(a.sites.size() == b.sites.size());
+        for (size_t i = 0; i < a.sites.size(); ++i) {
+            CHECK((a.sites[i].centre - b.sites[i].centre).norm() == 0.);
+            CHECK(a.sites[i].radius == b.sites[i].radius);
+            CHECK(a.sites[i].webs.size() == b.sites[i].webs.size());
+        }
+    }
+    SECTION("brim_fin_count limits the automatic corners, not the points")
+    {
+        brimfins::BrimFinSettings one = st;
+        one.count                     = 1;
+        const brimfins::BrimFinPlan auto_only = brimfins::plan_brim_fins_with_points(s.layers, one, {});
+        REQUIRE(auto_only.sites.size() == 1);
+        // A point at a corner the count left out.
+        Vec2d other = Vec2d(20., 20.);
+        if ((auto_only.sites.front().centre - other).norm() < 1.)
+            other = Vec2d(-20., -20.);
+        const brimfins::BrimFinPlan plan = brimfins::plan_brim_fins_with_points(s.layers, one, { { other, 4. } });
+        REQUIRE(plan.sites.size() == 2);
+        REQUIRE(site_at(plan, other) != nullptr);
+        CHECK_THAT(site_at(plan, other)->radius, WithinAbs(4., 1e-9));
+    }
+}
+
+namespace {
+
+// slice_block with Brim Ears points, given as (offset from the block's middle, radius), on the bed.
+void slice_block_points(BfPrint &p, const Settings &extra, const std::vector<std::pair<Vec2d, float>> &points, bool process = true)
+{
+    ModelObject *object = p.model.add_object();
+    object->name        = "block";
+    object->add_volume(make_cube(40., 40., 5.));
+    object->add_instance();
+    // As the application loads a model: the single volume's offset goes to the instance. The 3MF loader does that to
+    // every single-volume object on open (bbs_3mf.cpp) and leaves the Brim Ears points where they were, so points set
+    // beside an off-centre volume would move on reload.
+    object->center_around_origin();
+    object->ensure_on_bed();
+    const BoundingBoxf3 bb = object->volumes.front()->mesh().transformed_bounding_box(object->volumes.front()->get_matrix());
+    const Vec3d         c  = bb.center();
+    for (const auto &[off, r] : points)
+        // Just under the bed, as the gizmo leaves them; ears and fins skip points above it.
+        object->brim_points.emplace_back(float(c.x() + off.x()), float(c.y() + off.y()), float(bb.min.z() - 0.01), r);
+    p.config = bf_config(extra, 1);
+    p.print.auto_assign_extruders(object);
+    if (! process)
+        return;
+    p.print.apply(p.model, p.config);
+    p.print.set_status_silent();
+    p.print.process();
+}
+
+const std::vector<std::pair<Vec2d, float>> P2_POINTS = { { Vec2d(20., 20.), 6.f },  { Vec2d(-20., 20.), 6.f }, { Vec2d(-20., -20.), 6.f },
+                                                         { Vec2d(20., -20.), 6.f }, { Vec2d(0., 20.), 6.f },   { Vec2d(0., -20.), 6.f } };
+
+} // namespace
+
+TEST_CASE("Brim fins BF-2: live, the points in the object's frame; Painted brim plus fins prints nothing twice", "[SupportMaterial][BrimFins][slow]")
+{
+    // Case 17.
+    BfPrint p;
+    slice_block_points(p, { { "brim_type", "painted" }, { "brim_fins", "painted" } }, P2_POINTS);
+    // The points land on the first layer's outline.
+    const std::vector<brimfins::BrimFinPoint> pts = brimfins::brim_fin_points_of(p.po());
+    REQUIRE(pts.size() == P2_POINTS.size());
+    for (const brimfins::BrimFinPoint &pt : pts)
+        CHECK(distance_to_contour(p.po().layers().front()->lslices, Point(scaled(pt.pos.x()), scaled(pt.pos.y()))) < 0.01);
+    const ExPolygons foot = foot_on_plate(p);
+    CHECK(foot.size() == 6);
+    // The ears share the fins' spots: no brim inside a foot beyond the line where they meet.
+    const double w = p.print.brim_flow().width();
+    CHECK(intersection_pl(brim_paths(p), offset_ex(foot, -scaled<float>(0.5 * w))).empty());
+
+    SECTION("Auto with the same points: still one fin per corner")
+    {
+        BfPrint q;
+        slice_block_points(q, { { "brim_type", "painted" }, { "brim_fins", "auto" } }, P2_POINTS);
+        CHECK(q.po().brim_fin_foot().size() == 6);
+        CHECK(intersection_pl(brim_paths(q), offset_ex(foot_on_plate(q), -scaled<float>(0.5 * w))).empty());
+    }
+    SECTION("a point lifted off the bed makes neither an ear nor a fin")
+    {
+        BfPrint q;
+        slice_block_points(q, { { "brim_type", "painted" }, { "brim_fins", "painted" } }, { { Vec2d(0., -20.), 6.f } }, false);
+        q.model.objects.front()->brim_points.front().pos.z() += 2.f;
+        q.print.apply(q.model, q.config);
+        q.print.set_status_silent();
+        q.print.process();
+        CHECK(brimfins::brim_fin_points_of(q.po()).empty());
+        CHECK(q.po().brim_fin_foot().empty());
+    }
+}
+
+TEST_CASE("Brim fins BF-2: Brim Ears points with brim fins off are as before", "[SupportMaterial][BrimFins][slow]")
+{
+    // Case 18.
+    SECTION("painted ears: the fin settings change nothing while off")
+    {
+        BfPrint a, b;
+        slice_block_points(a, { { "brim_type", "painted" }, { "brim_fins", "off" } }, P2_POINTS);
+        slice_block_points(b, { { "brim_type", "painted" }, { "brim_fins", "off" }, { "brim_fin_radius", "10" }, { "brim_fin_gap", "0" } }, P2_POINTS);
+        CHECK(a.po().support_layers().empty());
+        CHECK(a.po().brim_fin_foot().empty());
+        CHECK(! brim_paths(a).empty());
+        check_same(signature(a), signature(b));
+    }
+    SECTION("an outer brim: the points change nothing while off")
+    {
+        BfPrint a, b;
+        slice_block_points(a, { { "brim_type", "outer_only" }, { "brim_width", "5" }, { "brim_fins", "off" } }, P2_POINTS);
+        slice_block_points(b, { { "brim_type", "outer_only" }, { "brim_width", "5" }, { "brim_fins", "off" } }, {});
+        CHECK(a.po().support_layers().empty());
+        check_same(signature(a), signature(b));
+    }
+}
+
+TEST_CASE("Brim fins BF-2: the points and the Painted setting survive a 3MF save and reload", "[SupportMaterial][BrimFins][3mf][slow]")
+{
+    BfPrint p;
+    slice_block_points(p, { { "brim_type", "no_brim" }, { "brim_fins", "off" } }, P2_POINTS, false);
+    ModelObject *object = p.model.objects.front();
+    object->config.set_key_value("brim_fins", new ConfigOptionEnum<BrimFinsMode>(bfmPainted));
+    p.print.apply(p.model, p.config);
+    p.print.set_status_silent();
+    p.print.process();
+    const ExPolygons foot_before = p.po().brim_fin_foot();
+    REQUIRE(foot_before.size() == 6);
+
+    const boost::filesystem::path tmp_root = boost::filesystem::temp_directory_path() /
+        ("snorca_tests_brimfins2_" + std::to_string(get_current_pid()));
+    boost::filesystem::create_directories(tmp_root);
+    Slic3r::set_temporary_dir(tmp_root.string());
+    const std::string path = (tmp_root / "brim_fins_painted.3mf").string();
+
+    PlateData *plate   = new PlateData();
+    plate->plate_index = 0;
+    plate->objects_and_instances.emplace_back(0, 0);
+    StoreParams sp;
+    sp.path            = path.c_str();
+    sp.model           = &p.model;
+    sp.config          = &p.config;
+    sp.plate_data_list = { plate };
+    sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    const bool stored  = store_bbs_3mf(sp);
+    delete plate;
+    REQUIRE(stored);
+
+    Model                     loaded_model;
+    DynamicPrintConfig        loaded_config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::EnableSilent };
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     presets;
+    bool                      is_bbl_3mf = false;
+    Semver                    version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &loaded_config, &ctxt, &loaded_model, &plates, &presets, &is_bbl_3mf, &version, nullptr,
+                                     LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::Silence);
+    REQUIRE(loaded);
+    REQUIRE(loaded_model.objects.size() == 1);
+    const ModelObject *back = loaded_model.objects.front();
+
+    SECTION("the points come back with their radius")
+    {
+        REQUIRE(back->brim_points.size() == object->brim_points.size());
+        for (size_t i = 0; i < back->brim_points.size(); ++i) {
+            INFO("point " << i);
+            for (int k = 0; k < 3; ++k)
+                CHECK_THAT(double(back->brim_points[i].pos(k)), WithinAbs(double(object->brim_points[i].pos(k)), 1e-5));
+            CHECK_THAT(double(back->brim_points[i].head_front_radius), WithinAbs(double(object->brim_points[i].head_front_radius), 1e-5));
+        }
+    }
+    SECTION("the object's brim fins setting comes back as Painted")
+    {
+        const ConfigOption *opt = back->config.option("brim_fins");
+        REQUIRE(opt != nullptr);
+        CHECK(opt->getInt() == int(bfmPainted));
+    }
+    SECTION("re-slicing the reloaded project gives the same fins")
+    {
+        DynamicPrintConfig reslice = p.config;
+        reslice.apply(loaded_config, true);
+        Print print;
+        print.apply(loaded_model, reslice);
+        print.set_status_silent();
+        print.process();
+        const ExPolygons foot_after = print.objects().front()->brim_fin_foot();
+        REQUIRE(foot_after.size() == foot_before.size());
+        CHECK_THAT(area_mm2(foot_after), WithinAbs(area_mm2(foot_before), 1e-3));
+    }
+
+    release_PlateData_list(plates);
+    for (Preset *pr : presets)
+        delete pr;
+    boost::filesystem::remove(path);
 }

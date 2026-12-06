@@ -42,6 +42,22 @@ Bambu-signed DLL anywhere outside `cameratools\` still fails. The workflow's two
 CPack staging check and the release publisher all pass the switch. Why they ship at all, and the
 macOS side, is in `docs/superpowers/specs/2026-10-11-bambu-camera-module.md`.
 
+**Python plugin runtime (packages built with `EDGE_PYTHON_PLUGINS=ON` only; release builds are OFF).**
+Such a package adds about 30 PE files, all picked up by the same scan with no list to keep:
+`edge-plugin-host.exe` and `python312.dll` in the install folder, `python\python.exe`,
+`python\pythonw.exe`, `python\python312.dll`, the `python\DLLs\*.pyd` modules and `sqlite3.dll`
+(built unsigned, so `windows_sign.ps1` signs them), and `resources\tools\uv\uv.exe` (unsigned
+upstream, signed by us). `python\vcruntime140*.dll` carry Microsoft's embedded signature. Three
+files keep the Python Software Foundation's own signature: `python\DLLs\libcrypto-3.dll`,
+`libssl-3.dll` and `libffi-8.dll`. `windows_verify_signatures.ps1 -AllowPythonRuntimeFiles` accepts
+that signer (CN "Python Software Foundation") for those three paths only, reported as `OK-3P`, the
+same rules as the Bambu preset. The workflow's two verify steps and the CPack staging check pass it;
+a tree without a `python\` folder is unaffected. **The release publisher (outside this repository)
+must pass it too before it publishes an ON package**, or its unsigned-PE check aborts on those three
+files. The app refuses to start an unsigned `edge-plugin-host.exe` when `EdgeSlicer.exe` is signed
+(`helper_signature_policy_allows`), so a partly signed ON package runs no plugins rather than
+running them from an unsigned helper. Details: `docs/plugins/packaging.md`.
+
 Not signed unless the owner opts in: `FlashNetwork.dll`. Its redistribution terms
 (`docs/superpowers/specs/2026-09-11-flashforge-lan-ship.md`) have not been checked for byte changes.
 Set the variable `EDGESLICER_SIGN_FLASHNETWORK` to `1` to sign it; until then it ships unsigned and

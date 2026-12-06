@@ -24,6 +24,24 @@ double fin_bake_gap(FinBakePlacement placement, double sliced_gap)
     return placement == FinBakePlacement::PartOfObject ? std::max(gap, FIN_BAKE_PART_MIN_GAP) : gap;
 }
 
+brimfins::BrimFinSettings brim_fin_bake_settings(const brimfins::BrimFinSettings &sliced, FinBakePlacement placement)
+{
+    brimfins::BrimFinSettings s = sliced;
+    if (placement != FinBakePlacement::PartOfObject)
+        return s;
+    // Parts of one object are unioned layer by layer and slice closing welds anything closer than about 0.1 mm, so
+    // a gap the bake keeps must be FIN_BAKE_PART_MIN_GAP at least. An attached fin (gap 0) is meant to be one with
+    // the part and stays 0.
+    if (s.gap > EPSILON)
+        s.gap = std::max(s.gap, FIN_BAKE_PART_MIN_GAP);
+    if (s.web_gap > EPSILON)
+        s.web_gap = std::max(s.web_gap, FIN_BAKE_PART_MIN_GAP);
+    else
+        // Touching: run into the part, so the volumes overlap and fuse instead of meeting on a zero-width seam.
+        s.web_penetration = std::max(s.web_penetration, BRIM_FIN_BAKE_WEB_OVERLAP);
+    return s;
+}
+
 double fin_bake_tine_width(FinBakeTines tines, double line_width)
 {
     return tines == FinBakeTines::Wide ? FIN_BAKE_WIDE_TINE_LINES * line_width : line_width;
@@ -77,10 +95,12 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
         return res;
     }
     const fins::FinSettings st = fins::settings_of(object);
-    res.fins_on  = st.painted_fins();
-    res.walls_on = PrintObject::has_fin_walls(cfg);
-    if (! res.fins_on && ! res.walls_on) {
-        res.error = "support fins and fin walls are off for this object";
+    res.fins_on      = st.painted_fins();
+    res.walls_on     = PrintObject::has_fin_walls(cfg);
+    res.brim_fins_on = PrintObject::has_brim_fins(cfg);
+    res.brim_type    = cfg.brim_type.value;
+    if (! res.fins_on && ! res.walls_on && ! res.brim_fins_on) {
+        res.error = "support fins, fin walls and brim fins are off for this object";
         return res;
     }
 
@@ -171,13 +191,52 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
             res.wall_tines += s.tines.size();
     }
 
-    if (res.plan.fins.empty() && res.walls.empty()) {
-        if (! res.walls_on)
+    // The brim fins (design_brim_upgrades.md 2.9): planned with the slice's settings, sliced with the bake's, from the
+    // one geometry source the live brim fins print from. They keep out of what the live ones keep out of, except
+    // the other support: support generated after the bake keeps its distance from model geometry, as for the fins.
+    // The support fins and fin walls baked with them are in their way, as live.
+    // Planned through plan_brim_fins_of, as generate_brim_fins does, so the Brim Ears points (Painted / Auto) bake
+    // exactly where they print.
+    bool brim_any = false;
+    if (res.brim_fins_on) {
+        res.brim_sliced_settings = brimfins::settings_of(object);
+        res.brim_settings        = brim_fin_bake_settings(res.brim_sliced_settings, options.placement);
+        res.brim_plan            = brimfins::plan_brim_fins_of(object, layers, res.brim_sliced_settings, &res.brim_report);
+        if (! res.brim_plan.sites.empty()) {
+            std::vector<ExPolygons> brim_obstacles(n);
+            for (size_t i = 0; i < n; ++i) {
+                ExPolygons o;
+                if (i < obstacles.size())
+                    expolygons_append(o, obstacles[i]);
+                if (i < blockers.size())
+                    expolygons_append(o, blockers[i]);
+                const fins::FinSlice &f = res.slices[i];
+                expolygons_append(o, f.body);
+                expolygons_append(o, f.tine_areas);
+                expolygons_append(o, f.tip_areas);
+                if (! o.empty())
+                    brim_obstacles[i] = union_ex(o);
+            }
+            res.brim_slices = brimfins::brim_fin_slices(layers, res.brim_settings, res.brim_plan, &brim_obstacles, &res.brim_report);
+            res.brim_slices.resize(n);
+            for (const fins::FinSlice &s : res.brim_slices) {
+                res.brim_webs += s.tines.size();
+                brim_any = brim_any || ! s.body.empty();
+            }
+            append_fin_bake_slices(res.slices, std::vector<fins::FinSlice>(res.brim_slices));
+        }
+    }
+
+    if (res.plan.fins.empty() && res.walls.empty() && ! brim_any) {
+        if (res.brim_fins_on && ! res.fins_on && ! res.walls_on)
+            res.error = res.brim_plan.sites.empty() ? "no brim fin fits this object with its settings (no corner sharp enough)" :
+                                                      "every brim fin was left out (support blockers, or no room beside the part)";
+        else if (! res.walls_on && ! res.brim_fins_on)
             res.error = res.report.painted_without_paint ? "no fin spots are painted on this object" : "no fin fits this object with its settings";
-        else if (! res.fins_on)
+        else if (! res.fins_on && ! res.brim_fins_on)
             res.error = "no fin wall fits this object's overhangs with its settings";
         else
-            res.error = "no fin or fin wall fits this object with its settings";
+            res.error = "no fin, fin wall or brim fin fits this object with its settings";
         return res;
     }
 
@@ -203,6 +262,8 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
         if (! res.bands[i].sections.empty())
             res.fin_top = std::max(res.fin_top, res.bands[i].top_z);
     }
+    // The brim fins' webs are counted on their own.
+    res.tines -= std::min(res.tines, res.brim_webs);
     if (res.fin_top <= 0.)
         res.error = res.walls.empty() ? "every fin was removed (support blockers, or no room beside the part)" :
                                         "every fin and fin wall was removed (support blockers, or no room beside or under the part)";
@@ -276,12 +337,24 @@ FinBakeResult bake_fins(const PrintObject &object, const FinBakeOptions &options
         its_transform(res.mesh, object.trafo_centered().inverse(), true);
 
     BOOST_LOG_TRIVIAL(info) << "Fin bake: " << res.plan.fins.size() << " fins, " << res.walls.size() << " fin walls ("
+                            << res.brim_report.fins_standing << " brim fins with " << res.brim_webs << " web beads, "
                             << res.wall_report.windows << " windows), " << res.tines << " tines (" << res.wall_tines << " on walls), "
                             << res.mesh_report.prisms << " prisms, " << res.mesh_report.triangles << " triangles, "
                             << (res.mesh_report.unioned ? "unioned" : "overlapping prisms") << ", "
                             << (res.mesh_report.closed ? "closed" : "NOT closed") << ", gap " << res.gap << " mm, tine width "
                             << res.tine_width << " mm";
     return res;
+}
+
+const char *fin_bake_part_name(const FinBakeResult &result)
+{
+    return result.brim_fins_on && result.plan.fins.empty() && result.walls.empty() ? BRIM_FIN_BAKE_PART_NAME : FIN_BAKE_PART_NAME;
+}
+
+bool has_baked_brim_fins(const ModelObject &object)
+{
+    return std::any_of(object.volumes.begin(), object.volumes.end(),
+                       [](const ModelVolume *v) { return v != nullptr && v->is_model_part() && v->name == BRIM_FIN_BAKE_PART_NAME; });
 }
 
 std::string fin_bake_object_name(const ModelObject &source)
@@ -313,6 +386,7 @@ ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResu
         obj->config.set_key_value("support_fins", new ConfigOptionEnum<SupportFinsMode>(sfmOff));
         obj->config.set_key_value("support_fin_walls", new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
         obj->config.set_key_value("stabilizer_supports", new ConfigOptionEnum<StabilizerMode>(smOff));
+        obj->config.set_key_value("brim_fins", new ConfigOptionEnum<BrimFinsMode>(bfmOff));
         // The tines are one layer of the source: slice the fins at the same height.
         if (result.layer_height > 0.)
             obj->config.set_key_value("layer_height", new ConfigOptionFloat(result.layer_height));
@@ -335,7 +409,7 @@ ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResu
         // No settings of its own: the fins share the object's region, so the tines are one with the part's
         // perimeters (a part with its own walls, infill or filament would be a region of its own).
         ModelVolume *vol = source.add_volume(TriangleMesh(result.mesh), ModelVolumeType::MODEL_PART);
-        vol->name        = FIN_BAKE_PART_NAME;
+        vol->name        = fin_bake_part_name(result);
         source.invalidate_bounding_box();
         target = &source;
     }
@@ -346,6 +420,11 @@ ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResu
         source.config.set_key_value("support_fins", new ConfigOptionEnum<SupportFinsMode>(sfmOff));
     if (result.walls_on)
         source.config.set_key_value("support_fin_walls", new ConfigOptionEnum<SupportFinWallsMode>(sfwOff));
+    if (result.brim_fins_on)
+        source.config.set_key_value("brim_fins", new ConfigOptionEnum<BrimFinsMode>(bfmOff));
+    // The baked brim fins are model geometry: ears would be planned round their feet and corners (design 2.9).
+    if (options.brim_ears_off && result.brim_fins_on && is_brim_ears_type(result.brim_type))
+        source.config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btNoBrim));
     return target;
 }
 

@@ -743,3 +743,112 @@ TEST_CASE("UI bridge: lifecycle events a page click causes wait until the clicks
     manager.unload_plugin("UiClick_Listen");
     manager.unload_plugin("UiClick_Log");
 }
+
+#ifdef _WIN32
+namespace {
+// Packaging re-check (docs/plugins/packaging.md): the same denials as the probes above, but through
+// raw CreateFileW calls (ctypes), so EdgeSlicer's Python audit layer is not the one answering: what
+// is checked here is the AppContainer itself. The test passes each target path in targets.txt.
+std::string os_probe_plugin_source()
+{
+    return R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "OS Probe"
+# type = "script"
+# ///
+import os, sys, ctypes, orca
+from ctypes import wintypes
+
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.CreateFileW.restype = wintypes.HANDLE
+k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+k32.CloseHandle.argtypes = [wintypes.HANDLE]
+k32.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+INVALID = ctypes.c_void_p(-1).value
+
+def raw(path, write):
+    if write:   # GENERIC_WRITE|DELETE, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE
+        h = k32.CreateFileW(path, 0x40000000 | 0x00010000, 0, None, 2, 0x04000000, None)
+    else:       # GENERIC_READ, OPEN_EXISTING
+        h = k32.CreateFileW(path, 0x80000000, 1, None, 3, 0x80, None)
+    if h is None or h == INVALID:
+        return "err%d" % ctypes.get_last_error()
+    k32.CloseHandle(h)
+    return "ok"
+
+class Probe(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "OsProbe"
+    def execute(self):
+        buf = ctypes.create_unicode_buffer(1024)
+        k32.GetModuleFileNameW(None, buf, 1024)
+        out = ["exe=" + buf.value, "prefix=" + sys.prefix]
+        with open(os.path.join(orca.host.plugin.storage(), "targets.txt"), encoding="utf-8") as f:
+            for line in f.read().splitlines():
+                name, mode, path = line.split("\t")
+                out.append("%s=%s" % (name, raw(path, mode == "w")))
+        return orca.ExecutionResult.success("|".join(s.replace("|", "/") for s in out))
+
+@orca.plugin
+class Pkg(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Probe)
+)PY";
+}
+} // namespace
+
+TEST_CASE("Packaging: the AppContainer itself denies install-tree writes, peer storage and the data folder",
+          "[PluginUiBridge][PluginIpc][Python][spawn][sandbox_e2e][packaging]")
+{
+    if (!plugin_ipc::helper_exists())
+        SKIP("edge-plugin-host is not next to the test binary");
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    HelperImport  helper_import;
+    ScopedDataDir data_dir_guard("plugin-os-probe");
+    write_plugin(data_dir_guard, "OsProbe_A", os_probe_plugin_source());
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "OsProbe_A", error));
+
+    const fs::path helper_dir  = plugin_ipc::helper_path().parent_path();
+    const fs::path python_home = PythonInterpreter::bundled_python_home();
+    const fs::path own         = manager.get_storage_dir("OsProbe_A");
+    const fs::path peer_dir    = data_dir_guard.plugins_dir() / "plugin_data" / "OsProbe_Peer";
+    fs::create_directories(peer_dir);
+    fs::create_directories(own);
+    std::ofstream((peer_dir / "peer_secret.txt").string()) << "peer";
+    std::ofstream((data_dir_guard.dir / "secret_probe.txt").string()) << "secret";
+    {
+        std::ofstream targets((own / "targets.txt").string(), std::ios::binary);
+        auto add = [&](const char* name, const char* mode, const fs::path& p) { targets << name << '\t' << mode << '\t' << p.string() << '\n'; };
+        add("own_write", "w", own / "own_probe.tmp");
+        add("py_read", "r", python_home / "Lib" / "json" / "__init__.py");
+        add("py_write", "w", python_home / "Lib" / "edge_os_probe.tmp");
+        add("dll_write", "w", python_home / "DLLs" / "edge_os_probe.tmp");
+        add("root_write", "w", helper_dir / "edge_os_probe.tmp");
+        add("peer_read", "r", peer_dir / "peer_secret.txt");
+        add("data_read", "r", data_dir_guard.dir / "secret_probe.txt");
+    }
+    const ScriptCompletion c = run_probe(manager, "OsProbe_A", "OsProbe");
+    BOOST_LOG_TRIVIAL(warning) << "packaging os probe: helper_dir=" << helper_dir.string() << " python_home=" << python_home.string()
+                               << " error=[" << c.error << "] message=[" << c.result.message << "]";
+    const std::string m = c.result.message;
+    INFO("message: " << m << " error: " << c.error);
+    REQUIRE_FALSE(field(m, "exe").empty());
+    CHECK(field(m, "own_write") == "ok");
+    CHECK(field(m, "py_read") == "ok");
+    CHECK(field(m, "py_write") == "err5");   // ERROR_ACCESS_DENIED from the OS
+    CHECK(field(m, "dll_write") == "err5");
+    CHECK(field(m, "root_write") == "err5");
+    CHECK(field(m, "peer_read") == "err5");
+    CHECK(field(m, "data_read") == "err5");
+    manager.unload_plugin("OsProbe_A");
+}
+#endif

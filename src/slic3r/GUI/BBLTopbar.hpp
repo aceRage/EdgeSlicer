@@ -65,6 +65,9 @@ public:
     void SetAccountWarning(bool warn, const wxString& tooltip);
 
 private:
+    // Keeps the topbar's fixed ids away from menu items made with wxNewId() (see BBLTopbar.cpp).
+    void guard_fixed_ids();
+
     wxFrame* m_frame;
     wxAuiToolBarItem* m_file_menu_item;
     wxAuiToolBarItem* m_dropdown_menu_item;

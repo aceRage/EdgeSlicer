@@ -506,10 +506,12 @@ static const t_config_enum_values s_keys_map_SupportAnchorsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorsMode)
 
-// Brim fins (Support/BrimFins.hpp): Auto (a fin at every sharp corner of the first layer). BF-2 appends "painted".
+// Brim fins (Support/BrimFins.hpp): Auto (every sharp corner of the first layer, plus the Brim Ears points), Painted (the
+// Brim Ears points only).
 static const t_config_enum_values s_keys_map_BrimFinsMode = {
-    { "off",  bfmOff  },
-    { "auto", bfmAuto }
+    { "off",     bfmOff     },
+    { "auto",    bfmAuto    },
+    { "painted", bfmPainted }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinsMode)
 
@@ -2471,20 +2473,25 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Low cone-shaped wedges standing on the build plate at the part's corners, where warping starts, "
                      "joined to the part by thin vertical webs that are easy to break off. They work with any brim type "
                      "or with no brim: a brim stops at a fin's foot, so nothing prints twice.\n"
-                     "Auto: a fin at every sharp corner of the first layer.\n"
+                     "Auto: a fin at every sharp corner of the first layer, plus one at every point placed with the "
+                     "Brim Ears tool.\n"
+                     "Painted: a fin only at the points placed with the Brim Ears tool, each the size of its point.\n"
                      "Brim fins print as support, in the support filament. Arrange does not leave room for them.");
     def->enum_keys_map = &ConfigOptionEnum<BrimFinsMode>::get_enum_values();
     def->enum_values.push_back("off");
     def->enum_values.push_back("auto");
+    def->enum_values.push_back("painted");
     def->enum_labels.push_back(L("Off"));
     def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Painted"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<BrimFinsMode>(bfmOff));
 
     def = this->add("brim_fin_radius", coFloat);
     def->label = L("Brim fin radius");
     def->category = L("Support");
-    def->tooltip = L("Radius of a brim fin's foot on the build plate, measured from the corner.");
+    def->tooltip = L("Radius of an automatic brim fin's foot on the build plate, measured from the corner. A fin at a "
+                     "Brim Ears point takes the point's own radius (2 to 20 mm).");
     def->sidetext = L("mm");
     def->min = 2.;
     def->max = 20.;
@@ -15263,6 +15270,14 @@ CLITransformConfigDef::CLITransformConfigDef()
     def->label = L("Convert Unit");
     def->tooltip = L("Convert the units of model.");
     def->set_default_value(new ConfigOptionBool(false));
+
+    // EdgeSlicer: the GUI's "Bake fins..." from the command line (tests/design_brim_upgrades.md BF-3).
+    def = this->add("bake_fins", coString);
+    def->label = "Bake fins";
+    def->tooltip = "Bake the support fins, fin walls and brim fins of every object that has them on into the model, as a part "
+                   "of the object (wide tines and webs), and switch the live settings off. Only `part` is supported.";
+    def->cli_params = "part";
+    def->set_default_value(new ConfigOptionString("part"));
 
     def = this->add("orient", coInt);
     def->label = L("Orient Options");

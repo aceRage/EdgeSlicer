@@ -53,6 +53,18 @@ void msw_rescale_menu(wxMenu* menu)
 #endif /* __WXMSW__ */
 #endif /* no __WXGTK__ */
 
+// wxNewId() for menu items made with wxID_ANY. The counter only grows (context menus are rebuilt on
+// every right-click) and every item binds an update-UI handler on its parent for good, so a long
+// session's ids run into fixed ids used elsewhere (the topbar's 3100..3201, see BBLTopbar.cpp).
+// Log every 500 ids so a log shows how far a session got.
+static wxWindowID new_menu_item_id()
+{
+    const wxWindowID id = wxNewId();
+    if (id % 500 == 0)
+        BOOST_LOG_TRIVIAL(info) << "Menu ids: wxNewId reached " << id;
+    return id;
+}
+
 void enable_menu_item(wxUpdateUIEvent& evt, std::function<bool()> const cb_condition, wxMenuItem* item, wxWindow* win)
 {
     const bool enable = cb_condition();
@@ -74,7 +86,7 @@ wxMenuItem* append_menu_item(wxMenu* menu, int id, const wxString& string, const
     std::function<bool()> const cb_condition, wxWindow* parent, int insert_pos/* = wxNOT_FOUND*/)
 {
     if (id == wxID_ANY)
-        id = wxNewId();
+        id = new_menu_item_id();
 
     auto *item = new wxMenuItem(menu, id, string, description);
     if (icon.IsOk()) {
@@ -105,7 +117,7 @@ wxMenuItem* append_menu_item(wxMenu* menu, int id, const wxString& string, const
     std::function<bool()> const cb_condition, wxWindow* parent, int insert_pos/* = wxNOT_FOUND*/)
 {
     if (id == wxID_ANY)
-        id = wxNewId();
+        id = new_menu_item_id();
 
     const wxBitmap& bmp = !icon.empty() ? create_menu_bitmap(icon) : wxNullBitmap;   // FIXME: pass window ptr
 //#ifdef __WXMSW__
@@ -121,7 +133,7 @@ wxMenuItem* append_submenu(wxMenu* menu, wxMenu* sub_menu, int id, const wxStrin
     std::function<bool()> const cb_condition, wxWindow* parent)
 {
     if (id == wxID_ANY)
-        id = wxNewId();
+        id = new_menu_item_id();
 
     wxMenuItem* item = new wxMenuItem(menu, id, string, description, wxITEM_NORMAL, sub_menu);
     if (!icon.empty()) {
@@ -146,7 +158,7 @@ wxMenuItem* append_menu_radio_item(wxMenu* menu, int id, const wxString& string,
     std::function<void(wxCommandEvent& event)> cb, wxEvtHandler* event_handler)
 {
     if (id == wxID_ANY)
-        id = wxNewId();
+        id = new_menu_item_id();
 
     wxMenuItem* item = menu->AppendRadioItem(id, string, description);
 
@@ -165,7 +177,7 @@ wxMenuItem* append_menu_check_item(wxMenu* menu, int id, const wxString& string,
     std::function<bool()> const enable_condition, std::function<bool()> const check_condition, wxWindow* parent)
 {
     if (id == wxID_ANY)
-        id = wxNewId();
+        id = new_menu_item_id();
 
     wxMenuItem* item = menu->AppendCheckItem(id, string, description);
 
