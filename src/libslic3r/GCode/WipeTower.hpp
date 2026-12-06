@@ -235,6 +235,14 @@ public:
         float side_scrape_z_low                 = 0.f; // lowest scrape Z in the planned layer frame
         float side_scrape_depth                 = 0.f; // requested descent below the tower top
         float side_scrape_min_height_above_base = 0.f; // keep this far above the tower's first layer
+        // Edge (nozzle-change run-in): after a physical nozzle change the head comes down outside the wall at
+        // run_in_start, restores the retracted filament there and runs into the purge start run_in_end extruding
+        // run_in_e mm of filament (GCode::append_tcr writes it; with the side scrape the tower text ends the scrape
+        // at run_in_start and [wipe_tower_deretract_gcode] carries the run-in). Rotated tower frame, like start_pos.
+        bool  entry_run_in = false;
+        Vec2f run_in_start = Vec2f::Zero();
+        Vec2f run_in_end   = Vec2f::Zero();
+        float run_in_e     = 0.f;
 
 		// Sum the total length of the extrusion.
 		float total_extrusion_length_in_plane() {
@@ -921,6 +929,9 @@ private:
             bool  is_interface = false;
             bool  run_in    = false;
             Vec2f start_point = Vec2f::Zero();
+            // Edge (R2-1): the purge's start corner, wall-gap notch and row direction (0-3, the old layer % 4 table),
+            // set by plan_entry_phases() when merged slabs are active; -1: layer % 4, as before.
+            int   entry_phase = -1;
             // Bambu Studio 2.9.1: the ramming before a nozzle change, part of required_depth.
             NozzleChangePlan nozzle_change;
             float nozzle_change_length = 0.f; // mm of ramming path
@@ -1029,6 +1040,23 @@ private:
     void  plan_merged_block_fill();
     void  plan_merged_outer_wall();
     void  audit_merged_slabs() const;
+    // Edge (R2-1): on merged slabs a coarse nozzle returns every N base layers, so layer % 4 can pin its purge start
+    // and wall notch to one corner (N = 4: every return). Turn them per slab visit of each block instead.
+    void  plan_entry_phases();
+    // The corner table index of the tool change being generated: its planned phase, else layer % 4.
+    int   entry_phase() const { return m_cur_entry_phase >= 0 ? m_cur_entry_phase : int(m_cur_layer_id % 4); }
+    int   m_cur_entry_phase = -1;
+    // Edge (nozzle-change run-in): a change of physical nozzle (another extruder, or another rack nozzle).
+    bool  physical_nozzle_change(const WipeTowerInfo::ToolChange *planned, size_t old_tool, size_t new_tool) const;
+    // The run-in start for a purge starting at `start` (writer frame), outwards across the side wall the start sits
+    // on; false when there is no room (reserve, bed, ribs) for at least WT_RUN_IN_MIN.
+    bool  entry_run_in_start(const Vec2f &start, float length, Vec2f &out) const;
+    bool  m_entry_run_in         = false;
+    // wipe_tower_stagger_toolchange_start: plan_entry_phases() also without merged slabs.
+    bool  m_stagger_entry        = false;
+    float m_entry_run_in_reserve = 0.f; // room outside the wall's centre line the tower keeps free, without the brim
+    // R2-1b: with a planned phase each left/right wall takes its scrape points in turn (index: positive side).
+    unsigned int m_side_scrape_wall_seq[2] = { 0, 0 };
     void  merged_finish_block(const WipeTowerInfo &layer, WipeTowerBlock &block, int wall_idx, std::vector<ToolChangeResult> &layer_result,
                               ToolChangeResult &finish_layer_tcr);
     bool  plan_band_merge_ladder(const std::vector<int> &printed, int first_step, int last_step, double bottom_z,
@@ -1048,6 +1076,19 @@ public:
     bool  test_wall_reserved(size_t layer) const { return layer < m_wall_reserved.size() && m_wall_reserved[layer] != 0; }
     size_t test_plan_size() const { return m_plan.size(); }
     float test_plan_z(size_t layer) const { return layer < m_plan.size() ? m_plan[layer].z : 0.f; }
+    // R2-1, for the tests: the planned changes of a layer as (new tool, entry phase, wall-gap point, tower-local).
+    struct TestPlannedEntry { int new_tool; int entry_phase; Vec2f start_point; };
+    std::vector<TestPlannedEntry> test_planned_entries(size_t layer) const
+    {
+        std::vector<TestPlannedEntry> out;
+        if (layer < m_plan.size())
+            for (const WipeTowerInfo::ToolChange &tc : m_plan[layer].tool_changes)
+                out.push_back({ int(tc.new_tool), tc.entry_phase, tc.start_point });
+        return out;
+    }
+    // The writer frame of a layer: its y shift and the rib offset (a start point is the plan point plus both).
+    float test_layer_y_shift(size_t layer) const { const std::vector<float> s = layer_y_shifts(); return layer < s.size() ? s[layer] : 0.f; }
+    Vec2f test_rib_offset() const { return m_rib_offset; }
 private:
 
     // Tower interface: marks the interface tool changes and sizes the run-in reserve.

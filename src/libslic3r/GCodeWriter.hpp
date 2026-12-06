@@ -173,6 +173,10 @@ public:
     std::string unretract(double extra = 0., double speed = 0.);
     std::string lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
     std::string unlift();
+    // Edge (nozzle-change run-in): unlift() and unretract(extra) as one move, so the filament is restored while
+    // the nozzle comes down; the feedrate keeps the Z part within its limit and the E part within `speed` (mm/s, 0:
+    // the deretraction speed). With firmware retraction, or nothing to unlift, the two moves as before.
+    std::string unlift_and_unretract(double extra = 0., double speed = 0.);
     const Vec3d& get_position() const { return m_pos; }
     Vec3d&       get_position() { return m_pos; }
     void        set_position(const Vec3d& in) { m_pos = in; m_has_deferred_z = false; }

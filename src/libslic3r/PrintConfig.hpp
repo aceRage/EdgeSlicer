@@ -1260,6 +1260,13 @@ enum TowerInterfaceTrigger {
     titMaterialFamilyChange,  // the material families differ (PLA and PLA-CF are one family)
 };
 
+// Edge (design_h2d_ooze_cooldown.md Rev 2): the tool changes wipe_tower_interface_run_in ("Run in from outside the
+// tower") acts on. trtInterface is the behaviour from before the option had a trigger of its own.
+enum TowerRunInTrigger {
+    trtInterface = 0,  // the tower interfaces (wipe_tower_interface_trigger); off while enable_tower_interface_features is on
+    trtNozzleChange,   // every change to another physical nozzle (Type 1 tower); also with enable_tower_interface_features
+};
+
 static std::string bed_type_to_gcode_string(const BedType type)
 {
     std::string type_str;
@@ -1399,6 +1406,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AuthorizationType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SideScrapeFace)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TowerInterfaceTrigger)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TowerRunInTrigger)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FineDetailLevel)
 // Snapmaker: flow-variant
@@ -3187,6 +3195,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_interface_run_in))
     ((ConfigOptionBool,               wipe_tower_interface_extra_prime))
     ((ConfigOptionEnum<TowerInterfaceTrigger>, wipe_tower_interface_trigger))
+    ((ConfigOptionEnum<TowerRunInTrigger>, wipe_tower_run_in_trigger))
     // Bambu Studio 2.9.1's switch for its tower interface features on contact layers: the Type 1 tower
     // (WipeTower) and change_filament_gcode (is_prime_tower_interface) read it. The options above stay
     // off on that tower while it is on; WipeTower2 ignores it.
