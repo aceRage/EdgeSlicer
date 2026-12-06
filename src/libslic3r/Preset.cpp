@@ -2841,7 +2841,21 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
             if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
                 // A key the project does not hold carries the default preset's value: it always follows the parent.
                 // So does a value the app composed into the project file rather than took from this preset.
-                const bool held = (held_keys != nullptr ? held_keys->count(opt) != 0 : combined_config.has(opt)) &&
+                // And a list that differs from the parent's only in its length: the entries the project holds agree,
+                // the layout does not (a filament slot split out of a project, per-variant lists). A layout the loader
+                // rebuilds is not a value anybody set.
+                bool layout_only = false;
+                if (opt_src->is_vector()) {
+                    const auto *vec_src = static_cast<const ConfigOptionVectorBase *>(opt_src);
+                    const auto *vec_dst = static_cast<const ConfigOptionVectorBase *>(opt_dst);
+                    if (vec_src->size() != vec_dst->size()) {
+                        const std::vector<std::string> a = vec_src->vserialize();
+                        const std::vector<std::string> b = vec_dst->vserialize();
+                        const size_t                   n = std::min(a.size(), b.size());
+                        layout_only = std::equal(a.begin(), a.begin() + n, b.begin());
+                    }
+                }
+                const bool held = (held_keys != nullptr ? held_keys->count(opt) != 0 : combined_config.has(opt)) && !layout_only &&
                                   !(reset_policy != nullptr && reset_policy->follow_parent_keys != nullptr &&
                                     reset_policy->follow_parent_keys->count(opt) != 0);
                 if (held && keep)

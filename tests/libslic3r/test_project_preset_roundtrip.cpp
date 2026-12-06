@@ -974,8 +974,12 @@ TEST_CASE("H2D script project: the prime tower and filament values are reported,
         plain.erase("profile_vendor_versions");
         auto loader = h2d_loader();
         loader->load_config_model("plain.3mf", std::move(plain));
-        for (const PresetBundle::ProjectValueReset &reset : loader->project_value_resets())
-            UNSCOPED_INFO(reset.preset_name << ": " << boost::algorithm::join(reset.keys, ", "));
+        for (const PresetBundle::ProjectValueReset &reset : loader->project_value_resets()) {
+            UNSCOPED_INFO(reset.preset_name << " slot " << reset.filament_slot << ": " << boost::algorithm::join(reset.keys, ", "));
+            for (size_t i = 0; i < reset.keys.size() && i < 4; ++i)
+                UNSCOPED_INFO("  " << reset.keys[i] << " project " << project.opt_serialize(reset.keys[i]) << " now "
+                                   << (reset.filament_slot >= 0 ? slot_config(*loader, size_t(reset.filament_slot)).opt_serialize(reset.keys[i]) : std::string()));
+        }
         CHECK(loader->project_value_resets().empty());
     }
 
@@ -1068,6 +1072,8 @@ TEST_CASE("An unedited mixed-nozzle project loads the same with and without its 
         CHECK(a.is_dirty == b.is_dirty);
         const t_config_option_keys diff = a.config.diff(b.config);
         INFO("differs in " << boost::algorithm::join(diff, ", "));
+        for (size_t i = 0; i < diff.size() && i < 6; ++i)
+            UNSCOPED_INFO(diff[i] << ": " << a.config.opt_serialize(diff[i]) << " / " << b.config.opt_serialize(diff[i]));
         CHECK(diff.empty());
     };
     same(with->prints.get_edited_preset(), without->prints.get_edited_preset(), "process");
