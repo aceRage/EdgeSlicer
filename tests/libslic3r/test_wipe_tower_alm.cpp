@@ -659,10 +659,13 @@ TEST_CASE("ALM tower, direct: merged slabs - the left/right side scrape takes th
 namespace {
 
 // set_num_extruders() widens physical_extruder_map to 0,0, which would put both filaments on one physical nozzle; the
-// H2D presets map 1,0. Here 0,1: filament 1 on nozzle 0, filament 2 on nozzle 1.
+// H2D presets map 1,0. Here 0,1: filament 1 on nozzle 0, filament 2 on nozzle 1. The run-in start is kept on the bed,
+// so the tower has to stand on it.
 const std::vector<std::pair<std::string, std::string>> NOZZLE_RUN_IN{ { "wipe_tower_interface_run_in", "1" },
                                                                        { "wipe_tower_run_in_trigger", "nozzle_change" },
-                                                                       { "physical_extruder_map", "0,1" } };
+                                                                       { "physical_extruder_map", "0,1" },
+                                                                       // on the default 200 mm bed (the default 220 is off it)
+                                                                       { "wipe_tower_y", "20" } };
 
 std::vector<std::pair<std::string, std::string>> with_run_in(std::vector<std::pair<std::string, std::string>> extra)
 {
@@ -776,7 +779,7 @@ TEST_CASE("Tower entry run-in: after a nozzle change, on and off", "[ALMTower]")
     }
     SECTION("run-in on tower interfaces: no nozzle-change run-in")
     {
-        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, { { "wipe_tower_interface_run_in", "1" }, { "physical_extruder_map", "0,1" } });
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, { { "wipe_tower_interface_run_in", "1" }, { "physical_extruder_map", "0,1" }, { "wipe_tower_y", "20" } });
         const RunInStats s = check_run_ins(*t);
         REQUIRE(s.changes >= 8);
         CHECK(s.run_ins == 0);
