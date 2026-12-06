@@ -216,7 +216,26 @@ public:
         // A labelled modifier asks for its own top Z distance; it prints at the object's (D1a).
         SlicingSupportGroupModifierGap,
         // A group's interface filament sits on a nozzle that cannot print the object's layer height.
-        SlicingSupportGroupInterfaceLayerHeight
+        SlicingSupportGroupInterfaceLayerHeight,
+        // Support anchors (Support/SupportAnchors.hpp, design D7): tips at gap 0 in the part's own material (or with no
+        // interface filament set) weld to the part. Raised in posSupportMaterial, one per object; appended, own id.
+        SlicingSupportAnchorsWeld,
+        // Support anchors (SA-2, design 4.3): painted anchor patches that got no tine. One per object; appended, own id.
+        SlicingSupportAnchorsUnreachable,
+        // Support anchors (SA-3, design 2.2): horizontal tines asked for, none made (a flat bottom has no support beside
+        // it). One per object; appended, own id.
+        SlicingSupportAnchorsNoSide,
+        // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md 2.6-2.7). Raised in posSupportMaterial, one of each per
+        // object, except SlicingBrimFinsNeighbour, raised once in psSkirtBrim. Appended, own ids.
+        SlicingBrimFinsRefused,
+        SlicingBrimFinsDropped,
+        SlicingBrimFinsWebsSkipped,
+        SlicingBrimFinsFilament,
+        SlicingBrimFinsByObjectFootprint,
+        SlicingBrimFinsNeighbour,
+        // Chamber temperature control asked for by a filament (activate_chamber_temp_control) on a printer without it
+        // (support_chamber_temp_control off): no chamber command is written. Raised during export_gcode; appended, own id.
+        SlicingChamberNoControl
     };
 
     typedef size_t TimeStamp;

@@ -4007,6 +4007,16 @@ void TabPrint::build()
         optgroup->append_single_option_line("support_interface_interlock_layers");
         optgroup->append_single_option_line("support_interface_interlock_beam_lines");
 
+        // Support anchors (libslic3r/Support/SupportAnchors.hpp): interface tines in the top Z gap under a part the bed
+        // does not hold (tests/design_support_anchor_tines.md, D15: own group after "Support filament").
+        optgroup = page->new_optgroup(L("Support anchors"), L"param_support_filament");
+        optgroup->append_single_option_line("support_anchors");
+        optgroup->append_single_option_line("support_anchor_direction");
+        optgroup->append_single_option_line("support_anchor_tip_diameter");
+        optgroup->append_single_option_line("support_anchor_gap");
+        optgroup->append_single_option_line("support_anchor_count");
+        optgroup->append_single_option_line("support_anchor_spacing");
+
         optgroup = page->new_optgroup(L("Support ironing"), L"param_ironing");
         optgroup->append_single_option_line("support_ironing", "support_settings_ironing");
         optgroup->append_single_option_line("support_ironing_pattern", "support_settings_ironing#pattern");
@@ -4284,6 +4294,16 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("brim_ears_max_angle", "others_settings_brim#ear-max-angle");
         optgroup->append_single_option_line("brim_ears_detection_length", "others_settings_brim#ear-detection-radius");
         optgroup->append_single_option_line("brim_ears_outer_only");
+        // Brim fins (libslic3r/Support/BrimFins.hpp, tests/design_brim_upgrades.md 2.8): their own block, any brim type.
+        optgroup->append_single_option_line("brim_fins");
+        optgroup->append_single_option_line("brim_fin_radius");
+        optgroup->append_single_option_line("brim_fin_height");
+        optgroup->append_single_option_line("brim_fin_gap");
+        optgroup->append_single_option_line("brim_fin_web_gap");
+        optgroup->append_single_option_line("brim_fin_web_width");
+        optgroup->append_single_option_line("brim_fin_corner_angle");
+        optgroup->append_single_option_line("brim_fin_corner_radius");
+        optgroup->append_single_option_line("brim_fin_count");
 
         optgroup = page->new_optgroup(L("Special mode"), L"param_special");
         optgroup->append_single_option_line("slicing_mode", "others_settings_special_mode#slicing-mode");

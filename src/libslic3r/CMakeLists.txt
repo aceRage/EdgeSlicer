@@ -771,6 +771,10 @@ set(lisbslic3r_sources
     Support/Stabilizers.hpp
     Support/SupportLayerAt.cpp
     Support/SupportLayerAt.hpp
+    Support/SupportAnchors.cpp
+    Support/SupportAnchors.hpp
+    Support/BrimFins.cpp
+    Support/BrimFins.hpp
     Support/Fins.cpp
     Support/Fins.hpp
     Support/FinWalls.cpp

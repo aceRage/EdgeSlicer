@@ -3628,6 +3628,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         for (const PrintObject* object : m_objects)
             if (object->has_fin_walls())
                 return {L("Spiral vase mode can't be used with fin walls. Turn the fin walls off or spiral vase mode off."), object, "support_fin_walls"};
+        // Brim fins print as support layers too, which the vase cannot carry.
+        for (const PrintObject* object : m_objects)
+            if (object->has_brim_fins())
+                return {L("Spiral vase mode can't be used with brim fins. Turn the brim fins off or spiral vase mode off."), object, "brim_fins"};
         // Orca #17143: the vase is refused for the filaments it prints, not for regions that merely differ.
         // A height range or modifier that only changes a speed or a wall setting splits the object into
         // regions that are not perimeter compatible, yet still prints one filament. object_extruders()
@@ -7832,6 +7836,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
 
         this->finalize_first_layer_convex_hull();
+        this->check_brim_fin_neighbours();
         this->set_done(psSkirtBrim);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psSkirtBrim, nullptr);
 
@@ -8477,6 +8482,75 @@ int Print::get_hrc_by_nozzle_type(const NozzleType&type)
         return iter->second;
     //0 represents undefine
     return 0;
+}
+
+void Print::check_brim_fin_neighbours()
+{
+    // The feet on the plate, per object instance; objects without brim fins add nothing (and read nothing).
+    struct Foot
+    {
+        const PrintObject   *object;
+        const PrintInstance *instance;
+        ExPolygons           area;
+    };
+    std::vector<Foot> feet;
+    for (const PrintObject *object : m_objects) {
+        if (! object->has_brim_fins())
+            continue;
+        const PrintObject *source = object->get_shared_object() != nullptr ? object->get_shared_object() : object;
+        if (source->brim_fin_foot().empty())
+            continue;
+        for (const PrintInstance &instance : object->instances()) {
+            ExPolygons area = source->brim_fin_foot();
+            for (ExPolygon &e : area)
+                e.translate(instance.shift);
+            feet.push_back({ object, &instance, std::move(area) });
+        }
+    }
+    if (feet.empty())
+        return;
+
+    const PrintObject *first = nullptr;
+    std::string        what;
+    auto hit = [&first, &what](const PrintObject *object, const std::string &w) {
+        if (first == nullptr) {
+            first = object;
+            what  = w;
+        }
+    };
+    // Every other object instance's first layer, the bed's edge and the plate tower's first layer.
+    const Polygon bed = Model::getBedPolygon();
+    Polygons      tower;
+    if (this->has_wipe_tower()) {
+        const Points corners = this->first_layer_wipe_tower_corners();
+        if (corners.size() >= 3)
+            tower.emplace_back(corners);
+    }
+    for (const Foot &f : feet) {
+        for (const PrintObject *other : m_objects) {
+            if (other->layers().empty())
+                continue;
+            for (const PrintInstance &instance : other->instances()) {
+                if (&instance == f.instance)
+                    continue;
+                ExPolygons islands = other->layers().front()->lslices;
+                for (ExPolygon &e : islands)
+                    e.translate(instance.shift);
+                if (! intersection_ex(f.area, islands).empty())
+                    hit(f.object, _u8L("another object"));
+            }
+        }
+        if (! bed.empty() && ! diff_ex(f.area, Polygons{ bed }).empty())
+            hit(f.object, _u8L("the edge of the build plate"));
+        if (! tower.empty() && ! intersection_ex(f.area, tower).empty())
+            hit(f.object, _u8L("the prime tower"));
+    }
+    if (first != nullptr)
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            Slic3r::format(_u8L("Object %1%: a brim fin's foot reaches %2%. Arrange does not leave room for brim fins: move the "
+                                "object, or turn its brim fins off."),
+                           first->model_object()->name, what),
+            PrintStateBase::SlicingBrimFinsNeighbour);
 }
 
 void Print::finalize_first_layer_convex_hull()

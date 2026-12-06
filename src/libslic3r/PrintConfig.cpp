@@ -498,6 +498,28 @@ static const t_config_enum_values s_keys_map_SupportFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportFinsMode)
 
+// Support anchors: Auto (automatic sites plus painted patches) or Painted (painted patches only, SA-2).
+static const t_config_enum_values s_keys_map_SupportAnchorsMode = {
+    { "off",     samOff     },
+    { "auto",    samAuto    },
+    { "painted", samPainted }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorsMode)
+
+// Brim fins (Support/BrimFins.hpp): Auto (a fin at every sharp corner of the first layer). BF-2 appends "painted".
+static const t_config_enum_values s_keys_map_BrimFinsMode = {
+    { "off",  bfmOff  },
+    { "auto", bfmAuto }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinsMode)
+
+static const t_config_enum_values s_keys_map_SupportAnchorDirection = {
+    { "vertical",   sadVertical   },
+    { "horizontal", sadHorizontal },
+    { "both",       sadBoth       }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SupportAnchorDirection)
+
 static const t_config_enum_values s_keys_map_SupportFinWallsMode = {
     { "off",  sfwOff  },
     { "auto", sfwAuto },
@@ -2439,6 +2461,109 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Generate mouse ears only on the outer contour of the model, excluding holes and enclosed sections.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): a low cone-shaped wedge standing on the
+    // bed at a corner, a gap from the part, joined to it by full-height webs. Its own switch: it works with any brim
+    // type or none. Printed as support (support filament, speed and flow) in v1.
+    def = this->add("brim_fins", coEnum);
+    def->label = L("Brim fins");
+    def->category = L("Support");
+    def->tooltip = L("Low cone-shaped wedges standing on the build plate at the part's corners, where warping starts, "
+                     "joined to the part by thin vertical webs that are easy to break off. They work with any brim type "
+                     "or with no brim: a brim stops at a fin's foot, so nothing prints twice.\n"
+                     "Auto: a fin at every sharp corner of the first layer.\n"
+                     "Brim fins print as support, in the support filament. Arrange does not leave room for them.");
+    def->enum_keys_map = &ConfigOptionEnum<BrimFinsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<BrimFinsMode>(bfmOff));
+
+    def = this->add("brim_fin_radius", coFloat);
+    def->label = L("Brim fin radius");
+    def->category = L("Support");
+    def->tooltip = L("Radius of a brim fin's foot on the build plate, measured from the corner.");
+    def->sidetext = L("mm");
+    def->min = 2.;
+    def->max = 20.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(6.));
+
+    def = this->add("brim_fin_height", coFloat);
+    def->label = L("Brim fin height");
+    def->category = L("Support");
+    def->tooltip = L("How high a brim fin stands against the part. The fin narrows from its radius on the build plate "
+                     "to a small top, so radius and height set its slope.");
+    def->sidetext = L("mm");
+    def->min = 0.4;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("brim_fin_gap", coFloat);
+    def->label = L("Brim fin gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between a brim fin's body and the part, on every layer. The webs cross it. "
+                     "0 makes the whole fin touch the part, with no webs: it holds most and must be cut off.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 1.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.2));
+
+    def = this->add("brim_fin_web_gap", coFloat);
+    def->label = L("Brim fin web gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between the end of a web and the part. 0 makes the webs touch the part's wall and fuse "
+                     "to it. On the first layer the webs end on the uncompensated outline, so with elephant foot "
+                     "compensation they stop that much short there.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 0.3;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_web_width", coFloat);
+    def->label = L("Brim fin web width");
+    def->category = L("Support");
+    def->tooltip = L("Thickness of a web. 0 means one support line. A thicker web holds more and is harder to break off.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 2.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_corner_angle", coFloat);
+    def->label = L("Brim fin corner angle");
+    def->category = L("Support");
+    def->tooltip = L("The largest corner angle of the first layer that gets a brim fin. A square corner is 90 degrees.");
+    def->sidetext = "°";	// degrees, don't need translation
+    def->min = 0.;
+    def->max = 180.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(125.));
+
+    def = this->add("brim_fin_corner_radius", coFloat);
+    def->label = L("Brim fin corner radius");
+    def->category = L("Support");
+    def->tooltip = L("A corner rounded up to this radius still counts as a corner and gets a brim fin. Rounder corners, "
+                     "and round parts, get none.");
+    def->sidetext = L("mm");
+    def->min = 0.;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+    def = this->add("brim_fin_count", coInt);
+    def->label = L("Brim fin count");
+    def->category = L("Support");
+    def->tooltip = L("The most brim fins on one outline. The corner farthest from the part's middle comes first and the "
+                     "rest are spread evenly along the outline. 0 puts a fin at every corner.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("compatible_printers", coStrings);
     def->label = L("Select printers");
@@ -10175,6 +10300,97 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SupportFinWallCutouts>(sfwcNone));
 
+    // Support anchors (Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md): tines of interface
+    // material that fill the support's top Z gap under the lowest points of a part the bed does not hold.
+    def = this->add("support_anchors", coEnum);
+    def->label = L("Support anchors");
+    def->category = L("Support");
+    def->tooltip = L("Small tines of support interface material that fill the top Z gap between the support and the "
+                     "part at a few points, so a part that prints entirely on supports is held to them and its first "
+                     "layer is laid onto material that touches it. Needs Enable supports.\n\n"
+                     "Off: no anchors.\n"
+                     "Auto: anchors under the lowest supported points of an object the build plate does not hold "
+                     "(lifted above the bed, or resting on it on a point or a sliver), plus every patch painted with "
+                     "\"Paint anchor points\" in Support painting. A tine needs an underside wider than its tip, so a "
+                     "rounded or steep bottom (a ball) gets no vertical tine; horizontal ones (Anchor direction) can hold it.\n"
+                     "Painted: only the painted patches. A painted patch with no support under it gets no anchor "
+                     "(paint a support enforcer there).\n\n"
+                     "Each layer that holds tines gets one more visit by each interface filament they print with that "
+                     "would not print there otherwise (a tool change on multi-filament printers; support groups may "
+                     "each have their own interface filament).");
+    def->enum_keys_map = &ConfigOptionEnum<SupportAnchorsMode>::get_enum_values();
+    def->enum_values.push_back("off");
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("painted");
+    def->enum_labels.push_back(L("Off"));
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Painted"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportAnchorsMode>(samOff));
+
+    def = this->add("support_anchor_direction", coEnum);
+    def->label = L("Anchor direction");
+    def->category = L("Support");
+    def->tooltip = L("Which anchors are made.\n"
+                     "Vertical: dots of interface material in the top Z gap under the part.\n"
+                     "Horizontal: short beads across the XY gap from the support beside the part to its outer wall, on its "
+                     "lowest supported layers. They hold rounded and tilted parts sideways; a flat bottom has no support "
+                     "beside it and gets none.\n"
+                     "Both: both kinds.\n"
+                     "A point painted on a steep side asks for a horizontal anchor whatever this says.");
+    def->enum_keys_map = &ConfigOptionEnum<SupportAnchorDirection>::get_enum_values();
+    def->enum_values.push_back("vertical");
+    def->enum_values.push_back("horizontal");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Vertical"));
+    def->enum_labels.push_back(L("Horizontal"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SupportAnchorDirection>(sadVertical));
+
+    def = this->add("support_anchor_tip_diameter", coFloat);
+    def->label = L("Anchor tip diameter");
+    def->category = L("Support");
+    def->tooltip = L("Diameter of the tip of each anchor where it meets the part. A tip narrower than two interface "
+                     "lines prints as one small closed loop (or a short stroke under one line wide).");
+    def->sidetext = L("mm");
+    def->min = 0.4;
+    def->max = 5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.8));
+
+    def = this->add("support_anchor_gap", coFloat);
+    def->label = L("Anchor gap");
+    def->category = L("Support");
+    def->tooltip = L("Distance between the anchor tips and the part. 0 = touching. Vertical anchors: rounded up to whole "
+                     "layers; a gap equal to or larger than the top Z distance makes no vertical anchors. Horizontal "
+                     "anchors: the exact sideways gap to the part's wall (at most the support XY distance); they always "
+                     "touch the layer above them. With 0 and the same material as the part (or no support interface "
+                     "filament set) the tips weld to the part.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 2;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("support_anchor_count", coInt);
+    def->label = L("Anchors per site");
+    def->category = L("Support");
+    def->tooltip = L("Most anchors at each anchor site, the first (lowest) one included. 1 = only the lowest point.");
+    def->min = 1;
+    def->max = 50;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(6));
+
+    def = this->add("support_anchor_spacing", coFloat);
+    def->label = L("Anchor spacing");
+    def->category = L("Support");
+    def->tooltip = L("Least distance between two anchors of a site. Never less than twice the tip diameter.");
+    def->sidetext = L("mm");
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(5.));
+
     // FDM hollowing: an even-thickness shell around an empty cavity (FDMHollowing.hpp).
     def = this->add("hollow_interior", coBool);
     def->label = L("Hollow interior");
@@ -14699,7 +14915,7 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
         return 1; \
     }
 PRINT_CONFIG_CACHE_INITIALIZE((
-    PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
+    PrintObjectOverflowConfig, PrintObjectConfig, PrintRegionConfig, MachineEnvelopeConfig, GCodeConfig, PrintTowerConfig, PrintIdleFloorConfig, PrintAuxFanConfig, PrintConfig, FullPrintConfig,
     SLAMaterialConfig, SLAPrintConfig, SLAPrintObjectConfig, SLAPrinterConfig, SLAFullPrintConfig))
 static int print_config_static_initialized = print_config_static_initializer();
 
@@ -14711,12 +14927,32 @@ static int print_config_static_initialized = print_config_static_initializer();
         auto *dst = dynamic_cast<CLASS_NAME*>(&target); \
         if (dst == nullptr) \
             return false; \
-        visit_option_pairs(*dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
+        this->apply_members_to(*dst); \
         return true; \
+    } \
+    void CLASS_NAME::apply_members_to(CLASS_NAME &dst) const \
+    { \
+        visit_option_pairs(dst, *this, [](const char*, ConfigOption &a, const ConfigOption &b) { a.set(&b); return true; }); \
     }
-BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_APPLY_TO_DEFINITION, _, (PrintObjectOverflowConfig)(PrintRegionConfig)(MachineEnvelopeConfig)(GCodeConfig)(PrintTowerConfig)(PrintIdleFloorConfig)(PrintAuxFanConfig)
     (SLAMaterialConfig)(SLAPrintConfig)(SLAPrintObjectConfig)(SLAPrinterConfig))
 #undef PRINT_CONFIG_APPLY_TO_DEFINITION
+
+// The own options of the derived configs: the rest of their apply_members_to() and operator<.
+#define PRINT_CONFIG_DERIVED_OWN_DEFINITION(r, data, CLASS_NAME) \
+    void CLASS_NAME::apply_own_members_to(CLASS_NAME &dst) const \
+    { \
+        dst.for_each_option_pair(*this, [](const char*, const ConfigOption &a, const ConfigOption &b) { \
+            const_cast<ConfigOption&>(a).set(&b); return true; }); \
+    } \
+    bool CLASS_NAME::own_options_less(const CLASS_NAME &rhs) const \
+    { \
+        int c = 0; \
+        this->for_each_option_pair(rhs, [&c](const char*, const auto &a, const auto &b) { if (a < b) c = -1; else if (! (a == b)) c = 1; return c == 0; }); \
+        return c < 0; \
+    }
+BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_DERIVED_OWN_DEFINITION, _, (PrintObjectConfig)(PrintConfig)(FullPrintConfig)(SLAFullPrintConfig))
+#undef PRINT_CONFIG_DERIVED_OWN_DEFINITION
 
 //BBS: remove unused command currently
 CLIActionsConfigDef::CLIActionsConfigDef()
