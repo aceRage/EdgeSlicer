@@ -17,6 +17,7 @@
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/Support/FinBake.hpp"
 
+#include "Widgets/CheckBox.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include "Widgets/Label.hpp"
@@ -41,6 +42,17 @@ struct FinBakePreviewData
     size_t     wall_tine_count = 0;
     size_t     wall_windows    = 0;
     bool       walls_on        = false;
+    bool       fins_on         = true;
+    // The brim fins baked with them (tests/design_brim_upgrades.md 2.9; in `fins` and their webs in `tines` too): the
+    // fins standing, their web beads, the slice's fin and web gaps, whether the object's brim is ears (the dialog
+    // offers to turn them off) and whether it has a baked "Brim fins" part already (baking again adds them twice).
+    bool       brim_fins_on     = false;
+    size_t     brim_fin_count   = 0;
+    size_t     brim_web_count   = 0;
+    double     brim_fin_gap     = 0.;
+    double     brim_web_gap     = 0.;
+    bool       brim_ears        = false;
+    bool       brim_part_exists = false;
 };
 
 class FinBakePreview : public wxPanel
@@ -83,7 +95,8 @@ private:
     FinBakeTines     tines() const;
     void             update_choice();
 
-    FinBakeOptions m_options;
+    FinBakeOptions     m_options;
+    FinBakePreviewData m_preview;
     double         m_sliced_gap   = 0.;
     bool           m_part_allowed = true;
     bool           m_by_object    = false;
@@ -98,6 +111,11 @@ private:
     ::Label    *m_filament_note    = nullptr;
     ::Label    *m_one_line_note    = nullptr;
     ::Label    *m_wide_tips_note   = nullptr;
+    // Brim fins.
+    ::Label    *m_brim_gap_value   = nullptr;
+    ::Label    *m_brim_web_value   = nullptr;
+    ::Label    *m_brim_part_note   = nullptr;
+    ::CheckBox *m_brim_ears_cb     = nullptr;
 };
 
 }} // namespace Slic3r::GUI

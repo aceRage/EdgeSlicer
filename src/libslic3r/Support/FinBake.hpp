@@ -38,12 +38,20 @@
 // Baked walls are model geometry with a gap under the ceiling: every slicer, this one included once the live
 // walls are off, sees the ceiling as an overhang and supports it unless support is off for the object.
 //
-// Either way the source object's live support_fins and support_fin_walls are switched off (those that were on),
-// so nothing is printed twice.
+// Brim fins (BrimFins.hpp, tests/design_brim_upgrades.md 2.9, BF-3) bake here too, in the same mesh: their bodies and
+// full-height webs come from brim_fin_slices(), the one geometry source the live brim fins print from, planned with the
+// slice's settings and sliced with the bake's (brim_fin_bake_settings). As a part of the object the webs run
+// BRIM_FIN_BAKE_WEB_OVERLAP into the part so the volumes overlap and fuse, and the body keeps FIN_BAKE_PART_MIN_GAP
+// (an attached fin, gap 0, is simply unioned into the part). A brim fin's web is as tall as the fin, so baked brim
+// fins do not depend on the layer height they were planned at.
+//
+// Either way the source object's live support_fins, support_fin_walls and brim_fins are switched off (those that
+// were on), so nothing is printed twice: baked fins are never added again live.
 // The geometry is planned from the sliced object, so the plate must be sliced first; nothing links the
 // bake to its source afterwards. Its tines are one layer tall at the layer heights the object was sliced
 // with, so the baked fins must be sliced at those heights.
 
+#include "BrimFins.hpp"
 #include "FinMesh.hpp"
 #include "FinWalls.hpp"
 #include "Fins.hpp"
@@ -82,10 +90,22 @@ struct FinBakeOptions
 {
     FinBakePlacement placement = FinBakePlacement::PartOfObject;
     FinBakeTines     tines     = FinBakeTines::Wide;
+    // Brim fins: once baked they are model geometry, so mouse ears or painted ears would be planned round their feet
+    // and corners too. On: apply_fin_bake turns the source's brim ears off (brim_type no brim) in the same call.
+    bool             brim_ears_off = false;
 };
 
 // The fin gap a placement bakes with, from the gap the object was sliced with.
 double fin_bake_gap(FinBakePlacement placement, double sliced_gap);
+
+// Brim fins baked as a part of the object: their webs at web gap 0 run this far into the part, so the two volumes
+// overlap and no slicer sees a zero-width seam between them (design 2.9).
+static constexpr double BRIM_FIN_BAKE_WEB_OVERLAP = 0.3; // mm
+// The brim fin settings a placement bakes with, from those the object was sliced with. As a part: a body gap above
+// 0 is at least FIN_BAKE_PART_MIN_GAP (0 stays 0: the attached fin is unioned into the part), a web gap above 0 is
+// at least FIN_BAKE_PART_MIN_GAP, and a web gap of 0 becomes BRIM_FIN_BAKE_WEB_OVERLAP into the part. As a separate
+// object: exactly the slice's, the webs ending on the part's outline.
+brimfins::BrimFinSettings brim_fin_bake_settings(const brimfins::BrimFinSettings &sliced, FinBakePlacement placement);
 // The tine width the options bake with, mm, for the object's support line width.
 double fin_bake_tine_width(FinBakeTines tines, double line_width);
 
@@ -105,6 +125,17 @@ struct FinBakeResult
     // Which live features the slice had on: what the bake built from, and what apply_fin_bake switches off.
     bool                          fins_on          = false;
     bool                          walls_on         = false;
+    bool                          brim_fins_on     = false;
+    // The brim fins: their plan (with the slice's settings), the settings they were sliced with for the bake, their
+    // own sections per object layer (in `slices` and `bands` too) and the report of that slicing.
+    brimfins::BrimFinPlan         brim_plan;
+    brimfins::BrimFinSettings     brim_settings;
+    brimfins::BrimFinSettings     brim_sliced_settings;
+    std::vector<fins::FinSlice>   brim_slices;
+    brimfins::BrimFinReport       brim_report;
+    size_t                        brim_webs        = 0;   // web beads in the mesh, all layers
+    // The object's brim type in the slice (what FinBakeOptions::brim_ears_off looks at).
+    BrimType                      brim_type        = btNoBrim;
     // The overhang fin walls: their plan (placement and report) and their own sections per object layer. `slices`
     // and `bands` hold the fins and the walls together.
     std::vector<fins::FinWall>    walls;
@@ -145,8 +176,9 @@ std::vector<fins::FinSlice> wall_bake_slices(const std::vector<fins::WallSlice> 
 FinBakeResult bake_fins(const PrintObject &object, const FinBakeOptions &options);
 
 // Puts a bake into `model`: a new part of `source` (PartOfObject) or a new object after `source`'s
-// (SeparateObject), and switches `source`'s live fins and fin walls off (each that the slice had on), all in this
-// one call, so one undo snapshot taken before it takes back everything. Returns `source` for a part or the new object;
+// (SeparateObject), and switches `source`'s live fins, fin walls and brim fins off (each that the slice had on; as
+// the object's own setting, so a print-wide value cannot bring them back), and with options.brim_ears_off its brim
+// ears, all in this one call, so one undo snapshot taken before it takes back everything. Returns `source` for a part or the new object;
 // null when the result has no mesh.
 ModelObject *apply_fin_bake(Model &model, ModelObject &source, const FinBakeResult &result, const FinBakeOptions &options);
 
@@ -161,5 +193,13 @@ double bake_mesh_top(const indexed_triangle_set &mesh);
 // The name the separate object gets, and the part's name.
 std::string fin_bake_object_name(const ModelObject &source);
 static constexpr const char *FIN_BAKE_PART_NAME = "Fins";
+// The part's name when the bake holds brim fins only.
+static constexpr const char *BRIM_FIN_BAKE_PART_NAME = "Brim fins";
+// The part name a bake gets: BRIM_FIN_BAKE_PART_NAME for brim fins alone, FIN_BAKE_PART_NAME otherwise.
+const char *fin_bake_part_name(const FinBakeResult &result);
+// Whether `object` already has a part a brim fin bake made (by its name): baking again adds the fins again.
+bool has_baked_brim_fins(const ModelObject &object);
+// Brim ears: the brim types that put ears on the corners (mouse ears, painted ears).
+inline bool is_brim_ears_type(BrimType type) { return type == btEar || type == btPainted; }
 
 } // namespace Slic3r
