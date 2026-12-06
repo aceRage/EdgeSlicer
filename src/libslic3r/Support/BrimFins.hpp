@@ -21,6 +21,8 @@
 //   brim_fin_corner_angle allows, and a corner rounded up to brim_fin_corner_radius still counts. With brim_fin_count
 //   set, the corner farthest from the island's middle is taken first and the others are spread evenly along the
 //   outline (anchors::outline_pick): picked along the outline, never by distance from one centre.
+// - Painted sites (BF-2, design D4 (a)): the Brim Ears gizmo's points (ModelObject::brim_points, already in the 3MF),
+//   each a fin of its own radius. Auto adds them to the corners; Painted uses them alone. No new paint state.
 //
 // Off: nothing here runs and no brim fin key is read beyond the mode.
 
@@ -136,16 +138,54 @@ struct BrimFinReport
     size_t sites            = 0;   // fins planned (after brim_fin_count)
     size_t fins_standing    = 0;   // fins printed (a foot on the first layer)
     size_t fins_dropped     = 0;   // fins left out: other support took more than half the foot
+    size_t points           = 0;   // BF-2: Brim Ears points that became a fin (or took over a corner's fin)
+    size_t points_skipped   = 0;   // BF-2: Brim Ears points left out: farther from the outline than their radius
     size_t webs             = 0;   // web beads printed, all layers
     size_t webs_skipped     = 0;   // web beads left out on a layer (the part drew away, or other support is there)
     double beyond_footprint = 0.;  // how far the fins reach beyond the object's own footprint, mm
     ExPolygons foot;               // generate_brim_fins: the first layer's bodies and webs (object coordinates)
 };
 
-// The fins for the layers' first outline: one per corner of each island's outer contour (up to brim_fin_count per
-// outline, spread along it), each with its webs. `sites` (BF-2: the Brim Ears points) are added as given.
+// The fins for the layers' first outline: in Auto one per corner of each island's outer contour (up to brim_fin_count
+// per outline, spread along it), each with its webs; in Painted none. `sites` are added as given.
 BrimFinPlan plan_brim_fins(const std::vector<fins::FinLayer> &layers, const BrimFinSettings &settings,
                            const std::vector<BrimFinSite> &sites = {}, BrimFinReport *report = nullptr);
+
+// --- BF-2: painted sites, from the Brim Ears gizmo's points (design D4 (a)) ----------------------------------------
+
+// A Brim Ears point on the bed, in the object's layer coordinates (those of PrintObject::layers()), with its radius.
+struct BrimFinPoint
+{
+    Vec2d  pos    = Vec2d::Zero();
+    double radius = 6.;
+};
+
+// A painted point's fin radius is the point's own, kept to the brim_fin_radius range so the fin has a body to print.
+static constexpr double POINT_RADIUS_MIN = 2.;
+static constexpr double POINT_RADIUS_MAX = 20.;
+// A point this close to a corner the planner finds takes over that corner's fin (one fin, the corner's flank webs, the
+// point's radius): max(POINT_SNAP_MIN, POINT_SNAP_SHARE * radius), never more than the radius.
+static constexpr double POINT_SNAP_MIN   = 2.;
+static constexpr double POINT_SNAP_SHARE = 0.5;
+// Two painted fins on the outline closer than this are one (the larger radius kept), so no web prints twice, mm.
+static constexpr double POINT_MERGE      = 0.5;
+
+// The Brim Ears points of `object` that stand on the bed, in its layer coordinates: the same frame and the same test
+// (world z above 0 is left out) as the painted brim ears in Brim.cpp, so an ear and its fin share the spot.
+std::vector<BrimFinPoint> brim_fin_points_of(const PrintObject &object);
+
+// plan_brim_fins with Brim Ears points (Auto and Painted). Each point within its radius of an island's outer contour
+// becomes a fin of its own radius: near a corner it takes over that corner (centred on the apex, with the corner's flank
+// webs), in Auto replacing the automatic fin there, so a point on a corner gives one fin, not two; elsewhere it is
+// centred where it projects onto the outline, with one web square to the outline. brim_fin_count limits the automatic
+// corners only. Points farther from the outline than their radius are left out and counted (points_skipped).
+BrimFinPlan plan_brim_fins_with_points(const std::vector<fins::FinLayer> &layers, const BrimFinSettings &settings,
+                                       const std::vector<BrimFinPoint> &points, BrimFinReport *report = nullptr);
+
+// The plan for a live object: its layers, its settings and its Brim Ears points (generate_brim_fins uses it). The bake
+// (BF-3) should plan through this too, so painted fins bake as they print.
+BrimFinPlan plan_brim_fins_of(const PrintObject &object, const std::vector<fins::FinLayer> &layers, const BrimFinSettings &settings,
+                              BrimFinReport *report = nullptr);
 
 // The one geometry source (the live fins and the bake): the plan's bodies and webs on every fin layer. The body on a
 // layer is the union of its fins' discs (radius narrowing from `radius` on the bed to the top radius at

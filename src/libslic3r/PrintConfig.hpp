@@ -588,11 +588,11 @@ enum SupportAnchorsMode {
     samOff, samAuto, samPainted
 };
 
-// Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or a low cone-shaped wedge at every
-// sharp corner of the first layer, joined to the part by full-height webs (BF-1). Painted sites from the Brim Ears points
-// are BF-2 and will be appended as a third value.
+// Brim fins (Support/BrimFins.hpp, tests/design_brim_upgrades.md section 2): off, or low cone-shaped wedges joined to the
+// part by full-height webs. Auto: one at every sharp corner of the first layer plus one at every Brim Ears point (BF-1,
+// BF-2). Painted: at the Brim Ears points only (BF-2).
 enum BrimFinsMode {
-    bfmOff, bfmAuto
+    bfmOff, bfmAuto, bfmPainted
 };
 
 // Support anchors (SA-3): which tines are made. Vertical dots in the top Z gap, horizontal beads across the XY gap from
