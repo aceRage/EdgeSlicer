@@ -4183,12 +4183,15 @@ void TabPrint::build()
         optgroup->append_single_option_line("wipe_tower_sparse_layers_combination", "multimaterial_settings_prime_tower#combine-sparse-layers");
         optgroup->append_single_option_line("wipe_tower_wall_gap", "multimaterial_settings_prime_tower#wall-gap");
         optgroup->append_single_option_line("wipe_tower_stagger_toolchange_start", "multimaterial_settings_prime_tower#stagger-toolchange-start");
+        // Edge: the run-in is its own option beside the wall gap it needs, with its own trigger (tower interfaces or
+        // nozzle changes), no longer only reachable through the interface options below.
+        optgroup->append_single_option_line("wipe_tower_interface_run_in", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("wipe_tower_run_in_trigger", "multimaterial_settings_prime_tower");
         // Tower interface features: Bambu Studio 2.9.1's switch (Type 1 tower, contact layers), then the Edge options
         // (per-filament values on the filament Multimaterial page). Kept together for a later master toggle.
         optgroup->append_single_option_line("enable_tower_interface_features", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("enable_tower_interface_cooldown_during_tower", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_interface_temp", "multimaterial_settings_prime_tower");
-        optgroup->append_single_option_line("wipe_tower_interface_run_in", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_interface_extra_prime", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_interface_trigger", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("single_extruder_multi_material_priming", "multimaterial_settings_prime_tower");
@@ -4301,6 +4304,8 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("brim_fin_gap");
         optgroup->append_single_option_line("brim_fin_web_gap");
         optgroup->append_single_option_line("brim_fin_web_width");
+        optgroup->append_single_option_line("brim_fin_web_layout");
+        optgroup->append_single_option_line("brim_fin_web_offset");
         optgroup->append_single_option_line("brim_fin_corner_angle");
         optgroup->append_single_option_line("brim_fin_corner_radius");
         optgroup->append_single_option_line("brim_fin_count");
@@ -11059,16 +11064,11 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         detach = detach || dlg.get_detach_value(m_type);
     }
 
-    // Ultra: instead of prompting for a name when saving a modified system preset,
-    // silently save to (and select) a "<name> - Custom" shadow preset.
-    if (name.empty() && !detach && m_presets->get_edited_preset().is_system &&
-        wxGetApp().app_config->get("auto_shadow_system_presets") == "true") {
-        name = m_presets->get_edited_preset().name + " - Custom";
-    }
-
     if (name.empty()) {
         SavePresetDialog dlg(m_parent, m_type, m_mode, detach ? _u8L("Detached") : "");
-        if (!m_just_edit) {
+        // Just-edit mode (filament editor from a filament's Edit button) saves a user preset under its own name
+        // without asking; a modified system preset still gets the name dialog (parent: the editor's panel).
+        if (!m_just_edit || m_presets->get_edited_preset().is_system) {
             if (dlg.ShowModal() != wxID_OK)
                 return;
         }

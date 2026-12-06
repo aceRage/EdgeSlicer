@@ -22,7 +22,7 @@ bool is_volatile_key(const std::string& key)
         "print_settings_id", "filament_settings_id",
         // Bookkeeping list of user-modified keys - redundant noise here: the diff
         // table itself already enumerates every differing setting side by side.
-        "different_settings_to_system"
+        "different_settings_to_system", "profile_vendor_versions"
     };
     if (exact.count(key))
         return true;

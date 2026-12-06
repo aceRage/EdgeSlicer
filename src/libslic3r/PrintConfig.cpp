@@ -515,6 +515,14 @@ static const t_config_enum_values s_keys_map_BrimFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinsMode)
 
+// Brim fins (BF-4): where a corner fin's webs join the part.
+static const t_config_enum_values s_keys_map_BrimFinWebLayout = {
+    { "corner", bfwlCorner },
+    { "side",   bfwlSide   },
+    { "both",   bfwlBoth   }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinWebLayout)
+
 static const t_config_enum_values s_keys_map_SupportAnchorDirection = {
     { "vertical",   sadVertical   },
     { "horizontal", sadHorizontal },
@@ -1136,6 +1144,12 @@ static const t_config_enum_values s_keys_map_TowerInterfaceTrigger{
     {"material_family_change", titMaterialFamilyChange},
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TowerInterfaceTrigger)
+
+static const t_config_enum_values s_keys_map_TowerRunInTrigger{
+    {"interface", trtInterface},
+    {"nozzle_change", trtNozzleChange},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TowerRunInTrigger)
 
 thread_local bool SystemPresetTowerKeysScope::s_active = false;
 
@@ -2542,6 +2556,34 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
 
+    def = this->add("brim_fin_web_layout", coEnum);
+    def->label = L("Brim fin web layout");
+    def->category = L("Support");
+    def->tooltip = L("Where a corner's brim fin joins the part.\n"
+                     "Corner tip: one web into the very tip of the corner, where it is least visible.\n"
+                     "Side pair: two webs, one square to each side of the corner, a little back from the tip.\n"
+                     "Both: the tip web and the side pair. Holds most, and leaves the most marks.\n"
+                     "A fin at a Brim Ears point on a side has one web square to the side.");
+    def->enum_keys_map = &ConfigOptionEnum<BrimFinWebLayout>::get_enum_values();
+    def->enum_values.push_back("corner");
+    def->enum_values.push_back("side");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Corner tip"));
+    def->enum_labels.push_back(L("Side pair"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<BrimFinWebLayout>(bfwlCorner));
+
+    def = this->add("brim_fin_web_offset", coFloat);
+    def->label = L("Brim fin side web offset");
+    def->category = L("Support");
+    def->tooltip = L("How far back from the corner's tip the side pair's webs stand, along each side.");
+    def->sidetext = L("mm");
+    def->min = 0.5;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.5));
+
     def = this->add("brim_fin_corner_angle", coFloat);
     def->label = L("Brim fin corner angle");
     def->category = L("Support");
@@ -2624,6 +2666,12 @@ void PrintConfigDef::init_fff_params()
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("print_compatible_printers", coStrings);
+    def->set_default_value(new ConfigOptionStrings());
+    def->cli = ConfigOptionDef::nocli;
+
+    // "<vendor id>=<profile version>" of the vendor profiles a project's presets were based on when it was saved
+    // (PresetBundle::project_vendor_versions()). Bookkeeping only: never in the G-code config block.
+    def = this->add("profile_vendor_versions", coStrings);
     def->set_default_value(new ConfigOptionStrings());
     def->cli = ConfigOptionDef::nocli;
 
@@ -11368,7 +11416,10 @@ void PrintConfigDef::init_fff_params()
                      "This spreads startup ooze and ironing marks across several purge lines instead "
                      "of stacking them at the same wall gap.\n"
                      "The tower's first layer, local-Z dithering tool changes, and tower-interface "
-                     "run-in changes keep the legacy start so the wall gap and the purge stay aligned.");
+                     "run-in changes keep the legacy start so the wall gap and the purge stay aligned.\n"
+                     "On the Bambu Lab tower each block's tool changes take the four corners of the tower in turn "
+                     "(the wall changes at every visit), with the wall gap and the purge direction following; "
+                     "a plate with merged slabs of mixed nozzle sizes always does this.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -11416,15 +11467,31 @@ void PrintConfigDef::init_fff_params()
 
     def          = this->add("wipe_tower_interface_run_in", coBool);
     def->label   = L("Run in from outside the tower");
-    def->tooltip = L("At a tower interface tool change, start the purge the filament's tower interface run-in distance "
-                     "(filament setting) outside the side of the tower and extrude from there into it, so the blob that "
-                     "builds up while the pressure returns lands outside the tower instead of on it. The run-in line enters "
-                     "through a gap cut in the tower's outer wall on that layer and the three layers below, so it never drags "
-                     "across the wall: this needs \"Wall gap\" and does nothing without it. The prime tower's reserved area "
-                     "grows by the run-in distance, so objects and the skirt keep clear of the run-in; the start is also kept "
-                     "on the printable bed.");
+    def->tooltip = L("Start the purge outside the side of the tower and extrude from there into it, so the blob that "
+                     "builds up while the pressure returns does not land on the tower. \"Run in type\" picks the tool changes.\n"
+                     "This needs \"Wall gap\": the run-in line only ever enters the tower through a gap in its outer wall, "
+                     "so it is greyed out and does nothing while wall gaps are off.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Edge (design_h2d_ooze_cooldown.md Rev 2): the run-in's own trigger, so it can work without the interface options.
+    def          = this->add("wipe_tower_run_in_trigger", coEnum);
+    def->label   = L("Run in type");
+    def->tooltip = L("Default: runs on the tool changes \"Interface features apply on\" picks. The purge starts the "
+                     "filament's full tower interface run-in distance outside the tower and runs in through a wall gap cut "
+                     "on that layer and the three below, so the tower's area grows by that distance. Not used while "
+                     "\"Enable tower interface features\" is on.\n\n"
+                     "Nozzle changes: runs on every switch to the other nozzle, whatever the material (Bambu Lab tower). "
+                     "The nozzle comes down just outside the tower wall, restoring the retracted filament on the way down, "
+                     "and runs a thin line into the purge start, as long as the filament's tower interface run-in "
+                     "distance. The tower's area grows by that distance.");
+    def->enum_keys_map = &ConfigOptionEnum<TowerRunInTrigger>::get_enum_values();
+    def->enum_values.emplace_back("interface");
+    def->enum_values.emplace_back("nozzle_change");
+    def->enum_labels.emplace_back(L("Default"));
+    def->enum_labels.emplace_back(L("Nozzle changes"));
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TowerRunInTrigger>(trtInterface));
 
     def          = this->add("wipe_tower_interface_extra_prime", coBool);
     def->label   = L("Extra prime at tower interfaces");
@@ -14098,6 +14165,7 @@ const std::set<std::string_view>& gcode_full_config_banned_keys()
         "printhost_user",
         "printhost_password",
         "printhost_port",
+        "profile_vendor_versions",
     };
     return s_keys;
 }

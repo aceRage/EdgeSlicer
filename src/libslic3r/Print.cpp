@@ -1242,6 +1242,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_interface_run_in"
             || opt_key == "wipe_tower_interface_extra_prime"
             || opt_key == "wipe_tower_interface_trigger"
+            || opt_key == "wipe_tower_run_in_trigger"
             || opt_key == "enable_tower_interface_features"
             || opt_key == "enable_tower_interface_cooldown_during_tower"
             || opt_key == "filament_tower_interface_print_temp"
@@ -2374,6 +2375,17 @@ static CompactedTowerZone compacted_tower_zone_from_tool_changes(const Print &pr
                 if (e.width == 0.f && (i + 1 == tcr.extrusions.size() || tcr.extrusions[i + 1].width == 0.f))
                     continue;
                 const Vec2d p = to_bed(Vec2d(e.pos.x(), e.pos.y()));
+                tower_pts.emplace_back(scale_(p.x()), scale_(p.y()));
+            }
+    }
+    // Edge (nozzle-change run-in): GCode::append_tcr extrudes the run-in line from outside the wall, so its start is
+    // part of the printed tower too.
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : tool_changes) {
+        if (layer.empty() || wipe_tower_layer_is_sparse(layer))
+            continue;
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            if (tcr.entry_run_in) {
+                const Vec2d p = to_bed(Vec2d(tcr.run_in_start.x(), tcr.run_in_start.y()));
                 tower_pts.emplace_back(scale_(p.x()), scale_(p.y()));
             }
     }

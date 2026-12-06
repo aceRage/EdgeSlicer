@@ -1307,7 +1307,7 @@ static std::vector<std::string> s_Preset_print_options {
     "wipe_tower_no_sparse_layers", "wipe_tower_sparse_layers_combination", "compatible_printers", "compatible_printers_condition", "inherits",
     "flush_into_infill", "flush_into_objects", "flush_into_support",
      "tree_support_branch_angle", "tree_support_angle_slow", "tree_support_wall_count",
-     "stabilizer_supports", "stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter", "stabilizer_tip_gap", "stabilizer_pillar_diameter", "stabilizer_max_island_width", "stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_brace_max_unbraced", "stabilizer_brace_max_span", "stabilizer_column_shape", "stabilizer_column_width", "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern", "stabilizer_rib_tine_spacing", "stabilizer_rib_grip_from", "support_fins", "support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows", "support_fin_lean_side_only", "support_fin_walls", "support_fin_wall_spacing", "support_fin_wall_cutouts", "support_anchors", "support_anchor_direction", "support_anchor_tip_diameter", "support_anchor_gap", "support_anchor_count", "support_anchor_spacing", "brim_fins", "brim_fin_radius", "brim_fin_height", "brim_fin_gap", "brim_fin_web_gap", "brim_fin_web_width", "brim_fin_corner_angle", "brim_fin_corner_radius", "brim_fin_count", "hollow_interior", "hollow_shell_thickness",
+     "stabilizer_supports", "stabilizer_ring_spacing", "stabilizer_points_per_ring", "stabilizer_tip_diameter", "stabilizer_tip_gap", "stabilizer_pillar_diameter", "stabilizer_max_island_width", "stabilizer_pillar_base_diameter", "stabilizer_bracing", "stabilizer_brace_max_unbraced", "stabilizer_brace_max_span", "stabilizer_column_shape", "stabilizer_column_width", "stabilizer_column_length", "stabilizer_column_min_height", "stabilizer_wall_loops", "stabilizer_infill_density", "stabilizer_infill_pattern", "stabilizer_rib_tine_spacing", "stabilizer_rib_grip_from", "support_fins", "support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing", "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows", "support_fin_lean_side_only", "support_fin_walls", "support_fin_wall_spacing", "support_fin_wall_cutouts", "support_anchors", "support_anchor_direction", "support_anchor_tip_diameter", "support_anchor_gap", "support_anchor_count", "support_anchor_spacing", "brim_fins", "brim_fin_radius", "brim_fin_height", "brim_fin_gap", "brim_fin_web_gap", "brim_fin_web_width", "brim_fin_web_layout", "brim_fin_web_offset", "brim_fin_corner_angle", "brim_fin_corner_radius", "brim_fin_count", "hollow_interior", "hollow_shell_thickness",
      "tree_support_top_rate", "tree_support_branch_distance", "tree_support_tip_diameter",
      "tree_support_branch_diameter", "tree_support_branch_diameter_angle",
      "detect_narrow_internal_solid_infill",
@@ -1345,7 +1345,7 @@ static std::vector<std::string> s_Preset_print_options {
      "toolchange_cyclic_order",
      "toolchange_cyclic_first_layer",
      "wipe_tower_rotation_angle", "wipe_tower_wall_gap", "wipe_tower_stagger_toolchange_start", "wipe_tower_material_blocks", "flush_into_prime_tower",
-     "wipe_tower_interface_temp", "wipe_tower_interface_run_in", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger",
+     "wipe_tower_interface_temp", "wipe_tower_interface_run_in", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger", "wipe_tower_run_in_trigger",
      "enable_tower_interface_features", "enable_tower_interface_cooldown_during_tower",
      "tree_support_branch_distance_organic", "tree_support_branch_diameter_organic", "tree_support_branch_angle_organic",
      "hole_to_polyhole", "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "hole_to_polyhole_max_edges", "mmu_segmented_region_max_width", "mmu_segmented_region_interlocking_depth",
@@ -2776,6 +2776,19 @@ static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const D
 
 // Load a preset from an already parsed config file, insert it into the sorted sequence of presets
 // and select it, losing previous modifications.
+bool is_unreported_project_reset_key(const std::string &key)
+{
+    // Printer bindings and names the loader itself rewrites; the reset of these is not a lost setting.
+    static const std::set<std::string> s_keys{
+        "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
+        "inherits", "print_settings_id", "filament_settings_id", "printer_settings_id", "filament_ids", "filament_id",
+        "setting_id", "renamed_from", "default_print_profile", "default_filament_profile",
+        // The plate thumbnail sizes, rewritten for the printer model when a project is written.
+        "thumbnails",
+    };
+    return s_keys.count(key) != 0;
+}
+
 // Only a single profile could be edited at at the same time, which introduces complexity when loading
 // filament profiles for multi-extruder printers.
 std::pair<Preset*, bool> PresetCollection::load_external_preset(
@@ -2792,7 +2805,8 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
     // Select the preset after loading?
     LoadAndSelect                select,
     const Semver                file_version,
-    const std::string           filament_id)
+    const std::string           filament_id,
+    const ExternalPresetResetPolicy *reset_policy)
 {
     // Load the preset over a default preset, so that the missing fields are filled in from the default preset.
     DynamicPrintConfig cfg(this->default_preset_for(combined_config).config);
@@ -2815,37 +2829,56 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         it = this->find_preset_renamed(original_name);
         found = it != m_presets.end();
     }
+    // Put a key the list does not name back to the parent's value, unless the policy keeps it.
+    const std::set<std::string> *held_keys = reset_policy != nullptr ? reset_policy->held_keys : nullptr;
+    auto reset_unlisted = [&](const Preset &base) {
+        const bool keep = reset_policy != nullptr &&
+            (reset_policy->keep_all ||
+             (base.vendor != nullptr && reset_policy->current_vendors != nullptr && reset_policy->current_vendors->count(base.vendor->id) != 0));
+        for (auto &opt : keys) {
+            if (different_settings_list.find(opt) != different_settings_list.end())
+                continue;
+            const ConfigOption *opt_src = base.config.option(opt);
+            ConfigOption       *opt_dst = cfg.option(opt);
+            if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
+                // A key the project does not hold carries the default preset's value: it always follows the parent.
+                // So does a value the app composed into the project file rather than took from this preset.
+                // And a list that differs from the parent's only in its length: the entries the project holds agree,
+                // the layout does not (a filament slot split out of a project, per-variant lists). A layout the loader
+                // rebuilds is not a value anybody set.
+                bool layout_only = false;
+                if (opt_src->is_vector()) {
+                    const auto *vec_src = static_cast<const ConfigOptionVectorBase *>(opt_src);
+                    const auto *vec_dst = static_cast<const ConfigOptionVectorBase *>(opt_dst);
+                    if (vec_src->size() != vec_dst->size()) {
+                        const std::vector<std::string> a = vec_src->vserialize();
+                        const std::vector<std::string> b = vec_dst->vserialize();
+                        const size_t                   n = std::min(a.size(), b.size());
+                        layout_only = std::equal(a.begin(), a.begin() + n, b.begin());
+                    }
+                }
+                const bool held = (held_keys != nullptr ? held_keys->count(opt) != 0 : combined_config.has(opt)) && !layout_only &&
+                                  !(reset_policy != nullptr && reset_policy->follow_parent_keys != nullptr &&
+                                    reset_policy->follow_parent_keys->count(opt) != 0);
+                if (held && keep)
+                    continue;
+                BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to the value of %3%: %4%, preset_name %5%")
+                        %opt %(opt_dst->serialize()) %base.name %(opt_src->serialize()) %original_name;
+                if (held && reset_policy != nullptr && reset_policy->reset_keys != nullptr && !is_unreported_project_reset_key(opt))
+                    reset_policy->reset_keys->push_back(opt);
+                opt_dst->set(opt_src);
+            }
+        }
+    };
     if (!inherits.empty() && (different_settings_list.size() > 0)) {
         auto iter = this->find_preset_internal(inherits);
         if (iter == m_presets.end() || iter->name != inherits)
             iter = this->find_preset_renamed(inherits);
-        if (iter != m_presets.end()) {
-            //std::vector<std::string> dirty_options = cfg.diff(iter->config);
-            for (auto &opt : keys) {
-                if (different_settings_list.find(opt) != different_settings_list.end())
-                    continue;
-                ConfigOption *opt_src = iter->config.option(opt);
-                ConfigOption *opt_dst = cfg.option(opt);
-                if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
-                    BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to inherit's value %3%, preset_name %4%, inherits_name %5%")
-                            %opt %(opt_dst->serialize()) %(opt_src->serialize()) %original_name %inherits;
-                    opt_dst->set(opt_src);
-                }
-            }
-        }
+        if (iter != m_presets.end())
+            reset_unlisted(*iter);
     }
     else if (found && it->is_system && (different_settings_list.size() > 0)) {
-        for (auto &opt : keys) {
-            if (different_settings_list.find(opt) != different_settings_list.end())
-                continue;
-            ConfigOption *opt_src = it->config.option(opt);
-            ConfigOption *opt_dst = cfg.option(opt);
-            if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
-                BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to new_value %3%, preset_name %4%")
-                        %opt %(opt_dst->serialize()) %(opt_src->serialize()) %original_name;
-                opt_dst->set(opt_src);
-            }
-        }
+        reset_unlisted(*it);
     }
 
     // Ultra: a project preset decides its own printers ("Use for every printer" in the Save Preset
@@ -2858,6 +2891,14 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         Preset::compatible_printers_condition(cfg) = Preset::compatible_printers_condition(it->config);
     }
 
+    if (reset_policy != nullptr && reset_policy->force_copy) {
+        // The copy keeps the preset of that name as its parent (a system preset) or that preset's parent.
+        if (found && inherits.empty())
+            inherits = it->vendor ? it->name : it->inherits();
+        found  = false;
+        select = LoadAndSelect::Never;
+    }
+
     //BBS: add config related logs
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" enter, type %1% , path %2%, name %3%, original_name %4%, inherits %5%")%Preset::get_type_string(m_type) %path %name %original_name %inherits;
     if (select == LoadAndSelect::Never) {
@@ -2868,6 +2909,8 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
             // Just point to that already selected and edited profile.
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" Just point to that already selected and edited profile %1%")%edited.name;
+            if (reset_policy != nullptr && reset_policy->pointed_at_edited != nullptr)
+                *reset_policy->pointed_at_edited = true;
             return std::make_pair(&(*this->find_preset_internal(edited.name)), false);
         }
     }

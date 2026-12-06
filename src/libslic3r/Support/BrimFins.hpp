@@ -46,11 +46,12 @@ namespace brimfins {
 
 // --- defaults that print P0 decides (design 5.1, D3, D9): kept in one place so they are easy to change ---------------
 
-// Where the webs stand at a corner (D9): two flank webs, each square to one side of the corner and FLANK_OFFSET from
-// its apex, or one web on the corner's bisector.
-enum class WebLayout { Flank, Bisector };
-static constexpr WebLayout WEB_LAYOUT      = WebLayout::Flank;
-// A flank web's distance from the corner's apex, along the side, mm.
+// Where the webs stand at a corner (D9, BF-4 brim_fin_web_layout): one web into the apex along the corner's bisector
+// (Corner tip, the default: the least visible place), two flank webs each square to one side of the corner and
+// flank_offset (brim_fin_web_offset) from its apex (Side pair, BF-1's layout), or all three (Both).
+enum class WebLayout { Flank, Bisector, Both };
+static constexpr WebLayout WEB_LAYOUT      = WebLayout::Bisector;
+// A flank web's distance from the corner's apex, along the side, mm (brim_fin_web_offset's default).
 static constexpr double    FLANK_OFFSET    = 1.5;
 // The fin's top radius (r_top), mm. Raised where the flank webs need more body to start in on the top layer.
 static constexpr double    TOP_RADIUS      = 1.5;
@@ -83,7 +84,10 @@ struct BrimFinSettings
     bool   enabled() const { return mode != bfmOff; }
     // Beads across a web: one per line width, at least one.
     size_t web_beads() const;
-    // The top radius the fin is built to: top_radius, raised so a flank web still starts inside the body on the top layer.
+    // The top radius the fin is built to: top_radius, raised so a flank web (Side pair, Both) still starts inside the
+    // body on the top layer. A tip web's own need is added per fin by brim_fin_slices.
+    bool   has_flank_webs() const { return web_layout != WebLayout::Bisector; }
+    bool   has_tip_web() const { return web_layout != WebLayout::Flank; }
     double effective_top_radius() const;
 
     // `support_line_width` is the object's support material flow width, mm. The gap is not clamped: 0 is allowed.
@@ -94,10 +98,14 @@ BrimFinSettings settings_of(const PrintObject &object);
 
 // One web of a fin: it starts on the part's outline at `anchor` (the first layer's) and runs out along `dir` (unit,
 // away from the part). On each layer it is laid from inside the fin's body to that layer's own outline.
+// A tip web (`tip`) runs into a corner's apex along its bisector. There the fin gap is wider on the web's centre line
+// than the gap (the part's clearance is mitred, up to 3 x gap at an acute corner) and the body's sides reach past the
+// apex beside it, so it is measured on its centre line alone and may cross that wider gap.
 struct BrimFinWeb
 {
     Vec2d anchor = Vec2d::Zero();
     Vec2d dir    = Vec2d(1., 0.);
+    bool  tip    = false;
 };
 
 // One corner the planner found on a closed outline.
@@ -163,8 +171,8 @@ struct BrimFinPoint
 // A painted point's fin radius is the point's own, kept to the brim_fin_radius range so the fin has a body to print.
 static constexpr double POINT_RADIUS_MIN = 2.;
 static constexpr double POINT_RADIUS_MAX = 20.;
-// A point this close to a corner the planner finds takes over that corner's fin (one fin, the corner's flank webs, the
-// point's radius): max(POINT_SNAP_MIN, POINT_SNAP_SHARE * radius), never more than the radius.
+// A point this close to a corner the planner finds takes over that corner's fin (one fin, the corner's webs in the
+// web layout, the point's radius): max(POINT_SNAP_MIN, POINT_SNAP_SHARE * radius), never more than the radius.
 static constexpr double POINT_SNAP_MIN   = 2.;
 static constexpr double POINT_SNAP_SHARE = 0.5;
 // Two painted fins on the outline closer than this are one (the larger radius kept), so no web prints twice, mm.
@@ -175,8 +183,8 @@ static constexpr double POINT_MERGE      = 0.5;
 std::vector<BrimFinPoint> brim_fin_points_of(const PrintObject &object);
 
 // plan_brim_fins with Brim Ears points (Auto and Painted). Each point within its radius of an island's outer contour
-// becomes a fin of its own radius: near a corner it takes over that corner (centred on the apex, with the corner's flank
-// webs), in Auto replacing the automatic fin there, so a point on a corner gives one fin, not two; elsewhere it is
+// becomes a fin of its own radius: near a corner it takes over that corner (centred on the apex, with the corner's webs
+// in the web layout), in Auto replacing the automatic fin there, so a point on a corner gives one fin, not two; elsewhere it is
 // centred where it projects onto the outline, with one web square to the outline. brim_fin_count limits the automatic
 // corners only. Points farther from the outline than their radius are left out and counted (points_skipped).
 BrimFinPlan plan_brim_fins_with_points(const std::vector<fins::FinLayer> &layers, const BrimFinSettings &settings,
