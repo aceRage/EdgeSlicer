@@ -758,7 +758,10 @@ TEST_CASE("Tower entry run-in: after a nozzle change, on and off", "[ALMTower]")
     }
     SECTION("rib wall")
     {
-        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, with_run_in({ { "wipe_tower_wall_type", "rib" } }));
+        // The run-in stays beside the straight part of the side wall (the corner ribs stand outside it), so a start in a
+        // corner of a shallow tower gets none; the merged-slab plate's tower is deep enough for starts beside it.
+        const std::vector<WipeTower::NozzleLadder> ladders{ { 0.04f, 0.14f, 1 }, { 0.16f, 0.56f, 4 } };
+        const auto t = plan("0.2,0.8", 0.1, 25, 4, &ladders, with_run_in({ { "wipe_tower_wall_type", "rib" } }));
         const RunInStats s = check_run_ins(*t);
         REQUIRE(s.changes >= 8);
         CHECK(s.run_ins >= 1);
