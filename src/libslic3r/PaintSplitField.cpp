@@ -1795,10 +1795,21 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     const AABBMesh tree_s(S), tree_u(U), tree_m(mesh);
 
     // ---- The walls.
-    const double       r_n = std::clamp(D, 0.6, 2.);
-    const PsFacetGrid  grid_s(S, r_n), grid_u(U, r_n);
-    std::vector<PsWallLoop> walls;
+    // R7f (the owner's psr7d hand test, 2026-12-05: at the default Depth 2 the Grinch's legs came out a hollow skin open
+    // at the waist; psr7c does the same at Depth 2, it was hand tested at 0.2). Which material behind the floor goes
+    // with the piece (the cores) is decided behind a second, short barrier: the walls and caps Depth 0.2 builds (its
+    // 0.55 mm rulings, and its skin normals over 0.6 mm and 1.5 mm along the line). At Depth 2 the normals gathered
+    // over 2 mm turned the waist's rulings so the legs' core ran into the body's past the cap (one core, never taken).
+    // Depth still sets the floor and the walls the piece is cut by.
+    const bool   use_cores = params.shell_enclose > 0. && params.shell_enclose <= 1.;
+    const double core_len  = 0.2 / cos_t + 0.05 + 0.3;
+    const bool   two       = use_cores && (ruling > core_len + 1e-6 || D > 0.6);
+    std::vector<PsWallLoop>         walls, core_walls;
     std::vector<std::vector<Vec3d>> lines;
+    for (int pass = 0; pass < (two ? 2 : 1); ++pass) {
+    const double       r_n      = pass == 0 ? std::clamp(D, 0.6, 2.) : 0.6;
+    const double       ruling_p = pass == 0 ? ruling : std::min(ruling, core_len);
+    const PsFacetGrid  grid_s(S, r_n), grid_u(U, r_n);
     for (const PaintSplitLoop& loop : region.loops[size_t(comp)]) {
         std::vector<Vec3d> b = ps_wall_line(loop, 0.2, 0.005);
         const size_t       n = b.size();
@@ -1830,7 +1841,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 side[i] = loop.inward;
         }
         // Smoothed along the line (normals over 1.5 mm or Depth, the side over the same).
-        const double w = std::max(1.5, D);
+        const double w = pass == 0 ? std::max(1.5, D) : 1.5;
         for (Vec3d& v : ns)
             if (v.squaredNorm() > 0.)
                 v.normalize();
@@ -1899,7 +1910,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             wl.d0.push_back(d0);
             // Clamps: the ruling stops just past where it leaves the part (a thin feature), the blade where it would cross
             // to other material or near another stretch of the selection, the outer part before it meets material again.
-            double len = ruling;
+            double len = ruling_p;
             {
                 const auto hit = tree_m.query_ray_hit(b[i] + 0.02 * d, d);
                 if (hit.is_hit() && hit.distance() + 0.02 < len)
@@ -1956,8 +1967,12 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             }
             wl.ov = std::move(ov);
         }
-        lines.push_back(b);
-        walls.push_back(std::move(wl));
+        if (pass == 0) {
+            lines.push_back(b);
+            walls.push_back(std::move(wl));
+        } else
+            core_walls.push_back(std::move(wl));
+    }
     }
     if (canceled())
         return stopped(PaintSplitClaim());
@@ -2032,22 +2047,6 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 v.push_back(ps_mv(p));
             return manifold::Manifold::Hull(v);
         };
-        // R7f (the owner's psr7d hand test, 2026-12-05: at the default Depth 2 the Grinch's legs came out a hollow skin
-        // open at the waist; psr7c does the same at Depth 2, it was hand tested at 0.2). Which material behind the floor
-        // goes with the piece (the cores) is decided behind a second, short barrier: the same walls and caps with the
-        // rulings Depth 0.2 gives. At Depth 2 the 2.8 mm rulings left the legs' core joined to the body past the waist's
-        // cap (one core, never taken); the short barrier closes it as at Depth 0.2. Depth still sets the floor and the
-        // walls of a skin; a core that comes off solid parts from the rest at the paint line's own cap.
-        const bool   use_cores = params.shell_enclose > 0. && params.shell_enclose <= 1.;
-        const double core_len  = 0.2 / cos_t + 0.05 + 0.3;
-        const bool   two       = use_cores && ruling > core_len + 1e-6;
-        std::vector<PsWallLoop> core_walls;
-        if (two) {
-            core_walls = walls;
-            for (PsWallLoop& w : core_walls)
-                for (double& l : w.len)
-                    l = std::min(l, core_len);
-        }
         size_t n_core_caps = 0;
         for (int stage = 0; stage < (two ? 2 : 1); ++stage)
         for (const PsWallLoop& wl : stage == 0 ? walls : core_walls) {
