@@ -247,10 +247,10 @@ struct PaintSplitSkinParams
     double cone_normal_mm{ 0. };
     // The gate rejects nothing within this depth (mm) under the skin, so a sharp bump keeps its skin side (-1 = 2 voxels).
     double cone_ramp{ -1. };
-    // R7c: the walls lean by this share of the depth (percent, 0..100): on a flat patch the wall runs from the paint line
-    // at atan(taper / 100) off the normal (100 = 45 degrees), so the floor's edge lies taper % of its depth inside the
-    // paint line (or outside it, taper_out). 0 = Auto's straight walls (the field then is R3's bit for bit). The Shell
-    // style sets it.
+    // R7c: the walls lean by Taper (percent, 0..100). R7h (the owner's psr7e hand test, 2026-12-06: 10-20 % barely
+    // showed): the angle off the normal is paint_split_taper_angle(), 60 x (1 - (1 - t)^2) degrees for t = taper / 100
+    // (10 % = 11.4, 20 % = 21.6, 35 % = 34.7, 50 % = 45, 100 % = 60 degrees; R7c-R7g used atan(t), 100 % = 45). 0 = Auto's
+    // straight walls (the field then is R3's bit for bit). The Shell style sets it.
     double taper_pct{ 0. };
     // R7d: the walls lean out of the piece instead (the piece is wider at its floor than at the paint line, an undercut):
     // the claim is taper_c ds - du rather than ds - taper_c du. Ignored at taper 0.
@@ -260,6 +260,13 @@ struct PaintSplitSkinParams
     // an arm painted all round) goes whole to the piece; one that the rest of the part bounds (under a band, behind a
     // badge, a plate painted on one side) stays with the rest. 0 = never (always a skin); above 1 = never.
     double shell_enclose{ 0.55 };
+    // R7h Shell "Key depth" (mm): where the paint goes all the way round (a leg, an arm: a capped loop), the cut is a
+    // slanted band from the paint line, Key depth deep along the painted surface's inward normal and leaning by Taper,
+    // closed by a flat top at that depth: a frustum, so In and Out key the pieces together visibly. On a limb thinner
+    // than that, each ruling stops 40 % of the way across the part (the top shrinks towards a point: about R7f's cone).
+    // Below Depth the band is Depth deep. 0 = no band: the R7f cap, a cone leaning by Taper from the Depth walls' feet.
+    // Badges and bands that do not go round are unaffected (their walls are Depth deep).
+    double key_depth{ 0. };
 
     // R7: the style.
     PaintSplitStyle style{ PaintSplitStyle::NearestSkin };
@@ -269,6 +276,10 @@ struct PaintSplitSkinParams
 // Projected, 3 Shell) as it loads now. Projected, removed in R7d, loads as Shell (3) and sets `was_projected`; versions
 // before 8 held retired styles and load as Auto (0); anything out of range loads as Auto.
 int paint_split_saved_style(int version, int saved, bool* was_projected = nullptr);
+
+// R7h: the Shell walls' lean off the normal (radians) for a Taper in percent: 60 x (1 - (1 - t)^2) degrees, t = pct / 100
+// clamped to 0..1 (steeper at the low end than R7c's atan(t), so 10-20 % shows).
+double paint_split_taper_angle(double taper_pct);
 
 inline bool paint_split_cone_on(const PaintSplitSkinParams& p) { return !p.dense && p.cone_deg < 180. - 1e-9; }
 

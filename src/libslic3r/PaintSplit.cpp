@@ -56,6 +56,13 @@ int paint_split_saved_style(int version, int saved, bool* was_projected)
     return saved;
 }
 
+double paint_split_taper_angle(double taper_pct)
+{
+    // R7h: 60 x (1 - (1 - t)^2) degrees: 1.2 degrees per % at 0, flattening to 60 at 100 %.
+    const double t = std::clamp(taper_pct / 100., 0., 1.);
+    return (60. * (1. - (1. - t) * (1. - t))) * PI / 180.;
+}
+
 const char* paint_split_error_message(PaintSplitError err)
 {
     switch (err) {

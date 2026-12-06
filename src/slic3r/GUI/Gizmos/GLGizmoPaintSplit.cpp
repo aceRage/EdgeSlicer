@@ -89,6 +89,7 @@ bool GLGizmoPaintSplit::on_init()
     m_desc["style"]         = _L("Cut style");
     m_desc["taper"]         = _L("Taper");
     m_desc["depth"]         = _L("Depth");
+    m_desc["key_depth"]     = _L("Key depth");
     m_desc["smooth_face"]   = _L("Smooth cut face");
     m_desc["every_colour"]  = _L("Select every colour");
     m_desc["result"]        = _L("Result");
@@ -196,14 +197,16 @@ void GLGizmoPaintSplit::on_save(cereal::BinaryOutputArchive &ar) const
     // Version 8 (R7): the style slot holds the style row again (0 Auto, 1 Nearest skin, 2 Projected), and the Projected
     // settings follow: direction, the frozen view (3 doubles), floor depth, smoothing, draft. Version 9 (R7c): style 3 is
     // Shell, and its depth and taper follow, last. Version 10 (R7d): Projected is gone (style 2 loads as Shell) and so are
-    // its settings; the Shell's depth, taper and taper direction (out) follow the cone and the every-colour part.
-    const int      version = 10;
+    // its settings; the Shell's depth, taper and taper direction (out) follow the cone and the every-colour part. Version 11
+    // (R7h): the Shell's Key depth follows, last (older snapshots load with the default, 6 mm).
+    const int      version = 11;
     const uint64_t object  = uint64_t(m_committed_object);
     const int      style   = int(m_style);
     const bool     snap    = false;
     ar(version, object, m_committed, m_picked_filament, int(m_mode), style, m_fill_holes_pct, m_depth, m_skin_smoothing, m_smoothing, snap,
        m_keep_as_parts, m_cone_deg, m_every_colour_part);
     ar(m_shell_depth, m_shell_taper, m_shell_taper_out);
+    ar(m_shell_key);
 }
 
 void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
@@ -252,6 +255,13 @@ void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
             ar(m_shell_taper_out);
         m_shell_depth = std::clamp(m_shell_depth, 0.2f, 10.f);
         m_shell_taper = std::clamp(m_shell_taper, 0.f, 100.f);
+    }
+    // R7h: Key depth; before version 11 the default (those cuts' leg and arm ends now come out as a band and a flat top,
+    // and their Taper maps to a steeper angle).
+    m_shell_key = 6.f;
+    if (version >= 11) {
+        ar(m_shell_key);
+        m_shell_key = std::clamp(m_shell_key, 0.f, 20.f);
     }
     m_loaded_object = size_t(object);
     m_loaded_valid  = true;
@@ -635,6 +645,7 @@ PaintSplitSkinParams GLGizmoPaintSplit::skin_params() const
         sp.depth     = m_shell_depth;
         sp.taper_pct = m_shell_taper;
         sp.taper_out = m_shell_taper_out;
+        sp.key_depth = m_shell_key;
     }
     return sp;
 }
@@ -1044,7 +1055,7 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
     // The label column fits the widest label of the sliders that sit beside their label (R4, owner 2026-11-28: a fixed
     // 8 em column let longer labels and translations run under the slider at any DPI).
     float label_w = m_imgui->scaled(8.f);
-    for (const char *key : { "cursor_size", "fill_angle", "fill_holes", "depth", "smooth_face", "taper" })
+    for (const char *key : { "cursor_size", "fill_angle", "fill_holes", "depth", "key_depth", "smooth_face", "taper" })
         label_w = std::max(label_w, ImGuiWrapper::calc_text_size(m_desc.at(key)).x + 2.f * spacing);
     bool        dirty     = false; // planes, caps and tint
     // A labelled slider with its value in an edit box beside it (as the colour painter's brush size), and the
@@ -1223,9 +1234,11 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
         }
         note(_L("A shell of even depth under the paint, its walls starting exactly on the paint line. Show cut draws the walls (where the piece parts from the rest), not the floor under the paint."));
         cut_changed |= slider("##ps_shell_depth", m_desc.at("depth"), &m_shell_depth, 0.2f, 10.f, "%.1f mm", 0.1f,
-                              _L("How thick the shell is, in mm: the piece's floor follows the painted skin this far inside it, and the walls on the paint line are this deep. Where the floor wraps the material behind it (a leg painted all round), that material comes with the piece and the walls close across it."));
+                              _L("How thick the shell is, in mm: the piece's floor follows the painted skin this far inside it, and the walls along the edge of a patch (a badge, a band) are this deep. Where the paint goes all the way round (a leg, an arm), the piece comes off solid and Key depth shapes its end."));
+        cut_changed |= slider("##ps_shell_key", m_desc.at("key_depth"), &m_shell_key, 0.f, 20.f, "%.1f mm", 0.5f,
+                              _L("Where the paint goes all the way round (a leg, an arm): the cut runs in from the paint line as a band this deep, measured square to the painted surface and leaning by Taper, and is closed by a flat top at that depth, so the two pieces key together. On a limb thinner than that, the band stops 40 % of the way across and the end is nearly a cone. 0: no band, the end is a shallow cone leaning by Taper."));
         cut_changed |= slider("##ps_shell_taper", m_desc.at("taper"), &m_shell_taper, 0.f, 100.f, "%.0f %%", 1.f,
-                              _L("Leans the walls from the paint line, as a share of the depth: the floor's edge moves this share of Depth sideways (100 % is 45 degrees; 50 % at 3 mm deep moves it 1.5 mm). 0 is straight walls, square to the painted surface (In and Out are then the same)."));
+                              _L("How far the walls lean from the paint line: 10 % is about 11 degrees, 20 % about 22, 35 % about 35, 50 % 45 and 100 % 60 degrees off square. 0 is straight walls, square to the painted surface (In and Out are then the same)."));
         // R7d: which way the walls lean, beside the slider's label column.
         ImGui::AlignTextToFramePadding();
         m_imgui->text(_L("Lean"));

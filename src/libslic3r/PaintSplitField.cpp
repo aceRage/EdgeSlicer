@@ -1010,7 +1010,7 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     const double depth = std::max(0., params.depth);
     // With filled cores the depth is lifted inside them: the reach is the unlimited one.
     const bool   filled = extra != nullptr && extra->fill != nullptr;
-    const double taper_c = params.taper_pct > 0. ? std::cos(std::atan(std::min(params.taper_pct, 100.) / 100.)) : 1.;
+    const double taper_c = params.taper_pct > 0. ? std::cos(paint_split_taper_angle(params.taper_pct)) : 1.;
     const bool   taper_out = params.taper_out && taper_c < 1.;
     // R7d: leaning out, the wall's foot lies Depth under the rest's skin, Depth / taper_c from the selection.
     const double reach = extra != nullptr && extra->plain ? std::max({ extra->plain_reach, extra->plain_out, extra->wall_b != nullptr ? extra->line_exempt : 0. }) :
@@ -1540,6 +1540,8 @@ struct PsWallLoop
     std::vector<double> back;   // the blade's reach back out of the skin along the ruling
     std::vector<double> ov;     // how far the floor may run past the wall (into the blade)
     std::vector<Vec3d>  d0;     // the square ruling (no lean)
+    std::vector<double> len_floor; // the ruling's length for the floor (Depth's; len may run on to Key depth)
+    bool                key{ false }; // R7h: a loop round the part with a Key depth band (its cap is the flat top)
 };
 
 // The paint line resampled: consecutive points at least `min_step` apart unless the line turns (a dropped point would
@@ -1766,7 +1768,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     }
     const auto   t0      = PsClock::now();
     const double D       = sp.depth;
-    const double theta   = std::atan(std::clamp(sp.taper_pct, 0., 100.) / 100.);
+    const double theta   = paint_split_taper_angle(sp.taper_pct);
     const double cos_t   = std::cos(theta), sin_t = std::sin(theta), tan_t = std::tan(theta);
     // Leaning out needs a lean: at 0 % In and Out are the same wall.
     const bool   out_dir = sp.taper_out && sp.taper_pct > 0.;
@@ -1803,7 +1805,9 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     // Depth still sets the floor and the walls the piece is cut by.
     const bool   use_cores = params.shell_enclose > 0. && params.shell_enclose <= 1.;
     const double core_len  = 0.2 / cos_t + 0.05 + 0.3;
-    const bool   two       = use_cores && (ruling > core_len + 1e-6 || D > 0.6);
+    // R7h: Key depth, the band's depth where the paint goes round the part (capped loops only).
+    const double key       = use_cores && sp.key_depth > 0. ? sp.key_depth : 0.;
+    const bool   two       = use_cores && (ruling > core_len + 1e-6 || D > 0.6 || key > 0.);
     std::vector<PsWallLoop>         walls, core_walls;
     std::vector<std::vector<Vec3d>> lines;
     for (int pass = 0; pass < (two ? 2 : 1); ++pass) {
@@ -1883,6 +1887,17 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             orient += t.cross(d0).dot(side[i]);
         }
         const double m0_sign = orient > 0. ? -1. : 1.; // towards the rest
+        // R7h: a loop round the part (the same test the caps use, on the square rulings) gets the Key depth band.
+        bool key_loop = false;
+        if (pass == 0 && key > 0.) {
+            Eigen::Matrix3d A0 = Eigen::Matrix3d::Zero();
+            for (size_t i = 0; i < n; ++i)
+                A0 += Eigen::Matrix3d::Identity() - d0v[i] * d0v[i].transpose();
+            Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es0(A0);
+            key_loop = es0.eigenvalues()(0) >= 0.25 * double(n);
+        }
+        wl.key = key_loop;
+        wl.len_floor.resize(n);
         for (size_t i = 0; i < n; ++i) {
             const Vec3d t  = tv[i];
             const Vec3d d0 = d0v[i];
@@ -1910,11 +1925,23 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             wl.d0.push_back(d0);
             // Clamps: the ruling stops just past where it leaves the part (a thin feature), the blade where it would cross
             // to other material or near another stretch of the selection, the outer part before it meets material again.
-            double len = ruling_p;
+            double len    = ruling_p;
+            double across = -1.;
             {
                 const auto hit = tree_m.query_ray_hit(b[i] + 0.02 * d, d);
+                if (hit.is_hit())
+                    across = hit.distance() + 0.02;
                 if (hit.is_hit() && hit.distance() + 0.02 < len)
                     len = hit.distance() + 0.02 + 0.15;
+            }
+            wl.len_floor[i] = len;
+            if (key_loop) {
+                // R7h: the band runs Key depth deep along the square ruling, but no more than 40 % of the way across the
+                // part along its own ruling (a thin limb: the flat top shrinks towards a point, about R7f's cone).
+                double lk = key / cos_t;
+                if (across > 0.)
+                    lk = std::min(lk, 0.4 * across);
+                len = std::max(len, lk);
             }
             double th = thick;
             {
@@ -1989,7 +2016,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
         for (size_t i = 0; i < b.size(); ++i) {
             rb_b.push_back(b[i]), rb_d.push_back(walls[k].d[i]), rb_m.push_back(walls[k].m[i]), rb_m0.push_back(walls[k].m0[i]);
             rb_ov.push_back(walls[k].ov[i]);
-            len_max = std::max(len_max, walls[k].len[i]);
+            len_max = std::max(len_max, walls[k].len_floor[i]);
             const Vec3d a = b[i], c = b[(i + 1) % b.size()];
             const Vec3d up = walls[k].d[i] * 1e-3;
             const int   v0 = int(ribbon.vertices.size());
@@ -2088,7 +2115,8 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> ec(cov);
                 const Vec3d  np   = ec.eigenvectors().col(0);
                 const double hmax = tan_t * rmean + 0.25;
-                const double h    = std::isfinite(ls.x()) ? std::clamp((ls - cen).dot(np), -hmax, hmax) : 0.;
+                // R7h: a Key depth band's top is flat (the frustum's), the apex on the feet's plane.
+                const double h    = stage == 0 && wl.key ? 0. : std::isfinite(ls.x()) ? std::clamp((ls - cen).dot(np), -hmax, hmax) : 0.;
                 apex              = cen + h * np;
                 cap_n = np, cap_c = cen;
             }
@@ -2239,7 +2267,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                             // towards the selection, Out towards the rest), as the fan's apex is pushed for a star.
                             std::vector<Vec3d>     roof;
                             Triangulation::Indices tri_roof;
-                            if (!star && tan_t > 0. &&
+                            if (!star && tan_t > 0. && !(stage == 0 && wl.key) &&
                                 ps_cap_roof(poly, feet, tri, out_dir ? up : Vec3d(-up), tan_t, tree_m, roof, tri_roof))
                                 tri = std::move(tri_roof);
                             if (star)
@@ -2352,6 +2380,9 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             if (!Cc.IsEmpty())
                 inner = inner - Cc;
             std::vector<manifold::Manifold> joined;
+            // R7h: the part cut by the real walls and caps, in pieces (once, when a core behind the short barrier joins).
+            std::vector<manifold::Manifold> real_parts;
+            bool                            real_done = false;
             for (manifold::Manifold& c : inner.Decompose()) {
                 if (canceled())
                     return stopped(std::move(out));
@@ -2390,6 +2421,39 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                     if (!two) {
                         joined.push_back(c);
                         continue;
+                    }
+                    // R7h: where the real walls and cap close on their own, the piece's side of them is what joins: the
+                    // pieces of the part they cut off that lie mostly inside this core. Leaning in, that leaves out the
+                    // wedge between the short barrier and the real cap (inside the core, on the rest's side of the real
+                    // walls: R7g gave it to the piece, the likely reason In stopped near 26 degrees on the legs); leaning
+                    // out it takes the band beyond the short barrier. Where the real walls leak (R7g's Depth 2 waist: one
+                    // piece, the legs and the body), nothing qualifies and the short barrier's fill below decides.
+                    if (!real_done) {
+                        manifold::Manifold x = Pm - Bm;
+                        if (!Cm.IsEmpty())
+                            x = x - Cm;
+                        real_parts = x.Decompose();
+                        real_done  = true;
+                    }
+                    {
+                        const double                    vc = c.Volume();
+                        double                          in_c = 0.;
+                        std::vector<manifold::Manifold> got;
+                        for (const manifold::Manifold& x : real_parts) {
+                            const double vx = x.Volume();
+                            if (vx < 1.)
+                                continue;
+                            const double ov = (x ^ c).Volume();
+                            if (ov >= 0.5 * vx) {
+                                got.push_back(x);
+                                in_c += ov;
+                            }
+                        }
+                        if (in_c >= 0.5 * vc) {
+                            for (manifold::Manifold& x : got)
+                                joined.push_back(std::move(x));
+                            continue;
+                        }
                     }
                     // Decided behind the short barrier, cut by the real one: the piece keeps the Depth walls and
                     // caps (and their In/Out lean) as its faces, not the short barrier's. The short barrier goes back
@@ -2440,7 +2504,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     out.stats.shell_caps         = n_caps;
     out.stats.shell_wall_s       = ps_secs_since(t1);
     BOOST_LOG_TRIVIAL(info) << "Paint split Shell: region " << comp + 1 << ", depth " << D << " mm, taper " << sp.taper_pct << " % "
-                            << (out_dir ? "out" : "in") << ", " << walls.size() << " wall loop(s) of " << n_samples << " samples, "
+                            << (out_dir ? "out" : "in") << ", key depth " << key << " mm, " << walls.size() << " wall loop(s) of " << n_samples << " samples, "
                             << n_caps << " capped, " << shares.size() << " core(s), " << n_filled << " joined; floor "
                             << ps_secs_since(t0) - out.stats.shell_wall_s << " s, walls " << out.stats.shell_wall_s << " s";
     return out;
@@ -2493,6 +2557,10 @@ uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegio
         if (p.style == PaintSplitStyle::Shell) {
             h = ps_hash_val(h, uint32_t(0x5237Eu)); // R7e Shell (walls swept from the paint line, cut with booleans)
             h = ps_hash_val(h, p.shell_enclose);
+            // R7h: the steeper taper mapping, the real walls' own cores, and Key depth (hashed only when on).
+            h = ps_hash_val(h, uint32_t(0x52370u));
+            if (p.key_depth > 0.)
+                h = ps_hash_val(h, p.key_depth);
         }
     }
     // R7c: the taper, hashed only when on, so a straight claim keeps its key; R7d: its direction only when out.

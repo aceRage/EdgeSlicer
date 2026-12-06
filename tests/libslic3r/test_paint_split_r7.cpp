@@ -370,7 +370,10 @@ indexed_triangle_set r7_revolve(const std::vector<std::pair<double, double>>& pr
     return its;
 }
 
-// R7c: the Shell style (2 mm, taper 10 %, the default core rule).
+// R7h: the walls' lean as run over depth (tan of the angle) for a Taper in percent.
+double r7_tan(double taper) { return std::tan(paint_split_taper_angle(taper)); }
+
+// R7c: the Shell style (2 mm, taper 10 %, the default core rule). Key depth 0 (R7f's cone at a limb's end) unless set.
 PaintSplitSkinParams r7_shell(double depth = 2., double taper = 10., double enclose = 0.55)
 {
     PaintSplitSkinParams p;
@@ -422,8 +425,10 @@ TEST_CASE("Paint split R7c: the shell badge is a skin of constant depth behind i
     REQUIRE(lean.ok());
     const double less = straight.piece_volume[0] - lean.piece_volume[0];
     CAPTURE(straight.piece_volume[0], lean.piece_volume[0], m.piece_volume[0]);
-    CHECK(less > 25.);
-    CHECK(less < 70.);
+    // (R7h: the 30 % lean is now tan(30.6 degrees), not 0.3.)
+    const double steeper = r7_tan(30.) / 0.3;
+    CHECK(less > 25. * steeper);
+    CHECK(less < 70. * steeper);
     CHECK(m.piece_volume[0] < straight.piece_volume[0]);
     CHECK(m.piece_volume[0] > lean.piece_volume[0]);
     // A cap is no wrapped feature: its core (out to where the rest of the sphere is nearer) stays with the body.
@@ -599,9 +604,9 @@ TEST_CASE("Paint split R7d: the shell's wall leans by Taper, in or out", "[Paint
         CHECK(m.claims[0].shell_cores_filled == 0);
         const double lean = r7_plate_lean(m.pieces[0]);
         // R7e: 0 % is straight (In and Out alike), every other taper leans as asked.
-        const double want = (c.out ? 1. : -1.) * c.taper / 100.;
+        const double want = (c.out ? 1. : -1.) * r7_tan(c.taper);
         CAPTURE(c.taper, c.out, lean, want, m.piece_volume[0]);
-        CHECK(std::abs(lean - want) < 0.06);
+        CHECK(std::abs(lean - want) < std::max(0.06, 0.06 * std::abs(want)));
         // The volume: a frustum 3 mm deep from radius 8 at the paint line to 8 -/+ 3 taper at the floor.
         const double r1 = 8. + 3. * want;
         CHECK_THAT(m.piece_volume[0], WithinRel(R7_PI * 3. / 3. * (64. + 8. * r1 + r1 * r1), 0.06));
@@ -651,7 +656,7 @@ TEST_CASE("Paint split R7d: the shell's wall leans by Taper, in or out", "[Paint
         const PaintSplitMultiPieces mc = paint_split_assign_nearest_multi(pl.mesh, pl.region, { 0 }, paint_split_coarse_params(p));
         REQUIRE(mc.ok());
         CAPTURE(mc.piece_volume[0]);
-        CHECK(std::abs(r7_plate_lean(mc.pieces[0]) - want) < 0.15);
+        CHECK(std::abs(r7_plate_lean(mc.pieces[0]) - want) < std::max(0.15, 0.15 * std::abs(want)));
         CHECK_THAT(mc.piece_volume[0], WithinRel(m.piece_volume[0], 0.15));
     }
 }
@@ -736,7 +741,8 @@ indexed_triangle_set r7_draw_cut_cutter(const indexed_triangle_set& mesh, const 
     return draw_cut_cutter_solid(stroke, params, bb, 0., &mesh);
 }
 
-// R7d: the harness's Shell modes, s<depth>_<taper>[o][c]: o leans out, c is the coarse Show cut stage.
+// R7d: the harness's Shell modes, s<depth>_<taper>[o][c][k<key depth>]: o leans out, c is the coarse Show cut stage; R7h:
+// k sets Key depth (none: 0, R7f's cone).
 bool r7_parse_shell_mode(const std::string& m, PaintSplitSkinParams& p, bool& coarse)
 {
     if (m.size() < 4 || m[0] != 's' || !std::isdigit(static_cast<unsigned char>(m[1])))
@@ -752,6 +758,8 @@ bool r7_parse_shell_mode(const std::string& m, PaintSplitSkinParams& p, bool& co
     p           = r7_shell(std::stod(m.substr(1, us - 1)), std::stod(m.substr(us + 1, e - us - 1)));
     p.taper_out = m.find('o', e) != std::string::npos;
     coarse      = m.find('c', e) != std::string::npos;
+    if (const size_t k = m.find('k', e); k != std::string::npos && k + 1 < m.size())
+        p.key_depth = std::stod(m.substr(k + 1));
     return true;
 }
 
@@ -1345,7 +1353,7 @@ TEST_CASE("Paint split R7e: a leg on a foot (a square crease) at the owner's set
             // The leg comes off solid, its end a cone of 4 x taper high: hollow leaning in (the foot keeps a plug), pointed
             // leaning out.
             CHECK(m.claims[0].shell_cores_filled == 1);
-            const double cone = R7_PI * 16. * 4. * c.taper / 100. / 3.;
+            const double cone = R7_PI * 16. * 4. * r7_tan(c.taper) / 3.;
             CAPTURE(m.piece_volume[0], m.claims[0].shell_core_floor);
             CHECK_THAT(m.piece_volume[0], WithinRel(rod_volume + (c.out ? cone : -cone), 0.01));
             if (c.taper == 0.) {
@@ -1381,8 +1389,8 @@ TEST_CASE("Paint split R7e: a leg on a foot (a square crease) at the owner's set
             };
             const double z_axis = lowest(0.01), z_rim = lowest(3.6);
             CAPTURE(z_axis, z_rim);
-            CHECK(std::abs(z_rim - 10. - (c.out ? -1. : 1.) * 0.4 * c.taper / 100.) < 0.1);
-            CHECK(std::abs((z_axis - z_rim) - (c.out ? -1. : 1.) * 4. * c.taper / 100.) < 0.35);
+            CHECK(std::abs(z_rim - 10. - (c.out ? -1. : 1.) * 0.4 * r7_tan(c.taper)) < 0.1);
+            CHECK(std::abs((z_axis - z_rim) - (c.out ? -1. : 1.) * 4. * r7_tan(c.taper)) < 0.35);
             // Show cut: the wall across the leg's foot only, one piece, no crumbs (no floor: the leg is solid anyway).
             const PaintSplitClaim                   claim = paint_split_nearest_cutter(part, r, 0, p);
             const std::vector<indexed_triangle_set> cs    = paint_split_claim_cut_surfaces(part.mesh, { &claim }, nullptr, true);
@@ -1393,7 +1401,7 @@ TEST_CASE("Paint split R7e: a leg on a foot (a square crease) at the owner's set
             CAPTURE(st);
             // The cap's cone, plus the wall's own band round the rim between the skin and the cap's feet (measured
             // 2.6 mm2 at every taper: the cap starts past the wall's length, not at the skin).
-            const double slant = R7_PI * 4. * std::hypot(4., 4. * c.taper / 100.) + 2.6;
+            const double slant = R7_PI * 4. * std::hypot(4., 4. * r7_tan(c.taper)) + 2.6;
             CHECK(st.small_area < 0.01 * st.area);
             CHECK_THAT(st.area, WithinRel(slant, 0.05));
         }
@@ -1507,7 +1515,7 @@ TEST_CASE("Paint split R7f: In and Out lean a non-round leg's cap opposite ways,
     const double area  = 0.75 * R7_PI * (100. - 9.); // the C's cross-section
     const double taper = 35.;
     // The roof over a strip 7 mm wide: tan x its mean distance from the edge (7 / 4), over the cross-section.
-    const double roof_vol = area * 1.75 * taper / 100.;
+    const double roof_vol = area * 1.75 * r7_tan(taper);
     for (const bool above : { true, false }) {
         // The selection: the rod above the loop (the leg), or below it (the foot); the other side is the rest.
         const PaintSplitRegion r = paint_split_region(rod, r7_mask_where(rod, [above](int, const Vec3d& g) { return above ? g.z() > 10. : g.z() < 10.; }));
@@ -1531,7 +1539,7 @@ TEST_CASE("Paint split R7f: In and Out lean a non-round leg's cap opposite ways,
             if (above) {
                 // Mid-arm (3.5 mm from both edges): the piece's end lies above the loop leaning in, below it leaning out.
                 const double z   = r7_lowest(m.pieces[0], 6.5, 0.01);
-                const double ris = 3.5 * taper / 100.;
+                const double ris = 3.5 * r7_tan(taper);
                 CAPTURE(z);
                 if (k == 1)
                     CHECK(z > 10. + 0.4 * ris);
@@ -1570,11 +1578,13 @@ TEST_CASE("Paint split R7f: a limb with a wavy, non-round loop comes off solid a
     const PaintSplitRegion r = paint_split_region(rod, r7_mask_where(rod, [](int, const Vec3d& g) { return g.z() > 10.; }));
     REQUIRE(r.error == PaintSplitError::None);
     REQUIRE(r.num_components() == 1);
+    for (const double key : { 0., 6. })
     for (const double depth : { 0.2, 2., 3. })
         for (const int k : { 0, 1, 2 }) {
             PaintSplitSkinParams p = r7_shell(depth, k == 0 ? 0. : 10.);
             p.taper_out            = k == 2;
-            CAPTURE(depth, k);
+            p.key_depth            = key; // R7h: the shipped Key depth too
+            CAPTURE(key, depth, k);
             const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(rod, r, { 0 }, p);
             REQUIRE(m.ok());
             REQUIRE(m.pieces.size() == 1);
@@ -1587,6 +1597,67 @@ TEST_CASE("Paint split R7f: a limb with a wavy, non-round loop comes off solid a
             CHECK(m.piece_volume[0] > 0.9 * limb);
             CHECK(m.piece_volume[0] < 1.1 * limb);
         }
+}
+
+// The owner's psr7e hand test (2026-12-06): In and Out barely differed; the lean was a cone whose offset grows from 0 at
+// the paint line, 6-11 degrees at 10-20 %. R7h: a steeper Taper mapping and, where the paint goes round, a Key depth
+// band with a flat top. A cylinder (radius 8) painted above z 20 at the shipped settings (Depth 2, Key depth 6, 20 %):
+// In and Out lean the wall opposite ways already 1 and 3 mm in from the seam, and the end is a frustum with a flat top.
+TEST_CASE("Paint split R7h: a painted limb's Key depth band leans In and Out visibly from the seam", "[PaintSplit][PaintSplitR7]")
+{
+    std::vector<std::pair<double, double>> prof;
+    for (int j = 0; j <= 80; ++j)
+        prof.emplace_back(8., 0.5 * double(j));
+    const indexed_triangle_set cyl = r7_revolve(prof, 128);
+    r7_require_closed(cyl);
+    const PaintSplitRegion r = paint_split_region(cyl, r7_mask_where(cyl, [](int, const Vec3d& g) { return g.z() > 20.; }));
+    REQUIRE(r.error == PaintSplitError::None);
+    REQUIRE(r.num_components() == 1);
+    const double limb  = R7_PI * 64. * 20.;
+    const double taper = 20.;
+    const double tn    = r7_tan(taper); // 0.40 (21.6 degrees)
+    double z1[3], z3[3], z_axis[3], vol[3]; // straight, In, Out
+    for (int k = 0; k < 3; ++k) {
+        PaintSplitSkinParams p = r7_shell(2., k == 0 ? 0. : taper);
+        p.taper_out            = k == 2;
+        p.key_depth            = 6.;
+        CAPTURE(k);
+        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(cyl, r, { 0 }, p);
+        REQUIRE(m.ok());
+        REQUIRE(m.pieces.size() == 1);
+        r7_require_closed(m.pieces[0]);
+        r7_require_closed(m.body);
+        CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-5));
+        CHECK(m.claims[0].shell_cores_filled == 1);
+        CHECK(m.claims[0].shell_caps == 1);
+        if (const char* dump = std::getenv("PAINT_SPLIT_DUMP"); dump != nullptr && *dump != 0)
+            r7_dump_obj(std::string(dump) + "/keycyl_" + (k == 0 ? "t0" : k == 1 ? "in" : "out") + "_piece.obj", m.pieces[0]);
+        vol[k]    = m.piece_volume[0];
+        z1[k]     = r7_lowest(m.pieces[0], 7., 0.01);
+        z3[k]     = r7_lowest(m.pieces[0], 5., 0.01);
+        z_axis[k] = r7_lowest(m.pieces[0], 0.01, 0.01);
+    }
+    CAPTURE(tn, z1[0], z1[1], z1[2], z3[0], z3[1], z3[2], z_axis[0], z_axis[1], z_axis[2], vol[0], vol[1], vol[2], limb);
+    // Straight: a flat end at the paint line, the whole limb.
+    CHECK(std::abs(z1[0] - 20.) < 0.15);
+    CHECK(std::abs(z_axis[0] - 20.) < 0.15);
+    CHECK_THAT(vol[0], WithinRel(limb, 0.02));
+    // The wall near the seam: In rises into the piece, Out drops into the body, tan x the distance in from the skin.
+    CHECK(z1[1] - z1[0] > 0.6 * tn);
+    CHECK(z1[2] - z1[0] < -0.6 * tn);
+    CHECK(z3[1] - z3[0] > 0.7 * 3. * tn);
+    CHECK(z3[2] - z3[0] < -0.7 * 3. * tn);
+    CHECK(z3[1] - z3[0] < 1.3 * 3. * tn);
+    CHECK(z3[2] - z3[0] > -1.3 * 3. * tn);
+    // The flat top at Key depth: 6 x tan above (In) or below (Out) the paint line on the axis.
+    CHECK(std::abs(z_axis[1] - 20. - 6. * tn) < 0.4);
+    CHECK(std::abs(z_axis[2] - 20. + 6. * tn) < 0.4);
+    // The frustum's volume: the band's wedge (a cone ring 6 deep) off or onto the limb.
+    const double wedge = R7_PI * tn * (64. * 6. - 8. * 36. + 2. * 6. * 6. * 6. / 6.); // ring of radii 2..8, offset tan x (8 - r)
+    CHECK(vol[1] < vol[0] - 0.7 * wedge);
+    CHECK(vol[1] > vol[0] - 1.3 * wedge);
+    CHECK(vol[2] > vol[0] + 0.7 * wedge);
+    CHECK(vol[2] < vol[0] + 1.3 * wedge);
 }
 
 // R7e probe (hidden): the owner's figure at his hand-test settings, through the gizmo's path (every OK component of the
