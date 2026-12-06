@@ -2669,6 +2669,12 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings());
     def->cli = ConfigOptionDef::nocli;
 
+    // "<vendor id>=<profile version>" of the vendor profiles a project's presets were based on when it was saved
+    // (PresetBundle::project_vendor_versions()). Bookkeeping only: never in the G-code config block.
+    def = this->add("profile_vendor_versions", coStrings);
+    def->set_default_value(new ConfigOptionStrings());
+    def->cli = ConfigOptionDef::nocli;
+
     def = this->add("print_sequence", coEnum);
     def->label = L("Print sequence");
     def->tooltip = L("Print sequence, layer by layer or object by object.");
@@ -14159,6 +14165,7 @@ const std::set<std::string_view>& gcode_full_config_banned_keys()
         "printhost_user",
         "printhost_password",
         "printhost_port",
+        "profile_vendor_versions",
     };
     return s_keys;
 }
