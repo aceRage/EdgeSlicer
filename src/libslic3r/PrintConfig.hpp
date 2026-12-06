@@ -595,6 +595,12 @@ enum BrimFinsMode {
     bfmOff, bfmAuto, bfmPainted
 };
 
+// Brim fins (BF-4): where a corner fin's webs join the part. Corner tip: one web into the corner's apex, along its
+// bisector. Side pair: two webs, each square to one side, brim_fin_web_offset back from the apex. Both: all three.
+enum BrimFinWebLayout {
+    bfwlCorner, bfwlSide, bfwlBoth
+};
+
 // Support anchors (SA-3): which tines are made. Vertical dots in the top Z gap, horizontal beads across the XY gap from
 // the support beside the part, or both. Painted points on a steep side ask for a horizontal tine whatever this says.
 enum SupportAnchorDirection {
@@ -1386,6 +1392,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimFinsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimFinWebLayout)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
@@ -1952,7 +1959,7 @@ protected: \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_ELEMENT_VISIT, _, PARAMETER_DEFINITION_SEQ))
 
 // Brim fins (Support/BrimFins.hpp), a class of its own: PrintObjectConfig is at MSVC's limit of macro nesting
-// (fatal error C1009 with these nine options in it). PrintObjectConfig derives from it, so the keys are still
+// (fatal error C1009 with these options in it). PrintObjectConfig derives from it, so the keys are still
 // PrintObjectConfig keys. Also the overflow for later PrintObjectConfig options.
 PRINT_CONFIG_CLASS_DEFINE(
     PrintObjectOverflowConfig,
@@ -1963,6 +1970,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              brim_fin_gap))
     ((ConfigOptionFloat,              brim_fin_web_gap))
     ((ConfigOptionFloat,              brim_fin_web_width))
+    ((ConfigOptionEnum<BrimFinWebLayout>, brim_fin_web_layout))
+    ((ConfigOptionFloat,              brim_fin_web_offset))
     ((ConfigOptionFloat,              brim_fin_corner_angle))
     ((ConfigOptionFloat,              brim_fin_corner_radius))
     ((ConfigOptionInt,                brim_fin_count))

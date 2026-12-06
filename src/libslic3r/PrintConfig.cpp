@@ -515,6 +515,14 @@ static const t_config_enum_values s_keys_map_BrimFinsMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinsMode)
 
+// Brim fins (BF-4): where a corner fin's webs join the part.
+static const t_config_enum_values s_keys_map_BrimFinWebLayout = {
+    { "corner", bfwlCorner },
+    { "side",   bfwlSide   },
+    { "both",   bfwlBoth   }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimFinWebLayout)
+
 static const t_config_enum_values s_keys_map_SupportAnchorDirection = {
     { "vertical",   sadVertical   },
     { "horizontal", sadHorizontal },
@@ -2547,6 +2555,34 @@ void PrintConfigDef::init_fff_params()
     def->max = 2.;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("brim_fin_web_layout", coEnum);
+    def->label = L("Brim fin web layout");
+    def->category = L("Support");
+    def->tooltip = L("Where a corner's brim fin joins the part.\n"
+                     "Corner tip: one web into the very tip of the corner, where it is least visible.\n"
+                     "Side pair: two webs, one square to each side of the corner, a little back from the tip.\n"
+                     "Both: the tip web and the side pair. Holds most, and leaves the most marks.\n"
+                     "A fin at a Brim Ears point on a side has one web square to the side.");
+    def->enum_keys_map = &ConfigOptionEnum<BrimFinWebLayout>::get_enum_values();
+    def->enum_values.push_back("corner");
+    def->enum_values.push_back("side");
+    def->enum_values.push_back("both");
+    def->enum_labels.push_back(L("Corner tip"));
+    def->enum_labels.push_back(L("Side pair"));
+    def->enum_labels.push_back(L("Both"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<BrimFinWebLayout>(bfwlCorner));
+
+    def = this->add("brim_fin_web_offset", coFloat);
+    def->label = L("Brim fin side web offset");
+    def->category = L("Support");
+    def->tooltip = L("How far back from the corner's tip the side pair's webs stand, along each side.");
+    def->sidetext = L("mm");
+    def->min = 0.5;
+    def->max = 10.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.5));
 
     def = this->add("brim_fin_corner_angle", coFloat);
     def->label = L("Brim fin corner angle");

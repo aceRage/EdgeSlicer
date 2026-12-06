@@ -4304,6 +4304,8 @@ optgroup->append_single_option_line("skirt_loops", "others_settings_skirt#loops"
         optgroup->append_single_option_line("brim_fin_gap");
         optgroup->append_single_option_line("brim_fin_web_gap");
         optgroup->append_single_option_line("brim_fin_web_width");
+        optgroup->append_single_option_line("brim_fin_web_layout");
+        optgroup->append_single_option_line("brim_fin_web_offset");
         optgroup->append_single_option_line("brim_fin_corner_angle");
         optgroup->append_single_option_line("brim_fin_corner_radius");
         optgroup->append_single_option_line("brim_fin_count");

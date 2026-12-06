@@ -1072,6 +1072,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         const bool webs = brim_fins_on && config->opt_float("brim_fin_gap") > 0.;
         toggle_field("brim_fin_web_gap", webs);
         toggle_field("brim_fin_web_width", webs);
+        // The web layout applies in Auto and Painted (a Brim Ears point that takes over a corner follows it); the side
+        // webs' offset only shows for Side pair or Both.
+        const BrimFinWebLayout web_layout = config->has("brim_fin_web_layout") ? config->opt_enum<BrimFinWebLayout>("brim_fin_web_layout") : bfwlCorner;
+        toggle_line("brim_fin_web_layout", brim_fins_on);
+        toggle_line("brim_fin_web_offset", brim_fins_on && web_layout != bfwlCorner);
+        toggle_field("brim_fin_web_layout", webs);
+        toggle_field("brim_fin_web_offset", webs);
     }
 
     // Hide Elephant foot compensation layers if neither elefant_foot_compensation nor the
