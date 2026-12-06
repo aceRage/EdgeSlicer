@@ -942,6 +942,8 @@ TEST_CASE("G-code sync: a 3MF project's printer G-code against the shipped texts
         auto bundle = bbl_bundle(scratch.root / "dd");
         select_x1c(*bundle);
         DynamicPrintConfig config = bundle->full_config_secure(); // nothing changed: the printer lists no G-code key
+        // An old text comes with older profiles: a project saved against them has no current fingerprint.
+        config.erase("profile_vendor_versions");
         config.set_key_value(key, new ConfigOptionString(old_text));
         Preset::normalize(config);
         auto opened = bbl_bundle(scratch.root / "dd");

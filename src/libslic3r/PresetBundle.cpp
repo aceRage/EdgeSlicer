@@ -36,6 +36,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/algorithm/clamp.hpp>
 #include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/join.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/range/adaptor/transformed.hpp>
@@ -5041,6 +5042,9 @@ DynamicPrintConfig PresetBundle::full_fff_config(const std::vector<int> *filamen
     //BBS: add logic for settings check between different system presets
     add_if_some_non_empty(std::move(different_settings),            "different_settings_to_system");
     add_if_some_non_empty(std::move(print_compatible_printers),     "print_compatible_printers");
+    // The vendor profile versions behind the presets, so that a later open can tell nothing changed under them.
+    if (std::vector<std::string> versions = this->project_vendor_versions(); !versions.empty())
+        out.set_key_value("profile_vendor_versions", new ConfigOptionStrings(std::move(versions)));
 
 	out.option<ConfigOptionEnumGeneric>("printer_technology", true)->value = ptFFF;
     // Per-nozzle process P2: the filament -> nozzle assignment only applies to a toolchanger (Bambu's grouping
@@ -5347,12 +5351,71 @@ void PresetBundle::restore_project_presets(const ProjectPresetState &state, std:
 
 // Load a config file from a boost property_tree. This is a private method called from load_config_file.
 // is_external == false on if called from ConfigWizard
-void PresetBundle::load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version, bool selected, bool is_custom_defined)
+void PresetBundle::load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version, bool selected, bool is_custom_defined,
+                                           const t_config_option_keys *file_keys)
 {
     // Per-nozzle process P8: a project or config file replaces the plate's process; a tool's profile shown in the Process tab
     // is put back first.
     this->end_nozzle_tool_view();
     PrinterTechnology printer_technology = Preset::printer_technology(config);
+
+    // Project values the system presets put back (ExternalPresetResetPolicy). The keys the file holds: a key it
+    // lacks follows the system preset as before and is not reported. The project's settings are kept aside for
+    // "Keep project values" until it is known whether anything was put back.
+    const bool keep_project_values = m_keep_project_values;
+    m_keep_project_values = false;
+    m_project_value_resets.clear();
+    m_last_project_load.reset();
+    std::unique_ptr<LastProjectLoad> this_load;
+    if (is_external) {
+        this_load = std::make_unique<LastProjectLoad>();
+        this_load->name_or_path = name_or_path;
+        this_load->config       = config;
+        this_load->file_version = file_version;
+        const t_config_option_keys held = file_keys != nullptr ? *file_keys : config.keys();
+        this_load->held_keys.insert(held.begin(), held.end());
+    }
+    // The vendor profiles the project was saved against that are still the installed version: their presets keep
+    // the project's values (nothing for them to catch up on).
+    std::set<std::string> current_vendors;
+    if (const auto *versions = config.option<ConfigOptionStrings>("profile_vendor_versions"); versions != nullptr) {
+        for (const std::string &entry : versions->values) {
+            const size_t eq = entry.rfind('=');
+            if (eq == std::string::npos || eq == 0)
+                continue;
+            const auto vendor = this->vendors.find(entry.substr(0, eq));
+            if (vendor != this->vendors.end() && vendor->second.config_version.to_string() == entry.substr(eq + 1))
+                current_vendors.insert(vendor->first);
+        }
+    }
+    config.erase("profile_vendor_versions");
+    // Values full_fff_config() composes into a project rather than takes from the presets: the project-wide options (the
+    // filament colours...) and, when tools print with processes of their own (process_extruder_values), the per-nozzle
+    // process slots. On open they follow the presets as before, kept profiles or not, and are not reported.
+    std::set<std::string> follow_parent_keys(s_project_options.begin(), s_project_options.end());
+    if (const auto *split = config.option<ConfigOptionBool>("process_extruder_values"); split != nullptr && split->value) {
+        for (const std::string &key : print_config_def.keys())
+            if (is_per_nozzle_process_option(key) || boost::algorithm::starts_with(key, "nozzle_") ||
+                boost::algorithm::starts_with(key, "print_extruder_") || key == "process_extruder_values")
+                follow_parent_keys.insert(key);
+    }
+    std::vector<std::string>  reset_keys;
+    ExternalPresetResetPolicy reset_policy;
+    reset_policy.follow_parent_keys = &follow_parent_keys;
+    reset_policy.current_vendors = &current_vendors;
+    reset_policy.keep_all        = keep_project_values;
+    reset_policy.held_keys       = this_load ? &this_load->held_keys : nullptr;
+    reset_policy.reset_keys      = &reset_keys;
+    auto note_resets = [this, &reset_keys](Preset::Type type, int filament_slot, const Preset *loaded) {
+        if (!reset_keys.empty() && loaded != nullptr) {
+            std::sort(reset_keys.begin(), reset_keys.end());
+            reset_keys.erase(std::unique(reset_keys.begin(), reset_keys.end()), reset_keys.end());
+            BOOST_LOG_TRIVIAL(warning) << "load_config_file_config: " << reset_keys.size() << " project value(s) of " << loaded->name
+                                       << " put back to the system preset's: " << boost::algorithm::join(reset_keys, ", ");
+            m_project_value_resets.push_back({ type, filament_slot, loaded->name, std::move(reset_keys) });
+        }
+        reset_keys.clear();
+    };
 
     auto clear_compatible_printers = [](DynamicPrintConfig& config){
         ConfigOption *opt_compatible = config.optptr("compatible_printers");
@@ -5438,7 +5501,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 		[&config, &inherits, &inherits_values,
          &compatible_printers_condition, &compatible_printers_condition_values,
          &compatible_prints_condition, &compatible_prints_condition_values,
-         is_external, &name, &name_or_path, file_version, selected, is_custom_defined]
+         is_external, &name, &name_or_path, file_version, selected, is_custom_defined, &reset_policy, &note_resets]
 		(PresetCollection &presets, size_t idx, const std::string &key, const std::set<std::string> &different_keys, std::string filament_id) {
 		// Split the "compatible_printers_condition" and "inherits" values one by one from a single vector to the print & printer profiles.
 		inherits = inherits_values[idx];
@@ -5447,9 +5510,11 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             compatible_prints_condition = compatible_prints_condition_values[idx - 1];
         //BBS: add config related logs
         BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": , name %1%, is_external %2%, inherits %3%")%name %is_external %inherits;
-		if (is_external)
-			presets.load_external_preset(name_or_path, name, config.opt_string(key, true), config, different_keys, PresetCollection::LoadAndSelect::Always, file_version, filament_id);
-		else
+		if (is_external) {
+			const Preset *loaded = presets.load_external_preset(name_or_path, name, config.opt_string(key, true), config, different_keys,
+			                                                    PresetCollection::LoadAndSelect::Always, file_version, filament_id, &reset_policy).first;
+			note_resets(presets.type(), -1, loaded);
+		} else
             presets.load_preset(presets.path_from_name(name, inherits.empty()), name, config, selected, file_version, is_custom_defined).save(nullptr);
 	};
 
@@ -5546,9 +5611,10 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             bind_to_project_printer(config, compatible_printers_condition);
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": load single filament preset from filament_settings_id");
-            if (is_external)
-                loaded = this->filaments.load_external_preset(name_or_path, name, old_filament_profile_names->values.front(), config, filament_different_keys_set, PresetCollection::LoadAndSelect::Always, file_version, filament_id).first;
-            else {
+            if (is_external) {
+                loaded = this->filaments.load_external_preset(name_or_path, name, old_filament_profile_names->values.front(), config, filament_different_keys_set, PresetCollection::LoadAndSelect::Always, file_version, filament_id, &reset_policy).first;
+                note_resets(Preset::TYPE_FILAMENT, 0, loaded);
+            } else {
                 // called from Config Wizard.
 				loaded= &this->filaments.load_preset(this->filaments.path_from_name(name, inherits.empty()), name, config, true, file_version, is_custom_defined);
 				loaded->save(nullptr);
@@ -5592,6 +5658,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             // in a case when next added preset take a place of previosly selected preset,
             // we should add presets from last to first
             bool any_modified = false;
+            // The values each slot was loaded with: the edited copy's when it was pointed at that, else the loaded
+            // preset's own (a later edit of a preset of that name would otherwise change the slot).
+            std::vector<std::optional<DynamicPrintConfig>> slot_values(configs.size());
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": load multiple filament preset from filament_settings_id");
             for (int i = (int)configs.size()-1; i >= 0; i--) {
@@ -5615,6 +5684,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
                 std::string filament_id = filament_ids[i];
 
+                bool pointed_at_edited = false;
+                reset_policy.pointed_at_edited = &pointed_at_edited;
                 // Load all filament presets, but only select the first one in the preset dialog.
                 auto [loaded, modified] = this->filaments.load_external_preset(name_or_path, name,
                     (i < int(old_filament_profile_names->values.size())) ? old_filament_profile_names->values[i] : "",
@@ -5626,9 +5697,36 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                         PresetCollection::LoadAndSelect::Never :
                         PresetCollection::LoadAndSelect::OnlyIfModified,
                     file_version,
-                    filament_id);
+                    filament_id,
+                    &reset_policy);
+                reset_policy.pointed_at_edited = nullptr;
+                note_resets(Preset::TYPE_FILAMENT, i, loaded);
                 any_modified |= modified;
                 this->filament_presets[i] = loaded->name;
+                if (i > 0)
+                    slot_values[i] = pointed_at_edited ? this->filaments.get_edited_preset().config : loaded->config;
+            }
+            // Slots are loaded last to first, so slot 1 edits a preset after later slots of the same name were pointed
+            // at it (h2d_ooze_abc arm_E: slot 1 pre-cools at 220 on a preset that slots 2 and 3 use at 0). Such a
+            // slot would show and slice with slot 1's values; give it a preset of the project's own.
+            for (size_t i = 1; i < this->filament_presets.size(); ++i) {
+                const Preset &edited = this->filaments.get_edited_preset();
+                if (!slot_values[i] || !edited.is_dirty || this->filament_presets[i] != edited.name)
+                    continue;
+                t_config_option_keys diff = edited.config.diff(*slot_values[i]);
+                diff.erase(std::remove_if(diff.begin(), diff.end(), [](const std::string &key) { return is_unreported_project_reset_key(key); }), diff.end());
+                if (diff.empty())
+                    continue;
+                ExternalPresetResetPolicy copy_policy;
+                copy_policy.force_copy = true;
+                const std::string edited_name = edited.name;
+                const Preset *copy = this->filaments.load_external_preset(name_or_path, name, edited_name, *slot_values[i], std::set<std::string>(),
+                                                                          PresetCollection::LoadAndSelect::Never, file_version, filament_ids[i], &copy_policy).first;
+                if (copy != nullptr) {
+                    BOOST_LOG_TRIVIAL(info) << "load_config_file_config: filament " << i + 1 << " differs from the edited " << edited_name
+                                            << " in " << diff.size() << " key(s), loaded as " << copy->name;
+                    this->filament_presets[i] = copy->name;
+                }
             }
         }
 
@@ -5703,8 +5801,56 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         else
             this->physical_printers.unselect_printer();
     }
+    // Filaments were loaded last slot first: list the resets process, filaments in slot order, printer.
+    std::stable_sort(m_project_value_resets.begin(), m_project_value_resets.end(), [](const ProjectValueReset &a, const ProjectValueReset &b) {
+        auto rank = [](const ProjectValueReset &r) { return r.type == Preset::TYPE_PRINT ? -2 : r.type == Preset::TYPE_PRINTER ? 1000000 : r.filament_slot; };
+        return rank(a) < rank(b);
+    });
+    if (!m_project_value_resets.empty() && !keep_project_values && this_load) {
+        this_load->printer         = this->printers.get_selected_preset_name();
+        this_load->project_printer = this_load->printer;
+        m_last_project_load = std::move(this_load);
+    }
+
     //BBS: add config related logs
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": finished");
+}
+
+bool PresetBundle::can_keep_project_values() const
+{
+    if (!m_last_project_load)
+        return false;
+    const std::string &current = this->printers.get_selected_preset_name();
+    return current == m_last_project_load->printer || current == m_last_project_load->project_printer;
+}
+
+bool PresetBundle::keep_project_values()
+{
+    if (!this->can_keep_project_values())
+        return false;
+    std::unique_ptr<LastProjectLoad> last = std::move(m_last_project_load);
+    const t_config_option_keys held(last->held_keys.begin(), last->held_keys.end());
+    m_keep_project_values = true;
+    this->load_config_file_config(last->name_or_path, true, std::move(last->config), last->file_version, false, false, &held);
+    m_keep_project_values = false;
+    return true;
+}
+
+std::vector<std::string> PresetBundle::project_vendor_versions() const
+{
+    std::set<std::string> out;
+    auto add = [&out](const PresetCollection &presets, const Preset *preset) {
+        if (preset == nullptr)
+            return;
+        const VendorProfile *vendor = presets.get_preset_with_vendor_profile(*preset).vendor;
+        if (vendor != nullptr && !vendor->id.empty())
+            out.insert(vendor->id + "=" + vendor->config_version.to_string());
+    };
+    add(this->prints, &this->plate_print_preset());
+    add(this->printers, &this->printers.get_edited_preset());
+    for (const std::string &name : this->filament_presets)
+        add(this->filaments, this->filaments.find_preset(name, false));
+    return std::vector<std::string>(out.begin(), out.end());
 }
 
 //BBS: Load a config bundle file from json

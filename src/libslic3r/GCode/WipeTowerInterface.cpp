@@ -159,6 +159,18 @@ double run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> 
     return run_in_reserve(settings, kinds, distances, filaments, line_width);
 }
 
+double entry_run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> &filaments, double line_width)
+{
+    const ConfigOption *trigger = option_of(config, "wipe_tower_run_in_trigger");
+    if (trigger == nullptr || trigger->getInt() != trtNozzleChange || ! opt_bool(config, "wipe_tower_interface_run_in") ||
+        ! opt_bool(config, "wipe_tower_wall_gap") || ! bambu_features_supported(config) || filaments.size() < 2)
+        return 0.;
+    float longest = 0.f;
+    for (unsigned int f : filaments)
+        longest = std::max(longest, run_in_distance(config, f));
+    return longest > EPSILON ? double(longest) + line_width / 2. : 0.;
+}
+
 BoundingBoxf shared_printable_box(const ConfigBase &config)
 {
     BoundingBoxf box;

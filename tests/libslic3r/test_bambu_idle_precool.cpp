@@ -597,10 +597,12 @@ TEST_CASE("An H2D project saved before enable_pre_heating existed pre-heats once
     bundle.load_vendor_configs_from_json(profiles, "BBL", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent, &library);
     set_data_dir(saved_data_dir);
 
+    // As Plater::load_files: the keys the file holds, then the defaults under them.
+    const t_config_option_keys file_keys = loaded.keys();
     DynamicPrintConfig config;
     config.apply(FullPrintConfig::defaults());
     config += std::move(loaded);
-    bundle.load_config_model(path.string(), std::move(config), version);
+    bundle.load_config_model(path.string(), std::move(config), version, &file_keys);
     CHECK(bundle.printers.get_edited_preset().config.opt_bool("enable_pre_heating"));
     CHECK(bundle.full_config_secure().opt_bool("enable_pre_heating"));
 }

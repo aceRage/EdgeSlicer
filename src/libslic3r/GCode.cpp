@@ -1264,7 +1264,7 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     // The un-retract itself is not spread over it (5 mm over 2 mm would be a 6 mm^2 cross-section, which Klipper
     // refuses); it runs while the nozzle comes down outside the wall, or standing there after a scrape.
     auto run_in_line = [this, &gcodegen, &run_in_end, &tcr]() -> std::string {
-        static constexpr double WT_RUN_IN_SPEED = 10.; // mm/s: about 0.2 s for the default 2 mm
+        static constexpr double WT_RUN_IN_SPEED = 10.; // mm/s: about 1 s for the default 10 mm run-in distance
         const Vec2f  origin(m_plate_origin(0), m_plate_origin(1));
         GCodeWriter &writer = gcodegen.writer();
         std::string  out    = writer.set_speed(WT_RUN_IN_SPEED * 60.);

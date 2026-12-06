@@ -1811,6 +1811,12 @@ void NotificationManager::push_crash_report_offer(const std::string& text, const
     push_notification_data({ NotificationType::CrashReportOffer, NotificationLevel::ImportantNotificationLevel, 0, text, hypertext, callback }, 0);
 }
 
+void NotificationManager::push_project_values_reset(const std::string& text, const std::string& hypertext, std::function<bool(wxEvtHandler*)> callback)
+{
+    close_notification_of_type(NotificationType::ProjectValuesReset);
+    push_notification_data({ NotificationType::ProjectValuesReset, NotificationLevel::WarningNotificationLevel, 0, text, hypertext, callback }, 0);
+}
+
 void NotificationManager::push_delayed_notification(const NotificationType type, std::function<bool(void)> condition_callback, int64_t initial_delay, int64_t delay_interval)
 {
 	auto it = std::find_if(std::begin(basic_notifications), std::end(basic_notifications),

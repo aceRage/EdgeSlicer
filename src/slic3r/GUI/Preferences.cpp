@@ -2885,8 +2885,6 @@ wxWindow* PreferencesDialog::create_page_slicing()
         50, "hide_generic_filament_dupes"));
     add_row(sec, create_item_checkbox(_L("Prefer Last Used Print Profile"), row(sec),
         _L("When a project's print profile is not available, pick the profile you last used at the same layer height instead of the first compatible one."), 50, "prefer_last_print_profile"));
-    add_row(sec, create_item_checkbox(_L("Seamless System Filament Edits"), row(sec),
-        _L("Saving a modified system preset silently saves and selects \"<name> - Custom\" instead of asking for a new name every time."), 50, "auto_shadow_system_presets"));
     add_row(sec, create_item_checkbox(_L("Apply clean G-code updates to copied printers and filaments automatically"), row(sec),
         _L("When EdgeSlicer updates a system printer's machine G-code (or a system filament's filament G-code) and your copy has its "
            "own edited G-code, the update is merged into your G-code at startup when the two do not overlap. The preset file keeps "

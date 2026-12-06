@@ -625,10 +625,6 @@ void AppConfig::set_defaults()
         set_bool("warn_low_memory_slicing", true);
     }
 
-    if (get("auto_shadow_system_presets").empty()) {
-        set_bool("auto_shadow_system_presets", true);
-    }
-
     if (get("spoolman_enabled").empty()) {
         set_bool("spoolman_enabled", false);
     }
