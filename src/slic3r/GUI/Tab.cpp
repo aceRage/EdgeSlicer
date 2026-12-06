@@ -11066,7 +11066,9 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
 
     if (name.empty()) {
         SavePresetDialog dlg(m_parent, m_type, m_mode, detach ? _u8L("Detached") : "");
-        if (!m_just_edit) {
+        // Just-edit mode (filament editor from a filament's Edit button) saves a user preset under its own name
+        // without asking; a modified system preset still gets the name dialog (parent: the editor's panel).
+        if (!m_just_edit || m_presets->get_edited_preset().is_system) {
             if (dlg.ShowModal() != wxID_OK)
                 return;
         }
