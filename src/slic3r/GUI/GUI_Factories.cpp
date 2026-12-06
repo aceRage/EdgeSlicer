@@ -2472,7 +2472,7 @@ void MenuFactory::create_extra_object_menu()
     // other slicers too. Enabled once the object is sliced with its support fins on.
     // tests/design_support_fins.md (PR 2)
     append_menu_item(&m_object_menu, wxID_ANY, _L("Bake fins..."),
-        _L("Turn this object's support fins and fin walls into real geometry, as a part of the object or a separate object, so they print in any slicer"),
+        _L("Turn this object's support fins, fin walls and brim fins into real geometry, as a part of the object or a separate object, so they print in any slicer"),
         [](wxCommandEvent&) { obj_list()->bake_fins(); }, "", &m_object_menu,
         []() { return ObjectList::can_bake_fins(); }, m_parent);
     // Image Fill (Phase 2): on the object menu too - a single-part object never opens the part menu.

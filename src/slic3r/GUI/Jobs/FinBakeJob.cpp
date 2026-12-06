@@ -102,7 +102,11 @@ void FinBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
     if (PartPlate *plate = plates.get_curr_plate())
         plate->update_slice_result_valid_state(false);
 
-    std::string summary = m_result.walls_on ?
+    const bool  brim_only = m_result.brim_fins_on && ! m_result.fins_on && ! m_result.walls_on;
+    std::string summary = brim_only ?
+        (boost::format(_u8L("Baked %1% brim fins with %2% web beads of \"%3%\" into %4% triangles.")) % m_result.brim_report.fins_standing
+         % m_result.brim_webs % m_name % m_result.mesh_report.triangles).str() :
+        m_result.walls_on ?
         (boost::format(_u8L("Baked %1% fins and %2% fin walls with %3% tines of \"%4%\" into %5% triangles.")) % m_result.plan.fins.size()
          % m_result.walls.size() % m_result.tines % m_name % m_result.mesh_report.triangles).str() :
         (boost::format(_u8L("Baked %1% fins with %2% tines of \"%3%\" into %4% triangles.")) % m_result.plan.fins.size()
@@ -113,8 +117,15 @@ void FinBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
         if (target->instances.size() < source->instances.size())
             summary += " " + _u8L("Copies of the part with another rotation or scale got no fins; bake those separately.");
     } else
-        summary += " " + _u8L("They are a part of the object, so their tines fuse into it.");
-    if (m_result.walls_on) {
+        summary += " " + (brim_only ? _u8L("They are a part of the object, so their webs fuse into it, and they are saved and exported with it.") :
+                                      _u8L("They are a part of the object, so their tines fuse into it."));
+    if (m_result.brim_fins_on && ! brim_only)
+        summary += " " + (boost::format(_u8L("Its %1% brim fins are in them too.")) % m_result.brim_report.fins_standing).str();
+    if (brim_only)
+        summary += " " + _u8L("The object's live brim fins are now off.");
+    else if (m_result.brim_fins_on)
+        summary += " " + _u8L("The object's live fins, fin walls and brim fins are now off.");
+    else if (m_result.walls_on) {
         summary += " " + _u8L("The object's live fins and fin walls are now off.");
         // The walls held the overhang from support; baked, they are geometry and support sees the overhang again.
         if (m_support_on)
@@ -122,7 +133,11 @@ void FinBakeJob::finalize(bool canceled, std::exception_ptr &eptr)
                                   "turn it off for the object.");
     } else
         summary += " " + _u8L("The object's live fins are now off.");
-    if (m_result.gap > m_result.sliced_gap + EPSILON)
+    if (m_options.brim_ears_off && m_result.brim_fins_on && is_brim_ears_type(m_result.brim_type))
+        summary += " " + _u8L("Its brim ears are off, so no ears are placed round the baked fins.");
+    if (m_result.brim_report.fins_dropped > 0)
+        summary += " " + (boost::format(_u8L("%1% brim fin(s) were left out (support blockers, or no room beside the part).")) % m_result.brim_report.fins_dropped).str();
+    if ((m_result.fins_on || m_result.walls_on) && m_result.gap > m_result.sliced_gap + EPSILON)
         summary += " " + (boost::format(_u8L("The fin walls keep a %1% mm gap from the part (the slice used %2% mm).")) % m_result.gap
                           % m_result.sliced_gap).str();
     if (! m_result.report.unreachable.empty())

@@ -7196,12 +7196,16 @@ static bool fins_baking_allowed(const PrintObject* po, const ModelObject* mo, bo
         const ConfigOption* mode = stabilizer_model_option(mo, key);
         return sliced != 0 && mode != nullptr && mode->getInt() != 0;
     };
-    if (!live("support_fins", int(po->config().support_fins.value)) && !live("support_fin_walls", int(po->config().support_fin_walls.value)))
+    // Brim fins (tests/design_brim_upgrades.md BF-3) bake with them.
+    if (!live("support_fins", int(po->config().support_fins.value)) && !live("support_fin_walls", int(po->config().support_fin_walls.value)) &&
+        !live("brim_fins", int(po->config().brim_fins.value)))
         return false;
     for (const char* key : { "support_fins", "support_fin_thickness", "support_fin_depth", "support_fin_height", "support_fin_spacing",
                              "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows",
                              "support_fin_lean_side_only", "support_fin_walls", "support_fin_wall_spacing", "support_fin_wall_cutouts",
-                             "support_threshold_angle" }) {
+                             "support_threshold_angle", "brim_fins", "brim_fin_radius", "brim_fin_height", "brim_fin_gap",
+                             "brim_fin_web_gap", "brim_fin_web_width", "brim_fin_corner_angle", "brim_fin_corner_radius",
+                             "brim_fin_count" }) {
         const ConfigOption* now    = stabilizer_model_option(mo, key);
         const ConfigOption* sliced = po->config().option(key);
         if (now != nullptr && sliced != nullptr && !(*now == *sliced)) {
@@ -7243,7 +7247,7 @@ void ObjectList::bake_fins()
     if (!fins_baking_allowed(po, mo, &stale)) {
         wxGetApp().notification_manager()->push_plater_warning_notification(stale ?
             _u8L("The object's fin settings changed since the plate was sliced. Slice the plate again before baking the fins.") :
-            _u8L("Turn on the object's support fins or fin walls and slice the plate before baking them."));
+            _u8L("Turn on the object's support fins, fin walls or brim fins and slice the plate before baking them."));
         return;
     }
 
@@ -7277,7 +7281,17 @@ void ObjectList::bake_fins()
         preview.wall_tine_count = planned.wall_tines;
         preview.wall_windows    = planned.wall_report.windows;
         preview.walls_on        = planned.walls_on;
+        preview.fins_on         = planned.fins_on;
+        preview.brim_fins_on    = planned.brim_fins_on;
+        preview.brim_fin_count  = planned.brim_report.fins_standing;
+        preview.brim_web_count  = planned.brim_webs;
+        preview.brim_fin_gap    = planned.brim_sliced_settings.gap;
+        preview.brim_web_gap    = planned.brim_sliced_settings.web_gap;
+        preview.brim_ears       = planned.brim_fins_on && is_brim_ears_type(planned.brim_type);
+        // The brim fins' webs are tines in the slices too; the preview draws them all.
     }
+    // Baking twice adds the fins twice (design 2.9): say so when a brim fin part is there already.
+    preview.brim_part_exists = preview.brim_fins_on && has_baked_brim_fins(*mo);
 
     // One part is shared by every instance, so it can only follow instances that share the sliced one's
     // rotation and scale - those are exactly the PrintObject's own instances.
@@ -7290,6 +7304,10 @@ void ObjectList::bake_fins()
     if (po->config().support_fin_walls.value != sfwOff) {
         const wxString walls = po->config().support_fin_walls.value == sfwFull ? _L("walls Full") : _L("walls Auto");
         mode_label = mode_label.empty() ? walls : mode_label + ", " + walls;
+    }
+    if (po->config().brim_fins.value != bfmOff) {
+        const wxString brim = _L("brim fins");
+        mode_label = mode_label.empty() ? brim : mode_label + ", " + brim;
     }
 
     FinBakeOptions options;
