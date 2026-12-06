@@ -11477,8 +11477,8 @@ void PrintConfigDef::init_fff_params()
                      "\"Enable tower interface features\" is on.\n\n"
                      "Nozzle changes: runs on every switch to the other nozzle, whatever the material (Bambu Lab tower). "
                      "The nozzle comes down just outside the tower wall, restoring the retracted filament on the way down, "
-                     "and runs a short thin line into the purge start. The run-in fits the room the tower already keeps "
-                     "free beside its wall, so the footprint does not change.");
+                     "and runs a thin line into the purge start, as long as the filament's tower interface run-in "
+                     "distance. The tower's area grows by that distance.");
     def->enum_keys_map = &ConfigOptionEnum<TowerRunInTrigger>::get_enum_values();
     def->enum_values.emplace_back("interface");
     def->enum_values.emplace_back("nozzle_change");

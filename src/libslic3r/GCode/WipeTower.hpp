@@ -418,7 +418,7 @@ public:
 	WipeTower::ToolChangeResult only_generate_out_wall();
 
     float get_depth() const { return m_wipe_tower_depth; }
-    // The brim, or the room tower interface run-ins need when that is wider: what the plate has to
+    // The brim, or the room tower interface and nozzle-change run-ins need when that is wider: what the plate has to
     // keep clear around the tower (see TowerInterface::run_in_reserve()).
     float get_brim_width() const { return std::max(m_wipe_tower_brim_width_real, m_run_in_reserve); }
     float get_height() const { return m_wipe_tower_height; }
@@ -1054,7 +1054,7 @@ private:
     bool  m_entry_run_in         = false;
     // wipe_tower_stagger_toolchange_start: plan_entry_phases() also without merged slabs.
     bool  m_stagger_entry        = false;
-    float m_entry_run_in_reserve = 0.f; // room outside the wall's centre line the tower keeps free, without the brim
+    float m_entry_run_in_reserve = 0.f; // room the tower always keeps beyond its wall, without the brim (short run-in fallback)
     // R2-1b: with a planned phase each left/right wall takes its scrape points in turn (index: positive side).
     unsigned int m_side_scrape_wall_seq[2] = { 0, 0 };
     void  merged_finish_block(const WipeTowerInfo &layer, WipeTowerBlock &block, int wall_idx, std::vector<ToolChangeResult> &layer_result,
@@ -1093,6 +1093,8 @@ private:
 
     // Tower interface: marks the interface tool changes and sizes the run-in reserve.
     void    mark_interfaces();
+    // Nozzle-change run-in: grows m_run_in_reserve by the longest run-in a physical nozzle change can print.
+    void    reserve_entry_run_in();
     // The current layer's outer wall (rectangle or rib) around wt_box, cut open at its wall gaps (the tool
     // changes' start points and interface run-ins) when it has any. Returns the wall polygon (the brim
     // grows from it); extrude false only builds it.

@@ -385,6 +385,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     const bool bbs_interface = type1 && opt_bool("enable_tower_interface_features") && TowerInterface::bambu_features_supported(config);
     if (!bbs_interface)
         footprint.brim_width = std::max(footprint.brim_width, TowerInterface::run_in_reserve(config, filament_ids, perimeter_width, !type1));
+    // Edge: the Bambu Lab tower's nozzle-change run-in starts outside the tower as well, also with the interface
+    // features on (WipeTower::reserve_entry_run_in()).
+    if (type1)
+        footprint.brim_width = std::max(footprint.brim_width, TowerInterface::entry_run_in_reserve(config, filament_ids, perimeter_width));
     return footprint;
 }
 
