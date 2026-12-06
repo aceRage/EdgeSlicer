@@ -7204,7 +7204,7 @@ static bool fins_baking_allowed(const PrintObject* po, const ModelObject* mo, bo
                              "support_fin_gap", "support_fin_tine_spacing", "support_fin_tine_depth", "support_fin_tine_base_rows",
                              "support_fin_lean_side_only", "support_fin_walls", "support_fin_wall_spacing", "support_fin_wall_cutouts",
                              "support_threshold_angle", "brim_fins", "brim_fin_radius", "brim_fin_height", "brim_fin_gap",
-                             "brim_fin_web_gap", "brim_fin_web_width", "brim_fin_corner_angle", "brim_fin_corner_radius",
+                             "brim_fin_web_gap", "brim_fin_web_width", "brim_fin_web_layout", "brim_fin_web_offset", "brim_fin_corner_angle", "brim_fin_corner_radius",
                              "brim_fin_count" }) {
         const ConfigOption* now    = stabilizer_model_option(mo, key);
         const ConfigOption* sliced = po->config().option(key);

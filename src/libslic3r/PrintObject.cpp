@@ -2208,6 +2208,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "brim_fin_gap"
             || opt_key == "brim_fin_web_gap"
             || opt_key == "brim_fin_web_width"
+            || opt_key == "brim_fin_web_layout"
+            || opt_key == "brim_fin_web_offset"
             || opt_key == "brim_fin_corner_angle"
             || opt_key == "brim_fin_corner_radius"
             || opt_key == "brim_fin_count") {

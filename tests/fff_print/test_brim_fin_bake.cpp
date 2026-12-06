@@ -371,11 +371,15 @@ TEST_CASE("Brim fin bake: the live setting goes off and the object gets one part
 // Case 22.
 TEST_CASE("Brim fin bake: sliced again, the webs join the part's first layer and the body does not", "[SupportMaterial][BrimFins][FinBake][slow]")
 {
-    for (const char *walls : { "classic", "arachne" }) {
-        DYNAMIC_SECTION(walls << " walls")
+    // BF-4: both web layouts. Side pair: two flank webs per corner, the gap probed on the bisector between them. Corner
+    // tip (the default): one web into each corner along the bisector, the gap probed beside a side instead.
+    for (const char *walls : { "classic", "arachne" })
+        for (const char *layout : { "side", "corner" }) {
+        DYNAMIC_SECTION(walls << " walls, " << layout << " webs")
         {
+            const bool side = std::string(layout) == "side";
             BbPrint p;
-            bb_block(p, { { "wall_generator", walls } });
+            bb_block(p, { { "wall_generator", walls }, { "brim_fin_web_layout", layout } });
             const PrintObject  &po  = p.po();
             const FinBakeResult res = bake_fins(po, FinBakeOptions{});
             REQUIRE(res.error.empty());
@@ -430,16 +434,19 @@ TEST_CASE("Brim fin bake: sliced again, the webs join the part's first layer and
                     }
                     ++webs;
                 }
-                // The body keeps its gap: just off the corner, on its bisector between the two flank webs, nothing
-                // is printed on any layer.
-                Point g = bb_point(site.centre + site.bisector * (0.5 * gap));
+                // The body keeps its gap: just off the corner, on its bisector between the two flank webs (Side
+                // pair), or 1 mm along a side from the corner, clear of the tip web (Corner tip), nothing is printed
+                // on any layer.
+                const Vec2d sgn(site.bisector.x() > 0. ? 1. : -1., site.bisector.y() > 0. ? 1. : -1.);
+                Point g = bb_point(side ? Vec2d(site.centre + site.bisector * (0.5 * gap)) :
+                                          Vec2d(site.centre + Vec2d(-sgn.x() * 1., sgn.y() * 0.5 * gap)));
                 g += d;
                 for (size_t i = 0; i < 10; ++i) {
                     INFO("gap at the corner, layer " << i);
                     CHECK_FALSE(bb_inside(po2.layers()[i]->lslices, g));
                 }
             }
-            CHECK(webs == 8);
+            CHECK(webs == (side ? 8u : 4u));
         }
     }
     SECTION("an attached fin (gap 0) is one with the part")
