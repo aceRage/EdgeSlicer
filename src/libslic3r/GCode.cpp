@@ -4832,6 +4832,18 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         activate_chamber_temp_control |= m_config.activate_chamber_temp_control.get_at(extruder.id());
         max_chamber_temp = std::max(max_chamber_temp, m_config.chamber_temperature.get_at(extruder.id()));
     }
+    // The automatic chamber commands (M191 before the start G-code, M141 S0 at the end) need a printer that controls
+    // its chamber. The placeholders (chamber_temperature, overall_chamber_temperature) are left as they are: start
+    // G-code templates and Klipper macros read them, and Bambu Studio does not gate them either.
+    const bool chamber_control_requested = activate_chamber_temp_control && max_chamber_temp > 0;
+    const bool chamber_control_active    = chamber_control_requested && print.config().support_chamber_temp_control.value;
+    if (chamber_control_requested && !chamber_control_active)
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                                      Slic3r::format(_(L("Chamber temperature control is on in the filament settings (target %1%), "
+                                                         "but this printer cannot control its chamber temperature, so no chamber "
+                                                         "temperature command is written.")),
+                                                     max_chamber_temp),
+                                      PrintStateBase::SlicingChamberNoControl);
     float outer_wall_volumetric_speed = 0.0f;
     {
         int curr_bed_type = m_config.curr_bed_type.getInt();
@@ -5432,7 +5444,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     // Orca: set chamber temperature at the beginning of gcode file
     // Skip the automatic M141/M191 when the start G-code already sets the chamber temperature itself.
-    if (activate_chamber_temp_control && max_chamber_temp > 0) {
+    // Only on a printer that controls its chamber (support_chamber_temp_control): an X1C/P1S/A1 has no chamber
+    // heater, and an M191 there waits for a temperature the printer may never reach. Bambu printers never get the
+    // automatic wait (Bambu Studio's rule): their start G-code heats and waits for the chamber itself.
+    if (chamber_control_active && !is_bbl_printers) {
         int temp_out = 0;
         if (!custom_gcode_sets_temperature(machine_start_gcode, 141, 191, false, temp_out))
             file.write(m_writer.set_chamber_temperature(max_chamber_temp, true)); // set chamber_temperature
@@ -5977,7 +5992,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     file.write(m_writer.update_progress(m_layer_count, m_layer_count, true)); // 100%
     file.write(m_writer.postamble());
 
-    if (activate_chamber_temp_control && max_chamber_temp > 0)
+    if (chamber_control_active)
         file.write(m_writer.set_chamber_temperature(0, false)); // close chamber_temperature
 
     bool activate_air_filtration_on_completion = false;
