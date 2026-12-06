@@ -1993,8 +1993,9 @@ WipeTower::WipeTower(const PrintConfig& config, const Vec2d &wipe_tower_pos, Vec
     // Edge (wipe_tower_run_in_trigger = nozzle_change): "Run in from outside the tower" after every physical nozzle
     // change. Its own option, not one of the interface options, so Bambu's enable_tower_interface_features does not
     // switch it off. Like the interface run-in it enters through the purge start's wall gap, so it needs the wall gaps.
-    // It stays inside what the tower reserves around its wall: two nozzle widths (compacted_tower_footprint_padding())
-    // and the side scrape's reach; the brim is added once it is resolved.
+    // Its length is the filament's full run-in distance, and reserve_entry_run_in() grows the reserved area by it. The
+    // reserve below (two nozzle widths, compacted_tower_footprint_padding(), and the side scrape's reach; the brim is
+    // added once it is resolved) is only the fallback when that length would not clear the wall.
     m_entry_run_in          = config.wipe_tower_interface_run_in.value && config.wipe_tower_wall_gap.value &&
                      config.wipe_tower_run_in_trigger.value == trtNozzleChange;
     m_entry_run_in_reserve  = float(2. * config.nozzle_diameter.get_at(0) + prime_tower_side_scrape_margin(config));
@@ -6908,6 +6909,7 @@ void WipeTower::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> &
     // Orca #10780: the real tower height (stability minimum, auto brim, rib taper).
     m_wipe_tower_height = m_plan.back().z;
     mark_interfaces();
+    reserve_entry_run_in();
 	plan_tower_new();
     m_outer_wall.clear();
     m_scrape_walls.clear();
@@ -7232,6 +7234,23 @@ void WipeTower::mark_interfaces()
     }
 }
 
+// Edge (nozzle-change run-in): the run-in starts the incoming filament's full run-in distance from the purge start,
+// outside the tower, so the tower keeps that much room free around it, as the interface run-in does
+// (TowerInterface::run_in_reserve()): the longest distance of a filament some physical nozzle change switches to, plus
+// half a line. Reported through get_brim_width(); TowerInterface::entry_run_in_reserve() estimates it before slicing.
+void WipeTower::reserve_entry_run_in()
+{
+    if (!m_entry_run_in)
+        return;
+    float longest = 0.f;
+    for (const WipeTowerInfo &layer : m_plan)
+        for (const WipeTowerInfo::ToolChange &tc : layer.tool_changes)
+            if (tc.new_tool < m_filpar.size() && tc.old_tool != tc.new_tool && physical_nozzle_change(&tc, tc.old_tool, tc.new_tool))
+                longest = std::max(longest, m_filpar[tc.new_tool].run_in_distance);
+    if (longest > EPSILON)
+        m_run_in_reserve = std::max(m_run_in_reserve, longest + m_perimeter_width / 2.f);
+}
+
 Polygon WipeTower::print_outer_wall(WipeTowerWriter &writer, const box_coordinates &wt_box, float feedrate, bool extrude)
 {
     const Polygon wall = m_use_rib_wall ? rib_wall_polygon(wt_box) : generate_rectange_polygon(wt_box.ld, wt_box.ru);
@@ -7347,9 +7366,12 @@ bool WipeTower::physical_nozzle_change(const WipeTowerInfo::ToolChange *planned,
 
 // Edge (nozzle-change run-in): outwards across the side wall the purge starts at, along the horizontal line the wall
 // gap is cut on (TowerInterface::cut_wall_gaps()), as contact_run_in_start() does. It starts outside the tower's outer
-// wall where that line leaves it (on a rib wall near a corner that is the rib, further out than the side wall), and
-// never further out than the tower keeps free beyond its wall (the brim, two nozzle widths, the side scrape's reach), so
-// it stays off parts and the skirt; and inside the shared bed.
+// wall where that line leaves it (on a rib wall near a corner that is the rib, further out than the side wall).
+// Its length is the incoming filament's full run-in distance (filament_tower_interface_pre_extrusion_dist), measured
+// from the purge start as the interface run-in does; reserve_entry_run_in() grows the tower's reserved area by it, so it
+// stays off parts and the skirt. Only where that would not even clear the outer wall (a rib near a corner, a short
+// setting) does it start the room the tower always keeps beyond its wall (the brim, two nozzle widths, the side
+// scrape's reach) out instead. Always inside the shared bed.
 bool WipeTower::entry_run_in_start(const Vec2f &start, float length, Vec2f &out) const
 {
     static constexpr float WT_RUN_IN_MIN = 0.3f;
@@ -7371,7 +7393,8 @@ bool WipeTower::entry_run_in_start(const Vec2f &start, float length, Vec2f &out)
     }
     if (left ? wall_x > start.x() : wall_x < start.x())
         wall_x = left ? std::min(start.x(), 0.f) : std::max(start.x(), m_wipe_tower_width);
-    float       dist    = std::min(length, std::abs(start.x() - wall_x) + reserve);
+    const float wall_dist = std::abs(start.x() - wall_x);
+    float       dist      = length >= wall_dist + m_perimeter_width ? length : wall_dist + reserve;
     const Vec2f dir(left ? -1.f : 1.f, 0.f);
     const float alpha = m_wipe_tower_rotation_angle * float(M_PI / 180.);
     const Vec2f shift = Vec2f(0.f, m_y_shift) + m_rib_offset;
