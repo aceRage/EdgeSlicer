@@ -195,13 +195,13 @@ FinBakeResult plan_fin_bake(const PrintObject &object, const FinBakeOptions &opt
     // one geometry source the live brim fins print from. They keep out of what the live ones keep out of, except
     // the other support: support generated after the bake keeps its distance from model geometry, as for the fins.
     // The support fins and fin walls baked with them are in their way, as live.
-    // BF-2 (Brim Ears points as fin sites) passes its sites to plan_brim_fins in generate_brim_fins; the bake must
-    // pass the same ones here.
+    // Planned through plan_brim_fins_of, as generate_brim_fins does, so the Brim Ears points (Painted / Auto) bake
+    // exactly where they print.
     bool brim_any = false;
     if (res.brim_fins_on) {
         res.brim_sliced_settings = brimfins::settings_of(object);
         res.brim_settings        = brim_fin_bake_settings(res.brim_sliced_settings, options.placement);
-        res.brim_plan            = brimfins::plan_brim_fins(layers, res.brim_sliced_settings, {}, &res.brim_report);
+        res.brim_plan            = brimfins::plan_brim_fins_of(object, layers, res.brim_sliced_settings, &res.brim_report);
         if (! res.brim_plan.sites.empty()) {
             std::vector<ExPolygons> brim_obstacles(n);
             for (size_t i = 0; i < n; ++i) {
