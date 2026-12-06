@@ -1503,6 +1503,12 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             config.set_key_value("next_nozzle_id", new ConfigOptionInt(std::max(0, group_result->get_nozzle_id((int) new_extruder_id, gcodegen.m_layer_index))));
             config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
             config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
+        } else if (const int next_ext = gcodegen.logical_extruder_for_filament((int) new_extruder_id); next_ext >= 0) {
+            // Bambu two-extruder printer without a rack (H2D, H2D Pro): one nozzle per extruder, so the
+            // nozzle id is the extruder index and nozzle_diameter_at_nozzle_id is nozzle_diameter. The
+            // global shim left next_nozzle_id at 0, so "M983.3 ... A{nozzle_diameter_at_nozzle_id[next_nozzle_id]}"
+            // got the left nozzle's diameter on changes to the right one.
+            config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_ext));
         }
         config.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
         config.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
@@ -5062,6 +5068,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                         shim_no_support_nozzle_id = std::max(0, first_ns->group_id);
             } else {
                 this->placeholder_parser().set("nozzle_volume_types", new ConfigOptionInts(nozzle_vts));
+                // H2D / H2D Pro (no rack): nozzle id == extruder index, so the start G-code's
+                // nozzle_diameter_at_nozzle_id[initial_no_support_nozzle_id] is the first non-support
+                // filament's own nozzle, not always the left one.
+                if (initial_non_support_extruder_id != (unsigned int) -1)
+                    if (const int ns_ext = logical_extruder_for_filament(int(initial_non_support_extruder_id)); ns_ext >= 0)
+                        shim_no_support_nozzle_id = ns_ext;
             }
             this->placeholder_parser().set("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(nozzle_diams));
             // BBS 2.9.1 initial_layer_travel_acceleration (H3C change_filament_gcode: M204 S[...] on the first layer)
@@ -14816,6 +14828,9 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         dyn_config.set_key_value("next_nozzle_id", new ConfigOptionInt(std::max(0, group_result->get_nozzle_id((int) extruder_id, m_layer_index))));
         dyn_config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
         dyn_config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
+    } else if (const int next_ext = logical_extruder_for_filament((int) extruder_id); next_ext >= 0) {
+        // H2D / H2D Pro (no rack): nozzle id == extruder index (see the wipe-tower path).
+        dyn_config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_ext));
     }
     dyn_config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
     dyn_config.set_key_value("layer_z", new ConfigOptionFloat(print_z));
