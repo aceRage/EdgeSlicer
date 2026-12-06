@@ -2109,13 +2109,21 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 // Seen first along the feet's plane normal, then along the loop's axis (the direction most across its
                 // rulings): a waist dipping far out of its plane folds over in the one and not the other.
                 const Vec3d cap_axis = es.eigenvectors().col(0);
-                for (int pass = 0; pass < 2 && !projected && cap_n.squaredNorm() > 0.5; ++pass) {
-                    const Vec3d        cap_dir = pass == 0 ? cap_n : cap_axis;
+                // R7f: then the same two views of the paint line itself, each point lowered to its foot's height along
+                // the view (passes 2 and 3). At Depth 2 the feet of a wide, wavy loop (the Grinch's waist) lie 2.8 mm in
+                // and cross over each other in both views; with no cap the legs' core ran into the body and the legs
+                // came out a hollow skin (psr7c as well as psr7d; at Depth 0.2 the feet hug the line and stayed simple).
+                // The line's own outline is as simple as the loop is in that view, and a cap on it still meets the walls.
+                for (int pass = 0; pass < 4 && !projected && cap_n.squaredNorm() > 0.5; ++pass) {
+                    const Vec3d        cap_dir = pass % 2 == 0 ? cap_n : cap_axis;
+                    const bool         on_line = pass >= 2;
                     const Vec3d        e1 = cap_dir.unitOrthogonal(), e2 = cap_dir.cross(e1);
                     Polygon            poly;
                     std::vector<Vec3d> feet;
                     for (size_t i = 0; i < n; ++i) {
-                        const Vec3d f = wl.b[i] + wl.len[i] * wl.d[i];
+                        Vec3d f = wl.b[i] + wl.len[i] * wl.d[i];
+                        if (on_line)
+                            f = wl.b[i] + (f - wl.b[i]).dot(cap_dir) * cap_dir;
                         const Point q(coord_t(scale_((f - cap_c).dot(e1))), coord_t(scale_((f - cap_c).dot(e2))));
                         if (poly.points.empty() || q != poly.points.back())
                             poly.points.push_back(q), feet.push_back(f);

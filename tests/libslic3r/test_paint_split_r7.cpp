@@ -1437,15 +1437,18 @@ namespace {
 // vertices every millimetre, so the line z 10 is a shared paint loop between the part above and the part below. Seen
 // along z its loop is not star-shaped round its centre (that lies in the hole), so the Shell closes it with the
 // projected cap, not the fan.
-indexed_triangle_set r7_c_rod()
+// `wave`: the outer arc's radius ripples by this much (12 ripples round), so at Depth 2 the walls' feet off its crests
+// cross over each other.
+indexed_triangle_set r7_c_rod(double wave = 0.)
 {
-    const int    K = 54, rings = 36;
+    const int    K = wave > 0. ? 216 : 54, rings = 36;
     const double ro = 10., ri = 3., a0 = -0.75 * R7_PI, a1 = 0.75 * R7_PI;
     // The outline, counter-clockwise: the outer arc forwards, the inner arc back.
     std::vector<Vec2d> ol;
     for (int i = 0; i <= K; ++i) {
         const double a = a0 + (a1 - a0) * double(i) / double(K);
-        ol.emplace_back(ro * std::cos(a), ro * std::sin(a));
+        const double r = ro + wave * std::cos(12. * a);
+        ol.emplace_back(r * std::cos(a), r * std::sin(a));
     }
     for (int i = K; i >= 0; --i) {
         const double a = a0 + (a1 - a0) * double(i) / double(K);
@@ -1552,6 +1555,38 @@ TEST_CASE("Paint split R7f: In and Out lean a non-round leg's cap opposite ways,
         CHECK(vol[1] > vol[0] - 2. * roof_vol);
         CHECK(vol[2] < vol[0] + 2. * roof_vol);
     }
+}
+
+// The owner's psr7d hand test (2026-12-05): at the default Depth 2 the Grinch's legs came out a hollow skin open at the
+// waist: the waist loop got no cap, so the legs' core ran into the body and stayed. A limb painted all round must come
+// off solid at any Depth, its loop wavy and not star-shaped.
+TEST_CASE("Paint split R7f: a limb with a wavy, non-round loop comes off solid at Depth 2, In and Out", "[PaintSplit][PaintSplitR7]")
+{
+    const double               wave = 1.2;
+    const indexed_triangle_set rod  = r7_c_rod(wave);
+    r7_require_closed(rod);
+    const double area = 0.5 * 1.5 * R7_PI * (100. + 0.5 * wave * wave - 9.);
+    const double limb = area * 25.; // above the loop at z 10
+    const PaintSplitRegion r = paint_split_region(rod, r7_mask_where(rod, [](int, const Vec3d& g) { return g.z() > 10.; }));
+    REQUIRE(r.error == PaintSplitError::None);
+    REQUIRE(r.num_components() == 1);
+    for (const double depth : { 0.2, 2., 3. })
+        for (const int k : { 0, 1, 2 }) {
+            PaintSplitSkinParams p = r7_shell(depth, k == 0 ? 0. : 10.);
+            p.taper_out            = k == 2;
+            CAPTURE(depth, k);
+            const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(rod, r, { 0 }, p);
+            REQUIRE(m.ok());
+            REQUIRE(m.pieces.size() == 1);
+            r7_require_closed(m.pieces[0]);
+            CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
+            CAPTURE(m.piece_volume[0], limb, m.claims[0].shell_caps, m.claims[0].shell_core_floor);
+            CHECK(m.claims[0].shell_caps == 1);
+            CHECK(m.claims[0].shell_cores_filled == 1);
+            // Solid: about the whole limb (a 2 mm skin would be well under half of it).
+            CHECK(m.piece_volume[0] > 0.9 * limb);
+            CHECK(m.piece_volume[0] < 1.1 * limb);
+        }
 }
 
 // R7e probe (hidden): the owner's figure at his hand-test settings, through the gizmo's path (every OK component of the
@@ -1739,7 +1774,7 @@ TEST_CASE("Paint split R7e: probe the owner's figure at his settings", "[.][Pain
                 os << "  " << mode << ": claims " << claim_s << " s, Show cut booleans " << cut_s << " s";
                 for (size_t k = 0; k < claims.size(); ++k)
                     os << "; claim " << k << " cores " << claims[k]->stats.shell_cores << " filled " << claims[k]->stats.shell_cores_filled
-                       << " voxel " << claims[k]->stats.voxel;
+                       << " caps " << claims[k]->stats.shell_caps << " voxel " << claims[k]->stats.voxel;
                 // The pieces' skin and cut faces.
                 double on_s = 0., on_u = 0., cut_near = 0., cut_floor = 0., cut_shallow = 0., cut_deep = 0., cut_area = 0.;
                 size_t n_shells = 0;
