@@ -188,6 +188,29 @@ std::string shared_runtime_capability_sid();
 // Windows: how many times this process wrote a shared runtime ACE (a tree walk). Tests.
 std::uint64_t shared_runtime_ace_writes_for_testing();
 
+// ---- Packaging (docs/plugins/packaging.md) ------------------------------------------------------
+// What `edge-plugin-host --runtime-acl install|remove` and `--remove-plugin-profiles` do. The NSIS
+// installer of an EDGE_PYTHON_PLUGINS=ON package runs them; nothing else does. No-ops (true, one
+// report line) outside Windows.
+//
+// install: give the shared runtime capability its read-only, inheritable ACE on an installed tree:
+// the folder itself, then python/ and resources/ inside it (they normally inherit it). A tree that
+// ALL APPLICATION PACKAGES can already read (a Program Files install) is left alone. Run elevated by
+// the installer on every install, so an upgrade or a repair install re-applies it; the running app
+// still checks (and, where it may, writes) the same ACE at every helper start.
+bool install_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report);
+// remove: drop that ACE where it is explicit (the folder, python/, resources/). Uninstall only.
+bool remove_shared_runtime_acl(const std::string& install_root, std::vector<std::string>& report);
+// Delete this Windows user's EdgeSlicer plugin AppContainer profiles (monikers EdgeSlicer.ph.* and
+// EdgeSlicer.t.*): their registry mappings and %LOCALAPPDATA%\Packages folders. A real uninstall
+// only (the installer skips it on the silent uninstall an upgrade runs). Returns how many it deleted.
+int delete_all_plugin_appcontainer_profiles(std::vector<std::string>& report);
+// False when the volume holding `path` keeps no file permissions (FAT32 / exFAT): an AppContainer
+// cannot be confined there, so the helper must not start with its data folder, its own folder or the
+// bundled Python on such a volume. True on NTFS / ReFS, when the path does not exist yet (its parent
+// is checked) and when Windows cannot say (logged). Always true outside Windows.
+bool volume_keeps_file_permissions(const std::string& path, std::string* why = nullptr);
+
 // make_sandbox_spec caches each plugin's narrowing (keyed on every input). Called on any trust.json
 // save and on plugin install / update / remove / permission changes; the next spec is built afresh.
 void invalidate_sandbox_spec_cache();

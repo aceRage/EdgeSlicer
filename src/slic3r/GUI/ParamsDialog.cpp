@@ -7,6 +7,8 @@
 
 #include "libslic3r/Utils.hpp"
 
+#include <boost/log/trivial.hpp>
+
 namespace pt = boost::property_tree;
 typedef pt::ptree JSON;
 
@@ -29,6 +31,15 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
 	Center();
     Bind(wxEVT_SHOW, [this](auto &event) {
         if (IsShown()) {
+            // On Windows wxEVT_SHOW also arrives when the owner window is minimised or restored
+            // (WM_SHOWWINDOW with SW_PARENTCLOSING / SW_PARENTOPENING) while IsShown() stays true.
+            // A second disabler here used to overwrite the first, which was never deleted, so the
+            // main window stayed disabled after this dialog closed.
+            if (m_winDisabler != nullptr) {
+                BOOST_LOG_TRIVIAL(warning) << "ParamsDialog: show event while already shown (event shown "
+                                           << event.IsShown() << "); keeping the existing window disabler";
+                return;
+            }
             m_winDisabler = new wxWindowDisabler(this);
         } else {
             delete m_winDisabler;
