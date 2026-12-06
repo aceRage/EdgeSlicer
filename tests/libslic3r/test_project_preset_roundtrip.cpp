@@ -1120,6 +1120,8 @@ TEST_CASE("Keep project values is refused after a printer switch, and forgotten 
 TEST_CASE("Slots sharing a filament preset name keep their own values", "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
 {
     const std::string USER_PETG = "PolyLite PETG @BBL H2D - Custom";
+    int user_nozzle = 0;
+    // The user preset differs from its system parent (nozzle temperature), so a slot pointed at the parent shows.
     auto loader = [&] {
         auto bundle = bbl_bundle();
         select_machine(*bundle, H2D, H2D_PROC, H2D_PLA);
@@ -1128,61 +1130,104 @@ TEST_CASE("Slots sharing a filament preset name keep their own values", "[Preset
         DynamicPrintConfig cfg = sys->config;
         cfg.option<ConfigOptionString>("inherits", true)->value = H2D_PLA;
         cfg.option<ConfigOptionStrings>("filament_settings_id", true)->values = { USER_PETG };
+        for (int &t : cfg.option<ConfigOptionInts>("nozzle_temperature")->values)
+            t += 7;
+        user_nozzle = cfg.option<ConfigOptionInts>("nozzle_temperature")->values[0];
         Preset &user = bundle->filaments.load_preset(std::string(), USER_PETG, std::move(cfg), false);
         user.is_visible = true;
         bundle->update_compatible(PresetSelectCompatibleType::Never);
         return bundle;
     };
-    DynamicPrintConfig project;
-    {
+    auto make_project = [&](const std::string &filament) {
         auto bundle = loader();
-        REQUIRE(bundle->filaments.select_preset_by_name(USER_PETG, true));
+        REQUIRE(bundle->filaments.select_preset_by_name(filament, true));
         bundle->set_num_filaments(3, std::vector<std::string>{ "#E01919", "#1943E0", "#19E043" });
-        bundle->filament_presets = { USER_PETG, USER_PETG, USER_PETG };
+        bundle->filament_presets = { filament, filament, filament };
         bundle->update_compatible(PresetSelectCompatibleType::Never);
-        project = bundle->full_config_secure();
-    }
-    auto &precool = project.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values;
-    REQUIRE(precool.size() == 3);
-    REQUIRE(precool[0] != 220);
-    precool = { 220, precool[1], 230 };
-    const int unchanged = project.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[1];
+        return bundle->full_config_secure();
+    };
+    const auto precool_of = [](const DynamicPrintConfig &config) { return config.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[0]; };
+    const auto nozzle_of  = [](const DynamicPrintConfig &config) { return config.option<ConfigOptionInts>("nozzle_temperature")->values[0]; };
 
-    auto check_slots = [&](PresetBundle &bundle, const std::string &where) {
+    DynamicPrintConfig project = make_project(USER_PETG);
+    REQUIRE(project.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values.size() == 3);
+    const int unchanged = project.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[1];
+    REQUIRE(unchanged != 220);
+    REQUIRE(unchanged != 230);
+    auto with_precool = [&](DynamicPrintConfig config, std::vector<int> precool) {
+        config.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values = std::move(precool);
+        return config;
+    };
+
+    auto check_slots = [&](PresetBundle &bundle, const std::vector<int> &expected, const std::string &where) {
         INFO(where);
-        REQUIRE(bundle.filament_presets.size() == 3);
-        CHECK(slot_config(bundle, 0).option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[0] == 220);
-        CHECK(slot_config(bundle, 1).option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[0] == unchanged);
-        CHECK(slot_config(bundle, 2).option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[0] == 230);
         for (const std::string &name : bundle.filament_presets)
             UNSCOPED_INFO("slot preset " << name);
+        REQUIRE(bundle.filament_presets.size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) {
+            INFO("slot " << i + 1);
+            CHECK(precool_of(slot_config(bundle, i)) == expected[i]);
+            CHECK(nozzle_of(slot_config(bundle, i)) == user_nozzle);
+        }
     };
 
     SECTION("profiles match: each slot comes up with its own value")
     {
+        const std::vector<std::vector<int>> cases = { { 220, unchanged, 230 }, { 220, 220, unchanged }, { 220, unchanged, 220 } };
+        for (const std::vector<int> &precool : cases) {
+            auto bundle = loader();
+            bundle->load_config_model("arm_E.3mf", with_precool(project, precool));
+            CHECK(bundle->project_value_resets().empty());
+            check_slots(*bundle, precool, "opened");
+            // Slots that share the edited values keep sharing the preset's name.
+            if (precool[1] == 220)
+                CHECK(bundle->filament_presets[1] == bundle->filament_presets[0]);
+        }
+    }
+    SECTION("all slots hold the same edited values: no project copies")
+    {
         auto bundle = loader();
-        bundle->load_config_model("arm_E.3mf", DynamicPrintConfig(project));
-        CHECK(bundle->project_value_resets().empty());
-        check_slots(*bundle, "opened");
+        bundle->load_config_model("arm_E.3mf", with_precool(project, { 220, 220, 220 }));
+        check_slots(*bundle, { 220, 220, 220 }, "opened");
+        CHECK(bundle->filament_presets == std::vector<std::string>{ USER_PETG, USER_PETG, USER_PETG });
     }
     SECTION("no fingerprint: slots 1 and 3 reported, Keep gives each slot its own value back")
     {
-        project.erase("profile_vendor_versions");
+        DynamicPrintConfig old = with_precool(project, { 220, unchanged, 230 });
+        old.erase("profile_vendor_versions");
         auto bundle = loader();
-        bundle->load_config_model("arm_E.3mf", DynamicPrintConfig(project));
+        bundle->load_config_model("arm_E.3mf", DynamicPrintConfig(old));
         REQUIRE(find_reset(*bundle, Preset::TYPE_FILAMENT, 0) != nullptr);
         CHECK(has_key(find_reset(*bundle, Preset::TYPE_FILAMENT, 0)->keys, "filament_pre_cooling_temperature"));
         CHECK(find_reset(*bundle, Preset::TYPE_FILAMENT, 1) == nullptr);
         REQUIRE(find_reset(*bundle, Preset::TYPE_FILAMENT, 2) != nullptr);
         REQUIRE(bundle->keep_project_values());
-        check_slots(*bundle, "after Keep");
+        check_slots(*bundle, { 220, unchanged, 230 }, "after Keep");
 
         DynamicPrintConfig saved = bundle->full_config_secure();
         CHECK(saved.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values == std::vector<int>{ 220, unchanged, 230 });
         auto next = loader();
         next->load_config_model("arm_E_saved.3mf", std::move(saved));
         CHECK(next->project_value_resets().empty());
-        check_slots(*next, "saved and opened again");
+        check_slots(*next, { 220, unchanged, 230 }, "saved and opened again");
+    }
+    SECTION("system preset shared, only slot 1 edited: slot 2 gets a copy that still inherits the system preset")
+    {
+        DynamicPrintConfig sys_project = make_project(H2D_PLA);
+        const int sys_precool = sys_project.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[1];
+        REQUIRE(sys_precool != 220);
+        auto bundle = loader();
+        bundle->load_config_model("arm_E.3mf", with_precool(sys_project, { 220, sys_precool, sys_precool }));
+        for (const std::string &name : bundle->filament_presets)
+            UNSCOPED_INFO("slot preset " << name);
+        CHECK(precool_of(slot_config(*bundle, 0)) == 220);
+        for (size_t i = 1; i < 3; ++i) {
+            INFO("slot " << i + 1);
+            CHECK(precool_of(slot_config(*bundle, i)) == sys_precool);
+            const Preset *preset = bundle->filaments.find_preset(bundle->filament_presets[i], false, true);
+            REQUIRE(preset != nullptr);
+            CHECK(bundle->filaments.get_preset_parent(*preset) != nullptr);
+        }
     }
 }
 

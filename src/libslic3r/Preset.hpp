@@ -541,9 +541,10 @@ struct ExternalPresetResetPolicy
     const std::set<std::string> *follow_parent_keys = nullptr;
     // Out: the keys put back to the parent's value although the project held another value.
     std::vector<std::string>    *reset_keys = nullptr;
-    // Always load into a preset of the project's own ("<name>(<file>)"), never onto the preset of that name: another
-    // filament slot holds that one's edited copy with other values.
-    bool                         own_preset = false;
+    // A later filament slot naming the selected, edited preset but holding that preset's stored values gets a preset
+    // of the project's own ("<name>(<file>)"): pointing it at the shared name would show and slice it with the
+    // edited copy's values.
+    bool                         own_preset_if_shadowed = false;
 };
 
 // Bookkeeping keys the reset may change without it being worth a report.
