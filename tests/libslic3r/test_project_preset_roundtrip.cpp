@@ -143,11 +143,12 @@ size_t open_project(PresetBundle &bundle, const std::string &path)
     bundle.load_project_embedded_presets(project_presets, ForwardCompatibilitySubstitutionRule::Enable);
     for (Preset *p : project_presets) delete p;
 
+    const t_config_option_keys file_keys = config_loaded.keys();
     DynamicPrintConfig config;
     config.apply(static_cast<const ConfigBase &>(FullPrintConfig::defaults()));
     config += std::move(config_loaded);
     Preset::normalize(config);
-    bundle.load_config_model(path, std::move(config), file_version);
+    bundle.load_config_model(path, std::move(config), file_version, &file_keys);
     return count;
 }
 
@@ -596,6 +597,8 @@ TEST_CASE("A CLI project's command-line setting survives opening it in the GUI",
         select_machine(*bundle, X1C, X1C_PROC, X1C_PLA);
         project = bundle->full_config_secure();
     }
+    // The CLI's project carries no profile_vendor_versions: unnamed values follow the system preset.
+    project.erase("profile_vendor_versions");
     REQUIRE(project.opt_int("top_shell_layers") != 9);
     // What the CLI holds: one empty slot per preset (process, 2 filaments, printer), then the override.
     project.option<ConfigOptionStrings>("different_settings_to_system", true)->values = { "", "", "", "" };
@@ -728,4 +731,300 @@ TEST_CASE("A project preset keeps the whole Overhang speed section", "[Preset][B
     check_section(find(next->prints, PROJ_H2S)->config, "re-opened, project preset");
     CHECK(next->prints.get_selected_preset_name() == PROJ_H2S);
     check_section(next->prints.get_edited_preset().config, "re-opened, selected");
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Project values the list of changed settings does not name (owner bug 2026-12-05, h2d_ooze_abc).
+// load_external_preset() puts a project key that "different_settings_to_system" does not name back to
+// the system preset's value, as Bambu Studio and OrcaSlicer do, so that a project follows later
+// system profile updates. A project changed by a script (or by hand) lost those values, silently when
+// a user preset of the same name matched what was left. Now: a project saved against the installed
+// profile versions ("profile_vendor_versions") keeps them; otherwise every value put back is reported
+// (project_value_resets()) and keep_project_values() opens the project again keeping them.
+// ---------------------------------------------------------------------------------------------------
+#include <boost/algorithm/string/join.hpp>
+#include <boost/algorithm/string/predicate.hpp>
+
+namespace {
+
+const std::string USER_PROC = "0.20mm Standard @BBL X1C - Custom";
+const std::string H2D_PROC  = "0.20mm Standard @BBL H2D";
+const std::string H2D_PLA   = "Bambu PLA Basic @BBL H2D";
+
+// A user process of the given name over a system one, holding the system values (the owner's
+// "0.12+0.4mm Mixed @H2D - Custom" changes none of the keys the project lost).
+void add_user_process(PresetBundle &bundle, const std::string &name, const std::string &parent)
+{
+    const Preset *sys = bundle.prints.find_preset(parent, false);
+    REQUIRE(sys != nullptr);
+    DynamicPrintConfig cfg = sys->config;
+    cfg.option<ConfigOptionString>("inherits", true)->value          = parent;
+    cfg.option<ConfigOptionString>("print_settings_id", true)->value = name;
+    Preset &user = bundle.prints.load_preset(std::string(), name, std::move(cfg), false);
+    user.is_visible = true;
+    bundle.update_compatible(PresetSelectCompatibleType::Never);
+}
+
+const PresetBundle::ProjectValueReset *find_reset(const PresetBundle &bundle, Preset::Type type, int slot = -1)
+{
+    for (const PresetBundle::ProjectValueReset &reset : bundle.project_value_resets())
+        if (reset.type == type && (type != Preset::TYPE_FILAMENT || reset.filament_slot == slot))
+            return &reset;
+    return nullptr;
+}
+
+const DynamicPrintConfig &slot_config(PresetBundle &bundle, size_t slot)
+{
+    REQUIRE(bundle.filament_presets.size() > slot);
+    const Preset *preset = bundle.filaments.find_preset(bundle.filament_presets[slot], true);
+    REQUIRE(preset != nullptr);
+    return preset->config;
+}
+
+std::string opt_string(const DynamicPrintConfig &config, const std::string &key) { return config.option(key)->serialize(); }
+
+// The project the owner's script made: values changed without naming them in the list.
+DynamicPrintConfig script_project(bool user_process)
+{
+    auto bundle = bbl_bundle();
+    select_machine(*bundle, X1C, X1C_PROC, X1C_PLA);
+    if (user_process) {
+        add_user_process(*bundle, USER_PROC, X1C_PROC);
+        REQUIRE(bundle->prints.select_preset_by_name(USER_PROC, true));
+    }
+    DynamicPrintConfig project = bundle->full_config_secure();
+    REQUIRE(project.has("profile_vendor_versions"));
+    const auto &versions = project.option<ConfigOptionStrings>("profile_vendor_versions")->values;
+    CHECK(std::any_of(versions.begin(), versions.end(), [](const std::string &v) { return boost::algorithm::starts_with(v, "BBL="); }));
+    REQUIRE(project.opt_int("top_shell_layers") != 9);
+    REQUIRE(project.option<ConfigOptionInts>("nozzle_temperature")->values[0] != 231);
+    project.set_key_value("top_shell_layers", new ConfigOptionInt(9));
+    project.option<ConfigOptionInts>("nozzle_temperature")->values[0] = 231;
+    return project;
+}
+
+std::unique_ptr<PresetBundle> x1c_loader(bool user_process)
+{
+    auto bundle = bbl_bundle();
+    select_machine(*bundle, X1C, X1C_PROC, X1C_PLA);
+    if (user_process)
+        add_user_process(*bundle, USER_PROC, X1C_PROC);
+    return bundle;
+}
+
+} // namespace
+
+TEST_CASE("A script-made project's unnamed values: kept on matching profiles, reported and keepable otherwise",
+          "[Preset][Bundle][ProjectPreset][ProjectValues]")
+{
+    const bool user_process = GENERATE(true, false);
+    INFO("same-named user process: " << user_process);
+    DynamicPrintConfig project = script_project(user_process);
+    const std::string  process = user_process ? USER_PROC : X1C_PROC;
+
+    SECTION("profile versions match: the project's values are kept, the presets come up modified")
+    {
+        auto loader = x1c_loader(user_process);
+        loader->load_config_model("script.3mf", DynamicPrintConfig(project));
+        CHECK(loader->project_value_resets().empty());
+        CHECK(loader->prints.get_selected_preset_name() == process);
+        CHECK(loader->prints.get_edited_preset().config.opt_int("top_shell_layers") == 9);
+        CHECK(loader->prints.get_edited_preset().is_dirty);
+        CHECK(slot_config(*loader, 0).opt_int("nozzle_temperature", 0) == 231);
+        CHECK_FALSE(loader->keep_project_values());
+    }
+
+    SECTION("no fingerprint or older profiles: the system values come back, never silently, and Keep restores")
+    for (const std::string fingerprint : { "missing", "older" }) {
+        INFO("fingerprint " << fingerprint);
+        DynamicPrintConfig file = project;
+        if (fingerprint == "missing")
+            file.erase("profile_vendor_versions");
+        else
+            file.option<ConfigOptionStrings>("profile_vendor_versions")->values = { "BBL=0.0.0.1" };
+        auto loader = x1c_loader(user_process);
+        loader->load_config_model("script.3mf", std::move(file));
+        // What Bambu Studio and OrcaSlicer do with such a file.
+        CHECK(loader->prints.get_selected_preset_name() == process);
+        CHECK(loader->prints.get_edited_preset().config.opt_int("top_shell_layers") != 9);
+        CHECK(slot_config(*loader, 0).opt_int("nozzle_temperature", 0) != 231);
+        // The same-named user process matches what is left and is selected unmodified: only the report tells.
+        if (user_process)
+            CHECK_FALSE(loader->prints.get_edited_preset().is_dirty);
+        const PresetBundle::ProjectValueReset *print = find_reset(*loader, Preset::TYPE_PRINT);
+        REQUIRE(print != nullptr);
+        CHECK(print->preset_name == process);
+        CHECK(print->keys == std::vector<std::string>{ "top_shell_layers" });
+        const PresetBundle::ProjectValueReset *pla = find_reset(*loader, Preset::TYPE_FILAMENT, 0);
+        REQUIRE(pla != nullptr);
+        CHECK(has_key(pla->keys, "nozzle_temperature"));
+        CHECK(find_reset(*loader, Preset::TYPE_FILAMENT, 1) == nullptr);
+        CHECK(find_reset(*loader, Preset::TYPE_PRINTER) == nullptr);
+
+        // Keep project values.
+        REQUIRE(loader->keep_project_values());
+        CHECK(loader->project_value_resets().empty());
+        CHECK(loader->prints.get_selected_preset_name() == process);
+        CHECK(loader->prints.get_edited_preset().config.opt_int("top_shell_layers") == 9);
+        CHECK(loader->prints.get_edited_preset().is_dirty);
+        CHECK(slot_config(*loader, 0).opt_int("nozzle_temperature", 0) == 231);
+        CHECK_FALSE(loader->keep_project_values());
+
+        // Saved and opened again: the values are named now, nothing is put back.
+        DynamicPrintConfig saved = loader->full_config_secure();
+        auto next = x1c_loader(user_process);
+        next->load_config_model("script_saved.3mf", std::move(saved));
+        CHECK(next->project_value_resets().empty());
+        CHECK(next->prints.get_edited_preset().config.opt_int("top_shell_layers") == 9);
+        CHECK(slot_config(*next, 0).opt_int("nozzle_temperature", 0) == 231);
+    }
+}
+
+TEST_CASE("A project with its list filled in opens as before; an unnamed value still follows the system preset",
+          "[Preset][Bundle][ProjectPreset][ProjectValues]")
+{
+    DynamicPrintConfig project;
+    int                system_walls = 0;
+    {
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, X1C, X1C_PROC, X1C_PLA);
+        system_walls = bundle->prints.get_edited_preset().config.opt_int("wall_loops");
+        bundle->prints.get_edited_preset().config.set_key_value("top_shell_layers", new ConfigOptionInt(9));
+        bundle->prints.update_dirty();
+        project = bundle->full_config_secure();
+    }
+    std::vector<std::string> listed;
+    unescape_strings_cstyle(project.option<ConfigOptionStrings>("different_settings_to_system")->values[0], listed);
+    REQUIRE(has_key(listed, "top_shell_layers"));
+
+    SECTION("nothing unnamed changed: no report, with or without the fingerprint")
+    for (const bool erase : { false, true }) {
+        INFO("fingerprint erased: " << erase);
+        DynamicPrintConfig file = project;
+        if (erase)
+            file.erase("profile_vendor_versions");
+        auto loader = x1c_loader(false);
+        loader->load_config_model("listed.3mf", std::move(file));
+        CHECK(loader->project_value_resets().empty());
+        CHECK(loader->prints.get_selected_preset_name() == X1C_PROC);
+        CHECK(loader->prints.get_edited_preset().config.opt_int("top_shell_layers") == 9);
+        CHECK(loader->prints.get_edited_preset().is_dirty);
+    }
+    SECTION("an older file: the named value stays, the unnamed one follows the system preset and is reported")
+    {
+        project.erase("profile_vendor_versions");
+        project.set_key_value("wall_loops", new ConfigOptionInt(system_walls + 2));
+        auto loader = x1c_loader(false);
+        loader->load_config_model("listed.3mf", DynamicPrintConfig(project));
+        CHECK(loader->prints.get_edited_preset().config.opt_int("top_shell_layers") == 9);
+        CHECK(loader->prints.get_edited_preset().config.opt_int("wall_loops") == system_walls);
+        const PresetBundle::ProjectValueReset *print = find_reset(*loader, Preset::TYPE_PRINT);
+        REQUIRE(print != nullptr);
+        CHECK(print->keys == std::vector<std::string>{ "wall_loops" });
+    }
+    SECTION("the purge mode of an older file is the file's, not reported")
+    {
+        project.erase("profile_vendor_versions");
+        const std::string system_mode = opt_string(project, "prime_volume_mode");
+        const std::string other_mode  = system_mode == "Saving" ? "Default" : "Saving";
+        project.set_deserialize_strict({ { "prime_volume_mode", other_mode } });
+        auto loader = x1c_loader(false);
+        loader->load_config_model("purge.3mf", DynamicPrintConfig(project));
+        CHECK(opt_string(loader->prints.get_edited_preset().config, "prime_volume_mode") == other_mode);
+        CHECK(loader->project_value_resets().empty());
+    }
+    SECTION("a key the file does not hold takes the system value, kept profiles or not, and is not reported")
+    for (const bool erase : { false, true }) {
+        INFO("fingerprint erased: " << erase);
+        // CostOverrides::strip_prices() leaves the costs out of a sliced-plate 3MF; Plater::load_files fills
+        // the missing keys in with defaults first.
+        DynamicPrintConfig file = project;
+        if (erase)
+            file.erase("profile_vendor_versions");
+        file.erase("filament_cost");
+        const t_config_option_keys file_keys = file.keys();
+        DynamicPrintConfig config;
+        config.apply(static_cast<const ConfigBase &>(FullPrintConfig::defaults()));
+        config += std::move(file);
+        auto loader = x1c_loader(false);
+        const double system_cost = loader->filaments.find_preset(X1C_PLA, false)->config.option<ConfigOptionFloats>("filament_cost")->values[0];
+        REQUIRE(config.option<ConfigOptionFloats>("filament_cost")->values[0] != Approx(system_cost));
+        loader->load_config_model("prices.3mf", std::move(config), Semver(), &file_keys);
+        CHECK(slot_config(*loader, 0).option<ConfigOptionFloats>("filament_cost")->values[0] == Approx(system_cost));
+        CHECK(loader->project_value_resets().empty());
+    }
+}
+
+// The owner's file: an H2D project, a script turned side scrape on, line ironing off and set the
+// filaments' pre-cool temperature and ramming travel time, without naming them.
+TEST_CASE("H2D script project: the prime tower and filament values are reported, kept, and stay kept after a save",
+          "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
+{
+    auto h2d_loader = [] {
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, H2D, H2D_PROC, H2D_PLA);
+        return bundle;
+    };
+    DynamicPrintConfig project = h2d_loader()->full_config_secure();
+
+    // An unchanged H2D project read without the fingerprint reports nothing (no per-variant noise).
+    {
+        DynamicPrintConfig plain = project;
+        plain.erase("profile_vendor_versions");
+        auto loader = h2d_loader();
+        loader->load_config_model("plain.3mf", std::move(plain));
+        for (const PresetBundle::ProjectValueReset &reset : loader->project_value_resets())
+            UNSCOPED_INFO(reset.preset_name << ": " << boost::algorithm::join(reset.keys, ", "));
+        CHECK(loader->project_value_resets().empty());
+    }
+
+    REQUIRE(opt_string(project, "prime_tower_side_scrape") == "0");
+    REQUIRE(opt_string(project, "prime_tower_line_ironing") == "1");
+    project.set_deserialize_strict({ { "prime_tower_side_scrape", "1" }, { "prime_tower_side_scrape_face", "left_right" },
+                                     { "prime_tower_line_ironing", "0" } });
+    for (int &t : project.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values)
+        t = 220;
+    for (double &t : project.option<ConfigOptionFloatsNullable>("filament_ramming_travel_time")->values)
+        t = 8.;
+    project.erase("profile_vendor_versions");
+
+    auto check_kept = [](PresetBundle &bundle, const std::string &where) {
+        INFO(where);
+        const DynamicPrintConfig &process = bundle.prints.get_edited_preset().config;
+        CHECK(opt_string(process, "prime_tower_side_scrape") == "1");
+        CHECK(opt_string(process, "prime_tower_side_scrape_face") == "left_right");
+        CHECK(opt_string(process, "prime_tower_line_ironing") == "0");
+        for (size_t slot = 0; slot < 2; ++slot) {
+            INFO("filament slot " << slot);
+            CHECK(slot_config(bundle, slot).option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[0] == 220);
+            CHECK(slot_config(bundle, slot).option<ConfigOptionFloatsNullable>("filament_ramming_travel_time")->values[0] == Approx(8.));
+        }
+    };
+
+    auto loader = h2d_loader();
+    loader->load_config_model("arm_E.3mf", DynamicPrintConfig(project));
+    CHECK(opt_string(loader->prints.get_edited_preset().config, "prime_tower_side_scrape") == "0");
+    const PresetBundle::ProjectValueReset *print = find_reset(*loader, Preset::TYPE_PRINT);
+    REQUIRE(print != nullptr);
+    CHECK(has_key(print->keys, "prime_tower_side_scrape"));
+    CHECK(has_key(print->keys, "prime_tower_side_scrape_face"));
+    CHECK(has_key(print->keys, "prime_tower_line_ironing"));
+    for (int slot = 0; slot < 2; ++slot) {
+        INFO("filament slot " << slot);
+        const PresetBundle::ProjectValueReset *filament = find_reset(*loader, Preset::TYPE_FILAMENT, slot);
+        REQUIRE(filament != nullptr);
+        CHECK(has_key(filament->keys, "filament_pre_cooling_temperature"));
+        CHECK(has_key(filament->keys, "filament_ramming_travel_time"));
+    }
+
+    REQUIRE(loader->keep_project_values());
+    check_kept(*loader, "after Keep project values");
+    CHECK(loader->prints.get_edited_preset().is_dirty);
+
+    DynamicPrintConfig saved = loader->full_config_secure();
+    REQUIRE(saved.has("profile_vendor_versions"));
+    auto next = h2d_loader();
+    next->load_config_model("arm_E_saved.3mf", std::move(saved));
+    CHECK(next->project_value_resets().empty());
+    check_kept(*next, "saved and opened again");
 }

@@ -2776,6 +2776,17 @@ static bool profile_print_params_same(const DynamicPrintConfig &cfg_old, const D
 
 // Load a preset from an already parsed config file, insert it into the sorted sequence of presets
 // and select it, losing previous modifications.
+bool is_unreported_project_reset_key(const std::string &key)
+{
+    // Printer bindings and names the loader itself rewrites; the reset of these is not a lost setting.
+    static const std::set<std::string> s_keys{
+        "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
+        "inherits", "print_settings_id", "filament_settings_id", "printer_settings_id", "filament_ids", "filament_id",
+        "setting_id", "renamed_from", "default_print_profile", "default_filament_profile",
+    };
+    return s_keys.count(key) != 0;
+}
+
 // Only a single profile could be edited at at the same time, which introduces complexity when loading
 // filament profiles for multi-extruder printers.
 std::pair<Preset*, bool> PresetCollection::load_external_preset(
@@ -2792,7 +2803,8 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
     // Select the preset after loading?
     LoadAndSelect                select,
     const Semver                file_version,
-    const std::string           filament_id)
+    const std::string           filament_id,
+    const ExternalPresetResetPolicy *reset_policy)
 {
     // Load the preset over a default preset, so that the missing fields are filled in from the default preset.
     DynamicPrintConfig cfg(this->default_preset_for(combined_config).config);
@@ -2815,37 +2827,39 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         it = this->find_preset_renamed(original_name);
         found = it != m_presets.end();
     }
+    // Put a key the list does not name back to the parent's value, unless the policy keeps it.
+    const std::set<std::string> *held_keys = reset_policy != nullptr ? reset_policy->held_keys : nullptr;
+    auto reset_unlisted = [&](const Preset &base) {
+        const bool keep = reset_policy != nullptr &&
+            (reset_policy->keep_all ||
+             (base.vendor != nullptr && reset_policy->current_vendors != nullptr && reset_policy->current_vendors->count(base.vendor->id) != 0));
+        for (auto &opt : keys) {
+            if (different_settings_list.find(opt) != different_settings_list.end())
+                continue;
+            const ConfigOption *opt_src = base.config.option(opt);
+            ConfigOption       *opt_dst = cfg.option(opt);
+            if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
+                // A key the project does not hold carries the default preset's value: it always follows the parent.
+                const bool held = held_keys != nullptr ? held_keys->count(opt) != 0 : combined_config.has(opt);
+                if (held && keep)
+                    continue;
+                BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to the value of %3%: %4%, preset_name %5%")
+                        %opt %(opt_dst->serialize()) %base.name %(opt_src->serialize()) %original_name;
+                if (held && reset_policy != nullptr && reset_policy->reset_keys != nullptr && !is_unreported_project_reset_key(opt))
+                    reset_policy->reset_keys->push_back(opt);
+                opt_dst->set(opt_src);
+            }
+        }
+    };
     if (!inherits.empty() && (different_settings_list.size() > 0)) {
         auto iter = this->find_preset_internal(inherits);
         if (iter == m_presets.end() || iter->name != inherits)
             iter = this->find_preset_renamed(inherits);
-        if (iter != m_presets.end()) {
-            //std::vector<std::string> dirty_options = cfg.diff(iter->config);
-            for (auto &opt : keys) {
-                if (different_settings_list.find(opt) != different_settings_list.end())
-                    continue;
-                ConfigOption *opt_src = iter->config.option(opt);
-                ConfigOption *opt_dst = cfg.option(opt);
-                if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
-                    BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to inherit's value %3%, preset_name %4%, inherits_name %5%")
-                            %opt %(opt_dst->serialize()) %(opt_src->serialize()) %original_name %inherits;
-                    opt_dst->set(opt_src);
-                }
-            }
-        }
+        if (iter != m_presets.end())
+            reset_unlisted(*iter);
     }
     else if (found && it->is_system && (different_settings_list.size() > 0)) {
-        for (auto &opt : keys) {
-            if (different_settings_list.find(opt) != different_settings_list.end())
-                continue;
-            ConfigOption *opt_src = it->config.option(opt);
-            ConfigOption *opt_dst = cfg.option(opt);
-            if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
-                BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to new_value %3%, preset_name %4%")
-                        %opt %(opt_dst->serialize()) %(opt_src->serialize()) %original_name;
-                opt_dst->set(opt_src);
-            }
-        }
+        reset_unlisted(*it);
     }
 
     // Ultra: a project preset decides its own printers ("Use for every printer" in the Save Preset

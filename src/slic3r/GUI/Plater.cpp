@@ -12921,6 +12921,59 @@ public:
     }
 };
 
+// A project opened with some of its values put back to the system presets' (PresetBundle::project_value_resets()):
+// a notification lists them and offers "Keep project values", which opens the project's settings again keeping them
+// (the presets then show as modified).
+static void notify_project_value_resets()
+{
+    Plater              *plater = wxGetApp().plater();
+    NotificationManager *nm     = plater != nullptr ? plater->get_notification_manager() : nullptr;
+    if (nm == nullptr)
+        return;
+    nm->close_notification_of_type(NotificationType::ProjectValuesReset);
+    const std::vector<PresetBundle::ProjectValueReset> &resets = wxGetApp().preset_bundle->project_value_resets();
+    if (resets.empty())
+        return;
+
+    constexpr size_t shown_per_preset = 4;
+    size_t           total            = 0;
+    std::string      details;
+    for (const PresetBundle::ProjectValueReset &reset : resets) {
+        total += reset.keys.size();
+        std::vector<std::string> names;
+        for (size_t i = 0; i < reset.keys.size() && i < shown_per_preset; ++i) {
+            const ConfigOptionDef *def = print_config_def.get(reset.keys[i]);
+            names.push_back(def != nullptr && !def->label.empty() ? _u8L(def->label) : reset.keys[i]);
+        }
+        std::string line = reset.preset_name;
+        if (reset.type == Preset::TYPE_FILAMENT && reset.filament_slot >= 0)
+            line = (boost::format(_u8L("Filament %1% (%2%)")) % (reset.filament_slot + 1) % reset.preset_name).str();
+        line += ": " + boost::algorithm::join(names, ", ");
+        if (reset.keys.size() > shown_per_preset)
+            line += " " + (boost::format(_u8L("and %1% more")) % (reset.keys.size() - shown_per_preset)).str();
+        details += "\n" + line;
+    }
+    const std::string text = (boost::format(_u8L("%1% project value(s) were replaced by the system presets' values on open.")) % total).str() + details;
+    nm->push_project_values_reset(text, _u8L("Keep project values"), [](wxEvtHandler *) {
+        // Not from inside the notification's own render: the presets and tabs are rebuilt.
+        wxGetApp().CallAfter([] {
+            PresetBundle *bundle = wxGetApp().preset_bundle;
+            Plater       *plater = wxGetApp().plater();
+            if (bundle == nullptr || plater == nullptr || !bundle->keep_project_values())
+                return;
+            wxGetApp().load_current_presets(false, false);
+            bundle->update_multi_material_filament_presets();
+            plater->on_filaments_change(bundle->filament_presets.size());
+            plater->update_project_dirty_from_presets();
+            plater->update();
+            if (NotificationManager *nm = plater->get_notification_manager())
+                nm->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                      _u8L("The project's own values are kept; the presets show them as changes."));
+        });
+        return true;
+    });
+}
+
 // Plater / private
 struct Plater::priv
 {
@@ -14790,6 +14843,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             if (type_3mf) {
                 DynamicPrintConfig config;
                 Semver             file_version;
+                // The keys the project itself holds, before the defaults fill the rest in (ExternalPresetResetPolicy).
+                t_config_option_keys project_file_keys;
                 {
                     DynamicPrintConfig config_loaded;
 
@@ -15190,6 +15245,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         // Based on the printer technology field found in the loaded config, select the base for the config,
                         PrinterTechnology printer_technology = Preset::printer_technology(config_loaded);
 
+                        project_file_keys = config_loaded.keys();
                         config.apply(static_cast<const ConfigBase &>(FullPrintConfig::defaults()));
                         // and place the loaded config over the base.
                         config += std::move(config_loaded);
@@ -15315,9 +15371,13 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             if (wipe_tower_y_opt)
                                 file_wipe_tower_y = *wipe_tower_y_opt;
 
-                            preset_bundle->load_config_model(filename.string(), std::move(config), file_version);
+                            preset_bundle->load_config_model(filename.string(), std::move(config), file_version, &project_file_keys);
                             if (config_loaded_out != nullptr)
                                 *config_loaded_out = true;
+                            // Values the project holds that its list of changed settings does not name were put back to
+                            // the system presets' (an older file, profiles updated since, or a file edited outside the
+                            // app). Never silently: say which, and offer to keep the project's own (owner 2026-12-05).
+                            notify_project_value_resets();
                             // Owner hand test 2026-12-03: a mixed-nozzle project saved with a Plate process made for another
                             // size opens on one for its finest nozzle (with a notification).
                             q->replace_incompatible_nozzle_processes();

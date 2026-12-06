@@ -157,6 +157,8 @@ enum class NotificationType
         FilamentIncompatibleMixed,
     // EdgeSlicer: the one-time "turn on crash reports?" offer after a crash (GUI_App::post_init).
     CrashReportOffer,
+    // EdgeSlicer: a project opened with some of its values put back to the system presets' (Keep project values).
+    ProjectValuesReset,
     // EdgeSlicer: pre-slice print-by-object caution. Advisory (Warning level), not a slicing error.
     PrintByObjectCaution,
     // EdgeSlicer: a Bambu two-extruder plate was not sliced because its filament arrangement is
@@ -224,6 +226,8 @@ public:
 	// EdgeSlicer: the crash-report offer. It asks a question, so it does not fade out; closing it
 	// is the "no".
 	void push_crash_report_offer(const std::string& text, const std::string& hypertext, std::function<bool(wxEvtHandler*)> callback);
+	// EdgeSlicer: values of an opened project were put back to the system presets'. Stays until closed or acted on.
+	void push_project_values_reset(const std::string& text, const std::string& hypertext, std::function<bool(wxEvtHandler*)> callback);
 	// Removes all notifications of type from m_waiting_notifications
 	void stop_delayed_notifications_of_type(const NotificationType type);
 	// Creates Validate Error notification with a custom text and no fade out.

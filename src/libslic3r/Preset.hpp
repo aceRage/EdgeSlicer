@@ -520,6 +520,29 @@ struct LegacyUserFilamentPreset {
     std::vector<std::string> compatible_printers;
 };
 
+// PresetCollection::load_external_preset() puts a project key that the project's
+// different_settings_to_system list does not name back to the parent system preset's value, so
+// that a project follows later system profile updates (Bambu Studio and OrcaSlicer do the same).
+// A project edited outside the app (a script, a hand edit) loses its values that way, and before
+// this policy it lost them silently. The policy keeps them where nothing can have changed, and
+// reports what it did put back (owner, 2026-12-05).
+struct ExternalPresetResetPolicy
+{
+    // Vendors (VendorProfile::id) whose installed profiles are the version the project was saved
+    // with (its "profile_vendor_versions"): a preset based on one of them keeps the project's values.
+    const std::set<std::string> *current_vendors = nullptr;
+    // "Keep project values": keep every value the project holds.
+    bool                         keep_all = false;
+    // The keys the project file holds. A key it does not hold (an older file, a key stripped on
+    // export) always takes the parent's value and is not reported. nullptr: the keys of the config passed in.
+    const std::set<std::string> *held_keys = nullptr;
+    // Out: the keys put back to the parent's value although the project held another value.
+    std::vector<std::string>    *reset_keys = nullptr;
+};
+
+// Bookkeeping keys the reset may change without it being worth a report.
+bool is_unreported_project_reset_key(const std::string &key);
+
 // Collections of presets of the same type (one of the Print, Filament or Printer type).
 class PresetCollection
 {
@@ -656,7 +679,9 @@ public:
         // Select the preset after loading?
         LoadAndSelect                select = LoadAndSelect::Always,
         const Semver                file_version = Semver(),
-        const std::string           filament_id = std::string());
+        const std::string           filament_id = std::string(),
+        // How to treat a key different_settings_list does not name (nullptr: put it back to the parent's value).
+        const ExternalPresetResetPolicy *reset_policy = nullptr);
 
     // Save the preset under a new name. If the name is different from the old one,
     // a new preset is stored into the list of presets.

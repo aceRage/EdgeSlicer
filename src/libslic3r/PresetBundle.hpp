@@ -488,8 +488,28 @@ public:
 
     // Load configuration that comes from a model file containing configuration, such as 3MF et al.
     // This method is called by the Plater.
-    void                        load_config_model(const std::string &name, DynamicPrintConfig config, Semver file_version = Semver())
-        { this->load_config_file_config(name, true, std::move(config), file_version); }
+    // `file_keys`: the keys the file itself holds, when `config` was filled up with defaults first (Plater::load_files).
+    void                        load_config_model(const std::string &name, DynamicPrintConfig config, Semver file_version = Semver(),
+                                                  const t_config_option_keys *file_keys = nullptr)
+        { this->load_config_file_config(name, true, std::move(config), file_version, false, false, file_keys); }
+
+    // Project values the last load_config_model() put back to the system preset's (see
+    // ExternalPresetResetPolicy): one entry per preset that lost some, empty when nothing was lost.
+    struct ProjectValueReset
+    {
+        Preset::Type             type = Preset::TYPE_INVALID;
+        int                      filament_slot = -1; // 0-based slot for a filament, -1 otherwise
+        std::string              preset_name;        // the preset the project opened on
+        std::vector<std::string> keys;
+    };
+    const std::vector<ProjectValueReset> &project_value_resets() const { return m_project_value_resets; }
+    // "Keep project values": open the last project's settings again, keeping every value it holds (the
+    // presets come up modified). False when there is nothing to keep.
+    bool                        keep_project_values();
+    // The vendor profile versions the current presets are based on, "<vendor id>=<version>", written into a
+    // project as "profile_vendor_versions": on open, presets of a vendor whose installed version still matches keep
+    // the project's values.
+    std::vector<std::string>    project_vendor_versions() const;
 
     // Load an external config file containing the print, filament and printer presets.
     // Instead of a config file, a G-code may be loaded containing the full set of parameters.
@@ -993,6 +1013,18 @@ private:
     };
     NozzleToolView              m_tool_view;
     std::vector<ProcessReplacement> m_process_replacements;
+    // What the last project load put back (project_value_resets()), and the project's settings as they came in, kept
+    // only while there is something for keep_project_values() to restore.
+    std::vector<ProjectValueReset> m_project_value_resets;
+    struct LastProjectLoad
+    {
+        std::string        name_or_path;
+        DynamicPrintConfig config;
+        Semver             file_version;
+        std::set<std::string> held_keys;
+    };
+    std::unique_ptr<LastProjectLoad> m_last_project_load;
+    bool                        m_keep_project_values{ false };
     void                        apply_plate_keys_to_tool_view();
     // While a tool is shown, the process list offers what fits the tool's nozzle (its size, this printer model).
     void                        apply_tool_view_compatibility();
@@ -1032,7 +1064,8 @@ private:
     // Load print, filament & printer presets from a config. If it is an external config, then the name is extracted from the external path.
     // and the external config is just referenced, not stored into user profile directory.
     // If it is not an external config, then the config will be stored into the user profile directory.
-    void                        load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version = Semver(), bool selected = false, bool is_custom_defined = false);
+    void                        load_config_file_config(const std::string &name_or_path, bool is_external, DynamicPrintConfig &&config, Semver file_version = Semver(), bool selected = false, bool is_custom_defined = false,
+                                                        const t_config_option_keys *file_keys = nullptr);
     /*ConfigSubstitutions         load_config_file_config_bundle(
         const std::string &path, const boost::property_tree::ptree &tree, ForwardCompatibilitySubstitutionRule compatibility_rule);*/
 
