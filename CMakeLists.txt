@@ -1448,6 +1448,38 @@ Delete "$INSTDIR\installer_helpers\close_edgeslicer.ps1"
 RMDir "$INSTDIR\installer_helpers"
 
 ]=])
+# Python plugin runtime (docs/plugins/packaging.md). Only packages built with EDGE_PYTHON_PLUGINS=ON
+# get these lines; an OFF build generates exactly the NSIS script it did before.
+if (EDGE_PYTHON_PLUGINS)
+    # Every install, upgrade and repair install: give the plugin sandbox's shared capability its
+    # read-only ACE on the install folder. Nothing to do under Program Files (ALL APPLICATION PACKAGES
+    # reads it already); needed for a folder elsewhere that the user cannot re-permission later. A
+    # failure is logged and the install goes on: EdgeSlicer then tries again at the first plugin
+    # start, and if it cannot, plugins do not start (fail-closed).
+    string(APPEND CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
+
+; Python plugin runtime: read-only access for the plugin sandbox (docs/plugins/packaging.md).
+DetailPrint "Plugin runtime: read-only access for the plugin sandbox"
+nsExec::ExecToLog '"$INSTDIR\edge-plugin-host.exe" --runtime-acl install'
+Pop $0
+StrCmp $0 "0" EdgePluginsAclDone
+  DetailPrint "Plugin runtime: could not set the sandbox access (exit $0); EdgeSlicer tries again at the first plugin start"
+EdgePluginsAclDone:
+]=])
+    # Uninstall, after the closer above and before the files go: this user's plugin sandbox profiles
+    # (a real uninstall only; the silent uninstall an upgrade runs keeps them for the new version)
+    # and the install folder's ACE (in case the folder outlives the uninstall).
+    string(APPEND CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS [=[
+
+; Python plugin runtime (docs/plugins/packaging.md).
+IfSilent EdgePluginsUninstProfilesDone
+  nsExec::ExecToLog '"$INSTDIR\edge-plugin-host.exe" --remove-plugin-profiles'
+  Pop $0
+EdgePluginsUninstProfilesDone:
+nsExec::ExecToLog '"$INSTDIR\edge-plugin-host.exe" --runtime-acl remove'
+Pop $0
+]=])
+endif ()
 # Desktop shortcut inside MUI_STARTMENU_WRITE_BEGIN: respects "do not create shortcuts" on the start menu page.
 set(CPACK_NSIS_CREATE_ICONS_EXTRA [=[
   SetShellVarContext current

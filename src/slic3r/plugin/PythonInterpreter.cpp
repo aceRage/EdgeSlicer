@@ -607,13 +607,12 @@ std::string PythonInterpreter::bundled_uv_path()
 
     // The error_code overloads treat an uninspectable path (e.g. an unrecognized Windows volume) as absent.
     boost::system::error_code ec;
-    const fs::path configured_uv = ORCA_BUNDLED_UV_EXECUTABLE;
-    if (!configured_uv.empty() && fs::is_regular_file(configured_uv, ec))
-        return configured_uv.string();
 
-    // <binary dir>/tools/uv covers the macOS bundle (Contents/MacOS/tools/uv)
-    // and build-tree runs; <resources>/tools/uv covers the install() and
-    // AppImage layouts.
+    // The copy that ships with this build first. <binary dir>/tools/uv covers the macOS bundle
+    // (Contents/MacOS/tools/uv) and build-tree runs; <resources>/tools/uv covers the install() and
+    // AppImage layouts. The path configured at build time comes last (unit tests, whose resources
+    // folder is the source tree's): an installed package must never prefer a build machine's path
+    // such as C:/Dev/tools/... that another account on the user's PC could create.
     const std::string uv_exe               = executable_name("uv");
     const std::vector<fs::path> candidates = {
         fs::path(resources_dir()) / "tools" / "uv" / uv_exe,
@@ -624,6 +623,10 @@ std::string PythonInterpreter::bundled_uv_path()
         if (fs::is_regular_file(candidate, ec))
             return candidate.string();
     }
+
+    const fs::path configured_uv = ORCA_BUNDLED_UV_EXECUTABLE;
+    if (!configured_uv.empty() && fs::is_regular_file(configured_uv, ec))
+        return configured_uv.string();
 
     return {};
 }
