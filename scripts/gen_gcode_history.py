@@ -26,6 +26,8 @@ does before a preset is read: the including file wins, earlier includes win over
 looked up next to the including file and then at the machine / filament folder root.
 
 Run from the repo root:  python scripts/gen_gcode_history.py [--check] [--vendor NAME]
+--check also fails on any include entry at HEAD that finds no file (misses seen only in older commits are
+reported in one summary line and do not fail).
 --check fails when a checked-in file does not end with the text the profile at HEAD has, for any
 system printer and key of any vendor (CI / profile-change). It does not compare bytes: the order of
 older entries may shift as the history grows.
@@ -153,7 +155,11 @@ def json_blobs(git, tree_sha, prefix=""):
 
 
 parsed_cache = {}
-UNRESOLVED_INCLUDES = set()
+# Include entries that found no file while the history was replayed: (vendor, path, entry) -> the
+# commits (short sha) whose tree was first resolved with the miss. Misses at HEAD are found separately
+# by head_include_misses(): a miss that only an old commit had is history, not a problem.
+HISTORY_MISSES = {}
+MISS_CONTEXT = {"vendor": "", "commit": ""}
 
 
 # Preset meta keys an included template never contributes (Config.cpp parse_json_document, is_meta_key).
@@ -189,7 +195,7 @@ def included_shas(j, path, files):
             if sha is not None:
                 break
         if sha is None:
-            UNRESOLVED_INCLUDES.add((path, entry))
+            HISTORY_MISSES.setdefault((MISS_CONTEXT["vendor"], path, entry), set()).add(MISS_CONTEXT["commit"])
         out.append(sha)
     return tuple(out)
 
@@ -323,8 +329,10 @@ def build(vendors_filter=None):
         ["git", "log", "--format=%H %T", "--full-history", "--topo-order", "--reverse", "HEAD", "--",
          ":(glob)" + PROFILES + "/*/machine/**", ":(glob)" + PROFILES + "/*/filament/**"]).decode().split("\n")
     roots = [l.split()[1] for l in log if l.strip()]
+    root_commits = [l.split()[0][:10] for l in log if l.strip()]
     head_tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"]).decode().strip()
     roots.append(head_tree)  # the newest entry is always the profile at HEAD
+    root_commits.append("HEAD")
 
     git = Git()
     head_profiles = subtree(git, head_tree, PROFILES)
@@ -352,11 +360,12 @@ def build(vendors_filter=None):
     fhist = {v: {} for v in vendors}
     last_machine = {}
     last_filament = {}
-    for root in roots:
+    for root, commit in zip(roots, root_commits):
         prof = subtree(git, root, PROFILES)
         if prof is None:
             continue
         for v, (m, f, lib) in folders(prof).items():
+            MISS_CONTEXT["vendor"], MISS_CONTEXT["commit"] = v, commit
             if m is not None and last_machine.get(v) != m:
                 last_machine[v] = m
                 add_texts(hist[v], resolve_machine_tree(git, m))
@@ -380,6 +389,7 @@ def build(vendors_filter=None):
                     if t in lst:
                         lst.remove(t)
                     lst.append(t)
+    head_misses = head_include_misses(git, head_profiles, vendors)
     git.close()
 
     out = {}
@@ -416,7 +426,36 @@ def build(vendors_filter=None):
             doc["filaments"] = filaments
         raw = json.dumps(doc, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
         out[v] = (raw, zlib.compress(raw, 9))
-    return out
+    return out, head_misses
+
+
+def head_include_misses(git, head_profiles, vendors):
+    """[(vendor, including file, include entry)] for every include entry of the profiles at HEAD that
+    finds no file. Independent of the history replay (and its caches): machine, filament and process
+    folders of the vendors, looked up the way include_candidates() does (the slicer's order)."""
+    misses = []
+    for v in vendors:
+        vtree = subtree(git, head_profiles, v)
+        if vtree is None:
+            continue
+        for folder in ("machine", "filament", "process"):
+            ftree = subtree(git, vtree, folder)
+            if ftree is None:
+                continue
+            blobs = json_blobs(git, ftree)
+            files = dict(blobs)
+            for path, sha in blobs:
+                try:
+                    j = json.loads(git.read(sha)[1].decode("utf-8-sig"))
+                except Exception:
+                    continue
+                inc = j.get("include") if isinstance(j, dict) else None
+                if not isinstance(inc, list):
+                    continue
+                for entry in inc:
+                    if isinstance(entry, str) and not any(c in files for c in include_candidates(path, entry)):
+                        misses.append((v, "%s/%s" % (folder, path), entry))
+    return sorted(misses)
 
 
 def current_texts_match(old, new):
@@ -437,7 +476,7 @@ def main():
     args = ap.parse_args()
     if not os.path.isdir(PROFILES):
         sys.exit("run from the repository root")
-    out = build(set(args.vendor) if args.vendor else None)
+    out, head_misses = build(set(args.vendor) if args.vendor else None)
     total_raw = total_z = 0
     stale = []
     for v, (raw, z) in sorted(out.items()):
@@ -462,12 +501,21 @@ def main():
         for name in os.listdir(OUT_DIR):
             if name.endswith(".json.z") and name[:-7] not in out:
                 os.remove(os.path.join(OUT_DIR, name))
-    if UNRESOLVED_INCLUDES:  # the slicer only warns about these too
-        print("note: %d include entries found no file (the slicer warns, too)" % len(UNRESOLVED_INCLUDES))
+    head_keys = {(v, p.split("/", 1)[1], e) for v, p, e in head_misses}
+    hist_only = {k: c for k, c in HISTORY_MISSES.items() if k not in head_keys}
+    if hist_only:  # history only: the slicer never sees these; not a failure
+        commits = sorted({c for cs in hist_only.values() for c in cs})
+        print("note: %d include entries found no file in history only (not at HEAD), commits: %s"
+              % (len(hist_only), ", ".join(commits)))
+    for v, p, e in head_misses:
+        print("ERROR: include not found at HEAD: vendor %s, %s includes \"%s\"" % (v, p, e))
     print("%d vendors, %d KB raw, %d KB zlib" % (len(out), total_raw // 1024, total_z // 1024))
+    if args.check and not head_misses:
+        print("include check: all include entries at HEAD resolve")
     if stale:
         print("out of date: " + ", ".join(stale))
         print("run: python scripts/gen_gcode_history.py")
+    if stale or (args.check and head_misses):
         sys.exit(1)
 
 
