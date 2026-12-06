@@ -1080,8 +1080,8 @@ TEST_CASE("The profile fingerprint tells profile versions apart down to the last
 {
     const auto a = Semver::parse("02.00.00.95");
     const auto b = Semver::parse("02.00.00.96");
-    REQUIRE(a);
-    REQUIRE(b);
+    REQUIRE(bool(a));
+    REQUIRE(bool(b));
     CHECK(a->to_string() != b->to_string());
     CHECK(a->to_string() == Semver::parse(a->to_string())->to_string());
 }
