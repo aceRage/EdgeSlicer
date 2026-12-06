@@ -1603,6 +1603,148 @@ std::vector<Vec3d> ps_smooth_along(const std::vector<Vec3d>& pts, const std::vec
     return out;
 }
 
+// R7f (the owner's psr7c hand test, 2026-12-05: at the foot in the sack the cut went into the sack whether the lean was In or
+// Out). A loop round the part whose feet are not star-shaped round the apex gets the projected cap: the feet's polygon
+// triangulated and lifted back to the feet. That triangulation has no vertex inside the loop, so the cap was the feet's
+// flat (ruled) span at every taper; only the walls leaned, and at a small Depth they are a fraction of a millimetre long.
+// The fan cap (star-shaped feet) has always had its apex pushed along the lean.
+// This gives the projected cap a roof: points inside the polygon (a grid, kept clear of its edges), the polygon
+// re-triangulated with them, each lifted from the flat cap (interpolated on the feet's own triangulation, so the 0 % cap
+// is unchanged underneath) by tan(lean) x its distance from the loop, lightly smoothed, towards `toward` (the selection
+// for In, the rest for Out) and at most half way to the part's far skin. Offsets along the projection direction keep the
+// cap a graph over the plane, so it still cannot cross itself. `poly` is counter-clockwise, `feet` its points' 3D feet,
+// `tri` its triangulation (indices into `poly`). Returns false (the flat cap stays) when there is no room for a point.
+bool ps_cap_roof(const Polygon& poly, const std::vector<Vec3d>& feet, const Triangulation::Indices& tri, const Vec3d& toward, double tan_t,
+                 const AABBMesh& part, std::vector<Vec3d>& inner, Triangulation::Indices& tri_out)
+{
+    inner.clear();
+    tri_out.clear();
+    const size_t n = poly.points.size();
+    if (n < 3 || feet.size() != n || tri.empty() || !(tan_t > 0.))
+        return false;
+    const double a = poly.area();
+    if (!(a > 0.))
+        return false;
+    const double area_mm = a * SCALING_FACTOR * SCALING_FACTOR;
+    const double s_mm    = std::clamp(std::sqrt(area_mm) / 30., 0.4, 3.);
+    const double s       = scale_(s_mm);
+    const BoundingBox bb = poly.bounding_box();
+    std::vector<Vec2d> pts(n);
+    for (size_t k = 0; k < n; ++k)
+        pts[k] = poly.points[k].cast<double>();
+    // Distance (scaled) from q to the loop.
+    auto dist_to_loop = [&pts, n](const Vec2d& q) {
+        double best = std::numeric_limits<double>::max();
+        for (size_t k = 0; k < n; ++k) {
+            const Vec2d& a0 = pts[k];
+            const Vec2d  ab = pts[(k + 1) % n] - a0;
+            const double l2 = ab.squaredNorm();
+            const double t  = l2 > 0. ? std::clamp((q - a0).dot(ab) / l2, 0., 1.) : 0.;
+            best            = std::min(best, (q - (a0 + t * ab)).squaredNorm());
+        }
+        return std::sqrt(best);
+    };
+    // The containing triangle of the flat cap, barycentric (q inside the polygon lies in one of them).
+    std::vector<BoundingBox> tbox(tri.size());
+    for (size_t f = 0; f < tri.size(); ++f) {
+        tbox[f] = BoundingBox(poly.points[tri[f][0]], poly.points[tri[f][0]]);
+        tbox[f].merge(poly.points[tri[f][1]]);
+        tbox[f].merge(poly.points[tri[f][2]]);
+    }
+    auto base_of = [&](const Point& qp, Vec3d& out) {
+        const Vec2d q = qp.cast<double>();
+        for (size_t f = 0; f < tri.size(); ++f) {
+            if (!tbox[f].contains(qp))
+                continue;
+            const Vec2d& A = pts[tri[f][0]];
+            const Vec2d& B = pts[tri[f][1]];
+            const Vec2d& C = pts[tri[f][2]];
+            const double den = cross2(Vec2d(B - A), Vec2d(C - A));
+            if (std::abs(den) <= 0.)
+                continue;
+            const double l1 = cross2(Vec2d(q - A), Vec2d(C - A)) / den, l2 = cross2(Vec2d(B - A), Vec2d(q - A)) / den, l0 = 1. - l1 - l2;
+            const double eps = -1e-9;
+            if (l0 < eps || l1 < eps || l2 < eps)
+                continue;
+            out = l0 * feet[tri[f][0]] + l1 * feet[tri[f][1]] + l2 * feet[tri[f][2]];
+            return true;
+        }
+        return false;
+    };
+    Points              all = poly.points;
+    std::vector<double> d_mm;
+    std::vector<Vec3d>  base;
+    const coord_t x0 = bb.min.x(), y0 = bb.min.y();
+    const int     nx = int(double(bb.max.x() - x0) / s), ny = int(double(bb.max.y() - y0) / s);
+    if (int64_t(nx + 1) * int64_t(ny + 1) > 200000)
+        return false;
+    for (int j = 0; j <= ny; ++j)
+        for (int i = 0; i <= nx; ++i) {
+            const Point q(x0 + coord_t((double(i) + 0.5) * s), y0 + coord_t((double(j) + 0.5) * s));
+            if (!poly.contains(q))
+                continue;
+            const double d = dist_to_loop(q.cast<double>());
+            if (d < 0.5 * s)
+                continue;
+            Vec3d b;
+            if (!base_of(q, b))
+                continue;
+            all.push_back(q), d_mm.push_back(unscale<double>(d)), base.push_back(b);
+        }
+    if (base.empty())
+        return false;
+    Triangulation::HalfEdges edges;
+    edges.reserve(n);
+    for (size_t k = 0; k < n; ++k)
+        edges.emplace_back(uint32_t(k == 0 ? n - 1 : k - 1), uint32_t(k));
+    std::sort(edges.begin(), edges.end());
+    tri_out = Triangulation::triangulate(all, edges);
+    double ta = 0.;
+    for (const Vec3i32& t : tri_out)
+        ta += 0.5 * cross2(Vec2d((all[t[1]] - all[t[0]]).cast<double>()), Vec2d((all[t[2]] - all[t[0]]).cast<double>()));
+    if (tri_out.empty() || std::abs(ta - a) > 1e-6 * a) {
+        tri_out.clear();
+        return false;
+    }
+    // Heights: the lean's slope over the distance from the loop, its ridges (the polygon's medial axis) rounded a little
+    // by a few relaxation passes with the loop held at 0.
+    const size_t        m = base.size();
+    std::vector<double> h(m);
+    for (size_t k = 0; k < m; ++k)
+        h[k] = tan_t * d_mm[k];
+    std::vector<std::vector<uint32_t>> nb(m);
+    for (const Vec3i32& t : tri_out)
+        for (int e = 0; e < 3; ++e) {
+            const int u = t[e], v = t[(e + 1) % 3];
+            if (u >= int(n))
+                nb[size_t(u) - n].push_back(uint32_t(v));
+            if (v >= int(n))
+                nb[size_t(v) - n].push_back(uint32_t(u));
+        }
+    for (int pass = 0; pass < 8; ++pass) {
+        std::vector<double> hn = h;
+        for (size_t k = 0; k < m; ++k) {
+            if (nb[k].empty())
+                continue;
+            double acc = 0.;
+            for (uint32_t v : nb[k])
+                acc += v >= n ? h[v - n] : 0.;
+            hn[k] = 0.5 * h[k] + 0.5 * acc / double(nb[k].size());
+        }
+        h.swap(hn);
+    }
+    inner.resize(m);
+    for (size_t k = 0; k < m; ++k) {
+        double hk = h[k];
+        // Not through the far side of the part (a flat foot under a wide loop).
+        const auto hit = part.query_ray_hit(base[k], toward);
+        if (hit.is_hit())
+            hk = std::min(hk, 0.5 * hit.distance());
+        inner[k] = base[k] + std::max(0., hk) * toward;
+    }
+    return true;
+}
+
 PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSplitPart* part, const PaintSplitRegion& region, int comp,
                                 const PaintSplitSkinParams& params)
 {
@@ -2073,9 +2215,20 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                                 msum += wl.m[i];
                             if (msum.dot(up) < 0.)
                                 up = -up;
+                            // R7f: the lean's roof under a projected cap (m, so `up`, points towards the rest: In leans
+                            // towards the selection, Out towards the rest), as the fan's apex is pushed for a star.
+                            std::vector<Vec3d>     roof;
+                            Triangulation::Indices tri_roof;
+                            if (!star && tan_t > 0. &&
+                                ps_cap_roof(poly, feet, tri, out_dir ? up : Vec3d(-up), tan_t, tree_m, roof, tri_roof))
+                                tri = std::move(tri_roof);
                             if (star)
                                 feet.push_back(apex);
                             for (const Vec3d& f : feet) {
+                                cap.vertices.push_back((f - 0.3 * tc * up).cast<float>());
+                                cap.vertices.push_back((f + 0.7 * tc * up).cast<float>());
+                            }
+                            for (const Vec3d& f : roof) {
                                 cap.vertices.push_back((f - 0.3 * tc * up).cast<float>());
                                 cap.vertices.push_back((f + 0.7 * tc * up).cast<float>());
                             }

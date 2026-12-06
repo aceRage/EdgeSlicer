@@ -1432,6 +1432,128 @@ TEST_CASE("Paint split R7e: Depth 0.2 under a painted badge keeps the whole pain
         }
 }
 
+namespace {
+// R7f: a C-shaped rod (an annular sector of 270 degrees, radii 3 and 10, open towards -x) from z 0 to 35 with a ring of
+// vertices every millimetre, so the line z 10 is a shared paint loop between the part above and the part below. Seen
+// along z its loop is not star-shaped round its centre (that lies in the hole), so the Shell closes it with the
+// projected cap, not the fan.
+indexed_triangle_set r7_c_rod()
+{
+    const int    K = 54, rings = 36;
+    const double ro = 10., ri = 3., a0 = -0.75 * R7_PI, a1 = 0.75 * R7_PI;
+    // The outline, counter-clockwise: the outer arc forwards, the inner arc back.
+    std::vector<Vec2d> ol;
+    for (int i = 0; i <= K; ++i) {
+        const double a = a0 + (a1 - a0) * double(i) / double(K);
+        ol.emplace_back(ro * std::cos(a), ro * std::sin(a));
+    }
+    for (int i = K; i >= 0; --i) {
+        const double a = a0 + (a1 - a0) * double(i) / double(K);
+        ol.emplace_back(ri * std::cos(a), ri * std::sin(a));
+    }
+    const int            m = int(ol.size());
+    indexed_triangle_set its;
+    for (int j = 0; j < rings; ++j)
+        for (const Vec2d& p : ol)
+            its.vertices.emplace_back(float(p.x()), float(p.y()), float(j));
+    auto id = [m](int i, int j) { return j * m + (i % m); };
+    for (int j = 0; j + 1 < rings; ++j)
+        for (int i = 0; i < m; ++i) {
+            its.indices.emplace_back(id(i, j), id(i + 1, j), id(i + 1, j + 1));
+            its.indices.emplace_back(id(i, j), id(i + 1, j + 1), id(i, j + 1));
+        }
+    // The ends: strips between the outer arc (i) and the inner arc (m - 1 - i).
+    for (int i = 0; i < K; ++i) {
+        const int o0 = i, o1 = i + 1, n0 = m - 1 - i, n1 = m - 2 - i;
+        its.indices.emplace_back(id(o0, 0), id(n1, 0), id(o1, 0));
+        its.indices.emplace_back(id(o0, 0), id(n0, 0), id(n1, 0));
+        const int t = rings - 1;
+        its.indices.emplace_back(id(o0, t), id(o1, t), id(n1, t));
+        its.indices.emplace_back(id(o0, t), id(n1, t), id(n0, t));
+    }
+    return its;
+}
+
+// The lowest z of a closed mesh on the vertical line through (x, y).
+double r7_lowest(const indexed_triangle_set& its, double x, double y)
+{
+    double z = 1e9;
+    for (const Vec3i32& t : its.indices) {
+        const Vec3d  a = its.vertices[t[0]].cast<double>(), b = its.vertices[t[1]].cast<double>(), c = its.vertices[t[2]].cast<double>();
+        const double den = (b.y() - c.y()) * (a.x() - c.x()) + (c.x() - b.x()) * (a.y() - c.y());
+        if (std::abs(den) < 1e-12)
+            continue;
+        const double l0 = ((b.y() - c.y()) * (x - c.x()) + (c.x() - b.x()) * (y - c.y())) / den;
+        const double l1 = ((c.y() - a.y()) * (x - c.x()) + (a.x() - c.x()) * (y - c.y())) / den;
+        const double l2 = 1. - l0 - l1;
+        if (l0 < 0. || l1 < 0. || l2 < 0.)
+            continue;
+        z = std::min(z, l0 * a.z() + l1 * b.z() + l2 * c.z());
+    }
+    return z;
+}
+} // namespace
+
+// The owner's psr7c hand test (2026-12-05): where the foot meets the sack the cut went into the sack whether the lean was
+// In or Out. That loop's cap was the projected one, flat at every taper. In leans the cut into the selected piece, Out
+// into its neighbour, whichever side of the shared loop is selected.
+TEST_CASE("Paint split R7f: In and Out lean a non-round leg's cap opposite ways, on either side of a shared loop", "[PaintSplit][PaintSplitR7]")
+{
+    const indexed_triangle_set rod = r7_c_rod();
+    r7_require_closed(rod);
+    const double area  = 0.75 * R7_PI * (100. - 9.); // the C's cross-section
+    const double taper = 35.;
+    // The roof over a strip 7 mm wide: tan x its mean distance from the edge (7 / 4), over the cross-section.
+    const double roof_vol = area * 1.75 * taper / 100.;
+    for (const bool above : { true, false }) {
+        // The selection: the rod above the loop (the leg), or below it (the foot); the other side is the rest.
+        const PaintSplitRegion r = paint_split_region(rod, r7_mask_where(rod, [above](int, const Vec3d& g) { return above ? g.z() > 10. : g.z() < 10.; }));
+        REQUIRE(r.error == PaintSplitError::None);
+        REQUIRE(r.num_components() == 1);
+        REQUIRE(r.loops[0].size() == 1);
+        double vol[3] = { 0., 0., 0. }; // straight, In, Out
+        for (int k = 0; k < 3; ++k) {
+            PaintSplitSkinParams p = r7_shell(0.2, k == 0 ? 0. : taper);
+            p.taper_out            = k == 2;
+            CAPTURE(above, k);
+            const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(rod, r, { 0 }, p);
+            REQUIRE(m.ok());
+            REQUIRE(m.pieces.size() == 1);
+            r7_require_closed(m.pieces[0]);
+            r7_require_closed(m.body);
+            CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-6));
+            CHECK(m.claims[0].shell_cores_filled == 1);
+            CHECK(m.claims[0].shell_caps == 1);
+            vol[k] = m.piece_volume[0];
+            if (above) {
+                // Mid-arm (3.5 mm from both edges): the piece's end lies above the loop leaning in, below it leaning out.
+                const double z   = r7_lowest(m.pieces[0], 6.5, 0.01);
+                const double ris = 3.5 * taper / 100.;
+                CAPTURE(z);
+                if (k == 1)
+                    CHECK(z > 10. + 0.4 * ris);
+                else if (k == 2)
+                    CHECK(z < 10. - 0.4 * ris);
+                else
+                    CHECK(std::abs(z - 10.) < 0.4);
+            }
+            if (const char* dump = std::getenv("PAINT_SPLIT_DUMP"); dump != nullptr && *dump != 0) {
+                const std::string base = std::string(dump) + "/crod_" + (above ? "leg" : "foot") + (k == 0 ? "_t0" : k == 1 ? "_in" : "_out");
+                r7_dump_obj(base + "_piece.obj", m.pieces[0]);
+                r7_dump_obj(base + "_body.obj", m.body);
+            }
+        }
+        CAPTURE(above, vol[0], vol[1], vol[2], roof_vol);
+        // The whole leg (or foot) comes off solid.
+        CHECK_THAT(vol[0], WithinRel(area * (above ? 25. : 10.), 0.03));
+        // In: smaller than straight; Out: bigger; each by about the roof.
+        CHECK(vol[1] < vol[0] - 0.4 * roof_vol);
+        CHECK(vol[2] > vol[0] + 0.4 * roof_vol);
+        CHECK(vol[1] > vol[0] - 2. * roof_vol);
+        CHECK(vol[2] < vol[0] + 2. * roof_vol);
+    }
+}
+
 // R7e probe (hidden): the owner's figure at his hand-test settings, through the gizmo's path (every OK component of the
 // picked patch, each claim with the earlier ones excluded, Show cut exactly). PAINT_SPLIT_GRINCH=<3mf>,
 // PAINT_SPLIT_SHELL_PICK=<patch numbers>, PAINT_SPLIT_PROBE_MODES=s<depth>_<taper>[o][c],..., PAINT_SPLIT_DUMP=<dir>.
