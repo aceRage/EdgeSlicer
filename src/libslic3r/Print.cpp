@@ -2378,6 +2378,17 @@ static CompactedTowerZone compacted_tower_zone_from_tool_changes(const Print &pr
                 tower_pts.emplace_back(scale_(p.x()), scale_(p.y()));
             }
     }
+    // Edge (nozzle-change run-in): GCode::append_tcr extrudes the run-in line from outside the wall, so its start is
+    // part of the printed tower too.
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : tool_changes) {
+        if (layer.empty() || wipe_tower_layer_is_sparse(layer))
+            continue;
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            if (tcr.entry_run_in) {
+                const Vec2d p = to_bed(Vec2d(tcr.run_in_start.x(), tcr.run_in_start.y()));
+                tower_pts.emplace_back(scale_(p.x()), scale_(p.y()));
+            }
+    }
     if (tower_pts.empty())
         return CompactedTowerZone();
     // Travels were dropped above; the side scrape is the one that matters (Bambu Studio 2.9.1 Print.cpp:4100): it

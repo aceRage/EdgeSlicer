@@ -7,6 +7,7 @@
 
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/WipeTowerInterface.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -805,6 +806,104 @@ TEST_CASE("Tower entry run-in: after a nozzle change, on and off", "[ALMTower]")
         const RunInStats s = check_run_ins(*t);
         REQUIRE(s.changes >= 8);
         CHECK(s.run_ins == 0);
+    }
+}
+
+// Owner (arm G print, 2026-12-05): the ~2 mm run-in beside the wall is shorter than the blob; the nozzle-change run-in
+// now runs the incoming filament's full run-in distance, and the tower keeps that much room free around it.
+namespace {
+
+struct RunInLengths
+{
+    int   run_ins = 0;
+    int   full[2] = { 0, 0 };     // run-ins of the full setting, per incoming filament
+    float min_bed_x = 1e9f, max_bed_x = -1e9f, min_bed_y = 1e9f, max_bed_y = -1e9f;
+};
+
+RunInLengths run_in_lengths(const PlannedTower &t, const float setting[2])
+{
+    RunInLengths out;
+    const Vec2f  pos(float(t.config.wipe_tower_x.get_at(0)), float(t.config.wipe_tower_y.get_at(0)));
+    for (const auto &layer : t.result)
+        for (const WipeTower::ToolChangeResult &tcr : layer) {
+            if (tcr.combined_away || !tcr.entry_run_in)
+                continue;
+            ++out.run_ins;
+            const float dist = (tcr.run_in_start - tcr.run_in_end).norm();
+            CAPTURE(tcr.print_z, tcr.new_tool, dist, tcr.run_in_start.x(), tcr.run_in_end.x());
+            REQUIRE(tcr.new_tool < 2);
+            // Never longer than the incoming filament's setting.
+            CHECK(dist <= setting[tcr.new_tool] + 1e-3f);
+            if (std::abs(dist - setting[tcr.new_tool]) < 1e-3f)
+                ++out.full[tcr.new_tool];
+            // Rectangle wall, no rotation: the bed position is the tower position plus the result's point.
+            const Vec2f bed = tcr.run_in_start + pos;
+            out.min_bed_x   = std::min(out.min_bed_x, bed.x());
+            out.max_bed_x   = std::max(out.max_bed_x, bed.x());
+            out.min_bed_y   = std::min(out.min_bed_y, bed.y());
+            out.max_bed_y   = std::max(out.max_bed_y, bed.y());
+        }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Tower entry run-in: the incoming filament's full run-in distance", "[ALMTower]")
+{
+    const float setting[2] = { 6.f, 9.f };
+    SECTION("room on both sides: every run-in is the full setting of the filament switched to")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr,
+                            with_run_in({ { "filament_tower_interface_pre_extrusion_dist", "6,9" }, { "wipe_tower_x", "60" } }));
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.run_ins >= 4);
+        const RunInLengths l = run_in_lengths(*t, setting);
+        CHECK(l.run_ins == s.run_ins);
+        CHECK(l.full[0] + l.full[1] == l.run_ins);
+        CHECK(l.full[0] > 0);
+        CHECK(l.full[1] > 0);
+        // The tower reports the room through its brim width: the longest setting plus half a line.
+        CHECK(t->tower->get_brim_width() >= 9.f);
+        // The estimate made before slicing reserves at least as much.
+        const WipeTowerFootprint fp = estimate_wipe_tower_footprint(t->config, WipeTowerType::Type1, { 0, 1 }, 0.2, 2.4);
+        // (up to the half line, whose width the estimate takes from the tower line width setting)
+        CHECK(fp.brim_width >= double(t->tower->get_brim_width()) - 0.05);
+        CHECK(TowerInterface::entry_run_in_reserve(t->config, { 0, 1 }, 0.5) == Approx(9.25));
+    }
+    SECTION("tower close to the bed's left edge: the left run-ins are cut at the bed")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr,
+                            with_run_in({ { "filament_tower_interface_pre_extrusion_dist", "6,9" }, { "wipe_tower_x", "3" } }));
+        const RunInLengths l = run_in_lengths(*t, setting);
+        REQUIRE(l.run_ins >= 2);
+        const BoundingBoxf bed = TowerInterface::shared_printable_box(t->config);
+        CHECK(l.min_bed_x >= float(bed.min.x()) - 1e-3f);
+        CHECK(l.max_bed_x <= float(bed.max.x()) + 1e-3f);
+        CHECK(l.min_bed_y >= float(bed.min.y()) - 1e-3f);
+        CHECK(l.max_bed_y <= float(bed.max.y()) + 1e-3f);
+        // A left run-in was shortened to reach the edge, not dropped.
+        CHECK(l.min_bed_x < 3.f);
+    }
+    SECTION("Default run-in type and run-in off: nothing reserved, no run-in")
+    {
+        const auto off = plan("0.4,0.4", 0.2, 12, 2, nullptr, { { "physical_extruder_map", "0,1" }, { "wipe_tower_y", "20" } });
+        const auto def = plan("0.4,0.4", 0.2, 12, 2, nullptr,
+                              { { "wipe_tower_interface_run_in", "1" }, { "physical_extruder_map", "0,1" }, { "wipe_tower_y", "20" } });
+        CHECK(check_run_ins(*off).run_ins == 0);
+        CHECK(check_run_ins(*def).run_ins == 0);
+        // Same-material plate: the interface trigger never fires, so the Default type reserves nothing either.
+        CHECK(def->tower->get_brim_width() == Approx(off->tower->get_brim_width()));
+        CHECK(TowerInterface::entry_run_in_reserve(def->config, { 0, 1 }, 0.5) == 0.);
+        const WipeTowerFootprint fo = estimate_wipe_tower_footprint(off->config, WipeTowerType::Type1, { 0, 1 }, 0.2, 2.4);
+        const WipeTowerFootprint fd = estimate_wipe_tower_footprint(def->config, WipeTowerType::Type1, { 0, 1 }, 0.2, 2.4);
+        CHECK(fd.brim_width == Approx(fo.brim_width));
+    }
+    SECTION("one nozzle: no nozzle change, nothing reserved")
+    {
+        const auto t = plan_with(one_nozzle_config(with_run_in({ { "filament_tower_interface_pre_extrusion_dist", "6,9" } })), 0.2, 12, 2, nullptr);
+        CHECK(check_run_ins(*t).run_ins == 0);
+        CHECK(t->tower->get_brim_width() < 6.f);
+        CHECK(TowerInterface::entry_run_in_reserve(t->config, { 0, 1 }, 0.5) == 0.);
     }
 }
 

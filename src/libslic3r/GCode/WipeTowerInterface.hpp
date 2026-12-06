@@ -97,6 +97,10 @@ float        run_in_distance(const ConfigBase &config, unsigned int filament);
 // `line_width`; 0 when no run-in can happen. The generators and the estimate all use this, so the
 // area reserved before slicing covers every run-in the generator can print.
 double run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> &filaments, double line_width, bool for_wipe_tower_2 = false);
+// Edge: the same for the Bambu Lab tower's nozzle-change run-in ("Run in from outside the tower" with "Run in type" =
+// Nozzle changes and wall gaps on, on a printer with more than one nozzle): the longest run-in distance of `filaments`
+// plus half of `line_width`, so the estimate covers whatever WipeTower::reserve_entry_run_in() reserves; 0 otherwise.
+double entry_run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> &filaments, double line_width);
 // The same from values the generators already hold, indexed by filament.
 double run_in_reserve(const Settings &settings, const std::vector<FilamentKind> &kinds, const std::vector<float> &distances,
                       const std::vector<unsigned int> &filaments, double line_width);
