@@ -918,6 +918,10 @@ void slice_block_points(BfPrint &p, const Settings &extra, const std::vector<std
     object->name        = "block";
     object->add_volume(make_cube(40., 40., 5.));
     object->add_instance();
+    // As the application loads a model: the single volume's offset goes to the instance. The 3MF loader does that to
+    // every single-volume object on open (bbs_3mf.cpp) and leaves the Brim Ears points where they were, so points set
+    // beside an off-centre volume would move on reload.
+    object->center_around_origin();
     object->ensure_on_bed();
     const BoundingBoxf3 bb = object->volumes.front()->mesh().transformed_bounding_box(object->volumes.front()->get_matrix());
     const Vec3d         c  = bb.center();
