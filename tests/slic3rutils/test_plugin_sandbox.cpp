@@ -4029,6 +4029,68 @@ TEST_CASE("AppContainer shared runtime ACE: a root that now reaches a secret sto
     CHECK(explicit_allow_mask(root.string(), cap.sid) == 0);
     CHECK_FALSE(path_dacl_has_sid((root / "python").string(), cap.sid));
 }
+
+TEST_CASE("Packaging: the installer's runtime ACL command adds, keeps and removes the shared ACE", "[PluginSandbox][windows][acl]")
+{
+    // What the NSIS installer of an EDGE_PYTHON_PLUGINS=ON package runs (`edge-plugin-host
+    // --runtime-acl install|remove`, docs/plugins/packaging.md), on a scratch install tree.
+    LocalSid cap(boost::nowide::widen(plugin_ipc::shared_runtime_capability_sid()).c_str());
+    if (cap.sid == nullptr)
+        SKIP("plugin runtime capability unavailable on this Windows");
+    boost::system::error_code ec;
+    const fs::path            root = fs::temp_directory_path() / fs::unique_path("orca-pkg-acl-%%%%-%%%%");
+    fs::create_directories(root / "python" / "DLLs", ec);
+    fs::create_directories(root / "resources" / "profiles", ec);
+    REQUIRE_FALSE(ec);
+    struct RemoveDir
+    {
+        fs::path p;
+        ~RemoveDir()
+        {
+            boost::system::error_code ignore;
+            fs::remove_all(p, ignore);
+        }
+    } cleanup{root};
+
+    std::vector<std::string> report;
+    REQUIRE(plugin_ipc::install_shared_runtime_acl(root.string(), report));
+    const ACCESS_MASK mask = explicit_allow_mask(root.string(), cap.sid);
+    REQUIRE(mask != 0);
+    const ACCESS_MASK write_bits = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC |
+                                   WRITE_OWNER | FILE_DELETE_CHILD | GENERIC_WRITE | GENERIC_ALL;
+    CHECK((mask & write_bits) == 0);
+    // python and resources inherit it: one explicit ACE, on the install folder only.
+    CHECK(path_dacl_has_sid((root / "python" / "DLLs").string(), cap.sid));
+    CHECK(path_dacl_has_sid((root / "resources" / "profiles").string(), cap.sid));
+    CHECK(explicit_allow_mask((root / "python").string(), cap.sid) == 0);
+
+    // An upgrade / repair install runs it again: nothing new is written.
+    const std::uint64_t writes = plugin_ipc::shared_runtime_ace_writes_for_testing();
+    report.clear();
+    REQUIRE(plugin_ipc::install_shared_runtime_acl(root.string(), report));
+    CHECK(plugin_ipc::shared_runtime_ace_writes_for_testing() == writes);
+    CHECK(explicit_allow_mask(root.string(), cap.sid) == mask);
+
+    report.clear();
+    REQUIRE(plugin_ipc::remove_shared_runtime_acl(root.string(), report));
+    CHECK(explicit_allow_mask(root.string(), cap.sid) == 0);
+    CHECK_FALSE(path_dacl_has_sid((root / "python" / "DLLs").string(), cap.sid));
+
+    // A folder that is not there is an error for install, nothing to do for remove.
+    report.clear();
+    CHECK_FALSE(plugin_ipc::install_shared_runtime_acl((root / "missing").string(), report));
+    report.clear();
+    CHECK(plugin_ipc::remove_shared_runtime_acl((root / "missing").string(), report));
+}
+
+TEST_CASE("Packaging: an NTFS data folder keeps file permissions, a missing one is judged by its parent", "[PluginSandbox][windows]")
+{
+    const fs::path tmp = fs::temp_directory_path();
+    std::string    why;
+    CHECK(plugin_ipc::volume_keeps_file_permissions(tmp.string(), &why));
+    CHECK(plugin_ipc::volume_keeps_file_permissions((tmp / fs::unique_path("orca-not-there-%%%%") / "deeper").string(), &why));
+    CHECK(why.empty());
+}
 #endif
 
 TEST_CASE("make_sandbox_spec: shared runtime trees are read-only and never a plugin's own folder", "[PluginSandbox]")
