@@ -5698,6 +5698,25 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                 any_modified |= modified;
                 this->filament_presets[i] = loaded->name;
             }
+            // Slots sharing one preset name with values of their own (h2d_ooze_abc arm_E: slot 1 pre-cools at 220, slots 2
+            // and 3 do not). Slot 1 is selected and its values went into the preset's edited copy; a later slot that
+            // matched the stored preset would show and slice with slot 1's values. Give such a slot a preset of the project's own.
+            if (const Preset &edited = this->filaments.get_edited_preset(); edited.is_dirty) {
+                const Preset *stored = this->filaments.find_preset(edited.name, false, true);
+                for (size_t i = 1; stored != nullptr && i < this->filament_presets.size(); ++i) {
+                    if (this->filament_presets[i] != edited.name || edited.config.diff(stored->config).empty())
+                        continue;
+                    ExternalPresetResetPolicy own;
+                    own.own_preset = true;
+                    const Preset *loaded = this->filaments.load_external_preset(name_or_path, name, edited.name, stored->config, std::set<std::string>(),
+                                                                                PresetCollection::LoadAndSelect::Never, file_version, filament_ids[i], &own).first;
+                    if (loaded != nullptr) {
+                        BOOST_LOG_TRIVIAL(info) << "load_config_file_config: filament " << i + 1 << " keeps its own values as " << loaded->name;
+                        this->filament_presets[i] = loaded->name;
+                    }
+                    stored = this->filaments.find_preset(this->filaments.get_edited_preset().name, false, true);
+                }
+            }
         }
 
         // 4) Load the project config values (the per extruder wipe matrix etc).

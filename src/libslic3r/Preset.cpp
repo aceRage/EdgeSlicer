@@ -2891,6 +2891,11 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         Preset::compatible_printers_condition(cfg) = Preset::compatible_printers_condition(it->config);
     }
 
+    if (reset_policy != nullptr && reset_policy->own_preset) {
+        found  = false;
+        select = LoadAndSelect::Never;
+    }
+
     //BBS: add config related logs
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" enter, type %1% , path %2%, name %3%, original_name %4%, inherits %5%")%Preset::get_type_string(m_type) %path %name %original_name %inherits;
     if (select == LoadAndSelect::Never) {
