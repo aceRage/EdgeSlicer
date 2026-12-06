@@ -2891,6 +2891,14 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         Preset::compatible_printers_condition(cfg) = Preset::compatible_printers_condition(it->config);
     }
 
+    if (reset_policy != nullptr && reset_policy->force_copy) {
+        // The copy keeps the preset of that name as its parent (a system preset) or that preset's parent.
+        if (found && inherits.empty())
+            inherits = it->vendor ? it->name : it->inherits();
+        found  = false;
+        select = LoadAndSelect::Never;
+    }
+
     //BBS: add config related logs
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" enter, type %1% , path %2%, name %3%, original_name %4%, inherits %5%")%Preset::get_type_string(m_type) %path %name %original_name %inherits;
     if (select == LoadAndSelect::Never) {
@@ -2912,16 +2920,6 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
         it = this->find_preset_renamed(original_name);
         found = it != m_presets.end();
     }*/
-    if (found && reset_policy != nullptr && reset_policy->own_preset_if_shadowed && select == LoadAndSelect::Never &&
-        int(it - m_presets.begin()) == int(m_idx_selected) && this->get_edited_preset().is_dirty &&
-        profile_print_params_same(it->config, cfg)) {
-        // Another slot's values live in this preset's edited copy (the check above found they differ from cfg), so
-        // this slot's stored values need a preset of their own.
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1% is selected with other edited values, loading a project copy") % it->name;
-        if (inherits.empty())
-            inherits = it->vendor ? it->name : it->inherits();
-        found = false;
-    }
     if (found && profile_print_params_same(it->config, cfg)) {
         // The preset exists and it matches the values stored inside config.
         if (select == LoadAndSelect::Always)

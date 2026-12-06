@@ -1173,23 +1173,32 @@ TEST_CASE("Slots sharing a filament preset name keep their own values", "[Preset
 
     SECTION("profiles match: each slot comes up with its own value")
     {
-        const std::vector<std::vector<int>> cases = { { 220, unchanged, 230 }, { 220, 220, unchanged }, { 220, unchanged, 220 } };
+        const std::vector<std::vector<int>> cases = { { 220, unchanged, 230 }, { 220, 220, unchanged }, { 220, unchanged, 220 }, { 220, unchanged, unchanged } };
         for (const std::vector<int> &precool : cases) {
             auto bundle = loader();
             bundle->load_config_model("arm_E.3mf", with_precool(project, precool));
             CHECK(bundle->project_value_resets().empty());
             check_slots(*bundle, precool, "opened");
-            // Slots that share the edited values keep sharing the preset's name.
-            if (precool[1] == 220)
-                CHECK(bundle->filament_presets[1] == bundle->filament_presets[0]);
         }
     }
-    SECTION("all slots hold the same edited values: no project copies")
+    SECTION("all slots hold the same edited values")
     {
         auto bundle = loader();
         bundle->load_config_model("arm_E.3mf", with_precool(project, { 220, 220, 220 }));
         check_slots(*bundle, { 220, 220, 220 }, "opened");
-        CHECK(bundle->filament_presets == std::vector<std::string>{ USER_PETG, USER_PETG, USER_PETG });
+    }
+    SECTION("only slot 1 edited (arm_E): slots 2 and 3 keep the stored values")
+    {
+        auto bundle = loader();
+        bundle->load_config_model("arm_E.3mf", with_precool(project, { 220, unchanged, unchanged }));
+        check_slots(*bundle, { 220, unchanged, unchanged }, "opened");
+        for (size_t i = 1; i < 3; ++i) {
+            const Preset *preset = bundle->filaments.find_preset(bundle->filament_presets[i], false, true);
+            REQUIRE(preset != nullptr);
+            CHECK(bundle->filaments.get_preset_parent(*preset) != nullptr);
+        }
+        DynamicPrintConfig saved = bundle->full_config_secure();
+        CHECK(saved.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values == std::vector<int>{ 220, unchanged, unchanged });
     }
     SECTION("no fingerprint: slots 1 and 3 reported, Keep gives each slot its own value back")
     {

@@ -5658,6 +5658,9 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             // in a case when next added preset take a place of previosly selected preset,
             // we should add presets from last to first
             bool any_modified = false;
+            // What each slot showed right after its load: the edited copy's values when it was pointed at that, else
+            // the loaded preset's own.
+            std::vector<std::optional<DynamicPrintConfig>> slot_values(configs.size());
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": load multiple filament preset from filament_settings_id");
             for (int i = (int)configs.size()-1; i >= 0; i--) {
@@ -5681,7 +5684,6 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
                 std::string filament_id = filament_ids[i];
 
-                reset_policy.own_preset_if_shadowed = true;
                 // Load all filament presets, but only select the first one in the preset dialog.
                 auto [loaded, modified] = this->filaments.load_external_preset(name_or_path, name,
                     (i < int(old_filament_profile_names->values.size())) ? old_filament_profile_names->values[i] : "",
@@ -5698,6 +5700,32 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                 note_resets(Preset::TYPE_FILAMENT, i, loaded);
                 any_modified |= modified;
                 this->filament_presets[i] = loaded->name;
+                if (i > 0) {
+                    const Preset &edited = this->filaments.get_edited_preset();
+                    slot_values[i] = (edited.name == loaded->name && edited.is_dirty) ? edited.config : loaded->config;
+                }
+            }
+            // Slots are loaded last to first, so slot 1 edits a preset after later slots of the same name were pointed
+            // at it (h2d_ooze_abc arm_E: slot 1 pre-cools at 220 on a preset that slots 2 and 3 use at 0). Such a
+            // slot would show and slice with slot 1's values; give it a preset of the project's own.
+            for (size_t i = 1; i < this->filament_presets.size(); ++i) {
+                const Preset &edited = this->filaments.get_edited_preset();
+                if (!slot_values[i] || !edited.is_dirty || this->filament_presets[i] != edited.name)
+                    continue;
+                t_config_option_keys diff = edited.config.diff(*slot_values[i]);
+                diff.erase(std::remove_if(diff.begin(), diff.end(), [](const std::string &key) { return is_unreported_project_reset_key(key); }), diff.end());
+                if (diff.empty())
+                    continue;
+                ExternalPresetResetPolicy copy_policy;
+                copy_policy.force_copy = true;
+                const std::string edited_name = edited.name;
+                const Preset *copy = this->filaments.load_external_preset(name_or_path, name, edited_name, *slot_values[i], std::set<std::string>(),
+                                                                          PresetCollection::LoadAndSelect::Never, file_version, filament_ids[i], &copy_policy).first;
+                if (copy != nullptr) {
+                    BOOST_LOG_TRIVIAL(info) << "load_config_file_config: filament " << i + 1 << " differs from the edited " << edited_name
+                                            << " in " << diff.size() << " key(s), loaded as " << copy->name;
+                    this->filament_presets[i] = copy->name;
+                }
             }
         }
 
