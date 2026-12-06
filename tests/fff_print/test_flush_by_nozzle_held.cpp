@@ -311,6 +311,52 @@ TEST_CASE("H2D: a change onto the other extruder flushes what that nozzle last h
     }
 }
 
+TEST_CASE("H2D: the change template's nozzle ids are the outgoing and the incoming extruder", "[FlushByNozzleHeld][GCode]")
+{
+    // H2D has no rack: nozzle id == extruder index. current_nozzle_id used to stay at the shim's 0, so the outgoing
+    // flush line "M620.10 A0 ... H{nozzle_diameter_at_nozzle_id[current_nozzle_id]}" said the left nozzle's size on
+    // right-to-left changes. A marker appended to the template prints both ids for every change.
+    const bool tower = GENERATE(true, false);
+    DYNAMIC_SECTION((tower ? "prime tower" : "no prime tower"))
+    {
+        // Filaments 1 and 3 on the right extruder, filament 2 on the left one: filament index != extruder index, so
+        // the ids have to come from filament_map.
+        DynamicPrintConfig cfg = machine_config(H2D, 3, tower, "2,1,2");
+        cfg.option<ConfigOptionString>("change_filament_gcode", true)->value +=
+            "\n; NOZZLE_IDS cf=[current_filament_id] nf=[next_filament_id] cur=[current_nozzle_id] nxt=[next_nozzle_id]\n";
+        Print             print;
+        Model             model;
+        const std::string gcode = slice(print, model, cfg, 3);
+        const std::vector<int> &fmap = print.config().filament_map.values;
+        REQUIRE(fmap == std::vector<int>{ 2, 1, 2 });
+        static const std::regex marker(R"(^; NOZZLE_IDS cf=(\d+) nf=(\d+) cur=(\d+) nxt=(\d+)\s*$)");
+        std::istringstream      ss(gcode);
+        int                     markers = 0, right_to_left = 0, left_to_right = 0;
+        for (std::string line; std::getline(ss, line);) {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            std::smatch m;
+            if (!std::regex_match(line, m, marker))
+                continue;
+            ++markers;
+            const int cf = std::stoi(m[1].str()), nf = std::stoi(m[2].str());
+            const int cur = std::stoi(m[3].str()), nxt = std::stoi(m[4].str());
+            INFO("change filament " << cf << " -> " << nf);
+            REQUIRE(cf < 3);
+            REQUIRE(nf < 3);
+            CHECK(cur == fmap[size_t(cf)] - 1);
+            CHECK(nxt == fmap[size_t(nf)] - 1);
+            if (cur == 1 && nxt == 0)
+                ++right_to_left;
+            if (cur == 0 && nxt == 1)
+                ++left_to_right;
+        }
+        CHECK(markers > 0);
+        CHECK(right_to_left > 0);
+        CHECK(left_to_right > 0);
+    }
+}
+
 TEST_CASE("H2C: two filaments on one rack nozzle flush from the outgoing filament", "[FlushByNozzleHeld][GCode]")
 {
     const bool tower = GENERATE(true, false);

@@ -1530,6 +1530,11 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             // global shim left next_nozzle_id at 0, so "M983.3 ... A{nozzle_diameter_at_nozzle_id[next_nozzle_id]}"
             // got the left nozzle's diameter on changes to the right one.
             config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_ext));
+            // The same for the outgoing nozzle: "M620.10 A0 ... H{nozzle_diameter_at_nozzle_id[current_nozzle_id]}"
+            // said the left nozzle's size on right-to-left changes. No outgoing filament (-1): filament 0's nozzle,
+            // like the rack path and current_filament_id above.
+            if (const int cur_ext = gcodegen.logical_extruder_for_filament(std::max(0, previous_extruder_id)); cur_ext >= 0)
+                config.set_key_value("current_nozzle_id", new ConfigOptionInt(cur_ext));
         }
         config.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
         config.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
@@ -8604,6 +8609,12 @@ LayerResult GCode::process_layer(const Print& print,
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
         config.set_key_value("layer_z", new ConfigOptionFloat(print_z));
+        // Bambu two-extruder printer without a rack (X2D, H2D): the active nozzle is the current filament's
+        // extruder. The global shim's 0 made the X2D's chamber autocooling pick by the left nozzle's size
+        // ({if (nozzle_diameter_at_nozzle_id[current_nozzle_id] == 0.2)}). Rack printers keep the shim.
+        if (!has_nozzle_rack(m_config) && m_writer.extruder())
+            if (const int cur_ext = logical_extruder_for_filament(int(m_writer.extruder()->id())); cur_ext >= 0)
+                config.set_key_value("current_nozzle_id", new ConfigOptionInt(cur_ext));
         // Orca #16680: was set only after the template was expanded, so [max_layer_z] failed here.
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
         // Bambu Studio's bed-slinger variables (the A2L's layer change sets "M201 N1 Y[curr_y_acceleration_limit]"):
@@ -14865,8 +14876,11 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         dyn_config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
         dyn_config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
     } else if (const int next_ext = logical_extruder_for_filament((int) extruder_id); next_ext >= 0) {
-        // H2D / H2D Pro (no rack): nozzle id == extruder index (see the wipe-tower path).
+        // H2D / H2D Pro (no rack): nozzle id == extruder index (see the wipe-tower path), for the
+        // incoming and the outgoing nozzle.
         dyn_config.set_key_value("next_nozzle_id", new ConfigOptionInt(next_ext));
+        if (const int cur_ext = logical_extruder_for_filament(std::max(0, previous_extruder_id)); cur_ext >= 0)
+            dyn_config.set_key_value("current_nozzle_id", new ConfigOptionInt(cur_ext));
     }
     dyn_config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
     dyn_config.set_key_value("layer_z", new ConfigOptionFloat(print_z));
