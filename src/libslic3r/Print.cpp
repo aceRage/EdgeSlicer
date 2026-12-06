@@ -1242,6 +1242,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_interface_run_in"
             || opt_key == "wipe_tower_interface_extra_prime"
             || opt_key == "wipe_tower_interface_trigger"
+            || opt_key == "wipe_tower_run_in_trigger"
             || opt_key == "enable_tower_interface_features"
             || opt_key == "enable_tower_interface_cooldown_during_tower"
             || opt_key == "filament_tower_interface_print_temp"

@@ -1403,13 +1403,21 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
                                          TowerInterface::bambu_features_supported(preset_bundle->printers.get_edited_preset().config);
     toggle_line("enable_tower_interface_features", bbs_interface_supported);
     const bool bbs_interface = bbs_interface_supported && config->opt_bool("enable_tower_interface_features");
-    for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_run_in", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger"})
+    for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_extra_prime", "wipe_tower_interface_trigger"})
         toggle_line(el, have_prime_tower);
     for (auto el : {"wipe_tower_interface_temp", "wipe_tower_interface_extra_prime"})
         toggle_field(el, have_prime_tower && !bbs_interface);
-    toggle_field("wipe_tower_interface_run_in", have_prime_tower && !bbs_interface && config->opt_bool("wipe_tower_wall_gap"));
-    const bool have_tower_interface = config->opt_bool("wipe_tower_interface_temp") ||
-                                      (config->opt_bool("wipe_tower_interface_run_in") && config->opt_bool("wipe_tower_wall_gap")) ||
+    // Edge (design_h2d_ooze_cooldown.md Rev 2): the run-in is its own option with its own trigger. It needs the wall
+    // gaps, so it is greyed out without them (its tooltip says why). On tower interfaces it is one of the interface
+    // options (not used while Bambu's switch is on); on nozzle changes (Bambu Lab tower only) it works with the switch.
+    const bool run_in_on = have_prime_tower && config->opt_bool("wipe_tower_wall_gap") && config->opt_bool("wipe_tower_interface_run_in");
+    toggle_line("wipe_tower_interface_run_in", have_prime_tower);
+    toggle_field("wipe_tower_interface_run_in", have_prime_tower && config->opt_bool("wipe_tower_wall_gap"));
+    toggle_line("wipe_tower_run_in_trigger", have_prime_tower && !supports_wipe_tower_2);
+    toggle_field("wipe_tower_run_in_trigger", run_in_on);
+    const bool run_in_at_interfaces = run_in_on && (supports_wipe_tower_2 ||
+                                                    config->opt_enum<TowerRunInTrigger>("wipe_tower_run_in_trigger") == trtInterface);
+    const bool have_tower_interface = config->opt_bool("wipe_tower_interface_temp") || run_in_at_interfaces ||
                                       config->opt_bool("wipe_tower_interface_extra_prime");
     toggle_field("wipe_tower_interface_trigger", have_prime_tower && !bbs_interface && have_tower_interface);
     // Orca #12266: only where an interface heats the nozzle up.
@@ -1433,7 +1441,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_field("prime_tower_width", have_prime_tower && wipe_tower_wall_type != WipeTowerWallType::wtwRib);
 
     toggle_line("single_extruder_multi_material_priming", !bSEMM && have_prime_tower && supports_wipe_tower_2);
-    toggle_line("wipe_tower_stagger_toolchange_start", have_prime_tower && supports_wipe_tower_2);
+    // Edge (R2-1): the Bambu Lab tower reads it too (the entry corner per block visit).
+    toggle_line("wipe_tower_stagger_toolchange_start", have_prime_tower);
 
     bool use_cyclic_ordering = config->has("toolchange_ordering") &&
         config->opt_enum<ToolChangeOrderingType>("toolchange_ordering") == ToolChangeOrderingType::Cyclic;

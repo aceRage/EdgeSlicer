@@ -89,11 +89,16 @@ int interface_temperature(int configured, int range_high, int normal)
     return t > 0 ? t : normal;
 }
 
-Settings Settings::from_config(const ConfigBase &config)
+Settings Settings::from_config(const ConfigBase &config, bool for_wipe_tower_2)
 {
     Settings s;
     s.temp        = opt_bool(config, "wipe_tower_interface_temp");
     s.run_in      = opt_bool(config, "wipe_tower_interface_run_in") && opt_bool(config, "wipe_tower_wall_gap");
+    // Edge: with "Run in type" = Nozzle changes the run-in is no interface option (the Bambu Lab tower reads it itself).
+    // WipeTower2 offers only the interface trigger, so it reads the option as before.
+    if (! for_wipe_tower_2)
+        if (const ConfigOption *opt = option_of(config, "wipe_tower_run_in_trigger"); opt != nullptr && opt->getInt() != trtInterface)
+            s.run_in = false;
     s.extra_prime = opt_bool(config, "wipe_tower_interface_extra_prime");
     if (const ConfigOption *opt = option_of(config, "wipe_tower_interface_trigger"); opt != nullptr)
         s.trigger = opt->getInt();
@@ -139,9 +144,9 @@ double run_in_reserve(const Settings &settings, const std::vector<FilamentKind> 
     return longest > 0. ? longest + line_width / 2. : 0.;
 }
 
-double run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> &filaments, double line_width)
+double run_in_reserve(const ConfigBase &config, const std::vector<unsigned int> &filaments, double line_width, bool for_wipe_tower_2)
 {
-    const Settings settings = Settings::from_config(config);
+    const Settings settings = Settings::from_config(config, for_wipe_tower_2);
     if (! settings.run_in || filaments.empty())
         return 0.;
     const unsigned int        count = *std::max_element(filaments.begin(), filaments.end()) + 1;

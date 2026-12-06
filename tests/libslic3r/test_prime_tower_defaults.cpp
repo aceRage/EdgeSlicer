@@ -42,7 +42,7 @@ TEST_CASE("Bambu tower defaults: the key lists hold process keys only", "[PrimeT
     const std::vector<std::string>& filament = Preset::filament_options();
     const std::vector<std::string>& printer  = Preset::printer_options();
 
-    REQUIRE(keys.size() == 45);
+    REQUIRE(keys.size() == 46);
     for (const std::string& key : keys) {
         INFO(key);
         CHECK(print_config_def.get(key) != nullptr);

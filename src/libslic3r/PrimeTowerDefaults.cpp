@@ -50,6 +50,7 @@ const std::vector<std::string>& bambu_default_tower_keys()
         "wipe_tower_interface_run_in",
         "wipe_tower_interface_extra_prime",
         "wipe_tower_interface_trigger",
+        "wipe_tower_run_in_trigger",
         "single_extruder_multi_material_priming",
         "preload_all_filaments",
     };
