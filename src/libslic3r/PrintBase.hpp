@@ -232,7 +232,10 @@ public:
         SlicingBrimFinsWebsSkipped,
         SlicingBrimFinsFilament,
         SlicingBrimFinsByObjectFootprint,
-        SlicingBrimFinsNeighbour
+        SlicingBrimFinsNeighbour,
+        // Chamber temperature control asked for by a filament (activate_chamber_temp_control) on a printer without it
+        // (support_chamber_temp_control off): no chamber command is written. Raised during export_gcode; appended, own id.
+        SlicingChamberNoControl
     };
 
     typedef size_t TimeStamp;
