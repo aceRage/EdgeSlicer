@@ -4183,12 +4183,15 @@ void TabPrint::build()
         optgroup->append_single_option_line("wipe_tower_sparse_layers_combination", "multimaterial_settings_prime_tower#combine-sparse-layers");
         optgroup->append_single_option_line("wipe_tower_wall_gap", "multimaterial_settings_prime_tower#wall-gap");
         optgroup->append_single_option_line("wipe_tower_stagger_toolchange_start", "multimaterial_settings_prime_tower#stagger-toolchange-start");
+        // Edge: the run-in is its own option beside the wall gap it needs, with its own trigger (tower interfaces or
+        // nozzle changes), no longer only reachable through the interface options below.
+        optgroup->append_single_option_line("wipe_tower_interface_run_in", "multimaterial_settings_prime_tower");
+        optgroup->append_single_option_line("wipe_tower_run_in_trigger", "multimaterial_settings_prime_tower");
         // Tower interface features: Bambu Studio 2.9.1's switch (Type 1 tower, contact layers), then the Edge options
         // (per-filament values on the filament Multimaterial page). Kept together for a later master toggle.
         optgroup->append_single_option_line("enable_tower_interface_features", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("enable_tower_interface_cooldown_during_tower", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_interface_temp", "multimaterial_settings_prime_tower");
-        optgroup->append_single_option_line("wipe_tower_interface_run_in", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_interface_extra_prime", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("wipe_tower_interface_trigger", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("single_extruder_multi_material_priming", "multimaterial_settings_prime_tower");

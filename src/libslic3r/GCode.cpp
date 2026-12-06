@@ -1248,11 +1248,32 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     // Orca #10780: a block filled with the old filament may come before the tool change in this tower visit;
     // after change_filament_gcode the head goes to where the tool change's purge starts.
     Vec2f tool_change_start_pos = tcr.is_tool_change ? tcr.tool_change_start_pos : tcr.start_pos;
+    // Edge (nozzle-change run-in): where the head comes down outside the wall, and the purge start it runs in to.
+    const bool entry_run_in  = tcr.is_tool_change && tcr.entry_run_in && !tcr.priming;
+    Vec2f      run_in_start  = tcr.run_in_start;
+    Vec2f      run_in_end    = tcr.run_in_end;
     if (!tcr.priming) {
         start_pos = transform_wt_pt(start_pos);
         end_pos   = transform_wt_pt(end_pos);
         tool_change_start_pos = transform_wt_pt(tool_change_start_pos);
+        run_in_start = transform_wt_pt(run_in_start);
+        run_in_end   = transform_wt_pt(run_in_end);
     }
+    // The run-in line, from the run-in start (where the writer is after the travel or the scrape and the un-retract) to
+    // the purge start, extruding tcr.run_in_e: a thin line, well within any firmware's extrusion cross-section limit.
+    // The un-retract itself is not spread over it (5 mm over 2 mm would be a 6 mm^2 cross-section, which Klipper
+    // refuses); it runs while the nozzle comes down outside the wall, or standing there after a scrape.
+    auto run_in_line = [this, &gcodegen, &run_in_end, &tcr]() -> std::string {
+        static constexpr double WT_RUN_IN_SPEED = 10.; // mm/s: about 0.2 s for the default 2 mm
+        const Vec2f  origin(m_plate_origin(0), m_plate_origin(1));
+        GCodeWriter &writer = gcodegen.writer();
+        std::string  out    = writer.set_speed(WT_RUN_IN_SPEED * 60.);
+        check_add_eol(out);
+        out += writer.extrude_to_xy(gcodegen.point_to_gcode(wipe_tower_point_to_object_point(gcodegen, run_in_end + origin)),
+                                    double(tcr.run_in_e), "tower entry run-in");
+        check_add_eol(out);
+        return out;
+    };
 
     Vec2f wipe_tower_offset   = tcr.priming ? Vec2f::Zero() : m_wipe_tower_pos;
     float wipe_tower_rotation = tcr.priming ? 0.f : alpha;
@@ -1710,7 +1731,10 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
 
         // move to start_pos for wiping after toolchange
         std::string start_pos_str;
-        start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, tool_change_start_pos + plate_origin_2d), erMixed,
+        // Edge (nozzle-change run-in): without the side scrape the head goes to the run-in start outside the wall
+        // instead (with it, the scrape's own text ends there).
+        const Vec2f travel_target = entry_run_in && !tcr.side_scrape ? run_in_start : tool_change_start_pos;
+        start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, travel_target + plate_origin_2d), erMixed,
                                            "Move to start pos");
         check_add_eol(start_pos_str);
         toolchange_gcode_str += start_pos_str;
@@ -1725,6 +1749,12 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         if (tcr.side_scrape) {
             toolchange_gcode_str += gcodegen.writer().unlift();
             side_scrape_deretract_pending = true;
+        } else if (entry_run_in) {
+            // Down to the layer outside the wall while restoring the filament, then the run-in line to the purge start.
+            toolchange_gcode_str += gcodegen.writer().unlift_and_unretract(side_scrape_extra_unretract,
+                                                                           toolchange_deretract_speed(gcodegen.config(), new_extruder_id));
+            check_add_eol(toolchange_gcode_str);
+            toolchange_gcode_str += run_in_line();
         } else
             toolchange_gcode_str += gcodegen.unretract(side_scrape_extra_unretract, toolchange_deretract_speed(gcodegen.config(), new_extruder_id));
         check_add_eol(toolchange_gcode_str);
@@ -1816,8 +1846,14 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     // Z, where the scrape descends its depth below the compacted top but stays above the brim chamfer at the compacted
     // tower's base. Not `z`: an uncompacted tower's `z` may still carry the retract lift here.
     std::string side_scrape_deretract_str;
-    if (side_scrape_deretract_pending)
+    if (side_scrape_deretract_pending) {
         side_scrape_deretract_str = gcodegen.writer().unretract(side_scrape_extra_unretract);
+        // Edge (nozzle-change run-in): the scrape ended at the run-in start; restore there, then run in.
+        if (entry_run_in) {
+            check_add_eol(side_scrape_deretract_str);
+            side_scrape_deretract_str += run_in_line();
+        }
+    }
     double scrape_z_top = double(tcr.print_z) + m_z_offset;
     double scrape_z_low = double(tcr.side_scrape_z_low) + m_z_offset;
     if (tcr.side_scrape) {

@@ -384,7 +384,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // nothing, as in Bambu Studio, and Print::validate() warns about parts in its way.
     const bool bbs_interface = type1 && opt_bool("enable_tower_interface_features") && TowerInterface::bambu_features_supported(config);
     if (!bbs_interface)
-        footprint.brim_width = std::max(footprint.brim_width, TowerInterface::run_in_reserve(config, filament_ids, perimeter_width));
+        footprint.brim_width = std::max(footprint.brim_width, TowerInterface::run_in_reserve(config, filament_ids, perimeter_width, !type1));
     return footprint;
 }
 

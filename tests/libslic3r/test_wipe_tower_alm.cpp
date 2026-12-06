@@ -7,6 +7,7 @@
 
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
+#include "libslic3r/GCode/WipeTowerInterface.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -127,11 +128,11 @@ struct PlannedTower
 // `layers` layers of `base`. The fine filament 0 prints every layer, the coarse filament 1 every `band`-th one (layer 0, then
 // the band tops), as ToolOrdering lists a coarse nozzle on a mixed-diameter plate: a change to 1 on its layers, back to 0 on
 // the next one, no change in between.
-std::unique_ptr<PlannedTower> plan(const char *diameters, double base, int layers, int band, const std::vector<WipeTower::NozzleLadder> *ladders,
-                                   const std::vector<std::pair<std::string, std::string>> &extra = {})
+std::unique_ptr<PlannedTower> plan_with(const PrintConfig &config, double base, int layers, int band,
+                                        const std::vector<WipeTower::NozzleLadder> *ladders)
 {
     auto t    = std::make_unique<PlannedTower>();
-    t->config = two_nozzle_config(diameters, extra);
+    t->config = config;
     t->tower  = std::make_unique<WipeTower>(t->config, 0, Vec3d::Zero(), 15.f, 0, float(base * layers));
     if (ladders != nullptr)
         t->tower->set_multi_diameter_print(float(base), *ladders);
@@ -155,6 +156,12 @@ std::unique_ptr<PlannedTower> plan(const char *diameters, double base, int layer
     }
     t->tower->generate(t->result);
     return t;
+}
+
+std::unique_ptr<PlannedTower> plan(const char *diameters, double base, int layers, int band, const std::vector<WipeTower::NozzleLadder> *ladders,
+                                   const std::vector<std::pair<std::string, std::string>> &extra = {})
+{
+    return plan_with(two_nozzle_config(diameters, extra), base, layers, band, ladders);
 }
 
 // The coarse filament's purge on a layer: the result that changes to it.
@@ -479,67 +486,106 @@ TEST_CASE("ALM tower, direct: geometry - no row in one spot, nothing over the fi
 
 // R2-1 (design_h2d_ooze_cooldown.md Rev 2): on merged slabs the coarse nozzle returns every 4 base layers, so layer % 4 put
 // every return on one corner and one wall-gap notch, and the restarts piled up. Each block's slab visits now take the four
-// corners in turn; the notch, the purge start and the row direction stay in step.
-TEST_CASE("ALM tower, direct: merged slabs - a block's purge start and notch turn per slab visit", "[ALMTower]")
+// corners in the order 0, 2, 3, 1 (the wall changes at every visit); the notch, the purge start and the row direction stay
+// in step.
+namespace {
+
+void check_entry_rotation(const PlannedTower &t)
 {
-    const std::vector<WipeTower::NozzleLadder> ladders{ { 0.04f, 0.14f, 1 }, { 0.16f, 0.56f, 4 } };
-    const auto t = plan("0.2,0.8", 0.1, 25, 4, &ladders);
-    REQUIRE(t->tower->merged_slabs_active());
-    REQUIRE(t->result.size() == 25);
-    const float width = t->tower->width();
+    REQUIRE(t.tower->merged_slabs_active());
+    const float width = t.tower->width();
+    const Vec2f rib   = t.tower->test_rib_offset();
+    static const int order[4] = { 0, 2, 3, 1 };
 
     for (int tool = 0; tool < 2; ++tool) {
         CAPTURE(tool);
-        std::vector<int>    phases;
-        std::vector<Vec2f>  notches;
-        std::vector<Vec2f>  starts;
-        std::set<int>       layer_mod4;
-        for (size_t layer = 0; layer < t->result.size(); ++layer) {
-            for (const WipeTower::TestPlannedEntry &e : t->tower->test_planned_entries(layer)) {
+        std::vector<int>   phases;
+        std::vector<Vec2f> notches;
+        std::vector<Vec2f> starts;
+        std::vector<float> line_widths;
+        std::set<int>      layer_mod4;
+        for (size_t layer = 0; layer < t.result.size(); ++layer) {
+            for (const WipeTower::TestPlannedEntry &e : t.tower->test_planned_entries(layer)) {
                 if (e.new_tool != tool)
                     continue;
-                const WipeTower::ToolChangeResult *tcr = change_to(t->result[layer], tool);
+                const WipeTower::ToolChangeResult *tcr = change_to(t.result[layer], tool);
                 REQUIRE(tcr != nullptr);
-                phases.push_back(e.entry_phase);
-                notches.push_back(e.start_point);
                 REQUIRE(tcr->is_tool_change);
+                phases.push_back(e.entry_phase);
+                // The notch in the writer frame of its layer.
+                notches.push_back(e.start_point + Vec2f(0.f, t.tower->test_layer_y_shift(layer)) + rib);
                 starts.push_back(tcr->tool_change_start_pos);
+                line_widths.push_back(float(t.config.nozzle_diameter.get_at(size_t(tool))) * 1.25f);
                 layer_mod4.insert(int(layer % 4));
             }
         }
         REQUIRE(phases.size() >= 6);
         // The old rule: every return of this nozzle on one layer % 4, so one corner.
         CHECK(layer_mod4.size() == 1);
-        // Now the visits run through the four corners in turn.
         for (size_t i = 0; i < phases.size(); ++i) {
             CAPTURE(i);
-            CHECK(phases[i] == int(i % 4));
+            CHECK(phases[i] == order[i % 4]);
+        }
+        for (size_t i = 0; i < phases.size(); ++i) {
+            CAPTURE(i, phases[i], notches[i].x(), notches[i].y(), starts[i].x(), starts[i].y());
+            // The notch is cut on the wall the purge starts at (phases 0 and 3 left, 1 and 2 right) ...
+            const bool  left       = phases[i] == 0 || phases[i] == 3;
+            const float notch_wall = left ? rib.x() : rib.x() + width;
+            CHECK(std::abs(notches[i].x() - notch_wall) < 1e-3f);
+            CHECK(std::abs(starts[i].x() - notch_wall) < 0.25f * width);
+            // ... and at the start's height along the wall, within a line.
+            CHECK(std::abs(starts[i].y() - notches[i].y()) <= line_widths[i]);
         }
         for (size_t i = 0; i + 1 < phases.size(); ++i) {
             CAPTURE(i);
-            // Consecutive returns never share a notch or a start point.
-            CHECK((notches[i] - notches[i + 1]).norm() > 0.5f);
-            CHECK((starts[i] - starts[i + 1]).norm() > 0.5f);
+            // Consecutive returns change wall, so the next slab's wall runs over this notch.
+            const bool left_now  = phases[i] == 0 || phases[i] == 3;
+            const bool left_next = phases[i + 1] == 0 || phases[i + 1] == 3;
+            CHECK(left_now != left_next);
         }
-        // The notch is cut on the wall the purge starts at: phases 0 and 3 on the left, 1 and 2 on the right, for the
-        // notch (tower-local x 0 or the width) and for the emitted start alike.
-        float left_max = -1e9f, right_min = 1e9f;
-        for (size_t i = 0; i < phases.size(); ++i) {
-            CAPTURE(i, notches[i].x(), starts[i].x());
-            const bool left = phases[i] == 0 || phases[i] == 3;
-            CHECK((left ? notches[i].x() < 1e-3f : std::abs(notches[i].x() - width) < 1e-3f));
-            if (left)
-                left_max = std::max(left_max, starts[i].x());
-            else
-                right_min = std::min(right_min, starts[i].x());
-        }
-        CHECK(right_min - left_max > 0.5f * width);
         // Four different entry points within any four consecutive returns.
         std::set<std::pair<long, long>> distinct;
         for (size_t i = 0; i < 4; ++i)
             distinct.insert({ std::lround(starts[i].x() * 100.f), std::lround(starts[i].y() * 100.f) });
         CHECK(distinct.size() == 4);
     }
+}
+
+} // namespace
+
+TEST_CASE("ALM tower, direct: merged slabs - a block's purge start and notch turn per slab visit", "[ALMTower]")
+{
+    const std::vector<WipeTower::NozzleLadder> ladders{ { 0.04f, 0.14f, 1 }, { 0.16f, 0.56f, 4 } };
+    SECTION("rectangle wall")
+    {
+        const auto t = plan("0.2,0.8", 0.1, 25, 4, &ladders);
+        REQUIRE(t->result.size() == 25);
+        check_entry_rotation(*t);
+    }
+    SECTION("rib wall")
+    {
+        const auto t = plan("0.2,0.8", 0.1, 25, 4, &ladders, { { "wipe_tower_wall_type", "rib" } });
+        REQUIRE(t->result.size() == 25);
+        CHECK((t->tower->test_rib_offset() != Vec2f::Zero()));
+        check_entry_rotation(*t);
+    }
+}
+
+TEST_CASE("ALM tower, direct: mixed diameters without merged slabs keep layer % 4", "[ALMTower]")
+{
+    // Mixed nozzles, but Print never called set_multi_diameter_print() (e.g. no slab merging on this plate): no phase.
+    const auto t = plan("0.4,0.8", 0.2, 8, 2, nullptr);
+    REQUIRE_FALSE(t->tower->merged_slabs_active());
+    for (size_t layer = 0; layer < t->tower->test_plan_size(); ++layer)
+        for (const WipeTower::TestPlannedEntry &e : t->tower->test_planned_entries(layer)) {
+            CAPTURE(layer, e.new_tool);
+            CHECK(e.entry_phase == -1);
+            const bool left = layer % 4 == 0 || layer % 4 == 3;
+            if (left)
+                CHECK(e.start_point.x() < 1e-3f);
+            else
+                CHECK(std::abs(e.start_point.x() - t->tower->width()) < 1e-3f);
+        }
 }
 
 TEST_CASE("ALM tower, direct: without merged slabs the purge start keeps layer % 4", "[ALMTower]")
@@ -606,4 +652,242 @@ TEST_CASE("ALM tower, direct: merged slabs - the left/right side scrape takes th
     CHECK(scrapes >= 6);
     // The starts still use both walls.
     CHECK(start_sides.size() == 2);
+}
+// "Run in from outside the tower" with "Run in on" = nozzle changes (wipe_tower_interface_run_in +
+// wipe_tower_run_in_trigger): after a change to another nozzle the head comes down outside the side wall the purge starts
+// at and runs in to the purge start extruding a thin line (GCode::append_tcr writes it from these fields).
+namespace {
+
+const std::vector<std::pair<std::string, std::string>> NOZZLE_RUN_IN{ { "wipe_tower_interface_run_in", "1" },
+                                                                       { "wipe_tower_run_in_trigger", "nozzle_change" } };
+
+std::vector<std::pair<std::string, std::string>> with_run_in(std::vector<std::pair<std::string, std::string>> extra)
+{
+    extra.insert(extra.begin(), NOZZLE_RUN_IN.begin(), NOZZLE_RUN_IN.end());
+    return extra;
+}
+
+struct RunInStats
+{
+    int changes = 0; // tool changes above the first layer
+    int run_ins = 0;
+};
+
+RunInStats check_run_ins(const PlannedTower &t)
+{
+    RunInStats  stats;
+    const float width = t.tower->width();
+    const Vec2f rib   = t.tower->test_rib_offset();
+    for (const auto &layer : t.result)
+        for (const WipeTower::ToolChangeResult &tcr : layer) {
+            if (tcr.combined_away || !tcr.is_tool_change || tcr.initial_tool == tcr.new_tool || tcr.print_z < 0.25f)
+                continue;
+            ++stats.changes;
+            if (!tcr.entry_run_in)
+                continue;
+            ++stats.run_ins;
+            CAPTURE(tcr.print_z, tcr.new_tool, tcr.run_in_start.x(), tcr.run_in_start.y(), tcr.run_in_end.x(), tcr.run_in_end.y());
+            // Without the scrape the head travels to the run-in start; the purge still starts where it did.
+            CHECK((tcr.run_in_end - tcr.tool_change_start_pos).norm() < 1e-4f);
+            // Straight out across the side wall the purge starts at: at least 0.3 mm, never past the room the tower
+            // keeps free beside its wall (two nozzle widths, the scrape's reach, the brim: well under the 10 mm default
+            // run-in distance).
+            CHECK(std::abs(tcr.run_in_start.y() - tcr.run_in_end.y()) < 1e-4f);
+            const float dist = (tcr.run_in_start - tcr.run_in_end).norm();
+            CHECK(dist >= 0.3f - 1e-4f);
+            CHECK(dist < 10.f);
+            const bool left = tcr.run_in_end.x() < rib.x() + 0.5f * width;
+            if (left)
+                CHECK(tcr.run_in_start.x() < tcr.run_in_end.x());
+            else
+                CHECK(tcr.run_in_start.x() > tcr.run_in_end.x());
+            // A thin line: under half a millimetre of filament per millimetre of run-in.
+            CHECK(tcr.run_in_e > 0.f);
+            CHECK(tcr.run_in_e < 0.5f * dist);
+        }
+    return stats;
+}
+
+// One nozzle, two filaments (an AMS plate): every change stays in the nozzle.
+PrintConfig one_nozzle_config(const std::vector<std::pair<std::string, std::string>> &extra = {})
+{
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    cfg.set_num_extruders(1);
+    cfg.set_num_filaments(2);
+    cfg.set_deserialize_strict({
+        { "nozzle_diameter", "0.4" },
+        { "filament_diameter", "1.75,1.75" },
+        { "filament_map", "1,1" },
+        { "single_extruder_multi_material", "1" },
+        { "enable_prime_tower", "1" },
+        { "prime_tower_width", "35" },
+        { "wipe_tower_rotation_angle", "0" },
+        { "filament_max_volumetric_speed", "20,20" },
+    });
+    for (const auto &kv : extra)
+        cfg.set_deserialize_strict(kv.first, kv.second);
+    PrintConfig config;
+    config.apply(cfg, true);
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("Tower entry run-in: after a nozzle change, on and off", "[ALMTower]")
+{
+    SECTION("same-diameter two-nozzle plate, run-in on nozzle changes")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, NOZZLE_RUN_IN);
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.changes >= 8);
+        // Every change above the first layers whose start lies beside the straight side wall gets one.
+        CHECK(s.run_ins >= s.changes / 2);
+    }
+    SECTION("with Bambu's tower interface features on")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, with_run_in({ { "enable_tower_interface_features", "1" } }));
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.changes >= 8);
+        CHECK(s.run_ins >= s.changes / 2);
+    }
+    SECTION("rib wall")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, with_run_in({ { "wipe_tower_wall_type", "rib" } }));
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.changes >= 8);
+        CHECK(s.run_ins >= 1);
+    }
+    SECTION("merged slabs")
+    {
+        const std::vector<WipeTower::NozzleLadder> ladders{ { 0.04f, 0.14f, 1 }, { 0.16f, 0.56f, 4 } };
+        const auto t = plan("0.2,0.8", 0.1, 25, 4, &ladders, NOZZLE_RUN_IN);
+        const RunInStats s = check_run_ins(*t);
+        CHECK(s.run_ins >= 6);
+    }
+    SECTION("run-in off (the default)")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr);
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.changes >= 8);
+        CHECK(s.run_ins == 0);
+    }
+    SECTION("run-in on tower interfaces: no nozzle-change run-in")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, { { "wipe_tower_interface_run_in", "1" } });
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.changes >= 8);
+        CHECK(s.run_ins == 0);
+    }
+    SECTION("wall gaps off: no run-in")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, with_run_in({ { "wipe_tower_wall_gap", "0" } }));
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.changes >= 8);
+        CHECK(s.run_ins == 0);
+    }
+    SECTION("one nozzle, two filaments: no nozzle change, no run-in")
+    {
+        const auto t = plan_with(one_nozzle_config(NOZZLE_RUN_IN), 0.2, 12, 2, nullptr);
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.changes >= 8);
+        CHECK(s.run_ins == 0);
+    }
+}
+
+TEST_CASE("Tower interface settings: the run-in is an interface option only with the interface trigger", "[ALMTower]")
+{
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    cfg.set_deserialize_strict({ { "wipe_tower_interface_run_in", "1" }, { "wipe_tower_wall_gap", "1" } });
+    // Existing projects: no wipe_tower_run_in_trigger, so the interface trigger, as before.
+    CHECK(TowerInterface::Settings::from_config(cfg).run_in);
+    CHECK(TowerInterface::Settings::from_config(cfg, true).run_in);
+    cfg.set_deserialize_strict("wipe_tower_run_in_trigger", "nozzle_change");
+    CHECK_FALSE(TowerInterface::Settings::from_config(cfg).run_in);
+    // WipeTower2 has no nozzle-change run-in: it reads the option as an interface option, as before.
+    CHECK(TowerInterface::Settings::from_config(cfg, true).run_in);
+    cfg.set_deserialize_strict("wipe_tower_wall_gap", "0");
+    CHECK_FALSE(TowerInterface::Settings::from_config(cfg, true).run_in);
+}
+
+// wipe_tower_stagger_toolchange_start on the Bambu Lab tower: the entry corner turns per block visit on any plate, the
+// wall-gap notch and the purge start with it. Off (the default) every change keeps layer % 4, as on main.
+namespace {
+
+void check_stagger(const PlannedTower &t)
+{
+    REQUIRE_FALSE(t.tower->merged_slabs_active());
+    const float width = t.tower->width();
+    const Vec2f rib   = t.tower->test_rib_offset();
+    std::set<int> all_phases;
+    for (int tool = 0; tool < 2; ++tool) {
+        CAPTURE(tool);
+        std::vector<int> phases;
+        for (size_t layer = 0; layer < t.result.size(); ++layer)
+            for (const WipeTower::TestPlannedEntry &e : t.tower->test_planned_entries(layer)) {
+                if (e.new_tool != tool)
+                    continue;
+                CAPTURE(layer, e.entry_phase);
+                REQUIRE(e.entry_phase >= 0);
+                REQUIRE(e.entry_phase < 4);
+                phases.push_back(e.entry_phase);
+                all_phases.insert(e.entry_phase);
+                const WipeTower::ToolChangeResult *tcr = change_to(t.result[layer], tool);
+                REQUIRE(tcr != nullptr);
+                // The notch is cut on the wall the purge starts at, at the start's height within a line.
+                const Vec2f notch      = e.start_point + Vec2f(0.f, t.tower->test_layer_y_shift(layer)) + rib;
+                const bool  left       = e.entry_phase == 0 || e.entry_phase == 3;
+                const float notch_wall = left ? rib.x() : rib.x() + width;
+                CHECK(std::abs(notch.x() - notch_wall) < 1e-3f);
+                CHECK(std::abs(tcr->tool_change_start_pos.x() - notch_wall) < 0.25f * width);
+                CHECK(std::abs(tcr->tool_change_start_pos.y() - notch.y()) <= 1.25f * float(t.config.nozzle_diameter.get_at(0)));
+            }
+        REQUIRE(phases.size() >= 4);
+        // A filament's next change never starts on the corner its last one did.
+        for (size_t i = 0; i + 1 < phases.size(); ++i) {
+            CAPTURE(i);
+            CHECK(phases[i] != phases[i + 1]);
+        }
+    }
+    // All four corners in use.
+    CHECK(all_phases.size() == 4);
+}
+
+void check_layer_mod4(const PlannedTower &t)
+{
+    size_t seen = 0;
+    for (size_t layer = 0; layer < t.tower->test_plan_size(); ++layer)
+        for (const WipeTower::TestPlannedEntry &e : t.tower->test_planned_entries(layer)) {
+            CAPTURE(layer, e.new_tool);
+            CHECK(e.entry_phase == -1);
+            const bool left = layer % 4 == 0 || layer % 4 == 3;
+            CHECK((left ? e.start_point.x() < 1e-3f : std::abs(e.start_point.x() - t.tower->width()) < 1e-3f));
+            ++seen;
+        }
+    CHECK(seen >= 4);
+}
+
+} // namespace
+
+TEST_CASE("Tower entry rotation: wipe_tower_stagger_toolchange_start on the Bambu Lab tower", "[ALMTower]")
+{
+    SECTION("same-diameter two-nozzle plate, on")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, { { "wipe_tower_stagger_toolchange_start", "1" } });
+        check_stagger(*t);
+    }
+    SECTION("same-diameter two-nozzle plate, off")
+    {
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr);
+        check_layer_mod4(*t);
+    }
+    SECTION("one nozzle, two filaments (AMS), on")
+    {
+        const auto t = plan_with(one_nozzle_config({ { "wipe_tower_stagger_toolchange_start", "1" } }), 0.2, 12, 2, nullptr);
+        check_stagger(*t);
+    }
+    SECTION("one nozzle, two filaments (AMS), off")
+    {
+        const auto t = plan_with(one_nozzle_config(), 0.2, 12, 2, nullptr);
+        check_layer_mod4(*t);
+    }
 }

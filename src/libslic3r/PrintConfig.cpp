@@ -1137,6 +1137,12 @@ static const t_config_enum_values s_keys_map_TowerInterfaceTrigger{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TowerInterfaceTrigger)
 
+static const t_config_enum_values s_keys_map_TowerRunInTrigger{
+    {"interface", trtInterface},
+    {"nozzle_change", trtNozzleChange},
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TowerRunInTrigger)
+
 thread_local bool SystemPresetTowerKeysScope::s_active = false;
 
 // Snapmaker: flow-variant
@@ -11368,7 +11374,10 @@ void PrintConfigDef::init_fff_params()
                      "This spreads startup ooze and ironing marks across several purge lines instead "
                      "of stacking them at the same wall gap.\n"
                      "The tower's first layer, local-Z dithering tool changes, and tower-interface "
-                     "run-in changes keep the legacy start so the wall gap and the purge stay aligned.");
+                     "run-in changes keep the legacy start so the wall gap and the purge stay aligned.\n"
+                     "On the Bambu Lab tower each block's tool changes take the four corners of the tower in turn "
+                     "(the wall changes at every visit), with the wall gap and the purge direction following; "
+                     "a plate with merged slabs of mixed nozzle sizes always does this.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -11416,15 +11425,35 @@ void PrintConfigDef::init_fff_params()
 
     def          = this->add("wipe_tower_interface_run_in", coBool);
     def->label   = L("Run in from outside the tower");
-    def->tooltip = L("At a tower interface tool change, start the purge the filament's tower interface run-in distance "
-                     "(filament setting) outside the side of the tower and extrude from there into it, so the blob that "
-                     "builds up while the pressure returns lands outside the tower instead of on it. The run-in line enters "
-                     "through a gap cut in the tower's outer wall on that layer and the three layers below, so it never drags "
-                     "across the wall: this needs \"Wall gap\" and does nothing without it. The prime tower's reserved area "
-                     "grows by the run-in distance, so objects and the skirt keep clear of the run-in; the start is also kept "
-                     "on the printable bed.");
+    def->tooltip = L("Start the purge outside the side of the tower and extrude from there into it, so the blob that "
+                     "builds up while the pressure returns does not land on the tower. \"Run in on\" picks the tool changes.\n"
+                     "This needs \"Wall gap\": the run-in line only ever enters the tower through a gap in its outer wall, "
+                     "so it is greyed out and does nothing while wall gaps are off.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    // Edge (design_h2d_ooze_cooldown.md Rev 2): the run-in's own trigger, so it can work without the interface options.
+    def          = this->add("wipe_tower_run_in_trigger", coEnum);
+    def->label   = L("Run in on");
+    def->tooltip = L("Which tool changes \"Run in from outside the tower\" acts on.\n"
+                     "Tower interfaces: the changes \"Interface features apply on\" picks, with the purge starting the "
+                     "filament's tower interface run-in distance (filament setting) outside the tower; the wall gap is cut on "
+                     "that layer and the three below and the tower's reserved area grows by that distance. Like the other "
+                     "interface options it is not used while \"Enable tower interface features\" is on.\n"
+                     "Nozzle changes: every change to another nozzle on a printer with several nozzles (Bambu Lab tower). "
+                     "After the change the nozzle comes down just outside the tower wall, restores the retracted filament "
+                     "while it comes down and runs into the purge start extruding a thin line, instead of coming down on "
+                     "the purge start and restoring the filament standing still. The run-in is the filament's run-in "
+                     "distance, shortened to the room the tower already keeps free beside its wall (brim, two nozzle widths, "
+                     "side scrape), so the tower's footprint does not change. Filament changes within one nozzle are not "
+                     "affected. Works with \"Enable tower interface features\" on, except on its contact layers.");
+    def->enum_keys_map = &ConfigOptionEnum<TowerRunInTrigger>::get_enum_values();
+    def->enum_values.emplace_back("interface");
+    def->enum_values.emplace_back("nozzle_change");
+    def->enum_labels.emplace_back(L("Tower interfaces"));
+    def->enum_labels.emplace_back(L("Nozzle changes"));
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TowerRunInTrigger>(trtInterface));
 
     def          = this->add("wipe_tower_interface_extra_prime", coBool);
     def->label   = L("Extra prime at tower interfaces");
