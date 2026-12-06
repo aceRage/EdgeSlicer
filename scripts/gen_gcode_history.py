@@ -21,6 +21,10 @@ Each printer's list is in shipping order (oldest first, distinct texts only); th
 the text of the profile at HEAD. Values are decoded the way the slicer reads them
 (unescape_string_cstyle) and normalised (CRLF to LF, trailing spaces and blank lines removed).
 
+"include" templates (Bambu's template-file layout, Prusa) are merged the way ConfigBase::parse_json_document
+does before a preset is read: the including file wins, earlier includes win over later ones, one level deep,
+looked up next to the including file and then at the machine / filament folder root.
+
 Run from the repo root:  python scripts/gen_gcode_history.py [--check] [--vendor NAME]
 --check fails when a checked-in file does not end with the text the profile at HEAD has, for any
 system printer and key of any vendor (CI / profile-change). It does not compare bytes: the order of
@@ -31,6 +35,7 @@ The output is deterministic: running it twice gives identical files.
 import argparse
 import json
 import os
+import posixpath
 import subprocess
 import sys
 import zlib
@@ -136,27 +141,93 @@ def subtree(git, tree_sha, path):
     return tree_sha
 
 
-def json_blobs(git, tree_sha):
-    """All *.json blobs under a tree, recursively, sorted by path."""
+def json_blobs(git, tree_sha, prefix=""):
+    """All *.json blobs under a tree, recursively, sorted by path: [(path relative to the tree, sha)]."""
     out = []
     for name, (mode, sha) in sorted(git.tree(tree_sha).items()):
         if mode in (b"40000", b"040000"):
-            out.extend(json_blobs(git, sha))
+            out.extend(json_blobs(git, sha, prefix + name + "/"))
         elif name.lower().endswith(".json"):
-            out.append(sha)
+            out.append((prefix + name, sha))
     return out
 
 
 parsed_cache = {}
+UNRESOLVED_INCLUDES = set()
 
 
-def parse_blob(git, sha):
-    if sha in parsed_cache:
-        return parsed_cache[sha]
+# Preset meta keys an included template never contributes (Config.cpp parse_json_document, is_meta_key).
+INCLUDE_META_KEYS = {"name", "instantiation", "from", "inherits", "type", "setting_id", "filament_id",
+                     "version", "url", "description", "is_custom_defined"}
+
+
+def include_candidates(path, inc_name):
+    """Paths (relative to the machine / filament folder) an include entry is looked up at, in the
+    slicer's order (Config.cpp parse_json_document): next to the including file, then the folder's
+    root (the nearest ancestor named machine / filament / process; our trees start there)."""
+    if len(inc_name) < 5 or not inc_name.lower().endswith(".json"):
+        inc_name += ".json"
+    base = posixpath.dirname(path)
+    out = [posixpath.normpath(posixpath.join(base, inc_name))]
+    if base:
+        out.append(posixpath.normpath(inc_name))
+    return out
+
+
+def included_shas(j, path, files):
+    """The blob sha each include entry of j resolves to (None: not found), in include order."""
+    inc = j.get("include")
+    if not isinstance(inc, list):
+        return ()
+    out = []
+    for entry in inc:
+        if not isinstance(entry, str):
+            continue
+        sha = None
+        for cand in include_candidates(path, entry):
+            sha = files.get(cand)
+            if sha is not None:
+                break
+        if sha is None:
+            UNRESOLVED_INCLUDES.add((path, entry))
+        out.append(sha)
+    return tuple(out)
+
+
+def apply_includes(git, j, shas):
+    """Merge the keys of the included files into j, as the slicer does before it reads the preset:
+    the including file wins, earlier includes win over later ones, one level deep (an included
+    file's own include is ignored), meta keys are never merged."""
+    for sha in shas:
+        if sha is None:
+            continue
+        try:
+            ij = json.loads(git.read(sha)[1].decode("utf-8-sig"))
+        except Exception:
+            ij = None  # the slicer stops at an unparsable include; it does not try another candidate
+        if isinstance(ij, dict):
+            for k, v in ij.items():
+                if k.lower() == "include" or k.lower() in INCLUDE_META_KEYS:
+                    continue
+                if k not in j:
+                    j[k] = v
+
+
+def parse_blob(git, sha, path="", files=None):
+    """Parse one preset file with its includes merged in. files: {path relative to the machine /
+    filament folder: blob sha}, used to find the included templates."""
+    try:
+        j = json.loads(git.read(sha)[1].decode("utf-8-sig"))
+    except Exception:
+        return None
+    shas = included_shas(j, path, files) if isinstance(j, dict) and files is not None else ()
+    key = (sha, shas)  # the result depends on the file and the exact templates it includes
+    if key in parsed_cache:
+        return parsed_cache[key]
     res = None
     try:
-        _, data = git.read(sha)
-        j = json.loads(data.decode("utf-8-sig"))
+        if isinstance(j, dict):
+            apply_includes(git, j, shas)
         if isinstance(j, dict) and isinstance(j.get("name"), str):
             vals = {}
             for k, v in j.items():
@@ -173,7 +244,7 @@ def parse_blob(git, sha):
             res = (j["name"], inh, inst, vals)
     except Exception:
         res = None
-    parsed_cache[sha] = res
+    parsed_cache[key] = res
     return res
 
 
@@ -186,8 +257,10 @@ def presets_by_name(git, tree_sha):
     if tree_sha in names_cache:
         return names_cache[tree_sha]
     by_name = {}
-    for b in json_blobs(git, tree_sha):
-        p = parse_blob(git, b)
+    blobs = json_blobs(git, tree_sha)
+    files = dict(blobs)
+    for path, b in blobs:
+        p = parse_blob(git, b, path, files)
         if p is not None and p[0] not in by_name:
             by_name[p[0]] = p
     names_cache[tree_sha] = by_name
@@ -389,6 +462,8 @@ def main():
         for name in os.listdir(OUT_DIR):
             if name.endswith(".json.z") and name[:-7] not in out:
                 os.remove(os.path.join(OUT_DIR, name))
+    if UNRESOLVED_INCLUDES:  # the slicer only warns about these too
+        print("note: %d include entries found no file (the slicer warns, too)" % len(UNRESOLVED_INCLUDES))
     print("%d vendors, %d KB raw, %d KB zlib" % (len(out), total_raw // 1024, total_z // 1024))
     if stale:
         print("out of date: " + ", ".join(stale))
