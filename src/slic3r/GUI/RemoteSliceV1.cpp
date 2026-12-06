@@ -511,6 +511,7 @@ Refusal bind_filament_slot(int slot, int slots, int bound, bool dirty, const std
     return { 409, "filament " + std::to_string(owner + 1) + " has unsaved changes (" + edited + "): save or revert them first" };
 }
 
+// Phone API only: a system preset saves to "<name> - Custom" because no name dialog can be shown here.
 std::string filament_save_name(const std::string& requested, const std::string& edited, bool is_system)
 {
     const size_t a = requested.find_first_not_of(" \t");

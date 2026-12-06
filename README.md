@@ -150,7 +150,7 @@ On the **Snapmaker U1**, *Unload filaments after print* is a machine setting wit
 The fork's own settings live on one **Extras** tab, in six sections:
 
 - **Project** — Auto-Save project (with an interval), Keep my printer when opening project files, Skip Settings Mapping Warnings, Drop imported models to the bed, Bottom-referenced Z position.
-- **Presets** — Prefer Last Used Print Profile, Seamless System Filament Edits, Import Bambu Studio user presets (plus *Sync now*).
+- **Presets** — Prefer Last Used Print Profile, Import Bambu Studio user presets (plus *Sync now*).
 - **Bambu Network** — enable the plugin, Stealth mode (no Bambu cloud telemetry), legacy plugin for old firmware.
 - **Spool Manager** — enable Spoolman, server URL, deduct filament usage when sending a print.
 - **Phone access** — start hidden (serve the phone without a window), and remember Snapmaker printer certificates so the phone can connect them (off by default, since it keeps a private key at rest).
