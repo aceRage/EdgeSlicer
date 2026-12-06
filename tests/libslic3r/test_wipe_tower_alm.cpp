@@ -653,7 +653,7 @@ TEST_CASE("ALM tower, direct: merged slabs - the left/right side scrape takes th
     // The starts still use both walls.
     CHECK(start_sides.size() == 2);
 }
-// "Run in from outside the tower" with "Run in on" = nozzle changes (wipe_tower_interface_run_in +
+// "Run in from outside the tower" with "Run in type" = Nozzle changes (wipe_tower_interface_run_in +
 // wipe_tower_run_in_trigger): after a change to another nozzle the head comes down outside the side wall the purge starts
 // at and runs in to the purge start extruding a thin line (GCode::append_tcr writes it from these fields).
 namespace {

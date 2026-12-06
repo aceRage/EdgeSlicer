@@ -94,7 +94,7 @@ Settings Settings::from_config(const ConfigBase &config, bool for_wipe_tower_2)
     Settings s;
     s.temp        = opt_bool(config, "wipe_tower_interface_temp");
     s.run_in      = opt_bool(config, "wipe_tower_interface_run_in") && opt_bool(config, "wipe_tower_wall_gap");
-    // Edge: with "Run in on" = nozzle changes the run-in is no interface option (the Bambu Lab tower reads it itself).
+    // Edge: with "Run in type" = Nozzle changes the run-in is no interface option (the Bambu Lab tower reads it itself).
     // WipeTower2 offers only the interface trigger, so it reads the option as before.
     if (! for_wipe_tower_2)
         if (const ConfigOption *opt = option_of(config, "wipe_tower_run_in_trigger"); opt != nullptr && opt->getInt() != trtInterface)
