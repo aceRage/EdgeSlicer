@@ -303,6 +303,12 @@ struct PaintSplitClaimStats
     size_t              shell_wall_samples{ 0 };
     size_t              shell_caps{ 0 };
     double              shell_wall_s{ 0. };
+    // R7h: the loops given a Key depth band, the cores joined by the real walls (their own closed side) or by the short
+    // barrier's fill, and whether a Key depth cut was redone without the band (Key depth 0) because a core needed the fill.
+    size_t              shell_key_loops{ 0 };
+    size_t              shell_real_joins{ 0 };
+    size_t              shell_fill_joins{ 0 };
+    bool                shell_key_fallback{ false };
 };
 
 struct PaintSplitClaim

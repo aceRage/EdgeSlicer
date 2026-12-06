@@ -1243,12 +1243,16 @@ TEST_CASE("Paint split R7d: a rod in a funnel (a 45 degree crease) comes off sol
     const double rod_volume = R7_PI * 16. * 25.;
     // (R7h: 7 and 20 % are R7d's 15 and 40 %, 8 and 22 degrees. At 40 %, now 40 degrees, the crease leaves crumbs on the
     // cut face, about 13 % of it: a known limit of steep leans in a tight crease.)
-    for (const double taper : { 0., 7., 20. })
+    // R7h: and at the shipped Key depth (6 mm) up to 35 %, the top of the owner's range.
+    struct Case { double taper, key; };
+    for (const Case cs_ : { Case{ 0., 0. }, Case{ 7., 0. }, Case{ 20., 0. }, Case{ 0., 6. }, Case{ 20., 6. }, Case{ 35., 6. } })
         for (const bool coarse : { false, true }) {
+            const double taper = cs_.taper;
             PaintSplitSkinParams p = r7_shell(3., taper);
+            p.key_depth            = cs_.key;
             if (coarse)
                 p = paint_split_coarse_params(p);
-            CAPTURE(taper, coarse);
+            CAPTURE(taper, cs_.key, coarse);
             const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(rod, r, { 0 }, p);
             REQUIRE(m.ok());
             r7_require_closed(m.pieces[0]);
@@ -1270,7 +1274,7 @@ TEST_CASE("Paint split R7d: a rod in a funnel (a 45 degree crease) comes off sol
             REQUIRE(cx.size() == 1);
             const R7CutStats sx = r7_cut_stats(cx[0]);
             CAPTURE(sx);
-            WARN("funnel taper " << taper << (coarse ? " coarse" : "") << ": piece " << m.piece_volume[0] << " mm3, core share "
+            WARN("funnel taper " << taper << " key " << cs_.key << (coarse ? " coarse" : "") << ": piece " << m.piece_volume[0] << " mm3, core share "
                                  << (m.claims[0].shell_core_floor.empty() ? -1. : m.claims[0].shell_core_floor[0]) << "; centroid cut surface " << st
                                  << "; exact (Show cut) " << sx);
             // One wall across the leg's foot (the disc where it meets the funnel), no flaps: crumbs under 1 % of it at most.
@@ -1278,7 +1282,7 @@ TEST_CASE("Paint split R7d: a rod in a funnel (a 45 degree crease) comes off sol
             CHECK(sx.area > 0.8 * R7_PI * 16.);
             CHECK(sx.area < 1.5 * R7_PI * 16.);
             if (const char* dump = std::getenv("PAINT_SPLIT_DUMP"); dump != nullptr && *dump != 0) {
-                const std::string base = std::string(dump) + "/funnel_t" + std::to_string(int(taper)) + (coarse ? "c" : "");
+                const std::string base = std::string(dump) + "/funnel_t" + std::to_string(int(taper)) + "k" + std::to_string(int(cs_.key)) + (coarse ? "c" : "");
                 r7_dump_obj(base + "_cut.obj", cs[0]);
                 if (!cx.empty())
                     r7_dump_obj(base + "_cutx.obj", cx[0]);
@@ -1634,6 +1638,10 @@ TEST_CASE("Paint split R7h: a painted limb's Key depth band leans In and Out vis
         CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-5));
         CHECK(m.claims[0].shell_cores_filled == 1);
         CHECK(m.claims[0].shell_caps == 1);
+        // The band closes on its own: the core joins by the real walls, no fallback to the cone.
+        CHECK(m.claims[0].shell_key_loops == 1);
+        CHECK(m.claims[0].shell_real_joins == 1);
+        CHECK_FALSE(m.claims[0].shell_key_fallback);
         if (const char* dump = std::getenv("PAINT_SPLIT_DUMP"); dump != nullptr && *dump != 0)
             r7_dump_obj(std::string(dump) + "/keycyl_" + (k == 0 ? "t0" : k == 1 ? "in" : "out") + "_piece.obj", m.pieces[0]);
         vol[k]    = m.piece_volume[0];
@@ -1849,7 +1857,9 @@ TEST_CASE("Paint split R7e: probe the owner's figure at his settings", "[.][Pain
                 os << "  " << mode << ": claims " << claim_s << " s, Show cut booleans " << cut_s << " s";
                 for (size_t k = 0; k < claims.size(); ++k)
                     os << "; claim " << k << " cores " << claims[k]->stats.shell_cores << " filled " << claims[k]->stats.shell_cores_filled
-                       << " caps " << claims[k]->stats.shell_caps << " voxel " << claims[k]->stats.voxel;
+                       << " caps " << claims[k]->stats.shell_caps << " voxel " << claims[k]->stats.voxel << " key loops "
+                       << claims[k]->stats.shell_key_loops << " real joins " << claims[k]->stats.shell_real_joins << " fill joins "
+                       << claims[k]->stats.shell_fill_joins << (claims[k]->stats.shell_key_fallback ? " KEY FALLBACK" : "");
                 // The pieces' skin and cut faces.
                 double on_s = 0., on_u = 0., cut_near = 0., cut_floor = 0., cut_shallow = 0., cut_deep = 0., cut_area = 0.;
                 size_t n_shells = 0;

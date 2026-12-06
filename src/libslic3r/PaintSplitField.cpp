@@ -1898,6 +1898,49 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
         }
         wl.key = key_loop;
         wl.len_floor.resize(n);
+        // R7h: the band's length per sample, Key depth deep along the square ruling but no more than 40 % of the way
+        // across the part along its own ruling (a thin limb: the flat top shrinks towards a point, about R7f's cone).
+        // Held to the shortest within 2 mm along the line and smoothed, so the feet do not zigzag where the part's width
+        // steps (a zigzag of feet untangled out of the cap left gaps between the cap and the blades' ends).
+        std::vector<double> key_len;
+        if (key_loop) {
+            std::vector<double> raw(n);
+            for (size_t i = 0; i < n; ++i) {
+                Vec3d m0 = m0_sign * tv[i].cross(d0v[i]);
+                if (m0.squaredNorm() < 1e-12)
+                    m0 = -side[i];
+                m0.normalize();
+                Vec3d d = cos_t * d0v[i] + (out_dir ? sin_t : -sin_t) * m0;
+                d.normalize();
+                double lk = key / cos_t;
+                const auto hit = tree_m.query_ray_hit(b[i] + 0.02 * d, d);
+                if (hit.is_hit())
+                    lk = std::min(lk, 0.4 * (hit.distance() + 0.02));
+                raw[i] = lk;
+            }
+            std::vector<double> sl(n + 1, 0.);
+            for (size_t i = 0; i < n; ++i)
+                sl[i + 1] = sl[i] + (b[(i + 1) % n] - b[i]).norm();
+            const double Ll = sl[n];
+            std::vector<Vec3d> held(n, Vec3d::Zero());
+            for (size_t i = 0; i < n; ++i) {
+                double v = raw[i];
+                for (int dir : { -1, 1 })
+                    for (size_t k = 1; k < n; ++k) {
+                        const size_t j  = dir > 0 ? (i + k) % n : (i + n - k) % n;
+                        double       ds = std::abs(sl[j] - sl[i]);
+                        ds              = std::min(ds, Ll - ds);
+                        if (ds > 2.)
+                            break;
+                        v = std::min(v, raw[j]);
+                    }
+                held[i].x() = v;
+            }
+            held = ps_smooth_along(b, held, 2.);
+            key_len.resize(n);
+            for (size_t i = 0; i < n; ++i)
+                key_len[i] = held[i].x();
+        }
         for (size_t i = 0; i < n; ++i) {
             const Vec3d t  = tv[i];
             const Vec3d d0 = d0v[i];
@@ -1935,14 +1978,9 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                     len = hit.distance() + 0.02 + 0.15;
             }
             wl.len_floor[i] = len;
-            if (key_loop) {
-                // R7h: the band runs Key depth deep along the square ruling, but no more than 40 % of the way across the
-                // part along its own ruling (a thin limb: the flat top shrinks towards a point, about R7f's cone).
-                double lk = key / cos_t;
-                if (across > 0.)
-                    lk = std::min(lk, 0.4 * across);
-                len = std::max(len, lk);
-            }
+            (void)across;
+            if (key_loop)
+                len = std::max(len, key_len[i]);
             double th = thick;
             {
                 const Vec3d mid = b[i] + 0.5 * len * d;
@@ -2063,7 +2101,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     out.stats     = floor.stats;
     size_t n_samples = 0, n_caps = 0;
     std::vector<double> shares;
-    size_t              n_filled = 0;
+    size_t              n_filled = 0, n_real = 0, n_fill = 0;
     try {
         manifold::ExecutionContext ctx;
         std::vector<manifold::Manifold> blades, caps, core_blades, core_caps;
@@ -2122,7 +2160,8 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             }
             for (size_t i = 0; i < n; ++i) {
                 const size_t j   = (i + 1) % n;
-                const double li  = wl.len[i] + (capped ? 0.3 : 0.), lj = wl.len[j] + (capped ? 0.3 : 0.);
+                const double past = capped ? (stage == 0 && wl.key ? 0.6 : 0.3) : 0.;
+                const double li  = wl.len[i] + past, lj = wl.len[j] + past;
                 const Vec3d  ei  = wl.b[i] + li * wl.d[i], ej = wl.b[j] + lj * wl.d[j];
                 // The blade's back: along the skin from the paint line (so it covers what the floor reached under the
                 // rest's skin however steep the lean), across the ruling at its foot.
@@ -2135,7 +2174,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 // vertex, and the floor came through it as a flap (the plate at -71.25 degrees); a 0.02 mm overlap was
                 // not robust either.
                 const size_t g  = (j + 1) % n;
-                const double lg = wl.len[g] + (capped ? 0.3 : 0.);
+                const double lg = wl.len[g] + past;
                 const Vec3d  eg = wl.b[g] + lg * wl.d[g], bg = wl.b[g] + wl.thick[g] * wl.m0[g], kg = wl.b[g] - wl.back[g] * wl.d[g];
                 bl.push_back(hull({ wl.b[i], ei, bi, ei + wl.thick[i] * wl.m[i], ki, ki + wl.thick[i] * wl.m[i], wl.b[j], ej, bj,
                                         ej + wl.thick[j] * wl.m[j], kj, kj + wl.thick[j] * wl.m[j], wl.b[g], eg, bg, eg + wl.thick[g] * wl.m[g], kg,
@@ -2452,9 +2491,11 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                         if (in_c >= 0.5 * vc) {
                             for (manifold::Manifold& x : got)
                                 joined.push_back(std::move(x));
+                            ++n_real;
                             continue;
                         }
                     }
+                    ++n_fill;
                     // Decided behind the short barrier, cut by the real one: the piece keeps the Depth walls and
                     // caps (and their In/Out lean) as its faces, not the short barrier's. The short barrier goes back
                     // in first, so where its cap strays outside the real walls and cap it leaves no notch; what that
@@ -2503,6 +2544,23 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     out.stats.shell_wall_samples = n_samples;
     out.stats.shell_caps         = n_caps;
     out.stats.shell_wall_s       = ps_secs_since(t1);
+    size_t n_key = 0;
+    for (const PsWallLoop& wl : walls)
+        n_key += wl.key;
+    out.stats.shell_key_loops  = n_key;
+    out.stats.shell_real_joins = n_real;
+    out.stats.shell_fill_joins = n_fill;
+    if (n_key > 0 && n_fill > 0) {
+        // R7h: the real walls did not close round a core that joins: the short barrier's fill would mix the band with the
+        // short barrier's cone (a doubled wall at the seam). Redone without the band: R7f's cone at this Taper.
+        BOOST_LOG_TRIVIAL(info) << "Paint split Shell: region " << comp + 1 << ": the Key depth band did not close round a core; cut without it";
+        PaintSplitSkinParams q = params;
+        q.key_depth            = 0.;
+        PaintSplitClaim r      = ps_shell_cutter(mesh, part, region, comp, q);
+        r.stats.shell_key_loops    = n_key;
+        r.stats.shell_key_fallback = true;
+        return r;
+    }
     BOOST_LOG_TRIVIAL(info) << "Paint split Shell: region " << comp + 1 << ", depth " << D << " mm, taper " << sp.taper_pct << " % "
                             << (out_dir ? "out" : "in") << ", key depth " << key << " mm, " << walls.size() << " wall loop(s) of " << n_samples << " samples, "
                             << n_caps << " capped, " << shares.size() << " core(s), " << n_filled << " joined; floor "
