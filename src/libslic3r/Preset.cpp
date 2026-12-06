@@ -2909,6 +2909,8 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
             // Just point to that already selected and edited profile.
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" Just point to that already selected and edited profile %1%")%edited.name;
+            if (reset_policy != nullptr && reset_policy->pointed_at_edited != nullptr)
+                *reset_policy->pointed_at_edited = true;
             return std::make_pair(&(*this->find_preset_internal(edited.name)), false);
         }
     }

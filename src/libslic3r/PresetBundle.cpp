@@ -5658,8 +5658,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             // in a case when next added preset take a place of previosly selected preset,
             // we should add presets from last to first
             bool any_modified = false;
-            // What each slot showed right after its load: the edited copy's values when it was pointed at that, else
-            // the loaded preset's own.
+            // The values each slot was loaded with: the edited copy's when it was pointed at that, else the loaded
+            // preset's own (a later edit of a preset of that name would otherwise change the slot).
             std::vector<std::optional<DynamicPrintConfig>> slot_values(configs.size());
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": load multiple filament preset from filament_settings_id");
@@ -5684,6 +5684,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
                 std::string filament_id = filament_ids[i];
 
+                bool pointed_at_edited = false;
+                reset_policy.pointed_at_edited = &pointed_at_edited;
                 // Load all filament presets, but only select the first one in the preset dialog.
                 auto [loaded, modified] = this->filaments.load_external_preset(name_or_path, name,
                     (i < int(old_filament_profile_names->values.size())) ? old_filament_profile_names->values[i] : "",
@@ -5697,13 +5699,12 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                     file_version,
                     filament_id,
                     &reset_policy);
+                reset_policy.pointed_at_edited = nullptr;
                 note_resets(Preset::TYPE_FILAMENT, i, loaded);
                 any_modified |= modified;
                 this->filament_presets[i] = loaded->name;
-                if (i > 0) {
-                    const Preset &edited = this->filaments.get_edited_preset();
-                    slot_values[i] = (edited.name == loaded->name && edited.is_dirty) ? edited.config : loaded->config;
-                }
+                if (i > 0)
+                    slot_values[i] = pointed_at_edited ? this->filaments.get_edited_preset().config : loaded->config;
             }
             // Slots are loaded last to first, so slot 1 edits a preset after later slots of the same name were pointed
             // at it (h2d_ooze_abc arm_E: slot 1 pre-cools at 220 on a preset that slots 2 and 3 use at 0). Such a

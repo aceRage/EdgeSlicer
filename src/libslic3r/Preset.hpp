@@ -544,6 +544,8 @@ struct ExternalPresetResetPolicy
     // Load into a new preset of the project's own ("<name>(<file>)") even when a preset of that name matches: another
     // filament slot holds that preset's edited copy with other values.
     bool                         force_copy = false;
+    // Out: set when the load pointed at the edited copy of the selected preset (its values equal the config's).
+    bool                        *pointed_at_edited = nullptr;
 };
 
 // Bookkeeping keys the reset may change without it being worth a report.
