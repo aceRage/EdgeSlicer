@@ -2840,7 +2840,10 @@ std::pair<Preset*, bool> PresetCollection::load_external_preset(
             ConfigOption       *opt_dst = cfg.option(opt);
             if (opt_src && opt_dst && opt_src->type() == opt_dst->type() && (*opt_src != *opt_dst)) {
                 // A key the project does not hold carries the default preset's value: it always follows the parent.
-                const bool held = held_keys != nullptr ? held_keys->count(opt) != 0 : combined_config.has(opt);
+                // So does a value the app composed into the project file rather than took from this preset.
+                const bool held = (held_keys != nullptr ? held_keys->count(opt) != 0 : combined_config.has(opt)) &&
+                                  !(reset_policy != nullptr && reset_policy->follow_parent_keys != nullptr &&
+                                    reset_policy->follow_parent_keys->count(opt) != 0);
                 if (held && keep)
                     continue;
                 BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to the value of %3%: %4%, preset_name %5%")

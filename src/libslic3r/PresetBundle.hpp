@@ -503,9 +503,13 @@ public:
         std::vector<std::string> keys;
     };
     const std::vector<ProjectValueReset> &project_value_resets() const { return m_project_value_resets; }
-    // "Keep project values": open the last project's settings again, keeping every value it holds (the
-    // presets come up modified). False when there is nothing to keep.
+    // "Keep project values": open the last project's settings again, keeping every value it holds (the presets come up
+    // modified). It reloads the project's settings as they were opened, so it is refused (false) once the printer has
+    // changed since, and when there is nothing to keep.
+    bool                        can_keep_project_values() const;
     bool                        keep_project_values();
+    // The project is saved or replaced: nothing to keep any more.
+    void                        forget_project_value_resets() { m_project_value_resets.clear(); m_last_project_load.reset(); }
     // The vendor profile versions the current presets are based on, "<vendor id>=<version>", written into a
     // project as "profile_vendor_versions": on open, presets of a vendor whose installed version still matches keep
     // the project's values.
@@ -1022,6 +1026,7 @@ private:
         DynamicPrintConfig config;
         Semver             file_version;
         std::set<std::string> held_keys;
+        std::string        printer; // the printer the project opened on
     };
     std::unique_ptr<LastProjectLoad> m_last_project_load;
     bool                        m_keep_project_values{ false };

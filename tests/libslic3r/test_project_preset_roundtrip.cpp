@@ -862,6 +862,7 @@ TEST_CASE("A script-made project's unnamed values: kept on matching profiles, re
         CHECK(find_reset(*loader, Preset::TYPE_PRINTER) == nullptr);
 
         // Keep project values.
+        CHECK(loader->can_keep_project_values());
         REQUIRE(loader->keep_project_values());
         CHECK(loader->project_value_resets().empty());
         CHECK(loader->prints.get_selected_preset_name() == process);
@@ -1027,4 +1028,84 @@ TEST_CASE("H2D script project: the prime tower and filament values are reported,
     next->load_config_model("arm_E_saved.3mf", std::move(saved));
     CHECK(next->project_value_resets().empty());
     check_kept(*next, "saved and opened again");
+}
+
+// An Edge project read with its fingerprint loads exactly as without it: the values the app composes into
+// the file (project-wide colours, a tool's own process in the per-nozzle slots) are not taken for edits.
+TEST_CASE("An unedited mixed-nozzle project loads the same with and without its profile fingerprint",
+          "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
+{
+    auto h2d_loader = [] {
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, H2D, H2D_PROC, H2D_PLA);
+        return bundle;
+    };
+    DynamicPrintConfig project;
+    {
+        auto bundle = h2d_loader();
+        REQUIRE(bundle->set_nozzle_diameter_override({ 0.8, 0.4 }));
+        REQUIRE(bundle->set_nozzle_process(0, "0.40mm Standard @BBL H2D 0.8 nozzle"));
+        project = bundle->full_config_secure();
+    }
+    REQUIRE(project.opt_bool("process_extruder_values"));
+
+    auto with = h2d_loader();
+    with->load_config_model("mixed.3mf", DynamicPrintConfig(project));
+    DynamicPrintConfig without_fingerprint = project;
+    without_fingerprint.erase("profile_vendor_versions");
+    auto without = h2d_loader();
+    without->load_config_model("mixed.3mf", std::move(without_fingerprint));
+
+    for (PresetBundle *bundle : { with.get(), without.get() })
+        for (const PresetBundle::ProjectValueReset &reset : bundle->project_value_resets())
+            UNSCOPED_INFO(reset.preset_name << ": " << boost::algorithm::join(reset.keys, ", "));
+    CHECK(with->project_value_resets().empty());
+    CHECK(without->project_value_resets().empty());
+
+    auto same = [](const Preset &a, const Preset &b, const std::string &what) {
+        INFO(what << ": " << a.name << " / " << b.name);
+        CHECK(a.name == b.name);
+        CHECK(a.is_dirty == b.is_dirty);
+        const t_config_option_keys diff = a.config.diff(b.config);
+        INFO("differs in " << boost::algorithm::join(diff, ", "));
+        CHECK(diff.empty());
+    };
+    same(with->prints.get_edited_preset(), without->prints.get_edited_preset(), "process");
+    same(with->printers.get_edited_preset(), without->printers.get_edited_preset(), "printer");
+    same(with->filaments.get_edited_preset(), without->filaments.get_edited_preset(), "filament");
+    CHECK(with->filament_presets == without->filament_presets);
+}
+
+TEST_CASE("The profile fingerprint tells profile versions apart down to the last part", "[Preset][ProjectValues]")
+{
+    const auto a = Semver::parse("02.00.00.95");
+    const auto b = Semver::parse("02.00.00.96");
+    REQUIRE(a);
+    REQUIRE(b);
+    CHECK(a->to_string() != b->to_string());
+    CHECK(a->to_string() == Semver::parse(a->to_string())->to_string());
+}
+
+TEST_CASE("Keep project values is refused after a printer switch, and forgotten on save", "[Preset][Bundle][ProjectPreset][ProjectValues]")
+{
+    DynamicPrintConfig project = script_project(false);
+    project.erase("profile_vendor_versions");
+    auto loader = x1c_loader(false);
+    loader->load_config_model("script.3mf", DynamicPrintConfig(project));
+    REQUIRE_FALSE(loader->project_value_resets().empty());
+    REQUIRE(loader->can_keep_project_values());
+
+    SECTION("another printer: the project's settings are not reloaded over it")
+    {
+        switch_printer(*loader, P1S);
+        CHECK_FALSE(loader->can_keep_project_values());
+        CHECK_FALSE(loader->keep_project_values());
+        CHECK(loader->printers.get_selected_preset_name() == P1S);
+    }
+    SECTION("saved: nothing to keep")
+    {
+        loader->forget_project_value_resets();
+        CHECK(loader->project_value_resets().empty());
+        CHECK_FALSE(loader->keep_project_values());
+    }
 }

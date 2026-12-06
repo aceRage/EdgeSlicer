@@ -12959,11 +12959,18 @@ static void notify_project_value_resets()
         wxGetApp().CallAfter([] {
             PresetBundle *bundle = wxGetApp().preset_bundle;
             Plater       *plater = wxGetApp().plater();
-            if (bundle == nullptr || plater == nullptr || !bundle->keep_project_values())
+            if (bundle == nullptr || plater == nullptr)
                 return;
+            if (!bundle->keep_project_values()) {
+                if (NotificationManager *nm = plater->get_notification_manager())
+                    nm->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                                          _u8L("The project's values can no longer be kept here (the printer changed since it was opened). Open the project again to keep them."));
+                return;
+            }
             wxGetApp().load_current_presets(false, false);
             bundle->update_multi_material_filament_presets();
             plater->on_filaments_change(bundle->filament_presets.size());
+            plater->replace_incompatible_nozzle_processes();
             plater->update_project_dirty_from_presets();
             plater->update();
             if (NotificationManager *nm = plater->get_notification_manager())
@@ -22114,7 +22121,13 @@ void Plater::set_wipe_tower_rotation_angle(double angle_deg)
     on_config_change(*tab->get_config());
 }
 int  Plater::save_project_if_dirty(const wxString& reason) { return p->save_project_if_dirty(reason); }
-void Plater::reset_project_dirty_after_save() { p->reset_project_dirty_after_save(); }
+void Plater::reset_project_dirty_after_save()
+{
+    p->reset_project_dirty_after_save();
+    // Saved (or a new project): "Keep project values" would reload the settings the project was opened with.
+    wxGetApp().preset_bundle->forget_project_value_resets();
+    get_notification_manager()->close_notification_of_type(NotificationType::ProjectValuesReset);
+}
 void Plater::reset_project_dirty_initial_presets() { p->reset_project_dirty_initial_presets(); }
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
 void Plater::render_project_state_debug_window() const { p->render_project_state_debug_window(); }

@@ -536,6 +536,9 @@ struct ExternalPresetResetPolicy
     // The keys the project file holds. A key it does not hold (an older file, a key stripped on
     // export) always takes the parent's value and is not reported. nullptr: the keys of the config passed in.
     const std::set<std::string> *held_keys = nullptr;
+    // Keys the app itself composes when it writes a project (project-wide values such as the filament
+    // colours, the per-nozzle process slots): they always take the parent's value and are not reported.
+    const std::set<std::string> *follow_parent_keys = nullptr;
     // Out: the keys put back to the parent's value although the project held another value.
     std::vector<std::string>    *reset_keys = nullptr;
 };

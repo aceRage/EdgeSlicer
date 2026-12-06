@@ -5389,8 +5389,19 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         }
     }
     config.erase("profile_vendor_versions");
+    // Values full_fff_config() composes into a project rather than takes from the presets: the project-wide options (the
+    // filament colours...) and, when tools print with processes of their own (process_extruder_values), the per-nozzle
+    // process slots. On open they follow the presets as before, kept profiles or not, and are not reported.
+    std::set<std::string> follow_parent_keys(s_project_options.begin(), s_project_options.end());
+    if (const auto *split = config.option<ConfigOptionBool>("process_extruder_values"); split != nullptr && split->value) {
+        for (const std::string &key : print_config_def.keys())
+            if (is_per_nozzle_process_option(key) || boost::algorithm::starts_with(key, "nozzle_") ||
+                boost::algorithm::starts_with(key, "print_extruder_") || key == "process_extruder_values")
+                follow_parent_keys.insert(key);
+    }
     std::vector<std::string>  reset_keys;
     ExternalPresetResetPolicy reset_policy;
+    reset_policy.follow_parent_keys = &follow_parent_keys;
     reset_policy.current_vendors = &current_vendors;
     reset_policy.keep_all        = keep_project_values;
     reset_policy.held_keys       = this_load ? &this_load->held_keys : nullptr;
@@ -5765,16 +5776,23 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         auto rank = [](const ProjectValueReset &r) { return r.type == Preset::TYPE_PRINT ? -2 : r.type == Preset::TYPE_PRINTER ? 1000000 : r.filament_slot; };
         return rank(a) < rank(b);
     });
-    if (!m_project_value_resets.empty() && !keep_project_values)
+    if (!m_project_value_resets.empty() && !keep_project_values && this_load) {
+        this_load->printer  = this->printers.get_selected_preset_name();
         m_last_project_load = std::move(this_load);
+    }
 
     //BBS: add config related logs
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": finished");
 }
 
+bool PresetBundle::can_keep_project_values() const
+{
+    return m_last_project_load && m_last_project_load->printer == this->printers.get_selected_preset_name();
+}
+
 bool PresetBundle::keep_project_values()
 {
-    if (!m_last_project_load)
+    if (!this->can_keep_project_values())
         return false;
     std::unique_ptr<LastProjectLoad> last = std::move(m_last_project_load);
     const t_config_option_keys held(last->held_keys.begin(), last->held_keys.end());
