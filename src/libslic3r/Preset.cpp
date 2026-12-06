@@ -2783,6 +2783,8 @@ bool is_unreported_project_reset_key(const std::string &key)
         "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
         "inherits", "print_settings_id", "filament_settings_id", "printer_settings_id", "filament_ids", "filament_id",
         "setting_id", "renamed_from", "default_print_profile", "default_filament_profile",
+        // The plate thumbnail sizes, rewritten for the printer model when a project is written.
+        "thumbnails",
     };
     return s_keys.count(key) != 0;
 }

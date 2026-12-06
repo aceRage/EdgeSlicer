@@ -12961,6 +12961,13 @@ static void notify_project_value_resets()
             Plater       *plater = wxGetApp().plater();
             if (bundle == nullptr || plater == nullptr)
                 return;
+            // Back on the project's own printer first ("keep printer on open" may have moved it), the way a printer
+            // switch in the sidebar does it, so the bed follows.
+            if (bundle->can_keep_project_values()) {
+                const std::string printer = bundle->project_values_printer();
+                if (!printer.empty() && printer != bundle->printers.get_selected_preset_name())
+                    wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(printer, false, "", true);
+            }
             if (!bundle->keep_project_values()) {
                 if (NotificationManager *nm = plater->get_notification_manager())
                     nm->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
@@ -12975,7 +12982,7 @@ static void notify_project_value_resets()
             plater->update();
             if (NotificationManager *nm = plater->get_notification_manager())
                 nm->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
-                                      _u8L("The project's own values are kept; the presets show them as changes."));
+                                      _u8L("The project's own values are kept (on its own printer); the presets show them as changes."));
         });
         return true;
     });
@@ -15953,6 +15960,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(deferred_preferred_printer, false, "", true);
         if (!deferred_print_dirty.empty())
             wxGetApp().get_tab(Preset::TYPE_PRINT)->load_config(deferred_print_dirty);
+        // Not a change the user made: "Keep project values" still brings the project's printer and values back.
+        wxGetApp().preset_bundle->project_values_follow_printer_switch();
         // A smaller bed leaves models that sat near the old bed's edge outside the plate:
         // re-centre such plates' layouts (no-op when everything already fits).
         partplate_list.center_layout_of_overflowing_plates();

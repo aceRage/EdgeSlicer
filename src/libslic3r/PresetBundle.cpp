@@ -5777,7 +5777,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         return rank(a) < rank(b);
     });
     if (!m_project_value_resets.empty() && !keep_project_values && this_load) {
-        this_load->printer  = this->printers.get_selected_preset_name();
+        this_load->printer         = this->printers.get_selected_preset_name();
+        this_load->project_printer = this_load->printer;
         m_last_project_load = std::move(this_load);
     }
 
@@ -5787,7 +5788,10 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
 bool PresetBundle::can_keep_project_values() const
 {
-    return m_last_project_load && m_last_project_load->printer == this->printers.get_selected_preset_name();
+    if (!m_last_project_load)
+        return false;
+    const std::string &current = this->printers.get_selected_preset_name();
+    return current == m_last_project_load->printer || current == m_last_project_load->project_printer;
 }
 
 bool PresetBundle::keep_project_values()

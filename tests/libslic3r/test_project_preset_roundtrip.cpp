@@ -1115,3 +1115,90 @@ TEST_CASE("Keep project values is refused after a printer switch, and forgotten 
         CHECK_FALSE(loader->keep_project_values());
     }
 }
+
+// arm_E: three slots on one user filament name with their own values (slot 1 pre-cool 220, the others 0).
+TEST_CASE("Slots sharing a filament preset name keep their own values", "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
+{
+    const std::string USER_PETG = "PolyLite PETG @BBL H2D - Custom";
+    auto loader = [&] {
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, H2D, H2D_PROC, H2D_PLA);
+        const Preset *sys = bundle->filaments.find_preset(H2D_PLA, false);
+        REQUIRE(sys != nullptr);
+        DynamicPrintConfig cfg = sys->config;
+        cfg.option<ConfigOptionString>("inherits", true)->value = H2D_PLA;
+        cfg.option<ConfigOptionStrings>("filament_settings_id", true)->values = { USER_PETG };
+        Preset &user = bundle->filaments.load_preset(std::string(), USER_PETG, std::move(cfg), false);
+        user.is_visible = true;
+        bundle->update_compatible(PresetSelectCompatibleType::Never);
+        return bundle;
+    };
+    DynamicPrintConfig project;
+    {
+        auto bundle = loader();
+        REQUIRE(bundle->filaments.select_preset_by_name(USER_PETG, true));
+        bundle->set_num_filaments(3, std::vector<std::string>{ "#E01919", "#1943E0", "#19E043" });
+        bundle->filament_presets = { USER_PETG, USER_PETG, USER_PETG };
+        bundle->update_compatible(PresetSelectCompatibleType::Never);
+        project = bundle->full_config_secure();
+    }
+    auto &precool = project.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values;
+    REQUIRE(precool.size() == 3);
+    REQUIRE(precool[0] != 220);
+    precool = { 220, precool[1], 230 };
+    const int unchanged = project.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[1];
+
+    auto check_slots = [&](PresetBundle &bundle, const std::string &where) {
+        INFO(where);
+        REQUIRE(bundle.filament_presets.size() == 3);
+        CHECK(slot_config(bundle, 0).option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[0] == 220);
+        CHECK(slot_config(bundle, 1).option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[0] == unchanged);
+        CHECK(slot_config(bundle, 2).option<ConfigOptionInts>("filament_pre_cooling_temperature")->values[0] == 230);
+        for (const std::string &name : bundle.filament_presets)
+            UNSCOPED_INFO("slot preset " << name);
+    };
+
+    SECTION("profiles match: each slot comes up with its own value")
+    {
+        auto bundle = loader();
+        bundle->load_config_model("arm_E.3mf", DynamicPrintConfig(project));
+        CHECK(bundle->project_value_resets().empty());
+        check_slots(*bundle, "opened");
+    }
+    SECTION("no fingerprint: slots 1 and 3 reported, Keep gives each slot its own value back")
+    {
+        project.erase("profile_vendor_versions");
+        auto bundle = loader();
+        bundle->load_config_model("arm_E.3mf", DynamicPrintConfig(project));
+        REQUIRE(find_reset(*bundle, Preset::TYPE_FILAMENT, 0) != nullptr);
+        CHECK(has_key(find_reset(*bundle, Preset::TYPE_FILAMENT, 0)->keys, "filament_pre_cooling_temperature"));
+        CHECK(find_reset(*bundle, Preset::TYPE_FILAMENT, 1) == nullptr);
+        REQUIRE(find_reset(*bundle, Preset::TYPE_FILAMENT, 2) != nullptr);
+        REQUIRE(bundle->keep_project_values());
+        check_slots(*bundle, "after Keep");
+
+        DynamicPrintConfig saved = bundle->full_config_secure();
+        CHECK(saved.option<ConfigOptionInts>("filament_pre_cooling_temperature")->values == std::vector<int>{ 220, unchanged, 230 });
+        auto next = loader();
+        next->load_config_model("arm_E_saved.3mf", std::move(saved));
+        CHECK(next->project_value_resets().empty());
+        check_slots(*next, "saved and opened again");
+    }
+}
+
+TEST_CASE("Keep project values still works after the app switched to the preferred printer", "[Preset][Bundle][ProjectPreset][ProjectValues]")
+{
+    DynamicPrintConfig project = script_project(false);
+    project.erase("profile_vendor_versions");
+    auto loader = x1c_loader(false);
+    loader->load_config_model("script.3mf", DynamicPrintConfig(project));
+    REQUIRE(loader->project_values_printer() == X1C);
+    switch_printer(*loader, P1S);
+    loader->project_values_follow_printer_switch();
+    CHECK(loader->can_keep_project_values());
+    // The GUI selects the project's printer again first; the reload is allowed there too.
+    switch_printer(*loader, X1C);
+    REQUIRE(loader->keep_project_values());
+    CHECK(loader->printers.get_selected_preset_name() == X1C);
+    CHECK(loader->prints.get_edited_preset().config.opt_int("top_shell_layers") == 9);
+}

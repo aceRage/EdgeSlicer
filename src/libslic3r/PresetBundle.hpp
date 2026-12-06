@@ -507,7 +507,13 @@ public:
     // modified). It reloads the project's settings as they were opened, so it is refused (false) once the printer has
     // changed since, and when there is nothing to keep.
     bool                        can_keep_project_values() const;
+    // The printer the project opened on (Keep selects it again), empty when there is nothing to keep.
+    std::string                 project_values_printer() const { return m_last_project_load ? m_last_project_load->project_printer : std::string(); }
     bool                        keep_project_values();
+    // The app itself moved the project to another printer right after opening it ("keep printer on open"): Keep may
+    // still bring the project's printer and values back.
+    void                        project_values_follow_printer_switch()
+        { if (m_last_project_load) m_last_project_load->printer = this->printers.get_selected_preset_name(); }
     // The project is saved or replaced: nothing to keep any more.
     void                        forget_project_value_resets() { m_project_value_resets.clear(); m_last_project_load.reset(); }
     // The vendor profile versions the current presets are based on, "<vendor id>=<version>", written into a
@@ -1026,7 +1032,8 @@ private:
         DynamicPrintConfig config;
         Semver             file_version;
         std::set<std::string> held_keys;
-        std::string        printer; // the printer the project opened on
+        std::string        printer;         // the printer Keep may start from: the project's, or the one the app switched to
+        std::string        project_printer; // the printer the project opened on
     };
     std::unique_ptr<LastProjectLoad> m_last_project_load;
     bool                        m_keep_project_values{ false };
