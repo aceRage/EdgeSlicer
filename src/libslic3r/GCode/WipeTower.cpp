@@ -7345,10 +7345,11 @@ bool WipeTower::physical_nozzle_change(const WipeTowerInfo::ToolChange *planned,
     return from >= 0 && to >= 0 && from != to;
 }
 
-// Edge (nozzle-change run-in): outwards across the side wall the purge starts at (x = 0 or the tower width, the
-// wall's centre line), as contact_run_in_start() does. Never further than the tower keeps free beside its wall (the
-// brim, two nozzle widths, the side scrape's reach), so it stays off parts and the skirt; inside the shared bed; and
-// only beside the straight part of the side wall, since past its ends a rib wall's corner ribs stand outside it.
+// Edge (nozzle-change run-in): outwards across the side wall the purge starts at, along the horizontal line the wall
+// gap is cut on (TowerInterface::cut_wall_gaps()), as contact_run_in_start() does. It starts outside the tower's outer
+// wall where that line leaves it (on a rib wall near a corner that is the rib, further out than the side wall), and
+// never further out than the tower keeps free beyond its wall (the brim, two nozzle widths, the side scrape's reach), so
+// it stays off parts and the skirt; and inside the shared bed.
 bool WipeTower::entry_run_in_start(const Vec2f &start, float length, Vec2f &out) const
 {
     static constexpr float WT_RUN_IN_MIN = 0.3f;
@@ -7356,13 +7357,21 @@ bool WipeTower::entry_run_in_start(const Vec2f &start, float length, Vec2f &out)
         return false;
     const bool  left    = start.x() < m_wipe_tower_width / 2.f;
     const float reserve = m_entry_run_in_reserve + std::max(0.f, m_wipe_tower_brim_width);
-    float       dist    = std::min(length, left ? start.x() + reserve : m_wipe_tower_width + reserve - start.x());
-    float       lo = 0.f, hi = 0.f;
-    if (!side_wall_straight_along_range(true, !left, lo, hi))
-        return false;
-    const float along = start.y() + m_y_shift;
-    if (along < lo || along > hi)
-        return false;
+    // The outer wall on this line: this layer's or the one below (recorded by record_scrape_wall()), else the side
+    // wall's centre line.
+    float       wall_x = left ? 0.f : m_wipe_tower_width;
+    bool        found  = false;
+    const float along  = start.y() + m_y_shift;
+    for (float z : { m_z_pos - m_layer_height, m_z_pos }) {
+        float q = 0.f;
+        if (!outer_wall_extreme_at(z, true, !left, along, q))
+            continue;
+        wall_x = !found ? q : (left ? std::min(wall_x, q) : std::max(wall_x, q));
+        found  = true;
+    }
+    if (left ? wall_x > start.x() : wall_x < start.x())
+        wall_x = left ? std::min(start.x(), 0.f) : std::max(start.x(), m_wipe_tower_width);
+    float       dist    = std::min(length, std::abs(start.x() - wall_x) + reserve);
     const Vec2f dir(left ? -1.f : 1.f, 0.f);
     const float alpha = m_wipe_tower_rotation_angle * float(M_PI / 180.);
     const Vec2f shift = Vec2f(0.f, m_y_shift) + m_rib_offset;

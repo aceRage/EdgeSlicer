@@ -695,13 +695,12 @@ RunInStats check_run_ins(const PlannedTower &t)
             CAPTURE(tcr.print_z, tcr.new_tool, tcr.run_in_start.x(), tcr.run_in_start.y(), tcr.run_in_end.x(), tcr.run_in_end.y());
             // Without the scrape the head travels to the run-in start; the purge still starts where it did.
             CHECK((tcr.run_in_end - tcr.tool_change_start_pos).norm() < 1e-4f);
-            // Straight out across the side wall the purge starts at: at least 0.3 mm, never past the room the tower
-            // keeps free beside its wall (two nozzle widths, the scrape's reach, the brim: well under the 10 mm default
-            // run-in distance).
+            // Straight out across the side wall the purge starts at: at least 0.3 mm, at most the filament's run-in
+            // distance (10 mm by default), and never past the room the tower keeps free beyond its outer wall.
             CHECK(std::abs(tcr.run_in_start.y() - tcr.run_in_end.y()) < 1e-4f);
             const float dist = (tcr.run_in_start - tcr.run_in_end).norm();
             CHECK(dist >= 0.3f - 1e-4f);
-            CHECK(dist < 10.f);
+            CHECK(dist <= 10.f + 1e-4f);
             const bool left = tcr.run_in_end.x() < rib.x() + 0.5f * width;
             if (left)
                 CHECK(tcr.run_in_start.x() < tcr.run_in_end.x());
@@ -746,7 +745,7 @@ TEST_CASE("Tower entry run-in: after a nozzle change, on and off", "[ALMTower]")
         const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, NOZZLE_RUN_IN);
         const RunInStats s = check_run_ins(*t);
         REQUIRE(s.changes >= 8);
-        // Every change above the first layers whose start lies beside the straight side wall gets one.
+        // Every change above the first layer whose start has room on the bed gets one.
         CHECK(s.run_ins >= s.changes / 2);
     }
     SECTION("with Bambu's tower interface features on")
@@ -758,13 +757,19 @@ TEST_CASE("Tower entry run-in: after a nozzle change, on and off", "[ALMTower]")
     }
     SECTION("rib wall")
     {
-        // The run-in stays beside the straight part of the side wall (the corner ribs stand outside it), so a start in a
-        // corner of a shallow tower gets none; the merged-slab plate's tower is deep enough for starts beside it.
+        // A start in a corner runs in from outside the corner rib, along the line its wall gap is cut on.
+        const auto t = plan("0.4,0.4", 0.2, 12, 2, nullptr, with_run_in({ { "wipe_tower_wall_type", "rib" } }));
+        const RunInStats s = check_run_ins(*t);
+        REQUIRE(s.changes >= 8);
+        CHECK(s.run_ins >= s.changes / 2);
+    }
+    SECTION("rib wall, merged slabs")
+    {
         const std::vector<WipeTower::NozzleLadder> ladders{ { 0.04f, 0.14f, 1 }, { 0.16f, 0.56f, 4 } };
         const auto t = plan("0.2,0.8", 0.1, 25, 4, &ladders, with_run_in({ { "wipe_tower_wall_type", "rib" } }));
         const RunInStats s = check_run_ins(*t);
         REQUIRE(s.changes >= 8);
-        CHECK(s.run_ins >= 1);
+        CHECK(s.run_ins >= 6);
     }
     SECTION("merged slabs")
     {
