@@ -95,7 +95,7 @@ std::vector<TowerExtrusion> tower_extrusions(const std::vector<std::vector<WipeT
 }
 
 // A Bambu Lab-like two-nozzle printer, one filament per nozzle.
-PrintConfig two_nozzle_config(const char *diameters)
+PrintConfig two_nozzle_config(const char *diameters, const std::vector<std::pair<std::string, std::string>> &extra = {})
 {
     DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
     cfg.set_num_extruders(2);
@@ -110,6 +110,8 @@ PrintConfig two_nozzle_config(const char *diameters)
         { "wipe_tower_rotation_angle", "0" },
         { "filament_max_volumetric_speed", "20,20" },
     });
+    for (const auto &kv : extra)
+        cfg.set_deserialize_strict(kv.first, kv.second);
     PrintConfig config;
     config.apply(cfg, true);
     return config;
@@ -125,10 +127,11 @@ struct PlannedTower
 // `layers` layers of `base`. The fine filament 0 prints every layer, the coarse filament 1 every `band`-th one (layer 0, then
 // the band tops), as ToolOrdering lists a coarse nozzle on a mixed-diameter plate: a change to 1 on its layers, back to 0 on
 // the next one, no change in between.
-std::unique_ptr<PlannedTower> plan(const char *diameters, double base, int layers, int band, const std::vector<WipeTower::NozzleLadder> *ladders)
+std::unique_ptr<PlannedTower> plan(const char *diameters, double base, int layers, int band, const std::vector<WipeTower::NozzleLadder> *ladders,
+                                   const std::vector<std::pair<std::string, std::string>> &extra = {})
 {
     auto t    = std::make_unique<PlannedTower>();
-    t->config = two_nozzle_config(diameters);
+    t->config = two_nozzle_config(diameters, extra);
     t->tower  = std::make_unique<WipeTower>(t->config, 0, Vec3d::Zero(), 15.f, 0, float(base * layers));
     if (ladders != nullptr)
         t->tower->set_multi_diameter_print(float(base), *ladders);
@@ -555,4 +558,52 @@ TEST_CASE("ALM tower, direct: without merged slabs the purge start keeps layer %
             ++seen;
         }
     CHECK(seen >= 4);
+}
+
+TEST_CASE("ALM tower, direct: merged slabs - the left/right side scrape takes the wall the purge starts at", "[ALMTower]")
+{
+    // With the start turning per slab visit, the scrape's slot parity no longer matches the start's wall; a scrape on the
+    // other wall would send the nozzle across the tower top to the purge start.
+    const std::vector<WipeTower::NozzleLadder> ladders{ { 0.04f, 0.14f, 1 }, { 0.16f, 0.56f, 4 } };
+    const auto t = plan("0.2,0.8", 0.1, 41, 4, &ladders,
+                        { { "prime_tower_side_scrape", "1" }, { "prime_tower_side_scrape_face", "left_right" } });
+    REQUIRE(t->tower->merged_slabs_active());
+    const float width   = t->tower->width();
+    int         scrapes = 0;
+    std::set<bool> start_sides;
+    for (const auto &layer : t->result)
+        for (const WipeTower::ToolChangeResult &tcr : layer) {
+            if (tcr.combined_away || !tcr.side_scrape)
+                continue;
+            std::istringstream in(tcr.gcode);
+            double x = 0., scrape_x = 0.;
+            bool   in_scrape = false, have_scrape_x = false;
+            for (std::string l; std::getline(in, l);) {
+                if (l.find("; CP TOOLCHANGE SIDE SCRAPE") != std::string::npos) {
+                    in_scrape     = true;
+                    have_scrape_x = false;
+                }
+                if (l.rfind("G1 ", 0) == 0) {
+                    const size_t px = l.find(" X");
+                    if (px != std::string::npos) {
+                        x = std::stod(l.substr(px + 2));
+                        if (in_scrape && !have_scrape_x) {
+                            scrape_x      = x;
+                            have_scrape_x = true;
+                        }
+                    }
+                }
+                if (in_scrape && l.find("; CP TOOLCHANGE WIPE") != std::string::npos) {
+                    CAPTURE(tcr.print_z, tcr.new_tool, scrape_x, x);
+                    REQUIRE(have_scrape_x);
+                    CHECK(std::abs(scrape_x - x) < 0.5 * width);
+                    start_sides.insert(x > 0.5 * width);
+                    ++scrapes;
+                    in_scrape = false;
+                }
+            }
+        }
+    CHECK(scrapes >= 6);
+    // The starts still use both walls.
+    CHECK(start_sides.size() == 2);
 }

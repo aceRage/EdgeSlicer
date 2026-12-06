@@ -3380,7 +3380,12 @@ bool WipeTower::toolchange_side_scrape(WipeTowerWriter &writer, const Vec2f &ini
         return false;
 
     // Starts alternate between the two walls of the pair: positive@slot0, negative@slot0, positive@slot1, ...
-    const bool  positive_side = (slot % 2u) == 0u;
+    bool        positive_side = (slot % 2u) == 0u;
+    // Edge (R2-1): on merged slabs the purge start turns per slab visit (plan_entry_phases()), no longer in step with
+    // the slot parity; scrape the left/right wall the purge starts at, so the nozzle never crosses the tower top after
+    // the scrape. Without a planned phase: the slot parity, as in Bambu Studio.
+    if (across_is_x && m_cur_entry_phase >= 0)
+        positive_side = initial_position.x() > 0.5f * m_wipe_tower_width;
     const float outward       = positive_side ? 1.f : -1.f;
 
     const float y_shift   = writer.y_shift();
