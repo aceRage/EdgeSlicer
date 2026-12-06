@@ -59,7 +59,7 @@ const std::vector<std::string>& support_set_excluded_keys()
         "bridge_no_support", "max_bridge_length",
         // Brim fins (category "Support" so they sit next to Fins) are brim-side too: a support set leaves them alone.
         "brim_fins", "brim_fin_radius", "brim_fin_height", "brim_fin_gap", "brim_fin_web_gap",
-        "brim_fin_web_width", "brim_fin_corner_angle", "brim_fin_corner_radius", "brim_fin_count",
+        "brim_fin_web_width", "brim_fin_web_layout", "brim_fin_web_offset", "brim_fin_corner_angle", "brim_fin_corner_radius", "brim_fin_count",
     };
     return s_excluded;
 }

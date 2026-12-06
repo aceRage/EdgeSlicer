@@ -35,7 +35,7 @@ double BrimFinSettings::effective_top_radius() const
     // The body must reach past where a web starts on the top layer: a web starts half a line inside the body's inner
     // edge, which keeps the gap off the part, and the body needs a line or two of width there to be printed at all.
     const double need_across = gap + 2. * line_width + 0.1;
-    const double need        = web_layout == WebLayout::Flank && gap > EPSILON ? std::hypot(flank_offset, need_across) : need_across;
+    const double need        = has_flank_webs() && gap > EPSILON ? std::hypot(flank_offset, need_across) : need_across;
     return std::min(radius, std::max(top_radius, need));
 }
 
@@ -52,6 +52,12 @@ BrimFinSettings BrimFinSettings::from_config(const PrintObjectConfig &cfg, doubl
     s.corner_angle  = std::clamp(cfg.brim_fin_corner_angle.value, 0., 180.);
     s.corner_radius = std::clamp(cfg.brim_fin_corner_radius.value, 0., 10.);
     s.count         = std::max(0, cfg.brim_fin_count.value);
+    switch (cfg.brim_fin_web_layout.value) {
+    case bfwlSide: s.web_layout = WebLayout::Flank; break;
+    case bfwlBoth: s.web_layout = WebLayout::Both; break;
+    default:       s.web_layout = WebLayout::Bisector; break;
+    }
+    s.flank_offset  = std::clamp(cfg.brim_fin_web_offset.value, 0.5, 10.);
     return s;
 }
 
@@ -185,10 +191,11 @@ std::vector<BrimFinWeb> webs_for(const Corner &c, const BrimFinSettings &st)
     if (st.gap <= EPSILON)
         // The body touches the part: there is no gap to cross.
         return webs;
-    if (st.web_layout == WebLayout::Bisector)
-        webs.push_back({ c.apex, c.bisector });
-    else {
-        // Square to each side, flank_offset back from the apex along it.
+    if (st.has_tip_web())
+        // Into the apex along the bisector (Corner tip, Both).
+        webs.push_back({ c.apex, c.bisector, true });
+    if (st.has_flank_webs()) {
+        // Square to each side, flank_offset back from the apex along it (Side pair, Both).
         webs.push_back({ c.apex - c.in_dir * st.flank_offset, outward(c.in_dir) });
         webs.push_back({ c.apex + c.out_dir * st.flank_offset, outward(c.out_dir) });
     }
@@ -458,6 +465,81 @@ double anchor_depth(const ExPolygons *islands, const Vec2d &anchor, const Vec2d 
     return depth;
 }
 
+// A tip web's fin gap on its centre line: how far past the anchor the ray (started `back` behind it) runs in the part's
+// clearance `clip` before it first leaves it, mm (0 when it is never inside). At a corner the clearance is mitred, so
+// this is gap / sin(half the corner angle), up to 3 x gap at an acute corner, where the side webs see the gap itself.
+double tip_clearance(const ExPolygons &clip, const Vec2d &anchor, const Vec2d &dir, double back, double max)
+{
+    const double step = 0.01;
+    double       last = 0.;
+    bool         was  = false;
+    for (double s = -back; s <= max + EPSILON; s += step) {
+        const Vec2d p = anchor + dir * s;
+        const Point pt(scaled(p.x()), scaled(p.y()));
+        if (std::any_of(clip.begin(), clip.end(), [&pt](const ExPolygon &e) { return e.contains(pt); })) {
+            last = s;
+            was  = true;
+        } else if (was)
+            break;
+    }
+    return was ? std::max(0., last) : 0.;
+}
+
+// The band from t0 to t1 along a web's centre line, `half` to either side of it (fins::band, which is Fins.cpp's own).
+ExPolygon web_band(const fins::Fin &f, double t0, double t1, double half)
+{
+    const Vec2d p = f.perp();
+    Polygon     poly;
+    for (const Vec2d &v : { Vec2d(f.at(t0) - p * half), Vec2d(f.at(t1) - p * half), Vec2d(f.at(t1) + p * half),
+                            Vec2d(f.at(t0) + p * half) })
+        poly.points.emplace_back(scaled(v.x()), scaled(v.y()));
+    if (poly.is_clockwise())
+        poly.reverse();
+    return ExPolygon(std::move(poly));
+}
+
+bool web_t_range(const fins::Fin &f, const ExPolygons &expolys, double &tmin, double &tmax)
+{
+    tmin = std::numeric_limits<double>::max();
+    tmax = std::numeric_limits<double>::lowest();
+    for (const ExPolygon &e : expolys)
+        for (const Point &pt : e.contour.points) {
+            const double t = (unscaled(pt) - f.origin).dot(f.dir);
+            tmin = std::min(tmin, t);
+            tmax = std::max(tmax, t);
+        }
+    return tmin <= tmax;
+}
+
+// A tip web on a layer: fins::make_tine, but the body and the part are found on the web's centre line alone. A band a
+// bead wide meets the body's sides beside an acute corner's apex (they run down both sides of the wedge, gap / cos of
+// half the angle off the centre line), before the body on the centre line, and the tine would be refused or start
+// short of the body. `max_span` is the widest opening it crosses (the tip's clearance plus WEB_MAX_EXTRA_SPAN).
+bool make_tip_web(const fins::Fin &f, const fins::FinLayer &layer, const ExPolygons &section, double line_width, double tine_depth,
+                  double max_span, Polyline &path, ExPolygon &area)
+{
+    if (layer.islands == nullptr || layer.islands->empty())
+        return false;
+    const double     thin = 0.02;
+    const ExPolygons wall = intersection_ex(section, ExPolygons{ web_band(f, 0., f.reach, thin) });
+    double           wall_min, wall_max;
+    if (wall.empty() || ! web_t_range(f, wall, wall_min, wall_max))
+        return false;
+    const ExPolygons part = intersection_ex(*layer.islands, ExPolygons{ web_band(f, 0., wall_min, thin) });
+    double           part_min, part_max;
+    if (part.empty() || ! web_t_range(f, part, part_min, part_max))
+        return false;
+    const double span = wall_min - part_max;
+    if (span <= 0. || span > max_span)
+        return false;
+    const double t_fin  = std::min(wall_min + 0.5 * line_width, wall_max);
+    const double t_part = part_max - tine_depth;
+    const Vec2d  a = f.at(t_fin), b = f.at(t_part);
+    path = Polyline(Point(scaled(a.x()), scaled(a.y())), Point(scaled(b.x()), scaled(b.y())));
+    area = web_band(f, t_part - 0.5 * line_width, t_fin, 0.5 * line_width);
+    return true;
+}
+
 Polygon circle(const Vec2d &c, double r)
 {
     // Fine enough that the inscribed polygon loses under 10 um on a 6 mm disc.
@@ -520,17 +602,30 @@ std::vector<fins::FinSlice> brim_fin_slices(const std::vector<fins::FinLayer> &l
         ++nf;
     const double top_bottom = layers[nf - 1].print_z - layers[nf - 1].height;
     const double r_top      = st.effective_top_radius();
+    const std::vector<ExPolygons> clip = fins::part_clearance(layers, st.gap);
+    const double                  back = 1. + st.corner_radius;
     // A site's top radius also covers its own webs: the body reaches gap + 2 lines + 0.1 past each web's anchor. On a
     // square corner that is r_top already; on a narrow end (a hairpin corner) the anchors sit half the part's width off
-    // the apex, and without this the top layers would have no body to start the webs from.
-    const double        need_across = st.gap + 2. * w + 0.1;
-    std::vector<double> site_top(plan.sites.size(), r_top);
+    // the apex, and without this the top layers would have no body to start the webs from. A tip web's gap is the
+    // clearance on its centre line (tip_clearance), wider than the gap at a corner: the body reaches 2 lines + 0.1
+    // past that, and the web may cross it (tip_span, per site and web).
+    const double                     need_across = st.gap + 2. * w + 0.1;
+    std::vector<double>              site_top(plan.sites.size(), r_top);
+    std::vector<std::vector<double>> tip_span(plan.sites.size());
     if (st.gap > EPSILON)
-        for (size_t k = 0; k < plan.sites.size(); ++k)
-            for (const BrimFinWeb &web : plan.sites[k].webs) {
-                const double depth = anchor_depth(layers.front().islands, web.anchor, web.dir, 2. * plan.sites[k].radius);
+        for (size_t k = 0; k < plan.sites.size(); ++k) {
+            tip_span[k].assign(plan.sites[k].webs.size(), 0.);
+            for (size_t j = 0; j < plan.sites[k].webs.size(); ++j) {
+                const BrimFinWeb &web   = plan.sites[k].webs[j];
+                const double      depth = anchor_depth(layers.front().islands, web.anchor, web.dir, 2. * plan.sites[k].radius);
                 site_top[k] = std::max(site_top[k], (web.anchor + web.dir * (depth + need_across) - plan.sites[k].centre).norm());
+                if (web.tip) {
+                    const double tip = tip_clearance(clip.front(), web.anchor, web.dir, back, 2. * plan.sites[k].radius);
+                    site_top[k]      = std::max(site_top[k], (web.anchor + web.dir * (tip + 2. * w + 0.1) - plan.sites[k].centre).norm());
+                    tip_span[k][j]   = std::max(st.gap, tip) + WEB_MAX_EXTRA_SPAN;
+                }
             }
+        }
     auto radius_at = [&](const BrimFinSite &site, size_t i) {
         const double rt = std::min(site.radius, site_top[size_t(&site - plan.sites.data())]);
         const double zb = layers[i].print_z - layers[i].height;
@@ -544,7 +639,6 @@ std::vector<fins::FinSlice> brim_fin_slices(const std::vector<fins::FinLayer> &l
         filled0.emplace_back(e.contour);
     filled0 = union_ex(filled0);
 
-    const std::vector<ExPolygons> clip     = fins::part_clearance(layers, st.gap);
     const std::vector<ExPolygons> keep_out = fins::grown_obstacles(n, obstacles, w);
 
     // A web is a fin-style tine: from half a line inside the body, across the gap, to the part's outline on that layer
@@ -554,7 +648,6 @@ std::vector<fins::FinSlice> brim_fin_slices(const std::vector<fins::FinLayer> &l
     tine_st.gap        = st.gap;
     tine_st.tine_depth = st.web_gap > EPSILON ? -st.web_gap : st.web_penetration;
     const size_t beads = st.web_beads();
-    const double back  = 1. + st.corner_radius;
 
     for (const std::vector<size_t> &group : groups_of(plan.sites)) {
         if (throw_if_canceled)
@@ -598,7 +691,8 @@ std::vector<fins::FinSlice> brim_fin_slices(const std::vector<fins::FinLayer> &l
                 break;
             expolygons_append(out[i].body, sections[i]);
             for (size_t k : group)
-                for (const BrimFinWeb &web : plan.sites[k].webs) {
+                for (size_t wi = 0; wi < plan.sites[k].webs.size(); ++wi) {
+                    const BrimFinWeb &web      = plan.sites[k].webs[wi];
                     const double web_back = ray_start_back(layers[i].islands, web.anchor, web.dir, back);
                     for (size_t j = 0; j < beads; ++j) {
                         fins::Fin f;
@@ -610,7 +704,9 @@ std::vector<fins::FinSlice> brim_fin_slices(const std::vector<fins::FinLayer> &l
                         f.top_z          = std::numeric_limits<double>::max() / 4.;
                         Polyline  path;
                         ExPolygon area;
-                        if (! fins::make_tine(f, layers[i], sections[i], tine_st, path, area) ||
+                        const bool made = web.tip ? make_tip_web(f, layers[i], sections[i], w, tine_st.tine_depth, tip_span[k][wi], path, area) :
+                                                    fins::make_tine(f, layers[i], sections[i], tine_st, path, area);
+                        if (! made ||
                             (! keep_out[i].empty() && ! intersection_ex(ExPolygons{ area }, keep_out[i]).empty())) {
                             if (report != nullptr)
                                 ++report->webs_skipped;

@@ -180,7 +180,8 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"support_anchor_direction","",67},
                     // Brim fins (tests/design_brim_upgrades.md, BF-1).
                     {"brim_fins","",68},{"brim_fin_radius","",69},{"brim_fin_height","",70},{"brim_fin_gap","",71},{"brim_fin_web_gap","",72},
-                    {"brim_fin_web_width","",73},{"brim_fin_corner_angle","",74},{"brim_fin_corner_radius","",75},{"brim_fin_count","",76}
+                    {"brim_fin_web_width","",73},{"brim_fin_corner_angle","",74},{"brim_fin_corner_radius","",75},{"brim_fin_count","",76},
+                    {"brim_fin_web_layout","",77},{"brim_fin_web_offset","",78}
                             }},
     { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
                     }}
