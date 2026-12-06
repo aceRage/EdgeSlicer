@@ -1387,6 +1387,35 @@ std::string GCodeWriter::unlift()
     return gcode;
 }
 
+std::string GCodeWriter::unlift_and_unretract(double extra, double speed)
+{
+    if (m_lifted <= 0 || m_extruder == nullptr || this->config.use_firmware_retraction || FLAVOR_IS(gcfMakerWare))
+        return this->unlift() + this->unretract(extra, speed);
+    const double dz = m_lifted;
+    const double z  = m_pos(2) - m_lifted;
+    m_lifted        = 0;
+    m_to_lift       = 0.;
+    m_pos(2)        = z;
+    m_has_deferred_z = false;
+    const double dE = m_extruder->unretract(extra);
+
+    GCodeG1Formatter w;
+    w.emit_z(z);
+    if (!is_zero(dE))
+        w.emit_e(m_extruder->E());
+    this->seed_formatter_guard(w);
+    double f = this->z_travel_speed();
+    if (dE > 0.) {
+        const double e_speed = speed > 0. ? speed : m_extruder->deretract_speed();
+        if (e_speed > 0.)
+            f = std::min(f, e_speed * dz / dE);
+    }
+    w.emit_f(f * 60.);
+    w.emit_comment(GCodeWriter::full_gcode_comment, " ; restore layer Z, unretract while descending");
+    return w.string();
+}
+
+
 bool GCodeWriter::can_reach(const Vec2d &bed_point) const
 {
     const Polygon *area = this->active_printable_area();

@@ -595,6 +595,12 @@ enum BrimFinsMode {
     bfmOff, bfmAuto, bfmPainted
 };
 
+// Brim fins (BF-4): where a corner fin's webs join the part. Corner tip: one web into the corner's apex, along its
+// bisector. Side pair: two webs, each square to one side, brim_fin_web_offset back from the apex. Both: all three.
+enum BrimFinWebLayout {
+    bfwlCorner, bfwlSide, bfwlBoth
+};
+
 // Support anchors (SA-3): which tines are made. Vertical dots in the top Z gap, horizontal beads across the XY gap from
 // the support beside the part, or both. Painted points on a steep side ask for a horizontal tine whatever this says.
 enum SupportAnchorDirection {
@@ -1254,6 +1260,13 @@ enum TowerInterfaceTrigger {
     titMaterialFamilyChange,  // the material families differ (PLA and PLA-CF are one family)
 };
 
+// Edge (design_h2d_ooze_cooldown.md Rev 2): the tool changes wipe_tower_interface_run_in ("Run in from outside the
+// tower") acts on. trtInterface is the behaviour from before the option had a trigger of its own.
+enum TowerRunInTrigger {
+    trtInterface = 0,  // the tower interfaces (wipe_tower_interface_trigger); off while enable_tower_interface_features is on
+    trtNozzleChange,   // every change to another physical nozzle (Type 1 tower); also with enable_tower_interface_features
+};
+
 static std::string bed_type_to_gcode_string(const BedType type)
 {
     std::string type_str;
@@ -1379,6 +1392,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportFinWallCutouts)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorsMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimFinsMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimFinWebLayout)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportAnchorDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ReduceInfillRetractionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMetalStickiness)
@@ -1392,6 +1406,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AuthorizationType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SideScrapeFace)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TowerInterfaceTrigger)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TowerRunInTrigger)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FineDetailLevel)
 // Snapmaker: flow-variant
@@ -1944,7 +1959,7 @@ protected: \
         BOOST_PP_SEQ_FOR_EACH(PRINT_CONFIG_CLASS_ELEMENT_VISIT, _, PARAMETER_DEFINITION_SEQ))
 
 // Brim fins (Support/BrimFins.hpp), a class of its own: PrintObjectConfig is at MSVC's limit of macro nesting
-// (fatal error C1009 with these nine options in it). PrintObjectConfig derives from it, so the keys are still
+// (fatal error C1009 with these options in it). PrintObjectConfig derives from it, so the keys are still
 // PrintObjectConfig keys. Also the overflow for later PrintObjectConfig options.
 PRINT_CONFIG_CLASS_DEFINE(
     PrintObjectOverflowConfig,
@@ -1955,6 +1970,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              brim_fin_gap))
     ((ConfigOptionFloat,              brim_fin_web_gap))
     ((ConfigOptionFloat,              brim_fin_web_width))
+    ((ConfigOptionEnum<BrimFinWebLayout>, brim_fin_web_layout))
+    ((ConfigOptionFloat,              brim_fin_web_offset))
     ((ConfigOptionFloat,              brim_fin_corner_angle))
     ((ConfigOptionFloat,              brim_fin_corner_radius))
     ((ConfigOptionInt,                brim_fin_count))
@@ -3178,6 +3195,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_interface_run_in))
     ((ConfigOptionBool,               wipe_tower_interface_extra_prime))
     ((ConfigOptionEnum<TowerInterfaceTrigger>, wipe_tower_interface_trigger))
+    ((ConfigOptionEnum<TowerRunInTrigger>, wipe_tower_run_in_trigger))
     // Bambu Studio 2.9.1's switch for its tower interface features on contact layers: the Type 1 tower
     // (WipeTower) and change_filament_gcode (is_prime_tower_interface) read it. The options above stay
     // off on that tower while it is on; WipeTower2 ignores it.

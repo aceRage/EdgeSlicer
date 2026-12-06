@@ -1614,7 +1614,7 @@ WipeTower2::WipeTower2(const PrintConfig&                     config,
 
     m_bed_bottom_left = m_bed_shape == RectangularBed ? Vec2f(bed_points.front().x(), bed_points.front().y()) : Vec2f::Zero();
 
-    m_interface  = TowerInterface::Settings::from_config(config);
+    m_interface  = TowerInterface::Settings::from_config(config, true);
     m_shared_bed = TowerInterface::shared_printable_box(config);
 
     // Orca #15144.

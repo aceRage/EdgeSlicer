@@ -95,10 +95,13 @@ Synth block(double half = 20.)
     return synth(5., 0.2, [half](double) { return ExPolygons{ rect(-half, -half, half, half) }; });
 }
 
+// BF-1's and BF-2's cases were written for two flank webs per corner: since BF-4 that is the Side pair layout, no longer
+// the default (Corner tip), so they ask for it. The BF-4 cases below cover Corner tip and Both.
 brimfins::BrimFinSettings auto_settings()
 {
     brimfins::BrimFinSettings st;
-    st.mode = bfmAuto;
+    st.mode       = bfmAuto;
+    st.web_layout = brimfins::WebLayout::Flank;
     return st;
 }
 
@@ -738,7 +741,8 @@ namespace {
 brimfins::BrimFinSettings painted_settings()
 {
     brimfins::BrimFinSettings st;
-    st.mode = bfmPainted;
+    st.mode       = bfmPainted;
+    st.web_layout = brimfins::WebLayout::Flank;
     return st;
 }
 
@@ -1078,4 +1082,262 @@ TEST_CASE("Brim fins BF-2: the points and the Painted setting survive a 3MF save
     for (Preset *pr : presets)
         delete pr;
     boost::filesystem::remove(path);
+}
+
+// --- BF-4: the web layout (brim_fin_web_layout, brim_fin_web_offset) ----------------------------------------------
+
+namespace {
+
+brimfins::BrimFinSettings layout_settings(brimfins::WebLayout layout)
+{
+    brimfins::BrimFinSettings st;
+    st.mode       = bfmAuto;
+    st.web_layout = layout;
+    return st;
+}
+
+// An isosceles triangle with its sharp corner (apex angle `deg`) at (30, 0) pointing +x, 5 mm tall. Its base corners
+// turn by less, and get fins too.
+Synth wedge(double deg)
+{
+    const double h = 30. * std::tan(0.5 * deg * M_PI / 180.);
+    return synth(5., 0.2, [h](double) {
+        return ExPolygons{ ExPolygon(Polygon({ { scaled(0.), scaled(-h) }, { scaled(30.), scaled(0.) }, { scaled(0.), scaled(h) } })) };
+    });
+}
+
+// The tines on layer i whose part end is within `tol` of `p`.
+size_t tines_ending_near(const fins::FinSlice &slice, const Vec2d &p, double tol)
+{
+    return size_t(std::count_if(slice.tines.begin(), slice.tines.end(), [&](const Polyline &t) { return (unscaled(t.points.back()) - p).norm() < tol; }));
+}
+
+} // namespace
+
+TEST_CASE("Brim fins BF-4: the settings choose the web layout and the side webs' offset", "[SupportMaterial][BrimFins]")
+{
+    PrintObjectConfig cfg;
+    // The default is Corner tip, 1.5 mm.
+    CHECK(cfg.brim_fin_web_layout.value == bfwlCorner);
+    CHECK_THAT(cfg.brim_fin_web_offset.value, WithinAbs(1.5, 1e-9));
+    CHECK(brimfins::BrimFinSettings::from_config(cfg, 0.42).web_layout == brimfins::WebLayout::Bisector);
+    CHECK(brimfins::BrimFinSettings().web_layout == brimfins::WebLayout::Bisector);
+    cfg.brim_fin_web_layout.value = bfwlSide;
+    CHECK(brimfins::BrimFinSettings::from_config(cfg, 0.42).web_layout == brimfins::WebLayout::Flank);
+    cfg.brim_fin_web_layout.value = bfwlBoth;
+    CHECK(brimfins::BrimFinSettings::from_config(cfg, 0.42).web_layout == brimfins::WebLayout::Both);
+    cfg.brim_fin_web_offset.value = 3.;
+    CHECK_THAT(brimfins::BrimFinSettings::from_config(cfg, 0.42).flank_offset, WithinAbs(3., 1e-9));
+    cfg.brim_fin_web_offset.value = 0.;
+    CHECK_THAT(brimfins::BrimFinSettings::from_config(cfg, 0.42).flank_offset, WithinAbs(0.5, 1e-9));
+    // The keys parse.
+    DynamicPrintConfig d;
+    d.set_deserialize_strict({ { "brim_fin_web_layout", "both" }, { "brim_fin_web_offset", "2.5" } });
+    CHECK(d.opt_enum<BrimFinWebLayout>("brim_fin_web_layout") == bfwlBoth);
+    CHECK_THAT(d.opt_float("brim_fin_web_offset"), WithinAbs(2.5, 1e-9));
+}
+
+TEST_CASE("Brim fins BF-4: web count and place per layout on a block", "[SupportMaterial][BrimFins]")
+{
+    const Synth s = block();
+    SECTION("Corner tip: one web per fin, into the corner along its bisector, on every fin layer")
+    {
+        const brimfins::BrimFinSettings st = layout_settings(brimfins::WebLayout::Bisector);
+        const Sliced                    r  = slice_synth(s, st);
+        REQUIRE(r.plan.sites.size() == 4);
+        for (const brimfins::BrimFinSite &site : r.plan.sites) {
+            REQUIRE(site.webs.size() == 1);
+            CHECK(site.webs.front().tip);
+            CHECK_THAT((site.webs.front().anchor - site.centre).norm(), WithinAbs(0., 1e-6));
+            CHECK_THAT(site.webs.front().dir.dot(site.bisector), WithinAbs(1., 1e-9));
+        }
+        const size_t nf = fin_layer_count(r.slices);
+        REQUIRE(nf == 10);
+        for (size_t i = 0; i < nf; ++i) {
+            INFO("layer " << i);
+            REQUIRE(r.slices[i].tines.size() == 4);
+            for (const Polyline &t : r.slices[i].tines) {
+                CHECK(inside(r.slices[i].body, t.points.front()));
+                CHECK_THAT(nearest_corner_distance(unscaled(t.points.back())), WithinAbs(0., 0.02));
+                // Across the corner's gap on the bisector: gap / sin(45 degrees), and one line into the body.
+                CHECK(unscaled(t.length()) < st.gap * std::sqrt(2.) + st.line_width + 0.02);
+            }
+        }
+        CHECK(r.report.webs == 4 * nf);
+        CHECK(r.report.webs_skipped == 0);
+    }
+    SECTION("Side pair: two webs per fin, flank_offset from the corner (BF-1's layout)")
+    {
+        const brimfins::BrimFinSettings st = layout_settings(brimfins::WebLayout::Flank);
+        const Sliced                    r  = slice_synth(s, st);
+        const size_t                    nf = fin_layer_count(r.slices);
+        REQUIRE(nf == 10);
+        for (size_t i = 0; i < nf; ++i) {
+            REQUIRE(r.slices[i].tines.size() == 8);
+            for (const Polyline &t : r.slices[i].tines)
+                CHECK_THAT(nearest_corner_distance(unscaled(t.points.back())), WithinAbs(brimfins::FLANK_OFFSET, 0.02));
+        }
+        for (const brimfins::BrimFinSite &site : r.plan.sites)
+            for (const brimfins::BrimFinWeb &web : site.webs)
+                CHECK_FALSE(web.tip);
+        CHECK(r.report.webs_skipped == 0);
+    }
+    SECTION("Both: the tip web and the side pair")
+    {
+        const brimfins::BrimFinSettings st = layout_settings(brimfins::WebLayout::Both);
+        const Sliced                    r  = slice_synth(s, st);
+        const size_t                    nf = fin_layer_count(r.slices);
+        REQUIRE(nf == 10);
+        for (size_t i = 0; i < nf; ++i) {
+            INFO("layer " << i);
+            REQUIRE(r.slices[i].tines.size() == 12);
+            size_t at_tip = 0, at_side = 0;
+            for (const Polyline &t : r.slices[i].tines) {
+                const double d = nearest_corner_distance(unscaled(t.points.back()));
+                at_tip += d < 0.02;
+                at_side += std::abs(d - brimfins::FLANK_OFFSET) < 0.02;
+                CHECK(inside(r.slices[i].body, t.points.front()));
+            }
+            CHECK(at_tip == 4);
+            CHECK(at_side == 8);
+        }
+        CHECK(r.report.webs_skipped == 0);
+    }
+    SECTION("the offset moves the side webs, not the tip web")
+    {
+        for (const brimfins::WebLayout layout : { brimfins::WebLayout::Flank, brimfins::WebLayout::Both }) {
+            brimfins::BrimFinSettings st = layout_settings(layout);
+            st.flank_offset              = 3.;
+            const Sliced r               = slice_synth(s, st);
+            const size_t nf              = fin_layer_count(r.slices);
+            REQUIRE(nf == 10);
+            for (size_t i = 0; i < nf; ++i) {
+                size_t at_tip = 0, at_side = 0, at_old = 0;
+                for (const Polyline &t : r.slices[i].tines) {
+                    const double d = nearest_corner_distance(unscaled(t.points.back()));
+                    at_tip += d < 0.02;
+                    at_side += std::abs(d - 3.) < 0.02;
+                    at_old += std::abs(d - brimfins::FLANK_OFFSET) < 0.02;
+                }
+                CHECK(at_side == 8);
+                CHECK(at_old == 0);
+                CHECK(at_tip == (layout == brimfins::WebLayout::Both ? 4u : 0u));
+            }
+            CHECK(r.report.webs_skipped == 0);
+            // The top keeps a body for the moved webs to start in.
+            CHECK(st.effective_top_radius() > 3.);
+        }
+    }
+}
+
+TEST_CASE("Brim fins BF-4: a sharp corner's tip web reaches the part on every fin layer", "[SupportMaterial][BrimFins]")
+{
+    // The part's clearance is mitred: on a sharp corner's bisector the gap is gap / sin(half the angle), up to 3 x gap,
+    // and the body runs down both sides of the wedge to beside the apex. The tip web is measured on its centre line,
+    // so it is made, starts inside the body and ends on the apex (or web gap short of it).
+    for (const double deg : { 30., 40., 60., 90. })
+        for (const double gap : { 0.2, 0.5, 1.0 })
+            for (const double web_gap : { 0., 0.2 }) {
+                DYNAMIC_SECTION(deg << " degrees, gap " << gap << ", web gap " << web_gap)
+                {
+                    const Synth               s  = wedge(deg);
+                    brimfins::BrimFinSettings st = layout_settings(brimfins::WebLayout::Bisector);
+                    st.gap                       = gap;
+                    st.web_gap                   = web_gap;
+                    const Sliced r               = slice_synth(s, st);
+                    REQUIRE(r.plan.sites.size() == 3);
+                    CHECK(r.report.fins_standing == 3);
+                    CHECK(r.report.webs_skipped == 0);
+                    const Vec2d  apex(30., 0.);
+                    const size_t nf = fin_layer_count(r.slices);
+                    REQUIRE(nf == 10);
+                    for (size_t i = 0; i < nf; ++i) {
+                        INFO("layer " << i);
+                        REQUIRE(r.slices[i].tines.size() == 3);
+                        const auto it = std::find_if(r.slices[i].tines.begin(), r.slices[i].tines.end(),
+                                                     [&](const Polyline &t) { return (unscaled(t.points.back()) - apex).norm() < 0.5; });
+                        REQUIRE(it != r.slices[i].tines.end());
+                        CHECK(inside(r.slices[i].body, it->points.front()));
+                        const Vec2d end = unscaled(it->points.back());
+                        if (web_gap > 0.) {
+                            // Web gap short of the apex, outside the part, on the bisector.
+                            CHECK_FALSE(inside(s.islands[i], it->points.back()));
+                            CHECK_THAT((end - apex).norm(), WithinAbs(web_gap, 0.02));
+                        } else
+                            // Touching the part at its tip.
+                            CHECK_THAT((end - apex).norm(), WithinAbs(0., 0.02));
+                        CHECK(std::abs(end.y()) < 0.02);
+                        // It crosses the tip's gap, and no more than 3 x gap plus a line.
+                        CHECK(unscaled(it->length()) < 3. * gap + st.line_width + 0.02);
+                    }
+                }
+            }
+}
+
+TEST_CASE("Brim fins BF-4: the tip web at a hairpin end and a rounded corner", "[SupportMaterial][BrimFins]")
+{
+    SECTION("a 2 x 40 bar: the tip web runs out of the bar's end along its middle line")
+    {
+        const Synth s = synth(5., 0.2, [](double) { return ExPolygons{ rect(-1., -20., 1., 20.) }; });
+        for (const brimfins::WebLayout layout : { brimfins::WebLayout::Bisector, brimfins::WebLayout::Both }) {
+            const brimfins::BrimFinSettings st = layout_settings(layout);
+            const Sliced                    r  = slice_synth(s, st);
+            REQUIRE(r.plan.sites.size() == 2);
+            CHECK(r.report.fins_standing == 2);
+            CHECK(r.report.webs_skipped == 0);
+            const size_t nf = fin_layer_count(r.slices);
+            REQUIRE(nf == 10);
+            for (size_t i = 0; i < nf; ++i) {
+                INFO("layer " << i);
+                REQUIRE(r.slices[i].tines.size() == (layout == brimfins::WebLayout::Both ? 6u : 2u));
+                CHECK(tines_ending_near(r.slices[i], Vec2d(0., 20.), 0.02) == 1);
+                CHECK(tines_ending_near(r.slices[i], Vec2d(0., -20.), 0.02) == 1);
+                for (const Polyline &t : r.slices[i].tines)
+                    CHECK(inside(r.slices[i].body, t.points.front()));
+            }
+        }
+    }
+    SECTION("a corner rounded at 1.5 mm: the tip web ends on the rounding")
+    {
+        const Synth s = synth(5., 0.2, [](double) { return ExPolygons{ ExPolygon(rounded_square(20., 1.5, 12)) }; });
+        const brimfins::BrimFinSettings st = layout_settings(brimfins::WebLayout::Bisector);
+        const Sliced                    r  = slice_synth(s, st);
+        REQUIRE(r.plan.sites.size() == 4);
+        CHECK(r.report.webs_skipped == 0);
+        const size_t nf = fin_layer_count(r.slices);
+        REQUIRE(nf == 10);
+        for (size_t i = 0; i < nf; ++i) {
+            REQUIRE(r.slices[i].tines.size() == 4);
+            for (const Polyline &t : r.slices[i].tines) {
+                CHECK(inside(r.slices[i].body, t.points.front()));
+                CHECK_THAT(distance_to_contour(s.islands[i], t.points.back()), WithinAbs(0., 0.02));
+                CHECK(unscaled(t.length()) < st.gap + st.line_width + 0.02);
+            }
+        }
+    }
+}
+
+TEST_CASE("Brim fins BF-4: a Brim Ears point on a corner follows the layout, one on a side keeps its square web", "[SupportMaterial][BrimFins]")
+{
+    const Synth                               s   = block();
+    const std::vector<brimfins::BrimFinPoint> pts = { { Vec2d(20.3, 19.6), 5. }, { Vec2d(0., -20.), 5. } };
+    for (const brimfins::WebLayout layout : { brimfins::WebLayout::Bisector, brimfins::WebLayout::Flank, brimfins::WebLayout::Both }) {
+        brimfins::BrimFinSettings st = layout_settings(layout);
+        st.mode                      = bfmPainted;
+        const brimfins::BrimFinPlan plan = brimfins::plan_brim_fins_with_points(s.layers, st, pts);
+        REQUIRE(plan.sites.size() == 2);
+        const brimfins::BrimFinSite *corner = site_at(plan, Vec2d(20., 20.));
+        const brimfins::BrimFinSite *side   = site_at(plan, Vec2d(0., -20.));
+        REQUIRE(corner != nullptr);
+        REQUIRE(side != nullptr);
+        const size_t want = layout == brimfins::WebLayout::Bisector ? 1 : layout == brimfins::WebLayout::Flank ? 2 : 3;
+        CHECK(corner->webs.size() == want);
+        CHECK(size_t(std::count_if(corner->webs.begin(), corner->webs.end(), [](const brimfins::BrimFinWeb &w) { return w.tip; })) ==
+              (layout == brimfins::WebLayout::Flank ? 0u : 1u));
+        REQUIRE(side->webs.size() == 1);
+        CHECK_FALSE(side->webs.front().tip);
+        CHECK_THAT(side->webs.front().dir.y(), WithinAbs(-1., 1e-9));
+        const std::vector<fins::FinSlice> slices = brimfins::brim_fin_slices(s.layers, st, plan, nullptr, nullptr);
+        CHECK(slices.front().tines.size() == want + 1);
+    }
 }
