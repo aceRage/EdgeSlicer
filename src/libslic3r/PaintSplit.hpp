@@ -268,6 +268,33 @@ struct PaintSplitSkinParams
     // Badges and bands that do not go round are unaffected (their walls are Depth deep).
     double key_depth{ 0. };
 
+    // Membrane cap, option C spike (tests/design_paint_split_cutter_solid.md section 15; hidden harness only, off by
+    // default, never set by the app): Shell keeps R7h's walls and short barrier, and a capped loop's cap (stage 0, the
+    // real walls) is the membrane instead of R7h's fan or projected cap: a height field over the walls' feet (soap film
+    // plus the rest of the Key depth band, leaning by Taper), thickened towards the rest into a prism, its skirt running
+    // back along the walls. A loop the membrane cannot cap (its feet project simply onto no plane, or the selection lies
+    // on both sides of it) keeps R7h's cap. The environment variable EDGESLICER_PS_MEMBRANE_CAP=1 turns it on in a test
+    // copy (read once).
+    struct MembraneCap
+    {
+        bool        on{ false };
+        bool        key_walls{ false };   // Key depth > 0: false = Depth-deep walls, the membrane carries the rest of the band;
+                                          // true = R7h's Key-deep walls and a flat membrane
+        double      skirt{ 1.0 };         // mm outside the feet, along the walls (at most 0.7 x the walls' median reach)
+        double      thick{ 0.8 };         // the prism, towards the rest (mm)
+        double      grid{ 0.5 }, grid_fine{ 0.25 }, fine_band{ 1.0 };
+        double      smin{ 0.3 };          // the band-to-top crease rounding (mm)
+        double      eps{ 0.05 };          // the skirt's top this far on the rest's side of the walls' continuation (mm)
+        double      past{ 0.1 };          // the walls' blades past their feet under a membrane cap (R7h: 0.3, 0.6 with Key)
+        int         taubin{ 60 };         // feet that project simply onto no plane: Taubin passes on the cap's rim (6, 20, 60
+                                          // up to this; 0 = never), the rim held within 0.8 x the skirt of the feet
+        bool        smooth_len{ false };  // the walls' lengths min-held over 2 mm and smoothed (key_len's recipe) first
+        bool        key_fallback{ false };// allow R7h's Key depth fallback (redo at Key depth 0) on membrane loops
+        double      one_side_max{ 0.02 }; // a cap with more of the nearby selection on the rest's side than this takes R7h's
+        std::string dump;                 // a path prefix: feet, caps and blades as OBJ (hidden harness)
+    };
+    MembraneCap membrane;
+
     // R7: the style.
     PaintSplitStyle style{ PaintSplitStyle::NearestSkin };
 };
@@ -309,6 +336,12 @@ struct PaintSplitClaimStats
     size_t              shell_real_joins{ 0 };
     size_t              shell_fill_joins{ 0 };
     bool                shell_key_fallback{ false };
+    // Membrane cap spike (PaintSplitSkinParams::membrane): capped loops given the membrane, capped loops that kept R7h's
+    // cap, the seconds the membranes took, and one line per capped loop (plane, smoothing, one-side test, rim in material).
+    size_t              membrane_caps{ 0 };
+    size_t              membrane_refused{ 0 };
+    double              membrane_s{ 0. };
+    std::string         membrane_log;
 };
 
 struct PaintSplitClaim

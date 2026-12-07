@@ -26,6 +26,8 @@
 
 #include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
+#include <Eigen/Sparse>
+#include <Eigen/SparseCholesky>
 
 #include <tbb/blocked_range.h>
 #include <tbb/enumerable_thread_specific.h>
@@ -39,7 +41,11 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <limits>
+#include <sstream>
+#include <string>
 #include <numeric>
 #include <stdexcept>
 #include <memory>
@@ -1747,6 +1753,559 @@ bool ps_cap_roof(const Polygon& poly, const std::vector<Vec3d>& feet, const Tria
     return true;
 }
 
+// ----------------------------------------------------------------------------------------- membrane cap (option C spike)
+// tests/design_paint_split_cutter_solid.md section 15, PaintSplitSkinParams::membrane. The P0 membrane (section 3.2) built
+// on R7h's walls' feet instead of on the paint line: the walls part the limb and leave the skin as R7h's do; the membrane
+// only closes them. A graph over the feet's plane, so the prism cannot cross itself.
+
+bool ps_membrane_env()
+{
+    static const bool on = [] {
+        const char* v = std::getenv("EDGESLICER_PS_MEMBRANE_CAP");
+        return v != nullptr && *v != 0 && *v != '0';
+    }();
+    return on;
+}
+
+void ps_dump_obj(const std::string& path, const indexed_triangle_set& its)
+{
+    std::ofstream f(path);
+    for (const Vec3f& v : its.vertices)
+        f << "v " << v.x() << " " << v.y() << " " << v.z() << "\n";
+    for (const Vec3i32& t : its.indices)
+        f << "f " << t[0] + 1 << " " << t[1] + 1 << " " << t[2] + 1 << "\n";
+}
+
+void ps_dump_line(const std::string& path, const std::vector<Vec3d>& pts)
+{
+    std::ofstream f(path);
+    for (const Vec3d& p : pts)
+        f << "v " << p.x() << " " << p.y() << " " << p.z() << "\n";
+    f << "l";
+    for (size_t i = 0; i <= pts.size(); ++i)
+        f << " " << (i % pts.size()) + 1;
+    f << "\n";
+}
+
+struct PsMemCap
+{
+    bool                 ok{ false };
+    indexed_triangle_set mesh;
+    std::vector<Vec3d>   rim_mid;        // the prism's outer contour at mid-thickness (rim in material)
+    std::vector<Vec3d>   rim;            // the cap's rim (the feet, smoothed when they had to be)
+    std::string          note;
+    double               wrong{ 0. }, tested{ 0. }; // one-side test: selected skin on the rest's side of the cap / tested (mm2)
+    int                  taubin{ 0 };    // passes the rim needed (0: the feet as they are)
+    size_t               raw_cross{ 0 }; // the raw feet's self-crossings on their best-fit plane
+    double               rim_dev{ 0. };  // the rim's largest move off the feet (mm)
+    double               skirt{ 0. };
+    double               secs{ 0. };
+};
+
+double ps_mem_cross(const Vec2d& a, const Vec2d& b) { return a.x() * b.y() - a.y() * b.x(); }
+
+// Self-crossings of a closed 2D polygon (non-adjacent segments), bucketed.
+size_t ps_mem_crossings(const std::vector<Vec2d>& g)
+{
+    const size_t n = g.size();
+    if (n < 4)
+        return 0;
+    double lmax = 0.;
+    for (size_t i = 0; i < n; ++i)
+        lmax = std::max(lmax, (g[(i + 1) % n] - g[i]).norm());
+    const double cell = std::max(lmax, 0.5);
+    std::unordered_map<int64_t, std::vector<size_t>> buckets;
+    auto key = [](int i, int j) { return int64_t(i + 1000000) * 2000003 + int64_t(j + 1000000); };
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2d &a = g[i], &b = g[(i + 1) % n];
+        for (int x = int(std::floor(std::min(a.x(), b.x()) / cell)); x <= int(std::floor(std::max(a.x(), b.x()) / cell)); ++x)
+            for (int y = int(std::floor(std::min(a.y(), b.y()) / cell)); y <= int(std::floor(std::max(a.y(), b.y()) / cell)); ++y)
+                buckets[key(x, y)].push_back(i);
+    }
+    auto seg_cross = [](const Vec2d& a, const Vec2d& b, const Vec2d& c, const Vec2d& d) {
+        const double d1 = ps_mem_cross(b - a, c - a), d2 = ps_mem_cross(b - a, d - a), d3 = ps_mem_cross(d - c, a - c), d4 = ps_mem_cross(d - c, b - c);
+        // Touching counts too: the triangulation wants a strictly simple polygon.
+        if (d1 * d2 > 0. || d3 * d4 > 0.)
+            return false;
+        if (d1 == 0. && d2 == 0.) // collinear: overlapping boxes
+            return std::max(a.x(), b.x()) >= std::min(c.x(), d.x()) && std::max(c.x(), d.x()) >= std::min(a.x(), b.x()) &&
+                   std::max(a.y(), b.y()) >= std::min(c.y(), d.y()) && std::max(c.y(), d.y()) >= std::min(a.y(), b.y());
+        return true;
+    };
+    std::vector<std::pair<size_t, size_t>> hits;
+    for (const auto& [k, segs] : buckets)
+        for (size_t x = 0; x < segs.size(); ++x)
+            for (size_t y = x + 1; y < segs.size(); ++y) {
+                const size_t i = std::min(segs[x], segs[y]), j = std::max(segs[x], segs[y]);
+                if (i == j || j == i + 1 || (i == 0 && j == n - 1))
+                    continue;
+                if (seg_cross(g[i], g[(i + 1) % n], g[j], g[(j + 1) % n]))
+                    hits.emplace_back(i, j);
+            }
+    std::sort(hits.begin(), hits.end());
+    return size_t(std::unique(hits.begin(), hits.end()) - hits.begin());
+}
+
+// 2D distance from q to the closed polygon g; the nearest point's segment and parameter.
+double ps_mem_dist(const Vec2d& q, const std::vector<Vec2d>& g, size_t* seg, double* tpar)
+{
+    double       best = std::numeric_limits<double>::max(), tb = 0.;
+    size_t       sb   = 0;
+    const size_t n    = g.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2d& a  = g[i];
+        const Vec2d  ab = g[(i + 1) % n] - a;
+        const double l2 = ab.squaredNorm();
+        const double t  = l2 > 0. ? std::clamp((q - a).dot(ab) / l2, 0., 1.) : 0.;
+        const double d  = (q - (a + t * ab)).squaredNorm();
+        if (d < best)
+            best = d, sb = i, tb = t;
+    }
+    if (seg != nullptr)
+        *seg = sb;
+    if (tpar != nullptr)
+        *tpar = tb;
+    return std::sqrt(best);
+}
+
+bool ps_mem_inside(const Vec2d& q, const std::vector<Vec2d>& g)
+{
+    bool         in = false;
+    const size_t n  = g.size();
+    for (size_t i = 0, j = n - 1; i < n; j = i++)
+        if ((g[i].y() > q.y()) != (g[j].y() > q.y()) && q.x() < (g[j].x() - g[i].x()) * (q.y() - g[i].y()) / (g[j].y() - g[i].y()) + g[i].x())
+            in = !in;
+    return in;
+}
+
+double ps_mem_smin(double a, double b, double k)
+{
+    if (k <= 0.)
+        return std::min(a, b);
+    const double h = std::max(k - std::abs(a - b), 0.) / k;
+    return std::min(a, b) - h * h * k * 0.25;
+}
+
+Triangulation::Indices ps_mem_cdt(const Points& pts, const std::vector<std::vector<uint32_t>>& rings)
+{
+    Triangulation::HalfEdges he;
+    for (const std::vector<uint32_t>& r : rings)
+        for (size_t i = 0; i < r.size(); ++i)
+            he.emplace_back(r[i], r[(i + 1) % r.size()]);
+    std::sort(he.begin(), he.end());
+    he.erase(std::unique(he.begin(), he.end()), he.end());
+    return Triangulation::triangulate(pts, he);
+}
+
+// The membrane cap of one capped loop: `toward_rest` = the sum of the walls' m (R7h's `up`), `axis` = the direction most
+// across the square rulings, s = +1 In / -1 Out, key = Key depth (0 = Full). `line` = the paint line ribbon, `S` = the
+// selected skin, `excl` = the one-side test skips skin this near the paint line (the walls' band).
+PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const Vec3d& axis, double tan_t, double s, double key,
+                         const PaintSplitSkinParams::MembraneCap& mc, const AABBMesh& part, const AABBMesh& line,
+                         const indexed_triangle_set& S, double excl)
+{
+    PsMemCap   out;
+    const auto t0   = PsClock::now();
+    auto       done = [&out, &t0](const std::string& why) {
+        out.ok   = false;
+        out.note = why;
+        out.secs = ps_secs_since(t0);
+        return out;
+    };
+    const size_t n = wl.b.size();
+    if (n < 4)
+        return done("too few samples");
+    // ---- The feet, resampled at 0.5 mm along themselves (carrying the paint line point of each).
+    std::vector<Vec3d>  F0(n);
+    std::vector<double> sl(n + 1, 0.);
+    for (size_t i = 0; i < n; ++i)
+        F0[i] = wl.b[i] + wl.len[i] * wl.d[i];
+    for (size_t i = 0; i < n; ++i)
+        sl[i + 1] = sl[i] + (F0[(i + 1) % n] - F0[i]).norm();
+    const double L = sl[n];
+    if (!(L > 2.))
+        return done("the feet collapse");
+    const size_t       m = std::max<size_t>(12, size_t(std::round(L / 0.5)));
+    std::vector<Vec3d> F(m), Bp(m);
+    {
+        size_t j = 0;
+        for (size_t k = 0; k < m; ++k) {
+            const double t = L * double(k) / double(m);
+            while (j + 1 < n && sl[j + 1] < t)
+                ++j;
+            const double seg = sl[j + 1] - sl[j];
+            const double a   = seg > 0. ? (t - sl[j]) / seg : 0.;
+            F[k]             = F0[j] + a * (F0[(j + 1) % n] - F0[j]);
+            Bp[k]            = wl.b[j] + a * (wl.b[(j + 1) % n] - wl.b[j]);
+        }
+    }
+    // ---- A plane the rim projects simply onto: the best fit, the loop's axis, the other two principal planes.
+    Vec3d               c = Vec3d::Zero(), nn = Vec3d::UnitZ(), u = Vec3d::UnitX(), w = Vec3d::UnitY();
+    std::vector<Vec2d>  G;
+    std::vector<double> Z;
+    std::string         plane;
+    auto try_planes = [&](const std::vector<Vec3d>& P, bool record) {
+        Vec3d cen = Vec3d::Zero();
+        for (const Vec3d& p : P)
+            cen += p;
+        cen /= double(P.size());
+        Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+        for (const Vec3d& p : P)
+            cov += (p - cen) * (p - cen).transpose();
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(cov);
+        const std::pair<const char*, Vec3d> cands[4] = { { "pca", es.eigenvectors().col(0) }, { "axis", axis },
+                                                          { "pca1", es.eigenvectors().col(1) }, { "pca2", es.eigenvectors().col(2) } };
+        for (int k = 0; k < 4; ++k) {
+            Vec3d nk = cands[k].second;
+            if (nk.squaredNorm() < 1e-12)
+                continue;
+            nk.normalize();
+            if (nk.dot(toward_rest) > 0.)
+                nk = -nk; // into the piece
+            const Vec3d         uk = (std::abs(nk.x()) < 0.9 ? Vec3d::UnitX() : Vec3d::UnitY()).cross(nk).normalized();
+            const Vec3d         wk = nk.cross(uk);
+            std::vector<Vec2d>  g;
+            std::vector<double> z;
+            for (const Vec3d& p : P) {
+                const Vec3d d = p - cen;
+                g.emplace_back(d.dot(uk), d.dot(wk));
+                z.push_back(d.dot(nk));
+            }
+            const size_t x = ps_mem_crossings(g);
+            if (record && k == 0)
+                out.raw_cross = x;
+            double a = 0.;
+            for (size_t i = 0; i < g.size(); ++i)
+                a += ps_mem_cross(g[i], g[(i + 1) % g.size()]);
+            if (x == 0 && std::abs(a) > 1e-6) {
+                c = cen, nn = nk, u = uk, w = wk, G = std::move(g), Z = std::move(z), plane = cands[k].first;
+                return true;
+            }
+        }
+        return false;
+    };
+    std::vector<Vec3d> R = F;
+    bool               found = try_planes(F, true);
+    if (!found && mc.taubin > 0) {
+        // Only when needed: the feet zigzag where the rulings' lengths step. The rim is smoothed, the walls are not; the
+        // skirt is widened to reach back over the move.
+        std::vector<Vec3d> P = F, Q(m);
+        int                passes = 0;
+        for (int target : { 6, 20, 60 }) {
+            target = std::min(target, mc.taubin);
+            for (; passes < target; ++passes)
+                for (const double f : { 0.5, -0.53 }) {
+                    for (size_t i = 0; i < m; ++i)
+                        Q[i] = P[i] + f * (0.5 * (P[(i + m - 1) % m] + P[(i + 1) % m]) - P[i]);
+                    P.swap(Q);
+                }
+            for (size_t i = 0; i < m; ++i) {
+                const Vec3d d = P[i] - F[i];
+                if (d.norm() > 0.8 * mc.skirt)
+                    P[i] = F[i] + d.normalized() * 0.8 * mc.skirt;
+            }
+            if (try_planes(P, false)) {
+                found      = true;
+                R          = P;
+                out.taubin = passes;
+                break;
+            }
+            if (target >= mc.taubin)
+                break;
+        }
+    }
+    if (!found)
+        return done("the feet project simply onto no plane (" + std::to_string(out.raw_cross) + " crossing(s) on the best fit)");
+    {
+        double a = 0.;
+        for (size_t i = 0; i < m; ++i)
+            a += ps_mem_cross(G[i], G[(i + 1) % m]);
+        if (a < 0.) {
+            std::reverse(G.begin(), G.end());
+            std::reverse(Z.begin(), Z.end());
+            std::reverse(R.begin(), R.end());
+            std::reverse(Bp.begin(), Bp.end());
+            std::reverse(F.begin(), F.end());
+        }
+    }
+    out.rim = R;
+    // The walls' reach in the plane (paint line to feet), per rim point; the rim's move off the feet.
+    std::vector<double> reach(m);
+    for (size_t i = 0; i < m; ++i) {
+        Vec3d d = R[i] - Bp[i];
+        d -= d.dot(nn) * nn;
+        reach[i] = d.norm();
+        Vec3d e  = R[i] - F[i];
+        out.rim_dev = std::max(out.rim_dev, e.norm());
+    }
+    std::vector<double> rs = reach;
+    std::nth_element(rs.begin(), rs.begin() + rs.size() / 2, rs.end());
+    const double E = std::max(std::min(mc.skirt, 0.7 * rs[rs.size() / 2]), std::min(out.rim_dev + 0.2, mc.skirt));
+    out.skirt      = E;
+    if (!(E > 0.05))
+        return done("no room for a skirt");
+    // ---- Vertices: G (0..m-1), inner points, the skirt's outer contour O, skirt points.
+    std::vector<Vec2d> V(G.begin(), G.end());
+    BoundingBoxf       bb;
+    for (const Vec2d& q : G)
+        bb.merge(q);
+    const double tol = 0.45 * mc.grid_fine;
+    for (const bool fine : { true, false }) {
+        const double hh = fine ? mc.grid_fine : mc.grid;
+        if (!(hh > 0.01))
+            continue;
+        if (int64_t((bb.max.x() - bb.min.x()) / hh + 2) * int64_t((bb.max.y() - bb.min.y()) / hh + 2) > 4000000)
+            return done("the cap is too large for its grid");
+        for (double x = std::floor(bb.min.x() / hh) * hh; x <= bb.max.x(); x += hh)
+            for (double y = std::floor(bb.min.y() / hh) * hh; y <= bb.max.y(); y += hh) {
+                const Vec2d q(x, y);
+                if (!ps_mem_inside(q, G))
+                    continue;
+                const double d = ps_mem_dist(q, G, nullptr, nullptr);
+                if (fine ? (d < tol || d > mc.fine_band) : d <= mc.fine_band)
+                    continue;
+                V.push_back(q);
+            }
+    }
+    const size_t n_in = V.size();
+    Polygon      gpoly;
+    for (const Vec2d& q : G)
+        gpoly.points.emplace_back(coord_t(scale_(q.x())), coord_t(scale_(q.y())));
+    const Polygons outs = offset(gpoly, float(scale_(E)), ClipperLib::jtRound, scale_(0.02));
+    if (outs.empty())
+        return done("the skirt's offset failed");
+    const Polygon* outer = &outs.front();
+    for (const Polygon& o : outs)
+        if (std::abs(o.area()) > std::abs(outer->area()))
+            outer = &o;
+    std::vector<Vec2d> O;
+    for (const Point& p : outer->points)
+        O.emplace_back(unscale<double>(p.x()), unscale<double>(p.y()));
+    {
+        double a = 0.;
+        for (size_t i = 0; i < O.size(); ++i)
+            a += ps_mem_cross(O[i], O[(i + 1) % O.size()]);
+        if (a < 0.)
+            std::reverse(O.begin(), O.end());
+    }
+    const size_t o0 = V.size();
+    for (const Vec2d& q : O)
+        V.push_back(q);
+    const size_t s0 = V.size();
+    {
+        BoundingBoxf ob;
+        for (const Vec2d& q : O)
+            ob.merge(q);
+        const double hh = mc.grid_fine;
+        for (double x = std::floor(ob.min.x() / hh) * hh; x <= ob.max.x(); x += hh)
+            for (double y = std::floor(ob.min.y() / hh) * hh; y <= ob.max.y(); y += hh) {
+                const Vec2d q(x, y);
+                if (ps_mem_inside(q, G) || !ps_mem_inside(q, O))
+                    continue;
+                if (ps_mem_dist(q, G, nullptr, nullptr) < tol || ps_mem_dist(q, O, nullptr, nullptr) < tol)
+                    continue;
+                V.push_back(q);
+            }
+    }
+    // ---- Triangulations: inside G, and the ring between O and G (G a hole), sharing G's vertices.
+    auto to_pts = [](const std::vector<Vec2d>& v, const std::vector<size_t>& ids) {
+        Points pts;
+        for (size_t i : ids)
+            pts.emplace_back(coord_t(scale_(v[i].x())), coord_t(scale_(v[i].y())));
+        return pts;
+    };
+    std::vector<Vec3i32> tris;
+    {
+        std::vector<size_t> ids(n_in);
+        std::iota(ids.begin(), ids.end(), size_t(0));
+        std::vector<uint32_t> rim(m);
+        std::iota(rim.begin(), rim.end(), uint32_t(0));
+        for (const Vec3i32& f : ps_mem_cdt(to_pts(V, ids), { rim }))
+            tris.emplace_back(f[0], f[1], f[2]);
+    }
+    const size_t n_inner_tris = tris.size();
+    {
+        std::vector<size_t> ids;
+        for (size_t i = o0; i < V.size(); ++i)
+            ids.push_back(i);
+        for (size_t i = 0; i < m; ++i)
+            ids.push_back(i);
+        const size_t          nO = s0 - o0, nS = V.size() - s0;
+        std::vector<uint32_t> contour, hole;
+        for (size_t i = 0; i < nO; ++i)
+            contour.push_back(uint32_t(i));
+        for (size_t i = 0; i < m; ++i)
+            hole.push_back(uint32_t(nO + nS + (m - 1 - i)));
+        for (const Vec3i32& f : ps_mem_cdt(to_pts(V, ids), { contour, hole }))
+            tris.emplace_back(int(ids[size_t(f[0])]), int(ids[size_t(f[1])]), int(ids[size_t(f[2])]));
+    }
+    if (n_inner_tris == 0 || tris.size() == n_inner_tris)
+        return done("the triangulation failed");
+    for (Vec3i32& f : tris)
+        if (ps_mem_cross(V[size_t(f[1])] - V[size_t(f[0])], V[size_t(f[2])] - V[size_t(f[0])]) < 0.)
+            std::swap(f[1], f[2]);
+    const size_t nv = V.size();
+    // ---- The soap film b over G (cotangent Laplacian, the rim fixed at Z).
+    std::vector<double> b(nv, 0.);
+    for (size_t i = 0; i < m; ++i)
+        b[i] = Z[i];
+    if (n_in > m) {
+        const size_t                        nu = n_in - m;
+        std::vector<Eigen::Triplet<double>> trip;
+        Eigen::VectorXd                     rhs = Eigen::VectorXd::Zero(Eigen::Index(nu));
+        std::vector<double>                 diag(nu, 1e-9);
+        for (size_t f = 0; f < n_inner_tris; ++f) {
+            const Vec3i32& t = tris[f];
+            for (int k = 0; k < 3; ++k) {
+                const size_t a = size_t(t[k]), i = size_t(t[(k + 1) % 3]), j = size_t(t[(k + 2) % 3]);
+                const Vec2d  e1 = V[i] - V[a], e2 = V[j] - V[a];
+                const double cr = std::abs(ps_mem_cross(e1, e2));
+                const double wt = std::max(1e-6, 0.5 * e1.dot(e2) / std::max(cr, 1e-12));
+                for (const auto& [x, y] : { std::make_pair(i, j), std::make_pair(j, i) }) {
+                    if (x < m)
+                        continue;
+                    diag[x - m] += wt;
+                    if (y < m)
+                        rhs(Eigen::Index(x - m)) += wt * Z[y];
+                    else
+                        trip.emplace_back(Eigen::Index(x - m), Eigen::Index(y - m), -wt);
+                }
+            }
+        }
+        for (size_t i = 0; i < nu; ++i)
+            trip.emplace_back(Eigen::Index(i), Eigen::Index(i), diag[i]);
+        Eigen::SparseMatrix<double> A{ Eigen::Index(nu), Eigen::Index(nu) };
+        A.setFromTriplets(trip.begin(), trip.end());
+        Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver(A);
+        const Eigen::VectorXd x = solver.solve(rhs);
+        if (solver.info() != Eigen::Success)
+            return done("the soap film's solve failed");
+        for (size_t i = 0; i < nu; ++i)
+            b[m + i] = x(Eigen::Index(i));
+    }
+    // ---- Heights: the rest of the band (Key depth less the walls' reach) leaning by Taper, then flat; the skirt along the
+    // walls' continuation, eps on the rest's side.
+    std::vector<double> h(nv, 0.);
+    for (size_t i = 0; i < nv; ++i) {
+        size_t sg = 0;
+        double tp = 0.;
+        if (i < m) {
+            h[i] = Z[i];
+        } else if (i < n_in) {
+            const double rho = ps_mem_dist(V[i], G, &sg, &tp);
+            const double rn  = reach[sg] + tp * (reach[(sg + 1) % m] - reach[sg]);
+            const double kp  = key > 0. ? std::max(0., ps_mem_smin(rho + rn, key, mc.smin) - std::min(rn, key)) : rho;
+            double       hk  = tan_t * kp;
+            if (hk > 0.) {
+                // Not through the far side of the part (R7h's roof rule): at most half way to the skin along the lean.
+                const Vec3d base = c + u * V[i].x() + w * V[i].y() + nn * b[i];
+                const auto  hit  = part.query_ray_hit(base, s * nn);
+                if (hit.is_hit())
+                    hk = std::min(hk, 0.5 * hit.distance());
+            }
+            h[i] = b[i] + s * hk;
+        } else {
+            const double dd = ps_mem_dist(V[i], G, &sg, &tp);
+            const double zr = Z[sg] + tp * (Z[(sg + 1) % m] - Z[sg]);
+            h[i]            = zr - s * tan_t * dd - mc.eps;
+        }
+    }
+    // ---- One side: the selected skin over or under the cap (away from the walls' band) lies on the piece's side of it.
+    {
+        // Point location by a 2 mm grid of the triangles' boxes.
+        const double                                    cell = 2.;
+        std::unordered_map<int64_t, std::vector<size_t>> tg;
+        auto gk = [](int i, int j) { return int64_t(i + 1000000) * 2000003 + int64_t(j + 1000000); };
+        for (size_t f = 0; f < tris.size(); ++f) {
+            BoundingBoxf tb;
+            for (int k = 0; k < 3; ++k)
+                tb.merge(V[size_t(tris[f][k])]);
+            for (int x = int(std::floor(tb.min.x() / cell)); x <= int(std::floor(tb.max.x() / cell)); ++x)
+                for (int y = int(std::floor(tb.min.y() / cell)); y <= int(std::floor(tb.max.y() / cell)); ++y)
+                    tg[gk(x, y)].push_back(f);
+        }
+        double area_g = 0.;
+        for (size_t i = 0; i < m; ++i)
+            area_g += 0.5 * ps_mem_cross(G[i], G[(i + 1) % m]);
+        const double zlim = std::max(5., 0.5 * std::sqrt(std::abs(area_g)));
+        for (const Vec3i32& t : S.indices) {
+            const Vec3d  p0 = S.vertices[t[0]].cast<double>(), p1 = S.vertices[t[1]].cast<double>(), p2 = S.vertices[t[2]].cast<double>();
+            const Vec3d  g  = (p0 + p1 + p2) / 3.;
+            const double a  = 0.5 * (p1 - p0).cross(p2 - p0).norm();
+            const Vec3d  d  = g - c;
+            const Vec2d  q(d.dot(u), d.dot(w));
+            const double z  = d.dot(nn);
+            auto         it = tg.find(gk(int(std::floor(q.x() / cell)), int(std::floor(q.y() / cell))));
+            if (it == tg.end())
+                continue;
+            double hq    = 0.;
+            bool   found_t = false;
+            for (size_t f : it->second) {
+                const Vec2d& A = V[size_t(tris[f][0])];
+                const Vec2d& B = V[size_t(tris[f][1])];
+                const Vec2d& C = V[size_t(tris[f][2])];
+                const double den = ps_mem_cross(B - A, C - A);
+                if (std::abs(den) < 1e-14)
+                    continue;
+                const double l1 = ps_mem_cross(q - A, C - A) / den, l2 = ps_mem_cross(B - A, q - A) / den, l0 = 1. - l1 - l2;
+                if (l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9)
+                    continue;
+                hq      = l0 * h[size_t(tris[f][0])] + l1 * h[size_t(tris[f][1])] + l2 * h[size_t(tris[f][2])];
+                found_t = true;
+                break;
+            }
+            if (!found_t || std::abs(z - hq) > zlim)
+                continue;
+            if (line.squared_distance(g) < excl * excl)
+                continue;
+            out.tested += a;
+            if (z < hq - 0.1)
+                out.wrong += a;
+        }
+    }
+    // ---- The prism: top h (the piece's face), bottom h - thick (the rest's side), side quads round O.
+    indexed_triangle_set& M = out.mesh;
+    M.vertices.reserve(2 * nv);
+    for (size_t i = 0; i < nv; ++i)
+        M.vertices.push_back((c + u * V[i].x() + w * V[i].y() + nn * h[i]).cast<float>());
+    for (size_t i = 0; i < nv; ++i)
+        M.vertices.push_back((c + u * V[i].x() + w * V[i].y() + nn * (h[i] - mc.thick)).cast<float>());
+    const int off = int(nv);
+    for (const Vec3i32& f : tris) {
+        M.indices.emplace_back(f[0], f[1], f[2]);
+        M.indices.emplace_back(f[0] + off, f[2] + off, f[1] + off);
+    }
+    const size_t nO = s0 - o0;
+    for (size_t k = 0; k < nO; ++k) {
+        const int a = int(o0 + k), a2 = int(o0 + (k + 1) % nO);
+        M.indices.emplace_back(a + off, a2 + off, a2);
+        M.indices.emplace_back(a + off, a2, a);
+        out.rim_mid.push_back(c + u * V[size_t(a)].x() + w * V[size_t(a)].y() + nn * (h[size_t(a)] - 0.5 * mc.thick));
+    }
+    double vol = 0.;
+    for (const Vec3i32& t : M.indices)
+        vol += M.vertices[t[0]].cast<double>().dot(M.vertices[t[1]].cast<double>().cross(M.vertices[t[2]].cast<double>()));
+    if (vol < 0.)
+        for (Vec3i32& t : M.indices)
+            std::swap(t[1], t[2]);
+    std::ostringstream os;
+    os.setf(std::ios::fixed);
+    os.precision(3);
+    os << "plane " << plane << ", rim " << m << " pts, raw feet crossings " << out.raw_cross << ", rim Taubin " << out.taubin << " (moved "
+       << out.rim_dev << " mm), skirt " << E << " mm, reach median " << rs[rs.size() / 2] << " mm, " << M.indices.size() << " tris";
+    const double share = out.tested > 0. ? out.wrong / out.tested : 0.;
+    os << ", one side: " << 100. * share << " % of " << out.tested << " mm2 on the rest's side";
+    if (out.tested > 0. && share > mc.one_side_max) {
+        out.mesh.clear();
+        out.rim_mid.clear();
+        return done("selection on both sides of the cap (" + os.str() + ")");
+    }
+    out.ok   = true;
+    out.note = os.str();
+    out.secs = ps_secs_since(t0);
+    return out;
+}
+
 PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSplitPart* part, const PaintSplitRegion& region, int comp,
                                 const PaintSplitSkinParams& params)
 {
@@ -1808,6 +2367,11 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     // R7h: Key depth, the band's depth where the paint goes round the part (capped loops only).
     const double key       = use_cores && sp.key_depth > 0. ? sp.key_depth : 0.;
     const bool   two       = use_cores && (ruling > core_len + 1e-6 || D > 0.6 || key > 0.);
+    // Membrane cap spike (section 15 of the cutter-solid design): the real walls' caps of capped loops.
+    PaintSplitSkinParams::MembraneCap mcap = params.membrane;
+    if (!mcap.on && ps_membrane_env())
+        mcap.on = true;
+    const bool mem_on = mcap.on && use_cores;
     std::vector<PsWallLoop>         walls, core_walls;
     std::vector<std::vector<Vec3d>> lines;
     for (int pass = 0; pass < (two ? 2 : 1); ++pass) {
@@ -1888,14 +2452,18 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
         }
         const double m0_sign = orient > 0. ? -1. : 1.; // towards the rest
         // R7h: a loop round the part (the same test the caps use, on the square rulings) gets the Key depth band.
-        bool key_loop = false;
-        if (pass == 0 && key > 0.) {
+        bool key_loop = false, round_loop = false;
+        if (pass == 0 && (key > 0. || mem_on)) {
             Eigen::Matrix3d A0 = Eigen::Matrix3d::Zero();
             for (size_t i = 0; i < n; ++i)
                 A0 += Eigen::Matrix3d::Identity() - d0v[i] * d0v[i].transpose();
             Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es0(A0);
-            key_loop = es0.eigenvalues()(0) >= 0.25 * double(n);
+            round_loop = es0.eigenvalues()(0) >= 0.25 * double(n);
+            key_loop   = key > 0. && round_loop;
         }
+        // Membrane cap: the walls stay Depth deep and the membrane carries the rest of the band, unless key_walls.
+        if (mem_on && !mcap.key_walls)
+            key_loop = false;
         wl.key = key_loop;
         wl.len_floor.resize(n);
         // R7h: the band's length per sample, Key depth deep along the square ruling but no more than 40 % of the way
@@ -2009,6 +2577,31 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             wl.len[i] = len, wl.thick[i] = th, wl.ext[i] = ex, wl.back[i] = bk;
             wl.ov[i] = std::max(0.1, std::min(over, th - 0.15));
         }
+        // Membrane cap (smooth_len): a capped loop's wall lengths held to the shortest within 2 mm and smoothed (key_len's
+        // recipe), so the feet do not zigzag under the cap.
+        if (pass == 0 && mem_on && mcap.smooth_len && round_loop) {
+            std::vector<double> sl(n + 1, 0.);
+            for (size_t i = 0; i < n; ++i)
+                sl[i + 1] = sl[i] + (b[(i + 1) % n] - b[i]).norm();
+            const double       Ll = sl[n];
+            std::vector<Vec3d> held(n, Vec3d::Zero());
+            for (size_t i = 0; i < n; ++i) {
+                double v = wl.len[i];
+                for (int dir : { -1, 1 })
+                    for (size_t k = 1; k < n; ++k) {
+                        const size_t j  = dir > 0 ? (i + k) % n : (i + n - k) % n;
+                        double       ds = std::abs(sl[j] - sl[i]);
+                        ds              = std::min(ds, Ll - ds);
+                        if (ds > 2.)
+                            break;
+                        v = std::min(v, wl.len[j]);
+                    }
+                held[i].x() = v;
+            }
+            held = ps_smooth_along(b, held, 2.);
+            for (size_t i = 0; i < n; ++i)
+                wl.len[i] = held[i].x();
+        }
         // The overshoot is held to the thinnest blade within a few mm along the line: the floor near one sample reaches
         // past its neighbours' walls too (a blade thinned at one sample let the floor's overshoot spike through it).
         {
@@ -2102,6 +2695,17 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     size_t n_samples = 0, n_caps = 0;
     std::vector<double> shares;
     size_t              n_filled = 0, n_real = 0, n_fill = 0;
+    // Membrane cap spike: per capped real-wall loop, what the membrane did.
+    struct MemRec
+    {
+        size_t             loop{ 0 };
+        bool               ok{ false };
+        std::string        note;
+        std::vector<Vec3d> rim_mid;
+        double             wrong{ 0. }, tested{ 0. }, secs{ 0. };
+    };
+    std::vector<MemRec> mem_recs;
+    std::string         mem_rim_log;
     try {
         manifold::ExecutionContext ctx;
         std::vector<manifold::Manifold> blades, caps, core_blades, core_caps;
@@ -2158,9 +2762,40 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 apex              = cen + h * np;
                 cap_n = np, cap_c = cen;
             }
+            // Membrane cap spike: the real walls' cap of a capped loop, when the membrane can be built.
+            manifold::Manifold mem_m;
+            bool               mem_ok = false;
+            if (stage == 0 && capped && mem_on) {
+                Vec3d  msum = Vec3d::Zero();
+                double lmax = 0.;
+                for (size_t i = 0; i < n; ++i)
+                    msum += wl.m[i], lmax = std::max(lmax, wl.len[i]);
+                PsMemCap mc = ps_membrane_cap(wl, msum, es.eigenvectors().col(0), tan_t, out_dir ? -1. : 1., key, mcap, tree_m, tree_line, S,
+                                              lmax + 0.6);
+                if (mc.ok) {
+                    mem_m = ColorSplitDetail::to_manifold64(mc.mesh, ctx);
+                    if (mem_m.Status() == manifold::Manifold::Error::NoError && !mem_m.IsEmpty())
+                        mem_ok = true;
+                    else
+                        mc.note += "; NOT A SOLID";
+                }
+                const size_t li = size_t(&wl - walls.data());
+                if (!mcap.dump.empty()) {
+                    const std::string pre = mcap.dump + "c" + std::to_string(comp) + "_L" + std::to_string(li);
+                    std::vector<Vec3d> feet(n);
+                    for (size_t i = 0; i < n; ++i)
+                        feet[i] = wl.b[i] + wl.len[i] * wl.d[i];
+                    ps_dump_line(pre + "_feet.obj", feet);
+                    if (!mc.rim.empty())
+                        ps_dump_line(pre + "_rim.obj", mc.rim);
+                    if (!mc.mesh.indices.empty())
+                        ps_dump_obj(pre + "_cap.obj", mc.mesh);
+                }
+                mem_recs.push_back({ li, mem_ok, std::move(mc.note), std::move(mc.rim_mid), mc.wrong, mc.tested, mc.secs });
+            }
             for (size_t i = 0; i < n; ++i) {
                 const size_t j   = (i + 1) % n;
-                const double past = capped ? (stage == 0 && wl.key ? 0.6 : 0.3) : 0.;
+                const double past = capped ? (mem_ok ? mcap.past : stage == 0 && wl.key ? 0.6 : 0.3) : 0.;
                 const double li  = wl.len[i] + past, lj = wl.len[j] + past;
                 const Vec3d  ei  = wl.b[i] + li * wl.d[i], ej = wl.b[j] + lj * wl.d[j];
                 // The blade's back: along the skin from the paint line (so it covers what the floor reached under the
@@ -2182,7 +2817,9 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                 bl.push_back(hull({ wl.o[i], wl.b[i], wl.o[i] + wl.thick[i] * wl.mo[i], bi, wl.o[j], wl.b[j], wl.o[j] + wl.thick[j] * wl.mo[j], bj,
                                         wl.o[g], wl.b[g], wl.o[g] + wl.thick[g] * wl.mo[g], bg }));
             }
-            if (capped) {
+            if (capped && mem_ok)
+                cp.push_back(std::move(mem_m));
+            else if (capped) {
                 // The cap: one thin solid, the fan from the rulings' feet to the apex and its copy tc behind (towards the
                 // rest). One mesh, not a hull per fan triangle: a thousand hulls meeting at the apex overflowed the
                 // stack in the union on the owner's figure.
@@ -2397,6 +3034,43 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
         const uint32_t id_b = uint32_t(Bm.OriginalID()), id_c = Cm.IsEmpty() ? 0xFFFFFFFFu : uint32_t(Cm.OriginalID()),
                        id_f = uint32_t(Fm.OriginalID());
         manifold::Manifold K = Fm - Bm;
+        // Membrane cap spike: the caps' rims (their prisms' outer contour at mid-thickness) in material and not inside a
+        // wall's blade, where the cut could leak round the cap; P0's "rim in material".
+        if (!mem_recs.empty()) {
+            const indexed_triangle_set bits = ColorSplitDetail::from_meshgl64(Bm.GetMeshGL64());
+            const AABBMesh             tree_b(bits);
+            auto inside = [](const AABBMesh& t, const Vec3d& p) {
+                int votes = 0;
+                for (const Vec3d& dir : { Vec3d(0.5773, 0.5774, 0.5774), Vec3d(-0.3127, 0.8011, -0.5103), Vec3d(0.7071, -0.1234, -0.6963) }) {
+                    size_t k = 0;
+                    for (const AABBMesh::hit_result& hr : t.query_ray_hits(p, dir.normalized()))
+                        k += hr.distance() > 0.;
+                    votes += int(k % 2);
+                }
+                return votes >= 2;
+            };
+            std::ostringstream os;
+            os.setf(std::ios::fixed);
+            os.precision(1);
+            for (const MemRec& r : mem_recs) {
+                if (r.rim_mid.empty())
+                    continue;
+                size_t in_part = 0, uncovered = 0;
+                for (const Vec3d& p : r.rim_mid)
+                    if (inside(tree_m, p)) {
+                        ++in_part;
+                        uncovered += !inside(tree_b, p);
+                    }
+                os << " L" << r.loop << " rim in material " << 100. * double(in_part) / double(r.rim_mid.size()) << " %, uncovered by the walls "
+                   << 100. * double(uncovered) / double(r.rim_mid.size()) << " %;";
+            }
+            mem_rim_log = os.str();
+            if (!mcap.dump.empty()) {
+                ps_dump_obj(mcap.dump + "c" + std::to_string(comp) + "_blades.obj", bits);
+                if (!Cm.IsEmpty())
+                    ps_dump_obj(mcap.dump + "c" + std::to_string(comp) + "_caps.obj", ColorSplitDetail::from_meshgl64(Cm.GetMeshGL64()));
+            }
+        }
         // The short barrier for the cores (R7f), or the walls themselves at Depth 0.2 and under.
         manifold::Manifold Bc = Bm, Cc = Cm;
         if (two) {
@@ -2550,7 +3224,22 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
     out.stats.shell_key_loops  = n_key;
     out.stats.shell_real_joins = n_real;
     out.stats.shell_fill_joins = n_fill;
-    if (n_key > 0 && n_fill > 0) {
+    if (mem_on) {
+        std::ostringstream os;
+        os.setf(std::ios::fixed);
+        os.precision(3);
+        for (const MemRec& r : mem_recs) {
+            out.stats.membrane_caps += r.ok;
+            out.stats.membrane_refused += !r.ok;
+            out.stats.membrane_s += r.secs;
+            os << "\n      membrane L" << r.loop << ": " << (r.ok ? "CAP" : "R7h cap kept") << " (" << r.note << "), " << r.secs << " s";
+        }
+        os << "\n      membrane rims:" << mem_rim_log;
+        out.stats.membrane_log = os.str();
+        BOOST_LOG_TRIVIAL(info) << "Paint split Shell: region " << comp + 1 << ", membrane caps " << out.stats.membrane_caps << ", kept R7h's "
+                                << out.stats.membrane_refused << ";" << out.stats.membrane_log;
+    }
+    if (n_key > 0 && n_fill > 0 && (!mem_on || mcap.key_fallback)) {
         // R7h: the real walls did not close round a core that joins: the short barrier's fill would mix the band with the
         // short barrier's cone (a doubled wall at the seam). Redone without the band: R7f's cone at this Taper.
         BOOST_LOG_TRIVIAL(info) << "Paint split Shell: region " << comp + 1 << ": the Key depth band did not close round a core; cut without it";
@@ -2619,6 +3308,15 @@ uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegio
             h = ps_hash_val(h, uint32_t(0x52370u));
             if (p.key_depth > 0.)
                 h = ps_hash_val(h, p.key_depth);
+            // Membrane cap spike: hashed only when on.
+            if (p.membrane.on || ps_membrane_env()) {
+                const PaintSplitSkinParams::MembraneCap& mc = p.membrane;
+                h = ps_hash_val(h, uint32_t(0x4D454Du));
+                for (double v : { mc.skirt, mc.thick, mc.grid, mc.grid_fine, mc.fine_band, mc.smin, mc.eps, mc.past, mc.one_side_max })
+                    h = ps_hash_val(h, v);
+                for (int v : { int(mc.key_walls), mc.taubin, int(mc.smooth_len), int(mc.key_fallback) })
+                    h = ps_hash_val(h, v);
+            }
         }
     }
     // R7c: the taper, hashed only when on, so a straight claim keeps its key; R7d: its direction only when out.

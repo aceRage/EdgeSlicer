@@ -216,16 +216,38 @@ struct PsmParams
     }
 };
 
-// A harness mode: m (membrane) or s (R7h Shell), <depth>_<taper>[o][k<key>].
+// A harness mode: m (membrane) or s (R7h Shell) or c (option C: R7h's walls, the membrane as the cap; engine flag
+// PaintSplitSkinParams::membrane), <depth>_<taper>[o][k<key>]; c modes also take w (Key-deep walls, flat membrane), l (the
+// walls' lengths smoothed), f (Key fallback allowed), n (no rim smoothing). Knobs from PSC_* (see psm_cap_from_env).
 struct PsmMode
 {
     std::string          name;
     bool                 membrane{ false };
+    bool                 capc{ false };
     PaintSplitSkinParams p;
 };
+PaintSplitSkinParams::MembraneCap psm_cap_from_env()
+{
+    PaintSplitSkinParams::MembraneCap c;
+    c.on           = true;
+    c.key_walls    = psm_env("PSC_KEY_WALLS", 0.) != 0.;
+    c.skirt        = psm_env("PSC_SKIRT", c.skirt);
+    c.thick        = psm_env("PSC_THICK", c.thick);
+    c.grid         = psm_env("PSC_GRID", c.grid);
+    c.grid_fine    = psm_env("PSC_GRID_FINE", c.grid_fine);
+    c.fine_band    = psm_env("PSC_FINE_BAND", c.fine_band);
+    c.smin         = psm_env("PSC_SMIN", c.smin);
+    c.eps          = psm_env("PSC_EPS", c.eps);
+    c.past         = psm_env("PSC_PAST", c.past);
+    c.taubin       = int(psm_env("PSC_TAUBIN", c.taubin));
+    c.smooth_len   = psm_env("PSC_SMOOTH_LEN", 0.) != 0.;
+    c.key_fallback = psm_env("PSC_KEY_FALLBACK", 0.) != 0.;
+    c.one_side_max = psm_env("PSC_ONE_SIDE", c.one_side_max);
+    return c;
+}
 bool psm_parse_mode(const std::string& m, PsmMode& out)
 {
-    if (m.size() < 4 || (m[0] != 's' && m[0] != 'm') || !std::isdigit(static_cast<unsigned char>(m[1])))
+    if (m.size() < 4 || (m[0] != 's' && m[0] != 'm' && m[0] != 'c') || !std::isdigit(static_cast<unsigned char>(m[1])))
         return false;
     const size_t us = m.find('_');
     if (us == std::string::npos)
@@ -247,6 +269,19 @@ bool psm_parse_mode(const std::string& m, PsmMode& out)
         out.p.key_depth = std::stod(m.substr(k + 1));
     if (out.membrane)
         out.p.simplify = 0.; // the one-pass cut must not simplify the blades
+    out.capc = m[0] == 'c';
+    if (out.capc) {
+        out.p.membrane = psm_cap_from_env();
+        const std::string tail = m.substr(e);
+        if (tail.find('w') != std::string::npos)
+            out.p.membrane.key_walls = true;
+        if (tail.find('l') != std::string::npos)
+            out.p.membrane.smooth_len = true;
+        if (tail.find('f') != std::string::npos)
+            out.p.membrane.key_fallback = true;
+        if (tail.find('n') != std::string::npos)
+            out.p.membrane.taubin = 0;
+    }
     return true;
 }
 
@@ -918,6 +953,7 @@ struct PsmResult
     PaintSplitMultiPieces m;
     std::vector<PsmCompPlan> plans;
     size_t                claims_reused{ 0 };
+    std::vector<PaintSplitClaimStats> claim_stats; // R7h / C paths
 };
 
 PsmResult psm_cut(const indexed_triangle_set& mesh, const PaintSplitPart& part, const PaintSplitRegion& r, const std::vector<int>& comps,
@@ -945,10 +981,14 @@ PsmResult psm_cut(const indexed_triangle_set& mesh, const PaintSplitPart& part, 
         std::ostringstream os;
         for (size_t k = 0; k < claims.size(); ++k) {
             const PaintSplitClaimStats& st = claims[k]->stats;
+            out.claim_stats.push_back(st);
             os << " claim " << k << ": setup " << st.setup_s << " field " << st.field_s << " mesh " << st.mesh_s << " smooth " << st.smooth_s
                << " walls " << st.shell_wall_s << " s, cores " << st.shell_cores << " filled " << st.shell_cores_filled << " caps "
                << st.shell_caps << " key loops " << st.shell_key_loops << " real joins " << st.shell_real_joins << " fill joins "
                << st.shell_fill_joins << (st.shell_key_fallback ? " KEY FALLBACK" : "") << ";";
+            if (mode.capc)
+                os << " membrane caps " << st.membrane_caps << ", R7h caps kept " << st.membrane_refused << ", membrane " << st.membrane_s << " s"
+                   << st.membrane_log;
         }
         out.r7h_stats = os.str();
     }
@@ -1104,7 +1144,7 @@ std::string psm_report(const PsmMode& mode, const PsmResult& res, const PsmMetri
     std::ostringstream os;
     os.setf(std::ios::fixed);
     os.precision(3);
-    os << "  " << mode.name << (mode.membrane ? " [membrane]" : " [R7h]") << ": claim " << res.claim_s << " s + cut " << res.cut_s << " s = Apply "
+    os << "  " << mode.name << (mode.membrane ? " [membrane]" : mode.capc ? " [C: R7h walls + membrane cap]" : " [R7h]") << ": claim " << res.claim_s << " s + cut " << res.cut_s << " s = Apply "
        << res.claim_s + res.cut_s << " s (one-pass: repair " << res.m.total.repair << ", booleans+exports " << res.m.total.cut << "); reused "
        << res.claims_reused << res.r7h_stats;
     if (!res.ok) {
@@ -1391,12 +1431,15 @@ TEST_CASE("Paint split membrane P0: the painted cylinder, both paths", "[.][Pain
         }
         return z;
     };
-    const std::vector<std::string> modes = psm_list("PSM_CYL_MODES", "m2_0,m2_20,m2_20o,m2_20k6,m2_20ok6,s2_0,s2_20,s2_20o,s2_20k6,s2_20ok6");
+    const std::vector<std::string> modes = psm_list("PSM_CYL_MODES", "m2_0,m2_20,m2_20o,m2_20k6,m2_20ok6,s2_0,s2_20,s2_20o,s2_20k6,s2_20ok6,c2_0,c2_20,"
+                                                                     "c2_20o,c2_20k6,c2_20ok6");
     const double limb = PSM_PI * 64. * 20.;
     for (const std::string& ms : modes) {
         PsmMode md;
         if (!psm_parse_mode(ms, md))
             continue;
+        if (md.capc && dump != nullptr && *dump != 0)
+            md.p.membrane.dump = std::string(dump) + "/cyl_" + ms + "_";
         const PsmResult  res = psm_cut(cyl, part, r, { 0 }, md, prm);
         const PsmMetrics mt  = res.ok ? psm_measure(r, { 0 }, res.m, part_tree) : PsmMetrics();
         std::ostringstream os;
@@ -1422,4 +1465,145 @@ TEST_CASE("Paint split membrane P0: the painted cylinder, both paths", "[.][Pain
         if (dump != nullptr && *dump != 0)
             psm_dump(std::string(dump) + "/cyl_" + ms, res, mt);
     }
+}
+
+// ------------------------------------------------------------------------------------------------ option C on the Grinch
+// Option C (design section 15): R7h's walls with the membrane as the cap (engine flag PaintSplitSkinParams::membrane). Every
+// patch is cut by the gate modes (PSC_GATE, default c2_20k6 and s2_20k6: C against R7h) and measured the same way; the
+// picked patches (PSM_PICK) by every mode of PSM_MODES, dumped under PSM_DUMP (pieces, cut faces, and the engine's feet,
+// rims, caps and blades).
+TEST_CASE("Paint split membrane option C: the owner's figure, R7h walls with the membrane cap", "[.][PaintSplitMembraneC]")
+{
+    const char* path = std::getenv("PAINT_SPLIT_GRINCH");
+    const char* dump = std::getenv("PSM_DUMP");
+    if (path == nullptr || *path == 0) {
+        WARN("PAINT_SPLIT_GRINCH not set");
+        return;
+    }
+    const PsmParams                prm     = PsmParams::from_env();
+    const std::vector<std::string> picks   = psm_list("PSM_PICK", "7");
+    const std::vector<std::string> modes   = psm_list("PSM_MODES", "c2_0,c2_20,c2_20o,c2_20k6,c2_20ok6,s2_0,s2_20,s2_20o,s2_20k6,s2_20ok6");
+    const std::vector<std::string> gates   = psm_list("PSC_GATE", "c2_20k6,s2_20k6");
+    const std::vector<std::string> patches = psm_list("PSC_PATCHES", "");
+    const bool                     dumping = dump != nullptr && *dump != 0;
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
+    Model                     model = Model::read_from_file(path, &config, &ctxt, LoadStrategy::LoadModel | LoadStrategy::Silence);
+    const ModelVolume*        mv    = nullptr;
+    const ModelObject*        mo    = nullptr;
+    for (const ModelObject* o : model.objects)
+        for (const ModelVolume* v : o->volumes)
+            if (v->is_model_part() && !v->mmu_segmentation_facets.empty() && (mv == nullptr || v->mesh().its.indices.size() > mv->mesh().its.indices.size()))
+                mv = v, mo = o;
+    REQUIRE(mv != nullptr);
+    TriangleMesh tm = mv->mesh();
+    tm.transform(mo->instances.front()->get_transformation().get_matrix_no_offset() * mv->get_matrix(), true);
+    const TriangleSelector::TriangleSplittingData paint = mv->mmu_segmentation_facets.get_data();
+    const PaintSplitPart part = paint_split_prepare_part(tm.its);
+    REQUIRE(part.ok);
+    const AABBMesh   part_tree(part.mesh);
+    TriangleSelector sel(tm);
+    sel.deserialize(paint, true);
+    std::vector<char> covered(tm.its.indices.size(), 0);
+    int               n = 0;
+    struct Tally
+    {
+        size_t loops{ 0 }, parted{ 0 }, patches{ 0 }, patches_parted{ 0 }, fallbacks{ 0 }, fill{ 0 }, real{ 0 }, caps{ 0 }, refused{ 0 }, failed{ 0 };
+        double apply{ 0. };
+    };
+    std::map<std::string, Tally> tally;
+    std::ostringstream           rows;
+    for (size_t st = 1; st < paint.used_states.size(); ++st) {
+        if (!paint.used_states[st])
+            continue;
+        std::vector<int>           src;
+        const indexed_triangle_set leaves = sel.get_facets_strict(EnforcerBlockerType(st), &src);
+        for (size_t i = 0; i < leaves.indices.size(); ++i) {
+            if (src[i] < 0 || covered[size_t(src[i])])
+                continue;
+            const Vec3i32& t    = leaves.indices[i];
+            const Vec3f    hit  = (leaves.vertices[t[0]] + leaves.vertices[t[1]] + leaves.vertices[t[2]]) / 3.f;
+            const auto     mask = paint_split_pick(tm, paint, TriangleSelector::TriangleSplittingData(), src[i], hit, false);
+            {
+                TriangleSelector mk(tm);
+                mk.deserialize(mask, true);
+                std::vector<int> msrc;
+                mk.get_facets_strict(EnforcerBlockerType::ENFORCER, &msrc);
+                for (int f : msrc)
+                    if (f >= 0)
+                        covered[size_t(f)] = 1;
+            }
+            const PaintSplitRegion r = paint_split_region(tm.its, mask);
+            if (r.error != PaintSplitError::None || r.num_components() == 0)
+                continue;
+            double amax = 0.;
+            for (double a : r.area)
+                amax = std::max(amax, a);
+            if (amax < 100.)
+                continue;
+            ++n;
+            const std::string      ns    = std::to_string(n);
+            const std::vector<int> comps = paint_split_pass_components(r);
+            const bool             gate_this = patches.empty() || std::find(patches.begin(), patches.end(), ns) != patches.end();
+            const bool             picked    = std::find(picks.begin(), picks.end(), ns) != picks.end();
+            if (!gate_this && !picked)
+                continue;
+            rows << "patch " << n << ":";
+            for (const std::string& gm_name : gate_this ? gates : std::vector<std::string>()) {
+                PsmMode gm;
+                if (!psm_parse_mode(gm_name, gm))
+                    continue;
+                const PsmResult  res = psm_cut(tm.its, part, r, comps, gm, prm);
+                const PsmMetrics mt  = res.ok ? psm_measure(r, comps, res.m, part_tree) : PsmMetrics();
+                WARN("GATE patch " << n << " (state " << st << ")\n" << psm_report(gm, res, mt));
+                Tally& T = tally[gm_name];
+                ++T.patches;
+                T.apply += res.claim_s + res.cut_s;
+                size_t lp = 0, lm = 0;
+                for (int p : mt.parts)
+                    lm += p >= 0, lp += p == 1;
+                T.loops += lm, T.parted += lp;
+                T.patches_parted += res.ok && lm > 0 && lp == lm;
+                T.failed += !res.ok;
+                for (const auto& c : res.claim_stats) {
+                    T.fallbacks += c.shell_key_fallback;
+                    T.fill += c.shell_fill_joins, T.real += c.shell_real_joins, T.caps += c.membrane_caps, T.refused += c.membrane_refused;
+                }
+                rows << " " << gm_name << " " << lp << "/" << lm << " parted" << (res.ok ? "" : " FAILED");
+            }
+            rows << "\n";
+            if (!picked)
+                continue;
+            for (const std::string& ms : modes) {
+                PsmMode md;
+                if (!psm_parse_mode(ms, md))
+                    continue;
+                const std::string base = dumping ? std::string(dump) + "/p" + ns + "_" + ms : std::string();
+                if (md.capc && dumping)
+                    md.p.membrane.dump = base + "_";
+                const PsmResult  res = psm_cut(tm.its, part, r, comps, md, prm);
+                const PsmMetrics mt  = res.ok ? psm_measure(r, comps, res.m, part_tree) : PsmMetrics();
+                WARN("patch " << n << "\n" << psm_report(md, res, mt));
+                if (dumping)
+                    psm_dump(base, res, mt);
+            }
+            if (dumping) {
+                indexed_triangle_set S;
+                S.vertices = r.surface.vertices;
+                for (size_t f = 0; f < r.surface.indices.size(); ++f)
+                    if (r.facet_comp[f] >= 0 && std::find(comps.begin(), comps.end(), r.facet_comp[f]) != comps.end())
+                        S.indices.push_back(r.surface.indices[f]);
+                psm_dump_obj(std::string(dump) + "/p" + ns + "_paint.obj", S);
+            }
+        }
+    }
+    std::ostringstream os;
+    os.setf(std::ios::fixed);
+    os.precision(1);
+    os << "OPTION C GATE\n" << rows.str();
+    for (const auto& [name, T] : tally)
+        os << name << ": patches " << T.patches << " (all loops parted on " << T.patches_parted << ", failed " << T.failed << "), loops parted "
+           << T.parted << "/" << T.loops << ", Key fallbacks " << T.fallbacks << ", real joins " << T.real << ", fill joins " << T.fill
+           << ", membrane caps " << T.caps << ", R7h caps kept " << T.refused << ", Apply total " << T.apply << " s\n";
+    WARN(os.str());
 }
