@@ -692,3 +692,143 @@ Options for the owner and lead (no PR 1 until one is chosen):
 Recommendation: **C** (an untested lead), then A if the corpus (section 10) shows rim leaks at creases. P0's harness and dumps carry over
 to any of them. Also needed under every option: a capped test that checks the paint lies on one side of the loop's
 surface (cause 2).
+
+---
+
+## 15. Option C spike (2026-12-07): R7h walls with the membrane as the cap. NO-GO
+
+Branch `feat/paint-split-membrane-p0`. Commits 049dcf715b (engine flag and harness) and f1bbafd77b (MPL2 fix). Build job
+2957 (Release, local; job 2956 failed on `Eigen/SparseCholesky`, which libslic3r's MPL2-only Eigen refuses). All
+`libslic3r_tests` pass (3952 cases), so with the flag off nothing changes: R7h's patch-7 volumes are again 80,901.2 /
+71,526.1 / 92,915.5 mm3. Logs, dumps, scripts and renders are in `C:/Dev/EdgeSlicerTest/psmembrane_c_renders/`
+(`grinch.log`, `cyl.log`, `var_*.log`, `lean_*.txt`, `dump/`, `cyl/`). The renders use the same views as
+`psmembrane_p0_renders` (along the waist normal 0.015, 0.081, -0.997; the P0 R7h render was re-made from its dump and matches).
+
+### 15.1 What was built
+
+`PaintSplitSkinParams::membrane` is off by default and hashed into the claim key only when on. A test copy turns it on
+with `EDGESLICER_PS_MEMBRANE_CAP=1`. It changes only the stage-0 cap of a capped loop in `ps_shell_cutter`. R7h's walls,
+floor, short barrier, cores and fill path stay as they are.
+- **Walls.** R7h's walls, Depth deep. With Key depth above 0 the walls are not lengthened (no 40 % rule); the membrane
+  carries the rest of the band. Variant `w` keeps R7h's Key-deep walls and a flat membrane.
+- **Cap.** The P0 membrane built on the walls' feet, not on the paint line:
+  - the feet resampled at 0.5 mm; the first plane they project simply onto (best fit, the loop's axis, the other two
+    principal planes);
+  - a soap film over them (conjugate gradients);
+  - `h = b + s tan(theta) (smin(rho + reach, K) - reach)`, where reach is the walls' own inset. Key 0 means Full. Each
+    point goes at most half way to the far skin (R7h's roof rule);
+  - a skirt of up to 1 mm continuing the walls' slope back over the walls, 0.05 mm on the rest's side;
+  - a 0.8 mm prism towards the rest (R7h's `up`). The blades run 0.1 mm past the feet, not 0.3 or 0.6.
+- **Feet smoothing.** Taubin on the cap's rim (6, 20, 60 passes, held within 0.8 x the skirt), only when no plane
+  projects simply. The walls themselves are not touched. Variant `l` also min-holds and smooths the walls' lengths
+  (key_len's recipe).
+- **Fallback.** A loop the membrane cannot cap keeps R7h's cap. The Key-depth fallback (redo at Key 0) is off for
+  membrane loops; variant `f` turns it back on.
+- **The capped test (one side).** It is new and checks each cap before it is used. Over the cap's footprint, the
+  selected skin within max(5 mm, half the cap's size) of the surface, and outside the walls' band, must lie on the piece's
+  side. Above 2 % on the rest's side, the loop keeps R7h's cap.
+- **Stats per loop.** Plane, raw feet crossings, Taubin passes, one-side share, and the cap's outer rim (mid-thickness)
+  in material and not inside a blade.
+
+### 15.2 Gate: Grinch, all 11 patches, Depth 2, Taper 20 %
+
+| | C, Key 6 | R7h, Key 6 | C, Key 0 | R7h, Key 0 |
+|---|---|---|---|---|
+| Loops parted (P0's measure) | 30 / 32 | 30 / 32 | 30 / 32 | 30 / 32 |
+| Patches with every loop parted | 9 / 11 | 9 / 11 | 9 / 11 | 9 / 11 |
+| Capped loops given the membrane | **8 / 19** | - | 8 / 19 | - |
+| Real walls close on their own (real joins / fill joins) | **0 / 5** | 0 / 5 | 0 / 5 | 0 / 5 |
+| Key-depth fallbacks | 0 (disabled) | 5 | - | - |
+| Apply, all 11 patches | 76.2 s | 108.2 s | 75.5 s | 75.4 s |
+
+- **Parting.** The parting results are the same as R7h's, loop for loop. Patch 6 L1 and patch 11 L0 do not part on
+  either path. P0's 0 / 4 does not apply here: the parting still comes from R7h's walls and short barrier.
+- **Why 11 loops keep R7h's cap.** Every one fails the same way: the feet project simply onto no plane. That is 1-46
+  crossings on the best fit, and still crossing after 60 Taubin passes. These are the big seams (patches 2, 3, 8, 10, 11
+  L0), the shallow patches 4 and 5, and **the waist at In** (7 crossings).
+  - With Out, the waist takes the membrane on the loop's axis plane with no smoothing (2 crossings on the best fit only).
+  - Smoothing the walls' lengths (`l`) cuts the In waist's crossings from 7 to 3. It is still not simple.
+  - A wider rim clamp (skirt 2 mm) changes nothing.
+  - So the crossings at In are not zigzag noise. The leaned feet of a waist that dips out of its plane overlap in every
+    projection.
+- **One side.** The test found 0 % on the rest's side on every cap it ran on. But it tested only 0-1,590 mm2, and it never
+  ran on patches 4 and 5: they were refused first, for crossing feet. Cause 2 is therefore caught by the feet check, not
+  by this test. The test is unproven.
+- **Closing.** No loop closes on its own. Real joins stay 0 and the cores still join through the short barrier's fill,
+  as in R7h. So C does not remove the short barrier or the fill path. It only skips the Key fallback.
+
+### 15.3 Patch 7 (the legs) in full, Depth 2, Taper 20 %
+
+| | C | R7h |
+|---|---|---|
+| Volumes 0 % / In / Out (Key 0) | 80,872 / 71,492 / 90,946 | 80,901 / 71,526 / 92,915 |
+| Volumes In / Out at Key 6 | 71,492 / **88,936** | 71,526 / 92,915 (both KEY FALLBACK) |
+| Key depth reaches the waist | **Out only.** At In the waist keeps R7h's cone, so In at Key 6 is the Key 0 piece. | No (fallback) |
+| Lean, offset from the 0 % cut (`psm_lean.py`) at 0.5-1.5 / 2.5-3.5 / 5-7 mm, In | 0.0 / 7.5 / 14.1 deg | 0.0 / 8.1 / 14.1 deg |
+| Same, Out | 18.9 / 5.9 / 16.5 deg | 18.7 / 5.5 / 17.1 deg |
+| Crumbs (pieces, mm2, % of the cut face), In / Out | 61, 0.64, 0.009 % / 18, 0.28, 0.006 % | 66, 0.65, 0.009 % / 15, 0.25, 0.005 % |
+| Rest's skin on the piece outside the 0.6 mm band, In / Out | 16.8 / 0.014 mm2 | 16.8 / 0.014 mm2 |
+| Seam (cut-face boundary) from the paint line, In / Out | max 1.91 p95 1.53 / 0.64, 0.22 mm | the same |
+| Watertight | piece and body closed, 1 shell | the same |
+| Apply at Key 0 / Key 6 | 15.5 / 15.7 s (membranes 0.03-0.23 s) | 15.4 / 27.7 s |
+| Cap rim in material / outside every blade (P0's "rim in material") | 93-100 % / 44-100 % across the Grinch caps; waist Out 99.6 / 55.9 % | - (P0 membrane: waist 22 % in material) |
+
+- **Who owns the lean.** At Depth 2 the first 3 mm are R7h's wall, so the 1 and 3 mm lean are R7h's on both paths. The
+  membrane only shows at 5-7 mm.
+- **Rim "outside every blade".** The cap's rim lies on the blade surface (median 0.05 mm, max 0.13-0.49 mm,
+  `psm_c_join.py`), so the cap meets the walls' ends. Its 1 mm skirt then follows the design slope rather than the wall,
+  and leaves the blade.
+  - That does not make the legs leak: they part, and with Out the Key band shows in the piece (88,936 against 90,946 mm3).
+  - It may be why the real walls and caps never close on their own. That is not traced.
+  - A skirt that follows each ruling's own line would test it.
+
+**Renders** (`psmembrane_c_renders/`):
+- `legs_c_c2_{0,20,20o,20k6,20ok6}_cutfaces.png` compare with P0's `legs_r7h_s2_*` and `legs_membrane_*`.
+- `legs_c_c2_20ok6_caps.png`: Out, Key 6. Both caps are membranes: the waist cap is smooth, with a faint crease on its
+  medial ridge.
+- `legs_c_c2_20k6_caps.png`: In, Key 6. Only the ankle cap is a membrane.
+
+### 15.4 Cylinder (R7h test's, r 8, Depth 2, Taper 20 %; design 21.6 deg)
+
+| | C | R7h |
+|---|---|---|
+| Lean at 1 / 3 mm, Key 0, In / Out | 21.8 / 21.6, 21.0 / 21.3 | 21.3 / 23.6, 21.4 / 19.6 |
+| Lean at 1 / 3 mm, Key 6, In / Out | 21.8 / 21.6, 21.0 / 21.3 | 21.6 / 21.6, 21.4 / 21.5 |
+| Top on the axis at Key 6 (design 22.376 / 17.624) | **22.376 / 17.624** | 22.496 / 17.744 |
+| Apex at Key 0 (design 23.167 / 16.833) | 23.159 / 16.841 | 23.282 / 16.958 |
+| Wedge vs the analytic straight cut, In / Out, Key 0 | +0.1 % / -1.6 % | -5.3 % / -6.0 % |
+| Crumbs, watertight, membrane caps | 0, closed, 1 / 1 | 0, closed |
+| Apply | 0.44-0.45 s | 0.36-0.43 s |
+
+On a clean limb C does what the design says: an exact flat top and apex, and the wedge within 2 %.
+
+### 15.5 Verdict and PR 1
+
+**NO-GO for C as the answer to the owner's legs.**
+- At Taper In, the waist's leaned feet cannot be capped by a height field on any plane, even with smoothing. So Key depth
+  In, the owner's main case, still does nothing at the waist. In C it now does nothing silently (the In piece is the Key
+  0 piece), where R7h falls back and says so.
+- At Out, C does deliver Key depth at the waist, with no doubled Apply (16.3 s against 28.3 s).
+- C does not close the real walls on their own anywhere on the Grinch. The short barrier, the fill path and their cost
+  all stay.
+- Lean, crumbs and seam are R7h's, because R7h's walls carry the first 3 mm.
+
+**Decisions made in this spike, on the owner's behalf:**
+- Default walls are Depth deep, with the membrane carrying the rest of the Key band. `w` (Key-deep walls) behaves the
+  same on patch 7: waist refused, 10 crossings.
+- The Key fallback is off for membrane loops.
+- The feet are smoothed only on the cap's rim, and only when needed. On the Grinch, smoothing was needed for 2 caps
+  (patch 6 L2, 60 passes, 0.48 mm; patch 9 L2, 20 passes, 0.31 mm). It never rescued the waist.
+
+**If the owner still wants C, PR 1 would be:**
+- the engine flag above behind Developer mode, with Out only on loops whose feet project simply;
+- a skirt that follows each wall ruling, then a re-check that real joins appear;
+- In waists handled by a cap that is not a graph. That is option B's parametric film (3.6) over the feet, so C turns into B.
+
+Estimate: 2 days for the flag and skirt; B's 5-6 days for In.
+
+**Recommendation:**
+- Option D (keep R7h with Key depth 0, as shipped in bdb5a61b41) until the corpus (section 10) shows whether In waists
+  matter beyond the Grinch.
+- Or B, if they do.
+- C alone does not fix the case the owner asked about.
