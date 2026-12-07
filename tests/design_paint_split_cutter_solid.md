@@ -595,7 +595,7 @@ engine's own. "Parts its limb" means that, with all of the region's blades cut, 
 | Criterion | Measured | Pass? |
 |---|---|---|
 | >= 3/4 of capped loops project simply | **13 of 19 (68 %)**. The 6 that fail are the big seams (p2 L0 847 samples, p3 L0 852, p7 L0 = waist 522, p8 L0 394, p10 L0 595, p11 L0 156): about 65 % of all capped-loop length. 4 fail by self-crossing projections (1-7 crossings), 2 only by the edge-on rule (tangent 5.4 deg on the waist, 5.9 on p11). With the edge-on rule off: 15 of 19 (79 %). | **No** |
-| every such blade parts its limb | **0 of 4** blades on regions the membrane path would take (patches 4, 5, 6; 7 of 7 with the edge-on rule off, patch 7 included). 9 more blades sit in skin regions (open loops), so they are not cut. | **No** |
+| every such blade parts its limb | **0 of 4** blades on regions the membrane path would take (patches 4, 5, 6). With the edge-on rule off: **0 of 7** parted, patch 7 included. 9 more blades sit in skin regions (open loops), so they are not cut. | **No** |
 | Grinch patch 7 (legs) takes the membrane path | **No.** Its 2 loops (not 5: waist 261 mm and an ankle contact 50 mm) are both capped, but the waist fails the edge-on rule. Forced through (rule off), the waist blade spans the whole waist section, yet the legs still do not part. | **No** |
 
 Patch kinds (capped / island / open):
@@ -612,12 +612,19 @@ Patch kinds (capped / island / open):
 - 11: 1/0/0, skin (not simple)
 
 No blade self-intersects under the doc rules. With the edge-on rule off, CGAL flags the waist blade, but its top and bottom
-project to equal areas (3,692 mm2) with no 2D overlap, so it is a valid graph prism. The flag is about 4 degenerate side
-triangles.
+project to equal areas (3,692 mm2) with no 2D overlap, so it is a valid graph prism. That the flag comes from a few
+degenerate side triangles is a guess, not checked.
+
+**R7h cross-check.** The harness's capped-loop counts match R7h's key loops on every patch checked (17 of 17 loops,
+patches 1-9 and 11; patch 10 not checked). R7h parts patches 1-5, 8 and 9 (including the shallow patches 4 and 5),
+and mostly parts 6 and 11 (patch 6 loop 0 leaves 0.091 of the rest's skin on the piece, patch 11 leaves 0.065). So the
+same seams that R7h parts do not part with the membrane.
 
 ### 14.2 Why the blades do not part (diagnosed, renders below)
 
-**1. Creases.** The design assumes the skirt "leaves the skin along the seam" (3.3). At the waist the seam is the crease
+**1. Creases.** Measured: the waist blade's rim lies in material on 22 / 19 / 18 % of its length (skirt 1 / 3 / 6 mm),
+the legs do not part at any of those skirts, and R7h parts the same seams. Inferred (not traced): the bypass path
+described below. The design assumes the skirt "leaves the skin along the seam" (3.3). At the waist the seam is the crease
 where the legs meet the body's underside, and beyond the seam that underside lies close to the loop's plane, partly on
 the piece's side of it.
 - A thin layer of body material under the in-plane skirt then touches the leg material across the seam and runs out past
@@ -628,8 +635,10 @@ the piece's side of it.
 - This is the owner's fused-crease case, the one R7e-R7h also fought.
 
 **2. Shallow patches classified as capped.** Patches 4 and 5 (240 and 220 mm2) pass R7h's capped test (ratio 0.43-0.47),
-but their paint straddles the loop's plane (heights -3.0 to +1.7 mm, mean normal against n). The membrane runs through
-the painted skin, and a height field over the loop cannot cap them.
+but their paint straddles the loop's plane (heights -3.0 to +1.7 mm, mean normal against n, n·normal -0.43). The
+membrane runs through the painted skin, and a height field over the loop cannot cap them. Caveats: measured on patch 4
+only; heights are against the best-fit plane, not the film; and n's orientation (taken from the loop's inward side) is
+not verified, so In and Out could be swapped on these patches.
 
 **3. Big seams are not simple.** The loops that do not project simply are the big seams. Section 3.6 (parametric film)
 would then be the main path, not a fallback, and it still meets cause 1.
@@ -640,15 +649,15 @@ would then be the main path, not a fallback, and it still meets cause 1.
 |---|---|---|
 | **Cylinder r 8** (R7h test), lean at 1 / 3 mm, In and Out, Key 0 and 6 (design 21.6 deg) | 21.6 / 21.6 deg in all four | In 21.3 / 23.6, Out 21.4 / 19.6 (Key 0); 21.6 / 21.6 and 21.4 / 21.5 (Key 6) |
 | Cylinder: top on the axis vs design (K 6: 22.376 / 17.624) | 22.376 / 17.624 | 22.496 / 17.744 |
-| Cylinder: wedge vs section 5's formula, against the measured straight piece | within 0.2-0.5 % | -5 % (Key 0 In) |
+| Cylinder: wedge vs section 5's formula, against the measured straight piece | within 0.2-0.5 % | Key 0: about -0.3 % In, -0.5 % Out (against its own straight piece, 4,009.5), the same as the membrane. Key 6: about -4.5 % In, +3.7 % Out |
 | Cylinder: Apply | 0.10-0.16 s | 0.40-0.42 s |
 | Cylinder: crumbs, watertight, seam from the paint line | 0 %, closed, 0.05 mm | 0 %, closed, 0.05 mm |
 | **Grinch legs**: Apply | 1.5-1.9 s. Membranes 0.03-0.3 s; one-pass cut 1.5-1.6 s, part import included. **The legs do not part**, so this is not a finished Apply. | 15.3 s (Key 0), 26.3 s (Key 6, KEY FALLBACK) |
-| Legs: lean at 1 / 3 mm vs 21.6 deg | not measurable (no piece) | In 0 / 8 deg, Out 19 / 6 deg (`psm_lean.py`, offset from the 0 % cut; PR #1301's "17 / 21" used another binning) |
+| Legs: lean at 1 / 3 mm vs 21.6 deg | not measurable (no piece) | Method-dependent: `psm_lean.py` (offset from the 0 % cut) In 0 / 8, Out 19 / 6 deg; `lean_profile.py` In +83 (0-1 mm), -1.7 (1-2), -8.1 (2-4), Out 18.7 / 18.2 / 5.6; `wall_tilt.py` In +21.2 (0.5-2 mm), +1.6 (2-3), Out about -21 (0.5-2 mm), -3.6 (2-3). PR #1301's "17 / 21" is not reproduced by any of them |
 | Legs: crumbs (`r7_cut_stats` small area / cut face) | not measurable | 0.009 % (In), 0.005 % (Out): 15-66 specks, under 0.7 mm2 |
 | Legs: watertight | pieces closed (but one piece) | closed |
 | Legs: piece volumes In / 0 / Out | not measurable | 71,526 / 80,901 / 92,915 mm3 |
-| Legs: seam (cut-face boundary) from the paint line | not measurable on a parted piece; the membrane's seam curve is within 0.13 mm (p95 0.03) of the paint line on every loop | max 1.9 / p95 1.5 mm (In), 0.64 / 0.22 mm (Out) |
+| Legs: seam (cut-face boundary) from the paint line | not measurable on a parted piece; the membrane's seam curve is within 0.145 mm (max, p2 L0) of the paint line on every loop, p95 up to 0.065 mm | max 1.9 / p95 1.5 mm (In), 0.64 / 0.22 mm (Out) |
 
 ### 14.4 Verdict and options
 
@@ -677,8 +686,9 @@ Options for the owner and lead (no PR 1 until one is chosen):
     built on the walls' feet instead of on the paint line.
   - The cylinder numbers suggest the band and top would then be exact. This keeps today's parting behaviour.
   - Smallest step: about 2 days, re-using this harness.
+  - Untested: R7h's wall feet zigzag on the waist, so a membrane on them may need the feet smoothed first.
 - **D. Stop and keep R7h** (with Key depth 0, as shipped in bdb5a61b41).
 
-Recommendation: **C**, then A if the corpus (section 10) shows rim leaks at creases. P0's harness and dumps carry over
+Recommendation: **C** (an untested lead), then A if the corpus (section 10) shows rim leaks at creases. P0's harness and dumps carry over
 to any of them. Also needed under every option: a capped test that checks the paint lies on one side of the loop's
 surface (cause 2).
