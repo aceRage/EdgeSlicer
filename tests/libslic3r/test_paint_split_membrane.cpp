@@ -801,7 +801,8 @@ void psm_build(PsmLoop& L, const PaintSplitLoop& loop, double tan_t, double s, d
             }
             for (size_t i = 0; i < nu; ++i)
                 trip.emplace_back(Eigen::Index(i), Eigen::Index(i), diag[i]);
-            Eigen::SparseMatrix<double> A(Eigen::Index(nu), Eigen::Index(nu));
+            const Eigen::Index nn = Eigen::Index(nu);
+            Eigen::SparseMatrix<double> A(nn, nn);
             A.setFromTriplets(trip.begin(), trip.end());
             Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver(A);
             const Eigen::VectorXd x = solver.solve(rhs);
