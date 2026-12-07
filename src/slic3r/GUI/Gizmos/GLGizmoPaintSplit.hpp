@@ -142,7 +142,7 @@ private:
     bool    m_shell_taper_out{ false };
     // R7h: Key depth (mm), the slanted band's depth where the paint goes all the way round (a leg, an arm), closed by a
     // flat top there. Snapshots before version 11 load with the default.
-    float   m_shell_key{ 6.f };
+    float   m_shell_key{ 0.f };
     bool    shell() const { return m_style == Style::Shell; }
     // The external engine computes the nearest skin only: Shell is built in.
     bool    builtin_only() const { return shell(); }

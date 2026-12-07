@@ -198,7 +198,7 @@ void GLGizmoPaintSplit::on_save(cereal::BinaryOutputArchive &ar) const
     // settings follow: direction, the frozen view (3 doubles), floor depth, smoothing, draft. Version 9 (R7c): style 3 is
     // Shell, and its depth and taper follow, last. Version 10 (R7d): Projected is gone (style 2 loads as Shell) and so are
     // its settings; the Shell's depth, taper and taper direction (out) follow the cone and the every-colour part. Version 11
-    // (R7h): the Shell's Key depth follows, last (older snapshots load with the default, 6 mm).
+    // (R7h): the Shell's Key depth follows, last (older snapshots load with the default, 0 mm).
     const int      version = 11;
     const uint64_t object  = uint64_t(m_committed_object);
     const int      style   = int(m_style);
@@ -256,9 +256,9 @@ void GLGizmoPaintSplit::on_load(cereal::BinaryInputArchive &ar)
         m_shell_depth = std::clamp(m_shell_depth, 0.2f, 10.f);
         m_shell_taper = std::clamp(m_shell_taper, 0.f, 100.f);
     }
-    // R7h: Key depth; before version 11 the default (those cuts' leg and arm ends now come out as a band and a flat top,
+    // R7h: Key depth; before version 11 the default, 0 (no band: those cuts' leg and arm ends stay cones,
     // and their Taper maps to a steeper angle).
-    m_shell_key = 6.f;
+    m_shell_key = 0.f;
     if (version >= 11) {
         ar(m_shell_key);
         m_shell_key = std::clamp(m_shell_key, 0.f, 20.f);
