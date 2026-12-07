@@ -27,7 +27,6 @@
 #include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
 #include <Eigen/Sparse>
-#include <Eigen/SparseCholesky>
 
 #include <tbb/blocked_range.h>
 #include <tbb/enumerable_thread_specific.h>
@@ -1953,8 +1952,8 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
         for (const Vec3d& p : P)
             cov += (p - cen) * (p - cen).transpose();
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(cov);
-        const std::pair<const char*, Vec3d> cands[4] = { { "pca", es.eigenvectors().col(0) }, { "axis", axis },
-                                                          { "pca1", es.eigenvectors().col(1) }, { "pca2", es.eigenvectors().col(2) } };
+        const std::pair<const char*, Vec3d> cands[4] = { { "pca", Vec3d(es.eigenvectors().col(0)) }, { "axis", axis },
+                                                          { "pca1", Vec3d(es.eigenvectors().col(1)) }, { "pca2", Vec3d(es.eigenvectors().col(2)) } };
         for (int k = 0; k < 4; ++k) {
             Vec3d nk = cands[k].second;
             if (nk.squaredNorm() < 1e-12)
@@ -2176,7 +2175,11 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
             trip.emplace_back(Eigen::Index(i), Eigen::Index(i), diag[i]);
         Eigen::SparseMatrix<double> A{ Eigen::Index(nu), Eigen::Index(nu) };
         A.setFromTriplets(trip.begin(), trip.end());
-        Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver(A);
+        // libslic3r is MPL2-only (no SparseCholesky): the Laplacian is symmetric positive definite, conjugate gradients.
+        Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower | Eigen::Upper> solver;
+        solver.setTolerance(1e-10);
+        solver.setMaxIterations(20000);
+        solver.compute(A);
         const Eigen::VectorXd x = solver.solve(rhs);
         if (solver.info() != Eigen::Success)
             return done("the soap film's solve failed");
