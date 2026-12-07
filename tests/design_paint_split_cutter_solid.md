@@ -695,7 +695,7 @@ surface (cause 2).
 
 ---
 
-## 15. Option C spike (2026-12-07): R7h walls with the membrane as the cap. NO-GO
+## 15. Option C spike (2026-12-07): R7h walls with the membrane as the cap. NO-GO as spiked
 
 Branch `feat/paint-split-membrane-p0`. Commits 049dcf715b (engine flag and harness) and f1bbafd77b (MPL2 fix). Build job
 2957 (Release, local; job 2956 failed on `Eigen/SparseCholesky`, which libslic3r's MPL2-only Eigen refuses). All
@@ -743,19 +743,35 @@ floor, short barrier, cores and fill path stay as they are.
 
 - **Parting.** The parting results are the same as R7h's, loop for loop. Patch 6 L1 and patch 11 L0 do not part on
   either path. P0's 0 / 4 does not apply here: the parting still comes from R7h's walls and short barrier.
-- **Why 11 loops keep R7h's cap.** Every one fails the same way: the feet project simply onto no plane. That is 1-46
-  crossings on the best fit, and still crossing after 60 Taubin passes. These are the big seams (patches 2, 3, 8, 10, 11
-  L0), the shallow patches 4 and 5, and **the waist at In** (7 crossings).
+- **Why 11 loops keep R7h's cap.** Every one fails the same way: the feet project simply onto no plane, and they still
+  cross after 60 Taubin passes. Crossings on the best fit, Key 6 In:
+
+  | Patch / loop | 2 L0 | 2 L2 | 3 L0 | 4 L0 | 5 L0 | 6 L0 | **7 L0 (waist)** | 8 L0 | 9 L0 | 10 L0 | 11 L0 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | Crossings | 25 | 1 | 23 | 14 | 14 | 1 | **7** | 46 | 3 | 35 | 5 |
+
   - With Out, the waist takes the membrane on the loop's axis plane with no smoothing (2 crossings on the best fit only).
   - Smoothing the walls' lengths (`l`) cuts the In waist's crossings from 7 to 3. It is still not simple.
   - A wider rim clamp (skirt 2 mm) changes nothing.
-  - So the crossings at In are not zigzag noise. The leaned feet of a waist that dips out of its plane overlap in every
-    projection.
+  - **The membrane has no untangle; R7h's projected cap has one.** R7h drops the short run between two crossing feet
+    edges (at most min(40, m/4) feet) before it builds its cap. Taubin, held within 0.8 mm, cannot remove such loops.
+    Offline check on the dumped In waist feet (`psm_c_untangle.py`, 940 raw feet, no resampling):
+
+    | Waist feet, plane | Raw crossings | After R7h's untangle | Loops removed (feet) | Largest / total removed |
+    |---|---|---|---|---|
+    | In Key 6, best fit | 52 | **0** | 20 (80) | 4.9 / 11.8 mm |
+    | In Key 6, 2nd / 3rd principal | 77 / 161 | 7 / 18 | - | - |
+    | Out Key 6, best fit | 18 | **0** | 8 (30) | 1.9 / 3.2 mm |
+
+  - So the In waist's crossings **are** small zigzag loops (under 5 mm of feet each), and the waist projects simply
+    on its best-fit plane once they are dropped. The other 10 refused loops were not dumped, so they are not checked.
+    Those with 1-5 crossings (patch 2 L2, 6 L0, 9 L0, 11 L0) look like the same case.
 - **One side.** The test found 0 % on the rest's side on every cap it ran on. But it tested only 0-1,590 mm2, and it never
   ran on patches 4 and 5: they were refused first, for crossing feet. Cause 2 is therefore caught by the feet check, not
   by this test. The test is unproven.
-- **Closing.** No loop closes on its own. Real joins stay 0 and the cores still join through the short barrier's fill,
-  as in R7h. So C does not remove the short barrier or the fill path. It only skips the Key fallback.
+- **Closing.** Real joins stay 0 and the cores join through the short barrier's fill, as in R7h. R7h is also 0 / 5 at
+  Key 0, so this says nothing about the cap. Through the fill path the membrane is still the piece's face: Out at Key 6
+  gives 88,936 mm3 against 90,946 at Key 0. C keeps the short barrier and the fill path; it only skips the Key fallback.
 
 ### 15.3 Patch 7 (the legs) in full, Depth 2, Taper 20 %
 
@@ -804,13 +820,13 @@ On a clean limb C does what the design says: an exact flat top and apex, and the
 
 ### 15.5 Verdict and PR 1
 
-**NO-GO for C as the answer to the owner's legs.**
-- At Taper In, the waist's leaned feet cannot be capped by a height field on any plane, even with smoothing. So Key depth
-  In, the owner's main case, still does nothing at the waist. In C it now does nothing silently (the In piece is the Key
-  0 piece), where R7h falls back and says so.
-- At Out, C does deliver Key depth at the waist, with no doubled Apply (16.3 s against 28.3 s).
-- C does not close the real walls on their own anywhere on the Grinch. The short barrier, the fill path and their cost
-  all stay.
+**NO-GO for C as spiked. The In waist is untested, because the spike's membrane lacks R7h's untangle.**
+- As built, the In waist is refused, so Key depth In, the owner's main case, still does nothing at the waist. In C it now
+  does nothing silently (the In piece is the Key 0 piece), where R7h falls back and says so.
+- The refusal is the spike's gap, not a limit of the height field: after R7h's untangle the waist's feet project simply
+  on the best-fit plane (15.2). Whether the membrane then cuts In well (lean, crumbs, one side) needs a third build, which
+  is over this spike's budget of two. Left to the lead.
+- At Out, C does deliver Key depth at the waist, with no doubled Apply (15.7 s against 27.7 s).
 - Lean, crumbs and seam are R7h's, because R7h's walls carry the first 3 mm.
 
 **Decisions made in this spike, on the owner's behalf:**
@@ -818,17 +834,18 @@ On a clean limb C does what the design says: an exact flat top and apex, and the
   same on patch 7: waist refused, 10 crossings.
 - The Key fallback is off for membrane loops.
 - The feet are smoothed only on the cap's rim, and only when needed. On the Grinch, smoothing was needed for 2 caps
-  (patch 6 L2, 60 passes, 0.48 mm; patch 9 L2, 20 passes, 0.31 mm). It never rescued the waist.
+  (patch 6 L2, 60 passes, 0.48 mm; patch 9 L2, 20 passes, 0.31 mm). It never rescued the waist; the untangle would.
 
-**If the owner still wants C, PR 1 would be:**
-- the engine flag above behind Developer mode, with Out only on loops whose feet project simply;
-- a skirt that follows each wall ruling, then a re-check that real joins appear;
-- In waists handled by a cap that is not a graph. That is option B's parametric film (3.6) over the feet, so C turns into B.
+**Next step before any PR (lead's call, one build):** feed R7h's untangled feet to the membrane (the untangle is
+already in `ps_shell_cutter`'s projected cap), then re-run the gate. Go if the In waist takes the membrane and its In
+Key 6 volume, lean and crumbs are sound, and the one-side test then runs on patches 4 and 5.
 
-Estimate: 2 days for the flag and skirt; B's 5-6 days for In.
+**If that passes, PR 1 would be:**
+- the engine flag above, behind Developer mode, with the untangle before the plane search;
+- the one-side test proven on a cap that should fail (patch 4 or 5, or a fixture);
+- a skirt that follows each wall ruling (optional; it does not block parting).
 
-**Recommendation:**
-- Option D (keep R7h with Key depth 0, as shipped in bdb5a61b41) until the corpus (section 10) shows whether In waists
-  matter beyond the Grinch.
-- Or B, if they do.
-- C alone does not fix the case the owner asked about.
+Estimate: 0.5 day for the untangle re-run, 2 days for PR 1.
+
+**If it fails** (the untangled waist still cuts badly), In waists need a cap that is not a graph: option B's parametric
+film (3.6), 5-6 days. Until then, option D (keep R7h with Key depth 0, as shipped in bdb5a61b41).
