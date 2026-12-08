@@ -1799,6 +1799,8 @@ struct PsMemCap
     double               rim_dev{ 0. };  // the rim's largest move off the feet (mm)
     double               skirt{ 0. };
     double               secs{ 0. };
+    size_t               untangled{ 0 };    // rim points R7h's untangle dropped
+    double               untangle_dev{ 0. }; // the dropped feet's furthest distance from the kept rim (mm)
 };
 
 double ps_mem_cross(const Vec2d& a, const Vec2d& b) { return a.x() * b.y() - a.y() * b.x(); }
@@ -1843,6 +1845,43 @@ size_t ps_mem_crossings(const std::vector<Vec2d>& g)
             }
     std::sort(hits.begin(), hits.end());
     return size_t(std::unique(hits.begin(), hits.end()) - hits.begin());
+}
+
+// R7h's untangle on a closed 2D polygon: drop the short run between two crossing edges (both edges' inner vertices,
+// at most min(40, n / 4) of them), until none is left or the loop is down to 12 points. Returns the kept indices.
+std::vector<size_t> ps_mem_untangle(const std::vector<Vec2d>& g0)
+{
+    std::vector<Vec2d>  g = g0;
+    std::vector<size_t> idx(g0.size());
+    for (size_t i = 0; i < idx.size(); ++i)
+        idx[i] = i;
+    auto seg_cross = [](const Vec2d& a, const Vec2d& b, const Vec2d& c, const Vec2d& d) {
+        const double d1 = ps_mem_cross(b - a, c - a), d2 = ps_mem_cross(b - a, d - a), d3 = ps_mem_cross(d - c, a - c), d4 = ps_mem_cross(d - c, b - c);
+        if (d1 * d2 > 0. || d3 * d4 > 0.)
+            return false;
+        if (d1 == 0. && d2 == 0.)
+            return std::max(a.x(), b.x()) >= std::min(c.x(), d.x()) && std::max(c.x(), d.x()) >= std::min(a.x(), b.x()) &&
+                   std::max(a.y(), b.y()) >= std::min(c.y(), d.y()) && std::max(c.y(), d.y()) >= std::min(a.y(), b.y());
+        return true;
+    };
+    for (bool again = true; again && g.size() > 12;) {
+        again          = false;
+        const size_t m = g.size();
+        for (size_t i = 0; i < m && !again; ++i)
+            for (size_t k = 2; k <= std::min<size_t>(40, m / 4) && !again; ++k) {
+                const size_t j = (i + k) % m;
+                if (!seg_cross(g[i], g[(i + 1) % m], g[j], g[(j + 1) % m]))
+                    continue;
+                std::vector<Vec2d>  ng;
+                std::vector<size_t> ni;
+                for (size_t q = 0; q < m; ++q)
+                    if ((q + m - i - 1) % m >= k)
+                        ng.push_back(g[q]), ni.push_back(idx[q]);
+                g = std::move(ng), idx = std::move(ni);
+                again = true;
+            }
+    }
+    return idx;
 }
 
 // 2D distance from q to the closed polygon g; the nearest point's segment and parameter.
@@ -1924,7 +1963,7 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
     const double L = sl[n];
     if (!(L > 2.))
         return done("the feet collapse");
-    const size_t       m = std::max<size_t>(12, size_t(std::round(L / 0.5)));
+    size_t             m = std::max<size_t>(12, size_t(std::round(L / 0.5)));
     std::vector<Vec3d> F(m), Bp(m);
     {
         size_t j = 0;
@@ -1943,7 +1982,8 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
     std::vector<Vec2d>  G;
     std::vector<double> Z;
     std::string         plane;
-    auto try_planes = [&](const std::vector<Vec3d>& P, bool record) {
+    std::vector<size_t> keep; // R7h's untangle: the rim points kept (empty = all)
+    auto try_planes = [&](const std::vector<Vec3d>& P, bool record, bool untangle) {
         Vec3d cen = Vec3d::Zero();
         for (const Vec3d& p : P)
             cen += p;
@@ -1970,21 +2010,59 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
                 g.emplace_back(d.dot(uk), d.dot(wk));
                 z.push_back(d.dot(nk));
             }
-            const size_t x = ps_mem_crossings(g);
+            size_t x = ps_mem_crossings(g);
             if (record && k == 0)
                 out.raw_cross = x;
+            std::vector<size_t> kk;
+            if (untangle && x > 0) {
+                kk = ps_mem_untangle(g);
+                std::vector<Vec2d>  g2;
+                std::vector<double> z2;
+                for (size_t q : kk)
+                    g2.push_back(g[q]), z2.push_back(z[q]);
+                g.swap(g2), z.swap(z2);
+                x = ps_mem_crossings(g);
+            }
             double a = 0.;
             for (size_t i = 0; i < g.size(); ++i)
                 a += ps_mem_cross(g[i], g[(i + 1) % g.size()]);
             if (x == 0 && std::abs(a) > 1e-6) {
                 c = cen, nn = nk, u = uk, w = wk, G = std::move(g), Z = std::move(z), plane = cands[k].first;
+                keep = std::move(kk);
+                if (!keep.empty())
+                    plane += "+untangle";
                 return true;
             }
         }
         return false;
     };
     std::vector<Vec3d> R = F;
-    bool               found = try_planes(F, true);
+    bool               found = try_planes(F, true, false);
+    if (!found && mc.untangle && try_planes(F, false, true)) {
+        // R7h's untangle: drop the feet's small zigzag loops from the rim. The dropped feet still bound the skirt
+        // (rim_dev below), so it reaches back over them.
+        found = true;
+        std::vector<bool> kept(m, false);
+        for (size_t q : keep)
+            kept[q] = true;
+        double dev = 0.;
+        for (size_t a = 0; a < keep.size(); ++a) {
+            const size_t i0 = keep[a], i1 = keep[(a + 1) % keep.size()];
+            const Vec3d  A = F[i0], AB = F[i1] - F[i0];
+            for (size_t q = (i0 + 1) % m; q != i1; q = (q + 1) % m) {
+                const double t = AB.squaredNorm() > 0. ? std::clamp((F[q] - A).dot(AB) / AB.squaredNorm(), 0., 1.) : 0.;
+                dev            = std::max(dev, (F[q] - (A + t * AB)).norm());
+            }
+        }
+        std::vector<Vec3d> F2, B2;
+        for (size_t q : keep)
+            F2.push_back(F[q]), B2.push_back(Bp[q]);
+        out.untangled = m - keep.size();
+        out.untangle_dev = dev;
+        F.swap(F2), Bp.swap(B2);
+        m = F.size();
+        R = F;
+    }
     if (!found && mc.taubin > 0) {
         // Only when needed: the feet zigzag where the rulings' lengths step. The rim is smoothed, the walls are not; the
         // skirt is widened to reach back over the move.
@@ -2003,8 +2081,16 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
                 if (d.norm() > 0.8 * mc.skirt)
                     P[i] = F[i] + d.normalized() * 0.8 * mc.skirt;
             }
-            if (try_planes(P, false)) {
-                found      = true;
+            if (try_planes(P, false, mc.untangle)) {
+                found = true;
+                if (!keep.empty()) {
+                    std::vector<Vec3d> F2, B2, P2;
+                    for (size_t q : keep)
+                        F2.push_back(F[q]), B2.push_back(Bp[q]), P2.push_back(P[q]);
+                    out.untangled = m - keep.size();
+                    F.swap(F2), Bp.swap(B2), P.swap(P2);
+                    m = F.size();
+                }
                 R          = P;
                 out.taubin = passes;
                 break;
@@ -2028,6 +2114,7 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
         }
     }
     out.rim = R;
+    out.rim_dev = std::min(out.untangle_dev, mc.skirt);
     // The walls' reach in the plane (paint line to feet), per rim point; the rim's move off the feet.
     std::vector<double> reach(m);
     for (size_t i = 0; i < m; ++i) {
@@ -2294,7 +2381,8 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
     std::ostringstream os;
     os.setf(std::ios::fixed);
     os.precision(3);
-    os << "plane " << plane << ", rim " << m << " pts, raw feet crossings " << out.raw_cross << ", rim Taubin " << out.taubin << " (moved "
+    os << "plane " << plane << ", rim " << m << " pts, raw feet crossings " << out.raw_cross << ", untangled " << out.untangled << " pts ("
+       << out.untangle_dev << " mm), rim Taubin " << out.taubin << " (moved "
        << out.rim_dev << " mm), skirt " << E << " mm, reach median " << rs[rs.size() / 2] << " mm, " << M.indices.size() << " tris";
     const double share = out.tested > 0. ? out.wrong / out.tested : 0.;
     os << ", one side: " << 100. * share << " % of " << out.tested << " mm2 on the rest's side";
@@ -3317,7 +3405,7 @@ uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegio
                 h = ps_hash_val(h, uint32_t(0x4D454Du));
                 for (double v : { mc.skirt, mc.thick, mc.grid, mc.grid_fine, mc.fine_band, mc.smin, mc.eps, mc.past, mc.one_side_max })
                     h = ps_hash_val(h, v);
-                for (int v : { int(mc.key_walls), mc.taubin, int(mc.smooth_len), int(mc.key_fallback) })
+                for (int v : { int(mc.key_walls), mc.taubin, int(mc.smooth_len), int(mc.key_fallback), int(mc.untangle) })
                     h = ps_hash_val(h, v);
             }
         }

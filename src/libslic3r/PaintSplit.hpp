@@ -288,6 +288,7 @@ struct PaintSplitSkinParams
         double      past{ 0.1 };          // the walls' blades past their feet under a membrane cap (R7h: 0.3, 0.6 with Key)
         int         taubin{ 60 };         // feet that project simply onto no plane: Taubin passes on the cap's rim (6, 20, 60
                                           // up to this; 0 = never), the rim held within 0.8 x the skirt of the feet
+        bool        untangle{ true };     // R7h's untangle (small zigzag loops dropped from the rim) before smoothing
         bool        smooth_len{ false };  // the walls' lengths min-held over 2 mm and smoothed (key_len's recipe) first
         bool        key_fallback{ false };// allow R7h's Key depth fallback (redo at Key depth 0) on membrane loops
         double      one_side_max{ 0.02 }; // a cap with more of the nearby selection on the rest's side than this takes R7h's
