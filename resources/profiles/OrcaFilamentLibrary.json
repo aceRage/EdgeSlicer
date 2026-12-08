@@ -1,6 +1,6 @@
 {
     "name": "OrcaFilamentLibrary",
-    "version": "02.04.00.30",
+    "version": "02.04.00.31",
     "force_update": "0",
     "description": "Orca Filament Library",
     "filament_list": [
@@ -4299,6 +4299,366 @@
         {
             "name": "addnorth PETG-CF Rigid X",
             "sub_path": "filament/addnorth/BBL/addnorth PETG-CF Rigid X.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @base",
+            "sub_path": "filament/Printalot/PrintaLot PETG-CF @base.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @base",
+            "sub_path": "filament/Printalot/PrintaLot PLA Flex @base.json"
+        },
+        {
+            "name": "PrintaLot PP @base",
+            "sub_path": "filament/Printalot/PrintaLot PP @base.json"
+        },
+        {
+            "name": "Goofoo ABS @base",
+            "sub_path": "filament/Goofoo/Goofoo ABS @base.json"
+        },
+        {
+            "name": "Goofoo ASA @base",
+            "sub_path": "filament/Goofoo/Goofoo ASA @base.json"
+        },
+        {
+            "name": "Goofoo PA @base",
+            "sub_path": "filament/Goofoo/Goofoo PA @base.json"
+        },
+        {
+            "name": "Goofoo PA-CF @base",
+            "sub_path": "filament/Goofoo/Goofoo PA-CF @base.json"
+        },
+        {
+            "name": "Goofoo PA-GF10 @base",
+            "sub_path": "filament/Goofoo/Goofoo PA-GF10 @base.json"
+        },
+        {
+            "name": "Goofoo PE @base",
+            "sub_path": "filament/Goofoo/Goofoo PE @base.json"
+        },
+        {
+            "name": "Goofoo PETG @base",
+            "sub_path": "filament/Goofoo/Goofoo PETG @base.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL A1",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A1.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL A1M",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A1M.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL A2L",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL A2L.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL H2C",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2C.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL H2C 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2C 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL H2D",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2D.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL H2DP",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2DP.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL H2S",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL H2S.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL P1P",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL P1P.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL P2S",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL P2S.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL X1C",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X1C.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL X2D",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X2D.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @BBL X2D 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PETG-CF @BBL X2D 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PETG-CF @Qidi Q2",
+            "sub_path": "filament/Printalot/Qidi/PrintaLot PETG-CF @Qidi Q2.json"
+        },
+        {
+            "name": "Goofoo PHA @base",
+            "sub_path": "filament/Goofoo/Goofoo PHA @base.json"
+        },
+        {
+            "name": "Goofoo PLA @base",
+            "sub_path": "filament/Goofoo/Goofoo PLA @base.json"
+        },
+        {
+            "name": "Goofoo PLA-CF @base",
+            "sub_path": "filament/Goofoo/Goofoo PLA-CF @base.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL A1",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL A1 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL A1M",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1M.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL A1M 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A1M 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL A2L",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A2L.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL A2L 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL A2L 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL H2C",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL H2C 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2C 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL H2D",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2D.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL H2D 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2D 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL H2DP",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2DP.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL H2DP 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2DP 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL H2S",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2S.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL H2S 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL H2S 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL P1P",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL P1P 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P1P 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL P2S",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P2S.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL P2S 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL P2S 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL X1C",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X1C.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL X1C 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X1C 0.2 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL X2D",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D.json"
+        },
+        {
+            "name": "PrintaLot PLA Flex @BBL X2D 0.2 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PLA Flex @BBL X2D 0.2 nozzle.json"
+        },
+        {
+            "name": "Goofoo PP @base",
+            "sub_path": "filament/Goofoo/Goofoo PP @base.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL A1 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A1 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL A1M 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A1M 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL A2L 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL A2L 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL H2C 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2C 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL H2D 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2D 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL H2DP 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2DP 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL H2S 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL H2S 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL P1P 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P1P 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL P2S 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL P2S 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL X1C 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X1C 0.4 nozzle.json"
+        },
+        {
+            "name": "PrintaLot PP @BBL X2D 0.4 nozzle",
+            "sub_path": "filament/Printalot/BBL/PrintaLot PP @BBL X2D 0.4 nozzle.json"
+        },
+        {
+            "name": "Goofoo PVA @base",
+            "sub_path": "filament/Goofoo/Goofoo PVA @base.json"
+        },
+        {
+            "name": "Goofoo 90A TPU @base",
+            "sub_path": "filament/Goofoo/Goofoo 90A TPU @base.json"
+        },
+        {
+            "name": "Goofoo 95A TPU @base",
+            "sub_path": "filament/Goofoo/Goofoo 95A TPU @base.json"
+        },
+        {
+            "name": "Goofoo ABS @System",
+            "sub_path": "filament/Goofoo/Goofoo ABS @System.json"
+        },
+        {
+            "name": "Goofoo ASA @System",
+            "sub_path": "filament/Goofoo/Goofoo ASA @System.json"
+        },
+        {
+            "name": "Goofoo PA @System",
+            "sub_path": "filament/Goofoo/Goofoo PA @System.json"
+        },
+        {
+            "name": "Goofoo PA-CF @System",
+            "sub_path": "filament/Goofoo/Goofoo PA-CF @System.json"
+        },
+        {
+            "name": "Goofoo PA-GF10 @System",
+            "sub_path": "filament/Goofoo/Goofoo PA-GF10 @System.json"
+        },
+        {
+            "name": "Goofoo PE @System",
+            "sub_path": "filament/Goofoo/Goofoo PE @System.json"
+        },
+        {
+            "name": "Goofoo PE-CF @base",
+            "sub_path": "filament/Goofoo/Goofoo PE-CF @base.json"
+        },
+        {
+            "name": "Goofoo PETG @System",
+            "sub_path": "filament/Goofoo/Goofoo PETG @System.json"
+        },
+        {
+            "name": "Goofoo PETG HF @base",
+            "sub_path": "filament/Goofoo/Goofoo PETG HF @base.json"
+        },
+        {
+            "name": "Goofoo PETG-CF @base",
+            "sub_path": "filament/Goofoo/Goofoo PETG-CF @base.json"
+        },
+        {
+            "name": "Goofoo PHA @System",
+            "sub_path": "filament/Goofoo/Goofoo PHA @System.json"
+        },
+        {
+            "name": "Goofoo PLA @System",
+            "sub_path": "filament/Goofoo/Goofoo PLA @System.json"
+        },
+        {
+            "name": "Goofoo PLA-CF @System",
+            "sub_path": "filament/Goofoo/Goofoo PLA-CF @System.json"
+        },
+        {
+            "name": "Goofoo PLA Silk @base",
+            "sub_path": "filament/Goofoo/Goofoo PLA Silk @base.json"
+        },
+        {
+            "name": "Goofoo PP @System",
+            "sub_path": "filament/Goofoo/Goofoo PP @System.json"
+        },
+        {
+            "name": "Goofoo PP-CF @base",
+            "sub_path": "filament/Goofoo/Goofoo PP-CF @base.json"
+        },
+        {
+            "name": "Goofoo PP-GF @base",
+            "sub_path": "filament/Goofoo/Goofoo PP-GF @base.json"
+        },
+        {
+            "name": "Goofoo PVA @System",
+            "sub_path": "filament/Goofoo/Goofoo PVA @System.json"
+        },
+        {
+            "name": "Goofoo 90A TPU @System",
+            "sub_path": "filament/Goofoo/Goofoo 90A TPU @System.json"
+        },
+        {
+            "name": "Goofoo 95A TPU @System",
+            "sub_path": "filament/Goofoo/Goofoo 95A TPU @System.json"
+        },
+        {
+            "name": "Goofoo PE-CF @System",
+            "sub_path": "filament/Goofoo/Goofoo PE-CF @System.json"
+        },
+        {
+            "name": "Goofoo PETG HF @System",
+            "sub_path": "filament/Goofoo/Goofoo PETG HF @System.json"
+        },
+        {
+            "name": "Goofoo PETG-CF @System",
+            "sub_path": "filament/Goofoo/Goofoo PETG-CF @System.json"
+        },
+        {
+            "name": "Goofoo PLA Silk @System",
+            "sub_path": "filament/Goofoo/Goofoo PLA Silk @System.json"
+        },
+        {
+            "name": "Goofoo PP-CF @System",
+            "sub_path": "filament/Goofoo/Goofoo PP-CF @System.json"
+        },
+        {
+            "name": "Goofoo PP-GF @System",
+            "sub_path": "filament/Goofoo/Goofoo PP-GF @System.json"
         }
     ],
     "process_list": [],

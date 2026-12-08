@@ -1,6 +1,6 @@
 {
     "name": "Elegoo",
-    "version": "02.04.00.20",
+    "version": "02.04.00.21",
     "force_update": "0",
     "description": "Elegoo configurations",
     "machine_model_list": [
@@ -1173,6 +1173,302 @@
         {
             "name": "0.48mm Draft @Elegoo CC2 0.8 nozzle",
             "sub_path": "process/ECC2/0.48mm Draft @Elegoo CC2 0.8 nozzle.json"
+        },
+        {
+            "name": "fdm_process_common_nep",
+            "sub_path": "process/NEPBASE/fdm_process_common_nep.json"
+        },
+        {
+            "name": "fdm_process_elegoo_common_nep",
+            "sub_path": "process/NEPBASE/fdm_process_elegoo_common_nep.json"
+        },
+        {
+            "name": "fdm_process_elegoo_02010_nep",
+            "sub_path": "process/NEPBASE/fdm_process_elegoo_02010_nep.json"
+        },
+        {
+            "name": "0.10mm Standard @Elegoo N3Max 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.10mm Standard @Elegoo N3Max 0.2 nozzle.json"
+        },
+        {
+            "name": "0.08mm Optimal @Elegoo N3Max 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.08mm Optimal @Elegoo N3Max 0.2 nozzle.json"
+        },
+        {
+            "name": "0.10mm Standard @Elegoo N3Plus 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.10mm Standard @Elegoo N3Plus 0.2 nozzle.json"
+        },
+        {
+            "name": "0.08mm Optimal @Elegoo N3Plus 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.08mm Optimal @Elegoo N3Plus 0.2 nozzle.json"
+        },
+        {
+            "name": "0.10mm Standard @Elegoo N3Pro 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.10mm Standard @Elegoo N3Pro 0.2 nozzle.json"
+        },
+        {
+            "name": "0.08mm Optimal @Elegoo N3Pro 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.08mm Optimal @Elegoo N3Pro 0.2 nozzle.json"
+        },
+        {
+            "name": "0.12mm Draft @Elegoo N3Max 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.12mm Draft @Elegoo N3Max 0.2 nozzle.json"
+        },
+        {
+            "name": "0.12mm Draft @Elegoo N3Plus 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.12mm Draft @Elegoo N3Plus 0.2 nozzle.json"
+        },
+        {
+            "name": "0.12mm Draft @Elegoo N3Pro 0.2 nozzle",
+            "sub_path": "process/EN3SERIES/0.12mm Draft @Elegoo N3Pro 0.2 nozzle.json"
+        },
+        {
+            "name": "fdm_process_elegoo_08040_nep",
+            "sub_path": "process/NEPBASE/fdm_process_elegoo_08040_nep.json"
+        },
+        {
+            "name": "0.40mm Standard @Elegoo N3Max 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.40mm Standard @Elegoo N3Max 0.8 nozzle.json"
+        },
+        {
+            "name": "0.24mm Fine @Elegoo N3Max 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.24mm Fine @Elegoo N3Max 0.8 nozzle.json"
+        },
+        {
+            "name": "0.40mm Standard @Elegoo N3Plus 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.40mm Standard @Elegoo N3Plus 0.8 nozzle.json"
+        },
+        {
+            "name": "0.24mm Fine @Elegoo N3Plus 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.24mm Fine @Elegoo N3Plus 0.8 nozzle.json"
+        },
+        {
+            "name": "0.40mm Standard @Elegoo N3Pro 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.40mm Standard @Elegoo N3Pro 0.8 nozzle.json"
+        },
+        {
+            "name": "0.24mm Fine @Elegoo N3Pro 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.24mm Fine @Elegoo N3Pro 0.8 nozzle.json"
+        },
+        {
+            "name": "0.40mm Standard @Elegoo Neptune 0.8 nozzle",
+            "sub_path": "process/EN2SERIES/0.40mm Standard @Elegoo Neptune 0.8 nozzle.json"
+        },
+        {
+            "name": "0.24mm Fine @Elegoo Neptune 0.8 nozzle",
+            "sub_path": "process/EN2SERIES/0.24mm Fine @Elegoo Neptune 0.8 nozzle.json"
+        },
+        {
+            "name": "fdm_process_elegoo_06030_nep",
+            "sub_path": "process/NEPBASE/fdm_process_elegoo_06030_nep.json"
+        },
+        {
+            "name": "0.30mm Standard @Elegoo N3Max 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.30mm Standard @Elegoo N3Max 0.6 nozzle.json"
+        },
+        {
+            "name": "0.24mm Optimal @Elegoo N3Max 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.24mm Optimal @Elegoo N3Max 0.6 nozzle.json"
+        },
+        {
+            "name": "0.30mm Standard @Elegoo N3Plus 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.30mm Standard @Elegoo N3Plus 0.6 nozzle.json"
+        },
+        {
+            "name": "0.24mm Optimal @Elegoo N3Plus 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.24mm Optimal @Elegoo N3Plus 0.6 nozzle.json"
+        },
+        {
+            "name": "0.30mm Standard @Elegoo N3Pro 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.30mm Standard @Elegoo N3Pro 0.6 nozzle.json"
+        },
+        {
+            "name": "0.24mm Optimal @Elegoo N3Pro 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.24mm Optimal @Elegoo N3Pro 0.6 nozzle.json"
+        },
+        {
+            "name": "0.30mm Standard @Elegoo Neptune 0.6 nozzle",
+            "sub_path": "process/EN2SERIES/0.30mm Standard @Elegoo Neptune 0.6 nozzle.json"
+        },
+        {
+            "name": "0.24mm Optimal @Elegoo Neptune 0.6 nozzle",
+            "sub_path": "process/EN2SERIES/0.24mm Optimal @Elegoo Neptune 0.6 nozzle.json"
+        },
+        {
+            "name": "fdm_process_elegoo_10050_nep",
+            "sub_path": "process/NEPBASE/fdm_process_elegoo_10050_nep.json"
+        },
+        {
+            "name": "0.50mm Standard @Elegoo N3Max 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.50mm Standard @Elegoo N3Max 1.0 nozzle.json"
+        },
+        {
+            "name": "0.30mm Fine @Elegoo N3Max 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.30mm Fine @Elegoo N3Max 1.0 nozzle.json"
+        },
+        {
+            "name": "0.50mm Standard @Elegoo N3Plus 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.50mm Standard @Elegoo N3Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "0.30mm Fine @Elegoo N3Plus 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.30mm Fine @Elegoo N3Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "0.50mm Standard @Elegoo N3Pro 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.50mm Standard @Elegoo N3Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "0.30mm Fine @Elegoo N3Pro 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.30mm Fine @Elegoo N3Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "0.50mm Standard @Elegoo N4 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.50mm Standard @Elegoo N4 1.0 nozzle.json"
+        },
+        {
+            "name": "0.30mm Fine @Elegoo N4 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.30mm Fine @Elegoo N4 1.0 nozzle.json"
+        },
+        {
+            "name": "0.50mm Standard @Elegoo N4Max 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.50mm Standard @Elegoo N4Max 1.0 nozzle.json"
+        },
+        {
+            "name": "0.30mm Fine @Elegoo N4Max 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.30mm Fine @Elegoo N4Max 1.0 nozzle.json"
+        },
+        {
+            "name": "0.50mm Standard @Elegoo N4Plus 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.50mm Standard @Elegoo N4Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "0.30mm Fine @Elegoo N4Plus 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.30mm Fine @Elegoo N4Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "0.50mm Standard @Elegoo N4Pro 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.50mm Standard @Elegoo N4Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "0.30mm Fine @Elegoo N4Pro 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.30mm Fine @Elegoo N4Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "0.32mm Optimal @Elegoo N3Max 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.32mm Optimal @Elegoo N3Max 0.8 nozzle.json"
+        },
+        {
+            "name": "0.32mm Optimal @Elegoo N3Plus 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.32mm Optimal @Elegoo N3Plus 0.8 nozzle.json"
+        },
+        {
+            "name": "0.32mm Optimal @Elegoo N3Pro 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.32mm Optimal @Elegoo N3Pro 0.8 nozzle.json"
+        },
+        {
+            "name": "0.32mm Optimal @Elegoo Neptune 0.8 nozzle",
+            "sub_path": "process/EN2SERIES/0.32mm Optimal @Elegoo Neptune 0.8 nozzle.json"
+        },
+        {
+            "name": "0.36mm Draft @Elegoo N3Max 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.36mm Draft @Elegoo N3Max 0.6 nozzle.json"
+        },
+        {
+            "name": "0.36mm Draft @Elegoo N3Plus 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.36mm Draft @Elegoo N3Plus 0.6 nozzle.json"
+        },
+        {
+            "name": "0.36mm Draft @Elegoo N3Pro 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.36mm Draft @Elegoo N3Pro 0.6 nozzle.json"
+        },
+        {
+            "name": "0.36mm Draft @Elegoo Neptune 0.6 nozzle",
+            "sub_path": "process/EN2SERIES/0.36mm Draft @Elegoo Neptune 0.6 nozzle.json"
+        },
+        {
+            "name": "0.40mm Optimal @Elegoo N3Max 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.40mm Optimal @Elegoo N3Max 1.0 nozzle.json"
+        },
+        {
+            "name": "0.40mm Optimal @Elegoo N3Plus 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.40mm Optimal @Elegoo N3Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "0.40mm Optimal @Elegoo N3Pro 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.40mm Optimal @Elegoo N3Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "0.40mm Optimal @Elegoo N4 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.40mm Optimal @Elegoo N4 1.0 nozzle.json"
+        },
+        {
+            "name": "0.40mm Optimal @Elegoo N4Max 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.40mm Optimal @Elegoo N4Max 1.0 nozzle.json"
+        },
+        {
+            "name": "0.40mm Optimal @Elegoo N4Plus 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.40mm Optimal @Elegoo N4Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "0.40mm Optimal @Elegoo N4Pro 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.40mm Optimal @Elegoo N4Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "0.42mm Extra Draft @Elegoo N3Max 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.42mm Extra Draft @Elegoo N3Max 0.6 nozzle.json"
+        },
+        {
+            "name": "0.42mm Extra Draft @Elegoo N3Plus 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.42mm Extra Draft @Elegoo N3Plus 0.6 nozzle.json"
+        },
+        {
+            "name": "0.42mm Extra Draft @Elegoo N3Pro 0.6 nozzle",
+            "sub_path": "process/EN3SERIES/0.42mm Extra Draft @Elegoo N3Pro 0.6 nozzle.json"
+        },
+        {
+            "name": "0.42mm Extra Draft @Elegoo Neptune 0.6 nozzle",
+            "sub_path": "process/EN2SERIES/0.42mm Extra Draft @Elegoo Neptune 0.6 nozzle.json"
+        },
+        {
+            "name": "0.48mm Draft @Elegoo N3Max 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.48mm Draft @Elegoo N3Max 0.8 nozzle.json"
+        },
+        {
+            "name": "0.48mm Draft @Elegoo N3Plus 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.48mm Draft @Elegoo N3Plus 0.8 nozzle.json"
+        },
+        {
+            "name": "0.48mm Draft @Elegoo N3Pro 0.8 nozzle",
+            "sub_path": "process/EN3SERIES/0.48mm Draft @Elegoo N3Pro 0.8 nozzle.json"
+        },
+        {
+            "name": "0.60mm Draft @Elegoo N3Max 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.60mm Draft @Elegoo N3Max 1.0 nozzle.json"
+        },
+        {
+            "name": "0.60mm Draft @Elegoo N3Plus 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.60mm Draft @Elegoo N3Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "0.60mm Draft @Elegoo N3Pro 1.0 nozzle",
+            "sub_path": "process/EN3SERIES/0.60mm Draft @Elegoo N3Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "0.60mm Draft @Elegoo N4 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.60mm Draft @Elegoo N4 1.0 nozzle.json"
+        },
+        {
+            "name": "0.60mm Draft @Elegoo N4Max 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.60mm Draft @Elegoo N4Max 1.0 nozzle.json"
+        },
+        {
+            "name": "0.60mm Draft @Elegoo N4Plus 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.60mm Draft @Elegoo N4Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "0.60mm Draft @Elegoo N4Pro 1.0 nozzle",
+            "sub_path": "process/EN4SERIES/0.60mm Draft @Elegoo N4Pro 1.0 nozzle.json"
         }
     ],
     "filament_list": [
@@ -1907,6 +2203,358 @@
         {
             "name": "Elegoo TPU 95A @ECC2",
             "sub_path": "filament/ECC2/Elegoo TPU 95A @ECC2.json"
+        },
+        {
+            "name": "Elegoo ABS @0.2 nozzle",
+            "sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo ABS @0.2 nozzle.json"
+        },
+        {
+            "name": "fdm_filament_common_nep",
+            "sub_path": "filament/NEPBASE/fdm_filament_common_nep.json"
+        },
+        {
+            "name": "fdm_filament_asa_nep",
+            "sub_path": "filament/NEPBASE/fdm_filament_asa_nep.json"
+        },
+        {
+            "name": "Elegoo ASA @base NEP",
+            "sub_path": "filament/NEPBASE/Elegoo ASA @base NEP.json"
+        },
+        {
+            "name": "Elegoo ASA @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo ASA @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo ASA @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo ASA @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo ASA @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo ASA @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PC @0.2 nozzle",
+            "sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo PC @0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo PC-FR @0.2 nozzle",
+            "sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo PC-FR @0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo PETG @0.2 nozzle",
+            "sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo PETG @0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo PETG @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PETG @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PETG @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PETG @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PETG @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PETG @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PETG PRO @base NEP",
+            "sub_path": "filament/NEPBASE/Elegoo PETG PRO @base NEP.json"
+        },
+        {
+            "name": "Elegoo PETG PRO @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PETG PRO @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PETG PRO @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PETG PRO @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PETG PRO @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PETG PRO @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PETG Translucent @0.2 nozzle",
+            "sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo PETG Translucent @0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo PETG Translucent @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PETG Translucent @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PETG Translucent @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PETG Translucent @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PETG Translucent @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PETG Translucent @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PETG-CF @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PETG-CF @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PETG-CF @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PETG-CF @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PETG-CF @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PETG-CF @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PETG-GF @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PETG-GF @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PETG-GF @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PETG-GF @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PETG-GF @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PETG-GF @EN4 Series.json"
+        },
+        {
+            "name": "fdm_filament_pla_nep",
+            "sub_path": "filament/NEPBASE/fdm_filament_pla_nep.json"
+        },
+        {
+            "name": "Elegoo PLA @base NEP",
+            "sub_path": "filament/NEPBASE/Elegoo PLA @base NEP.json"
+        },
+        {
+            "name": "Elegoo PLA @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Basic @0.2 nozzle",
+            "sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo PLA Basic @0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo PLA Basic @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA Basic @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Basic @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA Basic @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Basic @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA Basic @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Galaxy @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA Galaxy @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Galaxy @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA Galaxy @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Galaxy @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA Galaxy @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Marble @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA Marble @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Marble @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA Marble @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Marble @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA Marble @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Matte @base NEP",
+            "sub_path": "filament/NEPBASE/Elegoo PLA Matte @base NEP.json"
+        },
+        {
+            "name": "Elegoo PLA Matte @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA Matte @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Matte @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA Matte @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Matte @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA Matte @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA PRO @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA PRO @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA PRO @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA PRO @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA PRO @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA PRO @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Silk @base NEP",
+            "sub_path": "filament/NEPBASE/Elegoo PLA Silk @base NEP.json"
+        },
+        {
+            "name": "Elegoo PLA Silk @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA Silk @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Silk @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA Silk @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Silk @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA Silk @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Sparkle @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA Sparkle @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Sparkle @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA Sparkle @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Sparkle @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA Sparkle @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Wood @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA Wood @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Wood @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA Wood @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA Wood @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA Wood @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA+ @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA+ @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA+ @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA+ @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA+ @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA+ @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo PLA-CF @base NEP",
+            "sub_path": "filament/NEPBASE/Elegoo PLA-CF @base NEP.json"
+        },
+        {
+            "name": "Elegoo PLA-CF @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo PLA-CF @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo PLA-CF @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo PLA-CF @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo PLA-CF @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo PLA-CF @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid PETG @0.2 nozzle",
+            "sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo Rapid PETG @0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo Rapid PETG @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo Rapid PETG @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid PETG @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo Rapid PETG @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid PETG @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo Rapid PETG @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid PLA+ @0.2 nozzle",
+            "sub_path": "filament/ELEGOO_02_NOZZLE/Elegoo Rapid PLA+ @0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo Rapid PLA+ @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo Rapid PLA+ @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid PLA+ @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo Rapid PLA+ @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid PLA+ @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo Rapid PLA+ @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid TPU 95A @EN2 Series",
+            "sub_path": "filament/EN2SERIES/Elegoo Rapid TPU 95A @EN2 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid TPU 95A @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo Rapid TPU 95A @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo Rapid TPU 95A @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo Rapid TPU 95A @EN4 Series.json"
+        },
+        {
+            "name": "Elegoo TPU 95A @base NEP",
+            "sub_path": "filament/NEPBASE/Elegoo TPU 95A @base NEP.json"
+        },
+        {
+            "name": "Elegoo TPU 95A @EN3 Series",
+            "sub_path": "filament/EN3SERIES/Elegoo TPU 95A @EN3 Series.json"
+        },
+        {
+            "name": "Elegoo TPU 95A @EN4 Series",
+            "sub_path": "filament/EN4SERIES/Elegoo TPU 95A @EN4 Series.json"
+        },
+        {
+            "name": "Generic PA @base NEP",
+            "sub_path": "filament/NEPBASE/Generic PA @base NEP.json"
+        },
+        {
+            "name": "Generic PA @Elegoo",
+            "sub_path": "filament/Generic/Generic PA @Elegoo.json"
+        },
+        {
+            "name": "Generic PA6-CF @Elegoo",
+            "sub_path": "filament/Generic/Generic PA6-CF @Elegoo.json"
+        },
+        {
+            "name": "Generic PC @base NEP",
+            "sub_path": "filament/NEPBASE/Generic PC @base NEP.json"
+        },
+        {
+            "name": "Generic PC @Elegoo",
+            "sub_path": "filament/Generic/Generic PC @Elegoo.json"
+        },
+        {
+            "name": "Generic PC-CF @Elegoo",
+            "sub_path": "filament/Generic/Generic PC-CF @Elegoo.json"
+        },
+        {
+            "name": "fdm_filament_abs_nep",
+            "sub_path": "filament/NEPBASE/fdm_filament_abs_nep.json"
+        },
+        {
+            "name": "fdm_filament_pet_nep",
+            "sub_path": "filament/NEPBASE/fdm_filament_pet_nep.json"
         }
     ],
     "machine_list": [
@@ -2121,6 +2769,182 @@
         {
             "name": "Elegoo Centauri Carbon 2 0.8 nozzle",
             "sub_path": "machine/ECC2/Elegoo Centauri Carbon 2 0.8 nozzle.json"
+        },
+        {
+            "name": "fdm_machine_common_nep",
+            "sub_path": "machine/NEPBASE/fdm_machine_common_nep.json"
+        },
+        {
+            "name": "fdm_elegoo_common_nep",
+            "sub_path": "machine/NEPBASE/fdm_elegoo_common_nep.json"
+        },
+        {
+            "name": "Elegoo Neptune 2 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 2 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 0.6 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 0.8 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 0.8 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 2 0.6 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 2 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 2 0.8 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 2 0.8 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 2D 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 2D 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 2D 0.6 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 2D 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 2D 0.8 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 2D 0.8 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 2S 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 2S 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 2S 0.6 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 2S 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 2S 0.8 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 2S 0.8 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 3 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 0.6 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 3 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 0.8 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune 3 0.8 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Pro 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 3 Pro 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Max 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 3 Max 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Max 0.2 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Max 0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Max 0.6 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Max 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Max 0.8 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Max 0.8 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Max 1.0 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Max 1.0 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Plus 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 3 Plus 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Plus 0.2 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Plus 0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Plus 0.6 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Plus 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Plus 0.8 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Plus 0.8 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Plus 1.0 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Pro 0.2 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Pro 0.2 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Pro 0.6 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Pro 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Pro 0.8 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Pro 0.8 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 3 Pro 1.0 nozzle",
+            "sub_path": "machine/EN3SERIES/Elegoo Neptune 3 Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "fdm_elegoo_3dp_001_common_nep",
+            "sub_path": "machine/NEPBASE/fdm_elegoo_3dp_001_common_nep.json"
+        },
+        {
+            "name": "Elegoo Neptune 4 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 4 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 4 1.0 nozzle",
+            "sub_path": "machine/EN4SERIES/Elegoo Neptune 4 1.0 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 4 Max 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 4 Max 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 4 Max 1.0 nozzle",
+            "sub_path": "machine/EN4SERIES/Elegoo Neptune 4 Max 1.0 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 4 Plus 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 4 Plus 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 4 Plus 1.0 nozzle",
+            "sub_path": "machine/EN4SERIES/Elegoo Neptune 4 Plus 1.0 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune 4 Pro 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune 4 Pro 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune 4 Pro 1.0 nozzle",
+            "sub_path": "machine/EN4SERIES/Elegoo Neptune 4 Pro 1.0 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune X 0.4 nozzle NEP",
+            "sub_path": "machine/NEPBASE/Elegoo Neptune X 0.4 nozzle NEP.json"
+        },
+        {
+            "name": "Elegoo Neptune X 0.6 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune X 0.6 nozzle.json"
+        },
+        {
+            "name": "Elegoo Neptune X 0.8 nozzle",
+            "sub_path": "machine/EN2SERIES/Elegoo Neptune X 0.8 nozzle.json"
         }
     ]
 }
