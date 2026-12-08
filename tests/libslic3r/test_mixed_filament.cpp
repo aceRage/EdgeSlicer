@@ -6448,8 +6448,9 @@ TEST_CASE("Mixed Z gradient: each band's A share follows the ramp", "[MixedFilam
         // The linear ramp gives the same picks through either overload.
         const auto linear = [](double t) { return 0.8 + (0.2 - 0.8) * t; };
         CHECK(mixed_z_gradient_layer_picks(linear, heights) == mixed_z_gradient_layer_picks(0.8, 0.2, heights));
-        // Hold A at 100 % over the bottom half, then fall linearly to 0 %: no B layer in the bottom half, and the
-        // upper half's bands follow the falling line (A's share 2 * (1 - t)).
+        // Hold A at 100 % over the bottom half, then fall to 0 %: no B layer in the bottom half, and every band's
+        // A share follows the curve (its mean over the band's layers; the curve is a monotone Hermite, so the fall
+        // is an S, not a straight line).
         MixedFilament row;
         row.gradient_enabled = true;
         row.gradient_start   = 0.99f;
@@ -6463,10 +6464,15 @@ TEST_CASE("Mixed Z gradient: each band's A share follows the ramp", "[MixedFilam
         CHECK(picks.back() == 0);
         const std::vector<double> shares = mixed_z_gradient_band_shares(picks, 80);
         REQUIRE(shares.size() == 10);
-        for (size_t k = 5; k < shares.size(); ++k) {
-            const double t_mid = (double(k) + 0.5) / 10.;
-            CHECK(std::abs(shares[k] - 2. * (1. - t_mid)) <= 0.03);
+        for (size_t k = 0; k < shares.size(); ++k) {
+            double target = 0.;
+            for (size_t i = k * 80; i < (k + 1) * 80; ++i)
+                target += double(row.gradient_ratio_a_at(float((2. * double(i) + 1.) / (2. * double(heights.size())))));
+            target /= 80.;
+            INFO("band " << k);
+            CHECK(std::abs(shares[k] - target) <= 0.03); // within one layer at each band edge (2 / 80)
         }
+        CHECK(shares[9] < 0.1);
     }
 }
 

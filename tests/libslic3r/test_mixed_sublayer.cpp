@@ -417,7 +417,7 @@ TEST_CASE("Mixed sublayer: Bambu Studio import keeps the gradient curve and per-
         "filament_mixed_sublayer_ratios": ["", "", "0.5,0.5", ""],
         "filament_mixed_gradient": ["0", "0", "1", "0"],
         "filament_mixed_gradient_range": ["", "", "0.10,0.90", ""],
-        "filament_mixed_gradient_curve": ["", "", "0,0.15|0.5,0.50|1,0.85", ""],
+        "filament_mixed_gradient_curve": ["", "", "0,0.15|0.5,0.30|1,0.85", ""],
         "filament_mixed_gradient_per_part": ["0", "0", "1", "0"]
     })";
     BambuMixedSlots slots;
@@ -444,7 +444,7 @@ TEST_CASE("Mixed sublayer: Bambu Studio import keeps the gradient curve and per-
     CHECK(row.gradient_per_part);
     REQUIRE(row.gradient_curve.size() == 3);
     CHECK_THAT(double(row.gradient_curve[1].x), WithinAbs(0.5, 1e-4));
-    CHECK_THAT(double(row.gradient_curve[1].y), WithinAbs(0.5, 1e-4));
+    CHECK_THAT(double(row.gradient_curve[1].y), WithinAbs(0.3, 1e-4));
     // The start/end pair mirrors the curve's end points (the range "0.10,0.90" is superseded).
     CHECK_THAT(double(row.gradient_start), WithinAbs(0.15, 1e-4));
     CHECK_THAT(double(row.gradient_end), WithinAbs(0.85, 1e-4));
