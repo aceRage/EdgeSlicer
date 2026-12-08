@@ -1510,9 +1510,9 @@ TEST_CASE("Mixed Z gradient: a ramp no layer can split keeps the whole-layer pic
 }
 
 // A ramp only part of which fits two passes over the floor (0.8 -> 0.2 at 0.2 mm layers, 0.08 mm floor: both passes
-// fit while each share is 40 % or more) is planned: those layers print two passes at the ramp's heights, the
-// others one component, with the minor one's share carried over (the planner's floor rule). The bands follow the
-// ramp either way.
+// fit while each share is 40 % or more) is planned. Elsewhere the minor component's pass is skipped while under the
+// floor and its share carried over until it reaches the floor (the planner's D5 rule), so no pass is ever thinner
+// than 0.08 mm and those layers alternate one component / two passes. The bands follow the ramp either way.
 TEST_CASE("Mixed Z gradient: sublayer layers under the thin-pass floor print one component", "[MixedSublayer][Slice][ZGradient]")
 {
     const MixsubAutoGenerateOff auto_generate_off;
@@ -1531,16 +1531,15 @@ TEST_CASE("Mixed Z gradient: sublayer layers under the thin-pass floor print one
     for (size_t i = 1; i < n; ++i) {
         INFO("layer " << i);
         REQUIRE(plan[i].split);
-        const double share = mixgrad_target_a(opt, i, n);
-        if (share < 0.38 || share > 0.62) {
-            // A minor pass under 0.076 mm: one component.
-            CHECK(plan[i].passes == 1);
-            CHECK(objects[0][i].size() == 1);
-        }
+        CHECK(plan[i].passes <= 2);
+        for (double h : plan[i].h)
+            CHECK((h == 0. || h >= 0.08 - 1e-6));
+        // The G-code prints the components the plan names.
+        CHECK(objects[0][i].size() == plan[i].passes);
         (plan[i].passes >= 2 ? two_pass : one_pass) += 1;
     }
     CHECK(two_pass > 20);
-    CHECK(one_pass > 40);
+    CHECK(one_pass > 15);
     const size_t band = n / 5;
     for (size_t k = 0; k < 5; ++k) {
         double a = 0., h = 0., target = 0.;
