@@ -3154,6 +3154,120 @@ static bool append_fixed_masks_for_pass(
     return appended;
 }
 
+// Mixed color sublayer (MixedSublayer.hpp, design_mixed_color_sublayer.md D1): each mixed row's sub-layer method.
+// `legacy` is set when the process key is off and every row is Auto: the planner then behaves as it always did.
+// A Ratio row that cannot print as passes (ineligible, fewer than two components, components on different nozzle
+// diameters, which Print::validate refuses: D8) is demoted to Cadence.
+static std::vector<MixedSublayerMethod> local_z_row_sublayer_methods(const Print &print, bool &legacy)
+{
+    const DynamicPrintConfig   &full_cfg  = print.full_print_config();
+    const PrintConfig          &print_cfg = print.config();
+    const MixedFilamentManager &mixed_mgr = print.mixed_filament_manager();
+    const bool local_z_mode = bool_from_full_config(full_cfg, "dithering_local_z_mode", print_cfg.dithering_local_z_mode.value);
+    const bool enable_mixed_sublayer =
+        bool_from_full_config(full_cfg, "enable_mixed_color_sublayer", print_cfg.enable_mixed_color_sublayer.value);
+    legacy = mixed_sublayer_legacy_mode(mixed_mgr.mixed_filaments(), enable_mixed_sublayer);
+    std::vector<MixedSublayerMethod> row_sublayer_method(mixed_mgr.mixed_filaments().size(), MixedSublayerMethod::Cadence);
+    if (legacy)
+        return row_sublayer_method;
+    const size_t num_physical_cfg = print_cfg.filament_colour.size();
+    std::vector<double> nozzle_by_filament(num_physical_cfg, 0.);
+    for (size_t i = 0; i < num_physical_cfg; ++i)
+        nozzle_by_filament[i] = nozzle_diameter_for_filament(print_cfg, unsigned(i + 1));
+    const auto &rows = mixed_mgr.mixed_filaments();
+    for (size_t row_idx = 0; row_idx < rows.size(); ++row_idx) {
+        const MixedFilament &mf = rows[row_idx];
+        const bool row_is_gradient = mf.gradient_enabled && mf.component_a != mf.component_b;
+        MixedSublayerMethod method =
+            mixed_sublayer_effective_method(mf.sublayer_method, enable_mixed_sublayer, local_z_mode, row_is_gradient);
+        if (method == MixedSublayerMethod::Ratio) {
+            std::vector<unsigned int> ids;
+            for (const MixedRatioComponent &c : mixed_ratio_components(mf, num_physical_cfg))
+                ids.push_back(c.extruder);
+            const MixedDiameterMismatch mismatch = mixed_ratio_diameter_mismatch(ids, nozzle_by_filament);
+            if (!local_z_eligible_mixed_row(mf) || ids.size() < 2) {
+                method = MixedSublayerMethod::Cadence;
+            } else if (mismatch.mismatch()) {
+                // Print::validate refuses this; never plan a diameter swap inside a layer (D8).
+                method = MixedSublayerMethod::Cadence;
+            }
+        }
+        row_sublayer_method[row_idx] = method;
+    }
+    return row_sublayer_method;
+}
+
+// Mixed Z gradient with the mixed color sublayer: the whole-object (wall filament) segmentation of `print_object`
+// cut down to its two-component gradient rows that print as Ratio passes, or empty when it has none. Such an
+// object prints Bambu Studio style even without "Full domain" (dithering_local_z_whole_objects): every layer above
+// the first splits into an A and a B pass whose heights follow the Z ramp (Bambu Studio 2.9.1
+// ToolOrdering::resolve_mixed_filaments, which splits every mixed layer of a slot, painted or not). Without the
+// feature such an object keeps the whole-layer gradient picks (MixedFilamentManager::resolve_z_gradient).
+static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_for_ratio_gradients(const PrintObject &print_object)
+{
+    const Print *print = print_object.print();
+    if (print == nullptr)
+        return {};
+    bool                                   legacy  = true;
+    const std::vector<MixedSublayerMethod> methods = local_z_row_sublayer_methods(*print, legacy);
+    if (legacy)
+        return {};
+    const MixedFilamentManager &mixed_mgr    = print->mixed_filament_manager();
+    const auto                 &rows         = mixed_mgr.mixed_filaments();
+    const PrintConfig          &print_cfg    = print->config();
+    const size_t                num_physical = print_cfg.filament_colour.size();
+    const double                mixed_lower  = std::max<double>(
+        0.01, float_from_full_config(print->full_print_config(), "mixed_filament_height_lower_bound",
+                                     coordf_t(print_cfg.mixed_filament_height_lower_bound.value)));
+    // The thin-pass floor of the planner (D5): a component's pass is at least its nozzle's minimum layer height.
+    auto pass_floor = [&](unsigned int extruder) {
+        return std::max<double>(adaptive_layer_height_range_for_filament(print_cfg, extruder).min_height, mixed_lower);
+    };
+    // Whether some layer above the first is tall enough to hold both passes over their floors (with the planner's
+    // carry-over a thin share waits until it reaches its floor, so any such layer can print two passes). If none is,
+    // the planner would print every layer as one component anyway and, with a prime tower, plan a nominal tool change
+    // on top of each such pass: the whole-layer picks give the same bands with fewer tool changes, so such an object
+    // keeps them (MixedFilamentManager::resolve_z_gradient).
+    auto ramp_can_split = [&](const MixedFilament &mf) {
+        const size_t n = print_object.layer_count();
+        if (n < 2 || mf.component_a < 1 || mf.component_b < 1)
+            return false;
+        const double floors = pass_floor(mf.component_a) + pass_floor(mf.component_b);
+        for (size_t i = 1; i < n; ++i)
+            if (print_object.get_layer(int(i))->height + EPSILON >= floors)
+                return true;
+        return false;
+    };
+    std::vector<uint8_t> row_ok(rows.size(), uint8_t(0));
+    bool                 any = false;
+    for (size_t row_idx = 0; row_idx < rows.size() && row_idx < methods.size(); ++row_idx) {
+        const MixedFilament &mf = rows[row_idx];
+        if (methods[row_idx] == MixedSublayerMethod::Ratio && mf.gradient_enabled && mf.component_a != mf.component_b &&
+            ramp_can_split(mf)) {
+            row_ok[row_idx] = uint8_t(1);
+            any             = true;
+        }
+    }
+    if (!any)
+        return {};
+    auto ratio_gradient_row = [&row_ok](size_t row_idx) { return row_idx < row_ok.size() && row_ok[row_idx] != 0; };
+
+    std::vector<std::vector<ExPolygons>> segmentation = whole_object_local_z_segmentation_by_mixed_wall(print_object);
+    bool kept = false;
+    for (std::vector<ExPolygons> &layer : segmentation)
+        for (size_t channel_idx = 0; channel_idx < layer.size(); ++channel_idx) {
+            if (layer[channel_idx].empty())
+                continue;
+            const unsigned int state_id = segmentation_channel_filament_id(channel_idx);
+            const int          row_idx  = mixed_mgr.is_mixed(state_id, num_physical) ? mixed_mgr.mixed_index_from_filament_id(state_id, num_physical) : -1;
+            if (row_idx >= 0 && ratio_gradient_row(size_t(row_idx)))
+                kept = true;
+            else
+                layer[channel_idx].clear();
+        }
+    return kept ? segmentation : std::vector<std::vector<ExPolygons>>();
+}
+
 template<typename ThrowOnCancel>
 static void build_local_z_plan(PrintObject &print_object, const std::vector<std::vector<ExPolygons>> &segmentation, ThrowOnCancel throw_on_cancel)
 {
@@ -3191,39 +3305,10 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
     // Mixed color sublayer (MixedSublayer.hpp, design_mixed_color_sublayer.md D1): each row's sub-layer method.
     // In legacy mode (process key off, every row Auto) none of the new code below runs, so the plan is the one
     // this planner always made.
-    const bool enable_mixed_sublayer =
-        bool_from_full_config(full_cfg, "enable_mixed_color_sublayer", print_cfg.enable_mixed_color_sublayer.value);
-    const bool sublayer_legacy = mixed_sublayer_legacy_mode(mixed_mgr.mixed_filaments(), enable_mixed_sublayer);
-    std::vector<MixedSublayerMethod> row_sublayer_method(mixed_mgr.mixed_filaments().size(), MixedSublayerMethod::Cadence);
-    bool any_row_sublayer_split = false;
-    if (!sublayer_legacy) {
-        const size_t num_physical_cfg = print_cfg.filament_colour.size();
-        std::vector<double> nozzle_by_filament(num_physical_cfg, 0.);
-        for (size_t i = 0; i < num_physical_cfg; ++i)
-            nozzle_by_filament[i] = nozzle_diameter_for_filament(print_cfg, unsigned(i + 1));
-        const auto &rows = mixed_mgr.mixed_filaments();
-        for (size_t row_idx = 0; row_idx < rows.size(); ++row_idx) {
-            const MixedFilament &mf = rows[row_idx];
-            const bool row_is_gradient = mf.gradient_enabled && mf.component_a != mf.component_b;
-            MixedSublayerMethod method =
-                mixed_sublayer_effective_method(mf.sublayer_method, enable_mixed_sublayer, local_z_mode, row_is_gradient);
-            if (method == MixedSublayerMethod::Ratio) {
-                std::vector<unsigned int> ids;
-                for (const MixedRatioComponent &c : mixed_ratio_components(mf, num_physical_cfg))
-                    ids.push_back(c.extruder);
-                const MixedDiameterMismatch mismatch = mixed_ratio_diameter_mismatch(ids, nozzle_by_filament);
-                if (!local_z_eligible_mixed_row(mf) || ids.size() < 2) {
-                    method = MixedSublayerMethod::Cadence;
-                } else if (mismatch.mismatch()) {
-                    // Print::validate refuses this; never plan a diameter swap inside a layer (D8).
-                    method = MixedSublayerMethod::Cadence;
-                }
-            }
-            row_sublayer_method[row_idx] = method;
-            if (method != MixedSublayerMethod::Cadence)
-                any_row_sublayer_split = true;
-        }
-    }
+    bool                                   sublayer_legacy     = true;
+    const std::vector<MixedSublayerMethod> row_sublayer_method = local_z_row_sublayer_methods(*print, sublayer_legacy);
+    const bool any_row_sublayer_split = std::any_of(row_sublayer_method.begin(), row_sublayer_method.end(),
+                                                    [](MixedSublayerMethod m) { return m != MixedSublayerMethod::Cadence; });
     if (sublayer_legacy ? (!local_z_mode && !has_gradient_row) : !any_row_sublayer_split) {
         BOOST_LOG_TRIVIAL(debug) << "Local-Z plan skipped: mode disabled"
                                  << " object=" << object_name;
@@ -5926,6 +6011,13 @@ void PrintObject::slice_volumes()
             whole_object_local_z_segmentation_by_mixed_wall(*this);
         if (!whole_object_local_z_segmentation.empty())
             build_local_z_plan(*this, whole_object_local_z_segmentation, [print]() { print->throw_if_canceled(); });
+    } else if (this->local_z_intervals().empty()) {
+        // Mixed Z gradient + mixed color sublayer: a gradient Ratio row assigned to the object (not painted) splits
+        // every layer into Bambu Studio's ramped A / B passes, "Full domain" or not.
+        std::vector<std::vector<ExPolygons>> ratio_gradient_segmentation =
+            whole_object_local_z_segmentation_for_ratio_gradients(*this);
+        if (!ratio_gradient_segmentation.empty())
+            build_local_z_plan(*this, ratio_gradient_segmentation, [print]() { print->throw_if_canceled(); });
     }
 
     // Is any ModelVolume fuzzy skin painted?

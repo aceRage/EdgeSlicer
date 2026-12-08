@@ -440,6 +440,17 @@ public:
         return mixed_index_from_filament_id(filament_id, num_physical) >= 0;
     }
 
+    // Z gradient on whole layers: the component (1-based) that `object`'s layer at `layer_print_z` prints with
+    // when the row is a two-component gradient (is_simple_gradient) and the object's Local-Z sub-layer plan, if it
+    // has one, leaves this layer whole (a plan carries gradients itself; a Ratio plan never splits the first
+    // layer). Component A's share ramps from gradient_start at the bottom of the
+    // object to gradient_end at its top (mixed_z_gradient_layer_picks). 0 when none of this applies, so the
+    // caller keeps its ordinary resolution.
+    unsigned int resolve_z_gradient(unsigned int       filament_id,
+                                    size_t             num_physical,
+                                    const PrintObject *object,
+                                    float              layer_print_z) const;
+
     // Resolve a mixed filament ID to a physical extruder (1-based) for the
     // given layer context. Returns `filament_id` unchanged when it is not a
     // mixed filament.
@@ -650,6 +661,12 @@ RedundantFilamentSet compute_redundant_filaments(
     const std::vector<unsigned int>  &kept_physical_ids,
     const std::vector<unsigned int>  &kept_mixed_ids,
     const std::vector<MixedFilament> &mixed_filaments);
+
+// Z gradient on whole layers: for each layer of an object, bottom to top, 1 when it prints component A and 0
+// when it prints B. The target A share at the i-th of N layers is start_share_a + (end_share_a - start_share_a) *
+// (2i + 1) / (2N) (the ramp of Snapmaker Orca and Bambu Studio). Each layer goes to the component furthest behind
+// its target height so far, so the share of every band follows the ramp.
+std::vector<uint8_t> mixed_z_gradient_layer_picks(double start_share_a, double end_share_a, const std::vector<double> &layer_heights);
 
 // Returns true when the mixed filament represents a simple two-color gradient
 // that can be rendered as a vertical color ramp (no manual pattern, exactly 2 components).

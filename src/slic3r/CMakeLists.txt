@@ -1204,6 +1204,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/U1LocalFirst.hpp
     Utils/StatusResubscribe.cpp
     Utils/StatusResubscribe.hpp
+    Utils/CameraMonitorGate.cpp
+    Utils/CameraMonitorGate.hpp
     Utils/U1MoonrakerProbe.cpp
     Utils/U1MoonrakerProbe.hpp
     Utils/MoonrakerWs.cpp

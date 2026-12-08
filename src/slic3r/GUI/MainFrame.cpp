@@ -118,6 +118,7 @@
 #include <wx/stdpaths.h>
 #include <atomic>
 #include "../Utils/MoonRaker.hpp"
+#include "../Utils/CameraMonitorGate.hpp"
 #include <slic3r/GUI/CreatePresetsDialog.hpp>
 #include "sentry_wrapper/SentryWrapper.hpp"
 #include "GenericDownloadDialog.hpp"
@@ -778,6 +779,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         mqtt->status_watch_tick();
                     } catch (const std::exception& e) {
                         BOOST_LOG_TRIVIAL(error) << "[MainFrame] status keep-alive: " << e.what();
+                    }
+                    try {
+                        mqtt->camera_gate_tick();
+                    } catch (const std::exception& e) {
+                        BOOST_LOG_TRIVIAL(error) << "[MainFrame] camera gate: " << e.what();
                     }
                     busy.store(false);
                 }).detach();
@@ -1787,6 +1793,7 @@ void MainFrame::init_tabpanel() {
                 wxWebView* printer_webview = m_printer_view->get_browser();
                 wxGetApp().page_state_notify_webview(printer_webview, "inactive");
             }
+            CameraMonitorGate::app_gate().set_page_visible(false, CameraMonitorGate::now_ms());
         }
 
         // Send "active" to current tab if entering a monitored tab
@@ -1804,6 +1811,7 @@ void MainFrame::init_tabpanel() {
             }
             // The page never re-subscribes on its own once it has: give it a fresh snapshot.
             Moonraker_Mqtt::request_status_refresh("Device tab shown");
+            CameraMonitorGate::app_gate().set_page_visible(true, CameraMonitorGate::now_ms());
             prev_monitored_tab = tpMonitor;
         } else {
             // Update prev_monitored_tab only when leaving a monitored tab

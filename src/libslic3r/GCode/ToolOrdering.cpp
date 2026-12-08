@@ -49,7 +49,8 @@ unsigned int resolve_mixed_with_layer_heights(const MixedFilamentManager *mixed_
                                               float                       layer_height_a,
                                               float                       layer_height_b,
                                               float                       base_layer_height,
-                                              const PrintObject*          current_object = nullptr)
+                                              const PrintObject*          current_object = nullptr,
+                                              const PrintObject*          gradient_object = nullptr)
 {
     if (!(mixed_mgr && mixed_mgr->is_mixed(filament_id_1based, num_physical)))
         return filament_id_1based;
@@ -70,6 +71,15 @@ unsigned int resolve_mixed_with_layer_heights(const MixedFilamentManager *mixed_
                 ratio_last != 0)
                 return ratio_last;
     }
+
+    // Z gradient on whole layers (an object with no sub-layer plan): A's share ramps over the object's height.
+    // collect_extruders names the object as current_object; the G-code and the wipe planner resolve the same
+    // layer with no current_object (it would switch on the Ratio rule above) and name it as gradient_object.
+    if (const unsigned int z_gradient = mixed_mgr->resolve_z_gradient(filament_id_1based, num_physical,
+                                                                      current_object != nullptr ? current_object : gradient_object,
+                                                                      layer_print_z);
+        z_gradient != 0)
+        return z_gradient;
 
     // Z-direction gradient short-circuits the legacy A/B layer cycle below: the
     // gradient path needs the per-(object, layer) run lookup performed inside
@@ -325,7 +335,8 @@ unsigned int LayerTools::resolve_mixed_1based_at(unsigned int       filament_id,
                                             mixed_layer_height_a,
                                             mixed_layer_height_b,
                                             mixed_base_layer_height,
-                                            current_object != nullptr ? current_object : this->current_object);
+                                            current_object != nullptr ? current_object : this->current_object,
+                                            this->gradient_object);
 }
 
 // Resolve a 1-based filament ID through the mixed-filament manager for this layer.
@@ -2871,6 +2882,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
         }
 
         const PrintObject* object = object_list[i];
+        // Mixed Z gradient rows resolve per object (LayerTools::gradient_object).
+        const LayerToolsGradientObject gradient_scope(lt, object);
 
         // Finds this layer:
         const Layer* this_layer = object->get_layer_at_printz(lt.print_z, EPSILON);
@@ -3026,6 +3039,7 @@ void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
     unsigned int last_nonsoluble_extruder = last_nonsoluble_extruder_on_layer(print.config());
 
     for (const PrintObject* object : print.objects()) {
+        const LayerToolsGradientObject gradient_scope(lt, object);
         // Finds this layer:
         const Layer* this_layer = object->get_layer_at_printz(lt.print_z, EPSILON);
         if (this_layer == nullptr)

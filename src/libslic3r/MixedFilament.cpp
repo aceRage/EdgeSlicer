@@ -2791,6 +2791,38 @@ std::string MixedFilamentManager::clamp_serialized_entries_to_physical_count(con
     return out.str();
 }
 
+// The ramp is Snapmaker Orca's and Bambu Studio's: A's share at the i-th of N layers is
+// start + (end - start) * (2i + 1) / (2N) (Snapmaker Orca's Local-Z planner, PrintObjectSlice.cpp
+// effective_gradient_heights_for_row; Bambu Studio ToolOrdering::resolve_mixed_filaments' gradient runs).
+// Both split every layer into an A and a B pass of those heights; this one prints whole layers instead, and picks
+// them the way Bambu Studio's whole-layer path (its "deficit round-robin") does: both components accrue their
+// share of the layer height, the larger deficit prints the layer and pays the layer height back.
+std::vector<uint8_t> mixed_z_gradient_layer_picks(double start_share_a, double end_share_a, const std::vector<double> &layer_heights)
+{
+    std::vector<uint8_t> picks(layer_heights.size(), uint8_t(0));
+    if (picks.empty())
+        return picks;
+    start_share_a  = std::clamp(start_share_a, 0., 1.);
+    end_share_a    = std::clamp(end_share_a, 0., 1.);
+    const double n = double(layer_heights.size());
+    double deficit_a = 0.; // A height the ramp asked for so far, less the A height printed
+    double deficit_b = 0.;
+    for (size_t i = 0; i < layer_heights.size(); ++i) {
+        const double h       = std::max(0., layer_heights[i]);
+        const double t       = (2. * double(i) + 1.) / (2. * n);
+        const double share_a = start_share_a + (end_share_a - start_share_a) * t;
+        deficit_a += share_a * h;
+        deficit_b += (1. - share_a) * h;
+        // Ties go to A, as Bambu Studio's pick of the first largest deficit does.
+        if (deficit_a >= deficit_b) {
+            picks[i] = uint8_t(1);
+            deficit_a -= h;
+        } else
+            deficit_b -= h;
+    }
+    return picks;
+}
+
 unsigned int MixedFilamentManager::resolve(unsigned int filament_id,
                                            size_t       num_physical,
                                            int          layer_index,

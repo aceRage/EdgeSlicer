@@ -5,6 +5,8 @@
 #include "MixedFilamentConfigRemap.hpp"
 #include "PrintConfig.hpp"
 #include "Preset.hpp"
+#include "Layer.hpp"
+#include "Print.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -23,6 +25,48 @@
 namespace Slic3r {
 
 static constexpr double k_mixsub_eps = 1e-6;
+
+// Defined here rather than in MixedFilament.cpp, which keeps Print.hpp out (its own struct RGB clashes with
+// Color.hpp's).
+unsigned int MixedFilamentManager::resolve_z_gradient(unsigned int       filament_id,
+                                                      size_t             num_physical,
+                                                      const PrintObject *object,
+                                                      float              layer_print_z) const
+{
+    if (object == nullptr)
+        return 0;
+    const MixedFilament *mf = mixed_filament_from_id(filament_id, num_physical);
+    if (mf == nullptr || !is_simple_gradient(*mf) || mf->distribution_mode == int(MixedFilament::SameLayerPointillisme) ||
+        mf->distribution_mode == int(MixedFilament::ImageWeighted))
+        return 0;
+    if (mf->component_a < 1 || mf->component_a > num_physical || mf->component_b < 1 || mf->component_b > num_physical)
+        return 0;
+    // An object with a Local-Z sub-layer plan (painted, Subdivide / Ratio) prints its gradient through the plan. A
+    // layer the plan leaves whole (a Ratio row's first layer, never split, as in Bambu Studio) takes the whole-layer
+    // pick below, so the first layer prints the start component, as Bambu Studio's does.
+    if (const std::vector<LocalZInterval> &intervals = object->local_z_intervals(); !intervals.empty()) {
+        const auto it = std::find_if(intervals.begin(), intervals.end(), [layer_print_z](const LocalZInterval &interval) {
+            return std::abs(interval.z_hi - double(layer_print_z)) <= 1e-3;
+        });
+        if (it == intervals.end() || it->has_mixed_paint)
+            return 0;
+    }
+    const auto &layers = object->layers();
+    if (layers.empty())
+        return 0;
+    // The object's layer at this height: the last one at or below it (a support layer between two object layers
+    // takes the one below, as ToolOrdering's support stamping does).
+    size_t              target = 0;
+    std::vector<double> heights;
+    heights.reserve(layers.size());
+    for (size_t i = 0; i < layers.size(); ++i) {
+        if (layers[i]->print_z <= double(layer_print_z) + 1e-3)
+            target = i;
+        heights.push_back(layers[i]->height);
+    }
+    const std::vector<uint8_t> picks = mixed_z_gradient_layer_picks(double(mf->gradient_start), double(mf->gradient_end), heights);
+    return picks[target] != 0 ? mf->component_a : mf->component_b;
+}
 
 MixedSublayerMethod mixed_sublayer_effective_method(int row_method, bool enable_mixed_color_sublayer, bool local_z_mode, bool row_is_gradient)
 {

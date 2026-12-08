@@ -147,14 +147,95 @@ TEST_CASE("Status keep-alive: a stalled stream is subscribed again after 30 s", 
     REQUIRE(printer->methods.size() == 1);
     CHECK(printer->pushed.size() == 1);
 
-    // Still silent: the next replay waits another full interval.
-    CHECK(watch.tick(60000 + 30000 + 29999, true, printer).empty());
-    CHECK_FALSE(watch.tick(60000 + 60000, true, printer).empty());
+    // Still silent: the next replay waits twice as long (60 s), not another 30 s.
+    CHECK(watch.tick(90000 + 59999, true, printer).empty());
+    CHECK_FALSE(watch.tick(90000 + 60000, true, printer).empty());
     CHECK(printer->methods.size() == 2);
 
-    // Status back: quiet again.
-    watch.note_status(130000);
-    CHECK(watch.tick(150000, true, printer).empty());
+    // The stream is back and busy: quiet again, and a new silence is caught after 30 s again.
+    for (long long t = 151000; t <= 160000; t += 1000) {
+        watch.note_status(t);
+        CHECK(watch.tick(t, true, printer).empty());
+    }
+    CHECK(watch.stall_wait() == 30000);
+    CHECK(watch.tick(160000 + 29999, true, printer).empty());
+    CHECK_FALSE(watch.tick(160000 + 30000, true, printer).empty());
+    CHECK(printer->methods.size() == 3);
+}
+
+TEST_CASE("Status keep-alive: an idle printer's sparse status is not a stall", "[StatusResubscribe]")
+{
+    // An idle U1 sends a status every 20-90 s. The first keep-alive replayed after every gap over
+    // 30 s: up to 90 full-status subscribes an hour. A quiet stream waits 5 minutes now.
+    auto         printer = std::make_shared<FakeMoonraker>();
+    Resubscriber watch;
+    watch.note_request(subscribe_request, 0);
+    const long long gaps[] = { 20000, 45000, 90000, 35000, 70000, 60000, 85000, 40000 };
+    long long       t      = 0;
+    for (int round = 0; round < 10; ++round)
+        for (long long gap : gaps) {
+            for (long long tick = t + 5000; tick < t + gap; tick += 5000)
+                CHECK(watch.tick(tick, true, printer).empty());
+            t += gap;
+            watch.note_status(t);
+        }
+    CHECK(printer->methods.empty()); // about an hour and a half of idle: nothing sent
+    CHECK(watch.stall_wait() == 300000);
+}
+
+TEST_CASE("Status keep-alive: a silent idle printer is asked at most every 10 minutes", "[StatusResubscribe]")
+{
+    auto         printer = std::make_shared<FakeMoonraker>();
+    Resubscriber watch;
+    watch.note_request(subscribe_request, 0);
+    watch.note_status(1000);
+    std::vector<long long> replays;
+    for (long long t = 5000; t <= 3600000; t += 5000) {
+        if (!watch.tick(t, true, printer).empty()) {
+            replays.push_back(t);
+            watch.note_status(t); // the replay's snapshot reaches the page (Moonraker_Mqtt does this)
+        }
+    }
+    // 5 min after the last status, then 10 min apart.
+    REQUIRE(replays.size() >= 2);
+    CHECK(replays[0] == 305000);
+    CHECK(replays[1] - replays[0] == 600000);
+    for (size_t i = 2; i < replays.size(); ++i)
+        CHECK(replays[i] - replays[i - 1] == 600000);
+    CHECK(replays.size() <= 6); // an hour: at most 6 subscribes (was up to 90)
+}
+
+TEST_CASE("Status keep-alive: Klippy ready and refreshes are not held back by the back-off", "[StatusResubscribe]")
+{
+    auto         printer = std::make_shared<FakeMoonraker>();
+    Resubscriber watch;
+    watch.note_request(subscribe_request, 0);
+    // Several stall replays in a row: the stall wait is at its longest.
+    for (long long t = 5000; t <= 2000000; t += 5000)
+        watch.tick(t, true, printer);
+    CHECK(watch.stall_wait() == 600000);
+    const size_t sent = printer->methods.size();
+    watch.note_notification("notify_klippy_ready", 2000100);
+    CHECK(watch.tick(2000200, true, printer) == "Klippy ready");
+    watch.request_refresh("Device tab shown");
+    CHECK(watch.tick(2010000, true, printer) == "Device tab shown");
+    CHECK(printer->methods.size() == sent + 2);
+    CHECK(watch.stall_wait() == 600000); // asked-for replays do not change the stall back-off
+}
+
+TEST_CASE("Status keep-alive: a print that ends goes back to the quiet wait", "[StatusResubscribe]")
+{
+    auto         printer = std::make_shared<FakeMoonraker>();
+    Resubscriber watch;
+    watch.note_request(subscribe_request, 0);
+    for (long long t = 1000; t <= 60000; t += 250) // printing: four a second
+        watch.note_status(t);
+    CHECK(watch.stall_wait() == 30000);
+    watch.note_status(100000); // done: sparse status from here on
+    watch.note_status(160000);
+    CHECK(watch.stall_wait() == 300000);
+    CHECK(watch.tick(160000 + 299999, true, printer).empty());
+    CHECK_FALSE(watch.tick(160000 + 300000, true, printer).empty());
 }
 
 TEST_CASE("Status keep-alive: waits while disconnected", "[StatusResubscribe]")

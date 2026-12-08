@@ -46,6 +46,7 @@
 #include "NetworkTestDialog.hpp"
 
 #include "MoonRaker.hpp"
+#include "slic3r/Utils/CameraMonitorGate.hpp"
 
 #include "slic3r/GUI/WebPresetDialog.hpp"
 #include "slic3r/GUI/HttpServer.hpp"
@@ -3467,6 +3468,21 @@ void SSWCP_MachineOption_Instance::sw_CameraStartMonitor() {
 
             bool expect_pw = m_param_data.count("expect_pw") ? m_param_data["expect_pw"].get<bool>() : false;
 
+            // A U1 live view renewed behind a Device tab hidden for minutes: answered here, so the
+            // printer stops writing (and announcing) monitor images nobody sees. The view starts
+            // again once the tab is shown (Utils/CameraMonitorGate.hpp).
+            const bool gated = std::dynamic_pointer_cast<Moonraker_Mqtt>(host) != nullptr;
+            if (gated) {
+                CameraMonitorGate::Gate& gate = CameraMonitorGate::app_gate();
+                if (!gate.allow_start(CameraMonitorGate::now_ms())) {
+                    BOOST_LOG_TRIVIAL(info) << "[SSWCP] camera gate: " << domain
+                                            << " camera monitor not started, the Device tab is hidden";
+                    handle_general_fail(-1, "camera paused while the Device tab is hidden");
+                    return;
+                }
+                gate.note_started(domain);
+            }
+
             auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
             host->async_camera_start(domain, interval, expect_pw, [weak_self](const json& response) {
                 auto self = weak_self.lock();
@@ -3521,6 +3537,7 @@ void SSWCP_MachineOption_Instance::sw_CameraStopMonitor() {
             }
 
             std::string domain = m_param_data["domain"].get<std::string>();
+            CameraMonitorGate::app_gate().note_stopped(domain);
 
             auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
             host->async_canmera_stop(domain, [weak_self](const json& response) {

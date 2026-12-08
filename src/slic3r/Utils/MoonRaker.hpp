@@ -377,6 +377,9 @@ public:
     void status_watch_tick();
     // Replay at the next tick (the Device tab was shown, the MQTT session reconnected).
     static void request_status_refresh(const std::string& why);
+    // Camera monitor gate (Utils/CameraMonitorGate.hpp), on the same tick: a live view left
+    // running behind a Device tab hidden for minutes is stopped once.
+    void camera_gate_tick();
 
     // set engine
     bool set_engine(const std::shared_ptr<MqttClient>& engine, std::string& msg);
