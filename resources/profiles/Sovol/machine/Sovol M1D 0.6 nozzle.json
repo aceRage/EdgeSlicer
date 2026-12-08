@@ -343,7 +343,7 @@
     ],
     "thumbnails_format": "PNG",
     "before_layer_change_gcode": ";<---------TIMELAPSE START\nTIMELAPSE_TAKE_FRAME\nG92 E0\n;<---------TIMELAPSE END\n",
-    "machine_start_gcode": "M140 S[bed_temperature_initial_layer_single]\nM190 S[bed_temperature_initial_layer_single]\nG28\nSTART_PRINT\n",
+    "machine_start_gcode": "M140 S[bed_temperature_initial_layer_single]\nM190 S[bed_temperature_initial_layer_single]\nG28\nSTART_PRINT\nM400\n; PRINT_MODE: MULTI\n; SELECTED_EXTRUDER: 0\nM400\nM109 S{nozzle_temperature_initial_layer[initial_tool]} T{initial_tool}\n",
     "machine_end_gcode": "END_PRINT\n",
     "change_filament_gcode": "G91\nG1 Z2 F1800\nM400\nG90\n",
     "machine_pause_gcode": "PAUSE",
