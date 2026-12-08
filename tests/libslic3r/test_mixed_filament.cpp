@@ -6702,7 +6702,7 @@ TEST_CASE("Gradient stops: row serialization, older-build fallback and filament 
     {
         MixedFilamentManager m3;
         m3.load_custom_entries(serialized, { "#FFFFFF", "#000000", "#FAAA7E", "#6C6C6C" });
-        CHECK(m3.mixed_filaments().empty() || !m3.mixed_filaments().front().has_gradient_stops());
+        CHECK((m3.mixed_filaments().empty() || !m3.mixed_filaments().front().has_gradient_stops()));
         CHECK(MixedFilamentManager::clamp_serialized_entries_to_physical_count(serialized, 4).empty());
     }
 }
