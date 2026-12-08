@@ -1029,14 +1029,19 @@ void MixedFilamentDialog::build_ui()
         // Gradient curve: share of each filament against model height.
         {
             if (m_grad_stops.size() < 2) {
-                // Two-colour row: its single curve becomes one transition between zero-width holds
-                // (a straight line from the stored start/end, or the old direction default).
+                // Two-colour row: its single curve becomes one transition between zero-width holds.
+                // A row that is not a gradient yet (a new mix, or a mix switched to Gradient) starts with the
+                // full 100 % -> 0 % blend; a saved gradient row keeps its straight line from the stored
+                // start/end (or the old direction default when it has no range).
                 MixedGradientCurve initial = m_result.gradient_curve;
                 if (initial.size() < 2) {
                     const bool has_range = std::abs(m_result.gradient_start - m_result.gradient_end) >= MixedFilament::k_min_gradient_difference;
-                    initial = has_range ? MixedGradientCurveEditor::linear_curve(m_result.gradient_start, m_result.gradient_end)
-                                        : MixedGradientCurveEditor::linear_curve(MixedFilament::k_default_gradient_dominant,
-                                                                                 MixedFilament::k_default_gradient_minority);
+                    if (!m_result.gradient_enabled)
+                        initial = MixedGradientCurveEditor::linear_curve(1.f, 0.f);
+                    else
+                        initial = has_range ? MixedGradientCurveEditor::linear_curve(m_result.gradient_start, m_result.gradient_end)
+                                            : MixedGradientCurveEditor::linear_curve(MixedFilament::k_default_gradient_dominant,
+                                                                                     MixedFilament::k_default_gradient_minority);
                 }
                 const unsigned int a = std::max(1u, m_result.component_a);
                 const unsigned int b = m_result.component_b != a ? std::max(1u, m_result.component_b) : (a == 1 ? 2u : 1u);
