@@ -4253,6 +4253,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 {
     PROFILE_FUNC();
 
+    // EdgeSlicer print modes (print_mode_support printers): Single / Copy / Mirror print with one filament. In Copy and
+    // Mirror the right nozzle's part fan follows every M106 (a SET_FAN_SPEED line after it). Multi everywhere else.
+    m_print_mode = print.print_mode();
+    file.set_part_fan_repeat(print_mode_repeat_fan_name(m_print_mode, print.config()));
+
     // Snapmaker (feedrate guard): make a refused feedrate VISIBLE. The writer cannot reach Print,
     // so install a sink here that turns a guard trip into a real slicing warning naming the
     // config key that resolved badly. Without this the substitution was a log line only, and the
@@ -4731,6 +4736,21 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         this->placeholder_parser().set("bed_leveling_nozzle_temperature",
                                        bed_leveling_nozzle_temperature(unpack_filament_values(m_config, m_config.nozzle_temperature),
                                                                        leveling_tool, initial_tool));
+        // EdgeSlicer print modes (print_mode_support printers; Multi elsewhere): the effective mode for the start and end
+        // G-code. print_mode_name: MULTI, SINGLE, COPY or MIRROR. print_mode_extruder: the tool Single prints with, the
+        // right-nozzle slot Copy / Mirror heat, 0 in Multi. print_mode_temperature(_initial_layer): that tool's nozzle
+        // temperature, from its own slot's filament (the forced filament when the slot has none).
+        {
+            const std::vector<int> temps       = unpack_filament_values(m_config, m_config.nozzle_temperature);
+            const std::vector<int> first_temps = unpack_filament_values(m_config, m_config.nozzle_temperature_initial_layer);
+            const int mode_tool     = m_print_mode.forced() ? m_print_mode.tool : 0;
+            const int mode_filament = mode_tool < int(temps.size()) ? mode_tool : std::max(0, m_print_mode.filament);
+            const auto value_at = [](const std::vector<int> &values, int i) { return values.empty() ? 0 : values[std::min(size_t(i), values.size() - 1)]; };
+            this->placeholder_parser().set("print_mode_name", new ConfigOptionString(print_mode_gcode_name(m_print_mode.mode)));
+            this->placeholder_parser().set("print_mode_extruder", mode_tool);
+            this->placeholder_parser().set("print_mode_temperature", value_at(temps, mode_filament));
+            this->placeholder_parser().set("print_mode_temperature_initial_layer", value_at(first_temps, mode_filament));
+        }
     }
 
     this->placeholder_parser().set("retraction_distances_when_cut", new ConfigOptionFloats(m_config.retraction_distances_when_cut));
@@ -8802,6 +8822,25 @@ LayerResult GCode::process_layer(const Print& print,
         if (print.calib_mode() == CalibMode::Calib_Temp_Retract_Grid) {
             // nothing: apply_temp_retract_grid_layer() already set the band temperature
         } else
+        if (m_print_mode.forced()) {
+            // EdgeSlicer print modes: the printing nozzle, named with its tool (Single: T<n>). Copy / Mirror: both
+            // nozzles, the left (T0) from filament 1 and the right (T<tool>) from its own slot's filament (filament 1
+            // when the slot has none), as SovolSlicer writes them: "M104 S215 T0 ; set nozzle temperature".
+            const auto set_tool = [&](unsigned int filament, int tool) {
+                const int temperature = get_value_at(m_config, m_config.nozzle_temperature, ConfigFlowDomain::Filament, filament);
+                if (temperature > 0 &&
+                    temperature != get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, filament))
+                    gcode += GCodeWriter::set_temperature(unsigned(temperature), m_config.gcode_flavor.value, false, tool,
+                                                          "set nozzle temperature");
+            };
+            const unsigned int filament = unsigned(m_print_mode.filament);
+            if (m_print_mode.copy_or_mirror()) {
+                set_tool(filament, 0);
+                const size_t right = size_t(m_print_mode.tool);
+                set_tool(right < m_config.filament_diameter.size() ? unsigned(right) : filament, m_print_mode.tool);
+            } else
+                set_tool(filament, int(m_writer.output_tool(filament)));
+        } else
         if (is_bbl_multi_extruder() && !print.config().single_extruder_multi_material.value) {
             // Bambu two-extruder printer: M104 T is a PHYSICAL hotend, never "T<filament index>". Only
             // the hotend that is printing is set. The idle one gets its temperature from its own tool
@@ -12419,6 +12458,22 @@ void GCode::GCodeOutputStream::close()
 
 void GCode::GCodeOutputStream::write(const char* what)
 {
+    // EdgeSlicer print modes (Copy / Mirror): a SET_FAN_SPEED line after every M106 line, for the right nozzle's fan.
+    std::string with_fan_repeat;
+    if (what != nullptr && ! m_part_fan_repeat.empty()) {
+        const std::string chunk(what);
+        size_t            start = 0;
+        for (size_t nl = chunk.find('\n'); nl != std::string::npos; nl = chunk.find('\n', start)) {
+            const std::string line = m_line_tail + chunk.substr(start, nl - start);
+            m_line_tail.clear();
+            with_fan_repeat.append(chunk, start, nl + 1 - start);
+            with_fan_repeat += print_mode_fan_repeat_line(line, m_part_fan_repeat);
+            start = nl + 1;
+        }
+        m_line_tail += chunk.substr(start);
+        with_fan_repeat.append(chunk, start, std::string::npos);
+        what = with_fan_repeat.c_str();
+    }
     if (what != nullptr) {
         const char* gcode = what;
         // writes string to file
@@ -14656,6 +14711,36 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 {
     if (!m_writer.need_toolchange(extruder_id))
         return "";
+
+    // EdgeSlicer print modes: in Single / Copy / Mirror the start G-code selects the tool itself (Single "T<n>", Copy /
+    // Mirror "T1" and the COPY_PRINT / MIRROR_PRINT macro), and nothing changes the tool later. Bookkeeping only: no
+    // live T line, the filament start G-code, then in Copy / Mirror the commented ";T0" SovolSlicer writes there.
+    if (m_print_mode.forced() && m_writer.extruder() == nullptr) {
+        m_start_gcode_filament = -1;
+        m_writer.toolchange(extruder_id); // sets the writer's extruder; its T line is not written
+        this->placeholder_parser().set("current_extruder", m_writer.output_tool(extruder_id));
+        set_cut_retraction_placeholders(this->placeholder_parser(), m_config, size_t(extruder_id));
+        set_ec_retraction_placeholders(this->placeholder_parser(), m_config, size_t(extruder_id));
+        std::string gcode = m_writer.reset_e(true);
+        const std::string &filament_start_gcode = m_config.filament_start_gcode.get_at(extruder_id);
+        if (!filament_start_gcode.empty()) {
+            DynamicConfig config;
+            config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
+            config.set_key_value("layer_z", new ConfigOptionFloat(this->writer().get_position().z() - m_config.z_offset.value));
+            config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
+            config.set_key_value("filament_extruder_id", new ConfigOptionInt(int(extruder_id)));
+            gcode += this->placeholder_parser_process("filament_start_gcode", filament_start_gcode, extruder_id, &config);
+            check_add_eol(gcode);
+        }
+        if (m_print_mode.copy_or_mirror()) {
+            gcode += ";T" + std::to_string(m_writer.output_tool(extruder_id)) + "\n";
+            // The start G-code's "T1" made the processor book the paths to the right slot; they print with this one.
+            m_processor.select_filament_without_change(extruder_id);
+        }
+        gcode += this->set_filament_pressure_advance(extruder_id);
+        m_last_pos_defined = false;
+        return gcode;
+    }
 
     // if we are running a single-extruder setup, just set the extruder and return nothing
     if (!m_writer.multiple_extruders) {

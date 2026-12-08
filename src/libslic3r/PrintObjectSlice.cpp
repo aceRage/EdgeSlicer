@@ -211,7 +211,9 @@ static std::vector<VolumeSlices> slice_volumes_inner(
 
     // BBS
     const size_t num_extruders = print_config.filament_diameter.size();
-    const bool   is_mm_painted = num_extruders > 1 && std::any_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_mm_painted(); });
+    // EdgeSlicer print modes: Single / Copy / Mirror ignore the colour paint.
+    const bool   is_mm_painted = num_extruders > 1 && ! resolve_print_mode(print_config).forced() &&
+                                 std::any_of(model_volumes.cbegin(), model_volumes.cend(), [](const ModelVolume *mv) { return mv->is_mm_painted(); });
     // BBS: don't do size compensation when slice volume.
     // Will handle contour and hole size compensation seperately later.
     //const auto   extra_offset  = is_mm_painted ? 0.f : std::max(0.f, float(print_object_config.xy_contour_compensation.value));
@@ -5868,6 +5870,7 @@ void PrintObject::slice_volumes()
     // Is any ModelVolume multi-material painted?
     if (const auto& volumes = this->model_object()->volumes;
         m_print->config().filament_diameter.size() > 1 && // BBS
+        ! m_print->print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror ignore the colour paint
         std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume* v) { return !v->mmu_segmentation_facets.empty(); }) != volumes.end()) {
 
         // If XY Size compensation is also enabled, notify the user that XY Size compensation

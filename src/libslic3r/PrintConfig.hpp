@@ -771,6 +771,15 @@ enum PrimeVolumeMode {
     pvmFast
 };
 
+// EdgeSlicer, print modes (Sovol M1D, two nozzles on one X axis): how the plate is printed. Used only on a printer
+// with print_mode_support; see PrintMode.hpp for the effective mode.
+enum PrintModeType {
+    pmMulti = 0, // every filament, with tool changes (the normal print)
+    pmSingle,    // one tool prints everything, colours ignored
+    pmCopy,      // the left nozzle prints with filament 1; the firmware makes the right nozzle print a copy
+    pmMirror     // as Copy, the copy mirrored
+};
+
 // Ultra (dual-nozzle): how a filament is used across the model (drives grouping cost).
 enum FilamentUsageType {
     SupportOnly,
@@ -1419,6 +1428,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillStrategy)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AdaptiveInfillGradient)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SurfaceFillOrder)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintModeType)
 
 #undef CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS
 
@@ -2974,6 +2984,14 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               printer_flush_multiplier))
     // BBS: the printer flushes in Fast purge mode (A2L 0.4; printer key, here for the same C1009 reason).
     ((ConfigOptionBool,                support_fast_purge_mode))
+    // EdgeSlicer print modes (Sovol M1D), here for the same C1009 reason. Printer keys: the printer offers the modes,
+    // and the bed areas Copy and Mirror cannot print on (bed_exclude_area format). Project keys (s_project_options):
+    // the mode and its tool. Read through resolve_print_mode() (PrintMode.hpp), never directly.
+    ((ConfigOptionBool,                print_mode_support))
+    ((ConfigOptionPoints,              print_mode_copy_exclude_area))
+    ((ConfigOptionPoints,              print_mode_mirror_exclude_area))
+    ((ConfigOptionEnum<PrintModeType>, print_mode))
+    ((ConfigOptionInt,                 print_mode_tool))
 )
 
 // Bambu Studio 02.09.01.70 auxiliary fans and pre-start fan time, a class of its own for the same MSVC macro

@@ -1,0 +1,396 @@
+// EdgeSlicer print modes (Sovol M1D: tool 0 the left nozzle, tools 1-6 the right nozzle's filament slots). Single prints
+// everything with one tool, Copy and Mirror print with filament 1 on the left nozzle while the firmware's COPY_PRINT /
+// MIRROR_PRINT macro makes the right nozzle print a copy. Only a printer with print_mode_support uses them.
+#include <catch2/catch.hpp>
+
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrintMode.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
+
+#include "test_data.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace Slic3r;
+using namespace Slic3r::Test;
+
+namespace {
+
+// The start and end G-code of the Sovol M1D presets (resources/profiles/Sovol/machine/Sovol M1D 0.4 nozzle.json).
+const char *PmStartGcode =
+    "M140 S[bed_temperature_initial_layer_single]\nM190 S[bed_temperature_initial_layer_single]\nG28\nSTART_PRINT\nM400\n"
+    "; PRINT_MODE: {print_mode_name}\n; SELECTED_EXTRUDER: {print_mode_extruder}\n"
+    "{if print_mode_name == \"SINGLE\"}{if print_mode_extruder != 0}M104 T0 S0\nM106 S0\n{endif}"
+    "M104 T{print_mode_extruder} S{print_mode_temperature_initial_layer}\nM109 T{print_mode_extruder} S{print_mode_temperature_initial_layer}\n"
+    "T{print_mode_extruder}\nM400\n"
+    "{elsif print_mode_name == \"COPY\" or print_mode_name == \"MIRROR\"}T0\nM104 T0 S{nozzle_temperature_initial_layer[0]}\n"
+    "M104 T{print_mode_extruder} S{print_mode_temperature_initial_layer}\nM109 T{print_mode_extruder} S{print_mode_temperature_initial_layer}\n"
+    "M109 T0 S{nozzle_temperature_initial_layer[0]}\nT{print_mode_extruder}\n{print_mode_name}_PRINT\nM400\n"
+    "{else}M400\nM109 S{nozzle_temperature_initial_layer[initial_tool]} T{initial_tool}\n{endif}";
+const char *PmEndGcode =
+    "END_PRINT\n\n\n; Selected extruder: T{print_mode_extruder}\n; print_mode = {if print_mode_name == \"SINGLE\"}SINGLE_NOZZLE_PRINT"
+    "{elsif print_mode_name == \"COPY\"}COPY_PRINT{elsif print_mode_name == \"MIRROR\"}MIRROR_PRINT{else}MULTI_NOZZLE_PRINT{endif}\n";
+
+std::vector<std::string> pm_lines(const std::string &gcode)
+{
+    std::vector<std::string> out;
+    std::istringstream       in(gcode);
+    for (std::string line; std::getline(in, line);) {
+        if (! line.empty() && line.back() == '\r')
+            line.pop_back();
+        out.push_back(line);
+    }
+    return out;
+}
+
+// A seven-tool M1D-like toolchanger: 220 C on the first layer, 215 C after it, the part fan at 50 % from layer 2.
+// tower: enable_prime_tower as the process asks it (the forced modes turn it off).
+DynamicPrintConfig pm_config(bool support, const char *mode, int tool, size_t filaments = 7, bool tower = true)
+{
+    const size_t       tools  = 7;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_extruders(unsigned(tools));
+    config.set_num_filaments(unsigned(filaments));
+    config.option<ConfigOptionFloats>("filament_diameter")->values = std::vector<double>(filaments, 1.75);
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = std::vector<double>(tools, 0.4);
+    std::vector<std::string> colours;
+    for (size_t i = 0; i < filaments; ++ i)
+        colours.push_back(i % 2 ? "#0000FF" : "#FF0000");
+    config.option<ConfigOptionStrings>("filament_colour")->values            = colours;
+    config.option<ConfigOptionBool>("single_extruder_multi_material")->value = false;
+    config.option<ConfigOptionBool>("enable_prime_tower")->value             = tower;
+    config.option<ConfigOptionStrings>("tool_part_fan_name")->values = { "fan0", "fan1", "fan1", "fan1", "fan1", "fan1", "fan1" };
+    auto per_filament = [filaments](const char *value) {
+        std::string out;
+        for (size_t i = 0; i < filaments; ++ i)
+            out += (i ? "," : "") + std::string(value);
+        return out;
+    };
+    config.set_deserialize_strict({
+        {"gcode_flavor", "klipper"},
+        {"printable_area", "0x0,360x0,360x300,0x300"},
+        {"bed_exclude_area", "0x0"},
+        {"print_mode_support", support ? "1" : "0"},
+        {"print_mode_copy_exclude_area", "178x0,360x0,360x300,178x300,178x0"},
+        {"print_mode_mirror_exclude_area", "138x0,360x0,360x300,138x300,138x0"},
+        {"print_mode", mode},
+        {"print_mode_tool", tool},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"wall_loops", 1},
+        {"top_shell_layers", 0},
+        {"bottom_shell_layers", 0},
+        {"sparse_infill_density", "0%"},
+        {"skirt_loops", 0},
+        {"brim_type", "no_brim"},
+        {"nozzle_temperature_initial_layer", per_filament("220")},
+        {"nozzle_temperature", per_filament("215")},
+        {"enable_overhang_bridge_fan", per_filament("0")},
+        {"fan_min_speed", per_filament("50")},
+        {"fan_max_speed", per_filament("50")},
+        {"close_fan_the_first_x_layers", per_filament("1")},
+        {"full_fan_speed_layer", per_filament("0")},
+        {"slow_down_for_layer_cooling", per_filament("0")},
+        {"machine_start_gcode", PmStartGcode},
+        {"machine_end_gcode", PmEndGcode},
+    });
+    return config;
+}
+
+// 10 x 10 x 2 mm cubes with their corner at the given XY, each printed with its 1-based filament.
+void pm_add_cubes(Model &model, const std::vector<std::pair<Vec2d, int>> &cubes)
+{
+    for (const auto &[at, filament] : cubes) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(model.objects.size());
+        ModelVolume *volume = object->add_volume(TriangleMesh(its_make_cube(10., 10., 2.)));
+        volume->config.set("extruder", filament);
+        object->add_instance()->set_offset(Vec3d(at.x(), at.y(), 0.));
+        object->ensure_on_bed();
+    }
+}
+
+std::string pm_slice(const DynamicPrintConfig &config, Model &model)
+{
+    Print print;
+    print.apply(model, config);
+    const StringObjectException err = print.validate();
+    INFO("validate: " << err.string);
+    REQUIRE(err.string.empty());
+    if (resolve_print_mode(config).forced())
+        CHECK(! print.has_wipe_tower());
+    return Test::gcode(print);
+}
+
+// Two cubes on filaments 1 and 2, apart and left of every exclusion area.
+std::string pm_slice_two_filaments(const DynamicPrintConfig &config)
+{
+    Model model;
+    pm_add_cubes(model, { { Vec2d(40., 100.), 1 }, { Vec2d(80., 100.), 2 } });
+    return pm_slice(config, model);
+}
+
+bool pm_is_live_t(const std::string &line)
+{
+    return line.size() >= 2 && line[0] == 'T' && std::isdigit((unsigned char) line[1]);
+}
+
+std::vector<std::string> pm_live_t_lines(const std::vector<std::string> &lines)
+{
+    std::vector<std::string> out;
+    for (const std::string &l : lines)
+        if (pm_is_live_t(l))
+            out.push_back(l);
+    return out;
+}
+
+size_t pm_index_of(const std::vector<std::string> &lines, const std::string &line, size_t from = 0)
+{
+    for (size_t i = from; i < lines.size(); ++ i)
+        if (lines[i] == line)
+            return i;
+    return std::string::npos;
+}
+
+size_t pm_count_prefix(const std::vector<std::string> &lines, const std::string &prefix)
+{
+    return size_t(std::count_if(lines.begin(), lines.end(), [&prefix](const std::string &l) { return l.rfind(prefix, 0) == 0; }));
+}
+
+// The part of the G-code a printer runs (no header with the time it was made, no config block).
+std::string pm_executable(const std::string &gcode)
+{
+    const size_t begin = gcode.find("; EXECUTABLE_BLOCK_START");
+    const size_t end   = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(begin != std::string::npos);
+    REQUIRE(end != std::string::npos);
+    return gcode.substr(begin, end - begin);
+}
+
+} // namespace
+
+TEST_CASE("Print modes: resolve_print_mode", "[PrintModes]")
+{
+    SECTION("support off is Multi whatever the mode") {
+        const PrintModeState s = resolve_print_mode(pm_config(false, "copy", 3));
+        CHECK(s.mode == pmMulti);
+        CHECK(! s.forced());
+    }
+    SECTION("Single takes its tool") {
+        const PrintModeState s = resolve_print_mode(pm_config(true, "single", 4));
+        CHECK(s.mode == pmSingle);
+        CHECK(s.tool == 4);
+        CHECK(s.filament == 4);
+    }
+    SECTION("Single clamps the tool to the nozzles") {
+        CHECK(resolve_print_mode(pm_config(true, "single", 12)).tool == 6);
+    }
+    SECTION("Copy and Mirror print filament 1 and heat slot 1 by default") {
+        for (const char *mode : { "copy", "mirror" }) {
+            const PrintModeState s = resolve_print_mode(pm_config(true, mode, 0));
+            CHECK(s.copy_or_mirror());
+            CHECK(s.filament == 0);
+            CHECK(s.tool == 1);
+        }
+        CHECK(resolve_print_mode(pm_config(true, "copy", 5)).tool == 5);
+    }
+}
+
+TEST_CASE("Print modes: the part fan repeat line", "[PrintModes]")
+{
+    CHECK(print_mode_fan_repeat_line("M106 S127", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=0.5\n");
+    CHECK(print_mode_fan_repeat_line("M106 S255", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=1\n");
+    CHECK(print_mode_fan_repeat_line("M106 S0", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=0\n");
+    CHECK(print_mode_fan_repeat_line("M106 S89 ; enable fan", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=0.35\n");
+    CHECK(print_mode_fan_repeat_line("M106 P2 S255", "fan1").empty());
+    CHECK(print_mode_fan_repeat_line("M107", "fan1").empty());
+    CHECK(print_mode_fan_repeat_line("M106 S127", "").empty());
+}
+
+TEST_CASE("Print modes: without print_mode_support Copy prints as Multi", "[PrintModes]")
+{
+    const std::string copy  = pm_slice_two_filaments(pm_config(false, "copy", 1, 7, false));
+    const std::string multi = pm_slice_two_filaments(pm_config(false, "multi", 0, 7, false));
+    CHECK(pm_executable(copy) == pm_executable(multi));
+    const auto lines = pm_lines(multi);
+    CHECK(pm_index_of(lines, "; PRINT_MODE: MULTI") != std::string::npos);
+    CHECK(pm_index_of(lines, "COPY_PRINT") == std::string::npos);
+    // Multi changes the tool between the two filaments.
+    std::set<std::string> tools;
+    for (const std::string &t : pm_live_t_lines(lines))
+        tools.insert(t);
+    CHECK(tools.size() == 2);
+}
+
+TEST_CASE("Print modes: Single prints everything with one tool", "[PrintModes]")
+{
+    const int  tool  = GENERATE(0, 3);
+    const auto lines = pm_lines(pm_slice_two_filaments(pm_config(true, "single", tool)));
+    INFO("tool " << tool);
+    const std::string t = "T" + std::to_string(tool);
+
+    // One live T line: the start G-code's.
+    const auto tees = pm_live_t_lines(lines);
+    REQUIRE(tees.size() == 1);
+    CHECK(tees.front() == t);
+    // The start sequence.
+    const size_t sel = pm_index_of(lines, "; SELECTED_EXTRUDER: " + std::to_string(tool));
+    REQUIRE(sel != std::string::npos);
+    CHECK(lines[sel - 1] == "; PRINT_MODE: SINGLE");
+    size_t i = sel + 1;
+    if (tool != 0) {
+        CHECK(lines[i++] == "M104 T0 S0");
+        CHECK(lines[i++] == "M106 S0");
+    } else
+        CHECK(pm_index_of(lines, "M104 T0 S0") == std::string::npos);
+    CHECK(lines[i++] == "M104 " + t + " S220");
+    CHECK(lines[i++] == "M109 " + t + " S220");
+    CHECK(lines[i++] == t);
+    CHECK(lines[i++] == "M400");
+    // The layer 2 temperature goes to the printing tool, and to no other.
+    CHECK(pm_index_of(lines, "M104 S215 " + t + " ; set nozzle temperature") != std::string::npos);
+    CHECK(pm_count_prefix(lines, "M104 S215") == 1);
+    // No tower, no part fan handover.
+    CHECK(pm_count_prefix(lines, "SET_FAN_SPEED") == 0);
+    for (const std::string &l : lines)
+        CHECK(l.find("WIPE_TOWER_START") == std::string::npos);
+    // The footer.
+    const size_t end = pm_index_of(lines, "END_PRINT");
+    REQUIRE(end != std::string::npos);
+    CHECK(pm_index_of(lines, "; Selected extruder: " + t, end) != std::string::npos);
+    CHECK(pm_index_of(lines, "; print_mode = SINGLE_NOZZLE_PRINT", end) != std::string::npos);
+}
+
+TEST_CASE("Print modes: Single refuses a tool without a filament", "[PrintModes]")
+{
+    Model model;
+    pm_add_cubes(model, { { Vec2d(40., 100.), 1 } });
+    Print print;
+    print.apply(model, pm_config(true, "single", 3, 2));
+    CHECK(! print.validate().string.empty());
+}
+
+TEST_CASE("Print modes: Copy and Mirror", "[PrintModes]")
+{
+    const bool        mirror = GENERATE(false, true);
+    const std::string name   = mirror ? "MIRROR" : "COPY";
+    INFO(name);
+    const auto lines = pm_lines(pm_slice_two_filaments(pm_config(true, mirror ? "mirror" : "copy", 1)));
+
+    // The start sequence, the macro, then no live T line.
+    const size_t sel = pm_index_of(lines, "; SELECTED_EXTRUDER: 1");
+    REQUIRE(sel != std::string::npos);
+    CHECK(lines[sel - 1] == "; PRINT_MODE: " + name);
+    const std::vector<std::string> start = { "T0", "M104 T0 S220", "M104 T1 S220", "M109 T1 S220", "M109 T0 S220", "T1", name + "_PRINT", "M400" };
+    for (size_t i = 0; i < start.size(); ++ i)
+        CHECK(lines[sel + 1 + i] == start[i]);
+    const size_t macro = sel + start.size() - 1;
+    for (size_t i = macro; i < lines.size(); ++ i)
+        CHECK_FALSE(pm_is_live_t(lines[i]));
+    CHECK(pm_index_of(lines, ";T0", macro) != std::string::npos);
+
+    // Every M106 is followed by the right nozzle's fan at the same speed, the last one before END_PRINT too.
+    size_t m106 = 0;
+    for (size_t i = 0; i < lines.size(); ++ i) {
+        if (lines[i].rfind("M106 S", 0) != 0)
+            continue;
+        ++ m106;
+        REQUIRE(i + 1 < lines.size());
+        INFO(lines[i]);
+        REQUIRE(lines[i + 1].rfind("SET_FAN_SPEED FAN=fan1 SPEED=", 0) == 0);
+        const int pwm = std::atoi(lines[i].c_str() + 6);
+        const double speed = std::atof(lines[i + 1].c_str() + std::string("SET_FAN_SPEED FAN=fan1 SPEED=").size());
+        CHECK(std::lround(speed * 100.) == std::lround(pwm * 100. / 255.));
+    }
+    CHECK(m106 >= 2);
+    CHECK(pm_count_prefix(lines, "SET_FAN_SPEED") == m106);
+    CHECK(pm_count_prefix(lines, "SET_FAN_SPEED FAN=fan0") == 0);
+    const size_t end = pm_index_of(lines, "END_PRINT");
+    REQUIRE(end != std::string::npos);
+    size_t last_fan = end;
+    while (last_fan > 0 && lines[last_fan].rfind("SET_FAN_SPEED", 0) != 0)
+        -- last_fan;
+    CHECK(lines[last_fan] == "SET_FAN_SPEED FAN=fan1 SPEED=0");
+
+    // Both nozzles follow the temperature change after the first layer.
+    const size_t t0 = pm_index_of(lines, "M104 S215 T0 ; set nozzle temperature");
+    REQUIRE(t0 != std::string::npos);
+    CHECK(lines[t0 + 1] == "M104 S215 T1 ; set nozzle temperature");
+
+    CHECK(pm_index_of(lines, "; print_mode = " + name + "_PRINT", end) != std::string::npos);
+    CHECK(pm_index_of(lines, "; Selected extruder: T1", end) != std::string::npos);
+    // The exported config shows the area the mode keeps free.
+    const std::string area = mirror ? "; bed_exclude_area = 138x0,360x0,360x300,138x300,138x0" :
+                                      "; bed_exclude_area = 178x0,360x0,360x300,178x300,178x0";
+    CHECK(pm_index_of(lines, area) != std::string::npos);
+}
+
+TEST_CASE("Print modes: Copy and Mirror keep objects out of the copy's half", "[PrintModes]")
+{
+    const bool mirror = GENERATE(false, true);
+    INFO((mirror ? "mirror" : "copy"));
+    const DynamicPrintConfig config = pm_config(true, mirror ? "mirror" : "copy", 1);
+    {
+        Model model;
+        pm_add_cubes(model, { { Vec2d(100., 100.), 1 } }); // X 100-110: inside both
+        Print print;
+        print.apply(model, config);
+        CHECK(print.validate().string.empty());
+    }
+    {
+        Model model;
+        pm_add_cubes(model, { { Vec2d(mirror ? 140. : 180., 100.), 1 } }); // past the mode's edge
+        Print print;
+        print.apply(model, config);
+        CHECK(print.validate().string.find("exclusion area") != std::string::npos);
+    }
+    {
+        // Multi on the same printer: the bed has no exclusion area.
+        Model model;
+        pm_add_cubes(model, { { Vec2d(180., 100.), 1 } });
+        Print print;
+        print.apply(model, pm_config(true, "multi", 0));
+        CHECK(print.validate().string.empty());
+    }
+}
+
+TEST_CASE("Print modes: a painted object prints with one filament", "[PrintModes]")
+{
+    const char *mode = GENERATE("single", "copy");
+    INFO(mode);
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "painted";
+    ModelVolume *volume = object->add_volume(TriangleMesh(its_make_cube(10., 10., 2.)));
+    volume->config.set("extruder", 1);
+    TriangleSelector selector(volume->mesh());
+    // Half of the facets painted with filament 2.
+    for (int f = 0; f < int(volume->mesh().its.indices.size()); f += 2)
+        selector.set_facet(f, EnforcerBlockerType(2));
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+    object->add_instance()->set_offset(Vec3d(40., 100., 0.));
+    object->ensure_on_bed();
+
+    {
+        // Multi paints with both filaments.
+        const auto lines = pm_lines(pm_slice(pm_config(true, "multi", 0, 7, false), model));
+        std::set<std::string> tools;
+        for (const std::string &t : pm_live_t_lines(lines))
+            tools.insert(t);
+        CHECK(tools.size() == 2);
+    }
+    const auto lines = pm_lines(pm_slice(pm_config(true, mode, 0), model));
+    CHECK(pm_live_t_lines(lines).size() == (std::string(mode) == "single" ? 1 : 2)); // Copy: T0 and T1 of the start
+    for (const std::string &l : lines)
+        CHECK(l.find("WIPE_TOWER_START") == std::string::npos);
+}

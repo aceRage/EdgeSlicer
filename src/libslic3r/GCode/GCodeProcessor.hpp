@@ -1055,6 +1055,17 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // Per-nozzle process P4: the filament each G-code tool prints (output_tool_filaments), when the G-code names
         // assigned tools rather than filaments; empty otherwise. T<n> is read back as that filament.
         void set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
+        // EdgeSlicer print modes (Copy / Mirror): the start G-code selects the right nozzle ("T1") for the firmware's
+        // copy macro, but every path prints with filament 1 on the left nozzle. Books what follows to that filament,
+        // without a filament change, and without writing a T command.
+        void select_filament_without_change(unsigned int id)
+        {
+            if (id >= m_result.extruders_count || id >= m_extruder_colors.size())
+                return;
+            m_extruder_id       = static_cast<unsigned char>(id);
+            m_cp_color.current  = m_extruder_colors[id];
+            m_filament_selected = true;
+        }
         // Mixed first slab (review S3): per filament, the G-code layers (1-based, after the first) on which it still
         // prints its first layer because its bed slab is extruded there. A tool change pre-heat on those layers takes
         // the first layer temperature. Empty without a bed slab.

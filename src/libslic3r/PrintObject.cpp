@@ -5131,6 +5131,8 @@ PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObject
     // Orca #17655: a brim filament that is gone falls back to Default (0), not to filament 1.
     if (config.brim_filament_id.value > (int)num_extruders || config.brim_filament_id.value < 0)
         config.brim_filament_id.value = 0;
+    // EdgeSlicer print modes: Single / Copy / Mirror print everything with one filament (no-op otherwise).
+    force_print_mode_filaments(config);
     // Ultra (support groups): support_top_z_distance is object-wide behaviour - it decides
     // SlicingParameters::zero_gap_interface_top and _bottom (Slicing.cpp), bottom surface classification in
     // detect_surfaces_type, and the organic-tree soluble static (TreeSupport3D.cpp). A per-part
@@ -5691,6 +5693,8 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
         config.bottom_surface_filament.value = 0;
     if (config.ironing_filament.value > (int) num_extruders || config.ironing_filament.value < 0)
         config.ironing_filament.value = 0;
+    // EdgeSlicer print modes: Single / Copy / Mirror print everything with one filament (no-op otherwise).
+    force_print_mode_filaments(config);
     // Per-nozzle process P8: every other region setting from the process of the tool that prints the role (no-op without
     // per-tool processes). A setting made on the object, part, modifier or layer range still wins over the tool's process.
     if (!config.nozzle_region_values.values.empty()) {
@@ -5883,9 +5887,17 @@ SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full
     return SlicingParameters::create_from_config(print_config, object_config, object_max_z, object_extruders, object_shrinkage_compensation);
 }
 
+bool PrintObject::is_mm_painted() const
+{
+    return ! this->print()->print_mode().forced() && this->model_object()->is_mm_painted();
+}
+
 // returns 0-based indices of extruders used to print the object (without brim, support and other helper extrusions)
 std::vector<unsigned int> PrintObject::object_extruders() const
 {
+    // EdgeSlicer print modes: Single / Copy / Mirror print the whole object with one filament.
+    if (const PrintModeState &mode = this->print()->print_mode(); mode.forced())
+        return { unsigned(mode.filament) };
     std::vector<unsigned int> extruders;
     extruders.reserve(this->all_regions().size() * 3);
 

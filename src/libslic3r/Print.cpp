@@ -1370,6 +1370,9 @@ bool Print::is_step_done(PrintObjectStep step) const
 // returns 0-based indices of used extruders
 std::vector<unsigned int> Print::object_extruders() const
 {
+    // EdgeSlicer print modes: Single / Copy / Mirror print every object with one filament.
+    if (m_print_mode.forced())
+        return { unsigned(m_print_mode.filament) };
     std::vector<unsigned int> extruders;
     extruders.reserve(m_print_regions.size() * m_objects.size() * 3);
 
@@ -1483,7 +1486,7 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
 {
     const size_t num_physical  = m_config.filament_diameter.size();
     const size_t num_filaments = m_mixed_filament_mgr.total_filaments(num_physical);
-    if (num_physical < 2 || config.paint_depth_mode.value != pdmUnlimited ||
+    if (m_print_mode.forced() || num_physical < 2 || config.paint_depth_mode.value != pdmUnlimited ||
         ! std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
             return !volume->is_model_part() || volume->is_mm_painted_everywhere();
         }))
@@ -1508,6 +1511,12 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
 // returns 0-based indices of used extruders
 std::vector<unsigned int> Print::support_material_extruders() const
 {
+    // EdgeSlicer print modes: the supports print with the one forced filament too.
+    if (m_print_mode.forced()) {
+        const bool any_support = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+            return object->has_support_material() || object->has_support_addons(); });
+        return any_support ? std::vector<unsigned int>{ unsigned(m_print_mode.filament) } : std::vector<unsigned int>{};
+    }
     std::vector<unsigned int> extruders;
     bool support_uses_current_extruder = false;
     // Bound by physical + mixed virtual count so a mixed support filament is not
@@ -1569,6 +1578,9 @@ bool Print::append_support_extruders(const PrintObjectConfig &config, unsigned i
 // returns 0-based indices of used extruders
 std::vector<unsigned int> Print::extruders(bool conside_custom_gcode, bool include_brim_filaments) const
 {
+    // EdgeSlicer print modes: Single / Copy / Mirror use one filament: no tool change, brim filament or tower filament.
+    if (m_print_mode.forced())
+        return { unsigned(m_print_mode.filament) };
     std::vector<unsigned int> extruders = this->object_extruders();
     append(extruders, this->support_material_extruders());
     // Orca #17655: a chosen brim filament prints the brim even when nothing else on the plate uses it.
@@ -3433,6 +3445,13 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    // EdgeSlicer print modes: Single prints with the filament of its tool's slot, which the project must have.
+    if (m_print_mode.mode == pmSingle && size_t(m_print_mode.filament) >= m_config.filament_diameter.size())
+        return { Slic3r::format(_u8L("Single mode prints with tool %1%, but the project has no filament for that slot. "
+                                     "Add filaments up to slot %2% or pick another tool."),
+                                m_print_mode.tool, m_print_mode.tool + 1),
+                 nullptr, "print_mode_tool" };
 
     // Orca #17655: the brim filament is a physical tool. The GUI lists only physical filaments for the option;
     // this guards loaded projects and the CLI against a mixed (virtual) slot.

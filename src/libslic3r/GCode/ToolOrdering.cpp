@@ -593,6 +593,7 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
     // BBS
 	if (auto num_physical = unsigned(print.config().filament_diameter.size());
 		num_physical > 1 && print.object_extruders().size() == 1 && // the current Print's configuration is CustomGCode::MultiAsSingle
+		! print.print_mode().forced() && // EdgeSlicer print modes: Single / Copy / Mirror never change the tool
         //BBS: replace model custom gcode with current plate custom gcode
         print.model().get_curr_plate_custom_gcodes().mode == CustomGCode::MultiAsSingle) {
 		// Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).

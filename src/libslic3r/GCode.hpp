@@ -8,6 +8,7 @@
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
 #include "PrintConfig.hpp"
+#include "PrintMode.hpp"
 #include "GCode/AvoidCrossingPerimeters.hpp"
 #include "GCode/CoolingBuffer.hpp"
 #include "GCode/FanMover.hpp"
@@ -490,10 +491,17 @@ private:
         // Formats and write into a file the given data.
         void write_format(const char* format, ...);
 
+        // EdgeSlicer print modes (Copy / Mirror): after every "M106 S<x>" line write "SET_FAN_SPEED FAN=<fan_name> ..."
+        // (print_mode_fan_repeat_line()). An empty name (the default) writes everything unchanged.
+        void set_part_fan_repeat(std::string fan_name) { m_part_fan_repeat = std::move(fan_name); m_line_tail.clear(); }
+
     private:
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
         int m_write_errno = 0;
+        std::string m_part_fan_repeat;
+        // The text after the last newline written so far, while m_part_fan_repeat is set (a line split across writes).
+        std::string m_line_tail;
     };
     void            _do_export(Print &print, GCodeOutputStream &file, ThumbnailsGeneratorCallback thumbnail_cb);
 
@@ -852,6 +860,8 @@ private:
     bool                                m_brim_done;
     // Flag indicating whether the nozzle temperature changes from 1st to 2nd layer were performed.
     bool                                m_second_layer_things_done;
+    // EdgeSlicer print modes: the effective mode of the print being exported (Print::print_mode()), Multi otherwise.
+    PrintModeState                      m_print_mode;
     // Mixed first slab: per filament (0-based), the print_z of the highest layer its bed slab is extruded on. Empty on
     // every plate without a bed slab, which keeps all of the first layer logic as it was.
     std::map<unsigned int, double>      m_bed_slab_top_z;
