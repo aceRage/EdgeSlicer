@@ -130,6 +130,22 @@ private:
     float m_skin_smoothing{ 0.75f }; // R2, Advanced "Smooth along the skin": 0..1 (0 = R1)
     float m_cone_deg{ 75.f };        // R3, Advanced "Fused-neighbour cone": degrees, 180 = off (R2's cut)
     bool  m_advanced_open{ false };
+    // R7: the cut style row. Auto is the nearest skin (unchanged for existing users). R7d: 2 was Projected, removed after
+    // the owner's hand tests; an undo snapshot that holds it loads as Shell (m_style_from_projected says so in the panel).
+    enum class Style : int { Auto = 0, NearestSkin = 1, Shell = 3 };
+    Style   m_style{ Style::Auto };
+    bool    m_style_from_projected{ false };
+    // R7c Shell: a skin of constant depth (mm) behind the paint, its walls leaning by the taper (% of the depth); R7d:
+    // in (the piece narrows towards its floor) or out (it widens).
+    float   m_shell_depth{ 2.f };
+    float   m_shell_taper{ 10.f };
+    bool    m_shell_taper_out{ false };
+    // R7h: Key depth (mm), the slanted band's depth where the paint goes all the way round (a leg, an arm), closed by a
+    // flat top there. Snapshots before version 11 load with the default.
+    float   m_shell_key{ 0.f };
+    bool    shell() const { return m_style == Style::Shell; }
+    // The external engine computes the nearest skin only: Shell is built in.
+    bool    builtin_only() const { return shell(); }
     bool  m_keep_as_parts{ false };
     bool  m_cut_only_painted_part{ false };
 

@@ -191,6 +191,18 @@ indexed_triangle_set paint_split_slab(const PaintSplitPlane& plane, const Boundi
 // the region's neighbourhood and its zero level set (the "claim") is cut out of the exact mesh.
 // ---------------------------------------------------------------------------------------------------------
 
+// R7 (design 3.3c, 4.3c and 9): how the piece's inner wall is made.
+//   NearestSkin  the claim above: the wall meets the skin on the paint line and runs where the two skins are equally near.
+//   Shell        (R7c, the owner's R7b hand test, 2026-12-03) a skin of constant depth that follows the surface, its floor
+//                the paint offset inward by Depth. R7e (the owner's psr7b hand test, 2026-12-04): its walls are built
+//                from the paint line itself, a ruled surface along the selection's inward normal (averaged near the line
+//                and smoothed along it), leaning by Taper into the piece or out of it (taper_out), Depth long, cut
+//                with booleans, so the cut face is the line's own sweep. Where the floor wraps the material behind it
+//                (a leg painted all round) that core joins the piece, closed across the opening by a cap from the
+//                walls' feet, so a thin feature comes off solid, not as a stripped skin (shell_enclose).
+//   (1 was R7's Projected prism, removed in R7d after the owner's hand tests: its value is not reused.)
+enum class PaintSplitStyle : int { NearestSkin = 0, Shell = 2 };
+
 // R1 (design 8.2 E1, 8.3 S1/S2, D22, D23 a; PaintSplitField.cpp): the same field, sampled coarse to fine only
 // near its zero set, meshed by marching tetrahedra with exact roots, refined near the skin and smoothed with the
 // seam pinned. `dense` keeps the P2 evaluation (a dense grid meshed by OpenVDB) for comparison.
@@ -235,7 +247,39 @@ struct PaintSplitSkinParams
     double cone_normal_mm{ 0. };
     // The gate rejects nothing within this depth (mm) under the skin, so a sharp bump keeps its skin side (-1 = 2 voxels).
     double cone_ramp{ -1. };
+    // R7c: the walls lean by Taper (percent, 0..100). R7h (the owner's psr7e hand test, 2026-12-06: 10-20 % barely
+    // showed): the angle off the normal is paint_split_taper_angle(), 60 x (1 - (1 - t)^2) degrees for t = taper / 100
+    // (10 % = 11.4, 20 % = 21.6, 35 % = 34.7, 50 % = 45, 100 % = 60 degrees; R7c-R7g used atan(t), 100 % = 45). 0 = Auto's
+    // straight walls (the field then is R3's bit for bit). The Shell style sets it.
+    double taper_pct{ 0. };
+    // R7d: the walls lean out of the piece instead (the piece is wider at its floor than at the paint line, an undercut):
+    // the claim is taper_c ds - du rather than ds - taper_c du. Ignored at taper 0.
+    bool   taper_out{ false };
+    // R7c Shell: the material deeper than Depth under the selection (the core, out to where another skin is nearer) joins
+    // the piece where the floor wraps it: a core component with at least this share of its surface on the floor (a leg or
+    // an arm painted all round) goes whole to the piece; one that the rest of the part bounds (under a band, behind a
+    // badge, a plate painted on one side) stays with the rest. 0 = never (always a skin); above 1 = never.
+    double shell_enclose{ 0.55 };
+    // R7h Shell "Key depth" (mm): where the paint goes all the way round (a leg, an arm: a capped loop), the cut is a
+    // slanted band from the paint line, Key depth deep along the painted surface's inward normal and leaning by Taper,
+    // closed by a flat top at that depth: a frustum, so In and Out key the pieces together visibly. On a limb thinner
+    // than that, each ruling stops 40 % of the way across the part (the top shrinks towards a point: about R7f's cone).
+    // Below Depth the band is Depth deep. 0 = no band: the R7f cap, a cone leaning by Taper from the Depth walls' feet.
+    // Badges and bands that do not go round are unaffected (their walls are Depth deep).
+    double key_depth{ 0. };
+
+    // R7: the style.
+    PaintSplitStyle style{ PaintSplitStyle::NearestSkin };
 };
+
+// R7d: the Paint Split gizmo's saved cut style (its undo snapshots, archive `version`: 0 Auto, 1 Nearest skin, 2 R7's
+// Projected, 3 Shell) as it loads now. Projected, removed in R7d, loads as Shell (3) and sets `was_projected`; versions
+// before 8 held retired styles and load as Auto (0); anything out of range loads as Auto.
+int paint_split_saved_style(int version, int saved, bool* was_projected = nullptr);
+
+// R7h: the Shell walls' lean off the normal (radians) for a Taper in percent: 60 x (1 - (1 - t)^2) degrees, t = pct / 100
+// clamped to 0..1 (steeper at the low end than R7c's atan(t), so 10-20 % shows).
+double paint_split_taper_angle(double taper_pct);
 
 inline bool paint_split_cone_on(const PaintSplitSkinParams& p) { return !p.dense && p.cone_deg < 180. - 1e-9; }
 
@@ -249,6 +293,22 @@ struct PaintSplitClaimStats
     size_t simplified{ 0 };           // triangles of the cutter after Manifold's simplify (paint_split_assign_nearest)
     double setup_s{ 0. }, field_s{ 0. }, mesh_s{ 0. }, smooth_s{ 0. };
     size_t closure{ 0 };              // cells the closure pass added (R3: the gate breaks the field's Lipschitz bound)
+    // R7c Shell: the cores found under the floor, how many of them joined the piece, and each core's share of surface on
+    // the floor (the shell_enclose test).
+    size_t              shell_cores{ 0 };
+    size_t              shell_cores_filled{ 0 };
+    std::vector<double> shell_core_floor;
+    // R7e Shell: the walls' samples along the paint line, the loops closed by a cap across the core, and the seconds the
+    // walls' solids and booleans took.
+    size_t              shell_wall_samples{ 0 };
+    size_t              shell_caps{ 0 };
+    double              shell_wall_s{ 0. };
+    // R7h: the loops given a Key depth band, the cores joined by the real walls (their own closed side) or by the short
+    // barrier's fill, and whether a Key depth cut was redone without the band (Key depth 0) because a core needed the fill.
+    size_t              shell_key_loops{ 0 };
+    size_t              shell_real_joins{ 0 };
+    size_t              shell_fill_joins{ 0 };
+    bool                shell_key_fallback{ false };
 };
 
 struct PaintSplitClaim
@@ -257,6 +317,11 @@ struct PaintSplitClaim
     bool                 complement{ false }; // the mesh is the claim's complement near the part: piece = part - mesh
     PaintSplitClaimStats stats;
     uint64_t             key{ 0 };            // paint_split_claim_key() of what it was computed from (0 = unknown)
+    // Why the mesh is empty when it is (None: unknown, reported as VoxelFailed).
+    PaintSplitError      error{ PaintSplitError::None };
+    // R7e Shell: per facet of `mesh`, 1 where it is a wall (the sweep of the paint line, or a cap across a core), 0 on
+    // the floor. Show cut draws the walls only (the floor follows the paint Depth under it). Empty: no such split.
+    std::vector<uint8_t> wall;
 };
 
 // R2 (E4/E7): a part prepared once for any number of claims and one cut: repaired (when open), hashed, and its
@@ -290,9 +355,12 @@ indexed_triangle_set paint_split_nearest_claim(const indexed_triangle_set& mesh,
 indexed_triangle_set paint_split_claim_cut_surface(const indexed_triangle_set& mesh, const indexed_triangle_set& claim);
 // One pass's claims (each computed with the earlier ones excluded): claim k's surface inside the part and outside
 // every earlier claim, so a shared wall is drawn once, where the cut will be.
+// `exact`: the
+// walls are taken from the booleans themselves, piece k = rest AND claim k, rest minus it, so they are clipped at the
+// skin exactly as Apply cuts them (without the keep-connected rule). About one boolean per claim.
 std::vector<indexed_triangle_set> paint_split_claim_cut_surfaces(const indexed_triangle_set& mesh,
                                                                  const std::vector<const PaintSplitClaim*>& claims,
-                                                                 const std::atomic<bool>* cancel = nullptr);
+                                                                 const std::atomic<bool>* cancel = nullptr, bool exact = false);
 
 // ---------------------------------------------------------------------------------------------------------
 // The keep-connected rule (design 4.2)

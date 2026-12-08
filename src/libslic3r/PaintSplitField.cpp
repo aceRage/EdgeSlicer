@@ -18,6 +18,14 @@
 #include "AABBMesh.hpp"
 #include "MeshRepair.hpp"
 #include "TriangleMesh.hpp"
+#include "ColorSplitInternal.hpp"
+#include "ClipperUtils.hpp"
+#include "Triangulation.hpp"
+
+#include <manifold/manifold.h>
+
+#include <Eigen/Cholesky>
+#include <Eigen/Eigenvalues>
 
 #include <tbb/blocked_range.h>
 #include <tbb/enumerable_thread_specific.h>
@@ -33,6 +41,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -476,6 +485,41 @@ struct PsField
     const AABBMesh*  tu{ nullptr };
     const PaintSplitOutside* outside{ nullptr };
     double           reach{ 0. }, depth{ 0. }, clip{ 0. };
+    // R7c taper: f = ds - taper_c du, taper_c = cos(atan(taper)); 1 = R3's ds - du. On a flat patch the zero set then runs
+    // from the paint line inward at atan(taper) off the normal, leaning into the claim (still 2-Lipschitz). R7d
+    // taper_out: f = taper_c ds - du, the same wall mirrored about the paint line's normal (leaning out of the claim).
+    double           taper_c{ 1. };
+    bool             taper_out{ false };
+    // R7d Shell: the wedge under a paint line in a crease (ds == du: the paint line is both skins' nearest point) is the
+    // taper's limit, not R3's tie rule: leaning in (or straight) it is the rest's, so the wall runs straight on from the
+    // selected skin's side of the crease; leaning out the piece takes the part of it within atan(taper) of the selected
+    // skin's inward normal. R3's rule handed the leg the material under it inside the sack at taper 0 only (the owner's
+    // flaps and holes at 0 %, 2026-12-04), and the formulas above hand a leaning-out piece the whole wedge.
+    bool             shell_ties{ false };
+    // R7c Shell (internal): floor_min > 0 claims only what lies deeper than it under the selection (the core); `fill`
+    // (closed meshes) lifts Depth inside them (the cores the floor wraps, which go whole to the piece).
+    double           floor_min{ 0. };
+    const AABBMesh*  fill{ nullptr };
+    // R7e Shell: the floor alone, the walls being built from the paint line (ps_shell_cutter): claimed within Depth under
+    // the selection (leaning out, Depth under either skin, no farther than plain_reach from the selection), and where the
+    // rest's skin is the nearer one only within line_exempt of the paint line (that is the walls' to decide; farther away
+    // the nearest skin keeps a thin feature's far side with the rest). `line`: a ribbon along the paint line.
+    bool             plain{ false };
+    double           plain_reach{ 0. };
+    const AABBMesh*  line{ nullptr };
+    double           line_exempt{ 0. };
+    // Outside the part (by the part's nearest facet, `part_tree`) the floor's claim runs on to plain_out from the selection
+    // where the selection is the nearer skin, so the claim crosses the painted skin well clear of it (the floor band
+    // alone, Depth either side of the skin, is too thin for the voxel at a small Depth).
+    const AABBMesh*  part_tree{ nullptr };
+    double           plain_out{ 0. };
+    // The walls per facet of `line`: the paint line point, the ruling, across it and along the skin towards the rest, and
+    // how far the claim may run past the wall's plane.
+    const std::vector<Vec3d>*  wall_b{ nullptr };
+    const std::vector<Vec3d>*  wall_d{ nullptr };
+    const std::vector<Vec3d>*  wall_m{ nullptr };
+    const std::vector<Vec3d>*  wall_m0{ nullptr };
+    const std::vector<double>* wall_ov{ nullptr };
     bool             complement{ false };
     BoundingBoxf3    box;
     std::atomic<size_t>* queries{ nullptr };
@@ -486,20 +530,96 @@ struct PsField
     // selected point cs on S facet fs, ds and du its distances to S and U; `nq` counts the extra queries.
     double claim_f(const Vec3d& p, double ds, int fs, const Vec3d& cs, double du, int fu, const Vec3d& cu, size_t& nq) const
     {
-        double f = std::max(ds - du, ds - reach);
-        if (depth > 0.)
-            f = std::max(f, ds - depth);
+        if (plain) {
+            // Near the paint line the nearest wall decides (wall_b ... per sample of the line, `line`'s facets): the claim
+            // runs wall_ov past the wall's plane (into the blade, which cuts it back to the wall exactly), never farther.
+            // The rest's material is claimed there only on the rest's side of the selection's normal plane and ahead
+            // of the paint line along the ruling (the wedge a wall leaning out takes, and what the blade cuts away), so
+            // a crease's other skin (a funnel's, a foot's top) is never the piece's.
+            if (line != nullptr && wall_b != nullptr) {
+                int          lf = -1;
+                Vec3d        lc;
+                const double w2 = line->squared_distance(p, lf, lc);
+                ++nq;
+                if (lf >= 0 && size_t(lf) < wall_b->size() && w2 <= line_exempt * line_exempt) {
+                    const size_t i    = size_t(lf);
+                    const Vec3d  v    = p - (*wall_b)[i];
+                    const double side = v.dot((*wall_m)[i]) - (*wall_ov)[i];
+                    const double rest = -v.dot((*wall_m0)[i]) - 0.02; // > 0: on the selection's side of its normal plane
+                    bool         out_part = false;
+                    if (part_tree != nullptr) {
+                        int   fm = -1;
+                        Vec3d cm;
+                        part_tree->squared_distance(p, fm, cm);
+                        ++nq;
+                        out_part = fm >= 0 && (p - cm).dot(part_tree->normal_by_face_id(fm)) > 0.;
+                    }
+                    if (out_part)
+                        return du < ds ? std::max({ ds - plain_out, side, rest }) : std::max({ -depth - ds, ds - plain_out, side });
+                    if (du < ds)
+                        return std::max({ du - depth, side, rest, -v.dot((*wall_d)[i]) - 0.02, ds - line_exempt });
+                    return std::max(ds - depth, side);
+                }
+            }
+            // Outside the part near the selection (its facet's side first; the part's own nearest facet then, so a point
+            // across a gap in another body part stays inside): claimed out to plain_out, continuous with the floor's -Depth
+            // on the skin.
+            if (part_tree != nullptr && ds < plain_out && ds <= du && fs >= 0 && (p - cs).dot(ts->normal_by_face_id(fs)) > 0.) {
+                int   fm = -1;
+                Vec3d cm;
+                part_tree->squared_distance(p, fm, cm);
+                ++nq;
+                if (fm >= 0 && (p - cm).dot(part_tree->normal_by_face_id(fm)) > 0.)
+                    return std::max({ -depth - ds, ds - plain_out, ds - du });
+            }
+            double f = std::max(ds - depth, ds - plain_reach);
+            if (f < 0. && du < ds)
+                f = std::max(f, ds - du);
+            return f;
+        }
+        // The depth under the skin: ds where the claim lies under its own skin. R7d: leaning out it also lies under the
+        // rest's skin next to the paint line, where its depth is du (so the floor runs on under the rest, flat to the wall).
+        const double dd     = taper_out ? std::min(ds, du) : ds;
+        // The Shell's floors (the core's floor_min, Depth, and Depth lifted inside a filled core) on a claim term g.
+        auto         floors = [&](double g) {
+            if (floor_min > 0.)
+                g = std::max(g, floor_min - dd);
+            if (depth > 0. && dd > depth && g < 0. && fill != nullptr) {
+                // Inside a filled core the depth does not count.
+                int   ff = -1;
+                Vec3d cf;
+                fill->squared_distance(p, ff, cf);
+                ++nq;
+                if (ff < 0 || (p - cf).dot(fill->normal_by_face_id(ff)) >= 0.)
+                    g = std::max(g, dd - depth);
+            } else if (depth > 0.)
+                g = std::max(g, dd - depth);
+            return g;
+        };
+        double f = floors(std::max(taper_out ? taper_c * ds - du : ds - taper_c * du, ds - reach));
+        // A tie: both skins' nearest point is the same point of the paint line (to float rounding: the two trees find it
+        // on different facets).
+        if (shell_ties && std::abs(ds - du) <= 1e-6 * (1. + ds) && (cs - cu).squaredNorm() <= 1e-8 * (1. + ds * ds)) {
+            if (!taper_out || fs < 0)
+                return std::max(f, 1e-9);
+            const Vec3d  v = p - cs;
+            const double l = v.norm();
+            if (l <= 0. || -v.dot(ts->normal_by_face_id(fs)) < taper_c * l)
+                return std::max(f, 1e-9);
+            f = floors(std::max(-1e-9, ds - reach));
+        }
         if (cone == nullptr || !cone->on)
             return f;
-        if (std::abs(ds - du) <= 1e-9 * (1. + ds) && fu >= 0) {
+        // With a taper a tie (ds == du) is never claimed already: the tie rule is R3's, for straight walls only.
+        if (!shell_ties && taper_c >= 1. && std::abs(ds - du) <= 1e-9 * (1. + ds) && fu >= 0) {
             // As near to the selected skin as to the rest: the wedge under a paint line in a crease, which R2 left to
             // rounding. It is the rest's where it lies under the rest's skin there (inside the sack a leg is fused
             // into), else the selection's (the leg's own inside next to the sack's wall).
             if ((p - cs).dot(tie != nullptr ? tie->normal_at(fu, cu) : tu->normal_by_face_id(fu)) < 0.)
                 return std::max(f, 1e-9);
-            f = std::max(-1e-9, ds - reach);
-            if (depth > 0.)
-                f = std::max(f, ds - depth);
+            // R7d: with the Shell's floors (the core's and a filled core's lift), which R7c dropped here: in a crease at
+            // taper 0 the core then took the shallow wedge and a filled core lost its deep one (flaps and holes).
+            f = floors(std::max(-1e-9, ds - reach));
         }
         if (cone->te != nullptr) {
             // Inside an earlier cut's territory nothing is gated: that wall is the earlier cut alone.
@@ -816,12 +936,38 @@ indexed_triangle_set ps_dense_claim(const indexed_triangle_set& mesh, const inde
     return claim;
 }
 
+PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSplitPart* part, const PaintSplitRegion& region, int comp,
+                                const PaintSplitSkinParams& params);
+
+// R7c: the Shell's internal variants of the field (PsField::floor_min, PsField::fill).
+struct PsShellExtra
+{
+    bool            shell{ true };
+    double          floor_min{ 0. };
+    const AABBMesh* fill{ nullptr };
+    // R7e: PsField::plain and its settings.
+    bool            plain{ false };
+    double          plain_reach{ 0. };
+    const AABBMesh* line{ nullptr };
+    double          line_exempt{ 0. };
+    const AABBMesh* part_tree{ nullptr };
+    double          plain_out{ 0. };
+    const std::vector<Vec3d>*  wall_b{ nullptr };
+    const std::vector<Vec3d>*  wall_d{ nullptr };
+    const std::vector<Vec3d>*  wall_m{ nullptr };
+    const std::vector<Vec3d>*  wall_m0{ nullptr };
+    const std::vector<double>* wall_ov{ nullptr };
+};
+
 PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintSplitPart* part, const PaintSplitRegion& region, int comp,
-                                  const PaintSplitSkinParams& params)
+                                  const PaintSplitSkinParams& params, const PsShellExtra* extra = nullptr)
 {
     PaintSplitClaim out;
     if (region.error != PaintSplitError::None || comp < 0 || size_t(comp) >= region.num_components() || mesh.indices.empty())
         return out;
+    // R7c: the Shell style is two field claims (Depth and unlimited) and the cores between them.
+    if (params.style == PaintSplitStyle::Shell)
+        return ps_shell_cutter(mesh, part, region, comp, params);
     const std::atomic<bool>* cancel_flag = params.cancel;
     auto canceled = [cancel_flag]() { return cancel_flag != nullptr && cancel_flag->load(std::memory_order_relaxed); };
     auto stop     = [&out]() {
@@ -862,10 +1008,20 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     }
 
     const double depth = std::max(0., params.depth);
-    const double reach = depth > 0. ? depth : std::min(0.5 * sb.size().norm() + 5., 0.5 * mb.size().norm());
+    // With filled cores the depth is lifted inside them: the reach is the unlimited one.
+    const bool   filled = extra != nullptr && extra->fill != nullptr;
+    const double taper_c = params.taper_pct > 0. ? std::cos(paint_split_taper_angle(params.taper_pct)) : 1.;
+    const bool   taper_out = params.taper_out && taper_c < 1.;
+    // R7d: leaning out, the wall's foot lies Depth under the rest's skin, Depth / taper_c from the selection.
+    const double reach = extra != nullptr && extra->plain ? std::max({ extra->plain_reach, extra->plain_out, extra->wall_b != nullptr ? extra->line_exempt : 0. }) :
+                         depth > 0. && !filled          ? (taper_out ? depth / taper_c : depth) :
+                                                           std::min(0.5 * sb.size().norm() + 5., 0.5 * mb.size().norm());
     BoundingBoxf3 box(sb.min - Vec3d::Constant(reach + 1.), sb.max + Vec3d::Constant(reach + 1.));
-    box.min = box.min.cwiseMax(mb.min - Vec3d::Constant(1.));
-    box.max = box.max.cwiseMin(mb.max + Vec3d::Constant(1.));
+    // R7e: the plain floor's claim outside the skin must not be clipped thinner than a voxel at the part's box (a coarse
+    // preview lost the feet's soles).
+    const double box_out = 1. + (extra != nullptr && extra->plain ? extra->plain_out + 2. * (params.voxel > 0. ? params.voxel : 0.6) : 0.);
+    box.min = box.min.cwiseMax(mb.min - Vec3d::Constant(box_out));
+    box.max = box.max.cwiseMin(mb.max + Vec3d::Constant(box_out));
     // 0.6 mm by default: on the owner's figure (455k facets) 0.4 mm halved the face's roughness again but doubled
     // the booleans' time; the seam gets its fine voxel from the near-skin refinement instead (0.075 mm).
     const double h0 = params.voxel > 0. ? params.voxel : 0.6;
@@ -887,6 +1043,28 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     field.outside    = &outside;
     field.reach      = reach + h0;
     field.depth      = depth;
+    field.taper_c    = taper_c;
+    field.taper_out  = taper_out;
+    field.shell_ties = extra != nullptr && extra->shell;
+    if (extra != nullptr) {
+        field.floor_min = extra->floor_min;
+        field.fill      = extra->fill;
+        if (extra->plain) {
+            field.plain       = true;
+            field.shell_ties  = false;
+            field.plain_reach = extra->plain_reach;
+            field.line        = extra->line;
+            field.line_exempt = extra->line_exempt;
+            field.part_tree   = extra->part_tree;
+            field.plain_out   = extra->plain_out;
+            field.wall_b      = extra->wall_b;
+            field.wall_d      = extra->wall_d;
+            field.wall_m      = extra->wall_m;
+            field.wall_m0     = extra->wall_m0;
+            field.wall_ov     = extra->wall_ov;
+            field.reach       = std::max({ extra->plain_reach, extra->plain_out, extra->wall_b != nullptr ? extra->line_exempt : 0. }) + h0;
+        }
+    }
     field.clip       = std::max(8. * h0, 1.);
     field.complement = params.allow_complement && area_s > area_u;
     // Outside the box counts as outside the cutter: for the complement that would claim it, so its box holds
@@ -1273,6 +1451,1123 @@ PaintSplitClaim ps_nearest_cutter(const indexed_triangle_set& mesh, const PaintS
     return out;
 }
 
+
+// R7e Shell (the owner's psr7b hand test, 2026-12-04: the field's walls stayed ragged in creases at low Taper, leaned into
+// the foot at 0 % Out, and Depth 0.2 left "cut noise"). The walls are no longer a field's zero set: they are built from the
+// paint line itself and cut with booleans.
+//   Floor   the field claims what lies within Depth under the selection (PsField::plain), nothing about walls.
+//   Walls   per paint loop, a ruled surface from the line along the selection's inward normal (averaged within a radius of
+//           the line and smoothed along it), leaning by atan(Taper) into the piece or out of it, Depth / cos long (its foot
+//           Depth under the skin), and a little past the skin outward (along both skins' mean normal, so it leaves a crease
+//           cleanly). It is solid: a blade, thick towards the rest, that takes everything on the rest's side of the wall the
+//           floor reached (made of one convex hull per segment, so a converging or folding sweep still unites cleanly).
+//   Cores   the material behind the floor, closed by the walls and, for a loop that goes round the part (a leg, an arm),
+//           a cap from the walls' feet to where their rulings meet. A core whose surface lies mostly on the floor (a leg
+//           painted all round) joins the piece whole; one the rest of the part bounds stays.
+// The claim is then floor - blades + the joined cores. Its facets are tagged: Show cut draws the walls and caps only.
+inline manifold::vec3 ps_mv(const Vec3d& v) { return manifold::vec3(v.x(), v.y(), v.z()); }
+
+// Facets by centroid in a uniform grid, for the normals and the sides near a point of the paint line.
+class PsFacetGrid
+{
+public:
+    PsFacetGrid(const indexed_triangle_set& its, double cell) : m_cell(cell)
+    {
+        m_items.reserve(its.indices.size());
+        for (const Vec3i32& t : its.indices) {
+            const Vec3d a = its.vertices[t[0]].cast<double>(), b = its.vertices[t[1]].cast<double>(), c = its.vertices[t[2]].cast<double>();
+            const Vec3d an = 0.5 * (b - a).cross(c - a);
+            const double ar = an.norm();
+            if (!(ar > 0.))
+                continue;
+            const Vec3d g = (a + b + c) / 3.;
+            m_cells[key(g)].push_back(m_items.size());
+            m_items.push_back({ g, an, ar });
+        }
+    }
+    // Area-weighted normal sum, area-weighted centroid sum and area within r of p.
+    void gather(const Vec3d& p, double r, Vec3d& an, Vec3d& ga, double& area) const
+    {
+        an.setZero(), ga.setZero(), area = 0.;
+        const int n = int(std::ceil(r / m_cell));
+        const int i0 = int(std::floor(p.x() / m_cell)), j0 = int(std::floor(p.y() / m_cell)), k0 = int(std::floor(p.z() / m_cell));
+        for (int i = i0 - n; i <= i0 + n; ++i)
+            for (int j = j0 - n; j <= j0 + n; ++j)
+                for (int k = k0 - n; k <= k0 + n; ++k) {
+                    auto it = m_cells.find(pack(i, j, k));
+                    if (it == m_cells.end())
+                        continue;
+                    for (size_t id : it->second) {
+                        const Item& f = m_items[id];
+                        if ((f.g - p).squaredNorm() > r * r)
+                            continue;
+                        an += f.an, ga += f.ar * f.g, area += f.ar;
+                    }
+                }
+    }
+
+private:
+    struct Item
+    {
+        Vec3d  g, an;
+        double ar;
+    };
+    static int64_t pack(int i, int j, int k)
+    {
+        return ((int64_t(i) + (1 << 20)) << 42) | ((int64_t(j) + (1 << 20)) << 21) | (int64_t(k) + (1 << 20));
+    }
+    int64_t key(const Vec3d& p) const
+    {
+        return pack(int(std::floor(p.x() / m_cell)), int(std::floor(p.y() / m_cell)), int(std::floor(p.z() / m_cell)));
+    }
+    double                                       m_cell;
+    std::vector<Item>                            m_items;
+    std::unordered_map<int64_t, std::vector<size_t>> m_cells;
+};
+
+// One loop's wall, per sample of the paint line.
+struct PsWallLoop
+{
+    std::vector<Vec3d>  b;      // on the paint line
+    std::vector<Vec3d>  d;      // the ruling into the part (leaned)
+    std::vector<Vec3d>  m;      // across the ruling, towards the rest (the blade's thickness at the ruling's foot)
+    std::vector<Vec3d>  m0;     // along the skin, towards the rest (the blade's thickness on the paint line)
+    std::vector<Vec3d>  o;      // the ruling's continuation outside the skin (both skins' mean normal)
+    std::vector<Vec3d>  mo;     // across that, towards the rest
+    std::vector<double> len;    // the ruling's length into the part
+    std::vector<double> thick;  // the blade's thickness
+    std::vector<double> ext;    // the length outside the skin
+    std::vector<double> back;   // the blade's reach back out of the skin along the ruling
+    std::vector<double> ov;     // how far the floor may run past the wall (into the blade)
+    std::vector<Vec3d>  d0;     // the square ruling (no lean)
+    std::vector<double> len_floor; // the ruling's length for the floor (Depth's; len may run on to Key depth)
+    bool                key{ false }; // R7h: a loop round the part with a Key depth band (its cap is the flat top)
+};
+
+// The paint line resampled: consecutive points at least `min_step` apart unless the line turns (a dropped point would
+// lie more than `tol` off the chord), so the wall's top edge stays on the line.
+std::vector<Vec3d> ps_wall_line(const PaintSplitLoop& loop, double min_step, double tol)
+{
+    std::vector<Vec3d> out;
+    const size_t       n = loop.pts.size();
+    if (n < 3)
+        return out;
+    out.push_back(loop.pts[0].pos);
+    for (size_t k = 1; k < n; ++k) {
+        const Vec3d& p    = loop.pts[k].pos;
+        const Vec3d& next = loop.pts[(k + 1) % n].pos;
+        const Vec3d& last = out.back();
+        if ((p - last).norm() < 1e-6)
+            continue;
+        bool keep = (p - last).norm() >= min_step;
+        if (!keep) {
+            const Vec3d  ab = next - last;
+            const double l2 = ab.squaredNorm();
+            const double t  = l2 > 0. ? std::clamp((p - last).dot(ab) / l2, 0., 1.) : 0.;
+            keep            = (p - (last + t * ab)).norm() > tol;
+        }
+        if (keep)
+            out.push_back(p);
+    }
+    while (out.size() > 3 && (out.back() - out.front()).norm() < 0.5 * min_step)
+        out.pop_back();
+    return out;
+}
+
+// Gaussian-like smoothing of per-sample vectors along a closed loop by arc length (window w).
+std::vector<Vec3d> ps_smooth_along(const std::vector<Vec3d>& pts, const std::vector<Vec3d>& v, double w)
+{
+    const size_t n = pts.size();
+    std::vector<double> s(n + 1, 0.);
+    for (size_t i = 0; i < n; ++i)
+        s[i + 1] = s[i] + (pts[(i + 1) % n] - pts[i]).norm();
+    const double L = s[n];
+    std::vector<Vec3d> out(n, Vec3d::Zero());
+    if (w <= 0. || L <= 0.)
+        return v;
+    for (size_t i = 0; i < n; ++i) {
+        Vec3d acc = v[i];
+        double wsum = 1.;
+        for (int dir : { -1, 1 }) {
+            for (size_t k = 1; k < n; ++k) {
+                const size_t j  = dir > 0 ? (i + k) % n : (i + n - k % n) % n;
+                double       ds = dir > 0 ? s[j] - s[i] : s[i] - s[j];
+                if (ds < 0.)
+                    ds += L;
+                if (ds > w || 2. * ds > L)
+                    break;
+                const double wt = 1. - ds / w;
+                acc += wt * v[j], wsum += wt;
+            }
+        }
+        out[i] = acc / wsum;
+    }
+    return out;
+}
+
+// R7f (the owner's psr7c hand test, 2026-12-05: at the foot in the sack the cut went into the sack whether the lean was In or
+// Out). A loop round the part whose feet are not star-shaped round the apex gets the projected cap: the feet's polygon
+// triangulated and lifted back to the feet. That triangulation has no vertex inside the loop, so the cap was the feet's
+// flat (ruled) span at every taper; only the walls leaned, and at a small Depth they are a fraction of a millimetre long.
+// The fan cap (star-shaped feet) has always had its apex pushed along the lean.
+// This gives the projected cap a roof: points inside the polygon (a grid, kept clear of its edges), the polygon
+// re-triangulated with them, each lifted from the flat cap (interpolated on the feet's own triangulation, so the 0 % cap
+// is unchanged underneath) by tan(lean) x its distance from the loop, lightly smoothed, towards `toward` (the selection
+// for In, the rest for Out) and at most half way to the part's far skin. Offsets along the projection direction keep the
+// cap a graph over the plane, so it still cannot cross itself. `poly` is counter-clockwise, `feet` its points' 3D feet,
+// `tri` its triangulation (indices into `poly`). Returns false (the flat cap stays) when there is no room for a point.
+bool ps_cap_roof(const Polygon& poly, const std::vector<Vec3d>& feet, const Triangulation::Indices& tri, const Vec3d& toward, double tan_t,
+                 const AABBMesh& part, std::vector<Vec3d>& inner, Triangulation::Indices& tri_out)
+{
+    inner.clear();
+    tri_out.clear();
+    const size_t n = poly.points.size();
+    if (n < 3 || feet.size() != n || tri.empty() || !(tan_t > 0.))
+        return false;
+    const double a = poly.area();
+    if (!(a > 0.))
+        return false;
+    const double area_mm = a * SCALING_FACTOR * SCALING_FACTOR;
+    const double s_mm    = std::clamp(std::sqrt(area_mm) / 30., 0.4, 3.);
+    const double s       = scale_(s_mm);
+    const BoundingBox bb = poly.bounding_box();
+    std::vector<Vec2d> pts(n);
+    for (size_t k = 0; k < n; ++k)
+        pts[k] = poly.points[k].cast<double>();
+    // Distance (scaled) from q to the loop.
+    auto dist_to_loop = [&pts, n](const Vec2d& q) {
+        double best = std::numeric_limits<double>::max();
+        for (size_t k = 0; k < n; ++k) {
+            const Vec2d& a0 = pts[k];
+            const Vec2d  ab = pts[(k + 1) % n] - a0;
+            const double l2 = ab.squaredNorm();
+            const double t  = l2 > 0. ? std::clamp((q - a0).dot(ab) / l2, 0., 1.) : 0.;
+            best            = std::min(best, (q - (a0 + t * ab)).squaredNorm());
+        }
+        return std::sqrt(best);
+    };
+    // The containing triangle of the flat cap, barycentric (q inside the polygon lies in one of them).
+    std::vector<BoundingBox> tbox(tri.size());
+    for (size_t f = 0; f < tri.size(); ++f) {
+        tbox[f] = BoundingBox(poly.points[tri[f][0]], poly.points[tri[f][0]]);
+        tbox[f].merge(poly.points[tri[f][1]]);
+        tbox[f].merge(poly.points[tri[f][2]]);
+    }
+    auto base_of = [&](const Point& qp, Vec3d& out) {
+        const Vec2d q = qp.cast<double>();
+        for (size_t f = 0; f < tri.size(); ++f) {
+            if (!tbox[f].contains(qp))
+                continue;
+            const Vec2d& A = pts[tri[f][0]];
+            const Vec2d& B = pts[tri[f][1]];
+            const Vec2d& C = pts[tri[f][2]];
+            const double den = cross2(Vec2d(B - A), Vec2d(C - A));
+            if (std::abs(den) <= 0.)
+                continue;
+            const double l1 = cross2(Vec2d(q - A), Vec2d(C - A)) / den, l2 = cross2(Vec2d(B - A), Vec2d(q - A)) / den, l0 = 1. - l1 - l2;
+            const double eps = -1e-9;
+            if (l0 < eps || l1 < eps || l2 < eps)
+                continue;
+            out = l0 * feet[tri[f][0]] + l1 * feet[tri[f][1]] + l2 * feet[tri[f][2]];
+            return true;
+        }
+        return false;
+    };
+    Points              all = poly.points;
+    std::vector<double> d_mm;
+    std::vector<Vec3d>  base;
+    const coord_t x0 = bb.min.x(), y0 = bb.min.y();
+    const int     nx = int(double(bb.max.x() - x0) / s), ny = int(double(bb.max.y() - y0) / s);
+    if (int64_t(nx + 1) * int64_t(ny + 1) > 200000)
+        return false;
+    for (int j = 0; j <= ny; ++j)
+        for (int i = 0; i <= nx; ++i) {
+            const Point q(x0 + coord_t((double(i) + 0.5) * s), y0 + coord_t((double(j) + 0.5) * s));
+            if (!poly.contains(q))
+                continue;
+            const double d = dist_to_loop(q.cast<double>());
+            if (d < 0.5 * s)
+                continue;
+            Vec3d b;
+            if (!base_of(q, b))
+                continue;
+            all.push_back(q), d_mm.push_back(unscale<double>(d)), base.push_back(b);
+        }
+    if (base.empty())
+        return false;
+    Triangulation::HalfEdges edges;
+    edges.reserve(n);
+    for (size_t k = 0; k < n; ++k)
+        edges.emplace_back(uint32_t(k == 0 ? n - 1 : k - 1), uint32_t(k));
+    std::sort(edges.begin(), edges.end());
+    tri_out = Triangulation::triangulate(all, edges);
+    double ta = 0.;
+    for (const Vec3i32& t : tri_out)
+        ta += 0.5 * cross2(Vec2d((all[t[1]] - all[t[0]]).cast<double>()), Vec2d((all[t[2]] - all[t[0]]).cast<double>()));
+    if (tri_out.empty() || std::abs(ta - a) > 1e-6 * a) {
+        tri_out.clear();
+        return false;
+    }
+    // Heights: the lean's slope over the distance from the loop, its ridges (the polygon's medial axis) rounded a little
+    // by a few relaxation passes with the loop held at 0.
+    const size_t        m = base.size();
+    std::vector<double> h(m);
+    for (size_t k = 0; k < m; ++k)
+        h[k] = tan_t * d_mm[k];
+    std::vector<std::vector<uint32_t>> nb(m);
+    for (const Vec3i32& t : tri_out)
+        for (int e = 0; e < 3; ++e) {
+            const int u = t[e], v = t[(e + 1) % 3];
+            if (u >= int(n))
+                nb[size_t(u) - n].push_back(uint32_t(v));
+            if (v >= int(n))
+                nb[size_t(v) - n].push_back(uint32_t(u));
+        }
+    for (int pass = 0; pass < 8; ++pass) {
+        std::vector<double> hn = h;
+        for (size_t k = 0; k < m; ++k) {
+            if (nb[k].empty())
+                continue;
+            double acc = 0.;
+            for (uint32_t v : nb[k])
+                acc += v >= n ? h[v - n] : 0.;
+            hn[k] = 0.5 * h[k] + 0.5 * acc / double(nb[k].size());
+        }
+        h.swap(hn);
+    }
+    inner.resize(m);
+    for (size_t k = 0; k < m; ++k) {
+        double hk = h[k];
+        // Not through the far side of the part (a flat foot under a wide loop).
+        const auto hit = part.query_ray_hit(base[k], toward);
+        if (hit.is_hit())
+            hk = std::min(hk, 0.5 * hit.distance());
+        inner[k] = base[k] + std::max(0., hk) * toward;
+    }
+    return true;
+}
+
+PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSplitPart* part, const PaintSplitRegion& region, int comp,
+                                const PaintSplitSkinParams& params)
+{
+    PaintSplitSkinParams sp = params;
+    sp.style                = PaintSplitStyle::NearestSkin;
+    sp.dense                = false;
+    sp.allow_complement     = false;
+    auto canceled = [&params]() { return params.cancel != nullptr && params.cancel->load(std::memory_order_relaxed); };
+    auto stopped  = [](PaintSplitClaim c) {
+        c.mesh.clear();
+        c.wall.clear();
+        c.stats.canceled = true;
+        return c;
+    };
+    if (sp.depth <= 0.) {
+        // Unlimited: the nearest skin with the Shell's tie rule (no floor, so no walls of Depth to build).
+        const PsShellExtra plain;
+        return ps_nearest_cutter(mesh, part, region, comp, sp, &plain);
+    }
+    const auto   t0      = PsClock::now();
+    const double D       = sp.depth;
+    const double theta   = paint_split_taper_angle(sp.taper_pct);
+    const double cos_t   = std::cos(theta), sin_t = std::sin(theta), tan_t = std::tan(theta);
+    // Leaning out needs a lean: at 0 % In and Out are the same wall.
+    const bool   out_dir = sp.taper_out && sp.taper_pct > 0.;
+    // How far the claimed floor may reach from the selection, the blade's thickness (it covers everything the floor
+    // reached on the rest's side of the wall) and the ruling's length into the part (just past the floor).
+    const double h0      = sp.voxel > 0. ? sp.voxel : 0.6;
+    const double reach   = out_dir ? D / cos_t + 0.5 : D;
+    // The floor runs `over` past the wall near the paint line (bounded by the wall's plane, so it ends cleanly at any
+    // voxel), and the blade, a slab on the rest's side of the wall, cuts it back: thick enough to hold that, from `back`
+    // outside the skin to the ruling's end inside.
+    const double over      = 1.5 * h0;
+    const double thick     = over + std::max(0.3, 0.5 * h0);
+    const double ruling    = D / cos_t + 0.25 * D + 0.3;
+    const double outside   = 0.6;
+    const double plain_out = std::max(1.2, 2. * h0);
+    const double back      = plain_out + 0.3;
+    (void)tan_t;
+
+    // ---- The two skins, and the part for the rulings' clamps.
+    indexed_triangle_set S, U;
+    S.vertices = U.vertices = region.surface.vertices;
+    for (size_t f = 0; f < region.surface.indices.size(); ++f)
+        (region.facet_comp[f] == comp ? S : U).indices.push_back(region.surface.indices[f]);
+    if (S.indices.empty() || U.indices.empty() || size_t(comp) >= region.loops.size())
+        return ps_nearest_cutter(mesh, part, region, comp, sp, nullptr);
+    const AABBMesh tree_s(S), tree_u(U), tree_m(mesh);
+
+    // ---- The walls.
+    // R7f (the owner's psr7d hand test, 2026-12-05: at the default Depth 2 the Grinch's legs came out a hollow skin open
+    // at the waist; psr7c does the same at Depth 2, it was hand tested at 0.2). Which material behind the floor goes
+    // with the piece (the cores) is decided behind a second, short barrier: the walls and caps Depth 0.2 builds (its
+    // 0.55 mm rulings, and its skin normals over 0.6 mm and 1.5 mm along the line). At Depth 2 the normals gathered
+    // over 2 mm turned the waist's rulings so the legs' core ran into the body's past the cap (one core, never taken).
+    // Depth still sets the floor and the walls the piece is cut by.
+    const bool   use_cores = params.shell_enclose > 0. && params.shell_enclose <= 1.;
+    const double core_len  = 0.2 / cos_t + 0.05 + 0.3;
+    // R7h: Key depth, the band's depth where the paint goes round the part (capped loops only).
+    const double key       = use_cores && sp.key_depth > 0. ? sp.key_depth : 0.;
+    const bool   two       = use_cores && (ruling > core_len + 1e-6 || D > 0.6 || key > 0.);
+    std::vector<PsWallLoop>         walls, core_walls;
+    std::vector<std::vector<Vec3d>> lines;
+    for (int pass = 0; pass < (two ? 2 : 1); ++pass) {
+    const double       r_n      = pass == 0 ? std::clamp(D, 0.6, 2.) : 0.6;
+    const double       ruling_p = pass == 0 ? ruling : std::min(ruling, core_len);
+    const PsFacetGrid  grid_s(S, r_n), grid_u(U, r_n);
+    for (const PaintSplitLoop& loop : region.loops[size_t(comp)]) {
+        std::vector<Vec3d> b = ps_wall_line(loop, 0.2, 0.005);
+        const size_t       n = b.size();
+        if (n < 4)
+            continue;
+        std::vector<Vec3d> ns(n), nu(n), side(n);
+        for (size_t i = 0; i < n; ++i) {
+            Vec3d  an, ga;
+            double ar = 0.;
+            Vec3d  cs = b[i], cu = b[i];
+            ns[i] = nu[i] = Vec3d::Zero();
+            for (double r = r_n; r <= 8. * r_n; r *= 2.) {
+                grid_s.gather(b[i], r, an, ga, ar);
+                if (ar > 0.) {
+                    ns[i] = an, cs = ga / ar;
+                    break;
+                }
+            }
+            for (double r = r_n; r <= 8. * r_n; r *= 2.) {
+                grid_u.gather(b[i], r, an, ga, ar);
+                if (ar > 0.) {
+                    nu[i] = an, cu = ga / ar;
+                    break;
+                }
+            }
+            // Towards the selection along its own skin (the rest's skin may fold back over the line in a crease).
+            side[i] = cs - b[i];
+            if (side[i].squaredNorm() < 1e-12)
+                side[i] = loop.inward;
+        }
+        // Smoothed along the line (normals over 1.5 mm or Depth, the side over the same).
+        const double w = pass == 0 ? std::max(1.5, D) : 1.5;
+        for (Vec3d& v : ns)
+            if (v.squaredNorm() > 0.)
+                v.normalize();
+        for (Vec3d& v : nu)
+            if (v.squaredNorm() > 0.)
+                v.normalize();
+        ns   = ps_smooth_along(b, ns, w);
+        nu   = ps_smooth_along(b, nu, w);
+        side = ps_smooth_along(b, side, w);
+        PsWallLoop wl;
+        wl.b = b;
+        wl.d.resize(n), wl.m.resize(n), wl.m0.resize(n), wl.o.resize(n), wl.mo.resize(n), wl.len.resize(n), wl.thick.resize(n), wl.ext.resize(n);
+        wl.back.resize(n), wl.ov.resize(n);
+        // The tangent and the square ruling per sample, and which side of t x d0 the rest lies on: one sign for the
+        // whole loop (the tangent runs one way round it), so one sample's muddled side vector cannot flip its wall.
+        std::vector<Vec3d> tv(n), d0v(n);
+        double             orient = 0.;
+        for (size_t i = 0; i < n; ++i) {
+            // The tangent over half a millimetre each way: the paint line zigzags along mesh edges, and a neighbour
+            // pair that doubles back twisted the blade at one sample.
+            Vec3d t = Vec3d::Zero();
+            {
+                size_t jf = (i + 1) % n, jb = (i + n - 1) % n;
+                for (size_t k = 1; k < n / 2 && (b[jf] - b[i]).norm() < 0.5; ++k)
+                    jf = (i + k + 1) % n;
+                for (size_t k = 1; k < n / 2 && (b[jb] - b[i]).norm() < 0.5; ++k)
+                    jb = (i + n - k - 1) % n;
+                t = b[jf] - b[jb];
+                if (t.squaredNorm() < 1e-12)
+                    t = b[(i + 1) % n] - b[(i + n - 1) % n];
+                t.normalize();
+            }
+            Vec3d       nS = ns[i].squaredNorm() > 1e-12 ? ns[i].normalized() : loop.pts.front().normal;
+            Vec3d       d0 = -(nS - nS.dot(t) * t);
+            if (d0.squaredNorm() < 1e-12)
+                d0 = -nS;
+            d0.normalize();
+            tv[i] = t, d0v[i] = d0;
+            orient += t.cross(d0).dot(side[i]);
+        }
+        const double m0_sign = orient > 0. ? -1. : 1.; // towards the rest
+        // R7h: a loop round the part (the same test the caps use, on the square rulings) gets the Key depth band.
+        bool key_loop = false;
+        if (pass == 0 && key > 0.) {
+            Eigen::Matrix3d A0 = Eigen::Matrix3d::Zero();
+            for (size_t i = 0; i < n; ++i)
+                A0 += Eigen::Matrix3d::Identity() - d0v[i] * d0v[i].transpose();
+            Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es0(A0);
+            key_loop = es0.eigenvalues()(0) >= 0.25 * double(n);
+        }
+        wl.key = key_loop;
+        wl.len_floor.resize(n);
+        // R7h: the band's length per sample, Key depth deep along the square ruling but no more than 40 % of the way
+        // across the part along its own ruling (a thin limb: the flat top shrinks towards a point, about R7f's cone).
+        // Held to the shortest within 2 mm along the line and smoothed, so the feet do not zigzag where the part's width
+        // steps (a zigzag of feet untangled out of the cap left gaps between the cap and the blades' ends).
+        std::vector<double> key_len;
+        if (key_loop) {
+            std::vector<double> raw(n);
+            for (size_t i = 0; i < n; ++i) {
+                Vec3d m0 = m0_sign * tv[i].cross(d0v[i]);
+                if (m0.squaredNorm() < 1e-12)
+                    m0 = -side[i];
+                m0.normalize();
+                Vec3d d = cos_t * d0v[i] + (out_dir ? sin_t : -sin_t) * m0;
+                d.normalize();
+                double lk = key / cos_t;
+                const auto hit = tree_m.query_ray_hit(b[i] + 0.02 * d, d);
+                if (hit.is_hit())
+                    lk = std::min(lk, 0.4 * (hit.distance() + 0.02));
+                raw[i] = lk;
+            }
+            std::vector<double> sl(n + 1, 0.);
+            for (size_t i = 0; i < n; ++i)
+                sl[i + 1] = sl[i] + (b[(i + 1) % n] - b[i]).norm();
+            const double Ll = sl[n];
+            std::vector<Vec3d> held(n, Vec3d::Zero());
+            for (size_t i = 0; i < n; ++i) {
+                double v = raw[i];
+                for (int dir : { -1, 1 })
+                    for (size_t k = 1; k < n; ++k) {
+                        const size_t j  = dir > 0 ? (i + k) % n : (i + n - k) % n;
+                        double       ds = std::abs(sl[j] - sl[i]);
+                        ds              = std::min(ds, Ll - ds);
+                        if (ds > 2.)
+                            break;
+                        v = std::min(v, raw[j]);
+                    }
+                held[i].x() = v;
+            }
+            held = ps_smooth_along(b, held, 2.);
+            key_len.resize(n);
+            for (size_t i = 0; i < n; ++i)
+                key_len[i] = held[i].x();
+        }
+        for (size_t i = 0; i < n; ++i) {
+            const Vec3d t  = tv[i];
+            const Vec3d d0 = d0v[i];
+            const Vec3d nS = ns[i].squaredNorm() > 1e-12 ? Vec3d(ns[i].normalized()) : loop.pts.front().normal;
+            Vec3d       m0 = m0_sign * t.cross(d0);
+            if (m0.squaredNorm() < 1e-12)
+                m0 = -side[i];
+            m0.normalize();
+            // Leaning in: towards the selection (-m0); out: towards the rest.
+            Vec3d d = cos_t * d0 + (out_dir ? sin_t : -sin_t) * m0;
+            d.normalize();
+            Vec3d m = t.cross(d);
+            m       = m.squaredNorm() > 1e-12 ? m.normalized() : m0;
+            if (m.dot(m0) < 0.)
+                m = -m;
+            Vec3d nO = nS + (nu[i].squaredNorm() > 1e-12 ? nu[i].normalized() : nS);
+            nO       = nO.squaredNorm() > 1e-12 ? nO.normalized() : nS;
+            if (nO.dot(d0) > -0.2)
+                nO = -d0;
+            Vec3d mo = t.cross(nO);
+            mo       = mo.squaredNorm() > 1e-12 ? mo.normalized() : m;
+            if (mo.dot(m0) < 0.)
+                mo = -mo;
+            wl.d[i] = d, wl.m[i] = m, wl.m0[i] = m0, wl.mo[i] = mo;
+            wl.d0.push_back(d0);
+            // Clamps: the ruling stops just past where it leaves the part (a thin feature), the blade where it would cross
+            // to other material or near another stretch of the selection, the outer part before it meets material again.
+            double len    = ruling_p;
+            double across = -1.;
+            {
+                const auto hit = tree_m.query_ray_hit(b[i] + 0.02 * d, d);
+                if (hit.is_hit())
+                    across = hit.distance() + 0.02;
+                if (hit.is_hit() && hit.distance() + 0.02 < len)
+                    len = hit.distance() + 0.02 + 0.15;
+            }
+            wl.len_floor[i] = len;
+            (void)across;
+            if (key_loop)
+                len = std::max(len, key_len[i]);
+            double th = thick;
+            {
+                const Vec3d mid = b[i] + 0.5 * len * d;
+                const auto  hit = tree_m.query_ray_hit(mid, m);
+                if (hit.is_hit() && hit.distance() < th)
+                    th = std::max(0.3, hit.distance() + 0.1);
+                for (const Vec3d& q : { Vec3d(b[i] + th * m0), Vec3d(b[i] + len * d + th * m) }) {
+                    const double dq = std::sqrt(tree_s.squared_distance(q));
+                    if (dq < 0.7 * th)
+                        th = std::max(0.3, 0.5 * dq);
+                }
+            }
+            double ex = outside;
+            {
+                const auto hit = tree_m.query_ray_hit(b[i] + 0.01 * nO, nO);
+                if (hit.is_hit() && hit.distance() < 2. * ex)
+                    ex = std::max(0.05, 0.45 * hit.distance());
+            }
+            double bk = back;
+            {
+                const auto hit = tree_m.query_ray_hit(b[i] - 0.01 * d, -d);
+                if (hit.is_hit() && hit.distance() < 1.5 * bk)
+                    bk = std::max(0.05, 0.6 * hit.distance());
+            }
+            wl.o[i] = b[i] + ex * nO;
+            wl.len[i] = len, wl.thick[i] = th, wl.ext[i] = ex, wl.back[i] = bk;
+            wl.ov[i] = std::max(0.1, std::min(over, th - 0.15));
+        }
+        // The overshoot is held to the thinnest blade within a few mm along the line: the floor near one sample reaches
+        // past its neighbours' walls too (a blade thinned at one sample let the floor's overshoot spike through it).
+        {
+            std::vector<double> sl(n + 1, 0.);
+            for (size_t i = 0; i < n; ++i)
+                sl[i + 1] = sl[i] + (b[(i + 1) % n] - b[i]).norm();
+            const double        Ll = sl[n], win = over + 1.5;
+            std::vector<double> ov(n);
+            for (size_t i = 0; i < n; ++i) {
+                double t = wl.thick[i];
+                for (int dir : { -1, 1 })
+                    for (size_t k = 1; k < n; ++k) {
+                        const size_t j  = dir > 0 ? (i + k) % n : (i + n - k) % n;
+                        double       ds = std::abs(sl[j] - sl[i]);
+                        ds              = std::min(ds, Ll - ds);
+                        if (ds > win)
+                            break;
+                        t = std::min(t, wl.thick[j]);
+                    }
+                ov[i] = std::max(0.1, std::min(over, t - 0.15));
+            }
+            wl.ov = std::move(ov);
+        }
+        if (pass == 0) {
+            lines.push_back(b);
+            walls.push_back(std::move(wl));
+        } else
+            core_walls.push_back(std::move(wl));
+    }
+    }
+    if (canceled())
+        return stopped(PaintSplitClaim());
+    if (walls.empty())
+        return ps_nearest_cutter(mesh, part, region, comp, sp, nullptr);
+
+    // The paint line as a thin ribbon, for the floor's "near the line" test, and each facet's wall.
+    indexed_triangle_set ribbon;
+    std::vector<Vec3d>   rb_b, rb_d, rb_m, rb_m0;
+    std::vector<double>  rb_ov;
+    double               len_max = 0.;
+    for (size_t k = 0; k < lines.size(); ++k) {
+        const std::vector<Vec3d>& b = lines[k];
+        for (size_t i = 0; i < b.size(); ++i) {
+            rb_b.push_back(b[i]), rb_d.push_back(walls[k].d[i]), rb_m.push_back(walls[k].m[i]), rb_m0.push_back(walls[k].m0[i]);
+            rb_ov.push_back(walls[k].ov[i]);
+            len_max = std::max(len_max, walls[k].len_floor[i]);
+            const Vec3d a = b[i], c = b[(i + 1) % b.size()];
+            const Vec3d up = walls[k].d[i] * 1e-3;
+            const int   v0 = int(ribbon.vertices.size());
+            ribbon.vertices.push_back(a.cast<float>());
+            ribbon.vertices.push_back(c.cast<float>());
+            ribbon.vertices.push_back((c + up).cast<float>());
+            ribbon.indices.emplace_back(v0, v0 + 1, v0 + 2);
+        }
+    }
+    const AABBMesh tree_line(ribbon);
+
+    // ---- The floor.
+    PaintSplitSkinParams fp = sp;
+    fp.cone_deg              = 180.;
+    fp.taper_out             = out_dir;
+    // The floor needs no finer voxel at the skin (that was for the walls, which are exact now: at a small Depth the whole
+    // floor lies "at the skin" and the refinement made millions of triangles), and a thin one is not smoothed (Taubin would
+    // pull it through the skin at a sharp edge).
+    fp.skin_refine = 0;
+    if (D < 1.)
+        fp.skin_pin = std::max(fp.skin_pin, D + 0.1);
+    PsShellExtra floor_extra;
+    floor_extra.shell       = false;
+    floor_extra.plain       = true;
+    floor_extra.plain_reach = reach;
+    floor_extra.line        = &tree_line;
+    floor_extra.line_exempt = len_max + over + h0;
+    floor_extra.part_tree   = &tree_m;
+    floor_extra.plain_out   = plain_out;
+    floor_extra.wall_b      = &rb_b;
+    floor_extra.wall_d      = &rb_d;
+    floor_extra.wall_m      = &rb_m;
+    floor_extra.wall_m0     = &rb_m0;
+    floor_extra.wall_ov     = &rb_ov;
+    PaintSplitClaim floor = ps_nearest_cutter(mesh, part, region, comp, fp, &floor_extra);
+    if (canceled() || floor.stats.canceled)
+        return stopped(std::move(floor));
+    if (floor.mesh.indices.empty())
+        return floor;
+    const auto t1 = PsClock::now();
+
+    // ---- The blades (and caps), the cores, the claim.
+    PaintSplitClaim out;
+    out.stats     = floor.stats;
+    size_t n_samples = 0, n_caps = 0;
+    std::vector<double> shares;
+    size_t              n_filled = 0, n_real = 0, n_fill = 0;
+    try {
+        manifold::ExecutionContext ctx;
+        std::vector<manifold::Manifold> blades, caps, core_blades, core_caps;
+        auto hull = [](const std::vector<Vec3d>& pts) {
+            std::vector<manifold::vec3> v;
+            v.reserve(pts.size());
+            for (const Vec3d& p : pts)
+                v.push_back(ps_mv(p));
+            return manifold::Manifold::Hull(v);
+        };
+        size_t n_core_caps = 0;
+        for (int stage = 0; stage < (two ? 2 : 1); ++stage)
+        for (const PsWallLoop& wl : stage == 0 ? walls : core_walls) {
+            std::vector<manifold::Manifold>& bl = stage == 0 ? blades : core_blades;
+            std::vector<manifold::Manifold>& cp = stage == 0 ? caps : core_caps;
+            const size_t n = wl.b.size();
+            if (stage == 0)
+                n_samples += n;
+            // A loop round the part: its rulings meet (least squares) well inside it. Badges and bands on one side do
+            // not: their rulings are near parallel.
+            // (Judged on the square rulings, so the lean cannot decide whether a loop is capped.)
+            Eigen::Matrix3d A = Eigen::Matrix3d::Zero(), A0 = Eigen::Matrix3d::Zero();
+            Vec3d           rhs = Vec3d::Zero();
+            for (size_t i = 0; i < n; ++i) {
+                const Eigen::Matrix3d P = Eigen::Matrix3d::Identity() - wl.d[i] * wl.d[i].transpose();
+                A += P, rhs += P * wl.b[i];
+                A0 += Eigen::Matrix3d::Identity() - wl.d0[i] * wl.d0[i].transpose();
+            }
+            Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(A0);
+            const bool capped0 = params.shell_enclose > 0. && params.shell_enclose <= 1. && es.eigenvalues()(0) >= 0.25 * double(n);
+            Vec3d      apex   = Vec3d::Zero();
+            Vec3d      cap_n = Vec3d::Zero(), cap_c = Vec3d::Zero();
+            bool capped = capped0;
+            if (capped0) {
+                // The apex: over the feet's centre, off their plane only as far as the lean asks (the rulings' own
+                // meeting point, least squares, ran far off on a slanted ankle and the cap cut deep into the foot).
+                const Vec3d ls = A.ldlt().solve(rhs);
+                Vec3d       cen = Vec3d::Zero();
+                for (size_t i = 0; i < n; ++i)
+                    cen += wl.b[i] + wl.len[i] * wl.d[i];
+                cen /= double(n);
+                Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+                double          rmean = 0.;
+                for (size_t i = 0; i < n; ++i) {
+                    const Vec3d q = wl.b[i] + wl.len[i] * wl.d[i] - cen;
+                    cov += q * q.transpose(), rmean += q.norm();
+                }
+                rmean /= double(n);
+                Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> ec(cov);
+                const Vec3d  np   = ec.eigenvectors().col(0);
+                const double hmax = tan_t * rmean + 0.25;
+                // R7h: a Key depth band's top is flat (the frustum's), the apex on the feet's plane.
+                const double h    = stage == 0 && wl.key ? 0. : std::isfinite(ls.x()) ? std::clamp((ls - cen).dot(np), -hmax, hmax) : 0.;
+                apex              = cen + h * np;
+                cap_n = np, cap_c = cen;
+            }
+            for (size_t i = 0; i < n; ++i) {
+                const size_t j   = (i + 1) % n;
+                const double past = capped ? (stage == 0 && wl.key ? 0.6 : 0.3) : 0.;
+                const double li  = wl.len[i] + past, lj = wl.len[j] + past;
+                const Vec3d  ei  = wl.b[i] + li * wl.d[i], ej = wl.b[j] + lj * wl.d[j];
+                // The blade's back: along the skin from the paint line (so it covers what the floor reached under the
+                // rest's skin however steep the lean), across the ruling at its foot.
+                const Vec3d bi = wl.b[i] + wl.thick[i] * wl.m0[i], bj = wl.b[j] + wl.thick[j] * wl.m0[j];
+                // The slab on the rest's side of the wall, from `back` outside the skin (along the wall's plane) to the
+                // ruling's end.
+                const Vec3d ki = wl.b[i] - wl.back[i] * wl.d[i], kj = wl.b[j] - wl.back[j] * wl.d[j];
+                // Each hull spans two segments (three stations), so neighbours overlap by a whole segment: hulls that
+                // only shared a station's section left a zero-width crack in their union on a plane through a mesh
+                // vertex, and the floor came through it as a flap (the plate at -71.25 degrees); a 0.02 mm overlap was
+                // not robust either.
+                const size_t g  = (j + 1) % n;
+                const double lg = wl.len[g] + past;
+                const Vec3d  eg = wl.b[g] + lg * wl.d[g], bg = wl.b[g] + wl.thick[g] * wl.m0[g], kg = wl.b[g] - wl.back[g] * wl.d[g];
+                bl.push_back(hull({ wl.b[i], ei, bi, ei + wl.thick[i] * wl.m[i], ki, ki + wl.thick[i] * wl.m[i], wl.b[j], ej, bj,
+                                        ej + wl.thick[j] * wl.m[j], kj, kj + wl.thick[j] * wl.m[j], wl.b[g], eg, bg, eg + wl.thick[g] * wl.m[g], kg,
+                                        kg + wl.thick[g] * wl.m[g] }));
+                bl.push_back(hull({ wl.o[i], wl.b[i], wl.o[i] + wl.thick[i] * wl.mo[i], bi, wl.o[j], wl.b[j], wl.o[j] + wl.thick[j] * wl.mo[j], bj,
+                                        wl.o[g], wl.b[g], wl.o[g] + wl.thick[g] * wl.mo[g], bg }));
+            }
+            if (capped) {
+                // The cap: one thin solid, the fan from the rulings' feet to the apex and its copy tc behind (towards the
+                // rest). One mesh, not a hull per fan triangle: a thousand hulls meeting at the apex overflowed the
+                // stack in the union on the owner's figure.
+                const double         tc = 0.4;
+                indexed_triangle_set cap;
+                // Where the feet seen along the feet's plane normal make a simple polygon: that polygon triangulated
+                // and lifted back to the feet, a slab tc thick along the normal. A graph over the plane cannot cross
+                // itself; the fan from one apex folds over itself wherever the feet are not star-shaped round it (a
+                // waist), and the booleans then leaked the leg into the body or not by chance.
+                bool projected = false;
+                // Seen first along the feet's plane normal, then along the loop's axis (the direction most across its
+                // rulings): a waist dipping far out of its plane folds over in the one and not the other.
+                const Vec3d cap_axis = es.eigenvectors().col(0);
+                for (int pass = 0; pass < 2 && !projected && cap_n.squaredNorm() > 0.5; ++pass) {
+                    const Vec3d        cap_dir = pass == 0 ? cap_n : cap_axis;
+                    const Vec3d        e1 = cap_dir.unitOrthogonal(), e2 = cap_dir.cross(e1);
+                    Polygon            poly;
+                    std::vector<Vec3d> feet;
+                    for (size_t i = 0; i < n; ++i) {
+                        const Vec3d f = wl.b[i] + wl.len[i] * wl.d[i];
+                        const Point q(coord_t(scale_((f - cap_c).dot(e1))), coord_t(scale_((f - cap_c).dot(e2))));
+                        if (poly.points.empty() || q != poly.points.back())
+                            poly.points.push_back(q), feet.push_back(f);
+                    }
+                    while (poly.points.size() > 1 && poly.points.front() == poly.points.back())
+                        poly.points.pop_back(), feet.pop_back();
+                    // The feet zigzag a little where the rulings' lengths step (clamped on the far skin): cut out each
+                    // small loop the zigzag ties (both crossing edges' inner vertices).
+                    auto crosses = [](const Point& a, const Point& b, const Point& c, const Point& d) {
+                        auto cr = [](const Point& o, const Point& p, const Point& q) {
+                            return double(p.x() - o.x()) * double(q.y() - o.y()) - double(p.y() - o.y()) * double(q.x() - o.x());
+                        };
+                        // Touching counts (the triangulation wants a strictly simple polygon).
+                        const double d1 = cr(a, b, c), d2 = cr(a, b, d), d3 = cr(c, d, a), d4 = cr(c, d, b);
+                        if (d1 * d2 > 0. || d3 * d4 > 0.)
+                            return false;
+                        if (d1 == 0. && d2 == 0.) // collinear: overlapping boxes
+                            return std::max(a.x(), b.x()) >= std::min(c.x(), d.x()) && std::max(c.x(), d.x()) >= std::min(a.x(), b.x()) &&
+                                   std::max(a.y(), b.y()) >= std::min(c.y(), d.y()) && std::max(c.y(), d.y()) >= std::min(a.y(), b.y());
+                        return true;
+                    };
+                    for (bool again = true; again && poly.points.size() > 12;) {
+                        again          = false;
+                        const size_t m = poly.points.size();
+                        for (size_t i = 0; i < m && !again; ++i)
+                            for (size_t k = 2; k <= std::min<size_t>(40, m / 4) && !again; ++k) {
+                                const size_t j = (i + k) % m;
+                                if (crosses(poly.points[i], poly.points[(i + 1) % m], poly.points[j], poly.points[(j + 1) % m])) {
+                                    // Drop i+1 .. j (k vertices), keeping the loop order.
+                                    Points             np2;
+                                    std::vector<Vec3d> nf2;
+                                    for (size_t q = 0; q < m; ++q) {
+                                        const size_t off = (q + m - i - 1) % m; // 0 at i+1
+                                        if (off < k)
+                                            continue;
+                                        np2.push_back(poly.points[q]), nf2.push_back(feet[q]);
+                                    }
+                                    poly.points = std::move(np2), feet = std::move(nf2);
+                                    again       = true;
+                                }
+                            }
+                    }
+                    // Then the whole loop strictly simple (no two edges but neighbours meeting, no point twice), or the fan.
+                    bool simple = poly.points.size() >= 3;
+                    {
+                        const size_t m = poly.points.size();
+                        Points       sorted = poly.points;
+                        std::sort(sorted.begin(), sorted.end(), [](const Point& l, const Point& r) { return l.x() < r.x() || (l.x() == r.x() && l.y() < r.y()); });
+                        simple = simple && std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+                        for (size_t i = 0; i < m && simple; ++i)
+                            for (size_t j = i + 2; j < m && simple; ++j)
+                                if (!(i == 0 && j + 1 == m) &&
+                                    crosses(poly.points[i], poly.points[(i + 1) % m], poly.points[j], poly.points[(j + 1) % m]))
+                                    simple = false;
+                    }
+                    const double a = simple ? poly.area() : 0.;
+                    if (a < 0.) {
+                        std::reverse(poly.points.begin(), poly.points.end());
+                        std::reverse(feet.begin(), feet.end());
+                    }
+                    // Star-shaped round the apex (seen along the feet's normal): the fan from the apex, a cone for the
+                    // taper, is a graph over the plane too.
+                    bool star = false;
+                    if (pass == 0 && a != 0.) {
+                        const Vec2d a2(scale_((apex - cap_c).dot(e1)), scale_((apex - cap_c).dot(e2)));
+                        double      turn = 0.;
+                        star             = true;
+                        const size_t m   = poly.points.size();
+                        for (size_t k = 0; k < m && star; ++k) {
+                            const Vec2d  p0 = poly.points[k].cast<double>() - a2, p1 = poly.points[(k + 1) % m].cast<double>() - a2;
+                            const double dt = std::atan2(cross2(p0, p1), p0.dot(p1));
+                            star            = dt > 0.;
+                            turn += dt;
+                        }
+                        star = star && std::abs(turn - 2. * PI) < 1e-6;
+                    }
+                    const ExPolygons ex = std::abs(a) > 0. && !star ? union_ex(Polygons{ poly }) : ExPolygons();
+                    if (star || (ex.size() == 1 && ex.front().holes.empty() &&
+                        std::abs(std::abs(ex.front().contour.area()) - std::abs(a)) <= 1e-6 * std::abs(a))) {
+                        Triangulation::Indices tri;
+                        if (star) {
+                            const int m = int(poly.points.size());
+                            for (int k = 0; k < m; ++k)
+                                tri.emplace_back(k, (k + 1) % m, m);
+                        } else
+                            tri = Triangulation::triangulate(poly);
+                        double ta = 0.;
+                        Points tri_pts = poly.points;
+                        if (star)
+                            tri_pts.emplace_back(coord_t(scale_((apex - cap_c).dot(e1))), coord_t(scale_((apex - cap_c).dot(e2))));
+                        for (const Vec3i32& t : tri)
+                            ta += 0.5 * double(cross2((tri_pts[t[1]] - tri_pts[t[0]]).cast<double>(), (tri_pts[t[2]] - tri_pts[t[0]]).cast<double>()));
+                        if (!tri.empty() && std::abs(std::abs(ta) - std::abs(a)) <= (star ? 1e-3 : 1e-6) * std::abs(a)) {
+                            Vec3d up = cap_dir;
+                            Vec3d msum = Vec3d::Zero();
+                            for (size_t i = 0; i < n; ++i)
+                                msum += wl.m[i];
+                            if (msum.dot(up) < 0.)
+                                up = -up;
+                            // R7f: the lean's roof under a projected cap (m, so `up`, points towards the rest: In leans
+                            // towards the selection, Out towards the rest), as the fan's apex is pushed for a star.
+                            std::vector<Vec3d>     roof;
+                            Triangulation::Indices tri_roof;
+                            if (!star && tan_t > 0. && !(stage == 0 && wl.key) &&
+                                ps_cap_roof(poly, feet, tri, out_dir ? up : Vec3d(-up), tan_t, tree_m, roof, tri_roof))
+                                tri = std::move(tri_roof);
+                            if (star)
+                                feet.push_back(apex);
+                            for (const Vec3d& f : feet) {
+                                cap.vertices.push_back((f - 0.3 * tc * up).cast<float>());
+                                cap.vertices.push_back((f + 0.7 * tc * up).cast<float>());
+                            }
+                            for (const Vec3d& f : roof) {
+                                cap.vertices.push_back((f - 0.3 * tc * up).cast<float>());
+                                cap.vertices.push_back((f + 0.7 * tc * up).cast<float>());
+                            }
+                            if (star)
+                                feet.pop_back();
+                            for (const Vec3i32& t : tri) {
+                                cap.indices.emplace_back(2 * t[0], 2 * t[2], 2 * t[1]);
+                                cap.indices.emplace_back(2 * t[0] + 1, 2 * t[1] + 1, 2 * t[2] + 1);
+                            }
+                            const int nf2 = int(feet.size());
+                            for (int k = 0; k < nf2; ++k) {
+                                const int f0 = 2 * k, g0 = f0 + 1, f1 = 2 * ((k + 1) % nf2), g1 = f1 + 1;
+                                cap.indices.emplace_back(f0, f1, g1);
+                                cap.indices.emplace_back(f0, g1, g0);
+                            }
+                            projected = true;
+                        }
+                    }
+                }
+                Vec3d                nsum = Vec3d::Zero();
+                std::vector<Vec3d>   nf(n, Vec3d::Zero());
+                for (size_t i = 0; i < n && !projected; ++i) {
+                    const size_t j  = (i + 1) % n;
+                    const Vec3d  fi = wl.b[i] + wl.len[i] * wl.d[i], fj = wl.b[j] + wl.len[j] * wl.d[j];
+                    Vec3d        nt = (fj - fi).cross(apex - fi);
+                    if (nt.squaredNorm() < 1e-14)
+                        continue;
+                    nt.normalize();
+                    if (nt.dot(wl.m[i]) < 0.)
+                        nt = -nt;
+                    nf[i] += nt, nf[j] += nt, nsum += nt;
+                }
+                if (projected || nsum.squaredNorm() > 1e-12) {
+                    if (!projected) {
+                    nsum.normalize();
+                    for (size_t i = 0; i < n; ++i) {
+                        const Vec3d fi = wl.b[i] + wl.len[i] * wl.d[i];
+                        const Vec3d ni = nf[i].squaredNorm() > 1e-12 ? Vec3d(nf[i].normalized()) : nsum;
+                        // Across the fan (mostly behind it), so where the fan leaves the wall at an angle it still overlaps the blade's
+                        // end (a cap only touching the blade along the feet's line let the core leak past it).
+                        cap.vertices.push_back((fi - 0.3 * tc * ni).cast<float>());
+                        cap.vertices.push_back((fi + 0.7 * tc * ni).cast<float>());
+                    }
+                    const int a0 = int(cap.vertices.size()), a1 = a0 + 1;
+                    cap.vertices.push_back((apex - 0.3 * tc * nsum).cast<float>());
+                    cap.vertices.push_back((apex + 0.7 * tc * nsum).cast<float>());
+                    for (size_t i = 0; i < n; ++i) {
+                        const int fi = int(2 * i), gi = fi + 1, fj = int(2 * ((i + 1) % n)), gj = fj + 1;
+                        cap.indices.emplace_back(fi, fj, a0);
+                        cap.indices.emplace_back(gj, gi, a1);
+                        cap.indices.emplace_back(fi, gi, gj);
+                        cap.indices.emplace_back(fi, gj, fj);
+                    }
+                    }
+                    // Outward facing: the fan's side faces the selection (against m), the copy the rest.
+                    double vol = 0.;
+                    for (const Vec3i32& t : cap.indices)
+                        vol += cap.vertices[t[0]].cast<double>().dot(cap.vertices[t[1]].cast<double>().cross(cap.vertices[t[2]].cast<double>()));
+                    if (vol < 0.)
+                        for (Vec3i32& t : cap.indices)
+                            std::swap(t[1], t[2]);
+                    manifold::Manifold cm = ColorSplitDetail::to_manifold64(cap, ctx);
+                    if (cm.Status() == manifold::Manifold::Error::NoError && !cm.IsEmpty())
+                        cp.push_back(std::move(cm));
+                    else
+                        capped = false;
+                } else
+                    capped = false;
+            }
+            (stage == 0 ? n_caps : n_core_caps) += capped;
+            if (canceled())
+                return stopped(std::move(out));
+        }
+        const manifold::Manifold Bm = manifold::Manifold::BatchBoolean(blades, manifold::OpType::Add).AsOriginal();
+        const manifold::Manifold Cm = caps.empty() ? manifold::Manifold() : manifold::Manifold::BatchBoolean(caps, manifold::OpType::Add).AsOriginal();
+        const manifold::Manifold Fm = ColorSplitDetail::to_manifold64(floor.mesh, ctx);
+        if (Bm.Status() != manifold::Manifold::Error::NoError || Fm.Status() != manifold::Manifold::Error::NoError)
+            throw std::runtime_error("the walls or the floor are not a solid");
+        const uint32_t id_b = uint32_t(Bm.OriginalID()), id_c = Cm.IsEmpty() ? 0xFFFFFFFFu : uint32_t(Cm.OriginalID()),
+                       id_f = uint32_t(Fm.OriginalID());
+        manifold::Manifold K = Fm - Bm;
+        // The short barrier for the cores (R7f), or the walls themselves at Depth 0.2 and under.
+        manifold::Manifold Bc = Bm, Cc = Cm;
+        if (two) {
+            Bc = manifold::Manifold::BatchBoolean(core_blades, manifold::OpType::Add).AsOriginal();
+            Cc = core_caps.empty() ? manifold::Manifold() : manifold::Manifold::BatchBoolean(core_caps, manifold::OpType::Add).AsOriginal();
+            if (Bc.Status() != manifold::Manifold::Error::NoError)
+                throw std::runtime_error("the short walls are not a solid");
+        }
+        const uint32_t id_bc = uint32_t(Bc.OriginalID()), id_cc = Cc.IsEmpty() ? 0xFFFFFFFFu : uint32_t(Cc.OriginalID());
+        // The cores: the part behind the floor, closed by the walls and the caps.
+        if (use_cores) {
+            const manifold::Manifold Pm = ColorSplitDetail::to_manifold64(mesh, ctx);
+            if (Pm.Status() != manifold::Manifold::Error::NoError)
+                throw std::runtime_error("the part is not a solid");
+            // The parts the walls and caps cut off the part, decided on the part's own skin (not the floor, which a
+            // coarse voxel under a small Depth leaves ragged): one whose skin is the selection's, enclosed mostly by
+            // that skin rather than by the walls and caps (a leg, not a thick limb under a narrow band), goes whole
+            // to the piece.
+            manifold::Manifold inner = Pm - Bc;
+            if (!Cc.IsEmpty())
+                inner = inner - Cc;
+            std::vector<manifold::Manifold> joined;
+            // R7h: the part cut by the real walls and caps, in pieces (once, when a core behind the short barrier joins).
+            std::vector<manifold::Manifold> real_parts;
+            bool                            real_done = false;
+            for (manifold::Manifold& c : inner.Decompose()) {
+                if (canceled())
+                    return stopped(std::move(out));
+                if (c.Volume() < 1.)
+                    continue;
+                const manifold::MeshGL64 gl = c.GetMeshGL64();
+                const size_t             np = size_t(gl.numProp);
+                auto vtx = [&](size_t f, size_t k) {
+                    const size_t v = size_t(gl.triVerts[3 * f + k]);
+                    return Vec3d(gl.vertProperties[np * v], gl.vertProperties[np * v + 1], gl.vertProperties[np * v + 2]);
+                };
+                double a_all = 0., a_wall = 0.;
+                std::vector<std::pair<size_t, double>> skin_faces;
+                for (size_t run = 0; run + 1 < gl.runIndex.size() && run < gl.runOriginalID.size(); ++run)
+                    for (size_t f = size_t(gl.runIndex[run]) / 3; f < size_t(gl.runIndex[run + 1]) / 3; ++f) {
+                        const double a = 0.5 * (vtx(f, 1) - vtx(f, 0)).cross(vtx(f, 2) - vtx(f, 0)).norm();
+                        a_all += a;
+                        if (gl.runOriginalID[run] == id_bc || gl.runOriginalID[run] == id_cc)
+                            a_wall += a;
+                        else
+                            skin_faces.emplace_back(f, a);
+                    }
+                if (a_wall <= 0.)
+                    continue; // no wall round it: the whole part
+                double a_s = 0., a_u = 0.;
+                for (const auto& [f, a] : skin_faces) {
+                    const Vec3d g = (vtx(f, 0) + vtx(f, 1) + vtx(f, 2)) / 3.;
+                    (tree_u.squared_distance(g) < tree_s.squared_distance(g) ? a_u : a_s) += a;
+                    if (a_u > 0.02 * a_all)
+                        break;
+                }
+                const double share = a_s + a_wall > 0. ? a_s / (a_s + a_wall) : 0.;
+                shares.push_back(a_u > 0.02 * a_all ? 0. : share);
+                if (a_u <= 0.02 * a_all && share >= params.shell_enclose) {
+                    ++n_filled;
+                    if (!two) {
+                        joined.push_back(c);
+                        continue;
+                    }
+                    // R7h: where the real walls and cap close on their own, the piece's side of them is what joins: the
+                    // pieces of the part they cut off that lie mostly inside this core. Leaning in, that leaves out the
+                    // wedge between the short barrier and the real cap (inside the core, on the rest's side of the real
+                    // walls: R7g gave it to the piece, the likely reason In stopped near 26 degrees on the legs); leaning
+                    // out it takes the band beyond the short barrier. Where the real walls leak (R7g's Depth 2 waist: one
+                    // piece, the legs and the body), nothing qualifies and the short barrier's fill below decides.
+                    if (!real_done) {
+                        manifold::Manifold x = Pm - Bm;
+                        if (!Cm.IsEmpty())
+                            x = x - Cm;
+                        real_parts = x.Decompose();
+                        real_done  = true;
+                    }
+                    {
+                        const double                    vc = c.Volume();
+                        double                          in_c = 0.;
+                        std::vector<manifold::Manifold> got;
+                        for (const manifold::Manifold& x : real_parts) {
+                            const double vx = x.Volume();
+                            if (vx < 1.)
+                                continue;
+                            const double ov = (x ^ c).Volume();
+                            if (ov >= 0.5 * vx) {
+                                got.push_back(x);
+                                in_c += ov;
+                            }
+                        }
+                        if (in_c >= 0.5 * vc) {
+                            for (manifold::Manifold& x : got)
+                                joined.push_back(std::move(x));
+                            ++n_real;
+                            continue;
+                        }
+                    }
+                    ++n_fill;
+                    // Decided behind the short barrier, cut by the real one: the piece keeps the Depth walls and
+                    // caps (and their In/Out lean) as its faces, not the short barrier's. The short barrier goes back
+                    // in first, so where its cap strays outside the real walls and cap it leaves no notch; what that
+                    // brings in across the real cap (on the rest's side) comes off as its own crumbs and stays out.
+                    std::vector<manifold::Manifold> fill{ c, Bc };
+                    if (!Cc.IsEmpty())
+                        fill.push_back(Cc);
+                    manifold::Manifold d = manifold::Manifold::BatchBoolean(fill, manifold::OpType::Add) - Bm;
+                    if (!Cm.IsEmpty())
+                        d = d - Cm;
+                    d = d ^ Pm;
+                    for (manifold::Manifold& e : d.Decompose()) {
+                        const double ve = e.Volume();
+                        if (ve >= 1. && (e ^ c).Volume() >= 0.5 * ve)
+                            joined.push_back(std::move(e));
+                    }
+                }
+            }
+            if (!joined.empty()) {
+                joined.push_back(K);
+                K = manifold::Manifold::BatchBoolean(joined, manifold::OpType::Add);
+            }
+        }
+        if (canceled())
+            return stopped(std::move(out));
+        manifold::MeshGL64         gl  = K.GetMeshGL64();
+        const indexed_triangle_set its = ColorSplitDetail::from_meshgl64(gl);
+        out.wall.assign(its.indices.size(), 0);
+        if (gl.runIndex.size() == gl.runOriginalID.size() + 1)
+            for (size_t run = 0; run < gl.runOriginalID.size(); ++run)
+                if (gl.runOriginalID[run] == id_b || gl.runOriginalID[run] == id_c || gl.runOriginalID[run] == id_bc || gl.runOriginalID[run] == id_cc)
+                    for (size_t f = size_t(gl.runIndex[run]) / 3; f < size_t(gl.runIndex[run + 1]) / 3 && f < out.wall.size(); ++f)
+                        out.wall[f] = 1;
+        out.mesh = its;
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(error) << "Paint split Shell: region " << comp + 1 << ": the walls could not be cut (" << e.what() << ")";
+        out.mesh.clear();
+        out.wall.clear();
+        out.error = PaintSplitError::VoxelFailed;
+        return out;
+    }
+    out.stats.triangles          = out.mesh.indices.size();
+    out.stats.shell_cores        = shares.size();
+    out.stats.shell_cores_filled = n_filled;
+    out.stats.shell_core_floor   = shares;
+    out.stats.shell_wall_samples = n_samples;
+    out.stats.shell_caps         = n_caps;
+    out.stats.shell_wall_s       = ps_secs_since(t1);
+    size_t n_key = 0;
+    for (const PsWallLoop& wl : walls)
+        n_key += wl.key;
+    out.stats.shell_key_loops  = n_key;
+    out.stats.shell_real_joins = n_real;
+    out.stats.shell_fill_joins = n_fill;
+    if (n_key > 0 && n_fill > 0) {
+        // R7h: the real walls did not close round a core that joins: the short barrier's fill would mix the band with the
+        // short barrier's cone (a doubled wall at the seam). Redone without the band: R7f's cone at this Taper.
+        BOOST_LOG_TRIVIAL(info) << "Paint split Shell: region " << comp + 1 << ": the Key depth band did not close round a core; cut without it";
+        PaintSplitSkinParams q = params;
+        q.key_depth            = 0.;
+        PaintSplitClaim r      = ps_shell_cutter(mesh, part, region, comp, q);
+        r.stats.shell_key_loops    = n_key;
+        r.stats.shell_key_fallback = true;
+        return r;
+    }
+    BOOST_LOG_TRIVIAL(info) << "Paint split Shell: region " << comp + 1 << ", depth " << D << " mm, taper " << sp.taper_pct << " % "
+                            << (out_dir ? "out" : "in") << ", key depth " << key << " mm, " << walls.size() << " wall loop(s) of " << n_samples << " samples, "
+                            << n_caps << " capped, " << shares.size() << " core(s), " << n_filled << " joined; floor "
+                            << ps_secs_since(t0) - out.stats.shell_wall_s << " s, walls " << out.stats.shell_wall_s << " s";
+    return out;
+}
+
 } // namespace
 
 PaintSplitPart paint_split_prepare_part(const indexed_triangle_set& mesh)
@@ -1314,6 +2609,24 @@ uint64_t paint_split_claim_key(const PaintSplitPart& part, const PaintSplitRegio
     if (cone)
         for (double v : { p.cone_deg, p.cone_normal_mm, p.cone_ramp })
             h = ps_hash_val(h, v);
+    // R7: the style, hashed only when it is not the nearest skin, so a nearest-skin claim keeps its key.
+    if (p.style != PaintSplitStyle::NearestSkin) {
+        h = ps_hash_val(h, int(p.style));
+        if (p.style == PaintSplitStyle::Shell) {
+            h = ps_hash_val(h, uint32_t(0x5237Eu)); // R7e Shell (walls swept from the paint line, cut with booleans)
+            h = ps_hash_val(h, p.shell_enclose);
+            // R7h: the steeper taper mapping, the real walls' own cores, and Key depth (hashed only when on).
+            h = ps_hash_val(h, uint32_t(0x52370u));
+            if (p.key_depth > 0.)
+                h = ps_hash_val(h, p.key_depth);
+        }
+    }
+    // R7c: the taper, hashed only when on, so a straight claim keeps its key; R7d: its direction only when out.
+    if (p.taper_pct > 0.) {
+        h = ps_hash_val(h, p.taper_pct);
+        if (p.taper_out)
+            h = ps_hash_val(h, uint32_t(0x4F55u));
+    }
     return h == 0 ? 1 : h;
 }
 

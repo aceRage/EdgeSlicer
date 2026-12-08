@@ -145,6 +145,8 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
     if (!in.claims || !part || !part->ok || comps.empty() || cancel->load())
         return;
 
+    // R7: an external engine computes the nearest skin only; the Shell is built here.
+    const bool use_engine = in.engine && in.skin.style == PaintSplitStyle::NearestSkin;
     // ---- Show cut: coarse, then fine (E6). Each claim with the earlier components excluded, as Apply cuts them.
     for (const bool fine : { false, true }) {
         const auto           t1   = PspClock::now();
@@ -153,7 +155,7 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
         std::vector<double>                                 secs;
         // The fine claim's key must be Apply's: the cancel pointer is not part of it.
         std::vector<std::shared_ptr<const PaintSplitClaim>> claims =
-            in.engine ? in.engine->claims(*part, *region, comps, base, &secs) : paint_split_builtin_claims(*part, *region, comps, base, &secs);
+            use_engine ? in.engine->claims(*part, *region, comps, base, &secs) : paint_split_builtin_claims(*part, *region, comps, base, &secs);
         if (cancel->load())
             return;
         std::vector<const PaintSplitClaim*> raw;
@@ -161,7 +163,10 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
             raw.push_back(c.get());
         const auto              t2 = PspClock::now();
         PaintSplitPreviewResult r;
-        r.surfaces = paint_split_claim_cut_surfaces(part->mesh, raw, cancel.get());
+        // R7d: the Shell's walls from the booleans, as Apply cuts them. Its wall meets the skin at a grazing angle in a
+        // crease (a leg in a sack), where the centroid test dropped or kept wall triangles by rounding: the owner's
+        // ragged, holed Show cut at Taper 0-15 % (2026-12-04), most of it in the coarse stage.
+        r.surfaces = paint_split_claim_cut_surfaces(part->mesh, raw, cancel.get(), in.skin.style == PaintSplitStyle::Shell);
         if (cancel->load())
             return;
         r.generation = in.generation;
@@ -171,7 +176,7 @@ void PaintSplitPreviewWorker::run(PaintSplitPreviewInput in, std::shared_ptr<std
         r.comps      = comps;
         r.claims     = std::move(claims);
         r.seconds    = psp_secs(t1);
-        r.engine     = in.engine ? in.engine->last_engine() : std::string("built-in");
+        r.engine     = use_engine ? in.engine->last_engine() : std::string("built-in");
         if (fine) {
             r.region_seconds   = secs;
             r.surfaces_seconds = psp_secs(t2);
