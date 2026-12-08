@@ -6384,3 +6384,79 @@ TEST_CASE("update_multi_material_filament_presets aligns multi_colors and colour
         CHECK(modes->values[1] == gradient);
     }
 }
+
+// Mixed Z gradient on whole layers (fix/mixed-z-gradient): A's share per height band follows the ramp from
+// gradient_start at the bottom to gradient_end at the top.
+namespace {
+std::vector<double> mixed_z_gradient_band_shares(const std::vector<uint8_t> &picks, size_t band)
+{
+    std::vector<double> shares;
+    for (size_t first = 0; first + band <= picks.size(); first += band) {
+        size_t a = 0;
+        for (size_t i = first; i < first + band; ++i)
+            a += picks[i] != 0 ? 1 : 0;
+        shares.push_back(double(a) / double(band));
+    }
+    return shares;
+}
+} // namespace
+
+TEST_CASE("Mixed Z gradient: each band's A share follows the ramp", "[MixedFilament][ZGradient]")
+{
+    const std::vector<double> heights(800, 0.12); // a 96 mm part at 0.12 mm
+    SECTION("0.8 at the bottom to 0.2 at the top")
+    {
+        const std::vector<uint8_t> picks  = mixed_z_gradient_layer_picks(0.8, 0.2, heights);
+        const std::vector<double>  shares = mixed_z_gradient_band_shares(picks, 80);
+        REQUIRE(shares.size() == 10);
+        for (size_t k = 0; k < shares.size(); ++k) {
+            const double expected = 0.8 - 0.6 * (double(k) + 0.5) / 10.;
+            CHECK(std::abs(shares[k] - expected) <= 0.02);
+        }
+        CHECK(picks.front() == 1); // the bottom layer prints the dominant start component
+        CHECK(picks.back() == 0);
+    }
+    SECTION("0.2 at the bottom to 0.8 at the top")
+    {
+        const std::vector<uint8_t> picks  = mixed_z_gradient_layer_picks(0.2, 0.8, heights);
+        const std::vector<double>  shares = mixed_z_gradient_band_shares(picks, 80);
+        for (size_t k = 0; k < shares.size(); ++k)
+            CHECK(std::abs(shares[k] - (0.2 + 0.6 * (double(k) + 0.5) / 10.)) <= 0.02);
+        CHECK(picks.front() == 0);
+        CHECK(picks.back() == 1);
+    }
+    SECTION("the running A height stays within a layer of the target")
+    {
+        std::vector<double> mixed_heights;
+        for (size_t i = 0; i < 300; ++i)
+            mixed_heights.push_back(i == 0 ? 0.2 : (i % 3 == 0 ? 0.08 : 0.16));
+        const std::vector<uint8_t> picks = mixed_z_gradient_layer_picks(0.9, 0.1, mixed_heights);
+        double target = 0., printed = 0.;
+        for (size_t i = 0; i < picks.size(); ++i) {
+            target += (0.9 - 0.8 * (2. * double(i) + 1.) / (2. * double(picks.size()))) * mixed_heights[i];
+            printed += picks[i] != 0 ? mixed_heights[i] : 0.;
+            CHECK(std::abs(printed - target) <= 0.2 + 1e-9);
+        }
+    }
+    SECTION("degenerate inputs")
+    {
+        CHECK(mixed_z_gradient_layer_picks(0.8, 0.2, {}).empty());
+        CHECK(mixed_z_gradient_layer_picks(0.8, 0.2, { 0.2 }) == std::vector<uint8_t>{ 1 });
+    }
+}
+
+TEST_CASE("Mixed Z gradient: rows and contexts it does not apply to", "[MixedFilament][ZGradient]")
+{
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, { "#FF0000", "#0000FF" });
+    const unsigned int id = 3;
+    // No object: the ordinary resolution keeps the layer.
+    mgr.mixed_filaments().back().gradient_enabled = true;
+    CHECK(mgr.resolve_z_gradient(id, 2, nullptr, 1.f) == 0);
+    // A physical filament is never a gradient.
+    CHECK(mgr.resolve_z_gradient(1, 2, nullptr, 1.f) == 0);
+    // The non-gradient row still alternates by layer, as before.
+    mgr.mixed_filaments().back().gradient_enabled = false;
+    for (int layer = 0; layer < 6; ++layer)
+        CHECK(mgr.resolve(id, 2, layer) == (layer % 2 == 0 ? 1u : 2u));
+}

@@ -214,6 +214,10 @@ public:
     float                       mixed_layer_height_b    = 0.f;
     float                       mixed_base_layer_height = 0.2f;
     const PrintObject          *current_object = nullptr;
+    // Mixed Z gradient rows pick their component per object (MixedFilamentManager::resolve_z_gradient).
+    // collect_extruders resolves with current_object; after it, the G-code and the wipe planner name the object
+    // whose extrusions they resolve through LayerToolsGradientObject, so they pick what collect_extruders planned.
+    mutable const PrintObject  *gradient_object = nullptr;
 
 private:
     // Resolve a 1-based filament ID through the mixed-filament manager for this layer.
@@ -227,6 +231,25 @@ private:
     unsigned int resolve_grouped_or_mixed_1based(const PrintRegion &region, unsigned int filament_id) const;
     // This object holds list of extrusion that will be used for extruder wiping
     WipingExtrusions m_wiping_extrusions;
+};
+
+// Names the object whose extrusions are resolved through a LayerTools for the scope's lifetime (see
+// LayerTools::gradient_object), then restores the previous one.
+class LayerToolsGradientObject
+{
+public:
+    LayerToolsGradientObject(const LayerTools &layer_tools, const PrintObject *object)
+        : m_layer_tools(layer_tools), m_previous(layer_tools.gradient_object)
+    {
+        m_layer_tools.gradient_object = object;
+    }
+    ~LayerToolsGradientObject() { m_layer_tools.gradient_object = m_previous; }
+    LayerToolsGradientObject(const LayerToolsGradientObject &)            = delete;
+    LayerToolsGradientObject &operator=(const LayerToolsGradientObject &) = delete;
+
+private:
+    const LayerTools  &m_layer_tools;
+    const PrintObject *m_previous;
 };
 
 // Collision-free cache key for the flush-volume tool order of a layer.

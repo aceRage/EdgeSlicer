@@ -1180,3 +1180,144 @@ TEST_CASE("Mixed sublayer: Local-Z passes next to a plain colour on a Type1 towe
         for (size_t i = 1; i < layer.size(); ++i)
             CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
 }
+
+// Mixed Z gradient on whole layers (fix/mixed-z-gradient): an unpainted part on a two-component gradient row
+// prints each layer with one component, A's share ramping from gradient_start at its bottom to gradient_end at
+// its top, on each part's own height. Collect_extruders, the wipe planner and the G-code agree on every layer.
+namespace {
+
+// Per object (by X) and per layer: the extruded E of each tool on the objects (the tower and anything else are left out).
+using MixgradLayers = std::vector<std::map<int, double>>;
+std::vector<MixgradLayers> mixgrad_object_layers(const std::string &gcode, const std::vector<double> &object_x)
+{
+    std::vector<MixgradLayers> out(object_x.size());
+    const std::string layer_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    int                layer = -1;
+    int                tool  = -1;
+    std::istringstream in(gcode);
+    std::string        line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.rfind(layer_tag, 0) == 0) {
+            ++layer;
+            continue;
+        }
+        if (line.size() >= 2 && line[0] == 'T' && std::isdigit(static_cast<unsigned char>(line[1]))) {
+            tool = std::atoi(line.c_str() + 1);
+            continue;
+        }
+        if (layer < 0 || tool < 0 || line.rfind("G1 ", 0) != 0)
+            continue;
+        const size_t xpos = line.find(" X");
+        const size_t epos = line.find(" E");
+        if (xpos == std::string::npos || epos == std::string::npos)
+            continue;
+        const double x = std::atof(line.c_str() + xpos + 2);
+        const double e = std::atof(line.c_str() + epos + 2);
+        if (e <= 0.)
+            continue;
+        for (size_t o = 0; o < object_x.size(); ++o)
+            if (std::abs(x - object_x[o]) <= 8.) {
+                if (out[o].size() <= size_t(layer))
+                    out[o].resize(size_t(layer) + 1);
+                out[o][size_t(layer)][tool] += e;
+            }
+    }
+    return out;
+}
+
+// A 20 mm and a 10 mm unpainted cube on mixed filament 3 (A = 1, B = 2), 0.2 mm layers.
+std::string slice_gradient_cubes(Print &print, Model &model, bool gradient, bool tower)
+{
+    DynamicPrintConfig config = mixed_sublayer_config(true, false);
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, { "#FF0000", "#0000FF" });
+    MixedFilament &row   = mgr.mixed_filaments().back();
+    row.gradient_enabled = gradient;
+    row.gradient_start   = 0.8f;
+    row.gradient_end     = 0.2f;
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.option<ConfigOptionBool>("enable_prime_tower")->value = tower;
+    config.set_deserialize_strict({
+        { "wipe_tower_x", "15" },
+        { "wipe_tower_y", "15" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+    });
+    double x = 100.;
+    for (double height : { 20., 10. }) {
+        ModelObject *object = model.add_object();
+        object->name        = "gradient_cube";
+        ModelVolume *v      = object->add_volume(TriangleMesh(its_make_cube(10., 10., height)));
+        v->config.set("extruder", 3);
+        object->add_instance()->set_offset(Vec3d(x, 100., 0.));
+        object->ensure_on_bed();
+        x += 30.;
+    }
+    print.apply(model, config);
+    print.apply(model, config);
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+    REQUIRE(print.has_wipe_tower() == tower);
+    return gcode;
+}
+
+// Share of tool 0 over each band of `band` layers; every layer must print with exactly one tool.
+std::vector<double> mixgrad_band_shares(const MixgradLayers &layers, size_t band)
+{
+    std::vector<double> shares;
+    for (size_t first = 0; first + band <= layers.size(); first += band) {
+        size_t t0 = 0;
+        for (size_t i = first; i < first + band; ++i) {
+            INFO("layer " << i);
+            REQUIRE(layers[i].size() == 1);
+            if (layers[i].begin()->first == 0)
+                ++t0;
+        }
+        shares.push_back(double(t0) / double(band));
+    }
+    return shares;
+}
+
+} // namespace
+
+TEST_CASE("Mixed Z gradient: an unpainted part ramps from start to end over its own height", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const bool tower = GENERATE(false, true);
+    INFO("prime tower " << tower);
+    Print       print;
+    Model       model;
+    // The cubes' centres: 105 and 135 mm.
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, true, tower), { 105., 135. });
+    REQUIRE(objects[0].size() == 100);
+    REQUIRE(objects[1].size() == 50);
+    for (const PrintObject *object : print.objects())
+        CHECK(object->local_z_intervals().empty());
+
+    const std::vector<double> tall = mixgrad_band_shares(objects[0], 20);
+    REQUIRE(tall.size() == 5);
+    for (size_t k = 0; k < tall.size(); ++k)
+        CHECK(std::abs(tall[k] - (0.8 - 0.6 * (double(k) + 0.5) / 5.)) <= 0.06);
+    const std::vector<double> shorter = mixgrad_band_shares(objects[1], 10);
+    REQUIRE(shorter.size() == 5);
+    for (size_t k = 0; k < shorter.size(); ++k)
+        CHECK(std::abs(shorter[k] - (0.8 - 0.6 * (double(k) + 0.5) / 5.)) <= 0.11);
+
+    if (tower)
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (size_t i = 1; i < layer.size(); ++i)
+                CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
+}
+
+TEST_CASE("Mixed Z gradient: a row without the gradient still alternates layers", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    Print       print;
+    Model       model;
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, false, false), { 105., 135. });
+    REQUIRE(objects[0].size() == 100);
+    for (double share : mixgrad_band_shares(objects[0], 20))
+        CHECK(std::abs(share - 0.5) <= 0.06);
+}
