@@ -1673,6 +1673,105 @@ TEST_CASE("Mixed Z gradient: a 3-colour gradient on an unpainted part prints its
                 CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
 }
 
+// Support filament matching names the support after the walls it touches, and an unpainted part on a mixed row has
+// the row's virtual id as its filament. The pass handed that id on as a tool: ToolOrdering scheduled it and GCode
+// switched to it, past the end of the per-filament tables (owner's 3-stop file: heap corruption, the app crashed
+// after "Detect overhangs for auto-lift"). Every support layer must name physical filaments only.
+TEST_CASE("Mixed Z gradient: support filament matching on a mixed-row part prints its support in physical filaments",
+          "[MixedSublayer][Slice][ZGradient][GradientStops][SupportFilamentMatching]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const bool        stops    = GENERATE(true, false);
+    const bool        sublayer = GENERATE(true, false);
+    const std::string tower    = GENERATE(as<std::string>{}, "", "type2");
+    INFO("stops " << stops << " sublayer key " << sublayer << " prime tower '" << tower << "'");
+    DynamicPrintConfig config = mixed_sublayer_config(sublayer, false, { 0.4, 0.4, 0.4 });
+    config.set_num_extruders(3);
+    config.set_num_filaments(3);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75, 1.75 };
+    config.option<ConfigOptionStrings>("filament_colour")->values  = { "#FFFFFF", "#000000", "#9B9EA0" };
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4, 0.4 };
+    config.option<ConfigOptionFloats>("min_layer_height")->values  = { 0.04, 0.04, 0.04 };
+    if (tower == "type2")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+    // The owner's row: 3 stops with holds, a 0.8 -> 0.2 transition curve, Ratio passes. The plain row is the
+    // same filaments as an ordinary 50/50 mix.
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, { "#FFFFFF", "#000000", "#9B9EA0" });
+    MixedFilament &row = mgr.mixed_filaments().back();
+    if (stops) {
+        row.gradient_enabled     = true;
+        row.gradient_stops       = { { 1, 0.f, 0.05f }, { 2, 0.45f, 0.55f }, { 3, 0.95f, 1.f } };
+        row.gradient_stop_curves = { { { 0.f, 0.8f }, { 1.f, 0.2f } }, {} };
+        row.sublayer_method      = 3;
+    }
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    config.option<ConfigOptionBool>("enable_prime_tower")->value = !tower.empty();
+    config.set_deserialize_strict({
+        { "layer_height", "0.12" },
+        { "initial_layer_print_height", "0.2" },
+        { "enable_support", "1" },
+        { "support_type", "normal(auto)" },
+        { "support_on_build_plate_only", "1" },
+        { "support_filament", "0" },
+        { "support_interface_filament", "0" },
+        { "support_filament_matching", "1" },
+        { "wipe_tower_x", "15" },
+        { "wipe_tower_y", "15" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+    });
+    // A stem under a wide cap: the cap's underside needs support.
+    TriangleMesh mesh = make_cube(10, 10, 6);
+    mesh.translate(10., 10., 0.);
+    TriangleMesh cap = make_cube(30, 30, 2);
+    cap.translate(0., 0., 6.);
+    mesh.merge(cap);
+    Print        print;
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "mixed_row_capped_stem";
+    ModelVolume *v      = object->add_volume(std::move(mesh));
+    v->config.set("extruder", 4); // the mixed row after 3 physical filaments
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    print.apply(model, config);
+    print.apply(model, config);
+    print.set_status_silent();
+    REQUIRE(print.mixed_filament_manager().mixed_filament_from_id(4, 3) != nullptr);
+    REQUIRE(print.mixed_filament_manager().mixed_filament_from_id(4, 3)->has_gradient_stops() == stops);
+    const std::string gcode = Test::gcode(print);
+    REQUIRE(!gcode.empty());
+    REQUIRE(print.has_wipe_tower() == !tower.empty());
+
+    const PrintObject &po        = *print.objects().front();
+    size_t             visited   = 0;
+    size_t             supported = 0;
+    for (const SupportLayer *layer : po.support_layers()) {
+        INFO("support layer at " << layer->print_z);
+        visited += layer->chameleon_interface_visited ? 1 : 0;
+        if (!layer->interface_by_extruder.empty() || !layer->support_fills.entities.empty())
+            ++supported;
+        for (const auto &[extruder, bucket] : layer->interface_by_extruder)
+            CHECK(extruder < 3);
+        CHECK(layer->chameleon_residual_extruder < 3);
+    }
+    REQUIRE(supported > 0);
+    REQUIRE(visited > 0); // the matching pass ran
+
+    // No tool past the physical filaments, in the G-code or on the tower.
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);)
+        if (line.size() >= 2 && line[0] == 'T' && std::isdigit(static_cast<unsigned char>(line[1]))) {
+            INFO(line);
+            CHECK(std::stoi(line.substr(1)) < 3);
+        }
+    if (!tower.empty())
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (const WipeTower::ToolChangeResult &tc : layer)
+                CHECK(tc.new_tool < 3);
+}
+
 // A ramp that never reaches 40 % for its minor component (0.9 -> 0.7 at 0.2 mm, 0.08 mm floor) is still planned: the
 // layer holds both floors (0.16 mm), so the minor component's carried share prints a floor-height pass now and then.
 TEST_CASE("Mixed Z gradient: a ramp outside the split zone is planned with carried passes", "[MixedSublayer][Slice][ZGradient]")

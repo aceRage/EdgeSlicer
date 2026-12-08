@@ -5840,6 +5840,46 @@ static bool chameleon_dominant_wall_extruder(const std::vector<const std::vector
 // local and its else-arm), and v2.6 replaced the manual/nearest_wall enum itself with
 // this plain bool, so every object that opts in takes the identical path below, no
 // per-object branching left.
+// The support layers' matched buckets and residual filament, keyed by 0-based filament ids that may
+// name a mixed row: re-key them by the physical filament ToolOrdering schedules for a support
+// filament of that id on the layer (resolve_mixed_for_print_object, with the object layer index
+// ToolOrdering stamps on the support layer). Physical ids are left alone, so a re-run is a no-op.
+static void chameleon_resolve_mixed_support_extruders(const Print &print, PrintObject &object)
+{
+    const size_t num_physical = print.config().filament_diameter.size();
+    if (num_physical == 0 || print.mixed_filament_manager().mixed_filaments().empty())
+        return;
+    const auto &object_layers = object.layers();
+    for (SupportLayer *support_layer : object.support_layers()) {
+        int layer_index = 0;
+        for (size_t i = 0; i < object_layers.size() && object_layers[i]->print_z <= support_layer->print_z + EPSILON; ++i)
+            layer_index = int(i);
+        auto physical = [&](unsigned extruder_0based) -> unsigned {
+            if (extruder_0based < num_physical)
+                return extruder_0based;
+            const unsigned resolved = resolve_mixed_for_print_object(object, extruder_0based + 1, layer_index,
+                                                                     float(support_layer->print_z), float(support_layer->height));
+            // A row that resolves to nothing usable (deleted, or no physical component): the first filament.
+            return resolved >= 1 && resolved <= num_physical ? resolved - 1 : 0;
+        };
+        if (support_layer->chameleon_residual_extruder >= 0)
+            support_layer->chameleon_residual_extruder = int(physical(unsigned(support_layer->chameleon_residual_extruder)));
+        if (std::none_of(support_layer->interface_by_extruder.begin(), support_layer->interface_by_extruder.end(),
+                         [num_physical](const auto &kv) { return kv.first >= num_physical; }))
+            continue;
+        std::map<unsigned, ExtrusionEntityCollection> resolved;
+        for (auto &[extruder, bucket] : support_layer->interface_by_extruder) {
+            const unsigned target = physical(extruder);
+            auto           it     = resolved.find(target);
+            if (it == resolved.end())
+                resolved.emplace(target, std::move(bucket));
+            else
+                it->second.append(std::move(bucket.entities));
+        }
+        support_layer->interface_by_extruder = std::move(resolved);
+    }
+}
+
 static void chameleon_assign_support_interfaces(Print &print)
 {
     if (print.extruders().size() <= 1)
@@ -6864,6 +6904,13 @@ static void chameleon_assign_support_interfaces(Print &print)
             plate->chameleon_residual_extruder  = int(winner);
             plate->chameleon_residual_all_roles = object->config().raft_layers.value == 0;
         }
+
+        // Mixed filaments: every id above comes from a region's filament setting, so a part on a
+        // mixed row (a gradient, a ratio mix) yields the row's virtual id - no tool. ToolOrdering
+        // scheduled it as a tool and GCode switched to it, indexing per-filament tables past their
+        // end (heap corruption, a crash after this pass). Resolve each one to the physical filament
+        // a support filament of that id prints with on this layer, merging buckets that meet.
+        chameleon_resolve_mixed_support_extruders(print, *object);
 
         // v2.4 (spec A): "mode=nearest_wall" is now a constant, not a per-object
         // ternary - nearest_wall is the only resolution mode that ever reaches this line

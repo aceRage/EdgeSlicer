@@ -3156,6 +3156,29 @@ unsigned int ToolOrdering::resolve_mixed(unsigned int filament_id_1based,
                                             current_object);
 }
 
+unsigned int resolve_mixed_for_print_object(const PrintObject &object, unsigned int filament_id_1based,
+                                            int layer_index, float print_z, float height)
+{
+    const Print *print = object.print();
+    if (print == nullptr)
+        return filament_id_1based;
+    // The same settings a ToolOrdering built from the whole print reads (update_mixed_layer_height_settings
+    // with m_print_full_config set and no m_print_object_ptr).
+    const DynamicPrintConfig &full = print->full_print_config();
+    float height_a = 0.f, height_b = 0.f;
+    if (full.has("mixed_color_layer_height_a") && full.has("mixed_color_layer_height_b")) {
+        height_a = float(full.opt_float("mixed_color_layer_height_a"));
+        height_b = float(full.opt_float("mixed_color_layer_height_b"));
+    } else {
+        height_a = print->config().mixed_color_layer_height_a.value;
+        height_b = print->config().mixed_color_layer_height_b.value;
+    }
+    const float base = std::max<float>(0.01f, full.has("layer_height") ? float(full.opt_float("layer_height")) : 0.2f);
+    return resolve_mixed_with_layer_heights(&print->mixed_filament_manager(), print->config().filament_diameter.size(),
+                                            filament_id_1based, layer_index, print_z, height, height_a, height_b, base,
+                                            &object);
+}
+
 bool ToolOrdering::is_last_extrusion_layer(coordf_t print_z, unsigned int extruder_id) const
 {
     // Compare print-wide Z directly (Orca #15849 bcbb8746) instead of resolving print_z to a
