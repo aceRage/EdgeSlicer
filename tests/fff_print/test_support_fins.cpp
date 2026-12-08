@@ -704,6 +704,133 @@ TEST_CASE("Support fins: painted fin spots", "[SupportFins]")
     }
 }
 
+// A leg painted on its overhanging side, with more of the part further out along the paint's normal at the bed
+// (a figure's body beyond its leg): the fin stands at the paint, not against that far piece. It used to take
+// the outermost edge the fin's line met at the bed, the far piece, and stood 30 mm or more from the paint.
+namespace {
+
+// Per layer: a 4 mm leg leaning 25 degrees towards -Y (x -15..15) and a block at y `far_y0`..`far_y1` up to
+// `far_top` (separate islands, across air).
+Synth leg_and_far_block(double far_y0, double far_y1, double far_top)
+{
+    const double k = std::tan(25. * M_PI / 180.), half = 2. / std::cos(25. * M_PI / 180.);
+    Synth        s;
+    double       z = 0.;
+    for (double lh = 0.2; z + lh <= 22. + EPSILON; lh = 0.2) {
+        const double sz = z + 0.5 * lh;
+        ExPolygons   isl{ rect(-15., -sz * k - half, 15., -sz * k + half) };
+        if (sz < far_top)
+            isl.push_back(rect(-15., far_y0, 15., far_y1));
+        s.islands.push_back(isl);
+        z += lh;
+        s.layers.push_back({ z, lh, nullptr });
+    }
+    for (size_t i = 0; i < s.layers.size(); ++i)
+        s.layers[i].islands = &s.islands[i];
+    return s;
+}
+
+// The spot painted on the leg's lean face at height z.
+stabilizers::PaintedSpot leg_spot(double z)
+{
+    const double a = 25. * M_PI / 180.;
+    return { Vec3d(0., -z * std::tan(a) - 2. / std::cos(a), z), Vec3d(0., -std::cos(a), -std::sin(a)) };
+}
+
+} // namespace
+
+TEST_CASE("Support fins: a painted overhanging face with the part further out at the bed", "[SupportFins]")
+{
+    fins::FinSettings st;
+    st.mode = sfmPainted;
+    const stabilizers::PaintedSpot spot = leg_spot(11.);
+    SECTION("far block out of the fin's way: the fin stands at the paint")
+    {
+        const Synth         s = leg_and_far_block(-40., -30., 10.);
+        fins::FinReport     rep;
+        const fins::FinPlan plan = fins::plan_fins(s.layers, st, { spot }, &rep);
+        REQUIRE(plan.fins.size() == 1);
+        CHECK(rep.painted_placed == 1);
+        CHECK(rep.unreachable.empty());
+        const fins::Fin &f = plan.fins.front();
+        INFO("edge at y " << f.at(f.edge).y() << ", spot at y " << spot.pos.y());
+        // The fin's edge is the leg's, within a few mm of the spot, not the block's at y -40.
+        CHECK(std::abs(f.at(f.edge).y() - spot.pos.y()) < 3.);
+        fins::FinReport                   srep;
+        const std::vector<fins::FinSlice> slices = fins::slice_fins(s.layers, st, plan, nullptr, nullptr, &srep, {});
+        REQUIRE(! slices.front().body.empty());
+        // Every layer of the fin lies between the leg and the block, no further out than gap + depth.
+        for (size_t i = 0; i < slices.size(); ++i)
+            for (const ExPolygon &e : slices[i].body) {
+                const BoundingBox bb = get_extents(e.contour);
+                CHECK(unscaled(bb.min.y()) > spot.pos.y() - st.gap - st.depth - 3.);
+                CHECK(unscaled(bb.min.y()) > -30.);
+            }
+        CHECK(srep.unreachable.empty());
+    }
+    SECTION("far block across the fin below the spot: unreachable, no fin against the block")
+    {
+        const Synth         s = leg_and_far_block(-12., -10., 10.);
+        fins::FinReport     rep;
+        const fins::FinPlan plan = fins::plan_fins(s.layers, st, { spot }, &rep);
+        CHECK(plan.fins.empty());
+        CHECK(rep.painted_placed == 0);
+        CHECK(rep.unreachable.size() == 1);
+    }
+    SECTION("nothing in front: a fin at the paint, as before")
+    {
+        const Synth         s = leg_and_far_block(0., 0., -1.);
+        const fins::FinPlan plan = fins::plan_fins(s.layers, st, { spot });
+        REQUIRE(plan.fins.size() == 1);
+        CHECK(std::abs(plan.fins.front().at(plan.fins.front().edge).y() - spot.pos.y()) < 3.);
+    }
+}
+
+TEST_CASE("Support fins: a painted leg on a rotated, moved instance gets its fin at the paint", "[SupportFins]")
+{
+    // The leaning plate (the leg) and a block in front of its lean face at the bed, one part; the instance
+    // turned 90 degrees and moved. Only the leg's lean face is painted.
+    FinPrint     p;
+    ModelObject *object = p.model.add_object();
+    object->name        = "leg_and_body";
+    TriangleMesh leg    = part_mesh(Part::LeaningPlate);
+    leg.translate(0.f, 0.f, -float(leg.bounding_box().min.z()));
+    TriangleMesh body = make_cube(30., 10., 10.);
+    body.translate(-15.f, -40.f, 0.f);
+    leg.merge(body);
+    object->add_volume(leg);
+    ModelInstance *inst = object->add_instance();
+    inst->set_rotation(Vec3d(0., 0., 0.5 * M_PI));
+    inst->set_offset(Vec3d(70., 40., 0.));
+    object->ensure_on_bed();
+    paint(*object, EnforcerBlockerType::SUPPORT_FIN, [](const Vec3d &n) { return n.y() < -0.7 && n.z() < -0.2; });
+    p.print.auto_assign_extruders(object);
+    p.print.apply(p.model, fin_config({ { "support_fins", "painted" }, { "support_fin_depth", "8" }, { "support_fin_gap", "0.2" } }));
+    p.print.set_status_silent();
+    p.print.process();
+
+    const std::vector<stabilizers::PaintedSpot> spots = fins::painted_fin_spots(p.po());
+    REQUIRE(spots.size() == 1);
+    fins::FinReport     rep;
+    const fins::FinPlan plan = fins::plan_fins(fins::layers_of(p.po()), fins::settings_of(p.po()), spots, &rep);
+    REQUIRE(plan.fins.size() == 1);
+    CHECK(rep.unreachable.empty());
+    const Vec2d      spot_xy(spots.front().pos.x(), spots.front().pos.y());
+    const fins::Fin &f = plan.fins.front();
+    INFO("spot " << spot_xy.transpose() << ", fin edge " << f.at(f.edge).transpose());
+    CHECK((f.at(f.edge) - spot_xy).norm() < 3.);
+    // Every printed fin island lies within the fin's reach of the paint (the block is 20 mm or more away).
+    REQUIRE(! p.po().support_layers().empty());
+    size_t islands = 0;
+    for (const SupportLayer *sl : p.po().support_layers())
+        for (const ExPolygon &e : sl->support_islands) {
+            ++islands;
+            const Vec2d c = unscaled(get_extents(e.contour).center());
+            CHECK((c - spot_xy).norm() < 0.2 + 8. + 3.);
+        }
+    CHECK(islands > 0);
+}
+
 // --- 3MF ------------------------------------------------------------------------------------------
 
 TEST_CASE("Support fins: the settings and the paint survive a 3MF round trip", "[SupportFins]")

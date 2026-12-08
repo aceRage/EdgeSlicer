@@ -57,6 +57,8 @@ static constexpr double FOOT_HEIGHT = 1.;
 static constexpr double FOOT_GROWTH = 1.;
 // A part whose centre of mass lies less than this beyond its bed contact is balanced: fins on both sides.
 static constexpr double LEAN_MIN = 0.5;
+// A painted fin's centre line starts this far behind its painted spot, inside the part, mm.
+static constexpr double PAINTED_INSET = 2.;
 // A tine bridges at most the fin gap plus this, mm; a wider opening (the part drawing away above a
 // fin) gets no tine there.
 static constexpr double TINE_MAX_EXTRA_SPAN = 1.;

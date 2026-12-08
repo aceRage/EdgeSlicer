@@ -161,21 +161,61 @@ static void append_points(const ExPolygons &expolys, std::vector<Vec2d> &pts)
 
 // Where the fin's band first meets the part from the bed up (to top_z): its edge there sets the fin's
 // reach. False when the band never meets the part.
+// A painted fin only counts the pieces of the part its painted surface belongs to, the ones the band meets
+// at or before the spot (its centre line starts PAINTED_INSET behind it). A piece wholly beyond the spot is
+// other geometry in front of the painted face, across air: taking its edge stood the fin against that far
+// piece, tens of mm from the paint (a leg painted on its overhanging side, the body further out at the bed).
+// When such a piece stands in the fin's way below the spot, no fin standing on the bed reaches the spot:
+// false, and the spot is reported unreachable.
 static bool complete_fin(const std::vector<FinLayer> &layers, const FinSettings &st, Fin &f, double top_z)
 {
     const ExPolygons b{ band(f, 0., 1000., 0.5 * st.thickness) };
+    // A painted fin's pieces on a layer: the outermost t of its own ones (false when none) and the
+    // nearest t of the far ones.
+    const double own_max_start = PAINTED_INSET + st.gap + 0.5;
+    auto painted_pieces = [&](const ExPolygons &hit, double &own_tmax, double &far_tmin) {
+        bool found = false;
+        far_tmin   = std::numeric_limits<double>::max();
+        for (const ExPolygon &e : hit) {
+            double a, z;
+            if (! t_range(f, ExPolygons{ e }, a, z))
+                continue;
+            if (a > own_max_start)
+                far_tmin = std::min(far_tmin, a);
+            else {
+                own_tmax = found ? std::max(own_tmax, z) : z;
+                found    = true;
+            }
+        }
+        return found;
+    };
     for (const FinLayer &l : layers) {
         if (l.print_z > top_z + EPSILON)
             break;
         if (l.islands == nullptr || l.islands->empty())
             continue;
         const ExPolygons hit = intersection_ex(*l.islands, b);
-        double           tmin, tmax;
-        if (hit.empty() || ! t_range(f, hit, tmin, tmax))
+        double           tmin = 0., tmax = 0.;
+        if (f.painted) {
+            if (! painted_pieces(hit, tmax, tmin))
+                continue;
+        } else if (hit.empty() || ! t_range(f, hit, tmin, tmax))
             continue;
         f.edge  = tmax;
         f.reach = tmax + st.gap + st.depth;
         f.top_z = top_z;
+        if (f.painted)
+            // A far piece across the fin (up to its outer end and the gap) below the spot cuts it off.
+            for (const FinLayer &m : layers) {
+                if (m.print_z > std::min(top_z, std::max(f.need_z, l.print_z)) + EPSILON)
+                    break;
+                if (m.islands == nullptr || m.islands->empty())
+                    continue;
+                double own = 0., far = 0.;
+                painted_pieces(intersection_ex(*m.islands, b), own, far);
+                if (far < f.reach + st.gap)
+                    return false;
+            }
         return true;
     }
     return false;
@@ -341,7 +381,7 @@ FinPlan plan_fins(const std::vector<FinLayer> &layers, const FinSettings &st, co
         }
         Fin f;
         f.dir     = d;
-        f.origin  = pos - d * 2.;
+        f.origin  = pos - d * PAINTED_INSET;
         f.painted = true;
         f.need_z  = spot.pos.z();
         if (complete_fin(layers, st, f, std::clamp(std::max(top_z, spot.pos.z() + 1.), 0., part_top))) {
@@ -557,7 +597,7 @@ std::vector<FinSlice> slice_fins(const std::vector<FinLayer> &layers, const FinS
         };
         slice_band(layers, clip, keep_out, w, band_at, on_bed, on_layer);
         if (! reached && report != nullptr)
-            report->unreachable.push_back(Vec3d(f.at(2.).x(), f.at(2.).y(), f.need_z));
+            report->unreachable.push_back(Vec3d(f.at(PAINTED_INSET).x(), f.at(PAINTED_INSET).y(), f.need_z));
     }
     for (FinSlice &s : out)
         if (s.body.size() > 1)
