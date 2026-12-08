@@ -1516,10 +1516,15 @@ TEST_CASE("Mixed Z gradient: a ramp no layer can split keeps the whole-layer pic
 TEST_CASE("Mixed Z gradient: sublayer layers under the thin-pass floor print one component", "[MixedSublayer][Slice][ZGradient]")
 {
     const MixsubAutoGenerateOff auto_generate_off;
+    // The one-component layers are filed under their one filament with a tower too (local_z_ratio_single_extruder):
+    // the tower's tool changes must still chain.
+    const std::string tower = GENERATE(as<std::string>{}, "", "type1", "type2");
+    INFO("prime tower '" << tower << "'");
     Print          print;
     Model          model;
     MixgradOptions opt;
     opt.sublayer = true;
+    opt.tower    = tower;
     const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, true, opt), { 105., 135. });
     const PrintObject &object = *print.objects().front();
     REQUIRE(!object.local_z_intervals().empty());
@@ -1552,6 +1557,11 @@ TEST_CASE("Mixed Z gradient: sublayer layers under the thin-pass floor print one
         REQUIRE(h > 0.);
         CHECK_THAT(a / h, WithinAbs(target / h, 0.05));
     }
+
+    if (!tower.empty())
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (size_t i = 1; i < layer.size(); ++i)
+                CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
 }
 
 // The sublayer passes are for gradient rows only: an unpainted part on a plain (non-gradient) Ratio row keeps
@@ -1578,7 +1588,7 @@ TEST_CASE("Mixed Z gradient: the sublayer key leaves an unpainted non-gradient r
 TEST_CASE("Mixed Z gradient: a 3-colour gradient on an unpainted part prints its stops in order", "[MixedSublayer][Slice][ZGradient][GradientStops]")
 {
     const MixsubAutoGenerateOff auto_generate_off;
-    const std::string tower = GENERATE(as<std::string>{}, "", "type2");
+    const std::string tower = GENERATE(as<std::string>{}, "", "type1", "type2");
     INFO("prime tower '" << tower << "'");
     DynamicPrintConfig config = mixed_sublayer_config(false, false, { 0.4, 0.4, 0.4 });
     config.set_num_extruders(3);
@@ -1587,7 +1597,9 @@ TEST_CASE("Mixed Z gradient: a 3-colour gradient on an unpainted part prints its
     config.option<ConfigOptionStrings>("filament_colour")->values  = { "#FF0000", "#00FF00", "#0000FF" };
     config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4, 0.4 };
     config.option<ConfigOptionFloats>("min_layer_height")->values  = { 0.04, 0.04, 0.04 };
-    if (tower == "type2")
+    if (tower == "type1")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "filament_map", "1,2,3" }, { "prime_tower_width", "35" } });
+    else if (tower == "type2")
         config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
     MixedFilamentManager mgr;
     mgr.add_custom_filament(1, 2, 50, { "#FF0000", "#00FF00", "#0000FF" });
@@ -1615,6 +1627,8 @@ TEST_CASE("Mixed Z gradient: a 3-colour gradient on an unpainted part prints its
     object->ensure_on_bed();
     print.apply(model, config);
     print.apply(model, config);
+    if (tower == "type1")
+        print.is_BBL_printer() = true;
     print.set_status_silent();
     {
         // The loaded row is still a 3-stop Ratio row.
@@ -1624,6 +1638,10 @@ TEST_CASE("Mixed Z gradient: a 3-colour gradient on an unpainted part prints its
     }
     const std::string gcode = Test::gcode(print);
     REQUIRE(print.has_wipe_tower() == !tower.empty());
+    if (tower == "type1")
+        REQUIRE(print.wipe_tower_type() == WipeTowerType::Type1);
+    else if (tower == "type2")
+        REQUIRE(print.wipe_tower_type() == WipeTowerType::Type2);
     REQUIRE(!print.objects().front()->local_z_intervals().empty());
 
     const MixgradLayers layers = mixgrad_object_layers(gcode, { 105. }).front();
