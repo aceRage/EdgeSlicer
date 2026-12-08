@@ -35,6 +35,10 @@ PrintModeState resolve_print_mode(const ConfigBase &config);
 // The word the G-code uses for a mode: MULTI, SINGLE, COPY, MIRROR.
 const char *print_mode_gcode_name(PrintModeType mode);
 
+// The bed area Copy / Mirror keep free (print_mode_copy_exclude_area / print_mode_mirror_exclude_area), nullptr in the
+// other modes or when the printer gives none (fewer than 4 points). The plate (CLI arrange, GUI) uses it as bed_exclude_area.
+const ConfigOptionPoints *print_mode_exclude_area(const PrintModeState &state, const ConfigBase &config);
+
 // The slicing copy of the config in a forced mode: no prime tower, and in Copy / Mirror the mode's exclusion area as
 // bed_exclude_area (so the bed checks and the exported config see the area the copy needs). No-op in Multi.
 void apply_print_mode_to_config(const PrintModeState &state, DynamicPrintConfig &config);

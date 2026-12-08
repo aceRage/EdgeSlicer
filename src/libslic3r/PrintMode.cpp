@@ -71,13 +71,20 @@ void apply_print_mode_to_config(const PrintModeState &state, DynamicPrintConfig 
     // One filament: no tool change, so no prime tower.
     if (auto *tower = config.option<ConfigOptionBool>("enable_prime_tower"); tower != nullptr)
         tower->value = false;
-    if (state.copy_or_mirror()) {
-        const char *area_key = state.mode == pmCopy ? "print_mode_copy_exclude_area" : "print_mode_mirror_exclude_area";
-        const auto *area     = config.option<ConfigOptionPoints>(area_key);
-        // A mode area of fewer than 4 points (the default 0x0) keeps the printer's own bed_exclude_area.
-        if (area != nullptr && area->values.size() >= 4)
-            config.option<ConfigOptionPoints>("bed_exclude_area", true)->values = area->values;
+    // A mode area of fewer than 4 points (the default 0x0) keeps the printer's own bed_exclude_area.
+    if (const ConfigOptionPoints *area = print_mode_exclude_area(state, config); area != nullptr) {
+        const Pointfs values = area->values;
+        config.option<ConfigOptionPoints>("bed_exclude_area", true)->values = values;
     }
+}
+
+const ConfigOptionPoints *print_mode_exclude_area(const PrintModeState &state, const ConfigBase &config)
+{
+    if (!state.copy_or_mirror())
+        return nullptr;
+    const auto *area = config.option<ConfigOptionPoints>(state.mode == pmCopy ? "print_mode_copy_exclude_area" :
+                                                                                 "print_mode_mirror_exclude_area");
+    return area != nullptr && area->values.size() >= 4 ? area : nullptr;
 }
 
 std::string print_mode_fan_repeat_line(const std::string &line, const std::string &fan_name)
