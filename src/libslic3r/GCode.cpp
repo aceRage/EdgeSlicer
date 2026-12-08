@@ -6358,6 +6358,7 @@ void GCode::compute_farthest_point(const std::vector<LayerToPrint> &layers, cons
         const PrintObject *print_obj = ltp.original_object;
         if (print_obj == nullptr)
             continue;
+        const LayerToolsGradientObject gradient_scope(layer_tools, print_obj);
         for (const PrintInstance &inst : print_obj->instances()) {
             const Point &shift = inst.shift;
             if (ltp.object_layer != nullptr) {
@@ -9248,6 +9249,10 @@ LayerResult GCode::process_layer(const Print& print,
 
     for (const LayerToPrint& layer_to_print : layers) {
         const size_t layer_to_print_idx = &layer_to_print - layers.data();
+        // Mixed Z gradient rows pick their component per object: name this object to the LayerTools accessors
+        // (wall_filament() & co.) so they resolve what collect_extruders planned for it.
+        const LayerToolsGradientObject gradient_scope(layer_tools, layer_to_print.original_object != nullptr ? layer_to_print.original_object
+                                                                                                        : layer_to_print.object());
         if (layer_to_print.support_layer != nullptr) {
             const SupportLayer& support_layer = *layer_to_print.support_layer;
             const PrintObject&  object        = *layer_to_print.original_object;

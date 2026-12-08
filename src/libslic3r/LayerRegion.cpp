@@ -39,6 +39,12 @@ unsigned int effective_layer_filament_id(const Layer &layer, unsigned int filame
     // Ordinary mixed rows still print with one physical filament per layer even
     // when region collapse is disabled, so geometry / flow decisions must use
     // that effective physical filament to avoid per-layer thin-feature drift.
+    // A Z gradient row prints the component its ramp picks for this layer (as ToolOrdering and the G-code do).
+    if (const unsigned int z_gradient = print->mixed_filament_manager().resolve_z_gradient(filament_id, num_physical, object,
+                                                                                            float(layer.print_z));
+        z_gradient != 0)
+        return z_gradient;
+
     return print->mixed_filament_manager().effective_painted_region_filament_id(filament_id,
                                                                                 num_physical,
                                                                                 int(layer.id()),
