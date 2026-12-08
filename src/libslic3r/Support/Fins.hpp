@@ -140,6 +140,7 @@ struct FinReport
     size_t             painted               = 0;  // painted fin spots
     size_t             painted_placed        = 0;
     size_t             painted_on_auto       = 0;  // an automatic fin already stands there
+    size_t             painted_shared        = 0;  // a painted fin of the same stroke already stands there
     bool               painted_without_paint = false;
     std::vector<Vec3d> unreachable;                // painted spots no fin standing on the bed reaches
     size_t             painted_to_walls      = 0;  // painted spots on a downward face, left to the fin walls
@@ -227,7 +228,10 @@ bool make_tine(const Fin &f, const FinLayer &layer, const ExPolygons &section, c
 // support flow. The tines are moved out of `slices`.
 void emit_fin_slices(PrintObject &object, std::vector<FinSlice> &slices);
 
-// The painted fin spots of a PrintObject (paint state SUPPORT_FIN, one spot per patch).
+// The fin spots of painted patches: one per patch, or for a patch longer than `spacing` (along its long axis)
+// one per spacing of its length, spread along it (owner 2026-12-07: a long stroke gets fins along it).
+std::vector<stabilizers::PaintedSpot> fin_spots_of_patches(const std::vector<stabilizers::PaintedPatch> &patches, double spacing);
+// The painted fin spots of a PrintObject (paint state SUPPORT_FIN), split at the object's fin spacing.
 std::vector<stabilizers::PaintedSpot> painted_fin_spots(const PrintObject &object);
 
 // A painted fin spot on a downward face (no side to stand a fin beside, facing the bed): with the fin walls on

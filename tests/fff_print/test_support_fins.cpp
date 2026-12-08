@@ -663,7 +663,7 @@ TEST_CASE("Support fins: painted fin spots", "[SupportFins]")
     SECTION("Painted: one fin through the painted face only")
     {
         FinPrint p;
-        slice_part(p, Part::LeaningPlate, { { "support_fins", "painted" } },
+        slice_part(p, Part::LeaningPlate, { { "support_fins", "painted" }, { "support_fin_spacing", "100" } }, // one spot for the whole face
                    [&](ModelObject &o) { paint(o, EnforcerBlockerType::SUPPORT_FIN, lean_face); });
         const std::vector<stabilizers::PaintedSpot> spots = fins::painted_fin_spots(p.po());
         REQUIRE(spots.size() == 1);
@@ -805,7 +805,7 @@ TEST_CASE("Support fins: a painted leg on a rotated, moved instance gets its fin
     object->ensure_on_bed();
     paint(*object, EnforcerBlockerType::SUPPORT_FIN, [](const Vec3d &n) { return n.y() < -0.7 && n.z() < -0.2; });
     p.print.auto_assign_extruders(object);
-    p.print.apply(p.model, fin_config({ { "support_fins", "painted" }, { "support_fin_depth", "8" }, { "support_fin_gap", "0.2" } }));
+    p.print.apply(p.model, fin_config({ { "support_fins", "painted" }, { "support_fin_depth", "8" }, { "support_fin_gap", "0.2" }, { "support_fin_spacing", "100" } }));
     p.print.set_status_silent();
     p.print.process();
 
@@ -829,6 +829,107 @@ TEST_CASE("Support fins: a painted leg on a rotated, moved instance gets its fin
             CHECK((c - spot_xy).norm() < 0.2 + 8. + 3.);
         }
     CHECK(islands > 0);
+}
+
+// Long painted strokes get fins along them (owner 2026-12-07): one spot per fin spacing of the stroke's length,
+// spread along it; a short dab keeps its one spot.
+namespace {
+
+// A painted strip from `p0` to `p1`, `width` across (along `across`, unit), cut into `n` squares of two triangles,
+// all with the outward normal `normal`.
+stabilizers::PaintedPatch strip(const Vec3d &p0, const Vec3d &p1, const Vec3d &across, double width, size_t n, const Vec3d &normal)
+{
+    stabilizers::PaintedPatch out;
+    const Vec3d               w = across * (0.5 * width);
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3d  a = p0 + (p1 - p0) * (double(i) / double(n)), b = p0 + (p1 - p0) * (double(i + 1) / double(n));
+        const double area = 0.5 * (b - a).norm() * width;
+        out.push_back({ a - w, b - w, b + w, normal, area });
+        out.push_back({ a - w, b + w, a + w, normal, area });
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Support fins: a long painted stroke gets fins along it, a dab one", "[SupportFins]")
+{
+    const Vec3d minus_y(0., -1., 0.), x(1., 0., 0.);
+    SECTION("a 40 mm stroke up a side at a 15 mm spacing: three spots spread along it")
+    {
+        const std::vector<stabilizers::PaintedSpot> spots =
+            fins::fin_spots_of_patches({ strip(Vec3d(5., 0., 1.), Vec3d(5., 0., 41.), x, 2., 40, minus_y) }, 15.);
+        REQUIRE(spots.size() == 3);
+        for (size_t i = 0; i < spots.size(); ++i) {
+            CHECK_THAT(spots[i].pos.x(), WithinAbs(5., 0.1));
+            CHECK_THAT(spots[i].normal.y(), WithinAbs(-1., 1e-6));
+            if (i > 0)
+                CHECK_THAT(spots[i].pos.z() - spots[i - 1].pos.z(), WithinAbs(40. / 3., 0.6));
+        }
+        CHECK(spots.front().pos.z() < 10.);
+        CHECK(spots.back().pos.z() > 32.);
+    }
+    SECTION("a stroke along the side, level: spread along X, not only by height")
+    {
+        const std::vector<stabilizers::PaintedSpot> spots =
+            fins::fin_spots_of_patches({ strip(Vec3d(-15., 0., 8.), Vec3d(15., 0., 8.), Vec3d(0., 0., 1.), 2., 30, minus_y) }, 15.);
+        REQUIRE(spots.size() == 2);
+        CHECK_THAT(spots[0].pos.x(), WithinAbs(-7.5, 0.6));
+        CHECK_THAT(spots[1].pos.x(), WithinAbs(7.5, 0.6));
+    }
+    SECTION("a short dab: one spot at its centre")
+    {
+        const std::vector<stabilizers::PaintedSpot> spots =
+            fins::fin_spots_of_patches({ strip(Vec3d(3., 0., 9.), Vec3d(3., 0., 13.), x, 3., 4, minus_y) }, 15.);
+        REQUIRE(spots.size() == 1);
+        CHECK_THAT(spots.front().pos.x(), WithinAbs(3., 1e-6));
+        CHECK_THAT(spots.front().pos.z(), WithinAbs(11., 1e-6));
+    }
+    SECTION("the planner: a level stroke across a leaning plate's lean face gives a fin per spot, along the stroke")
+    {
+        // leaning_plate(): 30 mm wide, leaning 25 degrees towards +Y; its lean face at height z is y = z k + half.
+        const double a = 25. * M_PI / 180., k = std::tan(a), half = 2. / std::cos(a), z = 11.;
+        const Vec3d  n(0., std::cos(a), -std::sin(a));
+        const std::vector<stabilizers::PaintedSpot> spots = fins::fin_spots_of_patches(
+            { strip(Vec3d(-12., z * k + half, z), Vec3d(12., z * k + half, z), Vec3d(0., std::sin(a), std::cos(a)), 2., 24, n) }, 10.);
+        REQUIRE(spots.size() == 3);
+        const Synth       s = leaning_plate();
+        fins::FinSettings st;
+        st.mode    = sfmPainted;
+        st.spacing = 10.;
+        fins::FinReport     rep;
+        const fins::FinPlan plan = fins::plan_fins(s.layers, st, spots, &rep);
+        REQUIRE(plan.fins.size() == 3);
+        CHECK(rep.painted_placed == 3);
+        CHECK(rep.unreachable.empty());
+        for (size_t i = 0; i < 3; ++i) {
+            CHECK(plan.fins[i].painted);
+            CHECK(plan.fins[i].dir.y() > 0.99);
+            CHECK_THAT(plan.fins[i].origin.x(), WithinAbs(spots[i].pos.x(), 1e-6));
+        }
+        std::vector<double> xs;
+        for (const fins::Fin &f : plan.fins)
+            xs.push_back(f.origin.x());
+        std::sort(xs.begin(), xs.end());
+        CHECK_THAT(xs[1] - xs[0], WithinAbs(8., 0.6));
+        CHECK_THAT(xs[2] - xs[1], WithinAbs(8., 0.6));
+    }
+    SECTION("a stroke straight up the part: stretches the lower fin already holds share it")
+    {
+        const double a = 25. * M_PI / 180., k = std::tan(a), half = 2. / std::cos(a);
+        const Vec3d  n(0., std::cos(a), -std::sin(a));
+        // Up the lean face from z 4 to 8 at x 0: two spots at a 2 mm spacing, one above the other.
+        const std::vector<stabilizers::PaintedSpot> spots = fins::fin_spots_of_patches(
+            { strip(Vec3d(0., 4. * k + half, 4.), Vec3d(0., 8. * k + half, 8.), Vec3d(1., 0., 0.), 1., 8, n) }, 2.);
+        REQUIRE(spots.size() >= 2);
+        const Synth       s = leaning_plate();
+        fins::FinSettings st;
+        st.mode = sfmPainted;
+        fins::FinReport     rep;
+        const fins::FinPlan plan = fins::plan_fins(s.layers, st, spots, &rep);
+        CHECK(plan.fins.size() == 1);
+        CHECK(rep.painted_placed + rep.painted_shared == spots.size());
+    }
 }
 
 // --- 3MF ------------------------------------------------------------------------------------------

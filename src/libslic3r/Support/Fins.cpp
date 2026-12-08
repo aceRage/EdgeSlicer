@@ -14,12 +14,14 @@
 #include "SupportLayerAt.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <Eigen/Eigenvalues>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <limits>
 #include <set>
+#include <tuple>
 
 namespace Slic3r {
 
@@ -379,6 +381,14 @@ FinPlan plan_fins(const std::vector<FinLayer> &layers, const FinSettings &st, co
             ++rep.painted_on_auto;
             continue;
         }
+        // A painted fin already stands there, tall enough (one stretch of a stroke straight up the part).
+        if (std::any_of(plan.fins.begin(), plan.fins.end(), [&](const Fin &a) {
+                return a.painted && a.dir.dot(d) > 0.9 && std::abs((pos - a.origin).dot(a.perp())) < 0.5 * st.thickness + st.line_width &&
+                       a.top_z >= spot.pos.z() - 2. - EPSILON;
+            })) {
+            ++rep.painted_shared;
+            continue;
+        }
         Fin f;
         f.dir     = d;
         f.origin  = pos - d * PAINTED_INSET;
@@ -607,11 +617,72 @@ std::vector<FinSlice> slice_fins(const std::vector<FinLayer> &layers, const FinS
 
 // --- painted spots and the export warning --------------------------------------------------------
 
+std::vector<stabilizers::PaintedSpot> fin_spots_of_patches(const std::vector<stabilizers::PaintedPatch> &patches, double spacing)
+{
+    std::vector<stabilizers::PaintedSpot> out;
+    for (const stabilizers::PaintedPatch &patch : patches) {
+        if (patch.empty())
+            continue;
+        // The patch's long axis: the main axis of its area-weighted triangle centres (3D), and its length there
+        // over the triangles' corners.
+        double area = 0.;
+        Vec3d  mean = Vec3d::Zero();
+        for (const stabilizers::PaintedTriangle &t : patch) {
+            area += t.area;
+            mean += t.area * (t.a + t.b + t.c) / 3.;
+        }
+        if (area <= 0.)
+            continue;
+        mean /= area;
+        Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+        for (const stabilizers::PaintedTriangle &t : patch) {
+            const Vec3d d = (t.a + t.b + t.c) / 3. - mean;
+            cov += t.area * d * d.transpose();
+        }
+        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(cov);
+        Vec3d axis = eig.eigenvectors().col(2);
+        // Deterministic sign: bottom up, then +X, then +Y.
+        if (axis.z() < -EPSILON || (std::abs(axis.z()) <= EPSILON && (axis.x() < -EPSILON || (std::abs(axis.x()) <= EPSILON && axis.y() < 0.))))
+            axis = -axis;
+        double smin = std::numeric_limits<double>::max(), smax = std::numeric_limits<double>::lowest();
+        for (const stabilizers::PaintedTriangle &t : patch)
+            for (const Vec3d *v : { &t.a, &t.b, &t.c }) {
+                const double s = (*v - mean).dot(axis);
+                smin = std::min(smin, s);
+                smax = std::max(smax, s);
+            }
+        // At least one spot; a stroke longer than the fin spacing one per spacing of its length, each the
+        // area-weighted centre and normal of its stretch.
+        const double len   = smax - smin;
+        const size_t bands = spacing > EPSILON && len > spacing + EPSILON ? size_t(std::ceil(len / spacing - EPSILON)) : 1;
+        std::vector<Vec3d>  sum_c(bands, Vec3d::Zero()), sum_n(bands, Vec3d::Zero());
+        std::vector<double> sum_a(bands, 0.);
+        for (const stabilizers::PaintedTriangle &t : patch) {
+            const Vec3d  c = (t.a + t.b + t.c) / 3.;
+            const size_t b = bands == 1 ? 0 : std::min(bands - 1, size_t(std::max(0., ((c - mean).dot(axis) - smin) / (len / double(bands)))));
+            sum_c[b] += t.area * c;
+            sum_n[b] += t.area * t.normal;
+            sum_a[b] += t.area;
+        }
+        for (size_t b = 0; b < bands; ++b)
+            if (sum_a[b] > 0.) {
+                const double nn = sum_n[b].norm();
+                out.push_back({ sum_c[b] / sum_a[b], nn > EPSILON ? Vec3d(sum_n[b] / nn) : Vec3d::Zero() });
+            }
+    }
+    // Deterministic order (as stabilizers::painted_spots): bottom up, then by position.
+    std::sort(out.begin(), out.end(), [](const stabilizers::PaintedSpot &a, const stabilizers::PaintedSpot &b) {
+        return std::make_tuple(a.pos.z(), a.pos.x(), a.pos.y()) < std::make_tuple(b.pos.z(), b.pos.x(), b.pos.y());
+    });
+    return out;
+}
+
 std::vector<stabilizers::PaintedSpot> painted_fin_spots(const PrintObject &object)
 {
     if (object.model_object() == nullptr)
         return {};
-    return stabilizers::painted_spots(*object.model_object(), object.trafo_centered(), 0., EnforcerBlockerType::SUPPORT_FIN);
+    return fin_spots_of_patches(stabilizers::painted_patches(*object.model_object(), object.trafo_centered(), EnforcerBlockerType::SUPPORT_FIN),
+                                FinSettings::from_config(object.config(), 0.).spacing);
 }
 
 bool is_downward_spot(const stabilizers::PaintedSpot &spot)
