@@ -3212,16 +3212,47 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_fo
         return {};
     const MixedFilamentManager &mixed_mgr    = print->mixed_filament_manager();
     const auto                 &rows         = mixed_mgr.mixed_filaments();
-    const size_t                num_physical = print->config().filament_colour.size();
-    auto ratio_gradient_row = [&](size_t row_idx) {
-        return row_idx < rows.size() && row_idx < methods.size() && methods[row_idx] == MixedSublayerMethod::Ratio &&
-               rows[row_idx].gradient_enabled && rows[row_idx].component_a != rows[row_idx].component_b;
+    const PrintConfig          &print_cfg    = print->config();
+    const size_t                num_physical = print_cfg.filament_colour.size();
+    const double                mixed_lower  = std::max<double>(
+        0.01, float_from_full_config(print->full_print_config(), "mixed_filament_height_lower_bound",
+                                     coordf_t(print_cfg.mixed_filament_height_lower_bound.value)));
+    // The thin-pass floor of the planner (D5): a component's pass is at least its nozzle's minimum layer height.
+    auto pass_floor = [&](unsigned int extruder) {
+        return std::max<double>(adaptive_layer_height_range_for_filament(print_cfg, extruder).min_height, mixed_lower);
     };
-    bool any = false;
-    for (size_t row_idx = 0; row_idx < rows.size(); ++row_idx)
-        any = any || ratio_gradient_row(row_idx);
+    // Whether some layer above the first can hold both passes of the ramp over their floors. If none can, the planner
+    // would print every layer as one component anyway (its carry-over) and, with a prime tower, plan a nominal tool
+    // change on top of each such pass: the whole-layer picks give the same bands with fewer tool changes, so such
+    // an object keeps them (MixedFilamentManager::resolve_z_gradient).
+    auto ramp_can_split = [&](const MixedFilament &mf) {
+        const size_t n = print_object.layer_count();
+        if (n < 2 || mf.component_a < 1 || mf.component_b < 1)
+            return false;
+        const double floor_a = pass_floor(mf.component_a);
+        const double floor_b = pass_floor(mf.component_b);
+        for (size_t i = 1; i < n; ++i) {
+            const double h       = print_object.get_layer(int(i))->height;
+            const double t       = (2. * double(i) + 1.) / (2. * double(n));
+            const double share_a = std::clamp(double(mf.gradient_start) + (double(mf.gradient_end) - double(mf.gradient_start)) * t, 0.01, 0.99);
+            if (share_a * h + EPSILON >= floor_a && (1. - share_a) * h + EPSILON >= floor_b)
+                return true;
+        }
+        return false;
+    };
+    std::vector<uint8_t> row_ok(rows.size(), uint8_t(0));
+    bool                 any = false;
+    for (size_t row_idx = 0; row_idx < rows.size() && row_idx < methods.size(); ++row_idx) {
+        const MixedFilament &mf = rows[row_idx];
+        if (methods[row_idx] == MixedSublayerMethod::Ratio && mf.gradient_enabled && mf.component_a != mf.component_b &&
+            ramp_can_split(mf)) {
+            row_ok[row_idx] = uint8_t(1);
+            any             = true;
+        }
+    }
     if (!any)
         return {};
+    auto ratio_gradient_row = [&row_ok](size_t row_idx) { return row_idx < row_ok.size() && row_ok[row_idx] != 0; };
 
     std::vector<std::vector<ExPolygons>> segmentation = whole_object_local_z_segmentation_by_mixed_wall(print_object);
     bool kept = false;

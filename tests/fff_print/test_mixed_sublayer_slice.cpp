@@ -1467,40 +1467,91 @@ TEST_CASE("Mixed Z gradient: with the mixed color sublayer every layer splits in
                 CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
 }
 
-// A pass thinner than the nozzle's minimum layer height is never printed (D5): at 0.12 mm layers over a 0.08 mm
-// floor two passes never fit, so each layer prints one component and the minor one's share carries over, the
-// whole-layer behaviour the planner already has. The bands still follow the ramp; no layer gets a second tool.
-TEST_CASE("Mixed Z gradient: sublayer passes under the thin-pass floor fall back to whole layers", "[MixedSublayer][Slice][ZGradient]")
+// A pass thinner than its floor is never printed (D5: 0.2 x nozzle, or the minimum layer height if higher; 0.08 mm
+// on a 0.4 nozzle). At 0.12 mm layers two passes never fit, so the object keeps the whole-layer picks: the same
+// G-code tool sequence as with the key off, one tool per layer, and no plan (owner's mixtest.3mf is such a case).
+TEST_CASE("Mixed Z gradient: a ramp no layer can split keeps the whole-layer picks", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    auto tool_sequence = [](const std::string &gcode) {
+        std::string        seq;
+        std::istringstream in(gcode);
+        std::string        line;
+        while (std::getline(in, line))
+            if (line.size() >= 2 && line[0] == 'T' && std::isdigit(static_cast<unsigned char>(line[1])))
+                seq += line.substr(0, 2);
+        return seq;
+    };
+    MixgradOptions opt;
+    opt.tower            = "type2";
+    opt.layer_height     = 0.12;
+    opt.min_layer_height = 0.08;
+    Print             print_off;
+    Model             model_off;
+    const std::string gcode_off = slice_gradient_cubes(print_off, model_off, true, opt);
+    opt.sublayer = true;
+    Print             print;
+    Model             model;
+    const std::string gcode = slice_gradient_cubes(print, model, true, opt);
+    for (const PrintObject *object : print.objects())
+        CHECK(object->local_z_intervals().empty());
+    CHECK(tool_sequence(gcode) == tool_sequence(gcode_off));
+    const std::vector<MixgradLayers> objects = mixgrad_object_layers(gcode, { 105., 135. });
+    REQUIRE(objects[0].size() > 100);
+    const size_t              band   = objects[0].size() / 5;
+    const std::vector<double> shares = mixgrad_band_shares(objects[0], band);
+    for (size_t k = 0; k < shares.size(); ++k) {
+        double target = 0.;
+        for (size_t i = k * band; i < (k + 1) * band; ++i)
+            target += mixgrad_target_a(opt, i, objects[0].size());
+        INFO("band " << k);
+        CHECK_THAT(shares[k], WithinAbs(target / double(band), 0.06));
+    }
+}
+
+// A ramp only part of which fits two passes over the floor (0.8 -> 0.2 at 0.2 mm layers, 0.08 mm floor: both passes
+// fit while each share is 40 % or more) is planned: those layers print two passes at the ramp's heights, the
+// others one component, with the minor one's share carried over (the planner's floor rule). The bands follow the
+// ramp either way.
+TEST_CASE("Mixed Z gradient: sublayer layers under the thin-pass floor print one component", "[MixedSublayer][Slice][ZGradient]")
 {
     const MixsubAutoGenerateOff auto_generate_off;
     Print          print;
     Model          model;
     MixgradOptions opt;
-    opt.sublayer         = true;
-    opt.layer_height     = 0.12;
-    opt.min_layer_height = 0.08;
+    opt.sublayer = true;
     const std::vector<MixgradLayers> objects = mixgrad_object_layers(slice_gradient_cubes(print, model, true, opt), { 105., 135. });
     const PrintObject &object = *print.objects().front();
+    REQUIRE(!object.local_z_intervals().empty());
     const std::vector<MixgradPlanLayer> plan = mixgrad_plan_layers(object);
     const size_t n = plan.size();
-    REQUIRE(n > 100);
+    REQUIRE(n == 100);
     REQUIRE(objects[0].size() == n);
+    size_t two_pass = 0, one_pass = 0;
+    for (size_t i = 1; i < n; ++i) {
+        INFO("layer " << i);
+        REQUIRE(plan[i].split);
+        const double share = mixgrad_target_a(opt, i, n);
+        if (share < 0.38 || share > 0.62) {
+            // A minor pass under 0.076 mm: one component.
+            CHECK(plan[i].passes == 1);
+            CHECK(objects[0][i].size() == 1);
+        }
+        (plan[i].passes >= 2 ? two_pass : one_pass) += 1;
+    }
+    CHECK(two_pass > 20);
+    CHECK(one_pass > 40);
     const size_t band = n / 5;
     for (size_t k = 0; k < 5; ++k) {
         double a = 0., h = 0., target = 0.;
         for (size_t i = std::max<size_t>(1, k * band); i < (k + 1) * band; ++i) {
-            INFO("layer " << i);
-            REQUIRE(plan[i].split);
-            CHECK(plan[i].passes == 1);
             a += plan[i].h[0];
             h += plan[i].h[0] + plan[i].h[1];
             target += mixgrad_target_a(opt, i, n) * plan[i].base_height;
-            // One tool per layer in the G-code too.
-            CHECK(objects[0][i].size() == 1);
         }
         INFO("band " << k);
         REQUIRE(h > 0.);
-        CHECK_THAT(a / h, WithinAbs(target / h, 0.1));
+        CHECK_THAT(a / h, WithinAbs(target / h, 0.05));
     }
 }
 
