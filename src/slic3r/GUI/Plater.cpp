@@ -230,6 +230,8 @@
 #include "Widgets/Label.hpp"
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/RadioGroup.hpp"
+#include "PrintModePanel.hpp"
+#include "libslic3r/PrintMode.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/Button.hpp"
@@ -1570,6 +1572,8 @@ struct Sidebar::priv
     // The notebook's box, and the nozzle strip that replaces it on printers with two or more nozzles.
     StaticBox*                       m_nozzle_container{nullptr};
     NozzleStrip*                     m_nozzle_strip{nullptr};
+    // EdgeSlicer print modes (Sovol M1D): the Print mode row under the printer, hidden on every other printer.
+    PrintModePanel*                  m_print_mode_panel{nullptr};
     std::vector<ComboBox*>       m_nozzle_diameter_lists;
     std::vector<ComboBox*>       m_nozzle_flow_lists;
     std::vector<ScalableButton*> m_nozzle_edit_btns;
@@ -2869,6 +2873,12 @@ Sidebar::Sidebar(Plater *parent)
         vsizer_printer->AddSpacer(FromDIP(4));
         vsizer_printer->Add(hsizer_printer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(4));
         vsizer_printer->AddSpacer(FromDIP(10));
+
+        // EdgeSlicer print modes: "Print mode" under the printer row, only for a printer with print_mode_support. Made
+        // hidden, with its spacing in its own item border, so every other printer's card keeps its layout.
+        p->m_print_mode_panel = new PrintModePanel(p->m_panel_printer_content);
+        p->m_print_mode_panel->Hide();
+        vsizer_printer->Add(p->m_print_mode_panel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(4));
 
         /*vsizer_printer->AddSpacer(FromDIP(16));
         hsizer_printer->Add(p->image_printer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(3));
@@ -4807,6 +4817,14 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         // Device tab to the Snapmaker page after a print had been sent to a U1).
         p_mainframe->show_device(preset_bundle.use_bbl_device_tab());
     p_mainframe->m_tabpanel->SetSelection(p_mainframe->m_tabpanel->GetSelection());
+
+    update_print_mode_panel();
+}
+
+void Sidebar::update_print_mode_panel()
+{
+    if (p->m_print_mode_panel != nullptr && p->m_print_mode_panel->refresh())
+        relayout_printer_section();
 }
 
 void Sidebar::update_presets(Preset::Type preset_type)
@@ -5011,6 +5029,8 @@ void Sidebar::msw_rescale()
     p->m_flushing_volume_btn->Rescale();
     if (p->m_nozzle_strip != nullptr)
         p->m_nozzle_strip->msw_rescale();
+    if (p->m_print_mode_panel != nullptr)
+        p->m_print_mode_panel->msw_rescale();
     //BBS
     m_bed_type_list->Rescale();
     m_bed_type_list->SetMinSize({-1, 3 * wxGetApp().em_unit()});
@@ -5094,6 +5114,8 @@ void Sidebar::sys_color_changed()
     p->m_flushing_volume_btn->Rescale();
     if (p->m_nozzle_strip != nullptr)
         p->m_nozzle_strip->sys_color_changed();
+    if (p->m_print_mode_panel != nullptr)
+        p->m_print_mode_panel->sys_color_changed();
 
     // BBS
 #if 0
@@ -6097,6 +6119,8 @@ void Sidebar::on_filaments_change(size_t num_filaments)
 {
     // Per-nozzle process P2: a filament added or deleted (or a project loaded) changes the assignment summary.
     wxGetApp().CallAfter([this]() { update_filament_nozzle_summary(); });
+    // Print modes: Single lists only the slots that have a filament, so the Print mode row follows the count.
+    wxGetApp().CallAfter([this]() { update_print_mode_panel(); });
     auto& choices = combos_filament();
 
     if (num_filaments == choices.size()) {
@@ -13696,7 +13720,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "wipe_tower_rotation_angle", "wipe_tower_cone_angle", "wipe_tower_extra_spacing", "wipe_tower_extra_flow", "local_z_wipe_tower_purge_lines", "wipe_tower_max_purge_speed", "flush_into_prime_tower",
         "wipe_tower_wall_type", "wipe_tower_extra_rib_length","wipe_tower_rib_width","wipe_tower_fillet_wall",
         "wipe_tower_filament",
-        "best_object_pos"
+        "best_object_pos",
+        // EdgeSlicer print modes: Copy / Mirror put their exclusion area on the plate (set_bed_shape) and every forced
+        // mode hides the prime tower (GLCanvas3D), as the slice does (PrintMode.hpp).
+        "print_mode_support", "print_mode_copy_exclude_area", "print_mode_mirror_exclude_area", "print_mode", "print_mode_tool"
         }))
     , sidebar(new Sidebar(q))
     , notification_manager(std::make_unique<NotificationManager>(q))
@@ -22230,6 +22257,17 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
     // once it completes, so ProjectDirtyChanged is held back until the new project's snapshot.
     EDGE_LIFECYCLE_ONLY(std::optional<ProjectDirtyStateManager::NotificationSuppressor> dirty_notify_suppressor;
                         dirty_notify_suppressor.emplace(p->dirty_state);)
+    // EdgeSlicer print modes: a new project prints in Multi. The mode is a project setting, set here before the dirty
+    // state's baseline below; the plate and the Print mode row follow after it.
+    bool print_mode_was_forced = false;
+    if (PresetBundle *bundle = wxGetApp().preset_bundle; bundle != nullptr) {
+        DynamicPrintConfig &project = bundle->project_config;
+        if (const ConfigOption *mode = project.option("print_mode"); mode != nullptr && mode->getInt() != int(pmMulti)) {
+            project.set_key_value("print_mode", new ConfigOptionEnum<PrintModeType>(pmMulti));
+            project.set_key_value("print_mode_tool", new ConfigOptionInt(0));
+            print_mode_was_forced = true;
+        }
+    }
     reset(transfer_preset_changes, reload_presets);
     profile.mark("reset");
     reset_project_dirty_after_save();
@@ -22237,6 +22275,8 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
     wxGetApp().update_saved_preset_from_current_preset();
     update_project_dirty_from_presets();
     profile.mark("dirty state + saved presets");
+    if (print_mode_was_forced)
+        on_config_change(wxGetApp().preset_bundle->full_config());
 
     //reset project
     p->project.reset();
@@ -30272,6 +30312,11 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             bed_shape_changed = true;
             update_scheduled = true;
         }
+        // EdgeSlicer print modes: the plate's exclusion area and the prime tower follow the effective mode.
+        else if (boost::starts_with(opt_key, "print_mode")) {
+            bed_shape_changed = true;
+            update_scheduled = true;
+        }
         else if (boost::starts_with(opt_key, "enable_prime_tower") ||
             boost::starts_with(opt_key, "prime_tower") ||
             boost::starts_with(opt_key, "wipe_tower") ||
@@ -30333,6 +30378,19 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         sync_print_seq_warning_notification();
 
     notify_filament_usage_changed();
+
+    // Print modes: a printer switch shows or hides the Print mode row, a project load selects its mode.
+    p->sidebar->update_print_mode_panel();
+}
+
+void Plater::on_print_mode_changed()
+{
+    // As a plate type change (on_select_bed_type): the project config changed, so the project is dirty, the plater
+    // takes the config (the plate's exclusion area, the prime tower) and every plate slices again.
+    update_project_dirty_from_presets();
+    on_config_change(wxGetApp().preset_bundle->full_config());
+    p->partplate_list.invalid_all_slice_result();
+    p->view3D->get_canvas3d()->render();
 }
 
 void Plater::set_bed_shape() const
@@ -30350,9 +30408,15 @@ void Plater::set_bed_shape() const
             }
         }
     }
+    // EdgeSlicer print modes: Copy / Mirror keep the copy's part of the bed free. The plate draws that area as it draws
+    // bed_exclude_area, flags objects in it and keeps arrange out of it, as the slice and the CLI do (Print::apply,
+    // PrintMode.hpp). Every other mode and printer keeps the printer's own area.
+    Pointfs exclude_area = p->config->option<ConfigOptionPoints>("bed_exclude_area")->values;
+    if (const ConfigOptionPoints *mode_area = print_mode_exclude_area(resolve_print_mode(*p->config), *p->config))
+        exclude_area = mode_area->values;
     set_bed_shape(p->config->option<ConfigOptionPoints>("printable_area")->values,
         //BBS: add bed exclude areas
-        p->config->option<ConfigOptionPoints>("bed_exclude_area")->values,
+        exclude_area,
         p->config->option<ConfigOptionFloat>("printable_height")->value,
         p->config->option<ConfigOptionString>("bed_custom_texture")->value.empty() ? texture_filename : p->config->option<ConfigOptionString>("bed_custom_texture")->value,
         p->config->option<ConfigOptionString>("bed_custom_model")->value,
