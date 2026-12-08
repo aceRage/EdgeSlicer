@@ -28,12 +28,6 @@ using namespace draco;
 #include "libslic3r/TriangleMesh.hpp"
 #include "DRC.hpp"
 
-#ifdef _WIN32
-#define DIR_SEPARATOR '\\'
-#else
-#define DIR_SEPARATOR '/'
-#endif
-
 namespace Slic3r {
 
 bool load_drc(const char *path, TriangleMesh *meshptr)
@@ -113,8 +107,8 @@ bool load_drc(const char *path, Model *model, const char *object_name_in)
     if (ret) {
         std::string  object_name;
         if (object_name_in == nullptr) {
-            const char *last_slash = strrchr(path, DIR_SEPARATOR);
-            object_name.assign((last_slash == nullptr) ? path : last_slash + 1);
+            // Edge: either separator, so a path with forward slashes on Windows gives the file name too.
+            object_name = boost::filesystem::path(path).filename().string();
         } else
            object_name.assign(object_name_in);
 
