@@ -3,19 +3,25 @@
 // MIRROR_PRINT macro makes the right nozzle print a copy. Only a printer with print_mode_support uses them.
 #include <catch2/catch.hpp>
 
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PrintMode.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
+#include "libslic3r/Utils.hpp"
 
 #include "test_data.hpp"
+
+#include <boost/filesystem.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
@@ -401,4 +407,150 @@ TEST_CASE("Print modes: a painted object prints with one filament", "[PrintModes
     CHECK(pm_live_t_lines(lines).size() == (std::string(mode) == "single" ? 1 : 2)); // Copy: T0 and T1 of the start
     for (const std::string &l : lines)
         CHECK(l.find("WIPE_TOWER_START") == std::string::npos);
+}
+
+namespace {
+
+// The Sovol system presets (with the Orca filament library their filaments inherit from), loaded once into a scratch
+// data dir.
+PresetBundle &pm_sovol_bundle()
+{
+    static std::unique_ptr<PresetBundle> bundle;
+    static std::unique_ptr<PresetBundle> library;
+    if (bundle)
+        return *bundle;
+    const std::string             saved_data_dir = data_dir();
+    const boost::filesystem::path scratch = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("printmodes_%%%%-%%%%");
+    boost::filesystem::create_directories(scratch);
+    set_data_dir(scratch.string());
+    const std::string profiles = (boost::filesystem::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles").string();
+    library = std::make_unique<PresetBundle>();
+    library->load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                           ForwardCompatibilitySubstitutionRule::EnableSilent);
+    bundle = std::make_unique<PresetBundle>();
+    bundle->load_vendor_configs_from_json(profiles, "Sovol", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                          library.get());
+    set_data_dir(saved_data_dir);
+    return *bundle;
+}
+
+const char *PmM1dPrinter  = "Sovol M1D 0.4 nozzle";
+const char *PmM1dProcess  = "0.20mm Standard @Sovol M1D 0.4 nozzle";
+const char *PmM1dFilament = "M1D PLA";
+
+} // namespace
+
+// The sidebar's Print mode row (PR B) writes print_mode / print_mode_tool into PresetBundle::project_config, as the plate
+// type: the 3MF keeps them and opening the project puts them back there, never into the process preset.
+TEST_CASE("Print modes: the mode round-trips through a 3MF project", "[PrintModes][Preset]")
+{
+    PresetBundle &bundle = pm_sovol_bundle();
+    // A fresh bundle's project config has the two keys, Multi by default.
+    REQUIRE(bundle.project_config.option("print_mode") != nullptr);
+    REQUIRE(bundle.project_config.option("print_mode_tool") != nullptr);
+    CHECK(bundle.project_config.option("print_mode")->serialize() == "multi");
+
+    REQUIRE(bundle.printers.select_preset_by_name(PmM1dPrinter, true));
+    REQUIRE(bundle.prints.select_preset_by_name(PmM1dProcess, true));
+    REQUIRE(bundle.filaments.select_preset_by_name(PmM1dFilament, true));
+    bundle.filament_presets = { PmM1dFilament };
+    // The process carries neither key, so the mode can never mark it modified.
+    CHECK(bundle.prints.get_edited_preset().config.option("print_mode") == nullptr);
+    CHECK(bundle.prints.get_edited_preset().config.option("print_mode_tool") == nullptr);
+
+    // Copy on Right 3, as the sidebar writes it.
+    bundle.project_config.set_key_value("print_mode", new ConfigOptionEnum<PrintModeType>(pmCopy));
+    bundle.project_config.set_key_value("print_mode_tool", new ConfigOptionInt(3));
+    DynamicPrintConfig cfg = bundle.full_config_secure();
+    {
+        const PrintModeState state = resolve_print_mode(cfg);
+        CHECK(state.mode == pmCopy);
+        CHECK(state.tool == 3);
+        const ConfigOptionPoints *area = print_mode_exclude_area(state, cfg);
+        REQUIRE(area != nullptr);
+        CHECK(area->values.front().x() == Approx(178.));
+    }
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "cube";
+    object->add_volume(Test::mesh(Test::TestMesh::cube_20x20x20));
+    object->volumes.front()->name = object->name;
+    object->add_instance()->set_offset(Vec3d(60., 100., 0.));
+    object->ensure_on_bed();
+    const boost::filesystem::path path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("printmodes_%%%%-%%%%.3mf");
+    {
+        PlateData *plate   = new PlateData();
+        plate->plate_index = 0;
+        plate->objects_and_instances.emplace_back(0, 0);
+        StoreParams       sp;
+        const std::string path_str = path.string();
+        sp.path            = path_str.c_str();
+        sp.model           = &model;
+        sp.config          = &cfg;
+        sp.plate_data_list = { plate };
+        sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+        REQUIRE(store_bbs_3mf(sp));
+        release_PlateData_list(sp.plate_data_list);
+    }
+
+    // Another session: the slicer is in Multi when the project opens.
+    bundle.project_config.set_key_value("print_mode", new ConfigOptionEnum<PrintModeType>(pmMulti));
+    bundle.project_config.set_key_value("print_mode_tool", new ConfigOptionInt(0));
+
+    DynamicPrintConfig        loaded;
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::EnableSilent);
+    En3mfType                 type = En3mfType::From_BBS;
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     project_presets;
+    Semver                    version;
+    Model reloaded = Model::read_from_archive(path.string(), &loaded, &substitutions, type,
+                                              LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::Silence, &plates,
+                                              &project_presets, &version);
+    release_PlateData_list(plates);
+    REQUIRE(loaded.option("print_mode") != nullptr);
+    CHECK(loaded.option("print_mode")->serialize() == "copy");
+    REQUIRE(loaded.option("print_mode_tool") != nullptr);
+    CHECK(loaded.option("print_mode_tool")->getInt() == 3);
+
+    // Opening it (Plater::load_files -> load_config_model) puts the mode back into the project config.
+    const std::string             saved_data_dir = data_dir();
+    const boost::filesystem::path scratch = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("printmodes_load_%%%%-%%%%");
+    boost::filesystem::create_directories(scratch);
+    set_data_dir(scratch.string());
+    DynamicPrintConfig config;
+    config.apply(FullPrintConfig::defaults());
+    config += std::move(loaded);
+    bundle.load_config_model(path.string(), std::move(config), version);
+    set_data_dir(saved_data_dir);
+    boost::filesystem::remove(path);
+
+    CHECK(bundle.printers.get_edited_preset().config.opt_bool("print_mode_support"));
+    CHECK(bundle.project_config.option("print_mode")->serialize() == "copy");
+    CHECK(bundle.project_config.opt_int("print_mode_tool") == 3);
+    CHECK(bundle.prints.get_edited_preset().config.option("print_mode") == nullptr);
+    {
+        const DynamicPrintConfig full  = bundle.full_config_secure();
+        const PrintModeState     state = resolve_print_mode(full);
+        CHECK(state.mode == pmCopy);
+        CHECK(state.tool == 3);
+        CHECK(state.filament == 0);
+        CHECK(print_mode_exclude_area(state, full) != nullptr);
+    }
+
+    // The same project with another printer selected (no print_mode_support): the project keeps Copy, the print is Multi
+    // and the plate has no mode area (the sidebar shows no Print mode row there).
+    REQUIRE(bundle.printers.select_preset_by_name("Sovol SV06 0.4 nozzle", true));
+    {
+        const DynamicPrintConfig full = bundle.full_config_secure();
+        CHECK_FALSE(full.opt_bool("print_mode_support"));
+        CHECK(full.option("print_mode")->serialize() == "copy");
+        const PrintModeState state = resolve_print_mode(full);
+        CHECK(state.mode == pmMulti);
+        CHECK_FALSE(state.forced());
+        CHECK(print_mode_exclude_area(state, full) == nullptr);
+    }
+    REQUIRE(bundle.printers.select_preset_by_name(PmM1dPrinter, true));
+    bundle.project_config.set_key_value("print_mode", new ConfigOptionEnum<PrintModeType>(pmMulti));
+    bundle.project_config.set_key_value("print_mode_tool", new ConfigOptionInt(0));
 }
