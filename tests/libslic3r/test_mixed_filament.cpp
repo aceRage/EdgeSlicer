@@ -6443,6 +6443,31 @@ TEST_CASE("Mixed Z gradient: each band's A share follows the ramp", "[MixedFilam
         CHECK(mixed_z_gradient_layer_picks(0.8, 0.2, {}).empty());
         CHECK(mixed_z_gradient_layer_picks(0.8, 0.2, { 0.2 }) == std::vector<uint8_t>{ 1 });
     }
+    SECTION("a custom curve shapes the whole-layer picks (curve editor)")
+    {
+        // The linear ramp gives the same picks through either overload.
+        const auto linear = [](double t) { return 0.8 + (0.2 - 0.8) * t; };
+        CHECK(mixed_z_gradient_layer_picks(linear, heights) == mixed_z_gradient_layer_picks(0.8, 0.2, heights));
+        // Hold A at 100 % over the bottom half, then fall linearly to 0 %: no B layer in the bottom half, and the
+        // upper half's bands follow the falling line (A's share 2 * (1 - t)).
+        MixedFilament row;
+        row.gradient_enabled = true;
+        row.gradient_start   = 0.99f;
+        row.gradient_end     = 0.01f;
+        row.gradient_curve   = { { 0.f, 1.f }, { 0.5f, 1.f }, { 1.f, 0.f } };
+        const std::vector<uint8_t> picks =
+            mixed_z_gradient_layer_picks([&row](double t) { return double(row.gradient_ratio_a_at(float(t))); }, heights);
+        REQUIRE(picks.size() == heights.size());
+        for (size_t i = 0; i < heights.size() / 2; ++i)
+            CHECK(picks[i] == 1);
+        CHECK(picks.back() == 0);
+        const std::vector<double> shares = mixed_z_gradient_band_shares(picks, 80);
+        REQUIRE(shares.size() == 10);
+        for (size_t k = 5; k < shares.size(); ++k) {
+            const double t_mid = (double(k) + 0.5) / 10.;
+            CHECK(std::abs(shares[k] - 2. * (1. - t_mid)) <= 0.03);
+        }
+    }
 }
 
 TEST_CASE("Mixed Z gradient: rows and contexts it does not apply to", "[MixedFilament][ZGradient]")

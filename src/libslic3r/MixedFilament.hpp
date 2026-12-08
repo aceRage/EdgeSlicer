@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <utility>
 
@@ -787,6 +788,9 @@ RedundantFilamentSet compute_redundant_filaments(
 // (2i + 1) / (2N) (the ramp of Snapmaker Orca and Bambu Studio). Each layer goes to the component furthest behind
 // its target height so far, so the share of every band follows the ramp.
 std::vector<uint8_t> mixed_z_gradient_layer_picks(double start_share_a, double end_share_a, const std::vector<double> &layer_heights);
+// The same with A's target share read from `share_a_at(t)`, t = (2i + 1) / (2N): a custom gradient curve
+// (MixedFilament::gradient_ratio_a_at). Shares are clamped to [0, 1].
+std::vector<uint8_t> mixed_z_gradient_layer_picks(const std::function<double(double)> &share_a_at, const std::vector<double> &layer_heights);
 
 // Returns true when the mixed filament represents a simple two-color gradient
 // that can be rendered as a vertical color ramp (no manual pattern, exactly 2 components).

@@ -3336,18 +3336,24 @@ std::string MixedFilamentManager::clamp_serialized_entries_to_physical_count(con
 // share of the layer height, the larger deficit prints the layer and pays the layer height back.
 std::vector<uint8_t> mixed_z_gradient_layer_picks(double start_share_a, double end_share_a, const std::vector<double> &layer_heights)
 {
+    start_share_a = std::clamp(start_share_a, 0., 1.);
+    end_share_a   = std::clamp(end_share_a, 0., 1.);
+    return mixed_z_gradient_layer_picks([start_share_a, end_share_a](double t) { return start_share_a + (end_share_a - start_share_a) * t; },
+                                        layer_heights);
+}
+
+std::vector<uint8_t> mixed_z_gradient_layer_picks(const std::function<double(double)> &share_a_at, const std::vector<double> &layer_heights)
+{
     std::vector<uint8_t> picks(layer_heights.size(), uint8_t(0));
     if (picks.empty())
         return picks;
-    start_share_a  = std::clamp(start_share_a, 0., 1.);
-    end_share_a    = std::clamp(end_share_a, 0., 1.);
     const double n = double(layer_heights.size());
     double deficit_a = 0.; // A height the ramp asked for so far, less the A height printed
     double deficit_b = 0.;
     for (size_t i = 0; i < layer_heights.size(); ++i) {
         const double h       = std::max(0., layer_heights[i]);
         const double t       = (2. * double(i) + 1.) / (2. * n);
-        const double share_a = start_share_a + (end_share_a - start_share_a) * t;
+        const double share_a = std::clamp(share_a_at(t), 0., 1.);
         deficit_a += share_a * h;
         deficit_b += (1. - share_a) * h;
         // Ties go to A, as Bambu Studio's pick of the first largest deficit does.

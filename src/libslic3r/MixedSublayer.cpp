@@ -64,7 +64,12 @@ unsigned int MixedFilamentManager::resolve_z_gradient(unsigned int       filamen
             target = i;
         heights.push_back(layers[i]->height);
     }
-    const std::vector<uint8_t> picks = mixed_z_gradient_layer_picks(double(mf->gradient_start), double(mf->gradient_end), heights);
+    // A custom curve (the curve editor) shapes the ramp; a row without one keeps the linear start -> end ramp
+    // exactly as before.
+    const std::vector<uint8_t> picks =
+        mf->gradient_curve.size() >= 2 && !mf->has_gradient_stops() ?
+            mixed_z_gradient_layer_picks([mf](double t) { return double(mf->gradient_ratio_a_at(float(t))); }, heights) :
+            mixed_z_gradient_layer_picks(double(mf->gradient_start), double(mf->gradient_end), heights);
     return picks[target] != 0 ? mf->component_a : mf->component_b;
 }
 
