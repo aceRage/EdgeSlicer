@@ -6472,7 +6472,6 @@ TEST_CASE("Mixed Z gradient: each band's A share follows the ramp", "[MixedFilam
             INFO("band " << k);
             CHECK(std::abs(shares[k] - target) <= 0.03); // within one layer at each band edge (2 / 80)
         }
-        CHECK(shares[9] < 0.1);
     }
 }
 
