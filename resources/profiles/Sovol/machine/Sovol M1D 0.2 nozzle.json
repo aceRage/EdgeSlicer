@@ -119,6 +119,15 @@
         "6",
         "7"
     ],
+    "tool_part_fan_name": [
+        "fan0",
+        "fan1",
+        "fan1",
+        "fan1",
+        "fan1",
+        "fan1",
+        "fan1"
+    ],
     "printer_extruder_variant": [
         "Direct Drive Standard",
         "Direct Drive Standard",

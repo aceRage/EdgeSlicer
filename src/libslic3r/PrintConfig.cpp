@@ -5979,6 +5979,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));
 
+    // EdgeSlicer: part fan per tool (Sovol M1D and other Klipper machines whose tools have their own part fans).
+    def = this->add("tool_part_fan_name", coStrings);
+    def->label = L("Part fan name (Klipper)");
+    def->tooltip = L("For printers whose tools have their own part cooling fans, controlled by Klipper's SET_FAN_SPEED: "
+                     "the name of this tool's fan in the printer's Klipper configuration (for example fan0). "
+                     "At every tool change the fan of the tool that takes over is set to the current part cooling "
+                     "fan speed, and the other tools' fans are switched off. "
+                     "Leave it empty for printers whose firmware handles this itself. Used only with Klipper "
+                     "G-code and when at least two different fan names are set.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionStrings { "" });
+
 
     def = this->add("time_cost", coFloat);
     def->label = L("Time cost");
@@ -12115,7 +12127,9 @@ void PrintConfigDef::init_extruder_option_keys()
         "retract_when_changing_layer", "retract_length_toolchange", "retract_restart_extra_toolchange", "extruder_colour",
         "default_filament_profile","retraction_distances_when_cut","long_retractions_when_cut",
         // Snapmaker: flow-variant (already defined; resized with nozzle_diameter)
-        "nozzle_volume_type"
+        "nozzle_volume_type",
+        // EdgeSlicer: part fan per tool
+        "tool_part_fan_name"
     };
 
     m_extruder_retract_keys = {

@@ -840,6 +840,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "initial_layer_fan_speed",
         "fan_kickstart",
         "part_cooling_fan_min_pwm",
+        "tool_part_fan_name",
         "fan_speedup_overhangs",
         "fan_speedup_time",
         "filament_colour",

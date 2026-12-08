@@ -2995,6 +2995,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloats,              first_x_layer_optional_fan_speed))
     ((ConfigOptionInts,                optional_fan_full_speed_layer))
     ((ConfigOptionFloats,              pre_start_fan_time))
+    // EdgeSlicer, part fan per tool: the Klipper fan name of each tool's own part cooling fan
+    // (SET_FAN_SPEED FAN=<name>); "" = none (printer key, here for the same C1009 reason).
+    ((ConfigOptionStrings,             tool_part_fan_name))
 )
 
 // This object is mapped to Perl as Slic3r::Config::Print.
