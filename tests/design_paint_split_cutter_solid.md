@@ -913,3 +913,34 @@ furthest distance from the kept rim goes into `rim_dev`, so the skirt widens to 
 - the PS fixtures of 9.1 for the cap.
 
 Estimate: 2 days. B stays parked: no Grinch loop needed it.
+
+### 15.7 PR 1 (2026-12-07): `feat/paint-split-membrane-1`, gate on the final build
+
+Production form of 15.6, on `feat/paint-split-r7`.
+- **Opt-in.** Developer mode's "Membrane cap (experimental)" checkbox in the Shell panel, saved in app settings as
+  `paint_split_membrane_cap`. There is no environment variable.
+- **Spike knobs removed.** `key_walls`, `smooth_len` and `key_fallback` are gone.
+- **Untangle bound.** A plane whose untangle drops a point more than 6 mm (`untangle_max`) from the kept rim is
+  refused.
+- **One-side test.** It keeps 15.6's full band exclusion; scaling it to the cap refused five clean Grinch caps in a
+  first build. A cap with no skin seen then tests the skin inside its rim, at least 0.3 mm from the paint line. A cap
+  is refused only on 0.5 mm2 or more of skin.
+
+| Grinch, Depth 2, Taper 20 % In | PR 1 | C2 (15.6) | R7h |
+|---|---|---|---|
+| Membrane caps | 14 / 19 | 16 / 19 | - |
+| Loops parted | 30 / 32 | 30 / 32 | 30 / 32 |
+| Apply, all patches, Key 6 | 74.6 s | 77.5 s | 108.2 s |
+| Patch 7 In, Key 6: piece / crumbs / rest's skin outside the band | 71,430 / 0.010 % / 16.7 mm2 | the same | 71,526 / 0.009 % / 16.8 mm2 |
+| Patch 4: crumbs / rest's skin outside the band | 0.252 % / 0.08 mm2 (R7h's cap: untangle 16.6 mm) | 0.769 % / 0.60 mm2 | 0.252 % / 0.08 mm2 |
+
+- **R7h's cap kept on 5 loops:**
+  - patches 2 L0, 3 L0 and 4 L0: the untangle would drop 9.2, 15.0 and 16.6 mm, over the bound;
+  - patch 10 L0: the one-side test, 10.3 % of 417 mm2;
+  - patch 1 L3: the inside-the-rim test, 100 % of 10.4 mm2. C2 capped that loop cleanly, so this refusal is probably
+    over-cautious; it costs nothing against R7h.
+- **Patch 5's cap is now tested:** 0 % of 7.0 mm2 inside the rim, and used. Patch 4 never reaches the test, because
+  the untangle bound refuses it first. Patches 6 L2 and 9 L2 still see under 0.05 mm2.
+- **Every other patch** is within 0.5 mm3 of C2.
+- **Cylinder:** unchanged from 15.6. Top 22.376 / 17.624 and apex 23.159 / 16.841 against the design's 23.167 /
+  16.833; wedge +0.1 / -1.6 %.
