@@ -3221,23 +3221,19 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_fo
     auto pass_floor = [&](unsigned int extruder) {
         return std::max<double>(adaptive_layer_height_range_for_filament(print_cfg, extruder).min_height, mixed_lower);
     };
-    // Whether some layer above the first can hold both passes of the ramp over their floors. If none can, the planner
-    // would print every layer as one component anyway (its carry-over) and, with a prime tower, plan a nominal tool
-    // change on top of each such pass: the whole-layer picks give the same bands with fewer tool changes, so such
-    // an object keeps them (MixedFilamentManager::resolve_z_gradient).
+    // Whether some layer above the first is tall enough to hold both passes over their floors (with the planner's
+    // carry-over a thin share waits until it reaches its floor, so any such layer can print two passes). If none is,
+    // the planner would print every layer as one component anyway and, with a prime tower, plan a nominal tool change
+    // on top of each such pass: the whole-layer picks give the same bands with fewer tool changes, so such an object
+    // keeps them (MixedFilamentManager::resolve_z_gradient).
     auto ramp_can_split = [&](const MixedFilament &mf) {
         const size_t n = print_object.layer_count();
         if (n < 2 || mf.component_a < 1 || mf.component_b < 1)
             return false;
-        const double floor_a = pass_floor(mf.component_a);
-        const double floor_b = pass_floor(mf.component_b);
-        for (size_t i = 1; i < n; ++i) {
-            const double h       = print_object.get_layer(int(i))->height;
-            const double t       = (2. * double(i) + 1.) / (2. * double(n));
-            const double share_a = std::clamp(double(mf.gradient_start) + (double(mf.gradient_end) - double(mf.gradient_start)) * t, 0.01, 0.99);
-            if (share_a * h + EPSILON >= floor_a && (1. - share_a) * h + EPSILON >= floor_b)
+        const double floors = pass_floor(mf.component_a) + pass_floor(mf.component_b);
+        for (size_t i = 1; i < n; ++i)
+            if (print_object.get_layer(int(i))->height + EPSILON >= floors)
                 return true;
-        }
         return false;
     };
     std::vector<uint8_t> row_ok(rows.size(), uint8_t(0));

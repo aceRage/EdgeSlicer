@@ -1570,3 +1570,34 @@ TEST_CASE("Mixed Z gradient: the sublayer key leaves an unpainted non-gradient r
     for (double share : mixgrad_band_shares(objects[0], 20))
         CHECK(std::abs(share - 0.5) <= 0.06);
 }
+
+// A ramp that never reaches 40 % for its minor component (0.9 -> 0.7 at 0.2 mm, 0.08 mm floor) is still planned: the
+// layer holds both floors (0.16 mm), so the minor component's carried share prints a floor-height pass now and then.
+TEST_CASE("Mixed Z gradient: a ramp outside the split zone is planned with carried passes", "[MixedSublayer][Slice][ZGradient]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    Print          print;
+    Model          model;
+    MixgradOptions opt;
+    opt.sublayer = true;
+    opt.start    = 0.9f;
+    opt.end      = 0.7f;
+    slice_gradient_cubes(print, model, true, opt);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(!object.local_z_intervals().empty());
+    const std::vector<MixgradPlanLayer> plan = mixgrad_plan_layers(object);
+    size_t two_pass = 0;
+    double a = 0., h = 0.;
+    for (size_t i = 1; i < plan.size(); ++i) {
+        INFO("layer " << i);
+        for (double ph : plan[i].h)
+            CHECK((ph == 0. || ph >= 0.08 - 1e-6));
+        if (plan[i].passes >= 2)
+            ++two_pass;
+        a += plan[i].h[0];
+        h += plan[i].h[0] + plan[i].h[1];
+    }
+    CHECK(two_pass > 10);
+    REQUIRE(h > 0.);
+    CHECK_THAT(a / h, WithinAbs(0.8, 0.03));
+}
