@@ -1702,9 +1702,10 @@ void Print::update_shrinkage_compensation(size_t num_extruders)
         const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_filaments);
         if (PrintObject::has_support_material(object_config)) {
             append_support_extruders(object_config, (unsigned int)num_filaments, extruders);
-            // Support groups: a filament only a group's interface prints with is used too.
-            append(extruders, PrintObject::support_group_interface_extruders(*model_object, object_config.support_interface_filament.value,
-                                                                             (unsigned int)num_filaments));
+            // Support groups: a filament only a group's interface prints with is used too (never in a print mode).
+            if (print_mode_forced_filament() == 0)
+                append(extruders, PrintObject::support_group_interface_extruders(*model_object, object_config.support_interface_filament.value,
+                                                                                 (unsigned int)num_filaments));
         } else if (PrintObject::has_support_addons(object_config) && object_config.support_filament != 0) {
             // Stabilizers or fins without supports print with the support filament; 0 follows the object.
             unsigned int i = (unsigned int)object_config.support_filament - 1;

@@ -982,6 +982,7 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // False until the G-code selects its first filament. m_extruder_id starts at 0 only as a placeholder
         // (BambuStudio / OrcaSlicer start at -1): the first selection is a load, not a change away from filament 0.
         bool m_filament_selected;
+        int  m_locked_filament = -1; // see set_locked_filament()
         std::vector<int> m_output_tool_filaments; // Per-nozzle process P4: see set_output_tool_filaments()
         std::map<unsigned int, std::set<unsigned int>> m_first_layer_phase_layers; // see set_first_layer_phase_layers()
         ExtruderColors m_extruder_colors;
@@ -1066,6 +1067,10 @@ inline bool is_bbl_special_tool_command(int tool_number)
             m_cp_color.current  = m_extruder_colors[id];
             m_filament_selected = true;
         }
+        // EdgeSlicer print modes (Copy / Mirror): every T command of the G-code (the start G-code's "T0" and "T1") selects
+        // this filament: no filament change is counted or timed and no tool change move is stored. -1 (the default, and
+        // after reset()) reads T commands as usual. Set after reset(), before the start G-code is processed.
+        void set_locked_filament(int id) { m_locked_filament = id; }
         // Mixed first slab (review S3): per filament, the G-code layers (1-based, after the first) on which it still
         // prints its first layer because its bed slab is extruded there. A tool change pre-heat on those layers takes
         // the first layer temperature. Empty without a bed slab.

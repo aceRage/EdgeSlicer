@@ -4641,6 +4641,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // without an assignment or when two used filaments share a tool.
     m_writer.set_output_tools(filament_output_tools(print.config(), print.extruders()));
     m_processor.set_output_tool_filaments(output_tool_filaments(m_writer.output_tools()));
+    // EdgeSlicer print modes: in Copy / Mirror the start G-code's "T0" / "T1" pick nozzles for the copy macro; the
+    // processor books every path to the one filament with no filament change (no change count or time).
+    m_processor.set_locked_filament(m_print_mode.copy_or_mirror() ? m_print_mode.filament : -1);
     m_cooling_buffer->set_output_tool_filaments(output_tool_filaments(m_writer.output_tools()));
     if (m_layer_time_speed_smoothing)
         m_layer_time_speed_smoothing->set_output_tool_filaments(output_tool_filaments(m_writer.output_tools()));
@@ -12458,7 +12461,8 @@ void GCode::GCodeOutputStream::close()
 
 void GCode::GCodeOutputStream::write(const char* what)
 {
-    // EdgeSlicer print modes (Copy / Mirror): a SET_FAN_SPEED line after every M106 line, for the right nozzle's fan.
+    // EdgeSlicer print modes (Copy / Mirror): a SET_FAN_SPEED line after every part fan line (M106 S / M107), for the
+    // right nozzle's fan.
     std::string with_fan_repeat;
     if (what != nullptr && ! m_part_fan_repeat.empty()) {
         const std::string chunk(what);
@@ -14763,6 +14767,13 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         gcode += this->set_filament_pressure_advance(extruder_id);
         m_last_pos_defined = false;
         return gcode;
+    }
+    if (m_print_mode.forced()) {
+        // Backstop: nothing changes the tool in these modes (the print and support configs carry one filament). A
+        // second filament that still reached the tool ordering prints with the selected tool: no T line, no change G-code.
+        BOOST_LOG_TRIVIAL(error) << "Print mode " << print_mode_gcode_name(m_print_mode.mode) << ": tool change to filament "
+                                 << (extruder_id + 1) << " skipped, printing with filament " << (m_writer.extruder()->id() + 1);
+        return "";
     }
 
     // if we are running a single-extruder setup, just set the extruder and return nothing

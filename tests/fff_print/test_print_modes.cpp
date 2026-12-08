@@ -4,6 +4,8 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
@@ -218,9 +220,54 @@ TEST_CASE("Print modes: the part fan repeat line", "[PrintModes]")
     CHECK(print_mode_fan_repeat_line("M106 S255", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=1\n");
     CHECK(print_mode_fan_repeat_line("M106 S0", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=0\n");
     CHECK(print_mode_fan_repeat_line("M106 S89 ; enable fan", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=0.35\n");
+    // P2 / P3 are the auxiliary and chamber fans, not the part fan.
     CHECK(print_mode_fan_repeat_line("M106 P2 S255", "fan1").empty());
-    CHECK(print_mode_fan_repeat_line("M107", "fan1").empty());
+    CHECK(print_mode_fan_repeat_line("M106 P3 S100", "fan1").empty());
+    CHECK(print_mode_fan_repeat_line("M107", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=0\n");
+    CHECK(print_mode_fan_repeat_line("M107 ; part fan off", "fan1") == "SET_FAN_SPEED FAN=fan1 SPEED=0\n");
+    CHECK(print_mode_fan_repeat_line("M1070", "fan1").empty());
     CHECK(print_mode_fan_repeat_line("M106 S127", "").empty());
+    CHECK(print_mode_fan_repeat_line("M107", "").empty());
+}
+
+TEST_CASE("Print modes: Copy and Mirror warn when the copying nozzle's part fan cannot follow", "[PrintModes]")
+{
+    const bool mirror = GENERATE(false, true);
+    INFO((mirror ? "mirror" : "copy"));
+    Model model;
+    pm_add_cubes(model, { { Vec2d(40., 100.), 1 } });
+    auto fan_warnings = [&model](const DynamicPrintConfig &config, bool valid = true) {
+        Print print;
+        print.apply(model, config);
+        std::vector<StringObjectException> warnings;
+        const StringObjectException err = print.validate(&warnings);
+        INFO("validate: " << err.string);
+        if (valid)
+            CHECK(err.string.empty());
+        else if (! err.string.empty())
+            WARN("validate (not Klipper): " << err.string);
+        size_t n = 0;
+        for (const StringObjectException &w : warnings)
+            if (w.opt_key == "tool_part_fan_name" && w.string.find("part fan of tool 1 will not run") != std::string::npos)
+                ++ n;
+        return n;
+    };
+    const char *mode = mirror ? "mirror" : "copy";
+    // The M1D set-up: Klipper and a fan name for tool 1.
+    CHECK(fan_warnings(pm_config(true, mode, 1)) == 0);
+    {
+        DynamicPrintConfig config = pm_config(true, mode, 1);
+        config.option<ConfigOptionStrings>("tool_part_fan_name")->values = { "fan0", "", "", "", "", "", "" };
+        CHECK(fan_warnings(config) == 1);
+    }
+    {
+        DynamicPrintConfig config = pm_config(true, mode, 1);
+        config.set_deserialize_strict({ { "gcode_flavor", "marlin2" } });
+        // The warning comes before any error validate() may give for this test printer on Marlin.
+        CHECK(fan_warnings(config, false) == 1);
+    }
+    // Single and Multi never repeat the fan.
+    CHECK(fan_warnings(pm_config(true, "single", 1)) == 0);
 }
 
 TEST_CASE("Print modes: without print_mode_support Copy prints as Multi", "[PrintModes]")
@@ -289,9 +336,19 @@ TEST_CASE("Print modes: Single refuses a tool without a filament", "[PrintModes]
 {
     Model model;
     pm_add_cubes(model, { { Vec2d(40., 100.), 1 } });
-    Print print;
-    print.apply(model, pm_config(true, "single", 3, 2));
-    CHECK(! print.validate().string.empty());
+    {
+        Print print;
+        print.apply(model, pm_config(true, "single", 3, 2));
+        const StringObjectException err = print.validate();
+        CHECK(err.string.find("Single mode prints with tool 3, but the project has no filament for that slot") != std::string::npos);
+        CHECK(err.opt_key == "print_mode_tool");
+    }
+    {
+        // Tool 1 has its filament (slot 2 of 2).
+        Print print;
+        print.apply(model, pm_config(true, "single", 1, 2));
+        CHECK(print.validate().string.empty());
+    }
 }
 
 TEST_CASE("Print modes: Copy and Mirror", "[PrintModes]")
@@ -553,4 +610,149 @@ TEST_CASE("Print modes: the mode round-trips through a 3MF project", "[PrintMode
     REQUIRE(bundle.printers.select_preset_by_name(PmM1dPrinter, true));
     bundle.project_config.set_key_value("print_mode", new ConfigOptionEnum<PrintModeType>(pmMulti));
     bundle.project_config.set_key_value("print_mode_tool", new ConfigOptionInt(0));
+}
+
+namespace {
+
+// A 20 x 20 x 2 mm table top on a 6 x 6 x 8 mm post, two parts of one object, its corner at the given XY. The top's
+// support group prints its support interface with filament 2; everything else follows the object (filament 1).
+void pm_add_table(Model &model, const Vec2d &at)
+{
+    ModelObject *object = model.add_object();
+    object->name        = "table" + std::to_string(model.objects.size());
+    TriangleMesh post(its_make_cube(6., 6., 8.));
+    post.translate(7.f, 7.f, 0.f);
+    TriangleMesh top(its_make_cube(20., 20., 2.));
+    top.translate(0.f, 0.f, 8.f);
+    object->add_volume(post)->config.set("extruder", 1);
+    ModelVolume *top_volume = object->add_volume(top);
+    top_volume->config.set("extruder", 1);
+    top_volume->config.set_key_value("support_interface_filament", new ConfigOptionInt(2));
+    object->add_instance()->set_offset(Vec3d(at.x(), at.y(), 0.));
+    object->ensure_on_bed();
+}
+
+DynamicPrintConfig pm_support_config(const char *mode, int tool, bool by_object)
+{
+    DynamicPrintConfig config = pm_config(true, mode, tool, 7, false);
+    config.set_deserialize_strict({
+        {"enable_support", "1"},
+        {"support_type", "normal(auto)"},
+        {"support_filament", "0"},
+        {"support_interface_filament", "0"},
+        {"support_interface_top_layers", "2"},
+        {"print_sequence", by_object ? "by object" : "by layer"},
+    });
+    return config;
+}
+
+// The 1-based filaments with a non-zero length on the "; filament used [mm] =" line.
+std::vector<int> pm_used_filaments(const std::vector<std::string> &lines)
+{
+    std::vector<int> out;
+    for (const std::string &l : lines) {
+        const std::string key = "; filament used [mm] =";
+        if (l.rfind(key, 0) != 0)
+            continue;
+        std::istringstream in(l.substr(key.size()));
+        int                n = 0;
+        for (std::string v; std::getline(in, v, ',');) {
+            ++ n;
+            if (std::atof(v.c_str()) > 0.)
+                out.push_back(n);
+        }
+        break;
+    }
+    return out;
+}
+
+size_t pm_count_support_interface(const std::vector<std::string> &lines)
+{
+    return size_t(std::count_if(lines.begin(), lines.end(), [](const std::string &l) {
+        return (l.rfind(";TYPE:", 0) == 0 || l.rfind("; FEATURE:", 0) == 0) && l.find("Support interface") != std::string::npos;
+    }));
+}
+
+} // namespace
+
+TEST_CASE("Print modes: a support group's own interface filament does not change the tool", "[PrintModes]")
+{
+    const bool by_object = GENERATE(false, true);
+    INFO((by_object ? "by object" : "by layer"));
+    Model model;
+    pm_add_table(model, Vec2d(20., 100.));
+    if (by_object)
+        pm_add_table(model, Vec2d(100., 100.));
+
+    {
+        // Multi: the group's interface prints with filament 2, so the tool changes to T1.
+        const auto lines = pm_lines(pm_slice(pm_support_config("multi", 0, by_object), model));
+        std::set<std::string> tools;
+        for (const std::string &t : pm_live_t_lines(lines))
+            tools.insert(t);
+        CHECK(tools.count("T1") == 1);
+        CHECK(pm_count_support_interface(lines) > 0);
+        CHECK(pm_used_filaments(lines) == std::vector<int>{ 1, 2 });
+    }
+    for (const auto &[mode, tool] : { std::pair<const char *, int>{ "copy", 1 }, std::pair<const char *, int>{ "single", 3 } }) {
+        INFO(mode);
+        Print print;
+        print.apply(model, pm_support_config(mode, tool, by_object));
+        REQUIRE(print.validate().string.empty());
+        const auto lines = pm_lines(Test::gcode(print));
+        const bool single = std::string(mode) == "single";
+        // At the source: no support layer keeps an interface for another filament.
+        const unsigned int filament = single ? 3u : 0u;
+        for (const PrintObject *object : print.objects())
+            for (const SupportLayer *layer : object->support_layers())
+                for (const auto &kv : layer->interface_by_extruder)
+                    if (! kv.second.entities.empty())
+                        CHECK(kv.first == filament);
+        // Only the start G-code's T lines.
+        const std::vector<std::string> expected = single ? std::vector<std::string>{ "T3" } : std::vector<std::string>{ "T0", "T1" };
+        CHECK(pm_live_t_lines(lines) == expected);
+        // The support interface still prints, all with the mode's one filament.
+        CHECK(pm_count_support_interface(lines) > 0);
+        CHECK(pm_used_filaments(lines) == std::vector<int>{ int(filament) + 1 });
+        // The first selection happens once, not once per object.
+        const std::string t_comment = single ? ";T3" : ";T0";
+        CHECK(size_t(std::count(lines.begin(), lines.end(), t_comment)) == 1);
+        if (single)
+            CHECK(pm_count_prefix(lines, "M109 S220 T3") == 1);
+    }
+}
+
+TEST_CASE("Print modes: Copy and Mirror count no filament change", "[PrintModes]")
+{
+    const bool mirror = GENERATE(false, true);
+    INFO((mirror ? "mirror" : "copy"));
+    auto run = [mirror](double change_time, GCodeProcessorResult &result) {
+        DynamicPrintConfig config = pm_config(true, mirror ? "mirror" : "copy", 1);
+        config.set_deserialize_strict({
+            {"machine_load_filament_time", change_time},
+            {"machine_unload_filament_time", change_time},
+            {"machine_tool_change_time", change_time},
+        });
+        Model model;
+        pm_add_cubes(model, { { Vec2d(40., 100.), 1 }, { Vec2d(80., 100.), 2 } });
+        Print print;
+        print.apply(model, config);
+        REQUIRE(print.validate().string.empty());
+        return pm_lines(Test::gcode(print, result));
+    };
+    GCodeProcessorResult slow, quick;
+    const auto lines = run(100., slow);
+    run(0., quick);
+    CHECK(slow.print_statistics.total_filamentchanges == 0);
+    CHECK(std::none_of(slow.moves.begin(), slow.moves.end(), [](const GCodeProcessorResult::MoveVertex &m) { return m.type == EMoveType::Tool_change; }));
+    const size_t normal = size_t(PrintEstimatedStatistics::ETimeMode::Normal);
+    CHECK(std::abs(slow.print_statistics.modes[normal].time - quick.print_statistics.modes[normal].time) < 1.f);
+    // Every path is booked to filament 1.
+    CHECK(pm_used_filaments(lines) == std::vector<int>{ 1 });
+    for (const GCodeProcessorResult::MoveVertex &m : slow.moves)
+        if (m.type == EMoveType::Extrude)
+            CHECK(m.extruder_id == 0);
+    const size_t changes = pm_index_of(lines, "; total filament change = 0");
+    if (pm_count_prefix(lines, "; total filament change") > 0)
+        CHECK(changes != std::string::npos);
 }

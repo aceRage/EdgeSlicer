@@ -796,9 +796,11 @@ public:
     // The same, minus slots above `num_filaments` (those cannot print; they are reported instead).
     std::vector<unsigned int>   support_group_interface_extruders_in_range(unsigned int num_filaments) const
     {
-        return this->model_object() == nullptr ? std::vector<unsigned int>() :
+        return this->model_object() == nullptr || this->print_mode_forced() ? std::vector<unsigned int>() :
             support_group_interface_extruders(*this->model_object(), m_config.support_interface_filament.value, num_filaments);
     }
+    // EdgeSlicer print modes: true while the print is in Single / Copy / Mirror (one filament, no tool change).
+    bool                        print_mode_forced() const;
     // Ultra (support groups, plan Stage 4b): true when some support group asks for a different
     // number of interface layers than the object does. Classic tree supports cannot honour that -
     // the roof layer count comes out of influence-area propagation in draw_circles(), object-wide -

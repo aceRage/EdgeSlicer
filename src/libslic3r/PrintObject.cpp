@@ -5200,6 +5200,10 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
         // PR 5: except a 0 mm gap where support_group_fill_zero_gap() can honour it.
         if (is_modifier && ! this->support_group_honours_zero_gap(*volume))
             cfg.support_top_z_distance.value = m_config.support_top_z_distance.value;
+        // EdgeSlicer print modes: Single / Copy / Mirror print with one filament, so a group never pins its own
+        // interface filament (it would put a second filament, and a tool change, into SupportLayer::interface_by_extruder).
+        if (this->print_mode_forced())
+            cfg.support_interface_filament.value = m_config.support_interface_filament.value;
 
         std::string name;
         if (const ConfigOption *opt = vol_cfg.option("support_group"); opt != nullptr)
@@ -5489,9 +5493,15 @@ std::vector<std::string> PrintObject::support_group_idle_modifier_names() const
 std::vector<unsigned int> PrintObject::support_group_interface_extruders() const
 {
     const ModelObject *object = this->model_object();
-    if (object == nullptr)
+    // Print modes: one filament, no group interface filament (see support_groups()).
+    if (object == nullptr || this->print_mode_forced())
         return {};
     return support_group_interface_extruders(*object, m_config.support_interface_filament.value);
+}
+
+bool PrintObject::print_mode_forced() const
+{
+    return m_print != nullptr && m_print->print_mode().forced();
 }
 
 std::vector<unsigned int> PrintObject::support_group_interface_extruders(const ModelObject &object, int object_interface_filament,
@@ -6097,7 +6107,8 @@ static std::vector<t_layer_height_range> collect_mixed_painted_z_ranges(const Pr
 {
     std::vector<t_layer_height_range> mixed_ranges;
     const Print *print = print_object.print();
-    if (object_height <= EPSILON || print == nullptr)
+    // Print modes (Single / Copy / Mirror) ignore the paint: no layer heights for it either.
+    if (object_height <= EPSILON || print == nullptr || print->print_mode().forced())
         return mixed_ranges;
 
     const size_t num_physical = print->config().filament_colour.size();
@@ -6172,7 +6183,8 @@ static std::vector<MixedStateZRanges> collect_mixed_painted_z_ranges_by_state(co
 {
     std::vector<MixedStateZRanges> out;
     const Print *print = print_object.print();
-    if (object_height <= EPSILON || print == nullptr)
+    // Print modes (Single / Copy / Mirror) ignore the paint: no layer heights for it either.
+    if (object_height <= EPSILON || print == nullptr || print->print_mode().forced())
         return out;
 
     const size_t num_physical = print->config().filament_colour.size();
