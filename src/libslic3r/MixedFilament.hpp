@@ -441,8 +441,9 @@ public:
     }
 
     // Z gradient on whole layers: the component (1-based) that `object`'s layer at `layer_print_z` prints with
-    // when the row is a two-component gradient (is_simple_gradient) and the object has no Local-Z sub-layer plan
-    // (a plan carries gradients itself). Component A's share ramps from gradient_start at the bottom of the
+    // when the row is a two-component gradient (is_simple_gradient) and the object's Local-Z sub-layer plan, if it
+    // has one, leaves this layer whole (a plan carries gradients itself; a Ratio plan never splits the first
+    // layer). Component A's share ramps from gradient_start at the bottom of the
     // object to gradient_end at its top (mixed_z_gradient_layer_picks). 0 when none of this applies, so the
     // caller keeps its ordinary resolution.
     unsigned int resolve_z_gradient(unsigned int       filament_id,

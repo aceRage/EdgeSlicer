@@ -41,9 +41,16 @@ unsigned int MixedFilamentManager::resolve_z_gradient(unsigned int       filamen
         return 0;
     if (mf->component_a < 1 || mf->component_a > num_physical || mf->component_b < 1 || mf->component_b > num_physical)
         return 0;
-    // An object with a Local-Z sub-layer plan (painted, Subdivide / Ratio) prints its gradient through the plan.
-    if (!object->local_z_intervals().empty())
-        return 0;
+    // An object with a Local-Z sub-layer plan (painted, Subdivide / Ratio) prints its gradient through the plan. A
+    // layer the plan leaves whole (a Ratio row's first layer, never split, as in Bambu Studio) takes the whole-layer
+    // pick below, so the first layer prints the start component, as Bambu Studio's does.
+    if (const std::vector<LocalZInterval> &intervals = object->local_z_intervals(); !intervals.empty()) {
+        const auto it = std::find_if(intervals.begin(), intervals.end(), [layer_print_z](const LocalZInterval &interval) {
+            return std::abs(interval.z_hi - double(layer_print_z)) <= 1e-3;
+        });
+        if (it == intervals.end() || it->has_mixed_paint)
+            return 0;
+    }
     const auto &layers = object->layers();
     if (layers.empty())
         return 0;
