@@ -71,11 +71,13 @@ struct MixedRatioRowState
     void reset() { carry.clear(); last_extruder = 0; }
 };
 
-// The components a row splits into: 3+ gradient ids with their weights (equal when missing), else A / B with
-// mix_b_percent. Ratios are normalized to sum to 1 and zero-share components are dropped. `gradient_ratio_a`
-// in (0, 1) overrides A's share of a two-component row (a Z gradient row on this layer); pass a negative value
-// otherwise. Returns an empty list when the row has fewer than two usable components.
-std::vector<MixedRatioComponent> mixed_ratio_components(const MixedFilament &row, size_t num_physical, double gradient_ratio_a = -1.);
+// The components a row splits into: the colour stops of a multi-colour gradient, 3+ gradient ids with their
+// weights (equal when missing), else A / B with mix_b_percent. Ratios are normalized to sum to 1 and zero-share
+// components are dropped. `gradient_t` in [0, 1] is this layer's normalized height in the row's Z gradient run:
+// a gradient row's shares then come from its curve or colour stops, and components at 0 % stay in the list (so
+// the list, and the carry-over aligned with it, is the same on every layer). Pass a negative value otherwise.
+// Returns an empty list when the row has fewer than two usable components.
+std::vector<MixedRatioComponent> mixed_ratio_components(const MixedFilament &row, size_t num_physical, double gradient_t = -1.);
 
 // The Ratio passes of one layer, bottom to top. The heights always sum to `layer_height`.
 //   * Each component wants ratio x lh plus its carry. A component whose want is below its floor gets no pass;
@@ -157,8 +159,8 @@ struct BambuMixedSlots
     std::vector<std::string> ratios;            // filament_mixed_sublayer_ratios
     std::vector<bool>        gradient;          // filament_mixed_gradient
     std::vector<std::string> gradient_range;    // filament_mixed_gradient_range
-    std::vector<std::string> gradient_curve;    // filament_mixed_gradient_curve (dropped, D11)
-    std::vector<bool>        gradient_per_part; // filament_mixed_gradient_per_part (dropped, D11)
+    std::vector<std::string> gradient_curve;    // filament_mixed_gradient_curve -> MixedFilament::gradient_curve
+    std::vector<bool>        gradient_per_part; // filament_mixed_gradient_per_part -> MixedFilament::gradient_per_part
 
     bool any_mixed() const;
 };
@@ -172,7 +174,7 @@ struct BambuMixedImportResult
     std::vector<unsigned int> id_remap;
     // 0-based old slots that were mixed and are gone from the filament arrays.
     std::vector<size_t>       removed_slots;
-    // Rows that lost a custom gradient curve or a per-part gradient (D11), for the load notification.
+    // Import problems worth telling the user about (e.g. an unreadable gradient curve), for the load notification.
     std::vector<std::string>  notices;
 };
 

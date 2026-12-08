@@ -61,15 +61,26 @@ unsigned int resolve_mixed_with_layer_heights(const MixedFilamentManager *mixed_
     // nominal tool change follows the passes. Only without a prime tower: with one, the tower's tool-change plan
     // and the G-code's nominal sequence must keep the ordinary resolve (as Subdivide does), or the planned and
     // the requested tool changes no longer match (seen on the X1C tower).
-    if (current_object != nullptr && !current_object->local_z_intervals().empty() &&
-        current_object->print() != nullptr && !current_object->print()->has_wipe_tower()) {
+    // With a tower, a layer whose Ratio passes all use ONE filament (a whole-layer pass) has no pass order to
+    // disagree with the tower's plan, so it is filed under that filament too; otherwise the cadence resolve below
+    // adds a second filament that prints nothing but the tower (one extra tool change on every layer).
+    if (current_object != nullptr && !current_object->local_z_intervals().empty() && current_object->print() != nullptr) {
         const int mixed_idx = mixed_mgr->mixed_index_from_filament_id(filament_id_1based, num_physical);
-        if (mixed_idx >= 0)
-            if (const unsigned int ratio_last = local_z_ratio_last_extruder(current_object->local_z_intervals(),
-                                                                            current_object->local_z_sublayer_plan(), size_t(mixed_idx),
-                                                                            double(layer_print_z));
-                ratio_last != 0)
-                return ratio_last;
+        if (mixed_idx >= 0) {
+            const bool         tower = current_object->print()->has_wipe_tower();
+            unsigned int ratio_tool =
+                tower ? local_z_ratio_single_extruder(current_object->local_z_intervals(), current_object->local_z_sublayer_plan(),
+                                                      size_t(mixed_idx), double(layer_print_z))
+                      : local_z_ratio_last_extruder(current_object->local_z_intervals(), current_object->local_z_sublayer_plan(),
+                                                    size_t(mixed_idx), double(layer_print_z));
+            // A multi-colour gradient's cadence fallback only knows its first two colours (component_a/b), which
+            // may print nothing on this layer (orange -> yellow higher up); file the layer under a filament it uses.
+            if (ratio_tool == 0 && mixed_row != nullptr && mixed_row->has_gradient_stops())
+                ratio_tool = local_z_ratio_last_extruder(current_object->local_z_intervals(), current_object->local_z_sublayer_plan(),
+                                                         size_t(mixed_idx), double(layer_print_z));
+            if (ratio_tool != 0)
+                return ratio_tool;
+        }
     }
 
     // Z gradient on whole layers (an object with no sub-layer plan): A's share ramps over the object's height.

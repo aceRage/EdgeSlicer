@@ -97,6 +97,12 @@ bool local_z_interval_has_passes(const LocalZInterval &interval, const std::vect
 // is the one the Ratio passes end with and no extra tool change follows them.
 unsigned int local_z_ratio_last_extruder(const std::vector<LocalZInterval> &intervals, const std::vector<SubLayerPlan> &plans,
                                          size_t row_idx, double print_z);
+// Like local_z_ratio_last_extruder, but only when every Ratio pass of row `row_idx` on that layer prints with one
+// and the same filament (a whole-layer pass, as a Z-gradient row near 100% / 0% plans); 0 otherwise. Such a layer
+// has no pass order for a prime tower's tool-change plan to disagree with, so ToolOrdering can file it under that
+// filament even with a tower, instead of adding the cadence filament that would only print the tower.
+unsigned int local_z_ratio_single_extruder(const std::vector<LocalZInterval> &intervals, const std::vector<SubLayerPlan> &plans,
+                                           size_t row_idx, double print_z);
 
 struct SubLayerPlan
 {
@@ -115,10 +121,10 @@ struct SubLayerPlan
     // The top pass of its Ratio row on this layer: ironing prints here only, once (D6).
     bool   ratio_last_pass { false };
     // How the planner ordered this Ratio row on this layer (Bambu Studio's ascending order, asked for or forced by a
-    // top surface) and the gradient share of component A it used (< 0: none). The AdaptiveLayerMerge band split
+    // top surface) and the gradient height position t it used (< 0: none). The AdaptiveLayerMerge band split
     // (P3, D9) re-plans the row's passes over the band heights with the same choices.
     bool   ratio_ascending { false };
-    double ratio_gradient_a { -1.0 };
+    double ratio_gradient_t { -1.0 };
     // The height a Ratio pass takes its share of: the layer height, or the merged band height (P3). Every path of the
     // pass keeps pass height / this of its own flow (bridges included).
     double ratio_layer_height { 0.0 };

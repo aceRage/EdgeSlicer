@@ -3,6 +3,8 @@
 #include "I18N.hpp"
 #include "MixedColorMatchHelpers.hpp"
 #include "MixedGradientSelector.hpp"
+#include "MixedGradientCurveEditor.hpp"
+#include "MixedGradientStopsEditor.hpp"
 #include "MixedColorMatchPanel.hpp"
 #include "MixedFilamentBadge.hpp"
 #include "MixedSublayerUi.hpp"
@@ -188,6 +190,10 @@ MixedFilamentDialog::MixedFilamentDialog(wxWindow* parent,
     // Direction 1: B→A (component_b starts dominant, transitions to component_a)
     //              Implemented as: gradient_start < gradient_end (e.g., 0.2 → 0.8)
     m_gradient_direction = (existing.gradient_start >= existing.gradient_end) ? 0 : 1;
+    if (existing.has_gradient_stops()) {
+        m_grad_stops  = existing.gradient_stops;
+        m_grad_curves = existing.gradient_stop_curves;
+    }
 
     // Restore tri-picker weights from slash-separated weight string
     if (m_current_mode == MODE_RATIO && !existing.gradient_component_weights.empty()) {
@@ -240,7 +246,7 @@ wxBitmap MixedFilamentDialog::make_color_bitmap(const wxColour& c, int size)
 int MixedFilamentDialog::max_filaments_for_mode(int mode) const
 {
     if (mode == MODE_RATIO)    return 3;
-    if (mode == MODE_GRADIENT) return 2;
+    if (mode == MODE_GRADIENT) return std::max(2, std::min(int(kMixedGradientMaxStops), int(m_filament_colours.size())));
     return 4;
 }
 
@@ -563,6 +569,33 @@ void MixedFilamentDialog::build_ui()
             std::vector<int> selections;
             for (int i = 0; i < m_filament_rows.size(); ++i)
                 selections.push_back(get_filament_index((int)i));
+            if (m_current_mode == MODE_GRADIENT) {
+                // Turn the whole gradient upside down: stop order, holds and every transition curve.
+                sync_gradient_stops_from_rows();
+                std::reverse(selections.begin(), selections.end());
+                std::reverse(m_grad_stops.begin(), m_grad_stops.end());
+                for (MixedGradientStop& s : m_grad_stops) {
+                    const float lo = 1.f - s.hold_hi;
+                    s.hold_hi      = 1.f - s.hold_lo;
+                    s.hold_lo      = lo;
+                }
+                std::reverse(m_grad_curves.begin(), m_grad_curves.end());
+                for (MixedGradientCurve& c : m_grad_curves)
+                    for (MixedGradientCurvePoint& p : c) {
+                        p.x = 1.f - p.x;
+                        p.y = 1.f - p.y;
+                    }
+                normalize_mixed_gradient_stops(m_grad_stops, m_grad_curves);
+                rebuild_all_combos_with_selections(selections);
+                sync_rows_to_result();
+                if (m_stops_editor)
+                    m_stops_editor->set_stops(m_grad_stops, m_grad_curves);
+                refresh_gradient_editors();
+                load_selected_transition();
+                update_preview();
+                update_compatibility_warning();
+                return;
+            }
             std::swap(selections[0], selections[1]);
             m_gradient_direction = 0;
             rebuild_all_combos_with_selections(selections);
@@ -576,6 +609,26 @@ void MixedFilamentDialog::build_ui()
         m_btn_remove_filament->SetToolTip(_L("Remove last filament"));
         m_btn_remove_filament->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
             sync_rows_to_result();
+            if (m_current_mode == MODE_GRADIENT) {
+                if (m_grad_stops.size() <= 2) return;
+                m_grad_stops.pop_back();
+                if (!m_grad_curves.empty()) m_grad_curves.pop_back();
+                normalize_mixed_gradient_stops(m_grad_stops, m_grad_curves);
+                wxWeakRef<wxWindow> weak_self(this);
+                CallAfter([weak_self]() {
+                    if (!weak_self) return;
+                    auto* self = static_cast<MixedFilamentDialog*>(weak_self.get());
+                    self->rebuild_filament_rows();
+                    if (self->m_stops_editor) self->m_stops_editor->set_stops(self->m_grad_stops, self->m_grad_curves);
+                    self->refresh_gradient_editors();
+                    self->load_selected_transition();
+                    self->update_sublayer_card();
+                    self->update_preview();
+                    self->update_compatibility_warning();
+                    self->Layout(); self->Fit();
+                });
+                return;
+            }
             int new_count = std::max(2, (int)m_filament_rows.size() - 1);
             if (new_count == 2) {
                 m_tri_wx = 1.0/3.0; m_tri_wy = 1.0/3.0; m_tri_wz = 1.0/3.0;
@@ -597,6 +650,34 @@ void MixedFilamentDialog::build_ui()
         m_btn_add_filament->SetToolTip(_L("Add one filament"));
         m_btn_add_filament->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
             sync_rows_to_result();
+            if (m_current_mode == MODE_GRADIENT) {
+                // A new colour on top, using the first filament no stop uses yet; then even spacing.
+                if ((int)m_grad_stops.size() >= max_filaments_for_mode(MODE_GRADIENT)) return;
+                std::set<unsigned int> used;
+                for (const MixedGradientStop& s : m_grad_stops) used.insert(s.filament);
+                unsigned int pick = 0;
+                for (unsigned int id = 1; id <= m_filament_colours.size(); ++id)
+                    if (!used.count(id)) { pick = id; break; }
+                if (pick == 0) return;
+                m_grad_stops.push_back({ pick, 1.f, 1.f });
+                m_grad_curves.resize(m_grad_stops.size() - 1);
+                MixedGradientStopsEditor::spread_evenly(m_grad_stops);
+                normalize_mixed_gradient_stops(m_grad_stops, m_grad_curves);
+                wxWeakRef<wxWindow> weak_self(this);
+                CallAfter([weak_self]() {
+                    if (!weak_self) return;
+                    auto* self = static_cast<MixedFilamentDialog*>(weak_self.get());
+                    self->rebuild_filament_rows();
+                    if (self->m_stops_editor) self->m_stops_editor->set_stops(self->m_grad_stops, self->m_grad_curves);
+                    self->refresh_gradient_editors();
+                    self->load_selected_transition();
+                    self->update_sublayer_card();
+                    self->update_preview();
+                    self->update_compatibility_warning();
+                    self->Layout(); self->Fit();
+                });
+                return;
+            }
             resize_gradient_ids((int)m_filament_rows.size() + 1);
             wxWeakRef<wxWindow> weak_self(this);
             CallAfter([weak_self]() {
@@ -919,19 +1000,13 @@ void MixedFilamentDialog::build_ui()
             wxAutoBufferedPaintDC dc(m_preview_panel);
             if (m_current_mode == MODE_GRADIENT && m_filament_rows.size() >= 2) {
                 wxSize sz = m_preview_panel->GetClientSize();
-                int ia = std::max(0, std::min(get_filament_index(0), (int)m_filament_colours.size()-1));
-                int ib = std::max(0, std::min(get_filament_index(1), (int)m_filament_colours.size()-1));
-                wxColour ca = parse_mixed_color(m_filament_colours[ia]);
-                wxColour cb = parse_mixed_color(m_filament_colours[ib]);
-                if (m_gradient_direction != 0)
-                    std::swap(ca, cb);
                 wxImage img(sz.GetWidth(), sz.GetHeight());
                 unsigned char* data = img.GetData();
-                // Vertical gradient: top = cb-last, bottom = ca-first
-                // (t=1.0 at top→pure cb, t=0 at bottom→pure ca, matching gradient_start/end direction 0)
+                // Vertical gradient: bottom of the panel = bottom of the model, each row the
+                // colour stops' blend at that height (holds and transition curves).
                 for (int y = 0; y < sz.GetHeight(); ++y) {
-                    float t = (sz.GetHeight() > 1) ? 1.0f - float(y) / float(sz.GetHeight() - 1) : 0.5f;
-                    wxColour c = blend_pair_filament_mixer(ca, cb, t);
+                    const float h = (sz.GetHeight() > 1) ? 1.0f - float(y) / float(sz.GetHeight() - 1) : 0.5f;
+                    wxColour c = gradient_colour_at(h);
                     for (int x = 0; x < sz.GetWidth(); ++x) {
                         int idx = (y * sz.GetWidth() + x) * 3;
                         data[idx]   = c.Red();
@@ -950,6 +1025,80 @@ void MixedFilamentDialog::build_ui()
             dc.DrawRectangle(0, 0, sz.x, sz.y);
         });
         m_gradient_effect_card_sizer->Add(m_preview_panel, 0, wxALIGN_LEFT | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
+
+        // Gradient curve: share of each filament against model height.
+        {
+            if (m_grad_stops.size() < 2) {
+                // Two-colour row: its single curve becomes one transition between zero-width holds
+                // (a straight line from the stored start/end, or the old direction default).
+                MixedGradientCurve initial = m_result.gradient_curve;
+                if (initial.size() < 2) {
+                    const bool has_range = std::abs(m_result.gradient_start - m_result.gradient_end) >= MixedFilament::k_min_gradient_difference;
+                    initial = has_range ? MixedGradientCurveEditor::linear_curve(m_result.gradient_start, m_result.gradient_end)
+                                        : MixedGradientCurveEditor::linear_curve(MixedFilament::k_default_gradient_dominant,
+                                                                                 MixedFilament::k_default_gradient_minority);
+                }
+                const unsigned int a = std::max(1u, m_result.component_a);
+                const unsigned int b = m_result.component_b != a ? std::max(1u, m_result.component_b) : (a == 1 ? 2u : 1u);
+                mixed_gradient_curve_to_stops(a, b, initial, m_grad_stops, m_grad_curves);
+            }
+            normalize_mixed_gradient_stops(m_grad_stops, m_grad_curves);
+
+            auto* stops_title = new wxStaticText(m_gradient_effect_card, wxID_ANY, _L("Colours along the height"));
+            stops_title->SetFont(Label::Body_14);
+            stops_title->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#242424")));
+            stops_title->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
+            m_gradient_effect_card_sizer->Add(stops_title, 0, wxLEFT | wxRIGHT, FromDIP(16));
+            m_gradient_effect_card_sizer->AddSpacer(FromDIP(4));
+
+            m_stops_editor = new MixedGradientStopsEditor(m_gradient_effect_card, m_grad_stops, m_grad_curves);
+            m_stops_editor->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) {
+                m_grad_stops  = m_stops_editor->stops();
+                m_grad_curves = m_stops_editor->curves();
+                if (m_preview_panel) m_preview_panel->Refresh();
+                update_preview();
+            });
+            m_stops_editor->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+                m_grad_curves = m_stops_editor->curves();
+                load_selected_transition();
+                if (m_preview_panel) m_preview_panel->Refresh();
+            });
+            m_gradient_effect_card_sizer->Add(m_stops_editor, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
+            m_gradient_effect_card_sizer->AddSpacer(FromDIP(8));
+
+            m_curve_title = new wxStaticText(m_gradient_effect_card, wxID_ANY, _L("Blend Curve"));
+            m_curve_title->SetFont(Label::Body_14);
+            m_curve_title->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#242424")));
+            m_curve_title->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
+            m_gradient_effect_card_sizer->Add(m_curve_title, 0, wxLEFT | wxRIGHT, FromDIP(16));
+            m_gradient_effect_card_sizer->AddSpacer(FromDIP(4));
+
+            m_curve_editor = new MixedGradientCurveEditor(m_gradient_effect_card, wxColour("#808080"), wxColour("#C0C0C0"),
+                                                          MixedGradientCurveEditor::linear_curve(1.f, 0.f));
+            m_curve_editor->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) {
+                if (m_stops_editor) {
+                    const int sel = m_stops_editor->selected_transition();
+                    MixedGradientCurve c = m_curve_editor->curve();
+                    m_stops_editor->set_transition_curve(sel, c);
+                    m_grad_stops  = m_stops_editor->stops();
+                    m_grad_curves = m_stops_editor->curves();
+                }
+                if (m_preview_panel) m_preview_panel->Refresh();
+                update_preview();
+            });
+            m_gradient_effect_card_sizer->Add(m_curve_editor, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
+            m_gradient_effect_card_sizer->AddSpacer(FromDIP(8));
+            refresh_gradient_editors();
+            load_selected_transition();
+
+            m_chk_gradient_per_part = new wxCheckBox(m_gradient_effect_card, wxID_ANY, _L("Enable per-part gradient"));
+            m_chk_gradient_per_part->SetValue(m_result.gradient_per_part);
+            m_chk_gradient_per_part->SetToolTip(
+                _L("Restart the gradient inside each part of the object, using that part's own height. "
+                   "When off, the gradient runs once over the whole object."));
+            m_chk_gradient_per_part->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
+            m_gradient_effect_card_sizer->Add(m_chk_gradient_per_part, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
+        }
 
         m_gradient_effect_card->SetSizer(m_gradient_effect_card_sizer);
         m_gradient_effect_card->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& evt) { this->SetFocus(); evt.Skip(); });
@@ -1692,9 +1841,15 @@ void MixedFilamentDialog::rebuild_filament_rows()
     }
 
     int count = (int)sels.size();
-    if (m_current_mode == MODE_GRADIENT)
-        count = 2;
-    else
+    if (m_current_mode == MODE_GRADIENT) {
+        // One row per colour stop, bottom to top.
+        if (m_grad_stops.size() >= 2) {
+            sels.clear();
+            for (const MixedGradientStop& s : m_grad_stops)
+                sels.push_back(std::clamp(int(s.filament) - 1, 0, max_idx));
+        }
+        count = std::max(2, std::min((int)std::max<size_t>(2, m_grad_stops.size()), max_filaments_for_mode(MODE_GRADIENT)));
+    } else
         count = std::max(2, std::min(count, max_filaments_for_mode(m_current_mode)));
 
     for (int i = 0; i < count; ++i) {
@@ -2099,8 +2254,8 @@ void MixedFilamentDialog::update_ratio_or_tri_visibility()
     if (m_swatch_card) m_swatch_card->Show(show_swatches);
 
     // Update add/remove button visibility
-    bool can_remove = !is_match_mode && !is_gradient_mode && !is_cycle_mode && (n > 2);
-    bool show_add = !is_match_mode && !is_gradient_mode && !is_cycle_mode && n < max_filaments_for_mode(m_current_mode);
+    bool can_remove = !is_match_mode && !is_cycle_mode && (n > 2);
+    bool show_add = !is_match_mode && !is_cycle_mode && n < max_filaments_for_mode(m_current_mode);
     bool can_add = n < (int)m_filament_colours.size();
     if (m_btn_remove_filament) m_btn_remove_filament->Show(can_remove);
     if (m_btn_add_filament) {
@@ -2111,7 +2266,7 @@ void MixedFilamentDialog::update_ratio_or_tri_visibility()
     // Update filament card title visibility
     if (m_filament_card_title) m_filament_card_title->Show(show_filament_rows);
 
-    const bool show_gradient_swap = is_gradient_mode && (n == 2);
+    const bool show_gradient_swap = is_gradient_mode && (n >= 2);
     if (m_btn_swap_gradient_dir)
         m_btn_swap_gradient_dir->Show(show_gradient_swap);
 
@@ -2169,6 +2324,12 @@ void MixedFilamentDialog::sync_rows_to_result()
     int b = (m_filament_rows.size() > 1) ? get_filament_index(1) : a;
     m_result.component_a = (unsigned int)(std::max(0, a) + 1);
     m_result.component_b = (unsigned int)(std::max(0, b) + 1);
+    if (m_current_mode == MODE_GRADIENT) {
+        // Gradient rows are colour stops, never the interleaved-stripe component list.
+        m_result.gradient_component_ids.clear();
+        sync_gradient_stops_from_rows();
+        return;
+    }
     std::vector<unsigned int> extra_ids;
     for (int i = 2; i < (int)m_filament_rows.size(); ++i) {
         int s = get_filament_index(i);
@@ -3052,8 +3213,95 @@ void MixedFilamentDialog::update_gradient_selector_colors()
     wxColour ca = parse_mixed_color(m_filament_colours[ia]);
     wxColour cb = parse_mixed_color(m_filament_colours[ib]);
     m_gradient_selector->set_colors(ca, cb);
+    // The curve editor shows the selected transition's colours (refresh_gradient_editors).
 
     update_legend_text();
+}
+
+void MixedFilamentDialog::sync_gradient_stops_from_rows()
+{
+    const size_t n = m_filament_rows.size();
+    if (n < 2)
+        return;
+    if (m_grad_stops.size() != n) {
+        // Keep the holds of the stops that remain, add new ones on top, then space them evenly.
+        const bool grew = m_grad_stops.size() < n;
+        m_grad_stops.resize(n, MixedGradientStop{ 0, 1.f, 1.f });
+        m_grad_curves.resize(n - 1);
+        if (grew)
+            MixedGradientStopsEditor::spread_evenly(m_grad_stops);
+    }
+    for (size_t i = 0; i < n; ++i)
+        m_grad_stops[i].filament = (unsigned int)(std::max(0, get_filament_index((int)i)) + 1);
+    normalize_mixed_gradient_stops(m_grad_stops, m_grad_curves);
+}
+
+wxColour MixedFilamentDialog::gradient_stop_colour(size_t stop) const
+{
+    if (stop < m_grad_stops.size() && m_grad_stops[stop].filament >= 1 && m_grad_stops[stop].filament <= m_filament_colours.size())
+        return parse_mixed_color(m_filament_colours[m_grad_stops[stop].filament - 1]);
+    return wxColour(128, 128, 128);
+}
+
+wxColour MixedFilamentDialog::gradient_colour_at(float t) const
+{
+    const auto shares = evaluate_mixed_gradient_stops(m_grad_stops, m_grad_curves, t);
+    int a = -1, b = -1;
+    for (size_t i = 0; i < shares.size(); ++i)
+        if (shares[i].second > 0.f) {
+            if (a < 0) a = int(i);
+            else       b = int(i);
+        }
+    if (a < 0)
+        return gradient_stop_colour(0);
+    if (b < 0)
+        return gradient_stop_colour(size_t(a));
+    return blend_pair_filament_mixer(gradient_stop_colour(size_t(a)), gradient_stop_colour(size_t(b)), shares[size_t(b)].second);
+}
+
+void MixedFilamentDialog::refresh_gradient_editors()
+{
+    if (!m_stops_editor)
+        return;
+    // Filament changes come from the rows; hold edits from the editor itself.
+    bool filaments_differ = m_stops_editor->stops().size() != m_grad_stops.size();
+    for (size_t i = 0; !filaments_differ && i < m_grad_stops.size(); ++i)
+        filaments_differ = m_stops_editor->stops()[i].filament != m_grad_stops[i].filament;
+    if (filaments_differ)
+        m_stops_editor->set_stops(m_grad_stops, m_grad_curves);
+
+    std::vector<wxColour> colours;
+    std::vector<wxString> names;
+    for (size_t i = 0; i < m_grad_stops.size(); ++i) {
+        colours.push_back(gradient_stop_colour(i));
+        names.push_back(wxString::Format("F%u", m_grad_stops[i].filament));
+    }
+    m_stops_editor->set_colors(colours);
+    m_stops_editor->set_names(names);
+
+    if (m_curve_editor) {
+        const int sel = std::clamp(m_stops_editor->selected_transition(), 0, std::max(0, (int)m_grad_stops.size() - 2));
+        if (sel + 1 < (int)m_grad_stops.size()) {
+            m_curve_editor->set_colors(colours[size_t(sel)], colours[size_t(sel + 1)]);
+            m_curve_editor->set_labels(_L("Blend position"), names[size_t(sel)], names[size_t(sel + 1)]);
+        }
+        if (m_curve_title)
+            m_curve_title->SetLabel(sel + 1 < (int)names.size() ?
+                                        wxString::Format(_L("Blend Curve: %s → %s"), names[size_t(sel)], names[size_t(sel + 1)]) :
+                                        _L("Blend Curve"));
+    }
+}
+
+void MixedFilamentDialog::load_selected_transition()
+{
+    if (!m_stops_editor || !m_curve_editor)
+        return;
+    const int sel = m_stops_editor->selected_transition();
+    const std::vector<MixedGradientCurve>& curves = m_stops_editor->curves();
+    const MixedGradientCurve c = sel >= 0 && sel < (int)curves.size() && curves[size_t(sel)].size() >= 2 ?
+                                     curves[size_t(sel)] : MixedGradientCurveEditor::linear_curve(1.f, 0.f);
+    m_curve_editor->set_curve(c);
+    refresh_gradient_editors();
 }
 
 void MixedFilamentDialog::rebuild_cycle_legend()
@@ -3239,6 +3487,8 @@ void MixedFilamentDialog::update_preview()
 {
     if ((int)m_filament_rows.size() == 2)
         update_gradient_selector_colors();
+    if (m_current_mode == MODE_GRADIENT)
+        refresh_gradient_editors();
     update_legend_text();
     if (m_preview_panel)       m_preview_panel->Refresh();
     if (m_preview_blend_panel) m_preview_blend_panel->Refresh();
@@ -3260,6 +3510,8 @@ void MixedFilamentDialog::collect_result()
     m_result.mix_b_percent = val;
     // Default: drop Z-gradient state. Only MODE_GRADIENT re-enables it below.
     m_result.gradient_enabled = false;
+    m_result.gradient_stops.clear();
+    m_result.gradient_stop_curves.clear();
     switch (m_current_mode) {
     case MODE_RATIO:
         m_result.gradient_component_weights.clear();
@@ -3390,16 +3642,49 @@ void MixedFilamentDialog::collect_result()
         m_result.manual_pattern.clear();
         m_result.gradient_enabled = true;
         
-        // Gradient direction mapping:
-        // Direction 0: A→B (component_a starts dominant at 80%, ends at 20%)
-        //              gradient_start=0.8, gradient_end=0.2 (start > end)
-        // Direction 1: B→A (component_a starts at 20%, ends dominant at 80%)
-        //              gradient_start=0.2, gradient_end=0.8 (start < end)
-        // 
-        // The gradient_start/end values represent the ratio of component_a.
-        // Component_b ratio is always (1 - component_a_ratio).
-        
-        if (m_gradient_direction == 0) {
+        // The gradient_start/end values (and the curve's y) are the share of component_a;
+        // component_b's share is always 1 - that.
+        if (m_stops_editor && m_grad_stops.size() >= 3) {
+            // Three or more colours: the stops themselves; the first two filaments are the
+            // pair older code (and older builds) see. Only the Ratio method prints them.
+            MixedGradientStops              stops  = m_grad_stops;
+            std::vector<MixedGradientCurve> curves = m_grad_curves;
+            normalize_mixed_gradient_stops(stops, curves);
+            m_result.gradient_stops       = stops;
+            m_result.gradient_stop_curves = curves;
+            m_result.component_a          = stops.front().filament;
+            for (const MixedGradientStop& s : stops)
+                if (s.filament != stops.front().filament) { m_result.component_b = s.filament; break; }
+            m_result.gradient_curve.clear();
+            m_result.gradient_start  = 0.99f;
+            m_result.gradient_end    = 0.01f;
+            m_result.sublayer_method = int(MixedSublayerMethod::Ratio);
+            m_result.gradient_per_part = m_chk_gradient_per_part && m_chk_gradient_per_part->GetValue();
+        } else if (m_stops_editor && m_grad_stops.size() == 2) {
+            // Two colours: holds + transition fold into the single curve (a straight line is stored
+            // as the plain start/end pair, anything else as gradient_curve with start/end mirroring its ends).
+            const MixedGradientCurve curve = mixed_gradient_stops_to_curve(m_grad_stops, m_grad_curves);
+            m_result.component_a    = m_grad_stops[0].filament;
+            m_result.component_b    = m_grad_stops[1].filament;
+            m_result.gradient_start = std::clamp(curve.front().y, 0.01f, 0.99f);
+            m_result.gradient_end   = std::clamp(curve.back().y, 0.01f, 0.99f);
+            if (mixed_gradient_curve_is_linear(curve))
+                m_result.gradient_curve.clear();
+            else
+                m_result.gradient_curve = curve;
+            m_result.gradient_per_part = m_chk_gradient_per_part && m_chk_gradient_per_part->GetValue();
+        } else if (m_curve_editor) {
+            // Custom curve: a straight line is stored as the plain start/end pair, anything
+            // else as gradient_curve with start/end mirroring its end points.
+            const MixedGradientCurve curve = normalize_mixed_gradient_curve(m_curve_editor->curve());
+            m_result.gradient_start = std::clamp(curve.front().y, 0.01f, 0.99f);
+            m_result.gradient_end   = std::clamp(curve.back().y, 0.01f, 0.99f);
+            if (mixed_gradient_curve_is_linear(curve))
+                m_result.gradient_curve.clear();
+            else
+                m_result.gradient_curve = curve;
+            m_result.gradient_per_part = m_chk_gradient_per_part && m_chk_gradient_per_part->GetValue();
+        } else if (m_gradient_direction == 0) {
             // A→B: component_a goes from dominant to minority
             m_result.gradient_start = MixedFilament::k_default_gradient_dominant;
             m_result.gradient_end   = MixedFilament::k_default_gradient_minority;
@@ -3564,6 +3849,8 @@ void MixedFilamentDialog::update_sublayer_card()
     const int choice = MixedSublayerUi::method_to_choice(row.sublayer_method);
     if (m_sublayer_method_combo->GetSelection() != choice)
         m_sublayer_method_combo->SetSelection(choice);
+    // A gradient of three or more colours only prints as Ratio passes.
+    m_sublayer_method_combo->Enable(!row.has_gradient_stops());
 
     const MixedSublayerMethod method = MixedSublayerUi::effective_method(row, defaults);
     const bool                ratio  = method == MixedSublayerMethod::Ratio;
@@ -3572,7 +3859,10 @@ void MixedFilamentDialog::update_sublayer_card()
         m_sublayer_bs_order->SetValue(row.sublayer_bs_order);
 
     wxString info;
-    if (!MixedSublayerUi::row_can_sublayer(row))
+    if (row.has_gradient_stops())
+        info = _L("A gradient of three or more colours always prints with Ratio: each layer mixes the two colours of its "
+                  "part of the gradient, each pass as thick as that colour's share.");
+    else if (!MixedSublayerUi::row_can_sublayer(row))
         info = _L("Cycle patterns keep their own order and print whole layers.");
     else if (ratio)
         info = _L("Each layer prints once per filament, each pass as thick as that filament's share of the mix. The first layer "

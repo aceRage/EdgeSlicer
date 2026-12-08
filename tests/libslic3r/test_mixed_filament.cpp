@@ -6460,3 +6460,224 @@ TEST_CASE("Mixed Z gradient: rows and contexts it does not apply to", "[MixedFil
     for (int layer = 0; layer < 6; ++layer)
         CHECK(mgr.resolve(id, 2, layer) == (layer % 2 == 0 ? 1u : 2u));
 }
+
+// ---------------------------------------------------------------------------
+// Custom Z-gradient curve (MixedGradientCurve, "rc" / "rp" row tokens)
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Gradient curve: normalize sorts, clamps, merges and pins the ends", "[MixedFilament][GradientCurve]")
+{
+    using Catch::Matchers::WithinAbs;
+    const MixedGradientCurve raw = { { 0.6f, 0.3f }, { 0.2f, 1.4f }, { 0.205f, 0.9f }, { -0.5f, 0.5f } };
+    const MixedGradientCurve c   = normalize_mixed_gradient_curve(raw);
+    // (-0.5 -> 0, 0.5), (0.2, 1.4 -> 1.0) merged with (0.205, 0.9), (0.6, 0.3), plus a flat end at x = 1.
+    REQUIRE(c.size() == 4);
+    CHECK(c.front().x == 0.f);
+    CHECK_THAT(double(c.front().y), WithinAbs(0.5, 1e-6));
+    CHECK_THAT(double(c[1].x), WithinAbs(0.2, 1e-6));
+    CHECK_THAT(double(c[1].y), WithinAbs(0.9, 1e-6));
+    CHECK(c.back().x == 1.f);
+    CHECK_THAT(double(c.back().y), WithinAbs(0.3, 1e-6));
+    CHECK(normalize_mixed_gradient_curve({}).empty());
+}
+
+TEST_CASE("Gradient curve: evaluation passes through points without overshoot", "[MixedFilament][GradientCurve]")
+{
+    using Catch::Matchers::WithinAbs;
+    // Hold 100% A up to 30% height, then fall to 0% at the top (the Bambu screenshot shape).
+    const MixedGradientCurve c = normalize_mixed_gradient_curve({ { 0.f, 1.f }, { 0.15f, 1.f }, { 0.3f, 1.f }, { 1.f, 0.f } });
+    for (const auto &p : c)
+        CHECK_THAT(double(evaluate_mixed_gradient_curve(c, p.x)), WithinAbs(double(p.y), 1e-5));
+    float prev = 2.f;
+    for (int i = 0; i <= 100; ++i) {
+        const float t = float(i) / 100.f;
+        const float y = evaluate_mixed_gradient_curve(c, t);
+        CHECK(y >= 0.f);
+        CHECK(y <= 1.f);
+        CHECK(y <= prev + 1e-6f); // monotone: never rises
+        prev = y;
+        if (t <= 0.3f)
+            CHECK_THAT(double(y), WithinAbs(1.0, 1e-5)); // the hold stays flat
+    }
+    CHECK_FALSE(mixed_gradient_curve_is_linear(c));
+    CHECK(mixed_gradient_curve_is_linear({ { 0.f, 0.8f }, { 0.5f, 0.5f }, { 1.f, 0.2f } }));
+}
+
+TEST_CASE("Gradient curve: Edge and Bambu string formats round-trip", "[MixedFilament][GradientCurve]")
+{
+    const MixedGradientCurve c = { { 0.f, 0.15f }, { 0.5f, 0.5f }, { 1.f, 0.85f } };
+    CHECK(encode_mixed_gradient_curve(c) == "0:0.15_0.5:0.5_1:0.85");
+    CHECK(encode_bambu_gradient_curve(c) == "0,0.15|0.5,0.5|1,0.85");
+    CHECK(decode_mixed_gradient_curve("0:0.15_0.5:0.5_1:0.85") == c);
+    CHECK(decode_bambu_gradient_curve("0,0.15|0.5,0.50|1,0.85") == c);
+    CHECK(decode_bambu_gradient_curve("garbage").empty());
+    CHECK(decode_bambu_gradient_curve("0,0.1").empty()); // one point is not a curve
+    CHECK(decode_mixed_gradient_curve("0:0.1_x:0.2").empty());
+}
+
+TEST_CASE("Gradient curve: row serialization keeps curve and per-part, older rows stay linear", "[MixedFilament][GradientCurve][Serialization]")
+{
+    using Catch::Matchers::WithinAbs;
+    const std::vector<std::string> colors = { "#FF0000", "#00FF00" };
+    MixedFilamentManager           mgr;
+    mgr.add_custom_filament(1, 2, 50, colors);
+    auto &mf             = mgr.mixed_filaments().front();
+    mf.gradient_enabled  = true;
+    // Rise and fall back: equal end points, which the plain start/end pair alone would reject.
+    mf.gradient_curve    = { { 0.f, 0.2f }, { 0.5f, 0.9f }, { 1.f, 0.2f } };
+    mf.gradient_per_part = true;
+
+    const std::string serialized = mgr.serialize_custom_entries();
+    CHECK(serialized.find("r1/0.2000/0.2000") != std::string::npos);
+    CHECK(serialized.find(",rc0:0.2_0.5:0.9_1:0.2") != std::string::npos);
+    CHECK(serialized.find(",rp1") != std::string::npos);
+
+    MixedFilamentManager loaded;
+    loaded.load_custom_entries(serialized, colors);
+    REQUIRE(loaded.mixed_filaments().size() == 1);
+    const auto &row = loaded.mixed_filaments().front();
+    CHECK(row.gradient_enabled);
+    CHECK(row.gradient_per_part);
+    REQUIRE(row.gradient_curve.size() == 3);
+    CHECK_THAT(double(row.gradient_ratio_a_at(0.5f)), WithinAbs(0.9, 1e-5));
+    CHECK(row.manual_pattern.empty()); // the rc/rp tokens never leak into the pattern
+    CHECK(row.gradient_curve == mf.gradient_curve);
+    CHECK_THAT(double(row.gradient_start), WithinAbs(0.2, 1e-4)); // mirrors the curve ends
+
+    SECTION("a straight-line curve is stored as the plain start/end pair")
+    {
+        MixedFilamentManager m2;
+        m2.add_custom_filament(1, 2, 50, colors);
+        auto &r            = m2.mixed_filaments().front();
+        r.gradient_enabled = true;
+        r.gradient_start   = 0.8f;
+        r.gradient_end     = 0.2f;
+        r.gradient_curve   = { { 0.f, 0.8f }, { 1.f, 0.2f } };
+        const std::string s = m2.serialize_custom_entries();
+        CHECK(s.find(",rc") == std::string::npos);
+        CHECK(s.find(",rp") == std::string::npos);
+    }
+    SECTION("a row without curve tokens evaluates linearly")
+    {
+        MixedFilament plain;
+        plain.gradient_start = 0.8f;
+        plain.gradient_end   = 0.2f;
+        CHECK_THAT(double(plain.gradient_ratio_a_at(0.5f)), WithinAbs(0.5, 1e-6));
+        CHECK_THAT(double(plain.gradient_ratio_a_at(0.f)), WithinAbs(0.8, 1e-6));
+    }
+}
+
+TEST_CASE("Gradient stops: holds, transitions and normalization", "[MixedFilament][GradientStops]")
+{
+    using Catch::Matchers::WithinAbs;
+    MixedGradientStops              stops  = { { 4, 0.3f, 0.15f }, { 3, 0.45f, 0.55f }, { 6, 0.9f, 0.7f } };
+    std::vector<MixedGradientCurve> curves = { {}, {} };
+    normalize_mixed_gradient_stops(stops, curves);
+    REQUIRE(stops.size() == 3);
+    CHECK(stops[0].hold_lo == 0.f);          // first hold starts at the bottom
+    CHECK(stops[0].hold_hi >= stops[0].hold_lo);
+    CHECK(stops[2].hold_hi == 1.f);          // last hold reaches the top
+    REQUIRE(curves.size() == 2);
+
+    stops  = { { 4, 0.f, 0.2f }, { 3, 0.4f, 0.6f }, { 6, 0.8f, 1.f } };
+    curves = { {}, {} };
+    auto at = [&](float t, size_t i) { return double(evaluate_mixed_gradient_stops(stops, curves, t)[i].second); };
+    CHECK_THAT(at(0.1f, 0), WithinAbs(1.0, 1e-6));  // grey hold
+    CHECK_THAT(at(0.3f, 0), WithinAbs(0.5, 1e-6));  // halfway grey -> orange
+    CHECK_THAT(at(0.3f, 1), WithinAbs(0.5, 1e-6));
+    CHECK_THAT(at(0.5f, 1), WithinAbs(1.0, 1e-6));  // orange hold
+    CHECK_THAT(at(0.75f, 2), WithinAbs(0.75, 1e-6)); // orange -> yellow, 3/4 through
+    CHECK_THAT(at(0.95f, 2), WithinAbs(1.0, 1e-6));
+    for (float t = 0.f; t <= 1.f; t += 0.01f) {
+        double sum = 0.;
+        int    nonzero = 0;
+        for (const auto &s : evaluate_mixed_gradient_stops(stops, curves, t)) {
+            sum += s.second;
+            nonzero += s.second > 0.f ? 1 : 0;
+        }
+        CHECK_THAT(sum, WithinAbs(1.0, 1e-5));
+        CHECK(nonzero <= 2); // never more than two filaments on one layer
+    }
+
+    // A custom transition curve shapes the blend.
+    curves[1] = { { 0.f, 1.f }, { 0.5f, 1.f }, { 1.f, 0.f } };
+    CHECK_THAT(at(0.65f, 1), WithinAbs(1.0, 1e-6)); // the transition runs 0.6 -> 0.8
+    CHECK_THAT(at(0.7f, 1), WithinAbs(1.0, 1e-6));  // its first half holds orange
+    CHECK(at(0.75f, 1) < 1.0);
+}
+
+TEST_CASE("Gradient stops: two stops fold into the single curve and back", "[MixedFilament][GradientStops]")
+{
+    using Catch::Matchers::WithinAbs;
+    const MixedGradientStops              stops  = { { 1, 0.f, 0.2f }, { 2, 0.6f, 1.f } };
+    const std::vector<MixedGradientCurve> curves = { {} };
+    const MixedGradientCurve              curve  = mixed_gradient_stops_to_curve(stops, curves);
+    for (float t : { 0.1f, 0.3f, 0.4f, 0.5f, 0.8f })
+        CHECK_THAT(double(evaluate_mixed_gradient_curve(curve, t)),
+                   WithinAbs(double(evaluate_mixed_gradient_stops(stops, curves, t)[0].second), 0.02));
+
+    MixedGradientStops              back;
+    std::vector<MixedGradientCurve> back_curves;
+    mixed_gradient_curve_to_stops(1, 2, curve, back, back_curves);
+    REQUIRE(back.size() == 2);
+    REQUIRE(back_curves.size() == 1);
+    CHECK_THAT(double(evaluate_mixed_gradient_stops(back, back_curves, 0.4f)[0].second), WithinAbs(0.5, 0.02));
+}
+
+TEST_CASE("Gradient stops: row serialization, older-build fallback and filament removal", "[MixedFilament][GradientStops][Serialization]")
+{
+    using Catch::Matchers::WithinAbs;
+    const std::vector<std::string> colors = { "#FFFFFF", "#000000", "#FAAA7E", "#6C6C6C", "#9B9EA0", "#FFFF80" };
+    MixedFilamentManager           mgr;
+    mgr.add_custom_filament(4, 3, 50, colors);
+    auto &mf                = mgr.mixed_filaments().front();
+    mf.gradient_enabled     = true;
+    mf.gradient_stops       = { { 4, 0.f, 0.15f }, { 3, 0.45f, 0.55f }, { 6, 0.9f, 1.f } };
+    mf.gradient_stop_curves = { {}, { { 0.f, 1.f }, { 0.3f, 0.9f }, { 1.f, 0.f } } };
+
+    const std::string serialized = mgr.serialize_custom_entries();
+    CHECK(serialized.find(",rs4:0:0.15_3:0.45:0.55_6:0.9:1") != std::string::npos);
+    CHECK(serialized.find(",rk1~0:1_0.3:0.9_1:0") != std::string::npos);
+    CHECK(serialized.find(",rk0~") == std::string::npos); // a straight transition needs no token
+    CHECK(serialized.find("r1/0.9900/0.0100") != std::string::npos); // older builds: first two colours
+    CHECK(serialized.find(",sm3") != std::string::npos);  // Ratio is the only method that prints 3+ colours
+    CHECK(serialized.find("4,3,") == 0);
+
+    MixedFilamentManager loaded;
+    loaded.load_custom_entries(serialized, colors);
+    REQUIRE(loaded.mixed_filaments().size() == 1);
+    const auto &row = loaded.mixed_filaments().front();
+    REQUIRE(row.has_gradient_stops());
+    CHECK(row.gradient_stops == mf.gradient_stops);
+    REQUIRE(row.gradient_stop_curves.size() == 2);
+    CHECK(row.gradient_stop_curves[0].empty());
+    CHECK(row.gradient_stop_curves[1].size() == 3);
+    CHECK(row.gradient_enabled);
+    CHECK(row.sublayer_method == 3);
+    CHECK(row.manual_pattern.empty());
+    CHECK(row.gradient_component_ids.empty());
+
+    SECTION("every stop filament is a used extruder")
+    {
+        std::vector<unsigned int> ids = { unsigned(6 + 1 - 1) }; // virtual id 7, 0-based 6
+        loaded.expand_0based_extruder_ids(ids, colors.size());
+        CHECK(ids == std::vector<unsigned int>({ 2, 3, 5 }));
+    }
+    SECTION("deleting a stop's filament removes the row, deleting another shifts the stops")
+    {
+        MixedFilamentManager m2;
+        m2.load_custom_entries(serialized, colors);
+        m2.remove_physical_filament(1);
+        REQUIRE(m2.mixed_filaments().size() == 1);
+        CHECK(m2.mixed_filaments().front().gradient_stops[2].filament == 5);
+        m2.remove_physical_filament(5);
+        CHECK(m2.mixed_filaments().empty());
+    }
+    SECTION("a stop beyond the physical count rejects the row")
+    {
+        MixedFilamentManager m3;
+        m3.load_custom_entries(serialized, { "#FFFFFF", "#000000", "#FAAA7E", "#6C6C6C" });
+        CHECK(m3.mixed_filaments().empty() || !m3.mixed_filaments().front().has_gradient_stops());
+        CHECK(MixedFilamentManager::clamp_serialized_entries_to_physical_count(serialized, 4).empty());
+    }
+}

@@ -121,6 +121,34 @@ unsigned int local_z_ratio_last_extruder(const std::vector<LocalZInterval> &inte
     return 0;
 }
 
+unsigned int local_z_ratio_single_extruder(const std::vector<LocalZInterval> &intervals, const std::vector<SubLayerPlan> &plans,
+                                           size_t row_idx, double print_z)
+{
+    for (const LocalZInterval &interval : intervals) {
+        if (std::abs(interval.z_hi - print_z) > 1e-4 || !local_z_interval_has_passes(interval, plans))
+            continue;
+        unsigned int only     = 0;
+        bool         any_pass = false;
+        const size_t end_idx  = std::min(plans.size(), interval.first_sublayer_idx + interval.sublayer_count);
+        for (size_t plan_idx = interval.first_sublayer_idx; plan_idx < end_idx; ++plan_idx) {
+            const SubLayerPlan &plan = plans[plan_idx];
+            if (!plan.ratio_pass || plan.dependency_group != row_idx + 1)
+                continue;
+            any_pass = true;
+            for (size_t e = 0; e < plan.painted_masks_by_extruder.size(); ++e) {
+                if (plan.painted_masks_by_extruder[e].empty())
+                    continue;
+                if (only != 0 && only != unsigned(e + 1))
+                    return 0; // two filaments on this layer: keep the ordinary resolve
+                only = unsigned(e + 1);
+            }
+        }
+        if (any_pass)
+            return only;
+    }
+    return 0;
+}
+
 namespace {
 
 constexpr double LOCAL_Z_PERIMETER_MASK_EXPAND_MM = 0.10;
