@@ -907,8 +907,8 @@ furthest distance from the kept rim goes into `rim_dev`, so the skirt widens to 
 
 **PR 1 would be:**
 - the engine flag, off by default, behind Developer mode (Paint Split's Key depth with "membrane cap"), with the untangle;
-- a limit on how much the untangle may drop. Patch 4's 16.5 mm should fall back to R7h's cap; 5 mm would keep every
-  other loop on the Grinch;
+- a limit on how much the untangle may drop. Patch 4's 16.5 mm should fall back to R7h's cap; 6 mm would keep every
+  other loop on the Grinch (the next largest is patch 5, 5.0 mm);
 - a one-side test that can see small patches (an `excl` scaled to the patch, or the test run on the cap's rim band);
 - the PS fixtures of 9.1 for the cap.
 
