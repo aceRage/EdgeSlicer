@@ -2636,6 +2636,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Used to overcome the PWM start-up threshold on fans that cannot spool below a certain duty cycle.
     // A value of 0 (the default) leaves behaviour unchanged. A fan command of 0 (off) is always honoured.
     ((ConfigOptionInt,                 part_cooling_fan_min_pwm))
+    // EdgeSlicer: the Klipper fan name of each tool's own part cooling fan (SET_FAN_SPEED FAN=<name>); "" = none.
+    ((ConfigOptionStrings,             tool_part_fan_name))
     ((ConfigOptionFloats,              filament_diameter))
     ((ConfigOptionFloats,              filament_density))
     ((ConfigOptionStrings,             filament_type))
