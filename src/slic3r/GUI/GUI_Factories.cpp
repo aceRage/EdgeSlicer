@@ -742,6 +742,7 @@ wxMenu* MenuFactory::append_submenu_add_handy_model(wxMenu* menu, ModelVolumeTyp
     static const std::vector<HandyModel> models = {
         {L("Orca Cube"),           {"OrcaCube_v2.3mf", "OrcaPlug_v2.stl"},                   true},
         {L("OrcaSliced Combo"),    {"OrcaSliced.3mf", "OrcaCube_v2.3mf", "OrcaPlug_v2.stl"}, true},
+        {L("Orca Badge"),          {"OrcaBadge.3mf"}},
         {L("Orca Tolerance Test"), {"OrcaToleranceTest.stl"}},
         {L("3DBenchy"),            {"3DBenchy.3mf"}},
         {L("Autodesk FDM Test"),   {"ksr_fdmtest_v4.3mf"}},
