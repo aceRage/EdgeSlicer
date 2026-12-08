@@ -1,0 +1,16 @@
+{
+    "type": "filament",
+    "name": "M1D PLA @0.8 nozzle",
+    "inherits": "M1D PLA",
+    "from": "system",
+    "setting_id": "GFSA04",
+    "instantiation": "true",
+    "filament_id": "GFL99",
+    "filament_flow_ratio": [
+        "0.903"
+    ],
+    "compatible_prints": [],
+    "compatible_printers": [
+        "Sovol M1D 0.8 nozzle"
+    ]
+}
