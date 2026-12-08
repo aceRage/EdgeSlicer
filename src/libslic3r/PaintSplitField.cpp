@@ -1792,6 +1792,7 @@ struct PsMemCap
     double               secs{ 0. };
     size_t               untangled{ 0 };    // rim points R7h's untangle dropped
     double               untangle_over{ 0. }; // the largest untangle refused for its size (mm), on any plane
+    bool                 one_side_in{ false }; // the one-side test ran on the skin inside the rim (a small cap)
     double               untangle_dev{ 0. }; // the dropped feet's furthest distance from the kept rim (mm)
 };
 
@@ -2330,10 +2331,10 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
         for (size_t i = 0; i < m; ++i)
             area_g += 0.5 * ps_mem_cross(G[i], G[(i + 1) % m]);
         const double zlim = std::max(5., 0.5 * std::sqrt(std::abs(area_g)));
-        // The walls' band is skipped, but on a small cap (a toe, a finger) that band is all the selection there is: it
-        // shrinks to a third of the cap's radius (at least 0.3 mm), so the test still sees skin.
-        const double r_cap  = std::sqrt(std::abs(area_g) / PI);
-        const double excl_t = std::min(excl, std::max(0.3, r_cap / 3.));
+        // The walls' band is skipped. On a small cap (a toe, a finger) that band can be all the selection there is: then
+        // the skin seen straight over or under the cap's inside (within the kept rim, 0.3 mm or more from the paint line)
+        // is tested instead. The band's skin between the paint line and the feet lies beside the walls, not over the cap.
+        double tested_in = 0., wrong_in = 0.;
         for (const Vec3i32& t : S.indices) {
             const Vec3d  p0 = S.vertices[t[0]].cast<double>(), p1 = S.vertices[t[1]].cast<double>(), p2 = S.vertices[t[2]].cast<double>();
             const Vec3d  g  = (p0 + p1 + p2) / 3.;
@@ -2362,11 +2363,21 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
             }
             if (!found_t || std::abs(z - hq) > zlim)
                 continue;
-            if (line.squared_distance(g) < excl_t * excl_t)
-                continue;
-            out.tested += a;
-            if (z < hq - 0.1)
-                out.wrong += a;
+            const double d2 = line.squared_distance(g);
+            if (d2 >= excl * excl) {
+                out.tested += a;
+                if (z < hq - 0.1)
+                    out.wrong += a;
+            } else if (d2 >= 0.09 && ps_mem_inside(q, G)) {
+                tested_in += a;
+                if (z < hq - 0.1)
+                    wrong_in += a;
+            }
+        }
+        if (!(out.tested > 0.) && tested_in > 0.) {
+            out.tested       = tested_in;
+            out.wrong        = wrong_in;
+            out.one_side_in  = true;
         }
     }
     // ---- The prism: top h (the piece's face), bottom h - thick (the rest's side), side quads round O.
@@ -2401,7 +2412,7 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
        << out.untangle_dev << " mm), rim Taubin " << out.taubin << " (moved "
        << out.rim_dev << " mm), skirt " << E << " mm, reach median " << rs[rs.size() / 2] << " mm, " << M.indices.size() << " tris";
     const double share = out.tested > 0. ? out.wrong / out.tested : 0.;
-    os << ", one side: " << 100. * share << " % of " << out.tested << " mm2 on the rest's side";
+    os << ", one side: " << 100. * share << " % of " << out.tested << " mm2 on the rest's side" << (out.one_side_in ? " (inside the rim)" : "");
     if (out.tested > 0. && share > mc.one_side_max) {
         out.mesh.clear();
         out.rim_mid.clear();
