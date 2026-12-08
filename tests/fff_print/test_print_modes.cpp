@@ -257,6 +257,14 @@ TEST_CASE("Print modes: Single prints everything with one tool", "[PrintModes]")
     CHECK(lines[i++] == "M109 " + t + " S220");
     CHECK(lines[i++] == t);
     CHECK(lines[i++] == "M400");
+    // After the start G-code, as SovolSlicer: the left tool ";T0"; a right slot ";T<n>" and a wait for its temperature.
+    const size_t comment = pm_index_of(lines, ";" + t, i);
+    REQUIRE(comment != std::string::npos);
+    if (tool != 0) {
+        const size_t wait = pm_index_of(lines, "M109 S220 " + t + " ; set nozzle temperature and wait for it to be reached", comment);
+        REQUIRE(wait != std::string::npos);
+        CHECK(wait - comment <= 3);
+    }
     // The layer 2 temperature goes to the printing tool, and to no other.
     CHECK(pm_index_of(lines, "M104 S215 " + t + " ; set nozzle temperature") != std::string::npos);
     CHECK(pm_count_prefix(lines, "M104 S215") == 1);

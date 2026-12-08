@@ -14714,14 +14714,33 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
 
     // EdgeSlicer print modes: in Single / Copy / Mirror the start G-code selects the tool itself (Single "T<n>", Copy /
     // Mirror "T1" and the COPY_PRINT / MIRROR_PRINT macro), and nothing changes the tool later. Bookkeeping only: no
-    // live T line, the filament start G-code, then in Copy / Mirror the commented ";T0" SovolSlicer writes there.
+    // live T line, written as SovolSlicer 2.5.1 writes it (owner's GUI exports):
+    //   left tool (Single T0, Copy, Mirror): the filament start G-code, then ";T0";
+    //   a right-nozzle slot (Single T<n>, n > 0): the change filament G-code, ";T<n>", the filament start G-code, then
+    //   "M109 S<first layer temperature> T<n>".
     if (m_print_mode.forced() && m_writer.extruder() == nullptr) {
         m_start_gcode_filament = -1;
         m_writer.toolchange(extruder_id); // sets the writer's extruder; its T line is not written
-        this->placeholder_parser().set("current_extruder", m_writer.output_tool(extruder_id));
+        const unsigned int out_tool = m_writer.output_tool(extruder_id);
+        const std::string  t_comment = ";T" + std::to_string(out_tool) + "\n";
+        const bool         right_single = m_print_mode.mode == pmSingle && out_tool != 0;
+        this->placeholder_parser().set("current_extruder", out_tool);
         set_cut_retraction_placeholders(this->placeholder_parser(), m_config, size_t(extruder_id));
         set_ec_retraction_placeholders(this->placeholder_parser(), m_config, size_t(extruder_id));
         std::string gcode = m_writer.reset_e(true);
+        if (right_single) {
+            if (const std::string &change_filament_gcode = m_config.change_filament_gcode.value; !change_filament_gcode.empty()) {
+                DynamicConfig config;
+                config.set_key_value("previous_extruder", new ConfigOptionInt(0));
+                config.set_key_value("next_extruder", new ConfigOptionInt(int(out_tool)));
+                config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
+                config.set_key_value("layer_z", new ConfigOptionFloat(this->writer().get_position().z() - m_config.z_offset.value));
+                config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
+                gcode += this->placeholder_parser_process("change_filament_gcode", change_filament_gcode, extruder_id, &config);
+                check_add_eol(gcode);
+            }
+            gcode += t_comment;
+        }
         const std::string &filament_start_gcode = m_config.filament_start_gcode.get_at(extruder_id);
         if (!filament_start_gcode.empty()) {
             DynamicConfig config;
@@ -14732,11 +14751,15 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
             gcode += this->placeholder_parser_process("filament_start_gcode", filament_start_gcode, extruder_id, &config);
             check_add_eol(gcode);
         }
-        if (m_print_mode.copy_or_mirror()) {
-            gcode += ";T" + std::to_string(m_writer.output_tool(extruder_id)) + "\n";
+        if (right_single) {
+            const int temp = get_value_at(m_config, m_config.nozzle_temperature_initial_layer, ConfigFlowDomain::Filament, extruder_id);
+            if (temp > 0)
+                gcode += GCodeWriter::set_temperature(unsigned(temp), m_config.gcode_flavor.value, true, int(out_tool));
+        } else
+            gcode += t_comment;
+        if (m_print_mode.copy_or_mirror())
             // The start G-code's "T1" made the processor book the paths to the right slot; they print with this one.
             m_processor.select_filament_without_change(extruder_id);
-        }
         gcode += this->set_filament_pressure_advance(extruder_id);
         m_last_pos_defined = false;
         return gcode;
