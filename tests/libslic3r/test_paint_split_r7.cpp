@@ -1674,6 +1674,151 @@ TEST_CASE("Paint split R7h: a painted limb's Key depth band leans In and Out vis
     CHECK(vol[2] < vol[0] + 1.3 * wedge);
 }
 
+// Option C (design section 15): the membrane cap on the R7h limb. The cap is a membrane (no R7h cap kept), the cut is
+// closed and conserves volume, the flat top sits at Key depth x tan on the axis, Full's apex at the radius x tan, and the
+// piece is the analytic frustum within 3 % of the wedge, In and Out.
+TEST_CASE("Paint split membrane cap: a painted limb's end is the membrane, its top and wedge as designed", "[PaintSplit][PaintSplitR7][PaintSplitMembrane]")
+{
+    std::vector<std::pair<double, double>> prof;
+    for (int j = 0; j <= 80; ++j)
+        prof.emplace_back(8., 0.5 * double(j));
+    const indexed_triangle_set cyl = r7_revolve(prof, 128);
+    const PaintSplitRegion     r   = paint_split_region(cyl, r7_mask_where(cyl, [](int, const Vec3d& g) { return g.z() > 20.; }));
+    REQUIRE(r.error == PaintSplitError::None);
+    REQUIRE(r.num_components() == 1);
+    const double limb = R7_PI * 64. * 20.;
+    const double tn   = r7_tan(20.);
+    // In and Out at Key 6 (the flat top), In at Key 0 (Full: the apex on the axis, 8 x tan).
+    for (int k = 0; k < 3; ++k) {
+        PaintSplitSkinParams p = r7_shell(2., 20.);
+        p.taper_out            = k == 1;
+        p.key_depth            = k == 2 ? 0. : 6.;
+        p.membrane.on          = true;
+        CAPTURE(k);
+        const PaintSplitMultiPieces m = paint_split_assign_nearest_multi(cyl, r, { 0 }, p);
+        REQUIRE(m.ok());
+        REQUIRE(m.pieces.size() == 1);
+        r7_require_closed(m.pieces[0]);
+        r7_require_closed(m.body);
+        CHECK_THAT(m.piece_volume[0] + m.body_volume + m.loose_volume, WithinRel(m.source_volume, 1e-5));
+        CHECK(m.claims[0].membrane_caps == 1);
+        CHECK(m.claims[0].membrane_refused == 0);
+        CHECK_FALSE(m.claims[0].shell_key_fallback);
+        const double s      = p.taper_out ? -1. : 1.;
+        const double K      = k == 2 ? 8. : 6.;
+        const double z_axis = r7_lowest(m.pieces[0], 0.01, 0.01);
+        const double wedge  = R7_PI * tn * (64. * K - 8. * K * K + K * K * K / 3.);
+        CAPTURE(z_axis, m.piece_volume[0], limb, wedge);
+        CHECK(std::abs(z_axis - (20. + s * K * tn)) < 0.05);
+        CHECK(std::abs(m.piece_volume[0] - (limb - s * wedge)) < 0.03 * wedge);
+    }
+}
+
+// Option C: the untangle drops the feet's small zigzag loops and measures how far the dropped points were from the kept
+// rim; a fold bigger than MembraneCap::untangle_max (6 mm) measures over it, so the membrane refuses that plane.
+TEST_CASE("Paint split membrane cap: the untangle drops a zigzag and measures a fold over its bound", "[PaintSplit][PaintSplitMembrane]")
+{
+    // A circle of radius 20 (400 points, 0.31 mm apart) with a figure-eight lobe tied into it: the lobe's run goes out
+    // `size` mm, crosses itself and comes back, so the projected loop crosses itself once.
+    auto loop_with_lobe = [](double size) {
+        std::vector<Vec3d> pts;
+        const int          n = 400, at = 100, lobe = 24;
+        for (int i = 0; i < n; ++i) {
+            const double a = 2. * R7_PI * double(i) / double(n);
+            const Vec3d  c(20. * std::cos(a), 20. * std::sin(a), 0.);
+            pts.push_back(c);
+            if (i == at) {
+                // Out along the radius and back, swapping sides half way: a twisted lobe (one self-crossing).
+                const Vec3d rad = c.normalized(), tan(-std::sin(a), std::cos(a), 0.);
+                for (int q = 1; q <= lobe; ++q) {
+                    const double t = double(q) / double(lobe + 1);
+                    const double o = size * std::sin(R7_PI * t);
+                    const double w = 0.8 * std::cos(R7_PI * t);
+                    pts.push_back(c + o * rad + w * tan);
+                }
+            }
+        }
+        return pts;
+    };
+    auto crossings = [](const std::vector<Vec3d>& p, const std::vector<size_t>& keep) {
+        auto cr = [](const Vec3d& o, const Vec3d& a, const Vec3d& b) { return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x()); };
+        const size_t m = keep.size();
+        size_t       x = 0;
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = i + 2; j < m; ++j) {
+                if (i == 0 && j + 1 == m)
+                    continue;
+                const Vec3d &a = p[keep[i]], &b = p[keep[(i + 1) % m]], &c = p[keep[j]], &d = p[keep[(j + 1) % m]];
+                if (cr(a, b, c) * cr(a, b, d) < 0. && cr(c, d, a) * cr(c, d, b) < 0.)
+                    ++x;
+            }
+        return x;
+    };
+    const double bound = PaintSplitSkinParams().membrane.untangle_max;
+    CHECK(bound == 6.);
+    for (const double size : { 1.5, 9. }) {
+        CAPTURE(size);
+        const std::vector<Vec3d> pts = loop_with_lobe(size);
+        std::vector<size_t>      all(pts.size());
+        for (size_t i = 0; i < all.size(); ++i)
+            all[i] = i;
+        REQUIRE(crossings(pts, all) > 0);
+        double                    dev  = -1.;
+        const std::vector<size_t> keep = paint_split_untangle_loop(pts, Vec3d::UnitZ(), &dev);
+        CAPTURE(dev, keep.size(), pts.size());
+        CHECK(crossings(pts, keep) == 0);
+        CHECK(keep.size() >= 400 - 2);
+        CHECK(keep.size() < pts.size());
+        if (size < bound)
+            CHECK(dev < bound);
+        else
+            CHECK(dev > bound);
+        CHECK(std::abs(dev - size) < 0.6);
+    }
+    // A simple loop is left as it is.
+    const std::vector<Vec3d> circle = [] {
+        std::vector<Vec3d> c;
+        for (int i = 0; i < 200; ++i)
+            c.emplace_back(10. * std::cos(2. * R7_PI * i / 200.), 10. * std::sin(2. * R7_PI * i / 200.), 0.);
+        return c;
+    }();
+    double dev0 = -1.;
+    CHECK(paint_split_untangle_loop(circle, Vec3d::UnitZ(), &dev0).size() == circle.size());
+    CHECK(dev0 == 0.);
+}
+
+// Option C: the one-side test. A short limb (its end 4 mm past the paint line) puts the selected end face over the cap,
+// so the test sees skin: the cap is used (all of it on the piece's side). With the threshold below 0 the same cap is
+// refused and the loop keeps R7h's cap, still a closed cut.
+TEST_CASE("Paint split membrane cap: the one-side test sees a short limb's end and its refusal keeps R7h's cap", "[PaintSplit][PaintSplitMembrane]")
+{
+    std::vector<std::pair<double, double>> prof;
+    for (int j = 0; j <= 48; ++j)
+        prof.emplace_back(8., 0.5 * double(j));
+    const indexed_triangle_set stub = r7_revolve(prof, 128);
+    const PaintSplitRegion     r    = paint_split_region(stub, r7_mask_where(stub, [](int, const Vec3d& g) { return g.z() > 20.; }));
+    REQUIRE(r.error == PaintSplitError::None);
+    REQUIRE(r.num_components() == 1);
+    PaintSplitSkinParams p = r7_shell(2., 20.);
+    p.key_depth            = 6.;
+    p.membrane.on                  = true;
+    const PaintSplitMultiPieces on = paint_split_assign_nearest_multi(stub, r, { 0 }, p);
+    REQUIRE(on.ok());
+    CAPTURE(on.claims[0].membrane_log);
+    CHECK(on.claims[0].membrane_caps == 1);
+    CHECK(on.claims[0].membrane_log.find(" 0.000 % of 0.000 mm2") == std::string::npos); // the test saw skin
+    p.membrane.one_side_max            = -1.;
+    const PaintSplitMultiPieces refused = paint_split_assign_nearest_multi(stub, r, { 0 }, p);
+    REQUIRE(refused.ok());
+    CAPTURE(refused.claims[0].membrane_log);
+    CHECK(refused.claims[0].membrane_caps == 0);
+    CHECK(refused.claims[0].membrane_refused == 1);
+    CHECK(refused.claims[0].membrane_log.find("selection on both sides") != std::string::npos);
+    r7_require_closed(refused.pieces[0]);
+    r7_require_closed(refused.body);
+    CHECK_THAT(refused.piece_volume[0] + refused.body_volume + refused.loose_volume, WithinRel(refused.source_volume, 1e-5));
+}
+
 // R7e probe (hidden): the owner's figure at his hand-test settings, through the gizmo's path (every OK component of the
 // picked patch, each claim with the earlier ones excluded, Show cut exactly). PAINT_SPLIT_GRINCH=<3mf>,
 // PAINT_SPLIT_SHELL_PICK=<patch numbers>, PAINT_SPLIT_PROBE_MODES=s<depth>_<taper>[o][c],..., PAINT_SPLIT_DUMP=<dir>.

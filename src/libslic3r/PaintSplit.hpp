@@ -268,6 +268,32 @@ struct PaintSplitSkinParams
     // Badges and bands that do not go round are unaffected (their walls are Depth deep).
     double key_depth{ 0. };
 
+    // Membrane cap, option C (tests/design_paint_split_cutter_solid.md section 15; off by default, Developer mode's
+    // "Membrane cap" in the gizmo): Shell keeps R7h's walls and short barrier, and a capped loop's cap (stage 0, the real
+    // walls) is the membrane instead of R7h's fan or projected cap: a height field over the walls' feet (soap film plus
+    // the rest of the Key depth band, leaning by Taper), thickened towards the rest into a prism, its skirt running back
+    // along the walls. The walls stay Depth deep. The feet's small zigzag loops are dropped first (R7h's untangle, up to
+    // untangle_max), and only then smoothed. A loop the membrane cannot cap (its feet project simply onto no plane, or the
+    // selection lies on both sides of it) keeps R7h's cap at Depth.
+    struct MembraneCap
+    {
+        bool        on{ false };
+        double      skirt{ 1.0 };         // mm outside the feet, along the walls (at most 0.7 x the walls' median reach)
+        double      thick{ 0.8 };         // the prism, towards the rest (mm)
+        double      grid{ 0.5 }, grid_fine{ 0.25 }, fine_band{ 1.0 };
+        double      smin{ 0.3 };          // the band-to-top crease rounding (mm)
+        double      eps{ 0.05 };          // the skirt's top this far on the rest's side of the walls' continuation (mm)
+        double      past{ 0.1 };          // the walls' blades past their feet under a membrane cap (R7h: 0.3, 0.6 with Key)
+        int         taubin{ 60 };         // feet that project simply onto no plane: Taubin passes on the cap's rim (6, 20, 60
+                                          // up to this; 0 = never), the rim held within 0.8 x the skirt of the feet
+        bool        untangle{ true };     // R7h's untangle (small zigzag loops dropped from the rim) before smoothing
+        double      untangle_max{ 6.0 };  // a plane whose untangle drops a point further than this (mm) from the kept rim
+                                          // is refused: that is a fold of the feet, not their zigzag
+        double      one_side_max{ 0.02 }; // a cap with more of the nearby selection on the rest's side than this takes R7h's
+        std::string dump;                 // tests only: a path prefix for the feet, caps and blades as OBJ (never set by the app)
+    };
+    MembraneCap membrane;
+
     // R7: the style.
     PaintSplitStyle style{ PaintSplitStyle::NearestSkin };
 };
@@ -280,6 +306,12 @@ int paint_split_saved_style(int version, int saved, bool* was_projected = nullpt
 // R7h: the Shell walls' lean off the normal (radians) for a Taper in percent: 60 x (1 - (1 - t)^2) degrees, t = pct / 100
 // clamped to 0..1 (steeper at the low end than R7c's atan(t), so 10-20 % shows).
 double paint_split_taper_angle(double taper_pct);
+
+// Option C's untangle (R7h's, on a membrane cap's rim): a closed loop of points seen along `normal`; the short runs between
+// two crossing edges (at most min(40, n / 4) points each) are dropped until none is left or 12 points remain. Returns the
+// kept points' indices in order; `dev` gets the dropped points' furthest distance from the chord that replaced them (mm).
+// MembraneCap::untangle_max bounds that distance: a larger one is a fold of the walls' feet, not their zigzag.
+std::vector<size_t> paint_split_untangle_loop(const std::vector<Vec3d>& loop, const Vec3d& normal, double* dev = nullptr);
 
 inline bool paint_split_cone_on(const PaintSplitSkinParams& p) { return !p.dense && p.cone_deg < 180. - 1e-9; }
 
@@ -309,6 +341,12 @@ struct PaintSplitClaimStats
     size_t              shell_real_joins{ 0 };
     size_t              shell_fill_joins{ 0 };
     bool                shell_key_fallback{ false };
+    // Membrane cap spike (PaintSplitSkinParams::membrane): capped loops given the membrane, capped loops that kept R7h's
+    // cap, the seconds the membranes took, and one line per capped loop (plane, smoothing, one-side test, rim in material).
+    size_t              membrane_caps{ 0 };
+    size_t              membrane_refused{ 0 };
+    double              membrane_s{ 0. };
+    std::string         membrane_log;
 };
 
 struct PaintSplitClaim

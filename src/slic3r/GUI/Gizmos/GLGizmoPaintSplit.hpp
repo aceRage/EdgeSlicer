@@ -143,6 +143,7 @@ private:
     // R7h: Key depth (mm), the slanted band's depth where the paint goes all the way round (a leg, an arm), closed by a
     // flat top there. Snapshots before version 11 load with the default.
     float   m_shell_key{ 0.f };
+    bool    m_membrane_cap{ false }; // option C, Developer mode (app config paint_split_membrane_cap)
     bool    shell() const { return m_style == Style::Shell; }
     // The external engine computes the nearest skin only: Shell is built in.
     bool    builtin_only() const { return shell(); }

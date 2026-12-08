@@ -105,6 +105,7 @@ add_executable(${_TEST_NAME}_tests
 	test_paint_split.cpp
 	test_paint_split_worker.cpp
 	test_paint_split_r7.cpp
+	test_paint_split_membrane.cpp
 	test_paint_transfer_cut.cpp
 	test_paint_transfer_boolean.cpp
 	test_repair_paint.cpp
