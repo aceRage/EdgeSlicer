@@ -211,9 +211,9 @@ static bool complete_fin(const std::vector<FinLayer> &layers, const FinSettings 
                     break;
                 if (m.islands == nullptr || m.islands->empty())
                     continue;
-                double own = 0., far = 0.;
-                painted_pieces(intersection_ex(*m.islands, b), own, far);
-                if (far < f.reach + st.gap)
+                double own_t = 0., far_t = 0.;
+                painted_pieces(intersection_ex(*m.islands, b), own_t, far_t);
+                if (far_t < f.reach + st.gap)
                     return false;
             }
         return true;
