@@ -47,6 +47,8 @@ const ColorRGBA PS_PLANE_COLOR(0.f, 0.59f, 0.53f, 0.22f);
 const char     *PS_KEEP_AS_PARTS_KEY = "paint_split_keep_as_parts";
 // Preferences > Develop mode > "Paint Split: external engine" (Rust worker P1; Windows, Developer mode only).
 const char     *PS_WORKER_KEY = "paint_split_worker";
+// Option C (design 15): Shell's capped loops closed by the membrane cap. Developer mode only, off by default.
+const char     *PS_MEMBRANE_KEY = "paint_split_membrane_cap";
 // The panel lists this many regions; "Select every colour" on a busy figure can make dozens.
 const size_t    PS_MAX_LISTED_REGIONS = 10;
 
@@ -646,6 +648,7 @@ PaintSplitSkinParams GLGizmoPaintSplit::skin_params() const
         sp.taper_pct = m_shell_taper;
         sp.taper_out = m_shell_taper_out;
         sp.key_depth = m_shell_key;
+        sp.membrane.on = m_membrane_cap;
     }
     return sp;
 }
@@ -1254,6 +1257,21 @@ void GLGizmoPaintSplit::on_render_input_window(float x, float y, float bottom_li
                 m_imgui->tooltip(out ? _L("The walls lean out of the piece: it is wider at its floor than at the paint line, so it locks into the part (an undercut).") :
                                        _L("The walls lean into the piece: it is narrower at its floor than at the paint line, so it seats and lifts out easily."),
                                  tip_w);
+        }
+        // Option C (design 15): the membrane cap, Developer mode only; kept in the app's settings, off by default.
+        if (wxGetApp().developer_mode_on()) {
+            AppConfig *cfg = wxGetApp().app_config;
+            bool       mem = cfg->get_bool(PS_MEMBRANE_KEY);
+            if (m_imgui->bbl_checkbox(_L("Membrane cap (experimental)"), mem)) {
+                cfg->set_bool(PS_MEMBRANE_KEY, mem);
+                cut_changed = true;
+            }
+            if (ImGui::IsItemHovered())
+                m_imgui->tooltip(_L("Where the paint goes all the way round (a leg, an arm): the piece's end is closed by a smooth membrane over the walls' feet, carrying Key depth's band and top, instead of the flat or cone cap. Where it cannot (the walls' feet fold, or paint lies on both sides of it), that end keeps the usual cap."),
+                                 tip_w);
+            m_membrane_cap = mem;
+        } else {
+            m_membrane_cap = false;
         }
     } else {
     note(_L("The cut follows the paint line on the skin and stays near the region inside the part. Show cut draws it."));
