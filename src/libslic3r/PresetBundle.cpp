@@ -5539,10 +5539,18 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             print_different_keys_set.insert("prime_volume_mode");
         // An export fills the list with the printer's system name when the preset has none (Bambu
         // Connect needs the key). That is not a restriction the user set, so do not apply it.
+        // Unless the installed process of that name is bound to exactly that printer itself (a user
+        // process saved for one printer): then the list is its own binding. Dropping it left the
+        // project's process with no binding at all, which reads as "fits every printer", so the
+        // process stayed selected after "Keep my printer" switched the project to another printer
+        // (owner report 2026-12-08: a U1 process kept on the H3C).
         if (print_compatible_printers.size() == 1) {
             const std::string printer_system = !inherits_values[num_filaments + 1].empty() ?
                 inherits_values[num_filaments + 1] : config.opt_string("printer_settings_id");
-            if (print_compatible_printers.front() == printer_system)
+            const Preset *installed   = this->prints.find_preset(config.opt_string("print_settings_id", true), false, true);
+            const auto   *own         = installed != nullptr ? installed->config.option<ConfigOptionStrings>("compatible_printers") : nullptr;
+            const bool    own_binding = own != nullptr && own->values == print_compatible_printers;
+            if (print_compatible_printers.front() == printer_system && !own_binding)
                 print_compatible_printers.clear();
         }
         if (!print_compatible_printers.empty()) {
