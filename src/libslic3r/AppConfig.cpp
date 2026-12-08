@@ -2,6 +2,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/InstanceLock.hpp"
 #include "AppConfig.hpp"
+#include "libslic3r/Format/DRC.hpp"
 #include "ZipOpen.hpp"
 #include "ZipWorkCleaner.hpp"
 //BBS
@@ -712,6 +713,9 @@ void AppConfig::set_defaults()
     if (get("is_split_compound").empty()) {
         set_bool("is_split_compound", false);
     }
+    // Quantization bits of a Draco (.drc) export: 0 is lossless, 8 to 30 is lossy.
+    if (get("drc_bits").empty())
+        set("drc_bits", DRC_BITS_DEFAULT_STR);
 
     // Remove legacy window positions/sizes
     erase("app", "main_frame_maximized");
