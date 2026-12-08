@@ -56,6 +56,21 @@
     "bed_exclude_area": [
         "0x0"
     ],
+    "print_mode_support": "1",
+    "print_mode_copy_exclude_area": [
+        "178x0",
+        "360x0",
+        "360x300",
+        "178x300",
+        "178x0"
+    ],
+    "print_mode_mirror_exclude_area": [
+        "138x0",
+        "360x0",
+        "360x300",
+        "138x300",
+        "138x0"
+    ],
     "extruder_printable_area": [
         "0x0,300x0,300x300,0x300",
         "60x0,360x0,360x300,60x300",
@@ -352,8 +367,8 @@
     ],
     "thumbnails_format": "PNG",
     "before_layer_change_gcode": ";<---------TIMELAPSE START\nTIMELAPSE_TAKE_FRAME\nG92 E0\n;<---------TIMELAPSE END\n",
-    "machine_start_gcode": "M140 S[bed_temperature_initial_layer_single]\nM190 S[bed_temperature_initial_layer_single]\nG28\nSTART_PRINT\nM400\n; PRINT_MODE: MULTI\n; SELECTED_EXTRUDER: 0\nM400\nM109 S{nozzle_temperature_initial_layer[initial_tool]} T{initial_tool}\n",
-    "machine_end_gcode": "END_PRINT\n",
+    "machine_start_gcode": "M140 S[bed_temperature_initial_layer_single]\nM190 S[bed_temperature_initial_layer_single]\nG28\nSTART_PRINT\nM400\n; PRINT_MODE: {print_mode_name}\n; SELECTED_EXTRUDER: {print_mode_extruder}\n{if print_mode_name == \"SINGLE\"}{if print_mode_extruder != 0}M104 T0 S0\nM106 S0\n{endif}M104 T{print_mode_extruder} S{print_mode_temperature_initial_layer}\nM109 T{print_mode_extruder} S{print_mode_temperature_initial_layer}\nT{print_mode_extruder}\nM400\n{elsif print_mode_name == \"COPY\" or print_mode_name == \"MIRROR\"}T0\nM104 T0 S{nozzle_temperature_initial_layer[0]}\nM104 T{print_mode_extruder} S{print_mode_temperature_initial_layer}\nM109 T{print_mode_extruder} S{print_mode_temperature_initial_layer}\nM109 T0 S{nozzle_temperature_initial_layer[0]}\nT{print_mode_extruder}\n{print_mode_name}_PRINT\nM400\n{else}M400\nM109 S{nozzle_temperature_initial_layer[initial_tool]} T{initial_tool}\n{endif}",
+    "machine_end_gcode": "END_PRINT\n\n\n; Selected extruder: T{print_mode_extruder}\n; print_mode = {if print_mode_name == \"SINGLE\"}SINGLE_NOZZLE_PRINT{elsif print_mode_name == \"COPY\"}COPY_PRINT{elsif print_mode_name == \"MIRROR\"}MIRROR_PRINT{else}MULTI_NOZZLE_PRINT{endif}\n",
     "change_filament_gcode": "G91\nG1 Z2 F1800\nM400\nG90\n",
     "machine_pause_gcode": "PAUSE",
     "enable_long_retraction_when_cut": [

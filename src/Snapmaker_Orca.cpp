@@ -4364,6 +4364,10 @@ int CLI::run(int argc, char **argv)
     //use Pointfs insteadof Points
     Pointfs current_printable_area = m_print_config.opt<ConfigOptionPoints>("printable_area")->values;
     Pointfs current_exclude_area = m_print_config.opt<ConfigOptionPoints>("bed_exclude_area")->values;
+    // EdgeSlicer print modes: Copy / Mirror (--print-mode) keep the copy's part of the bed free, so the plate and the
+    // arrange use that area, as the slice does (Print::apply). No-op on every other printer and mode.
+    if (const ConfigOptionPoints *mode_area = print_mode_exclude_area(resolve_print_mode(m_print_config), m_print_config))
+        current_exclude_area = mode_area->values;
     //update part plate's size
     double print_height = m_print_config.opt_float("printable_height");
     double height_to_lid = m_print_config.opt_float("extruder_clearance_height_to_lid");

@@ -51,7 +51,9 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_t
 
     // EdgeSlicer, part fan per tool: on Klipper with at least two different fan names. The fans are written from the
     // highest tool down, each name once (Sovol M1D: fan1 of T1-T6, then fan0 of T0, as SovolSlicer writes them).
-    if (m_config.gcode_flavor.value == gcfKlipper) {
+    // EdgeSlicer print modes: not in Single / Copy / Mirror, which never change the tool (Copy / Mirror repeat every
+    // M106 for the right nozzle's fan instead, GCode::GCodeOutputStream).
+    if (m_config.gcode_flavor.value == gcfKlipper && ! resolve_print_mode(m_config).forced()) {
         std::vector<std::string> names = m_config.tool_part_fan_name.values;
         for (std::string &name : names)
             boost::trim(name);

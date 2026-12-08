@@ -663,6 +663,8 @@ set(lisbslic3r_sources
     PresetManagerModel.cpp
     PresetManagerModel.hpp
     PrintApply.cpp
+    PrintMode.cpp
+    PrintMode.hpp
     PrintBase.cpp
     MemoryGuardPolicy.hpp
     MemoryMode.cpp
