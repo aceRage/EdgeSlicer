@@ -5131,6 +5131,8 @@ PrintObjectConfig PrintObject::object_config_from_model_object(const PrintObject
     // Orca #17655: a brim filament that is gone falls back to Default (0), not to filament 1.
     if (config.brim_filament_id.value > (int)num_extruders || config.brim_filament_id.value < 0)
         config.brim_filament_id.value = 0;
+    // EdgeSlicer print modes: Single / Copy / Mirror print everything with one filament (no-op otherwise).
+    force_print_mode_filaments(config);
     // Ultra (support groups): support_top_z_distance is object-wide behaviour - it decides
     // SlicingParameters::zero_gap_interface_top and _bottom (Slicing.cpp), bottom surface classification in
     // detect_surfaces_type, and the organic-tree soluble static (TreeSupport3D.cpp). A per-part
@@ -5198,6 +5200,10 @@ std::vector<PrintObject::SupportGroup> PrintObject::support_groups() const
         // PR 5: except a 0 mm gap where support_group_fill_zero_gap() can honour it.
         if (is_modifier && ! this->support_group_honours_zero_gap(*volume))
             cfg.support_top_z_distance.value = m_config.support_top_z_distance.value;
+        // EdgeSlicer print modes: Single / Copy / Mirror print with one filament, so a group never pins its own
+        // interface filament (it would put a second filament, and a tool change, into SupportLayer::interface_by_extruder).
+        if (this->print_mode_forced())
+            cfg.support_interface_filament.value = m_config.support_interface_filament.value;
 
         std::string name;
         if (const ConfigOption *opt = vol_cfg.option("support_group"); opt != nullptr)
@@ -5487,9 +5493,15 @@ std::vector<std::string> PrintObject::support_group_idle_modifier_names() const
 std::vector<unsigned int> PrintObject::support_group_interface_extruders() const
 {
     const ModelObject *object = this->model_object();
-    if (object == nullptr)
+    // Print modes: one filament, no group interface filament (see support_groups()).
+    if (object == nullptr || this->print_mode_forced())
         return {};
     return support_group_interface_extruders(*object, m_config.support_interface_filament.value);
+}
+
+bool PrintObject::print_mode_forced() const
+{
+    return m_print != nullptr && m_print->print_mode().forced();
 }
 
 std::vector<unsigned int> PrintObject::support_group_interface_extruders(const ModelObject &object, int object_interface_filament,
@@ -5691,6 +5703,8 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
         config.bottom_surface_filament.value = 0;
     if (config.ironing_filament.value > (int) num_extruders || config.ironing_filament.value < 0)
         config.ironing_filament.value = 0;
+    // EdgeSlicer print modes: Single / Copy / Mirror print everything with one filament (no-op otherwise).
+    force_print_mode_filaments(config);
     // Per-nozzle process P8: every other region setting from the process of the tool that prints the role (no-op without
     // per-tool processes). A setting made on the object, part, modifier or layer range still wins over the tool's process.
     if (!config.nozzle_region_values.values.empty()) {
@@ -5883,9 +5897,17 @@ SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full
     return SlicingParameters::create_from_config(print_config, object_config, object_max_z, object_extruders, object_shrinkage_compensation);
 }
 
+bool PrintObject::is_mm_painted() const
+{
+    return ! this->print()->print_mode().forced() && this->model_object()->is_mm_painted();
+}
+
 // returns 0-based indices of extruders used to print the object (without brim, support and other helper extrusions)
 std::vector<unsigned int> PrintObject::object_extruders() const
 {
+    // EdgeSlicer print modes: Single / Copy / Mirror print the whole object with one filament.
+    if (const PrintModeState &mode = this->print()->print_mode(); mode.forced())
+        return { unsigned(mode.filament) };
     std::vector<unsigned int> extruders;
     extruders.reserve(this->all_regions().size() * 3);
 
@@ -6085,7 +6107,8 @@ static std::vector<t_layer_height_range> collect_mixed_painted_z_ranges(const Pr
 {
     std::vector<t_layer_height_range> mixed_ranges;
     const Print *print = print_object.print();
-    if (object_height <= EPSILON || print == nullptr)
+    // Print modes (Single / Copy / Mirror) ignore the paint: no layer heights for it either.
+    if (object_height <= EPSILON || print == nullptr || print->print_mode().forced())
         return mixed_ranges;
 
     const size_t num_physical = print->config().filament_colour.size();
@@ -6160,7 +6183,8 @@ static std::vector<MixedStateZRanges> collect_mixed_painted_z_ranges_by_state(co
 {
     std::vector<MixedStateZRanges> out;
     const Print *print = print_object.print();
-    if (object_height <= EPSILON || print == nullptr)
+    // Print modes (Single / Copy / Mirror) ignore the paint: no layer heights for it either.
+    if (object_height <= EPSILON || print == nullptr || print->print_mode().forced())
         return out;
 
     const size_t num_physical = print->config().filament_colour.size();
