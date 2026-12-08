@@ -2957,10 +2957,11 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
     return segmentation;
 }
 
-// True when a region of this object prints its walls with a Z-gradient mixed row. A gradient
-// only exists through the Local-Z plan, so such an object gets the whole-object plan even with
-// dithering_local_z_whole_objects off - otherwise an unpainted object assigned a gradient mix
-// silently falls back to the plain 50/50 layer cadence.
+// True when a region of this object prints its walls with a multi-colour (colour stops) gradient row. Such a
+// row only exists through the Local-Z Ratio plan (its third and later colours have no whole-layer pick), so the
+// object gets the whole-object plan even with dithering_local_z_whole_objects off. Two-colour gradient rows are
+// left to the routing of #1371: whole-layer picks (MixedFilamentManager::resolve_z_gradient) with the mixed colour
+// sublayer off, ramped Ratio passes (whole_object_local_z_segmentation_for_ratio_gradients) with it on.
 static bool object_has_whole_object_gradient_row(const PrintObject &print_object)
 {
     const Print *print = print_object.print();
@@ -2974,7 +2975,7 @@ static bool object_has_whole_object_gradient_row(const PrintObject &print_object
             continue;
         const unsigned int filament_id = unsigned(std::max(0, region->config().wall_filament.value));
         const MixedFilament *mf = mixed_mgr.mixed_filament_from_id(filament_id, num_physical);
-        if (mf != nullptr && mf->gradient_enabled && mf->component_a != mf->component_b)
+        if (mf != nullptr && mf->gradient_enabled && mf->has_gradient_stops())
             return true;
     }
     return false;

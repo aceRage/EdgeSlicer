@@ -1571,6 +1571,90 @@ TEST_CASE("Mixed Z gradient: the sublayer key leaves an unpainted non-gradient r
         CHECK(std::abs(share - 0.5) <= 0.06);
 }
 
+// Multi-colour gradient (colour stops, port of the gradient stops patch): an unpainted 20 mm cube on a 3-stop row
+// (1 held over 0-20 %, 2 over 40-60 %, 3 over 80-100 %) prints through the Ratio plan with the mixed color sublayer
+// key off, too. Inside each hold only that colour prints, the colours never come back once their range is over (no
+// stray layer from a 0 % component's carry), and with a tower the tower's tool changes chain.
+TEST_CASE("Mixed Z gradient: a 3-colour gradient on an unpainted part prints its stops in order", "[MixedSublayer][Slice][ZGradient][GradientStops]")
+{
+    const MixsubAutoGenerateOff auto_generate_off;
+    const std::string tower = GENERATE(as<std::string>{}, "", "type2");
+    INFO("prime tower '" << tower << "'");
+    DynamicPrintConfig config = mixed_sublayer_config(false, false, { 0.4, 0.4, 0.4 });
+    config.set_num_extruders(3);
+    config.set_num_filaments(3);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75, 1.75 };
+    config.option<ConfigOptionStrings>("filament_colour")->values  = { "#FF0000", "#00FF00", "#0000FF" };
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4, 0.4 };
+    config.option<ConfigOptionFloats>("min_layer_height")->values  = { 0.04, 0.04, 0.04 };
+    if (tower == "type2")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, { "#FF0000", "#00FF00", "#0000FF" });
+    MixedFilament &row      = mgr.mixed_filaments().back();
+    row.gradient_enabled    = true;
+    row.gradient_stops      = { { 1, 0.f, 0.2f }, { 2, 0.4f, 0.6f }, { 3, 0.8f, 1.f } };
+    row.gradient_stop_curves = { {}, {} };
+    row.sublayer_method     = 3;
+    const std::string definitions = mgr.serialize_custom_entries();
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(definitions));
+    config.option<ConfigOptionBool>("enable_prime_tower")->value = !tower.empty();
+    config.set_deserialize_strict({
+        { "wipe_tower_x", "15" },
+        { "wipe_tower_y", "15" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+    });
+    Print        print;
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "gradient_stops_cube";
+    ModelVolume *v      = object->add_volume(TriangleMesh(its_make_cube(10., 10., 20.)));
+    v->config.set("extruder", 4); // the mixed row after 3 physical filaments
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    print.apply(model, config);
+    print.apply(model, config);
+    print.set_status_silent();
+    {
+        // The loaded row is still a 3-stop Ratio row.
+        const MixedFilament *mf = print.mixed_filament_manager().mixed_filament_from_id(4, 3);
+        REQUIRE(mf != nullptr);
+        REQUIRE(mf->has_gradient_stops());
+    }
+    const std::string gcode = Test::gcode(print);
+    REQUIRE(print.has_wipe_tower() == !tower.empty());
+    REQUIRE(!print.objects().front()->local_z_intervals().empty());
+
+    const MixgradLayers layers = mixgrad_object_layers(gcode, { 105. }).front();
+    REQUIRE(layers.size() == 100);
+    for (size_t i = 0; i < layers.size(); ++i) {
+        const double t = (2. * double(i) + 1.) / 200.;
+        INFO("layer " << i << " t " << t);
+        REQUIRE(!layers[i].empty());
+        auto prints = [&layers, i](int tool) { return layers[i].count(tool) != 0; };
+        if (t < 0.2) {
+            CHECK(layers[i].size() == 1);
+            CHECK(prints(0));
+        } else if (t > 0.4 && t < 0.6) {
+            CHECK(layers[i].size() == 1);
+            CHECK(prints(1));
+        } else if (t > 0.8) {
+            CHECK(layers[i].size() == 1);
+            CHECK(prints(2));
+        }
+        if (t > 0.4)
+            CHECK_FALSE(prints(0)); // colour 1 is done once colour 2 is held
+        if (t < 0.6)
+            CHECK_FALSE(prints(2)); // colour 3 does not start before colour 2's hold ends
+    }
+
+    if (!tower.empty())
+        for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+            for (size_t i = 1; i < layer.size(); ++i)
+                CHECK(layer[i].initial_tool == layer[i - 1].new_tool);
+}
+
 // A ramp that never reaches 40 % for its minor component (0.9 -> 0.7 at 0.2 mm, 0.08 mm floor) is still planned: the
 // layer holds both floors (0.16 mm), so the minor component's carried share prints a floor-height pass now and then.
 TEST_CASE("Mixed Z gradient: a ramp outside the split zone is planned with carried passes", "[MixedSublayer][Slice][ZGradient]")
