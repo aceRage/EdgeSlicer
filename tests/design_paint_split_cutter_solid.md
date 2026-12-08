@@ -849,3 +849,67 @@ Estimate: 0.5 day for the untangle re-run, 2 days for PR 1.
 
 **If it fails** (the untangled waist still cuts badly), In waists need a cap that is not a graph: option B's parametric
 film (3.6), 5-6 days. Until then, option D (keep R7h with Key depth 0, as shipped in bdb5a61b41).
+
+### 15.6 Untangle re-run (2026-12-07, owner go): C with R7h's untangle. GO for PR 1
+
+Commit 75d536318c, build job 2959 (local, 3952 tests pass; job 2958 was refused for disk space and did not build).
+Logs, dumps, scripts and renders are in `C:/Dev/EdgeSlicerTest/psmembrane_c2_renders/` (`grinch.log`, `cyl.log`,
+`lean_c2.txt`, `dump/`, `cyl/`), with the same views as before.
+
+**Change.** `ps_membrane_cap` now runs R7h's untangle (`ps_mem_untangle`: drop the short run between two crossing rim
+edges, at most min(40, m / 4) points, the same rule as the projected cap) on each candidate plane, when no plane
+projects the raw feet simply. It also runs inside the Taubin passes. The dropped feet still bound the skirt: their
+furthest distance from the kept rim goes into `rim_dev`, so the skirt widens to reach back over them (up to 1 mm).
+`MembraneCap::untangle` is on by default and is hashed into the claim key with the other membrane fields.
+
+**Gate, Grinch, all 11 patches, Depth 2, Taper 20 % In:**
+
+| | C + untangle | C (15.2) | R7h |
+|---|---|---|---|
+| Loops parted | 30 / 32 | 30 / 32 | 30 / 32 |
+| Capped loops given the membrane | **16 / 19** | 8 / 19 | - |
+| Loops kept on R7h's cap | 2 L0, 3 L0 (25, 23 crossings, still crossing after the untangle); 10 L0 (one-side test, 10.3 % of 417 mm2) | 11 | - |
+| Key fallbacks / real joins / fill joins | 0 / 0 / 5 | 0 / 0 / 5 | 5 / 0 / 5 |
+| Apply, all patches, Key 6 / Key 0 | 77.5 / 77.6 s | 76.2 / 75.5 s | 108.2 / 75.4 s |
+
+- **The waist at In takes the membrane** on its best-fit plane, after dropping 26 rim points (furthest 2.5 mm from the
+  kept rim). The same holds at Taper 0 (23 points). At Out, nothing changes: it was simple before.
+- **One-side test.** It now refuses a cap: patch 10 L0, 10.3 % of 417 mm2 on the rest's side, which keeps R7h's cap.
+  It runs on patches 4 and 5 (both now membranes), but it finds no selected skin to test there: 0 mm2, because their
+  small selection all lies inside the walls' band (`excl`). On those two patches it is still unproven.
+- **Patch 4 is slightly worse.** The untangle dropped 165 of 212 rim points (furthest 16.5 mm). Rest's skin outside
+  the band on the piece went from 0.08 to 0.60 mm2, and crumbs from 0.25 % to 0.77 % of a 294 mm2 cut face. Patch 5
+  is unchanged or a little better (crumbs 0.14 to 0.13 %). Every other patch is within 0.1 mm2 of 15.2.
+
+**Patch 7 (the legs):**
+
+| | C + untangle | C (15.3) | R7h |
+|---|---|---|---|
+| Volumes 0 % / In / Out (Key 0) | 80,795 / 71,359 / 90,946 | 80,872 / 71,492 / 90,946 | 80,901 / 71,526 / 92,915 |
+| Volumes In / Out at Key 6 | **71,430** / 88,936 | 71,492 (R7h's cone) / 88,936 | 71,526 / 92,915 (fallback) |
+| Lean In at 0.5-1.5 / 2.5-3.5 / 5-7 mm (Key 6) | 0.1 / 7.3 / 13.5 deg | 0.0 / 7.5 / 14.1 deg | 0.0 / 8.1 / 14.1 deg |
+| Crumbs In, Key 6 | 60, 0.63 mm2, 0.010 % | 61, 0.64 mm2, 0.009 % | 66, 0.65 mm2, 0.009 % |
+| Rest's skin outside the band, In | 16.7 mm2 | 16.8 mm2 | 16.8 mm2 |
+| Apply In, Key 6 | 16.5 s | 15.7 s | 27.7 s |
+
+- At In, Key 6 now reaches the waist through the membrane, with no fallback. But on this limb it changes the piece
+  by only +70 mm3 over Key 0 (0.1 %). Half-way-to-the-far-skin (R7h's roof rule) bounds the In cone on a limb this
+  thin, so Key 6's flat top and Full's apex are close. That matches the cylinder: 22.376 against 23.159 at the axis.
+- Render `legs_c2_c2_20k6_caps.png`: the waist cap is a membrane (teal) at In, with small notches in the rim where
+  loops were dropped. The walls' grey band covers them in the cut-face renders (`legs_c2_c2_*_cutfaces.png`).
+
+**Cylinder:** unchanged from 15.4. The feet are simple, so nothing is untangled. Top 22.376 / 17.624 exact; wedge +0.1 /
+-1.6 %; 0 crumbs; Apply 0.45 s.
+
+**Verdict: GO for PR 1** (C with the untangle) against the gate set in 15.5:
+- the In waist takes the membrane, and its In Key 6 volume, lean and crumbs are sound;
+- the one-side test runs on patches 4 and 5. It has nothing to test there, but it does fire on patch 10.
+
+**PR 1 would be:**
+- the engine flag, off by default, behind Developer mode (Paint Split's Key depth with "membrane cap"), with the untangle;
+- a limit on how much the untangle may drop. Patch 4's 16.5 mm should fall back to R7h's cap; 5 mm would keep every
+  other loop on the Grinch;
+- a one-side test that can see small patches (an `excl` scaled to the patch, or the test run on the cap's rim band);
+- the PS fixtures of 9.1 for the cap.
+
+Estimate: 2 days. B stays parked: no Grinch loop needed it.
