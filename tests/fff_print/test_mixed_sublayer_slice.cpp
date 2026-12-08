@@ -1441,18 +1441,21 @@ TEST_CASE("Mixed Z gradient: with the mixed color sublayer every layer splits in
             CHECK_THAT(plan[i].h[0] / plan[i].base_height, WithinAbs(mixgrad_target_a(opt, i, n), 0.005));
         }
 
-        // The G-code: the first layer prints A alone; each band's extrusion follows the ramp.
+        // The G-code: the first layer prints A alone; each band's extrusion follows the ramp. The first layer is
+        // left out of the bands: it is unsplit and, solid and wider, outweighs the layers above it.
         REQUIRE(objects[o].size() == n);
         REQUIRE(objects[o][0].size() == 1);
         CHECK(objects[o][0].begin()->first == 0);
+        MixgradLayers above_first = objects[o];
+        above_first[0].clear();
         const size_t              band   = n / 5;
-        const std::vector<double> shares = mixgrad_band_e_shares(objects[o], band);
+        const std::vector<double> shares = mixgrad_band_e_shares(above_first, band);
         REQUIRE(shares.size() == 5);
         for (size_t k = 0; k < shares.size(); ++k) {
             double target = 0.;
-            for (size_t i = k * band; i < (k + 1) * band; ++i)
+            for (size_t i = std::max<size_t>(1, k * band); i < (k + 1) * band; ++i)
                 target += mixgrad_target_a(opt, i, n);
-            target /= double(band);
+            target /= double((k + 1) * band - std::max<size_t>(1, k * band));
             INFO("band " << k);
             CHECK_THAT(shares[k], WithinAbs(target, 0.04));
         }
