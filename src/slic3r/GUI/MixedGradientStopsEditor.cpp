@@ -16,14 +16,14 @@
 namespace Slic3r { namespace GUI {
 
 namespace {
-constexpr float k_snap         = 0.01f; // 1% snapping
-constexpr int   k_handle_w     = 8;     // DIP
-constexpr int   k_hit_slop     = 6;     // DIP
-constexpr int   k_strip_h      = 22;    // DIP
-constexpr int   k_track_h      = 22;    // DIP
+constexpr float k_stops_snap         = 0.01f; // 1% snapping
+constexpr int   k_stops_handle_w     = 8;     // DIP
+constexpr int   k_stops_hit_slop     = 6;     // DIP
+constexpr int   k_stops_strip_h      = 22;    // DIP
+constexpr int   k_stops_track_h      = 22;    // DIP
 
-float snap(float v) { return std::round(v / k_snap) * k_snap; }
-int   pct(float v) { return int(std::lround(v * 100.f)); }
+float stops_snap(float v) { return std::round(v / k_stops_snap) * k_stops_snap; }
+int   stops_pct(float v) { return int(std::lround(v * 100.f)); }
 } // namespace
 
 void MixedGradientStopsEditor::spread_evenly(MixedGradientStops &stops, float hold_width)
@@ -39,8 +39,8 @@ void MixedGradientStopsEditor::spread_evenly(MixedGradientStops &stops, float ho
     const float half = std::clamp(hold_width, 0.f, 0.5f / float(n - 1)) * 0.5f;
     for (size_t i = 0; i < n; ++i) {
         const float c   = float(i) / float(n - 1);
-        stops[i].hold_lo = i == 0 ? 0.f : snap(c - half);
-        stops[i].hold_hi = i + 1 == n ? 1.f : snap(c + half);
+        stops[i].hold_lo = i == 0 ? 0.f : stops_snap(c - half);
+        stops[i].hold_hi = i + 1 == n ? 1.f : stops_snap(c + half);
     }
 }
 
@@ -117,13 +117,13 @@ wxRect MixedGradientStopsEditor::strip_rect() const
 {
     const wxSize sz   = GetClientSize();
     const int    side = FromDIP(14);
-    return wxRect(side, FromDIP(20), std::max(10, sz.GetWidth() - 2 * side), FromDIP(k_strip_h));
+    return wxRect(side, FromDIP(20), std::max(10, sz.GetWidth() - 2 * side), FromDIP(k_stops_strip_h));
 }
 
 wxRect MixedGradientStopsEditor::track_rect() const
 {
     const wxRect s = strip_rect();
-    return wxRect(s.GetLeft(), s.GetBottom() + FromDIP(8), s.GetWidth(), FromDIP(k_track_h));
+    return wxRect(s.GetLeft(), s.GetBottom() + FromDIP(8), s.GetWidth(), FromDIP(k_stops_track_h));
 }
 
 int MixedGradientStopsEditor::x_of(float t) const
@@ -166,14 +166,14 @@ MixedGradientStopsEditor::Hit MixedGradientStopsEditor::hit_test(const wxPoint &
     Hit          hit;
     const wxRect track = track_rect();
     const wxRect strip = strip_rect();
-    const int    slop  = FromDIP(k_hit_slop);
+    const int    slop  = FromDIP(k_stops_hit_slop);
     const int    n     = int(m_stops.size());
     if (n == 0)
         return hit;
 
     if (pt.y >= track.GetTop() - slop && pt.y <= track.GetBottom() + slop) {
         // Handles first: the closest one within reach. The first stop has no low handle and the last no high one.
-        int best_d = FromDIP(k_handle_w) / 2 + slop + 1;
+        int best_d = FromDIP(k_stops_handle_w) / 2 + slop + 1;
         for (int i = 0; i < n; ++i) {
             const int xl = x_of(m_stops[size_t(i)].hold_lo);
             const int xh = x_of(m_stops[size_t(i)].hold_hi);
@@ -272,7 +272,7 @@ void MixedGradientStopsEditor::on_paint(wxPaintEvent &)
 
     // Hold bars with their handles.
     const double bar_h = track.GetHeight() * 0.55;
-    const double hw    = FromDIP(k_handle_w);
+    const double hw    = FromDIP(k_stops_handle_w);
     for (int i = 0; i < n; ++i) {
         const MixedGradientStop &s  = m_stops[size_t(i)];
         const wxColour           c  = color_of(size_t(i));
@@ -315,12 +315,12 @@ void MixedGradientStopsEditor::on_paint(wxPaintEvent &)
     };
     if (show.stop >= 0 && show.stop < n && show.part != Part::Transition && show.part != Part::None) {
         const MixedGradientStop &s = m_stops[size_t(show.stop)];
-        readout = wxString::Format(_L("%s: 100%% from %d%% to %d%%"), name_of(show.stop), pct(s.hold_lo), pct(s.hold_hi));
+        readout = wxString::Format(_L("%s: 100%% from %d%% to %d%%"), name_of(show.stop), stops_pct(s.hold_lo), stops_pct(s.hold_hi));
     } else {
         const int sel = show.part == Part::Transition ? show.stop : m_selected;
         if (sel >= 0 && sel + 1 < n)
             readout = wxString::Format(_L("%s → %s: %d%% to %d%%"), name_of(sel), name_of(sel + 1),
-                                       pct(m_stops[size_t(sel)].hold_hi), pct(m_stops[size_t(sel + 1)].hold_lo));
+                                       stops_pct(m_stops[size_t(sel)].hold_hi), stops_pct(m_stops[size_t(sel + 1)].hold_lo));
     }
     if (!readout.IsEmpty()) {
         gc->GetTextExtent(readout, &tw, &th);
@@ -399,14 +399,14 @@ void MixedGradientStopsEditor::on_motion(wxMouseEvent &evt)
         const float  min_lo = i > 0 ? m_stops[i - 1].hold_hi : 0.f;
         const float  max_hi = i + 1 < size_t(n) ? m_stops[i + 1].hold_lo : 1.f;
         MixedGradientStop &s = m_stops[i];
-        const float t = snap(t_of(x));
+        const float t = stops_snap(t_of(x));
         if (m_drag.part == Part::Lo) {
             s.hold_lo = std::clamp(t, min_lo, s.hold_hi);
         } else if (m_drag.part == Part::Hi) {
             s.hold_hi = std::clamp(t, s.hold_lo, max_hi);
         } else if (m_drag.part == Part::Body) {
             const float width = m_drag_hi - m_drag_lo;
-            float       lo    = snap(m_drag_lo + (t_of(x) - t_of(m_drag_start_x)));
+            float       lo    = stops_snap(m_drag_lo + (t_of(x) - t_of(m_drag_start_x)));
             lo                = std::clamp(lo, min_lo, std::max(min_lo, max_hi - width));
             s.hold_lo         = lo;
             s.hold_hi         = std::min(max_hi, lo + width);
