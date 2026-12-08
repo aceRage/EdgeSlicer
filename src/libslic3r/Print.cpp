@@ -3296,6 +3296,9 @@ static std::vector<unsigned int> used_mixed_filament_ids(const Print &print)
     const size_t                num_physical = print.config().filament_diameter.size();
     const MixedFilamentManager &mgr          = print.mixed_filament_manager();
     std::vector<unsigned int>   ids;
+    // EdgeSlicer print modes: Single / Copy / Mirror print one physical filament; paint and assignments are ignored.
+    if (print.print_mode().forced())
+        return ids;
     auto add = [&](int id) {
         if (id > 0 && mgr.is_mixed(unsigned(id), num_physical))
             ids.push_back(unsigned(id));
@@ -3452,6 +3455,13 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                                      "Add filaments up to slot %2% or pick another tool."),
                                 m_print_mode.tool, m_print_mode.tool + 1),
                  nullptr, "print_mode_tool" };
+    // Copy / Mirror: the right nozzle's part fan follows the left one through a Klipper SET_FAN_SPEED line, which needs
+    // the tool's fan name. Without it the copying nozzle prints with no part cooling.
+    if (m_print_mode.copy_or_mirror() && print_mode_repeat_fan_name(m_print_mode, m_config).empty())
+        warn(Slic3r::format(_u8L("%1% mode: the part fan of tool %2% will not run. Its fan is switched with a Klipper "
+                                 "SET_FAN_SPEED command, which needs the Klipper G-code flavor and a part fan name for that tool."),
+                            m_print_mode.mode == pmCopy ? _u8L("Copy") : _u8L("Mirror"), m_print_mode.tool),
+             "tool_part_fan_name");
 
     // Orca #17655: the brim filament is a physical tool. The GUI lists only physical filaments for the option;
     // this guards loaded projects and the CLI against a mixed (virtual) slot.

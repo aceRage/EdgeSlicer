@@ -1460,6 +1460,7 @@ void GCodeProcessor::reset()
     m_extruder_id = 0;
     m_last_extruder_id = 0;
     m_filament_selected = false;
+    m_locked_filament = -1;
     m_extruder_colors.resize(MIN_EXTRUDERS_COUNT);
     for (size_t i = 0; i < MIN_EXTRUDERS_COUNT; ++i) {
         m_extruder_colors[i] = static_cast<unsigned char>(i);
@@ -4358,6 +4359,15 @@ void GCodeProcessor::process_T(const std::string_view command)
         } else {
             // Per-nozzle process P4: a G-code that names assigned tools is read back in filaments.
             unsigned char id = static_cast<unsigned char>(filament_of_output_tool(new_extruder));
+            // EdgeSlicer print modes (Copy / Mirror): the T commands pick nozzles for the copy macro, not filaments.
+            if (m_locked_filament >= 0 && unsigned(m_locked_filament) < m_result.extruders_count && unsigned(m_locked_filament) < m_extruder_colors.size()) {
+                if (!m_filament_selected || m_extruder_id != unsigned(m_locked_filament)) {
+                    m_extruder_id      = static_cast<unsigned char>(m_locked_filament);
+                    m_cp_color.current = m_extruder_colors[m_locked_filament];
+                }
+                m_filament_selected = true;
+                return;
+            }
             bool tool_change_stored = false;
             if (m_extruder_id == id) {
                 // A first selection of filament 0 (the placeholder m_extruder_id starts on) loads it.

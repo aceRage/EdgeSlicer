@@ -1,6 +1,7 @@
 #include "PrintMode.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 
@@ -92,7 +93,13 @@ std::string print_mode_fan_repeat_line(const std::string &line, const std::strin
     if (fan_name.empty())
         return {};
     size_t i = line.find_first_not_of(" \t");
-    if (i == std::string::npos || line.compare(i, 6, "M106 S") != 0)
+    if (i == std::string::npos)
+        return {};
+    // M107 (part fan off; the slicer writes "M106 S0" on Klipper, a custom G-code may write M107). M106 P<n> drives
+    // another fan (P2 auxiliary, P3 chamber) and is not repeated.
+    if (line.compare(i, 4, "M107") == 0 && (i + 4 == line.size() || std::isspace((unsigned char) line[i + 4]) || line[i + 4] == ';'))
+        return "SET_FAN_SPEED FAN=" + fan_name + " SPEED=0\n";
+    if (line.compare(i, 6, "M106 S") != 0)
         return {};
     i += 6;
     const char *begin = line.c_str() + i;
@@ -159,6 +166,9 @@ void force_print_mode_filaments(PrintObjectConfig &config)
     config.support_filament.value           = 0;
     config.support_interface_filament.value = 0;
     config.brim_filament_id.value           = 0;
+    // Support filament matching repaints support with the colours of the model it touches: nothing to match with one
+    // filament, and its per-layer interface map must not bring another filament in.
+    config.support_filament_matching.value = false;
 }
 
 } // namespace Slic3r
