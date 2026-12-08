@@ -757,6 +757,18 @@ MixedGradientCurve mixed_gradient_stops_to_curve(const MixedGradientStops &stops
         out.push_back({ x1, 0.f });
         out.push_back({ 1.f, 0.f });
     }
+    // A hold is a flat segment, and the curve's monotone Hermite gives the point where it meets the transition a
+    // flat tangent, which bends the whole transition into an S (a straight 100 % -> 0 % blend read 84 % a quarter of
+    // the way in instead of 75 %). One point a little inside each end of the transition, on the transition, keeps
+    // the bend to that short corner, so the folded curve prints the blend the stops editor shows.
+    const float w = x1 - x0;
+    const float corner = 2.f * kMixedGradientCurveMinDx;
+    if (w >= 3.f * corner) {
+        if (x0 > 0.f)
+            out.push_back({ x0 + corner, evaluate_mixed_gradient_curve(tc, corner / w) });
+        if (x1 < 1.f)
+            out.push_back({ x1 - corner, evaluate_mixed_gradient_curve(tc, 1.f - corner / w) });
+    }
     return normalize_mixed_gradient_curve(out);
 }
 
