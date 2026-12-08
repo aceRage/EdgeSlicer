@@ -2413,7 +2413,7 @@ PsMemCap ps_membrane_cap(const PsWallLoop& wl, const Vec3d& toward_rest, const V
        << out.rim_dev << " mm), skirt " << E << " mm, reach median " << rs[rs.size() / 2] << " mm, " << M.indices.size() << " tris";
     const double share = out.tested > 0. ? out.wrong / out.tested : 0.;
     os << ", one side: " << 100. * share << " % of " << out.tested << " mm2 on the rest's side" << (out.one_side_in ? " (inside the rim)" : "");
-    if (out.tested > 0. && share > mc.one_side_max) {
+    if (out.tested >= 0.5 && share > mc.one_side_max) { // at least 0.5 mm2 seen: a speck is not evidence
         out.mesh.clear();
         out.rim_mid.clear();
         return done("selection on both sides of the cap (" + os.str() + ")");
