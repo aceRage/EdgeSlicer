@@ -15,6 +15,7 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Plater.hpp"
+#include "Jobs/Job.hpp"
 #include "ImageToObjectDialog.hpp"
 #include "LayerlingPanel.hpp"
 #include "ObjectDataViewModel.hpp"
