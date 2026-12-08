@@ -745,6 +745,7 @@ wxMenu* MenuFactory::append_submenu_add_handy_model(wxMenu* menu, ModelVolumeTyp
         {L("Orca Badge"),          {"OrcaBadge.3mf"}},
         {L("Orca Tolerance Test"), {"OrcaToleranceTest.stl"}},
         {L("3DBenchy"),            {"3DBenchy.3mf"}},
+        {L("Cali Cat"),            {"calicat.stl"}},
         {L("Autodesk FDM Test"),   {"ksr_fdmtest_v4.3mf"}},
         {L("Voron Cube"),          {"Voron_Design_Cube_v7.3mf"}},
         {L("Stanford Bunny"),      {"Stanford_Bunny.3mf"}},
