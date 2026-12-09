@@ -13,14 +13,20 @@ using namespace Slic3r::HubPairing;
 
 namespace {
 
-// A deterministic stand-in for the CSPRNG: a counter, so every id, code and nonce differs.
+// A deterministic stand-in for the CSPRNG (xorshift32: a long period, so no id, code or nonce
+// repeats within a test - a byte counter wrapped after 256 bytes and made the 9th nonce the 1st).
 struct FakeRandom
 {
-    unsigned n { 1 };
+    uint32_t x { 0x9E3779B9u };
     std::string operator()(size_t bytes)
     {
         std::string s;
-        for (size_t i = 0; i < bytes; ++i) s += (char) ((n++ * 37u + 11u) & 0xffu);
+        for (size_t i = 0; i < bytes; ++i) {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            s += (char) (x & 0xffu);
+        }
         return s;
     }
 };
