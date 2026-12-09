@@ -15,7 +15,7 @@ TEST_CASE("settings_set refuses the keys that say where a printer is", "[McpSett
 {
     for (const char* key : {"host_type", "print_host", "print_host_webui", "bbl_use_printhost", "flashforge_serial_number", "printhost_apikey",
                             "printhost_cafile", "printhost_port", "printhost_authorization_type", "printhost_user", "printhost_password",
-                            "printhost_ssl_ignore_revoke", "printhost_something_new"})
+                            "printhost_ssl_ignore_revoke", "printhost_something_new", "hub_token"})
         CHECK(refused_write_class(key) == "connection");
 }
 
@@ -44,7 +44,7 @@ TEST_CASE("every refused class says why", "[McpSettingRules]")
 
 TEST_CASE("settings_get does not read a secret", "[McpSettingRules]")
 {
-    for (const char* key : {"printhost_apikey", "printhost_user", "printhost_password"})
+    for (const char* key : {"printhost_apikey", "printhost_user", "printhost_password", "hub_token"})
         CHECK(refused_read(key));
     for (const char* key : {"print_host", "printhost_port", "layer_height", "host_type"})
         CHECK_FALSE(refused_read(key));
@@ -57,7 +57,7 @@ TEST_CASE("no setting that looks like a connection or a script is left writable"
     for (const auto& [key, def] : Slic3r::print_config_def.options) {
         const bool looks = key.find("host") != std::string::npos || key.find("apikey") != std::string::npos || key.find("password") != std::string::npos ||
                            key.find("post_process") != std::string::npos || key.find("plugin") != std::string::npos ||
-                           key.find("serial_number") != std::string::npos;
+                           key.find("serial_number") != std::string::npos || key.find("token") != std::string::npos;
         if (looks) {
             INFO(key);
             CHECK_FALSE(refused_write_class(key).empty());

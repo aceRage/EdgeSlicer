@@ -275,7 +275,7 @@ void register_preset_tools(CommandCatalog& catalog)
         "wall_loops, sparse_infill_density, ...); without it the reply holds the settings with unsaved edits. Values are "
         "text in the form a preset file has them (a per-filament or per-extruder setting is a comma-separated list). "
         "`modified` lists the keys with unsaved edits. A filament's settings are those of the preset the Filament "
-        "tab shows (`preset`). The three keys that hold a printer's credentials are not read.",
+        "tab shows (`preset`). The keys that hold a printer's credentials are not read.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"keys", {{"type", "array"}, {"items", {{"type", "string"}}}, {"maxItems", 200}, {"description", "Setting names; default: the modified ones."}}}}),
         [](const json& args, ToolContext& ctx) {

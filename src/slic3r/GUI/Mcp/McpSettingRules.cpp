@@ -4,7 +4,7 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 
 std::string refused_write_class(const std::string& key)
 {
-    static const char* const connection[] = {"host_type", "print_host", "print_host_webui", "bbl_use_printhost", "flashforge_serial_number"};
+    static const char* const connection[] = {"host_type", "print_host", "print_host_webui", "bbl_use_printhost", "flashforge_serial_number", "hub_token"};
     for (const char* k : connection)
         if (key == k)
             return "connection";
@@ -21,7 +21,7 @@ std::string refused_write_class(const std::string& key)
     return {};
 }
 
-bool refused_read(const std::string& key) { return key == "printhost_apikey" || key == "printhost_user" || key == "printhost_password"; }
+bool refused_read(const std::string& key) { return key == "printhost_apikey" || key == "printhost_user" || key == "printhost_password" || key == "hub_token"; }
 
 std::string refused_class_reason(const std::string& cls)
 {

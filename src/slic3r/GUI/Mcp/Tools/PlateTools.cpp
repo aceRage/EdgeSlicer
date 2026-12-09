@@ -62,6 +62,8 @@ json plate_json(PartPlateList& plates, int index, const std::vector<double>& den
         }
         out["filament_mm3"] = mm3;
         out["filament_g"]   = grams;
+        // The app's own working file of the slice, in its temporary folder: nothing is exported for this.
+        out["gcode_file"]   = plate->get_tmp_gcode_path();
     }
     return out;
 }
@@ -100,7 +102,9 @@ void register_plate_tools(CommandCatalog& catalog)
     NativeCommand list = inspect_tool(
         "plate_list", L("List plates"),
         "The project's plates: index, name, current, locked, printable (it has something to print), sliced (it has a "
-        "current slice result), the names of its objects, and for a sliced plate time_s, filament_mm3 and filament_g. "
+        "current slice result), the names of its objects, and for a sliced plate time_s, filament_mm3, filament_g and "
+        "gcode_file (the app's own working copy of the G-code in its temporary folder, to read, gone when the plate "
+        "is sliced again or the app ends). "
         "`slicing` says whether a slice is running.",
         object_schema({}),
         [](const json&, ToolContext& ctx) {

@@ -12,7 +12,7 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 // folder, the endpoint) or to another preset. Of the preset keys themselves, three classes are refused:
 //
 //   connection  where and how the app reaches a printer: host_type, print_host, print_host_webui, bbl_use_printhost,
-//               flashforge_serial_number and every printhost_* key. A test printer comes from a preset that has one
+//               flashforge_serial_number, hub_token and every printhost_* key. A test printer comes from a preset that has one
 //               (the launcher seeds it, at a reserved test address); no command points a preset at an address.
 //   program     what runs or loads code: post_process and every post_process* key, and every key with "plugin" in
 //               its name (plugins, slicing_pipeline_plugin, print_plugin_config_overrides).
@@ -22,7 +22,8 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 // The chokepoints of agent test mode still refuse the connection and the program whatever a preset says; this
 // list keeps a command from setting them up in the first place.
 //
-// Reading: the three keys that hold a secret (printhost_apikey, printhost_user, printhost_password) are not read.
+// Reading: the keys that hold a secret (printhost_apikey, printhost_user, printhost_password, hub_token) are not
+// read.
 
 // The class ("connection", "program", "file") settings_set refuses `key` for, or "" when it may be written.
 std::string refused_write_class(const std::string& key);

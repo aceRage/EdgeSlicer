@@ -31,6 +31,7 @@ import argparse
 import base64
 import re
 import ctypes
+import shutil
 import json
 import os
 import struct
@@ -1087,6 +1088,300 @@ SEND_PRESET = "MCP test J1"
 SEND_HOST = "192.0.2.1"
 
 
+def _code(err):
+    """The refusal's code from a tool error's text, or ''."""
+    found = re.search(r'"code"\s*:\s*"([a-z_]+)"', str(err))
+    return found.group(1) if found else ""
+
+
+def _job(client, name, arguments=None, answers=("yes", "ok", "close"), wait_s=900, seen=None):
+    """A command that may outlast its reply or be held up by a dialog: waits for the job, and answers each dialog
+    the app opens meanwhile with the first of `answers` it has. `seen` collects what was met on the way."""
+    reply = client.call(name, arguments or {})
+    end = time.time() + wait_s
+    while isinstance(reply, dict) and reply.get("status") in ("running", "blocked_by_dialog") and "job" in reply:
+        if time.time() > end:
+            raise McpError("%s did not end in %d s" % (name, wait_s))
+        if reply["status"] == "blocked_by_dialog":
+            dialogs = reply.get("dialogs") or client.call("app_state")["dialogs"]
+            if seen is not None:
+                seen.append({"tool": name, "blocked_by_dialog": [{k: d.get(k) for k in ("title", "class", "native", "buttons")} for d in dialogs]})
+            top = dialogs[-1] if dialogs else {}
+            labels = [str(b.get("label", "")).lower().replace("&", "") for b in top.get("buttons", [])]
+            pick = next((a for a in answers if a in labels), None) or (answers[0] if answers else "ok")
+            client.call("dialog_answer", {"button": pick})
+            time.sleep(0.5)
+        reply = client.call("app_wait", {"for": "job", "job": reply["job"], "timeout_s": 40})
+    return reply
+
+
+def _sha(path):
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def check_commands(copy, client, report, out, with_printer=False):
+    """Phase 5: the project, object, plate, preset and settings commands, as one loop on a scratch data folder.
+
+    * project_import a Benchy from the copy's own resources, object_list, object_select (seen in a canvas picture);
+    * settings_set a process value and read it back with settings_get;
+    * plate_slice, wait for done, view_set preview, a canvas picture of the Preview;
+    * project_save into <datadir>/mcp/out, project_new, project_open of the saved file;
+    * the file rules: a path on another machine, an address, a sliced file, a relative path and .obj are refused
+      before anything is opened; a save takes a name only; a file opened from outside the data folder is not written
+      by the app's own File > Save;
+    * settings_set refuses the keys of a printer's address, a program and a file; a dialog met inside a command
+      comes back as blocked_by_dialog and dialog_answer ends it;
+    * with_printer (the preset of --seed-send-preset): preset_select the test printer, whose address is a reserved
+      test address, slice, and leave the outbound check to show nothing reached out.
+
+    Pictures and the sliced G-code go to `out`."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    result, ok, met = {"files": {}, "steps": {}}, True, []
+    report["commands"] = result
+    result["dialogs_met"] = met
+
+    def need(name, passed):
+        nonlocal ok
+        result.setdefault("asserts", {})[name] = bool(passed)
+        ok = ok and bool(passed)
+
+    def shoot(name):
+        info = client.screenshot(out / (name + ".png"), "canvas", max_dim=2000)
+        png = info.pop("png")
+        info["stats"] = picture_stats(png)
+        result["files"][name] = info
+        return info, png
+
+    def refused(name, arguments, code):
+        try:
+            reply = _job(client, name, arguments, seen=met)
+            return False, {"reply": reply}
+        except McpError as err:
+            return _code(err) == code, {"error": str(err)[:300]}
+
+    datadir = Path(copy.datadir).resolve()
+    benchy = copy.exe.parent / "resources" / "handy_models" / "3DBenchy.3mf"
+    names = [tool["name"] for tool in client.tools()]
+    wanted = ["project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list", "plate_select",
+              "plate_slice", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"]
+    need("tools_listed", all(name in names for name in wanted))
+    need("no_export_or_send_tool", not [n for n in names if re.search(r"export|send|print|upload|job_cancel", n)])
+    need("benchy_there", benchy.is_file())
+
+    # ---- refusals that touch nothing --------------------------------------------------------------
+    unc = "\\\\" + SEND_HOST + "\\share\\cube.3mf"
+    refusals = {}
+    for label, name, arguments, code in (
+            ("open_unc", "project_open", {"path": unc}, "network_path"),
+            ("open_unc_slashes", "project_open", {"path": "//" + SEND_HOST + "/share/cube.3mf"}, "network_path"),
+            ("open_device_path", "project_open", {"path": "\\\\?\\" + str(benchy)}, "network_path"),
+            ("open_url", "project_open", {"path": "https://example.com/cube.3mf"}, "url"),
+            ("open_file_url", "project_open", {"path": "file:///" + str(benchy).replace("\\", "/")}, "url"),
+            ("open_relative", "project_open", {"path": "cube.3mf"}, "relative_path"),
+            ("open_sliced", "project_open", {"path": str(out / "plate_1.gcode.3mf")}, "unsupported_type"),
+            ("open_stl_as_project", "project_open", {"path": str(out / "cube.stl")}, "unsupported_type"),
+            ("open_missing", "project_open", {"path": str(out / "no_such_file.3mf")}, "no_such_file"),
+            ("import_unc", "project_import", {"path": unc.replace(".3mf", ".stl")}, "network_path"),
+            ("import_obj", "project_import", {"path": str(out / "cube.obj")}, "unsupported_type"),
+            ("import_zip", "project_import", {"path": str(out / "cube.zip")}, "unsupported_type"),
+            ("save_path", "project_save", {"name": str(out / "never.3mf")}, "invalid_name"),
+            ("save_up", "project_save", {"name": "..\\never"}, "invalid_name"),
+            ("save_empty_project", "project_save", {"name": "empty"}, "empty_project"),
+            ("slice_empty", "plate_slice", {}, "plate_empty"),
+            ("preview_unsliced", "view_set", {"tab": "preview"}, "not_sliced"),
+            ("set_print_host", "settings_set", {"scope": "printer", "values": {"print_host": SEND_HOST}}, "refused_key"),
+            ("set_host_type", "settings_set", {"scope": "printer", "values": {"host_type": "octoprint"}}, "refused_key"),
+            ("set_apikey", "settings_set", {"scope": "printer", "values": {"printhost_apikey": "x"}}, "refused_key"),
+            ("set_post_process", "settings_set", {"values": {"post_process": "calc.exe"}}, "refused_key"),
+            ("set_bed_model", "settings_set", {"scope": "printer", "values": {"bed_custom_model": unc}}, "refused_key"),
+            ("set_unknown", "settings_set", {"values": {"no_such_setting": "1"}}, "unknown_key"),
+            ("set_preference", "settings_set", {"values": {"auto_generate_gradients": "true"}}, "unknown_key"),
+            ("set_bad_value", "settings_set", {"values": {"wall_loops": "many"}}, "invalid_value"),
+            ("select_missing", "preset_select", {"type": "printer", "name": "No such printer"}, "no_such_preset"),
+            ("object_missing", "object_select", {"objects": [99]}, "no_such_object"),
+            ("plate_missing", "plate_select", {"plate": 99}, "no_such_plate")):
+        passed, detail = refused(name, arguments, code)
+        refusals[label] = dict(detail, passed=passed)
+    result["refusals"] = refusals
+    need("refusals", all(item["passed"] for item in refusals.values()))
+    need("nothing_written_outside", not (out / "never.3mf").exists() and not (out.parent / "never.3mf").exists())
+    need("still_empty", client.call("app_state")["objects"] == 0)
+
+    # ---- import, list, select ---------------------------------------------------------------------
+    imported = _job(client, "project_import", {"path": str(benchy)}, seen=met)
+    result["steps"]["import"] = imported
+    need("imported", isinstance(imported, dict) and len(imported.get("added", [])) >= 1)
+    client.call("app_wait", {"for": "idle", "timeout_s": 40})
+    objects = client.call("object_list")["objects"]
+    result["steps"]["objects"] = objects
+    need("object_listed", len(objects) >= 1 and objects[0]["plate"] == 0 and objects[0]["size_mm"] and objects[0]["size_mm"][2] > 10)
+    client.call("object_select", {"objects": []})
+    time.sleep(1.0)
+    _, png_plain = shoot("prepare_unselected")
+    selected = _job(client, "object_select", {"objects": [0]})
+    result["steps"]["select"] = selected
+    need("selected", selected.get("selected") == [0])
+    time.sleep(1.0)
+    _, png_selected = shoot("prepare_selected")
+    result["selection_difference"] = picture_difference(png_plain, png_selected)
+    need("selection_shows", result["selection_difference"] >= 0.002)
+    need("list_says_selected", client.call("object_list")["objects"][0]["selected"] is True)
+    plates = client.call("plate_list")
+    result["steps"]["plates_before"] = plates
+    need("plate_listed", plates["plates"][0]["printable"] and not plates["plates"][0]["sliced"])
+
+    # ---- settings -----------------------------------------------------------------------------------
+    before = client.call("settings_get", {"keys": ["layer_height", "wall_loops"]})
+    target = "0.28" if before["values"].get("layer_height") != "0.28" else "0.24"
+    changed = _job(client, "settings_set", {"values": {"layer_height": target}}, seen=met)
+    after = client.call("settings_get", {"keys": ["layer_height"]})
+    modified = client.call("settings_get")
+    result["steps"]["settings"] = {"before": before, "set": changed, "after": after, "modified": modified}
+    need("setting_read_back", after["values"].get("layer_height") == target and "layer_height" in after["modified"])
+    need("setting_listed_modified", modified["values"].get("layer_height") == target)
+    presets = client.call("preset_list", {"type": "process", "limit": 50})
+    result["steps"]["preset_list"] = {"count": len(presets["presets"]), "omitted": presets["omitted"], "selection": presets["selection"]}
+    need("presets_listed", len(presets["presets"]) >= 1 and presets["selection"]["dirty"]["process"] is True)
+
+    # ---- a dialog met inside a command --------------------------------------------------------------
+    raw = client.call("settings_set", {"values": {"spiral_mode": "1"}})
+    dialog_step = {"reply_status": raw.get("status") if isinstance(raw, dict) else None}
+    if isinstance(raw, dict) and raw.get("status") == "blocked_by_dialog":
+        dialog_step["dialogs"] = [{k: d.get(k) for k in ("title", "class", "native", "buttons")} for d in raw.get("dialogs", [])]
+        # A change behind the dialog is refused, the dialog is answered inside the app, and the job then ends.
+        try:
+            client.call("plate_select", {"plate": 0})
+            dialog_step["mutate_refused"] = False
+        except McpError as err:
+            dialog_step["mutate_refused"] = True
+            dialog_step["mutate_error"] = str(err)[:200]
+        client.call("dialog_answer", {"button": "no"})
+        dialog_step["job_result"] = _job(client, "app_wait", {"for": "job", "job": raw["job"], "timeout_s": 40}, answers=("no", "ok"), seen=met)
+        dialog_step["dialogs_after"] = _wait_dialogs(client, False)
+        need("dialog_names_itself", bool(dialog_step["dialogs"]) and dialog_step["mutate_refused"] and not dialog_step["dialogs_after"])
+    else:
+        dialog_step["note"] = "no dialog opened for spiral_mode: blocked_by_dialog was not exercised in this run"
+        dialog_step["reply"] = raw
+    result["steps"]["dialog_in_command"] = dialog_step
+    spiral = client.call("settings_get", {"keys": ["spiral_mode"]})["values"].get("spiral_mode")
+    result["steps"]["spiral_after"] = spiral
+    if spiral == "1":
+        _job(client, "settings_set", {"values": {"spiral_mode": "0"}}, answers=("yes", "ok"), seen=met)
+    client.call("app_wait", {"for": "idle", "timeout_s": 40})
+
+    # ---- slice, preview -----------------------------------------------------------------------------
+    started = time.time()
+    sliced = _job(client, "plate_slice", {"plates": "current"}, seen=met)
+    result["steps"]["slice"] = dict(sliced, seconds=round(time.time() - started, 1)) if isinstance(sliced, dict) else sliced
+    plate = (sliced.get("plates") or [{}])[0] if isinstance(sliced, dict) else {}
+    need("sliced", isinstance(sliced, dict) and sliced.get("status") == "done" and sliced.get("ok") is True and plate.get("outcome") == "ok")
+    need("slice_stats", plate.get("time_s", 0) > 60 and plate.get("filament_g", 0) > 1)
+    listed = client.call("plate_list")["plates"][0]
+    result["steps"]["plate_after"] = listed
+    need("plate_says_sliced", listed["sliced"] is True)
+    gcode = Path(listed.get("gcode_file") or "")
+    if gcode.is_file():
+        shutil.copyfile(gcode, out / "gui_plate.gcode")
+        result["files"]["gui_plate.gcode"] = {"bytes": gcode.stat().st_size}
+    need("gcode_readable", gcode.is_file() and gcode.stat().st_size > 100000)
+    _, png_prepare = shoot("prepare_after_slice")
+    result["steps"]["view"] = _job(client, "view_set", {"tab": "preview"})
+    client.call("app_wait", {"for": "idle", "timeout_s": 40})
+    time.sleep(3.0)
+    preview, png_preview = shoot("preview")
+    result["preview_difference"] = picture_difference(png_prepare, png_preview)
+    need("preview_drawn", preview["stats"]["colours"] >= 40)
+    need("preview_differs_from_prepare", result["preview_difference"] >= 0.05)
+    need("preview_kept_the_slice", client.call("plate_list")["plates"][0]["sliced"] is True)
+    _job(client, "view_set", {"tab": "prepare"})
+    client.call("app_wait", {"for": "idle", "timeout_s": 40})
+
+    # ---- save, new, open ----------------------------------------------------------------------------
+    saved = _job(client, "project_save", {"name": "mcp_loop", "overwrite": True}, seen=met)
+    result["steps"]["save"] = saved
+    saved_path = Path(saved.get("project", "")) if isinstance(saved, dict) else Path("")
+    need("saved_under_datadir", saved_path.is_file() and saved_path.resolve().parent == (datadir / "mcp" / "out").resolve() and saved_path.stat().st_size > 10000)
+    passed, detail = refused("project_save", {"name": "mcp_loop"}, "exists")  # the project's own file: allowed
+    result["steps"]["save_again"] = detail
+    passed, detail = refused("project_new", {}, "unsaved_changes")
+    result["steps"]["new_refused"] = detail
+    need("new_refuses_unsaved", passed)
+    fresh = _job(client, "project_new", {"discard": True}, seen=met)
+    result["steps"]["new"] = fresh
+    need("new_is_empty", fresh.get("objects") == 0)
+    opened = _job(client, "project_open", {"path": str(saved_path), "discard": True}, seen=met)
+    result["steps"]["open"] = opened
+    opened_path = Path(opened.get("project", "")) if isinstance(opened, dict) else Path("")
+    need("reopened", isinstance(opened, dict) and opened.get("objects", 0) >= 1)
+    need("opened_a_copy", opened_path.is_file() and (datadir / "mcp" / "in").resolve() in opened_path.resolve().parents)
+    client.call("app_wait", {"for": "idle", "timeout_s": 40})
+    reread = client.call("settings_get", {"keys": ["layer_height"]})
+    result["steps"]["setting_after_reopen"] = reread
+    need("project_kept_the_setting", reread["values"].get("layer_height") == target)
+
+    # ---- a file from outside the data folder is never written ---------------------------------------
+    outside = out / "outside" / "outside_benchy.3mf"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(saved_path, outside)
+    digest, stamp = _sha(outside), outside.stat().st_mtime_ns
+    opened2 = _job(client, "project_open", {"path": str(outside), "discard": True}, seen=met)
+    copy_path = Path(opened2.get("project", ""))
+    client.call("app_wait", {"for": "idle", "timeout_s": 40})
+    _job(client, "project_import", {"path": str(benchy)}, seen=met)  # an edit, so there is something to save
+    client.call("app_wait", {"for": "idle", "timeout_s": 40})
+    copy_stamp = copy_path.stat().st_mtime_ns if copy_path.is_file() else 0
+    pickers_before = client.call("app_state")["agent_test_mode"]["refused"]
+    ref, line = _ref_of(client, "menu_item", "Save Project")
+    step = {"source": str(outside), "project": str(copy_path), "menu_item": line, "dirty_before": client.call("app_state").get("project", {})}
+    if ref:
+        step["click"] = client.call("widget_click", {"ref": ref})
+        time.sleep(3.0)
+        step["dialogs"] = client.call("app_state")["dialogs"]
+        for _ in step["dialogs"]:
+            client.call("dialog_answer", {"button": "ok"})
+            time.sleep(0.5)
+    step["source_unchanged"] = _sha(outside) == digest and outside.stat().st_mtime_ns == stamp
+    step["copy_written"] = copy_path.is_file() and copy_path.stat().st_mtime_ns != copy_stamp
+    step["folder"] = sorted(p.name for p in outside.parent.iterdir())
+    step["refused_delta"] = client.call("app_state")["agent_test_mode"]["refused"] - pickers_before
+    result["steps"]["outside_file"] = step
+    need("outside_copy_opened", copy_path.is_file() and (datadir / "mcp" / "in").resolve() in copy_path.resolve().parents)
+    need("save_item_found", bool(ref))
+    need("outside_file_untouched", step["source_unchanged"] and step["folder"] == ["outside_benchy.3mf"])
+    need("app_save_went_to_the_copy", step["copy_written"])
+
+    # ---- a printer preset with an address: selected and sliced, nothing reaches out -----------------
+    if with_printer:
+        printer = {}
+        printer["new"] = _job(client, "project_new", {"discard": True}, seen=met)
+        printer["listed"] = [p["name"] for p in client.call("preset_list", {"type": "printer", "query": "MCP"})["presets"]]
+        printer["refuse"] = refused("preset_select", {"type": "printer", "name": SEND_PRESET}, "unsaved_changes")[1] \
+            if client.call("preset_list", {"type": "printer", "limit": 1})["selection"]["dirty"]["process"] else None
+        printer["select"] = _job(client, "preset_select", {"type": "printer", "name": SEND_PRESET, "unsaved": "discard"}, seen=met)
+        time.sleep(4.0)
+        client.call("app_wait", {"for": "idle", "timeout_s": 40})
+        printer["host"] = client.call("settings_get", {"scope": "printer", "keys": ["print_host", "printhost_apikey"]})
+        printer["import"] = _job(client, "project_import", {"path": str(benchy)}, seen=met)
+        client.call("app_wait", {"for": "idle", "timeout_s": 40})
+        printer["slice"] = _job(client, "plate_slice", {}, seen=met)
+        time.sleep(3.0)
+        printer["log_refusals"] = [l.split("]:", 1)[-1] for l in client.call("app_log", {"lines": 400, "level": "warning"})["lines"]
+                                   if "Refused in agent test mode" in l][-12:]
+        result["steps"]["printer"] = printer
+        need("printer_selected", printer["select"].get("selection", {}).get("printer") == SEND_PRESET)
+        need("printer_host_is_test_address", printer["host"]["values"].get("print_host") == SEND_HOST and
+             printer["host"].get("refused") == ["printhost_apikey"])
+        need("printer_plate_sliced", isinstance(printer["slice"], dict) and printer["slice"].get("status") == "done")
+
+    # ---- what is under <datadir>/mcp, and the visible desktop ---------------------------------------
+    result["mcp_folder"] = sorted(str(p.relative_to(datadir / "mcp")).replace("\\", "/") for p in (datadir / "mcp").rglob("*") if p.is_file())
+    result["agent_test_mode"] = client.call("app_state")["agent_test_mode"]
+    result["asserts_failed"] = [name for name, good in result["asserts"].items() if not good]
+    return ok
+
+
 def seed_send_preset(datadir):
     """Writes a test printer preset into a scratch data folder that has been started once: a Snapmaker J1 (a printer
     that takes the plain print-host queue, not the U1's web page) whose host is SEND_HOST. Only files under datadir."""
@@ -1246,6 +1541,11 @@ def run(args):
                 name for name, good in report["screenshot"].get("asserts", {}).items() if not good) or "all asserts hold"))
             report["checks"]["screenshot"] = passed
             ok = ok and passed
+        if "commands" in args.check:
+            passed = check_commands(copy, client, report, out, with_printer=getattr(args, "seed_send_preset", False))
+            log("check commands: %s (%s)" % ("pass" if passed else "FAIL", ", ".join(report["commands"].get("asserts_failed", [])) or "all asserts hold"))
+            report["checks"]["commands"] = passed
+            ok = ok and passed
         if "dialog" in args.check:
             passed = check_dialog(copy, client, args.dialog_post, report, not args.close_dialogs_by_message)
             log("check dialog: %s" % ("pass" if passed else "FAIL"))
@@ -1310,7 +1610,7 @@ def main():
     r.add_argument("--out", required=True, help="folder for report.json, run.log and pictures")
     r.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick")
     r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
-    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "sendpath", "screenshot"])
+    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "sendpath", "screenshot", "commands"])
     r.add_argument("--seed-send-preset", action="store_true",
                    help="before the start, write the test printer preset the sendpath check uses into the scratch "
                                  "data folder (a Snapmaker J1 whose host is the documentation address 192.0.2.1)")
