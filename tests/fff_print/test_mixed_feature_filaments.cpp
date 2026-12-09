@@ -67,6 +67,7 @@ DynamicPrintConfig featmix_config(const FeatmixOptions &opt)
         { "layer_height", "0.2" },
         { "initial_layer_print_height", "0.2" },
         { "use_relative_e_distances", "1" },
+        { "layer_change_gcode", "G92 E0" },
         { "enable_mixed_color_sublayer", opt.sublayer ? "1" : "0" },
         { "dithering_local_z_mode", "0" },
         { "wall_loops", "2" },
