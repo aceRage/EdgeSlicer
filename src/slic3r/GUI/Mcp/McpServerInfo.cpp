@@ -3,7 +3,8 @@
 
 #include "McpProtocol.hpp"
 
-#include "libslic3r_version.h"
+// Edge: our version macros live in common_func.hpp, which libslic3r.h includes; there is no libslic3r_version.h.
+#include "libslic3r/libslic3r.h"
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -67,7 +68,7 @@ const char* kInstructions =
 ServerInfo server_info()
 {
     ServerInfo info;
-    info.version      = SLIC3R_VERSION;
+    info.version      = Snapmaker_VERSION; // Edge: the app version (2.4.x); SLIC3R_VERSION is the inherited base version
     info.instructions = kInstructions;
     return info;
 }
