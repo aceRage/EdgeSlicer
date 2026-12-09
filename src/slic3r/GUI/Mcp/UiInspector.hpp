@@ -98,6 +98,12 @@ public:
     nlohmann::json windows();
     nlohmann::json window_entry(wxTopLevelWindow& window, bool modal);
 
+    // Phase 3c. Clicks what `ref` (from snapshot()) stands for, inside the app: the element's own event is handed
+    // to its handler, queued to run right after the call returns. Supported: a menu item, a button (wxButton, our
+    // Button and SideButton), a toggle (checkbox, switch, toggle button) and a notebook tab. Throws ToolFailure for
+    // a stale ref, an element that is hidden, disabled or hidden from automation, and any other kind.
+    nlohmann::json click(const std::string& ref);
+
 private:
     void walk(wxWindow* window, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
     std::vector<wxWindow*> snapshot_roots(const SnapshotOptions& options);

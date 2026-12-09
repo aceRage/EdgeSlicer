@@ -23,7 +23,7 @@ const CommandCatalog& edge_commands();
 
 // ---- tool families (Tools/*.cpp) --------------------------------------------------------------
 void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wait, app_log, app_quit
-void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer
+void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click
 void register_view_tools(CommandCatalog& catalog); // The view: window_list
 
 // ---- schema helpers (Tools/ToolsCommon.cpp) ---------------------------------------------------

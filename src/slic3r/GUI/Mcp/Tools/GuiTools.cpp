@@ -1,7 +1,7 @@
 // The place The GUI: what is on screen, read as an agent names it.
-// Edge, phase 3 of the MCP port (OrcaSlicer #17819): widget_list (3a) and dialog_answer (3b), from upstream's
-// Tools/GuiTools.cpp. Its other commands (widget_click, widget_set_value, keyboard_press, mouse_gesture,
-// dialog_auto_answer, page_buttons) come with the input slice or not at all.
+// Edge, phase 3 of the MCP port (OrcaSlicer #17819): widget_list (3a), dialog_answer (3b) and widget_click (3c,
+// clicks only, by ref), from upstream's Tools/GuiTools.cpp. Not ported: widget_set_value, keyboard_press,
+// mouse_gesture, dialog_auto_answer, page_buttons.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
@@ -41,8 +41,8 @@ void register_gui_tools(CommandCatalog& catalog)
         "A setting field carries its config option key. A list's rows follow it (at most 200 per list). A field that "
         "holds a secret shows no value. A 3D canvas and a web page are each one element here: what is inside them is not "
         "listed yet, and a dialog the system draws (a file or message box) cannot be read. `max_nodes` (default 400, max "
-        "2000) bounds the reply; `omitted` says how much was left out. Refs are for the commands that act on an element, "
-        "which this build does not have yet. The reply also carries `dialogs`, the open modal dialogs as app_state "
+        "2000) bounds the reply; `omitted` says how much was left out. `widget_click` takes a ref. The "
+        "reply also carries `dialogs`, the open modal dialogs as app_state "
         "lists them.",
         object_schema({{"target", enum_prop({"all", "main", "dialog", "popup"}, "What to read; default all")},
                        {"query", prop("string", "Keep only elements matching this text or kind")},
@@ -118,6 +118,31 @@ void register_gui_tools(CommandCatalog& catalog)
                         {"buttons", buttons}};
             }));
         });
+    NativeCommand click = inspect_tool(
+        "widget_click", L("Click an element"),
+        "Clicks one element by its `ref` from widget_list: a menu item, a button, a checkbox, switch or toggle, or a "
+        "notebook tab. The click happens inside the app: the element's own click event is handed to its handler. No "
+        "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
+        "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
+        "stale ref (call widget_list again), an element that is not shown, disabled or hidden from automation, any "
+        "other kind of element (fields, combos, list rows, the 3D canvas and web pages are not clicked yet), and, "
+        "while a modal dialog is open, any element outside that dialog. It types nothing: no command enters text. "
+        "What a click leads to is still under the test copy's cuts: sends to printers, printer control, cloud "
+        "sign-in, downloads and browser launches are refused, and a file or folder picker is cancelled as it opens.",
+        object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")}}, {"ref"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string  ref     = arg_string(args, "ref");
+            AutomationRuntime& runtime = ctx.runtime();
+            return ToolResult::ok(ctx.run_ui([&runtime, ref] { return runtime.inspector().click(ref); }));
+        });
+    click.group      = "The GUI";
+    click.read_only  = false;
+    click.idempotent = false;
+    // Recover, not Mutate: a dialog's own checkbox or button must be clickable while the dialog is open. The
+    // inspector refuses every element outside the innermost dialog (UiInspector::click()).
+    click.guard = GuardClass::Recover;
+    catalog.add(click);
+
     answer.group      = "The GUI";
     answer.read_only  = false;
     answer.idempotent = false;
