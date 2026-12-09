@@ -1047,6 +1047,35 @@ but no command takes one yet.
 - The branch is built and run on Windows only. Not compiled on macOS or Linux: `class_name()`'s demangling branch
   and `main_menus()`'s menu-bar branch are unbuilt there.
 
+### 11.4.3 Phase 3, second slice as built (branch `feat/mcp-dialogs`, stacked on `feat/mcp-inspector`)
+
+**Command added:** `dialog_answer {button, dialog?}` presses one button of the innermost open modal dialog. The
+press is the button's own click event handed to its handler inside the app; no pointer moves and no key is sent. It
+is queued and runs right after the reply, because a button may open another dialog. `app_state.dialogs` now lists
+each dialog's `buttons` (`id`, `label`, `enabled`) and whether it is `native`.
+
+**The rule for file dialogs and writes (the frame's point 4), default-deny:**
+
+- A file or folder picker **never opens** in a test copy. `ModalTracker::Enter()` answers it with cancel as it
+  opens, by the dialog's class, whatever opened it; the refusal is counted and logged with the other agent test
+  mode cuts.
+- **No command hands a path to a dialog.** There is no auto-answer rule with a path, and nothing types into a
+  dialog in this slice.
+- So a button press can only make the app write where it already points: the scratch data folder, or a file the
+  caller opened (for example Save on a project that has a path). A save that needs a new path asks a picker and
+  gets cancel.
+- `dialog_answer` refuses a disabled button, a button the dialog does not show, and a dialog the system draws.
+  cancel and close end a dialog that has no such button, as its close box does; nothing else stands in for a button.
+
+**Not ported from upstream:** auto-answer rules (`dialog_auto_answer`), presses of a system-drawn message box, a
+picker answered with a path, the reading of a dialog's controls into one `message` (widget_list with target dialog
+reads them instead).
+
+**Still open for 3c:** the test that drives a real send path through the UI. It needs a command that clicks: no
+instance-API route opens a send dialog (the send routes are refused before any dialog), and `dialog_answer` only
+acts on a dialog that is already open. A system-drawn message box (`wxMessageBox`) cannot be answered; the launcher
+can still close one by WM_CLOSE to the copy's own window.
+
 ### 11.5 Decisions added by phase 0
 
 | # | Decision | Recommended answer |
