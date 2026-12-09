@@ -27147,7 +27147,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
         if (!(draco ? Slic3r::store_drc(file.c_str(), &mesh, drc_bits) : Slic3r::store_stl(file.c_str(), &mesh, true)))
             failed_files.push_back(file);
     };
-    auto report_failed = [this, &failed_files]() {
+    auto report_failed = [this, &failed_files, draco]() {
         if (failed_files.empty())
             return;
         wxString files;
