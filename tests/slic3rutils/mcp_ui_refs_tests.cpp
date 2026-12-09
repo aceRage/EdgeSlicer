@@ -239,7 +239,7 @@ TEST_CASE("Mcp: a button name stands for its standard id", "[Mcp][Edge]")
     CHECK(standard_dialog_button("close") == wxID_CLOSE);
     CHECK(standard_dialog_button("apply") == wxID_APPLY);
     CHECK(standard_dialog_button("save") == wxID_SAVE);
-    CHECK(standard_dialog_button("5100") == 5100);
+    CHECK(standard_dialog_button("15100") == 15100);
     CHECK(standard_dialog_button("Discard") == wxID_NONE);
     CHECK(standard_dialog_button("") == wxID_NONE);
     CHECK(standard_dialog_button("12345678901234567890") == wxID_NONE);
@@ -271,7 +271,7 @@ TEST_CASE("Mcp: a dialog's button is pressed through its own handler, and a disa
     ensure_wx_for_mcp_tests();
     wxDialog dialog(nullptr, wxID_ANY, "Unsaved changes");
     auto*    save    = new wxButton(&dialog, wxID_SAVE, "&Save");
-    auto*    discard = new wxButton(&dialog, 5100, "Do&n't save");
+    auto*    discard = new wxButton(&dialog, 15100, "Do&n't save");
     auto*    apply   = new wxButton(&dialog, wxID_APPLY, "Apply");
     auto*    hidden  = new wxButton(&dialog, wxID_YES, "Yes");
     apply->Disable();
@@ -284,16 +284,16 @@ TEST_CASE("Mcp: a dialog's button is pressed through its own handler, and a disa
     const json buttons = dialog_buttons(&dialog);
     REQUIRE(buttons.size() == 3); // the hidden one is not listed
     CHECK(buttons[0] == json{{"id", wxID_SAVE}, {"label", "Save"}, {"enabled", true}});
-    CHECK(buttons[1] == json{{"id", 5100}, {"label", "Don't save"}, {"enabled", true}});
+    CHECK(buttons[1] == json{{"id", 15100}, {"label", "Don't save"}, {"enabled", true}});
     CHECK(buttons[2]["enabled"] == false);
 
     CHECK(resolve_dialog_button(&dialog, "save") == wxID_SAVE);
-    CHECK(resolve_dialog_button(&dialog, "don't save") == 5100);
-    CHECK(resolve_dialog_button(&dialog, "5100") == 5100);
+    CHECK(resolve_dialog_button(&dialog, "don't save") == 15100);
+    CHECK(resolve_dialog_button(&dialog, "15100") == 15100);
     CHECK(resolve_dialog_button(&dialog, "yes") == wxID_NONE); // hidden
     CHECK(resolve_dialog_button(&dialog, "ok") == wxID_NONE);
 
-    CHECK(press_dialog_button(&dialog, 5100) == DialogPress::Pressed);
+    CHECK(press_dialog_button(&dialog, 15100) == DialogPress::Pressed);
     CHECK(discarded == 1);
     CHECK(saved == 0);
     CHECK(press_dialog_button(&dialog, wxID_APPLY) == DialogPress::Disabled);
