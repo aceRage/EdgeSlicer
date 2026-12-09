@@ -894,6 +894,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
 # -DSLIC3R_UNITY_BUILD=ON: these sources do not survive being merged with their batch neighbours
 # (duplicate file-local names or leaking macros), so they keep their own translation unit.
 slic3r_unity_build(libslic3r SKIP
+    AgentTestMode.cpp               # tests/automation links it alone; a batch would pull its neighbours' dependencies
     Config.cpp                      # CEREAL_REGISTER_TYPE binds to every archive included before it
     Model.cpp                       # CEREAL_REGISTER_TYPE binds to every archive included before it
     ObjectID.cpp                    # CEREAL_REGISTER_TYPE binds to every archive included before it

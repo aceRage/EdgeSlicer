@@ -99,9 +99,7 @@ class McpClient:
         with self._lock:
             self._id += 1
             ident = self._id
-        body = {"jsonrpc": "2.0", "id": ident, "method": method}
-        if params is not None:
-            body["params"] = params
+        body = {"jsonrpc": "2.0", "id": ident, "method": method, "params": params if params is not None else {}}
         headers = {"Content-Type": "application/json", "Accept": "application/json", "Authorization": "Bearer " + self.token}
         if self.version:
             headers["MCP-Protocol-Version"] = self.version
