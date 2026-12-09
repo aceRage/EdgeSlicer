@@ -1,4 +1,5 @@
 #include "ZipOpen.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -544,7 +545,7 @@ bool zip_root_is_absolute(ZipRootPlatform platform, const std::string& p)
 {
     if (platform == ZipRootPlatform::Windows) {
         // X:\ or X:/ (drive) or \\server\share (UNC).
-        if (p.size() >= 3 && std::isalpha(static_cast<unsigned char>(p[0])) && p[1] == ':' && (p[2] == '\\' || p[2] == '/'))
+        if (p.size() >= 3 && Slic3r::is_ascii_alpha(static_cast<unsigned char>(p[0])) && p[1] == ':' && (p[2] == '\\' || p[2] == '/'))
             return true;
         return p.size() >= 3 && (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/');
     }

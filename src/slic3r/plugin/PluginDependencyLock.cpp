@@ -1,4 +1,5 @@
 #include "PluginDependencyLock.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
@@ -234,7 +235,7 @@ std::string normalized_requirement_name(const std::string& requirement)
     bool last_sep = false;
     for (; i < requirement.size(); ++i) {
         const char c = requirement[i];
-        if (std::isalnum(static_cast<unsigned char>(c))) {
+        if (Slic3r::is_ascii_alnum(static_cast<unsigned char>(c))) {
             name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             last_sep = false;
         } else if (c == '-' || c == '_' || c == '.') {

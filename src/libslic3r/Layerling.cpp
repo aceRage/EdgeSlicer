@@ -1,4 +1,5 @@
 #include "Layerling.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "UntrustedInput.hpp"
 #include "miniz_extension.hpp"
@@ -103,12 +104,12 @@ bool is_safe_version(const std::string &version)
 {
     if (version.empty() || version.size() > 64 || version == "." || version == "..")
         return false;
-    if (!std::isalnum((unsigned char) version[0]))
+    if (!Slic3r::is_ascii_alnum((unsigned char) version[0]))
         return false;
     if (version.find("..") != std::string::npos)
         return false;
     for (char c : version)
-        if (!(std::isalnum((unsigned char) c) || c == '.' || c == '-' || c == '_'))
+        if (!(Slic3r::is_ascii_alnum((unsigned char) c) || c == '.' || c == '-' || c == '_'))
             return false;
     return true;
 }
@@ -625,7 +626,7 @@ bool plain_account_name(const std::string &s)
     if (s.empty() || s.size() > 100)
         return false;
     for (char c : s)
-        if (!(std::isalnum((unsigned char) c) || c == '-' || c == '_' || c == '.'))
+        if (!(Slic3r::is_ascii_alnum((unsigned char) c) || c == '-' || c == '_' || c == '.'))
             return false;
     return s.find("..") == std::string::npos;
 }
@@ -805,7 +806,7 @@ std::string sanitize_export_name(const std::string &suggested)
         const std::string e = out.substr(dot);
         bool              plain = e.size() > 1;
         for (size_t i = 1; i < e.size(); ++i)
-            plain = plain && std::isalnum((unsigned char) e[i]);
+            plain = plain && Slic3r::is_ascii_alnum((unsigned char) e[i]);
         if (plain) {
             stem = out.substr(0, dot);
             ext  = e;
@@ -1216,7 +1217,7 @@ std::string percent_encode(const std::string &s)
     static const char *hex = "0123456789ABCDEF";
     std::string        out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
             out += char(c);
         else {
             out += '%';
@@ -1253,7 +1254,7 @@ bool is_safe_project_id(const std::string &id)
     if (id.empty() || id.size() > 128 || id == "." || id == "..")
         return false;
     for (unsigned char c : id)
-        if (!(std::isalnum(c) || c == '_' || c == '-' || c == '.'))
+        if (!(Slic3r::is_ascii_alnum(c) || c == '_' || c == '-' || c == '.'))
             return false;
     return true;
 }

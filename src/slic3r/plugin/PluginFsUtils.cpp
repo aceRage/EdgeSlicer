@@ -1,4 +1,5 @@
 #include "PluginFsUtils.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
@@ -416,7 +417,7 @@ bool is_valid_plugin_id(const std::string& id)
         return false;
 
     for (unsigned char ch : id) {
-        if (std::isalnum(ch) || ch == '_' || ch == '-' || ch == '.')
+        if (Slic3r::is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.')
             continue;
         return false;
     }

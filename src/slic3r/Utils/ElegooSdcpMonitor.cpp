@@ -3,6 +3,7 @@
 // waits on a printer's network and a dead printer costs nothing but a timer.
 
 #include "ElegooSdcpMonitor.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/Utils.hpp"
 
@@ -94,7 +95,7 @@ bool valid_host(const std::string& h)
 {
     if (h.empty() || h.size() > 253) return false;
     for (char c : h)
-        if (!(std::isalnum((unsigned char) c) || c == '.' || c == '-' || c == '_' || c == ':')) return false;
+        if (!(Slic3r::is_ascii_alnum((unsigned char) c) || c == '.' || c == '-' || c == '_' || c == ':')) return false;
     return true;
 }
 
@@ -248,7 +249,7 @@ private:
             boost::system::error_code ec;
             boost::filesystem::create_directories(p, ec);
             std::string name;
-            for (char c : m_host) name += std::isalnum((unsigned char) c) ? c : '_';
+            for (char c : m_host) name += Slic3r::is_ascii_alnum((unsigned char) c) ? c : '_';
             if (m_port != 3030) name += "_" + std::to_string(m_port);
             p /= name + ".lock";
             if (!boost::filesystem::exists(p, ec)) {

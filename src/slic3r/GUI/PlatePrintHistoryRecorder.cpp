@@ -1,4 +1,5 @@
 #include "PlatePrintHistoryRecorder.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
@@ -24,7 +25,7 @@ std::string connection_key_for_host(const std::string &host_name)
 {
     std::string out;
     for (char c : host_name) {
-        if (std::isalnum(static_cast<unsigned char>(c)))
+        if (Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)))
             out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         else if (!out.empty() && out.back() != '_')
             out += '_';

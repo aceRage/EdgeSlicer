@@ -1,4 +1,5 @@
 #include "ShowcaseMaterialGlsl.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -32,7 +33,7 @@ std::string glsl_trim(const std::string &s)
     return s.substr(b, e - b);
 }
 
-bool glsl_is_ident_char(char c) { return std::isalnum((unsigned char) c) || c == '_'; }
+bool glsl_is_ident_char(char c) { return Slic3r::is_ascii_alnum((unsigned char) c) || c == '_'; }
 
 // The identifiers of a line, in order (numbers and operators dropped).
 std::vector<std::string> glsl_identifiers(const std::string &line)

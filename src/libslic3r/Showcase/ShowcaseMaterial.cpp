@@ -1,4 +1,5 @@
 #include "ShowcaseMaterial.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "../PrintConfig.hpp"
 
@@ -40,7 +41,7 @@ std::vector<std::string> words(const std::string &text)
     std::vector<std::string> out;
     std::string              w;
     for (unsigned char c : text) {
-        if (std::isalnum(c))
+        if (Slic3r::is_ascii_alnum(c))
             w.push_back(char(std::tolower(c)));
         else if (!w.empty()) {
             out.push_back(w);

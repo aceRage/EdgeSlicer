@@ -1,4 +1,5 @@
 #include "ShowcaseHdriLibrary.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "../ImageFill.hpp"   // image_fill_sha256_hex
 
@@ -96,7 +97,7 @@ std::string user_hdri_slug(const std::string &file_name)
     std::string slug;
     bool        sep = false;
     for (unsigned char c : hdri_stem(file_name)) {
-        if (std::isalnum(c) && c < 128) {
+        if (Slic3r::is_ascii_alnum(c) && c < 128) {
             if (sep && !slug.empty())
                 slug.push_back('_');
             slug.push_back(char(std::tolower(c)));

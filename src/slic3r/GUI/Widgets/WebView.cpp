@@ -1,4 +1,5 @@
 #include "WebView.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/Utils/MacDarkMode.hpp"
 #include "slic3r/Utils/LoginUserAgent.hpp"
@@ -568,7 +569,7 @@ static std::string to_bcp47_language_tag(std::string name)
     std::replace(name.begin(), name.end(), '_', '-');
     const size_t primary = std::min(name.find('-'), name.size());
     const bool valid = (primary == 2 || primary == 3) &&
-        std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) || c == '-'; });
+        std::all_of(name.begin(), name.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '-'; });
     return valid ? name : "en-US"; // "C", "POSIX", "" or anything odd would reintroduce the bug
 }
 
