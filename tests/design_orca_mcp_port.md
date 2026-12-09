@@ -932,3 +932,11 @@ no non-loopback socket, which would catch what this list misses.
 | D15 | In agent test mode, what happens to the about 100 places that open the default browser or another program (`wxLaunchDefaultBrowser`, `ShellExecute`, `bambu-connect://`)? They act on the owner's real desktop. | Add one wrapper that refuses in agent test mode and move the call sites to it in phase 2 (mechanical, but it touches many files); until then exclude the tools that reach them and accept the gap for clicked links. |
 | D16 | Agent test mode at the HTTP chokepoint: loopback only, or also the public internet (for example profile downloads) with only private LAN addresses refused? | Loopback only. A test copy needs nothing from the network. |
 | D17 | Should the phase 2 launcher end a copy that does not close within a time limit by ending its job object? | Yes; the data folder is scratch. |
+
+**Decided by the owner on 2026-12-08 ("go with the recommendations, start phase 2"):**
+
+- **D15:** one wrapper refuses browser and program launches in agent test mode.
+- **D16:** loopback only at the HTTP chokepoint.
+- **D17:** the launcher may end a test copy that does not close in time by ending its job object. This holds for a
+  scratch data folder only, and only for the process tree the launcher started.
+- **D3 to D14** stay at the plan's recommendations.
