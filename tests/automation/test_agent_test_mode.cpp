@@ -171,7 +171,12 @@ TEST_CASE("app_log: the newest whole entries at or above a level", "[Mcp][Edge]"
     using Lines = std::vector<std::string>;
     {
         std::istringstream in(log);
-        CHECK(GUI::Mcp::log_tail(in, "trace", 3) == Lines{"[error]\t4 broke", "  at line 1", "  at line 2"});
+        // Whole entries only: the error entry's three lines and the last line do not fit in three together.
+        CHECK(GUI::Mcp::log_tail(in, "trace", 3) == Lines{"[info]\t5 end"});
+    }
+    {
+        std::istringstream in(log);
+        CHECK(GUI::Mcp::log_tail(in, "trace", 4) == Lines{"[error]\t4 broke", "  at line 1", "  at line 2", "[info]\t5 end"});
     }
     {
         std::istringstream in(log);
