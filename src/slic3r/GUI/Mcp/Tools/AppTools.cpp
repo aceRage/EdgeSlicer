@@ -13,13 +13,17 @@
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Notebook.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/ProjectStrip.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
@@ -30,6 +34,7 @@
 
 #include <wx/gdicmn.h>
 #include <wx/string.h>
+#include <wx/timer.h>
 
 #include <boost/nowide/fstream.hpp>
 
@@ -132,6 +137,44 @@ bool condition_holds(AutomationRuntime& runtime, const std::string& condition, c
 
 } // namespace
 
+namespace {
+
+// On the UI thread. Checks the rule app_quit states, then closes the main window from a timer, so the reply is on
+// its way before the endpoint shuts.
+json app_quit(AutomationRuntime& runtime, bool discard)
+{
+    MainFrame* frame = wxGetApp().mainframe;
+    if (frame == nullptr)
+        throw ToolFailure("The main window is not up yet");
+    if (runtime.modals().any_open() || any_modal_dialog_showing())
+        throw ToolFailure("A modal dialog is open; close it before quitting", {{"code", "dialog_open"}, {"dialogs", runtime.modals().snapshot()}});
+    Plater* plater = wxGetApp().plater();
+    if (plater != nullptr && plater->get_view3D_canvas3D() != nullptr &&
+        plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false))
+        throw ToolFailure("A gizmo is mid-edit; finish or cancel it before quitting", {{"code", "gizmo_editing"}});
+    const ProjectStrip* strip = frame->project_strip();
+    if (strip != nullptr && strip->switching())
+        throw ToolFailure("A project switch is running; try again when it is done", {{"code", "project_switching"}});
+    // The other open projects of the window may hold changes too; the close would ask about them in one dialog.
+    const bool dirty = (plater != nullptr && plater->is_project_dirty()) || (strip != nullptr && strip->project_count() > 1);
+    if (dirty && !discard)
+        throw ToolFailure("The window has unsaved changes or more than one open project; pass discard: true to drop them",
+                          {{"code", "unsaved_changes"}});
+    auto* timer = new wxTimer();
+    timer->Bind(wxEVT_TIMER, [timer](wxTimerEvent&) {
+        wxGetApp().CallAfter([timer] { delete timer; });
+        // A close that may not be vetoed asks nothing (MainFrame's close handler): every prompt it could show is
+        // ruled out above, or was waived by `discard`. A dialog that opened since stops it: closing the main
+        // window under a modal loop would crash.
+        if (MainFrame* main = wxGetApp().mainframe; main != nullptr && !wxGetApp().is_closing() && !any_modal_dialog_showing())
+            main->Close(true);
+    });
+    timer->StartOnce(250);
+    return {{"quitting", true}, {"discarded_changes", dirty}};
+}
+
+} // namespace
+
 void register_app_tools(CommandCatalog& catalog)
 {
     catalog.add(inspect_tool(
@@ -184,6 +227,26 @@ void register_app_tools(CommandCatalog& catalog)
             }
         });
     catalog.add(wait);
+
+    // Edge's own: upstream closes the app through its File menu's command. A test copy needs a way to end that
+    // does not depend on the platform's window messages, and that leaves nothing behind (mcp/server.json).
+    NativeCommand quit = inspect_tool(
+        "app_quit", L("Quit the app"),
+        "Ends this test copy the way closing its main window does: the endpoint closes, mcp/server.json is removed and "
+        "the process exits with code 0. The reply comes first; the window closes about a quarter of a second later. "
+        "It never opens a dialog and saves nothing. It refuses, with a `code`, when a modal dialog is open "
+        "(dialog_open; the reply lists them), a gizmo is mid-edit (gizmo_editing), a project switch is running "
+        "(project_switching), or the window has unsaved changes or more than one open project (unsaved_changes) "
+        "unless `discard` is true, which drops them. If a dialog opens in that quarter second the app keeps running.",
+        object_schema({{"discard", prop("boolean", "Drop unsaved project changes instead of refusing; default false")}}),
+        [](const json& args, ToolContext& ctx) {
+            const bool         discard = arg_bool(args, "discard", false);
+            AutomationRuntime& runtime = ctx.runtime();
+            return ToolResult::ok(ctx.run_ui([&runtime, discard] { return app_quit(runtime, discard); }));
+        });
+    quit.read_only  = false;
+    quit.idempotent = false;
+    catalog.add(quit);
 
     catalog.add(inspect_tool(
         "app_log", L("Read the log"),

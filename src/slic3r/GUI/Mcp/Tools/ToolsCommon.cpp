@@ -26,6 +26,8 @@ const CommandCatalog& edge_commands()
     static const CommandCatalog* const catalog = [] {
         auto* built = new CommandCatalog();
         register_app_tools(*built);
+        register_gui_tools(*built);
+        register_view_tools(*built);
         built->seal();
         return built;
     }();
@@ -74,6 +76,14 @@ std::string arg_string(const json& args, const char* key, const std::string& fal
         return fallback;
     auto it = args.find(key);
     return it != args.end() && it->is_string() ? it->get<std::string>() : fallback;
+}
+
+bool arg_bool(const json& args, const char* key, bool fallback)
+{
+    if (!args.is_object())
+        return fallback;
+    auto it = args.find(key);
+    return it != args.end() && it->is_boolean() ? it->get<bool>() : fallback;
 }
 
 int arg_int(const json& args, const char* key, int fallback)

@@ -4,6 +4,7 @@
 #include "JobRegistry.hpp"
 #include "McpCore.hpp"
 #include "ModalTracker.hpp"
+#include "UiInspector.hpp"
 #include "UiInvoker.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
@@ -117,6 +118,7 @@ bool AutomationRuntime::start(std::string& err)
     if (m_core == nullptr) {
         m_dispatcher = std::make_unique<GateDispatcher>();
         m_modals     = std::make_unique<ModalTracker>();
+        m_inspector  = std::make_unique<UiInspector>(*m_modals, [this] { return m_generation.load(); });
         // The dialogs are read on the UI thread only (ModalTracker), so the invoker gets no reader for other threads.
         m_invoker    = std::make_unique<UiInvoker>(*m_dispatcher, [this] { return guards_on_ui(); }, [this] { return m_generation.load(); });
         m_core       = std::make_unique<McpCore>(m_catalog, *m_invoker, m_jobs, nullptr, CoreTiming{}, ui_job_worker_hooks());

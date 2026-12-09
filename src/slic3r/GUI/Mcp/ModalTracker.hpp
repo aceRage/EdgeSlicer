@@ -5,9 +5,11 @@
 #include <wx/modalhook.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 class wxDialog;
+class wxWindow;
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -33,6 +35,8 @@ public:
 
     // The topmost dialog, or nullptr.
     wxDialog* top() const { return m_stack.empty() ? nullptr : m_stack.back().dialog; }
+    // The open modal dialogs, outermost first.
+    std::vector<wxDialog*> stack() const;
     // A number that names `dialog` for as long as it is open, never reused; 0 when it is not open.
     std::uint64_t serial(const wxDialog* dialog) const;
     bool          any_open() const { return !m_stack.empty(); }
@@ -54,5 +58,8 @@ private:
     std::vector<Entry> m_stack;
     std::uint64_t      m_next = 1;
 };
+
+// A window's C++ class as the compiler names it, without "class " / "struct "; "" for none.
+std::string class_name(const wxWindow* window);
 
 }}} // namespace Slic3r::GUI::Mcp

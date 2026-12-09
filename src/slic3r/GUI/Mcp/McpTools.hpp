@@ -22,7 +22,9 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 const CommandCatalog& edge_commands();
 
 // ---- tool families (Tools/*.cpp) --------------------------------------------------------------
-void register_app_tools(CommandCatalog& catalog); // The app: app_state, app_wait, app_log
+void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wait, app_log, app_quit
+void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list
+void register_view_tools(CommandCatalog& catalog); // The view: window_list
 
 // ---- schema helpers (Tools/ToolsCommon.cpp) ---------------------------------------------------
 
@@ -39,6 +41,7 @@ NativeCommand inspect_tool(std::string name, std::string title, std::string desc
 // Typed argument access with defaults; schema validation has already checked the types. arg_int() refuses a
 // number that is no int. arg_string() gives the fallback for a missing or non-string member.
 std::string arg_string(const nlohmann::json& args, const char* key, const std::string& fallback = {});
+bool        arg_bool(const nlohmann::json& args, const char* key, bool fallback);
 int         arg_int(const nlohmann::json& args, const char* key, int fallback);
 double      arg_double(const nlohmann::json& args, const char* key, double fallback);
 
