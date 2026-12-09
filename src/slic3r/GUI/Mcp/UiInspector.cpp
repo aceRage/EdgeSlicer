@@ -1275,6 +1275,15 @@ json UiInspector::click(const std::string& ref)
         throw ToolFailure(err, {{"code", "stale_ref"}});
     static const char* const kSupported = "a menu item, a button, a checkbox, switch or toggle, and a notebook tab";
 
+    // Behind a modal dialog only the dialog's own elements take a click, as for a person: no menu item, and no
+    // element of another window. Checked first, for every kind, and again when the queued click runs.
+    wxDialog* const modal = m_modals.top();
+    const auto      behind_modal = [this] {
+        return ToolFailure("A modal dialog is open; only its own elements can be clicked", {{"code", "dialog_open"}, {"dialogs", m_modals.snapshot()}});
+    };
+    if (modal != nullptr && (t->kind != UiTarget::Kind::Window || t->window.get() == nullptr || owning_window(t->window.get()) != modal))
+        throw behind_modal();
+
     if (t->kind == UiTarget::Kind::MenuItem) {
         std::string path;
         wxMenuItem* item  = find_menu_item(t->menu_id, &path);
@@ -1286,7 +1295,9 @@ json UiInspector::click(const std::string& ref)
             throw ToolFailure("The menu item " + path + " is disabled", {{"code", "disabled"}});
         const int                 id = t->menu_id;
         const wxWeakRef<wxWindow> weak(frame);
-        wxGetApp().CallAfter([id, path, weak] {
+        wxGetApp().CallAfter([this, id, path, weak] {
+            if (m_modals.top() != nullptr) // a dialog opened between the reply and this
+                return;
             std::string now;
             wxMenuItem* again = find_menu_item(id, &now);
             wxWindow*   main  = weak.get();
@@ -1318,9 +1329,6 @@ json UiInspector::click(const std::string& ref)
         throw ToolFailure("That element is not shown", {{"code", "not_shown"}});
     if (!w->IsEnabled())
         throw ToolFailure("That element is disabled", {{"code", "disabled"}});
-    // Behind a modal dialog only the dialog's own elements take a click, as for a person.
-    if (wxDialog* modal = m_modals.top(); modal != nullptr && owning_window(w) != modal)
-        throw ToolFailure("A modal dialog is open; only its own elements can be clicked", {{"code", "dialog_open"}, {"dialogs", m_modals.snapshot()}});
 
     const wxWeakRef<wxWindow> weak(w);
     if (t->page >= 0) {

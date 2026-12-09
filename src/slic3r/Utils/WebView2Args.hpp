@@ -25,9 +25,11 @@ inline constexpr const char *FEATURE  = "HideCursorWhileTyping";
 inline constexpr const char *FLAG     = "--disable-features=HideCursorWhileTyping";
 // MCP port, agent test mode: every request of the WebView2 helper processes that is not to this computer goes to a
 // proxy address where nothing listens, so it fails. Chromium never sends loopback requests (localhost, 127.0.0.1,
-// ::1) to a proxy, so the bundled pages and the page server keep working. This is what stops a page's own script
-// (the Device page talks to the printer's address from inside the web view) and the engine's background traffic,
-// neither of which a navigation veto sees.
+// ::1) to a proxy, so the bundled pages and the page server keep working. Why it is needed: the Device tab loads the
+// printer preset's host into a web view (MainFrame.cpp); the navigation is vetoed (WebView.cpp), yet a helper process
+// was still seen opening a connection to that host. What opens it was not established (an early connection by the
+// engine, or a page's own script); a navigation veto sees neither. Seen to stop that connection; one connection of
+// the engine to its vendor's servers is NOT stopped by it.
 inline constexpr const char *AGENT_TEST_PROXY_FLAG = "--proxy-server=http://127.0.0.1:9";
 
 inline bool feature_in_list(const std::string &list, const std::string &feature)

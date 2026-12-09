@@ -140,13 +140,15 @@ void register_gui_tools(CommandCatalog& catalog)
     click.idempotent = false;
     // Recover, not Mutate: a dialog's own checkbox or button must be clickable while the dialog is open. The
     // inspector refuses every element outside the innermost dialog (UiInspector::click()).
-    click.guard = GuardClass::Recover;
+    click.guard   = GuardClass::Recover;
+    click.journal = true; // an action, as upstream records it
     catalog.add(click);
 
     answer.group      = "The GUI";
     answer.read_only  = false;
     answer.idempotent = false;
     answer.guard      = GuardClass::Recover;
+    answer.journal    = true;
     catalog.add(answer);
 }
 

@@ -642,9 +642,24 @@ def check_dialog(copy, client, post, report, args_answer=True):
         except McpError as err:
             read["quit_refused"] = "dialog" in str(err).lower()
             read["quit_error"] = str(err)[:200]
+        # Phase 3c: behind the dialog neither a menu item nor a main-window button takes a click.
+        if any(t.get("name") == "widget_click" for t in client.tools()):
+            behind = {}
+            for name, query, text in (("menu_item", "menu_item", "Import 3MF/STL"), ("main_button", "button", '"Prepare"')):
+                ref, line = _ref_of(client, query, text)
+                if ref is None:
+                    behind[name] = "not listed"
+                    continue
+                try:
+                    client.call("widget_click", {"ref": ref})
+                    behind[name] = False
+                except McpError as err:
+                    behind[name] = "dialog_open" in str(err)
+            read["click_behind_dialog_refused"] = behind
     except Exception as err:
         read = {"error": repr(err)[:300]}
     read_ok = bool(read.get("nodes")) and bool(read.get("windows")) and read.get("quit_refused") is True
+    read_ok = read_ok and all(v is True for v in read.get("click_behind_dialog_refused", {}).values())
     closed = []
     answered = []
     if args_answer:
