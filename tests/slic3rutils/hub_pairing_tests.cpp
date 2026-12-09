@@ -477,3 +477,55 @@ TEST_CASE("hub reconnect: outstanding challenges are capped", "[HubPairing][reco
     CHECK_FALSE(ch.consume(first.nonce, 2, priv, key)); // the oldest went first
     CHECK(priv.empty());
 }
+
+TEST_CASE("hub reconnect: known-answer vector shared with the app (EdgeSlicerApp#83)", "[HubPairing][reconnect]")
+{
+    // docs/hub_lan_discovery.md section 4.4. The app side checked the same values against this
+    // reconnect_proof() and an independent Python implementation.
+    auto unhex = [](const std::string& h) {
+        std::string out;
+        for (size_t i = 0; i + 1 < h.size(); i += 2) out += (char) std::stoi(h.substr(i, 2), nullptr, 16);
+        return out;
+    };
+    auto hex = [](const std::string& b) {
+        static const char* d = "0123456789abcdef";
+        std::string        out;
+        for (unsigned char c : b) { out += d[c >> 4]; out += d[c & 15]; }
+        return out;
+    };
+    const std::string device_priv = unhex("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20");
+    const std::string hub_priv    = unhex("2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40");
+    const std::string key         = "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q";
+    const std::string hub_key     = "BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSs";
+    const std::string nonce       = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A";
+    const std::string secret      = "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8";
+    const std::string hubid       = "0123456789abcdef";
+    const std::string z_hex       = "4fe243908f378aa1c2a69538822e6ed908c3225d8692575507c649901245150a";
+    const std::string proof       = "LmbKixwEBl164as0ZnMH_6RvU2y3M6K1g05nxAdrAaw";
+
+    // The encodings are what the doc says they are.
+    std::string nonce_raw, secret_raw;
+    REQUIRE(b64url_decode(nonce, nonce_raw));
+    REQUIRE(b64url_decode(secret, secret_raw));
+    REQUIRE(nonce_raw.size() == 32);
+    REQUIRE(secret_raw.size() == 32);
+    CHECK((unsigned char) nonce_raw.front() == 0x41);
+    CHECK((unsigned char) nonce_raw.back() == 0x60);
+    CHECK((unsigned char) secret_raw.front() == 0xa0);
+    CHECK((unsigned char) secret_raw.back() == 0xbf);
+    CHECK(valid_secret(secret));
+    CHECK(valid_device_key(key));
+    CHECK(valid_device_key(hub_key));
+
+    // Z from both sides of the key agreement.
+    std::string key_raw, hub_key_raw, z_device, z_hub;
+    REQUIRE(b64url_decode(key, key_raw));
+    REQUIRE(b64url_decode(hub_key, hub_key_raw));
+    REQUIRE(p256_ecdh(device_priv, hub_key_raw, z_device));
+    REQUIRE(p256_ecdh(hub_priv, key_raw, z_hub));
+    CHECK(hex(z_device) == z_hex);
+    CHECK(hex(z_hub) == z_hex);
+
+    // The app's proof.
+    CHECK(reconnect_proof(device_priv, hub_key, nonce, secret, key, hubid) == proof);
+}

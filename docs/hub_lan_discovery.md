@@ -206,6 +206,26 @@ and the same `secret` the proof covers. `hubid` is the hub's (from TXT `id` or `
    local network" (the label the phone registered with, never the name in this request). The log
    says the same without any secret. The LAN-only rule and the rate limits apply as for every request.
 
+### 4.4 Known-answer vector
+
+Shared with the app (aceRage/EdgeSlicerApp#83) and checked by the Catch2 case "hub reconnect:
+known-answer vector shared with the app" in `tests/slic3rutils/hub_pairing_tests.cpp`. Every value
+is made up for the test; none of them is a real key, nonce or secret.
+
+| Field | Value |
+|---|---|
+| device private scalar (hex) | `0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20` |
+| hub ephemeral private scalar (hex) | `2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40` |
+| `key` (device p256dh) | `BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q` |
+| `hub_key` | `BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSs` |
+| `nonce` (bytes 0x41..0x60) | `QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A` |
+| `secret` (bytes 0xa0..0xbf) | `oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8` |
+| `hubid` | `0123456789abcdef` |
+| Z (hex) | `4fe243908f378aa1c2a69538822e6ed908c3225d8692575507c649901245150a` |
+| `proof` | `LmbKixwEBl164as0ZnMH_6RvU2y3M6K1g05nxAdrAaw` |
+
+Z is the same from both sides: ECDH(device private, `hub_key`) and ECDH(hub private, `key`).
+
 ## 5. Settings and the control plane (loopback, `X-Hub-Secret`)
 
 `settings.json`: `lan_pairing` (default true), `reconnect_known` (default true), `known_devices`
