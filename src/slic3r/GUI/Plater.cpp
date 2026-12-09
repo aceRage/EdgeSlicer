@@ -14874,6 +14874,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                                       boost::algorithm::iends_with(path.string(), ".obj") ||
                                                       boost::algorithm::iends_with(path.string(), ".glb") ||
                                                       boost::algorithm::iends_with(path.string(), ".gltf") ||
+                                                      boost::algorithm::iends_with(path.string(), ".drc") ||
                                                       boost::algorithm::iends_with(path.string(), ".fbx");
         hasRawGeometryImport = hasRawGeometryImport || shouldInitializeAssemblyPosition;
 
@@ -25565,7 +25566,7 @@ static bool ask_import_project_mode(const std::string &label, custom_models::Pro
 
 bool Plater::load_files(const wxArrayString& filenames, bool from_url)
 {
-    const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|glb|gltf)", std::regex::icase);
+    const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|glb|gltf|drc)", std::regex::icase);
     const std::regex pattern_gcode_drop(".*[.](gcode|g)", std::regex::icase);
 
     std::vector<fs::path> normal_paths;

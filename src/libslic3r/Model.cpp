@@ -14,6 +14,7 @@
 #include "Airbrush/AirbrushBake.hpp"
 
 #include "Format/AMF.hpp"
+#include "Format/DRC.hpp"
 #include "Format/GLTF.hpp"
 #include "Format/svg.hpp"
 // BBS
@@ -397,6 +398,8 @@ Model Model::read_from_file(const std::string&                                  
         delete_temp_file(temp_stl);
     }
 #endif
+    else if (boost::algorithm::iends_with(input_file, ".drc"))
+        result = load_drc(input_file.c_str(), &model);
     else if (boost::algorithm::iends_with(input_file, ".glb") || boost::algorithm::iends_with(input_file, ".gltf")) {
         GltfInfo gltf_info;
         result = load_gltf(input_file.c_str(), &model, gltf_info, message, nullptr, stlFn);
