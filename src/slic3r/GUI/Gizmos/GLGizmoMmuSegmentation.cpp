@@ -602,6 +602,13 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             if (mf_data->component_b > 0 && mf_data->component_b <= m_mixed_display_context.physical_colors.size())
                 phys_b = physical_color_to_ImU32(m_mixed_display_context.physical_colors[mf_data->component_b - 1]);
             bool a_to_b = mf_data->gradient_start >= mf_data->gradient_end;
+            if (mf_data->has_gradient_stops()) {
+                // Multi-colour gradient: show its bottom and top colours.
+                const unsigned top = mf_data->gradient_stops.back().filament;
+                if (top > 0 && top <= m_mixed_display_context.physical_colors.size())
+                    phys_b = physical_color_to_ImU32(m_mixed_display_context.physical_colors[top - 1]);
+                a_to_b = true;
+            }
             ImU32 bottom_col = a_to_b ? phys_a : phys_b;
             ImU32 top_col    = a_to_b ? phys_b : phys_a;
 

@@ -516,6 +516,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/MixedFilamentBatchDialog.hpp
     GUI/MixedGradientSelector.hpp
     GUI/MixedGradientSelector.cpp
+    GUI/MixedGradientCurveEditor.hpp
+    GUI/MixedGradientCurveEditor.cpp
+    GUI/MixedGradientStopsEditor.hpp
+    GUI/MixedGradientStopsEditor.cpp
     GUI/MixedColorMatchPanel.cpp
     GUI/MixedColorMatchPanel.hpp
     GUI/MixedColorMatchHelpers.hpp

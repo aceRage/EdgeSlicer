@@ -451,6 +451,502 @@ static void parse_row_sublayer_tokens(const std::string &row, int &sublayer_meth
     }
 }
 
+// ---------------------------------------------------------------------------
+// Custom Z-gradient curve
+// ---------------------------------------------------------------------------
+
+MixedGradientCurve normalize_mixed_gradient_curve(const MixedGradientCurve &curve)
+{
+    MixedGradientCurve pts;
+    pts.reserve(curve.size() + 2);
+    for (const MixedGradientCurvePoint &p : curve) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y))
+            continue;
+        pts.push_back({ std::clamp(p.x, 0.f, 1.f), std::clamp(p.y, 0.f, 1.f) });
+    }
+    if (pts.empty())
+        return pts;
+    std::stable_sort(pts.begin(), pts.end(), [](const auto &l, const auto &r) { return l.x < r.x; });
+
+    // Merge points that sit (almost) on top of each other; the later one wins
+    // so a dragged point replaces the one it lands on.
+    MixedGradientCurve merged;
+    merged.reserve(pts.size());
+    for (const MixedGradientCurvePoint &p : pts) {
+        if (!merged.empty() && p.x - merged.back().x < kMixedGradientCurveMinDx) {
+            // Keep the end points pinned to exactly 0 / 1.
+            const float x = merged.back().x <= 0.f ? 0.f : (p.x >= 1.f ? 1.f : merged.back().x);
+            merged.back() = { x, p.y };
+        } else {
+            merged.push_back(p);
+        }
+    }
+    if (merged.front().x > 0.f)
+        merged.insert(merged.begin(), MixedGradientCurvePoint{ 0.f, merged.front().y });
+    if (merged.back().x < 1.f)
+        merged.push_back(MixedGradientCurvePoint{ 1.f, merged.back().y });
+    if (merged.size() > kMixedGradientCurveMaxPoints) {
+        // Keep both end points, drop interior points beyond the cap.
+        const MixedGradientCurvePoint last = merged.back();
+        merged.resize(kMixedGradientCurveMaxPoints - 1);
+        merged.push_back(last);
+    }
+    return merged;
+}
+
+float evaluate_mixed_gradient_curve(const MixedGradientCurve &curve, float t)
+{
+    const size_t n = curve.size();
+    if (n == 0)
+        return 0.5f;
+    if (n == 1)
+        return curve.front().y;
+    t = std::clamp(t, 0.f, 1.f);
+    if (t <= curve.front().x)
+        return curve.front().y;
+    if (t >= curve.back().x)
+        return curve.back().y;
+
+    // Segment slopes.
+    std::array<float, kMixedGradientCurveMaxPoints> h {}, d {}, m {};
+    const size_t nn = std::min(n, kMixedGradientCurveMaxPoints);
+    for (size_t i = 0; i + 1 < nn; ++i) {
+        h[i] = std::max(1e-6f, curve[i + 1].x - curve[i].x);
+        d[i] = (curve[i + 1].y - curve[i].y) / h[i];
+    }
+    // Tangents (Fritsch-Butland weighted harmonic mean => monotone, no overshoot).
+    m[0]      = d[0];
+    m[nn - 1] = d[nn - 2];
+    for (size_t i = 1; i + 1 < nn; ++i) {
+        if (d[i - 1] * d[i] <= 0.f) {
+            m[i] = 0.f;
+        } else {
+            const float w1 = 2.f * h[i] + h[i - 1];
+            const float w2 = h[i] + 2.f * h[i - 1];
+            m[i]           = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+        }
+    }
+    // Flat neighbor segment => flat end tangent, so a "hold" stays flat.
+    if (d[0] == 0.f) m[0] = 0.f;
+    if (d[nn - 2] == 0.f) m[nn - 1] = 0.f;
+
+    size_t k = 0;
+    while (k + 2 < nn && t > curve[k + 1].x)
+        ++k;
+    const float s   = (t - curve[k].x) / h[k];
+    const float s2  = s * s;
+    const float s3  = s2 * s;
+    const float h00 = 2.f * s3 - 3.f * s2 + 1.f;
+    const float h10 = s3 - 2.f * s2 + s;
+    const float h01 = -2.f * s3 + 3.f * s2;
+    const float h11 = s3 - s2;
+    const float y   = h00 * curve[k].y + h10 * h[k] * m[k] + h01 * curve[k + 1].y + h11 * h[k] * m[k + 1];
+    // Hermite with these tangents stays inside the segment's [y0, y1]; clamp float noise.
+    const float lo = std::min(curve[k].y, curve[k + 1].y);
+    const float hi = std::max(curve[k].y, curve[k + 1].y);
+    return std::clamp(y, lo, hi);
+}
+
+bool mixed_gradient_curve_is_linear(const MixedGradientCurve &curve)
+{
+    if (curve.size() < 2)
+        return true;
+    const MixedGradientCurvePoint &a = curve.front();
+    const MixedGradientCurvePoint &b = curve.back();
+    // The legacy start/end pair is limited to 1..99 %, so a curve reaching a pure 0 % or 100 % end
+    // is not represented by it and must be kept.
+    auto outside_legacy = [](float y) { return y < 0.01f - 1e-4f || y > 0.99f + 1e-4f; };
+    if (outside_legacy(a.y) || outside_legacy(b.y))
+        return false;
+    if (curve.size() == 2)
+        return true;
+    const float dx = b.x - a.x;
+    if (dx <= 0.f)
+        return true;
+    for (size_t i = 1; i + 1 < curve.size(); ++i) {
+        const float expected = a.y + (b.y - a.y) * (curve[i].x - a.x) / dx;
+        if (std::abs(curve[i].y - expected) > 1e-3f)
+            return false;
+    }
+    return true;
+}
+
+static std::string format_curve_number(float v)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.4f", double(std::clamp(v, 0.f, 1.f)));
+    std::string s(buf);
+    while (!s.empty() && s.back() == '0')
+        s.pop_back();
+    if (!s.empty() && s.back() == '.')
+        s.pop_back();
+    return s.empty() ? std::string("0") : s;
+}
+
+static std::string encode_curve_with(const MixedGradientCurve &curve, char xy_sep, char pt_sep)
+{
+    std::string out;
+    for (size_t i = 0; i < curve.size(); ++i) {
+        if (i)
+            out += pt_sep;
+        out += format_curve_number(curve[i].x);
+        out += xy_sep;
+        out += format_curve_number(curve[i].y);
+    }
+    return out;
+}
+
+static MixedGradientCurve decode_curve_with(const std::string &encoded, char xy_sep, char pt_sep)
+{
+    MixedGradientCurve curve;
+    std::stringstream  ss(encoded);
+    std::string        pt;
+    while (std::getline(ss, pt, pt_sep)) {
+        const size_t sep = pt.find(xy_sep);
+        if (sep == std::string::npos)
+            return {};
+        const std::string xs = pt.substr(0, sep);
+        const std::string ys = pt.substr(sep + 1);
+        char *end_x = nullptr, *end_y = nullptr;
+        errno           = 0;
+        const double x  = std::strtod(xs.c_str(), &end_x);
+        const double y  = std::strtod(ys.c_str(), &end_y);
+        auto only_space = [](const char *p) {
+            while (p && *p) {
+                if (!std::isspace(static_cast<unsigned char>(*p)))
+                    return false;
+                ++p;
+            }
+            return true;
+        };
+        if (errno != 0 || end_x == xs.c_str() || end_y == ys.c_str() || !only_space(end_x) || !only_space(end_y))
+            return {};
+        curve.push_back({ float(x), float(y) });
+    }
+    if (curve.size() < 2)
+        return {};
+    return normalize_mixed_gradient_curve(curve);
+}
+
+std::string encode_mixed_gradient_curve(const MixedGradientCurve &curve) { return encode_curve_with(curve, ':', '_'); }
+MixedGradientCurve decode_mixed_gradient_curve(const std::string &encoded) { return decode_curve_with(encoded, ':', '_'); }
+std::string encode_bambu_gradient_curve(const MixedGradientCurve &curve) { return encode_curve_with(curve, ',', '|'); }
+MixedGradientCurve decode_bambu_gradient_curve(const std::string &encoded) { return decode_curve_with(encoded, ',', '|'); }
+
+float MixedFilament::gradient_ratio_a_at(float t) const
+{
+    t = std::clamp(t, 0.f, 1.f);
+    if (gradient_curve.size() >= 2)
+        return evaluate_mixed_gradient_curve(gradient_curve, t);
+    return gradient_start + (gradient_end - gradient_start) * t;
+}
+
+// ---------------------------------------------------------------------------
+// Multi-colour gradient (colour stops)
+// ---------------------------------------------------------------------------
+
+static const MixedGradientCurve &linear_transition_curve()
+{
+    static const MixedGradientCurve c { { 0.f, 1.f }, { 1.f, 0.f } };
+    return c;
+}
+
+// A transition curve that is the default straight 100 % -> 0 % line needs no token.
+static bool is_default_transition_curve(const MixedGradientCurve &curve)
+{
+    if (curve.size() < 2)
+        return true;
+    const float dy = curve.back().y - curve.front().y;
+    if (std::abs(curve.front().y - 1.f) > 1e-4f || std::abs(curve.back().y) > 1e-4f)
+        return false;
+    for (const MixedGradientCurvePoint &p : curve)
+        if (std::abs(p.y - (curve.front().y + dy * p.x)) > 1e-3f)
+            return false;
+    return true;
+}
+
+void normalize_mixed_gradient_stops(MixedGradientStops &stops, std::vector<MixedGradientCurve> &curves)
+{
+    MixedGradientStops              kept;
+    std::vector<MixedGradientCurve> kept_curves;
+    for (size_t i = 0; i < stops.size() && kept.size() < kMixedGradientMaxStops; ++i) {
+        if (stops[i].filament == 0)
+            continue;
+        if (!kept.empty())
+            kept_curves.push_back(i >= 1 && i - 1 < curves.size() ? curves[i - 1] : MixedGradientCurve {});
+        kept.push_back(stops[i]);
+    }
+    float prev = 0.f;
+    for (MixedGradientStop &s : kept) {
+        float lo = std::isfinite(s.hold_lo) ? std::clamp(s.hold_lo, 0.f, 1.f) : prev;
+        float hi = std::isfinite(s.hold_hi) ? std::clamp(s.hold_hi, 0.f, 1.f) : lo;
+        lo        = std::max(lo, prev);
+        hi        = std::max(hi, lo);
+        s.hold_lo = lo;
+        s.hold_hi = hi;
+        prev      = hi;
+    }
+    if (!kept.empty()) {
+        kept.front().hold_lo = 0.f;
+        kept.back().hold_hi  = 1.f;
+    }
+    for (MixedGradientCurve &c : kept_curves) {
+        c = normalize_mixed_gradient_curve(c);
+        if (is_default_transition_curve(c))
+            c.clear();
+    }
+    stops  = std::move(kept);
+    curves = std::move(kept_curves);
+}
+
+std::vector<std::pair<unsigned int, float>> evaluate_mixed_gradient_stops(const MixedGradientStops              &stops,
+                                                                          const std::vector<MixedGradientCurve> &curves,
+                                                                          float                                  t)
+{
+    std::vector<std::pair<unsigned int, float>> out;
+    out.reserve(stops.size());
+    for (const MixedGradientStop &s : stops)
+        out.emplace_back(s.filament, 0.f);
+    if (out.empty())
+        return out;
+    t = std::clamp(std::isfinite(t) ? t : 0.f, 0.f, 1.f);
+    const size_t n = stops.size();
+    for (size_t i = 0; i < n; ++i) {
+        if (i + 1 < n && t > stops[i].hold_hi)
+            continue;
+        if (i == 0 || t >= stops[i].hold_lo) {
+            out[i].second = 1.f;
+            return out;
+        }
+        // Inside the transition from stop i-1 to stop i.
+        const float x0 = stops[i - 1].hold_hi;
+        const float x1 = stops[i].hold_lo;
+        const float s  = x1 - x0 > 1e-6f ? std::clamp((t - x0) / (x1 - x0), 0.f, 1.f) : 1.f;
+        const MixedGradientCurve *c = i - 1 < curves.size() && curves[i - 1].size() >= 2 ? &curves[i - 1] : nullptr;
+        const float share_prev = std::clamp(c ? evaluate_mixed_gradient_curve(*c, s) : 1.f - s, 0.f, 1.f);
+        out[i - 1].second = share_prev;
+        out[i].second     = 1.f - share_prev;
+        return out;
+    }
+    out.back().second = 1.f;
+    return out;
+}
+
+MixedGradientCurve mixed_gradient_stops_to_curve(const MixedGradientStops &stops, const std::vector<MixedGradientCurve> &curves)
+{
+    if (stops.size() != 2)
+        return {};
+    const float x0 = std::clamp(stops[0].hold_hi, 0.f, 1.f);
+    const float x1 = std::clamp(std::max(stops[1].hold_lo, x0), 0.f, 1.f);
+    const MixedGradientCurve &tc = !curves.empty() && curves[0].size() >= 2 ? curves[0] : linear_transition_curve();
+    MixedGradientCurve out;
+    if (x0 > 0.f) {
+        out.push_back({ 0.f, 1.f });
+        out.push_back({ x0, 1.f });
+    }
+    // The hold end points take precedence over a transition point landing on them (normalize keeps the later one).
+    MixedGradientCurve mid;
+    for (const MixedGradientCurvePoint &p : tc)
+        mid.push_back({ x0 + p.x * (x1 - x0), p.y });
+    if (x0 > 0.f && !mid.empty() && mid.front().x - x0 < kMixedGradientCurveMinDx)
+        mid.erase(mid.begin());
+    out.insert(out.end(), mid.begin(), mid.end());
+    if (x1 < 1.f) {
+        if (!out.empty() && x1 - out.back().x < kMixedGradientCurveMinDx)
+            out.pop_back();
+        out.push_back({ x1, 0.f });
+        out.push_back({ 1.f, 0.f });
+    }
+    // A hold is a flat segment, and the curve's monotone Hermite gives the point where it meets the transition a
+    // flat tangent, which bends the whole transition into an S (a straight 100 % -> 0 % blend read 84 % a quarter of
+    // the way in instead of 75 %). One point a little inside each end of the transition, on the transition, keeps
+    // the bend to that short corner, so the folded curve prints the blend the stops editor shows.
+    const float w = x1 - x0;
+    const float corner = 2.f * kMixedGradientCurveMinDx;
+    if (w >= 3.f * corner) {
+        if (x0 > 0.f)
+            out.push_back({ x0 + corner, evaluate_mixed_gradient_curve(tc, corner / w) });
+        if (x1 < 1.f)
+            out.push_back({ x1 - corner, evaluate_mixed_gradient_curve(tc, 1.f - corner / w) });
+    }
+    return normalize_mixed_gradient_curve(out);
+}
+
+void mixed_gradient_curve_to_stops(unsigned int a, unsigned int b, const MixedGradientCurve &curve,
+                                   MixedGradientStops &stops, std::vector<MixedGradientCurve> &curves)
+{
+    stops  = { { a, 0.f, 0.f }, { b, 1.f, 1.f } };
+    curves = { curve.size() >= 2 ? normalize_mixed_gradient_curve(curve) : MixedGradientCurve {} };
+    if (is_default_transition_curve(curves.front()))
+        curves.front().clear();
+}
+
+std::string encode_mixed_gradient_stops(const MixedGradientStops &stops)
+{
+    std::string out;
+    for (size_t i = 0; i < stops.size(); ++i) {
+        if (i)
+            out += '_';
+        out += std::to_string(stops[i].filament);
+        out += ':';
+        out += format_curve_number(stops[i].hold_lo);
+        out += ':';
+        out += format_curve_number(stops[i].hold_hi);
+    }
+    return out;
+}
+
+MixedGradientStops decode_mixed_gradient_stops(const std::string &encoded)
+{
+    MixedGradientStops stops;
+    std::stringstream  ss(encoded);
+    std::string        item;
+    while (std::getline(ss, item, '_')) {
+        const size_t c1 = item.find(':');
+        const size_t c2 = c1 == std::string::npos ? std::string::npos : item.find(':', c1 + 1);
+        if (c2 == std::string::npos)
+            return {};
+        const std::string fs = item.substr(0, c1);
+        if (fs.empty() || fs.find_first_not_of("0123456789") != std::string::npos || fs.size() > 3)
+            return {};
+        char *e1 = nullptr, *e2 = nullptr;
+        const std::string ls = item.substr(c1 + 1, c2 - c1 - 1);
+        const std::string hs = item.substr(c2 + 1);
+        const double lo = std::strtod(ls.c_str(), &e1);
+        const double hi = std::strtod(hs.c_str(), &e2);
+        if (ls.empty() || hs.empty() || *e1 != '\0' || *e2 != '\0')
+            return {};
+        stops.push_back({ unsigned(std::atoi(fs.c_str())), float(lo), float(hi) });
+    }
+    return stops;
+}
+
+// A row with 3+ colour stops: keep the fields older code reads in step with the stops (component_a/b = the first
+// two distinct filaments, gradient on, Ratio sub-layers: the only method that prints more than two filaments by
+// height). Fewer than three usable stops fall back to an ordinary row.
+static void apply_gradient_stop_invariants(MixedFilament &mf)
+{
+    if (mf.gradient_stops.empty()) {
+        mf.gradient_stop_curves.clear();
+        return;
+    }
+    normalize_mixed_gradient_stops(mf.gradient_stops, mf.gradient_stop_curves);
+    unsigned int a = mf.gradient_stops.empty() ? 0 : mf.gradient_stops.front().filament;
+    unsigned int b = 0;
+    for (const MixedGradientStop &s : mf.gradient_stops)
+        if (s.filament != a) {
+            b = s.filament;
+            break;
+        }
+    if (mf.gradient_stops.size() < 3 || b == 0) {
+        mf.gradient_stops.clear();
+        mf.gradient_stop_curves.clear();
+        return;
+    }
+    mf.component_a      = a;
+    mf.component_b      = b;
+    mf.gradient_enabled = true;
+    mf.gradient_curve.clear();
+    mf.gradient_start   = 0.99f;
+    mf.gradient_end     = 0.01f;
+    mf.gradient_component_ids.clear();
+    mf.gradient_component_weights.clear();
+    mf.manual_pattern.clear();
+    if (mf.distribution_mode == int(MixedFilament::SameLayerPointillisme) || mf.distribution_mode == int(MixedFilament::ImageWeighted))
+        mf.distribution_mode = int(MixedFilament::Simple);
+    mf.sublayer_method  = 3; // MixedSublayerMethod::Ratio
+}
+
+// The "rs" stop list of a serialized row (empty when it has none).
+static MixedGradientStops row_gradient_stops(const std::string &row)
+{
+    std::stringstream ss(row);
+    std::string       tok;
+    while (std::getline(ss, tok, ',')) {
+        size_t lo = 0;
+        while (lo < tok.size() && std::isspace(static_cast<unsigned char>(tok[lo])))
+            ++lo;
+        if (tok.size() >= lo + 2 && (tok[lo] == 'r' || tok[lo] == 'R') && (tok[lo + 1] == 's' || tok[lo + 1] == 'S')) {
+            std::string body = tok.substr(lo + 2);
+            while (!body.empty() && std::isspace(static_cast<unsigned char>(body.back())))
+                body.pop_back();
+            return decode_mixed_gradient_stops(body);
+        }
+    }
+    return {};
+}
+
+static bool gradient_stops_exceed_physical(const MixedGradientStops &stops, size_t n)
+{
+    return std::any_of(stops.begin(), stops.end(), [n](const MixedGradientStop &s) { return s.filament == 0 || s.filament > n; });
+}
+
+// Custom gradient curve tokens: "rc<x:y_x:y...>" (curve) and "rp<0|1>" (per-part). Like the
+// sublayer tokens, read outside parse_row_definition, whose 'r' branch only skips them. Older
+// builds also skip them (their 'r' branch needs two '/' and ignores anything else), so a project
+// saved here still opens there as the plain linear gradient carried by the "r1/start/end" token.
+//
+// parse_row_definition turns gradient_enabled off when |start - end| < 5%; a curve such as
+// 20% -> 80% -> 20% has equal ends but is a real gradient, so the raw "r1" flag is re-read here.
+static void apply_row_gradient_curve_tokens(const std::string &row, MixedFilament &mf)
+{
+    mf.gradient_curve.clear();
+    mf.gradient_per_part = false;
+    mf.gradient_stops.clear();
+    mf.gradient_stop_curves.clear();
+    std::vector<std::pair<size_t, MixedGradientCurve>> stop_curves;
+    bool r_flag          = false;
+    std::stringstream ss(row);
+    std::string       tok;
+    while (std::getline(ss, tok, ',')) {
+        size_t lo = 0;
+        while (lo < tok.size() && std::isspace(static_cast<unsigned char>(tok[lo])))
+            ++lo;
+        tok = tok.substr(lo);
+        while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back())))
+            tok.pop_back();
+        if (tok.size() < 2 || (tok[0] != 'r' && tok[0] != 'R'))
+            continue;
+        const char kind = char(std::tolower(static_cast<unsigned char>(tok[1])));
+        if (kind == 'c')
+            mf.gradient_curve = decode_mixed_gradient_curve(tok.substr(2));
+        else if (kind == 'p')
+            mf.gradient_per_part = tok.substr(2) == "1";
+        else if (kind == 's')
+            mf.gradient_stops = decode_mixed_gradient_stops(tok.substr(2));
+        else if (kind == 'k') {
+            const size_t tilde = tok.find('~', 2);
+            const std::string idx = tilde == std::string::npos ? std::string() : tok.substr(2, tilde - 2);
+            if (!idx.empty() && idx.size() <= 2 && idx.find_first_not_of("0123456789") == std::string::npos)
+                stop_curves.emplace_back(size_t(std::atoi(idx.c_str())), decode_mixed_gradient_curve(tok.substr(tilde + 1)));
+        } else if (tok[1] == '1' && tok.size() >= 3 && tok[2] == '/')
+            r_flag = true;
+    }
+    if (mf.gradient_stops.size() >= 3) {
+        mf.gradient_stop_curves.assign(mf.gradient_stops.size() - 1, MixedGradientCurve {});
+        for (auto &[i, c] : stop_curves)
+            if (i < mf.gradient_stop_curves.size())
+                mf.gradient_stop_curves[i] = std::move(c);
+        mf.gradient_curve.clear();
+        apply_gradient_stop_invariants(mf);
+        if (mf.has_gradient_stops())
+            return;
+    } else {
+        mf.gradient_stops.clear();
+    }
+    if (mf.gradient_curve.empty())
+        return;
+    if (mixed_gradient_curve_is_linear(mf.gradient_curve)) {
+        // The start/end pair already says everything; keep the row in its legacy form.
+        mf.gradient_curve.clear();
+        return;
+    }
+    if (r_flag && mf.component_a != mf.component_b)
+        mf.gradient_enabled = true;
+    mf.gradient_start = std::clamp(mf.gradient_curve.front().y, 0.01f, 0.99f);
+    mf.gradient_end   = std::clamp(mf.gradient_curve.back().y, 0.01f, 0.99f);
+}
+
 static bool parse_row_definition(const std::string &row,
                                  unsigned int      &a,
                                  unsigned int      &b,
@@ -971,7 +1467,11 @@ void MixedFilamentManager::expand_virtual_extruder_ids(std::vector<int> &ids, si
                 // component_a); a 3+ id gradient is exclusive when the mode is not Simple;
                 // otherwise only the A/B pair is reachable. resolve() falls back to
                 // component_a for any unmapped token, so expansion must register it too.
-                if (!mf->manual_pattern.empty()) {
+                if (mf->has_gradient_stops()) {
+                    // A multi-colour gradient prints every stop's filament somewhere along its height.
+                    for (const MixedGradientStop &s : mf->gradient_stops)
+                        expanded.push_back(static_cast<int>(s.filament));
+                } else if (!mf->manual_pattern.empty()) {
                     bool any_mapped   = false;
                     bool any_unmapped = false;
                     const std::string flattened = flatten_manual_pattern_groups(mf->manual_pattern);
@@ -1755,6 +2255,21 @@ std::string compute_mixed_filament_display_color(const MixedFilament &entry, con
     if (context.num_physical == 0 || context.physical_colors.empty())
         return fallback;
 
+    if (entry.has_gradient_stops()) {
+        // The middle of a multi-colour gradient is no one colour; show the stops blended evenly.
+        std::vector<std::pair<std::string, int>> parts;
+        for (const MixedGradientStop &s : entry.gradient_stops)
+            if (s.filament >= 1 && s.filament <= context.physical_colors.size())
+                parts.emplace_back(context.physical_colors[s.filament - 1], 1);
+        if (!parts.empty()) {
+            const int each = 100 / int(parts.size());
+            for (auto &p : parts)
+                p.second = each;
+            parts.front().second += 100 - each * int(parts.size());
+            return MixedFilamentManager::blend_color_multi(parts);
+        }
+    }
+
     if (mixed_filament_supports_bias_apparent_color(entry, context.preview_settings, context.component_bias_enabled) &&
         entry.component_a >= 1 && entry.component_b >= 1 &&
         entry.component_a <= context.num_physical && entry.component_b <= context.num_physical &&
@@ -1968,6 +2483,13 @@ void MixedFilamentManager::remove_physical_filament(unsigned int deleted_filamen
         // false positive at worst (component_a/b may hold unrelated default values).
         if (norm.empty() && (mf.component_a == deleted_filament_id || mf.component_b == deleted_filament_id))
             continue;
+        // A colour stop on the deleted filament takes the row with it, like a pair component does.
+        if (std::any_of(mf.gradient_stops.begin(), mf.gradient_stops.end(),
+                        [deleted_filament_id](const MixedGradientStop &s) { return s.filament == deleted_filament_id; }))
+            continue;
+        for (MixedGradientStop &s : mf.gradient_stops)
+            if (s.filament > deleted_filament_id)
+                --s.filament;
 
         // ---- Adjust IDs for the surviving mixed filament ----
 
@@ -2470,6 +2992,7 @@ std::string MixedFilamentManager::serialize_custom_entries()
             ss << ';';
         first = false;
         disable_pointillism_mode(mf);
+        apply_gradient_stop_invariants(mf);
         mf.stable_id = normalize_stable_id(mf.stable_id);
         const std::string normalized_ids = normalize_gradient_component_ids(mf.gradient_component_ids);
         const std::string normalized_weights = normalize_gradient_component_weights(mf.gradient_component_weights, decode_gradient_component_ids(normalized_ids, 0).size());
@@ -2496,11 +3019,27 @@ std::string MixedFilamentManager::serialize_custom_entries()
             ss << ",cm" << mf.ui_mode;
         if (!mf.image_fill_ref.empty())
             ss << ",ir" << mf.image_fill_ref;
-        if (mf.gradient_enabled) {
+        if (mf.has_gradient_stops()) {
+            // Older builds read only "r1/start/end" and print the first two colours as a plain gradient.
+            ss << ",r1/0.9900/0.0100,rs" << encode_mixed_gradient_stops(mf.gradient_stops);
+            for (size_t i = 0; i < mf.gradient_stop_curves.size(); ++i)
+                if (!mf.gradient_stop_curves[i].empty())
+                    ss << ",rk" << i << '~' << encode_mixed_gradient_curve(mf.gradient_stop_curves[i]);
+            if (mf.gradient_per_part)
+                ss << ",rp1";
+        } else if (mf.gradient_enabled) {
+            const MixedGradientCurve curve = normalize_mixed_gradient_curve(mf.gradient_curve);
+            const bool has_curve = curve.size() >= 2 && !mixed_gradient_curve_is_linear(curve);
+            // With a curve, the start/end pair mirrors its end points (older builds read only this).
+            const float start = has_curve ? std::clamp(curve.front().y, 0.01f, 0.99f) : mf.gradient_start;
+            const float end   = has_curve ? std::clamp(curve.back().y, 0.01f, 0.99f) : mf.gradient_end;
             char buf[64];
-            std::snprintf(buf, sizeof(buf), "%.4f/%.4f",
-                          double(mf.gradient_start), double(mf.gradient_end));
+            std::snprintf(buf, sizeof(buf), "%.4f/%.4f", double(start), double(end));
             ss << ",r1/" << buf;
+            if (has_curve)
+                ss << ",rc" << encode_mixed_gradient_curve(curve);
+            if (mf.gradient_per_part)
+                ss << ",rp1";
         }
         const std::string normalized_pattern = normalize_manual_pattern(mf.manual_pattern);
         if (!normalized_pattern.empty())
@@ -2606,6 +3145,13 @@ void MixedFilamentManager::load_custom_entries(const std::string &serialized, co
                                        << ", physical_count=" << n;
             continue;
         }
+        if (gradient_stops_exceed_physical(row_gradient_stops(row), n)) {
+            ++skipped_rows;
+            BOOST_LOG_TRIVIAL(warning) << "MixedFilamentManager::load_custom_entries row rejected: "
+                                          "gradient colour stop references filament exceeding physical count"
+                                       << ", row=" << row << ", physical_count=" << n;
+            continue;
+        }
 
         if (!custom) {
             const uint64_t key = canonical_pair_key(a, b);
@@ -2654,6 +3200,7 @@ void MixedFilamentManager::load_custom_entries(const std::string &serialized, co
             mf.gradient_start   = gradient_start;
             mf.gradient_end     = gradient_end;
             parse_row_sublayer_tokens(row, mf.sublayer_method, mf.sublayer_bs_order);
+            apply_row_gradient_curve_tokens(row, mf);
             disable_pointillism_mode(mf);
 
             rebuilt.push_back(std::move(mf));
@@ -2692,6 +3239,7 @@ void MixedFilamentManager::load_custom_entries(const std::string &serialized, co
         mf.gradient_start   = gradient_start;
         mf.gradient_end     = gradient_end;
         parse_row_sublayer_tokens(row, mf.sublayer_method, mf.sublayer_bs_order);
+        apply_row_gradient_curve_tokens(row, mf);
         disable_pointillism_mode(mf);
         rebuilt.push_back(std::move(mf));
         ++loaded_rows;
@@ -2770,7 +3318,8 @@ std::string MixedFilamentManager::clamp_serialized_entries_to_physical_count(con
                                   local_z_max_sublayers, component_a_surface_offset, component_b_surface_offset, deleted,
                                   gradient_enabled, gradient_start, gradient_end, cm_mode, image_fill_ref) ||
             a == 0 || b == 0 || a > num_physical || b > num_physical || a == b ||
-            mixed_filament_references_exceed_physical(gradient_component_ids, manual_pattern, num_physical)) {
+            mixed_filament_references_exceed_physical(gradient_component_ids, manual_pattern, num_physical) ||
+            gradient_stops_exceed_physical(row_gradient_stops(row), num_physical)) {
             ++dropped;
             continue;
         }
@@ -2799,18 +3348,24 @@ std::string MixedFilamentManager::clamp_serialized_entries_to_physical_count(con
 // share of the layer height, the larger deficit prints the layer and pays the layer height back.
 std::vector<uint8_t> mixed_z_gradient_layer_picks(double start_share_a, double end_share_a, const std::vector<double> &layer_heights)
 {
+    start_share_a = std::clamp(start_share_a, 0., 1.);
+    end_share_a   = std::clamp(end_share_a, 0., 1.);
+    return mixed_z_gradient_layer_picks([start_share_a, end_share_a](double t) { return start_share_a + (end_share_a - start_share_a) * t; },
+                                        layer_heights);
+}
+
+std::vector<uint8_t> mixed_z_gradient_layer_picks(const std::function<double(double)> &share_a_at, const std::vector<double> &layer_heights)
+{
     std::vector<uint8_t> picks(layer_heights.size(), uint8_t(0));
     if (picks.empty())
         return picks;
-    start_share_a  = std::clamp(start_share_a, 0., 1.);
-    end_share_a    = std::clamp(end_share_a, 0., 1.);
     const double n = double(layer_heights.size());
     double deficit_a = 0.; // A height the ramp asked for so far, less the A height printed
     double deficit_b = 0.;
     for (size_t i = 0; i < layer_heights.size(); ++i) {
         const double h       = std::max(0., layer_heights[i]);
         const double t       = (2. * double(i) + 1.) / (2. * n);
-        const double share_a = start_share_a + (end_share_a - start_share_a) * t;
+        const double share_a = std::clamp(share_a_at(t), 0., 1.);
         deficit_a += share_a * h;
         deficit_b += (1. - share_a) * h;
         // Ties go to A, as Bambu Studio's pick of the first largest deficit does.
@@ -3117,6 +3672,13 @@ std::vector<size_t> MixedFilamentManager::mixed_filaments_using_physical(unsigne
                 depends_on_physical = true;
             }
         }
+        // Colour stops of a multi-colour gradient
+        if (!depends_on_physical)
+            for (const MixedGradientStop &s : mf.gradient_stops)
+                if (s.filament == physical_filament_1based) {
+                    depends_on_physical = true;
+                    break;
+                }
         
         if (depends_on_physical) {
             result.push_back(j);
