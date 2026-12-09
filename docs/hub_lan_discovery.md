@@ -158,6 +158,17 @@ it) and is pruned when:
 
 On first start with this feature the list is seeded from the devices already registered.
 
+Forgetting alone does not lock a phone out: a phone that still holds a working link re-registers
+(`/push/device`) on its next cold launch and becomes known again. To lock a phone out, forget the
+known phones **and** make a new link (the tray asks about known phones *before* replacing the link,
+and `?forget_known=1` forgets before rotating, so no known phone can reconnect in between). The hub
+page's own "New link" button does not ask this question (it keeps known phones); use the tray or
+the route. When a re-registration replaces a row's `p256dh`, the old key is forgotten.
+
+Turning "Allow pairing requests" off also turns reconnect off (both use the pairing routes).
+A hub from an older build rewrites `settings.json` without these keys: both switches come back on
+and the list is re-seeded from the registered devices.
+
 ### 4.1 `POST /discover/v1/pair/challenge`
 
 Body `{}`. Answer `200 {"nonce":"<32 bytes>","hub_key":"<65-byte uncompressed P-256 point>","expires_in":60}`
