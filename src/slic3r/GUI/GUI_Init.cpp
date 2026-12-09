@@ -7,6 +7,8 @@
 #include "slic3r/GUI/RemoteAccess.hpp"
 #include "slic3r/GUI/RemoteHub.hpp"
 #include "libslic3r/AgentTestMode.hpp"
+#include "slic3r/Utils/WebView2Args.hpp"
+#include <boost/nowide/cstdlib.hpp>
 #include "common_func/common_func.hpp"
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/3DScene.hpp"
@@ -70,6 +72,13 @@ int GUI_Run(GUI_InitParams &params)
             }
             Slic3r::AgentTestMode::enable();
             GUI::RemoteHub::disable_spawn();
+#ifdef _WIN32
+            // Before the first web view: its helper processes reach this computer only (WebView2Args.hpp).
+            {
+                const char* current = boost::nowide::getenv(WebView2Args::ENV_NAME);
+                boost::nowide::setenv(WebView2Args::ENV_NAME, WebView2Args::with_agent_test_proxy(current).c_str(), /* replace */ true);
+            }
+#endif
         }
         GUI::GUI_App* gui = new GUI::GUI_App();
         //if (gui->get_app_mode() != GUI::GUI_App::EAppMode::GCodeViewer) {
