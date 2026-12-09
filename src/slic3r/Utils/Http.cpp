@@ -708,7 +708,8 @@ void Http::priv::http_perform()
 	const bool tls_verify = Http::tls_verify_for(url, tls_policy, ca_file_set);
 	apply_tls_options(curl, tls_verify, ca_file_set, no_revoke);
 
-	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, follow_location ? 1L : 0L);
+	// Agent test mode follows no redirect: one from a loopback page could name another host.
+	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, follow_location && !Slic3r::AgentTestMode::enabled() ? 1L : 0L);
 	::curl_easy_setopt(curl, CURLOPT_POSTREDIR, CURL_REDIR_POST_ALL);
 	::curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writecb);
 	::curl_easy_setopt(curl, CURLOPT_WRITEDATA, static_cast<void*>(this));

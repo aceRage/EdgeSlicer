@@ -1,0 +1,677 @@
+#!/usr/bin/env python3
+"""Start an EdgeSlicer test copy for an agent and talk to its MCP endpoint.
+
+MCP port phase 2 (OrcaSlicer #17819; tests/design_orca_mcp_port.md, sections 4.2, 6 and 11).
+
+What it does, and never more than this:
+
+* starts ``EdgeSlicer.exe --mcp --datadir <scratch>`` on a private Win32 desktop that is never shown, so no window
+  of the copy reaches the visible desktop, takes the focus or sees a mouse or a key;
+* puts the copy in a job object that ends with this script, so nothing it started outlives the run;
+* refuses a data folder inside ``%APPDATA%`` or the portable ``data_dir`` next to the executable (the app refuses
+  the same on its side, before it reads anything);
+* reads the endpoint's port and token from ``<datadir>/mcp/server.json`` and calls tools over HTTP on 127.0.0.1;
+* pictures the copy's windows with PrintWindow, and closes a dialog by posting WM_CLOSE to a window of its own job;
+* at the end asks the main window to close and, if the copy has not ended in time, ends the job object: only
+  the process tree started here (decision D17).
+
+It never looks up a process by name and never touches a process it did not start.
+
+The launcher is Windows only. The client (``McpClient``) is plain HTTP and works anywhere.
+
+    python edge_mcp.py run --exe C:/Dev/EdgeSlicerTest/<name>/EdgeSlicer.exe --datadir C:/Dev/EdgeSlicerTest/<name>_dd \\
+        --out <folder> [--check outbound] [--check dialog --dialog-post "/api/...|form body"] [--shot]
+"""
+
+import argparse
+import ctypes
+import json
+import os
+import struct
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import zlib
+from pathlib import Path
+
+IS_WINDOWS = sys.platform == "win32"
+
+
+# ---- data folder guard ------------------------------------------------------------------------
+
+def _key(path):
+    return os.path.normcase(os.path.realpath(str(path))).rstrip("\\/")
+
+
+def _inside(path, root):
+    p, r = _key(path), _key(root)
+    return p == r or p.startswith(r + os.sep)
+
+
+def protected_roots(exe):
+    """The folders that hold real profiles: the per-user application data folder and the portable data_dir."""
+    roots = [Path(exe).resolve().parent / "data_dir"]
+    if IS_WINDOWS and os.environ.get("APPDATA"):
+        roots.append(Path(os.environ["APPDATA"]))
+    elif sys.platform == "darwin":
+        roots.append(Path.home() / "Library" / "Application Support")
+    else:
+        roots.append(Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"))
+    return roots
+
+
+def check_datadir(datadir, exe):
+    """Raises ValueError unless `datadir` is an absolute scratch folder outside every protected root."""
+    datadir = Path(datadir)
+    if not datadir.is_absolute():
+        raise ValueError("--datadir must be absolute")
+    for root in protected_roots(exe):
+        if _inside(datadir, root):
+            raise ValueError("refusing --datadir %s: it is inside %s, which holds real profiles" % (datadir, root))
+    return datadir
+
+
+# ---- MCP client -------------------------------------------------------------------------------
+
+class McpError(RuntimeError):
+    pass
+
+
+class McpClient:
+    """JSON-RPC over HTTP POST to the endpoint of one test copy."""
+
+    def __init__(self, url, token, timeout=70):
+        if not url.startswith("http://127.0.0.1:"):
+            raise ValueError("the MCP endpoint is on 127.0.0.1 only")
+        self.url, self.token, self.timeout = url, token, timeout
+        self.version = None
+        self._id = 0
+        self._lock = threading.Lock()
+
+    @classmethod
+    def from_datadir(cls, datadir, **kw):
+        info = json.loads((Path(datadir) / "mcp" / "server.json").read_text(encoding="utf-8"))
+        return cls(info["url"], info["token"], **kw)
+
+    def post(self, method, params=None):
+        with self._lock:
+            self._id += 1
+            ident = self._id
+        body = {"jsonrpc": "2.0", "id": ident, "method": method}
+        if params is not None:
+            body["params"] = params
+        headers = {"Content-Type": "application/json", "Accept": "application/json", "Authorization": "Bearer " + self.token}
+        if self.version:
+            headers["MCP-Protocol-Version"] = self.version
+        request = urllib.request.Request(self.url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as reply:
+                text = reply.read().decode("utf-8")
+        except urllib.error.HTTPError as err:
+            raise McpError("HTTP %d: %s" % (err.code, err.read().decode("utf-8", "replace")[:500]))
+        message = json.loads(text)
+        if "error" in message:
+            raise McpError(json.dumps(message["error"]))
+        return message.get("result")
+
+    def initialize(self, version="2025-06-18"):
+        result = self.post("initialize", {"protocolVersion": version, "capabilities": {},
+                                          "clientInfo": {"name": "edge_mcp.py", "version": "1"}})
+        self.version = result.get("protocolVersion", version)
+        return result
+
+    def tools(self):
+        return self.post("tools/list").get("tools", [])
+
+    def call(self, name, arguments=None):
+        """A tool's reply as a value; raises McpError when the tool reports an error."""
+        result = self.post("tools/call", {"name": name, "arguments": arguments or {}})
+        text = "\n".join(block.get("text", "") for block in result.get("content", []) if block.get("type") == "text")
+        if result.get("isError"):
+            raise McpError(text)
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+
+
+# ---- Win32 ------------------------------------------------------------------------------------
+
+if IS_WINDOWS:
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
+
+    HANDLE = wintypes.HANDLE
+    ENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    class STARTUPINFOW(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR), ("lpDesktop", wintypes.LPWSTR),
+                    ("lpTitle", wintypes.LPWSTR), ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
+                    ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD), ("dwXCountChars", wintypes.DWORD),
+                    ("dwYCountChars", wintypes.DWORD), ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                    ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD), ("lpReserved2", ctypes.c_void_p),
+                    ("hStdInput", HANDLE), ("hStdOutput", HANDLE), ("hStdError", HANDLE)]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [("hProcess", HANDLE), ("hThread", HANDLE), ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
+
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint64) for name in ("a", "b", "c", "d", "e", "f")]
+
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION), ("IoInfo", IO_COUNTERS),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG), ("biYPelsPerMeter", wintypes.LONG),
+                    ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+
+    def _proto(dll, name, restype, *argtypes):
+        fn = getattr(dll, name)
+        fn.restype, fn.argtypes = restype, list(argtypes)
+        return fn
+
+    CreateDesktopW = _proto(user32, "CreateDesktopW", HANDLE, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p,
+                            wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p)
+    CloseDesktop = _proto(user32, "CloseDesktop", wintypes.BOOL, HANDLE)
+    SetThreadDesktop = _proto(user32, "SetThreadDesktop", wintypes.BOOL, HANDLE)
+    EnumDesktopWindows = _proto(user32, "EnumDesktopWindows", wintypes.BOOL, HANDLE, ENUMPROC, wintypes.LPARAM)
+    GetWindowTextW = _proto(user32, "GetWindowTextW", ctypes.c_int, wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    GetClassNameW = _proto(user32, "GetClassNameW", ctypes.c_int, wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    IsWindowVisible = _proto(user32, "IsWindowVisible", wintypes.BOOL, wintypes.HWND)
+    GetWindowRect = _proto(user32, "GetWindowRect", wintypes.BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    GetWindowThreadProcessId = _proto(user32, "GetWindowThreadProcessId", wintypes.DWORD, wintypes.HWND,
+                                      ctypes.POINTER(wintypes.DWORD))
+    PrintWindow = _proto(user32, "PrintWindow", wintypes.BOOL, wintypes.HWND, HANDLE, wintypes.UINT)
+    GetWindowDC = _proto(user32, "GetWindowDC", HANDLE, wintypes.HWND)
+    ReleaseDC = _proto(user32, "ReleaseDC", ctypes.c_int, wintypes.HWND, HANDLE)
+    PostMessageW = _proto(user32, "PostMessageW", wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    CreateCompatibleDC = _proto(gdi32, "CreateCompatibleDC", HANDLE, HANDLE)
+    CreateCompatibleBitmap = _proto(gdi32, "CreateCompatibleBitmap", HANDLE, HANDLE, ctypes.c_int, ctypes.c_int)
+    SelectObject = _proto(gdi32, "SelectObject", HANDLE, HANDLE, HANDLE)
+    DeleteObject = _proto(gdi32, "DeleteObject", wintypes.BOOL, HANDLE)
+    DeleteDC = _proto(gdi32, "DeleteDC", wintypes.BOOL, HANDLE)
+    GetDIBits = _proto(gdi32, "GetDIBits", ctypes.c_int, HANDLE, HANDLE, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+                       ctypes.POINTER(BITMAPINFOHEADER), wintypes.UINT)
+    CreateProcessW = _proto(kernel32, "CreateProcessW", wintypes.BOOL, wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p,
+                            ctypes.c_void_p, wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+                            ctypes.POINTER(STARTUPINFOW), ctypes.POINTER(PROCESS_INFORMATION))
+    CloseHandle = _proto(kernel32, "CloseHandle", wintypes.BOOL, HANDLE)
+    ResumeThread = _proto(kernel32, "ResumeThread", wintypes.DWORD, HANDLE)
+    WaitForSingleObject = _proto(kernel32, "WaitForSingleObject", wintypes.DWORD, HANDLE, wintypes.DWORD)
+    GetExitCodeProcess = _proto(kernel32, "GetExitCodeProcess", wintypes.BOOL, HANDLE, ctypes.POINTER(wintypes.DWORD))
+    TerminateProcess = _proto(kernel32, "TerminateProcess", wintypes.BOOL, HANDLE, wintypes.UINT)
+    CreateJobObjectW = _proto(kernel32, "CreateJobObjectW", HANDLE, ctypes.c_void_p, wintypes.LPCWSTR)
+    AssignProcessToJobObject = _proto(kernel32, "AssignProcessToJobObject", wintypes.BOOL, HANDLE, HANDLE)
+    TerminateJobObject = _proto(kernel32, "TerminateJobObject", wintypes.BOOL, HANDLE, wintypes.UINT)
+    SetInformationJobObject = _proto(kernel32, "SetInformationJobObject", wintypes.BOOL, HANDLE, ctypes.c_int,
+                                     ctypes.c_void_p, wintypes.DWORD)
+    QueryInformationJobObject = _proto(kernel32, "QueryInformationJobObject", wintypes.BOOL, HANDLE, ctypes.c_int,
+                                       ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    GetExtendedTcpTable = _proto(iphlpapi, "GetExtendedTcpTable", wintypes.DWORD, ctypes.c_void_p,
+                                 ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG, ctypes.c_int, wintypes.ULONG)
+
+    CREATE_SUSPENDED = 0x4
+    CREATE_UNICODE_ENVIRONMENT = 0x400
+    GENERIC_ALL = 0x10000000
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+    WM_CLOSE = 0x0010
+    PW_RENDERFULLCONTENT = 2
+
+
+def write_png(path, bgra, width, height):
+    rows = bytearray()
+    stride = width * 4
+    for y in range(height):
+        row = bgra[y * stride:(y + 1) * stride]
+        rgb = bytearray(width * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
+        rows += b"\x00" + rgb
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    with open(path, "wb") as out:
+        out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                  chunk(b"IDAT", zlib.compress(bytes(rows), 1)) + chunk(b"IEND", b""))
+
+
+def loopback(address):
+    return address.startswith("127.") or address in ("::1", "0.0.0.0", "::")
+
+
+class TestCopy:
+    """One EdgeSlicer test copy on a private desktop, in a job object of its own. Windows only."""
+
+    def __init__(self, exe, datadir, args=(), port=0, log=print):
+        if not IS_WINDOWS:
+            raise RuntimeError("the launcher is Windows only; on other systems start the copy yourself and use McpClient")
+        self.exe = Path(exe).resolve()
+        self.datadir = check_datadir(datadir, self.exe)
+        self.args, self.port, self.log = list(args), port, log
+        self.desktop = self.job = self.process = None
+        self.pid = 0
+        self.ended_by_job = False
+        self._tasks, self._wake, self._worker = [], threading.Condition(), None
+        self._remote, self._sampling = {}, False
+
+    # -- start --------------------------------------------------------------------------------
+
+    def start(self):
+        self.datadir.mkdir(parents=True, exist_ok=True)
+        stale = self.datadir / "mcp" / "server.json"
+        if stale.exists():
+            stale.unlink()
+        name = "EdgeAgent%d" % os.getpid()
+        self.desktop = CreateDesktopW(name, None, None, 0, GENERIC_ALL, None)
+        if not self.desktop:
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.job = CreateJobObjectW(None, None)
+        limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not self.job or not SetInformationJobObject(self.job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        command = ['"%s"' % self.exe, "--mcp", "--datadir", '"%s"' % self.datadir, "--no-hub"]
+        if self.port:
+            command += ["--mcp-port", str(self.port)]
+        command += ['"%s"' % a if " " in a else a for a in self.args]
+        env = dict(os.environ)
+        env["EDGESLICER_NO_HUB"] = "1"
+        # WebView2's own background traffic (component updates, telemetry) is outside the app's reach; these are
+        # the browser's documented switches for it.
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = ("--disable-background-networking --disable-component-update "
+                                                        "--disable-sync --disable-domain-reliability --no-first-run "
+                                                        "--disable-features=msSmartScreenProtection")
+        block = "".join("%s=%s\0" % item for item in sorted(env.items())) + "\0"
+        startup = STARTUPINFOW()
+        startup.cb = ctypes.sizeof(startup)
+        startup.lpDesktop = "WinSta0\\" + name
+        info = PROCESS_INFORMATION()
+        buffer = ctypes.create_unicode_buffer(" ".join(command))
+        # Suspended: the process joins the job before it can start a child.
+        if not CreateProcessW(str(self.exe), buffer, None, None, False, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                              ctypes.create_unicode_buffer(block), str(self.exe.parent), ctypes.byref(startup),
+                              ctypes.byref(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.process, self.pid = info.hProcess, info.dwProcessId
+        if not AssignProcessToJobObject(self.job, self.process):
+            error = ctypes.get_last_error()
+            TerminateProcess(self.process, 1)
+            raise ctypes.WinError(error)
+        ResumeThread(info.hThread)
+        CloseHandle(info.hThread)
+        self._worker = threading.Thread(target=self._desktop_thread, daemon=True)
+        self._worker.start()
+        self.log("started pid %d on desktop %s (never shown), job object owns its tree" % (self.pid, name))
+        return self
+
+    def exited(self):
+        return self.process is None or WaitForSingleObject(self.process, 0) == 0
+
+    def exit_code(self):
+        code = wintypes.DWORD(0)
+        GetExitCodeProcess(self.process, ctypes.byref(code))
+        return code.value
+
+    def job_pids(self):
+        size = 4096
+        buffer = (wintypes.DWORD * (2 + size * 2))()
+        if not QueryInformationJobObject(self.job, 3, buffer, ctypes.sizeof(buffer), None):
+            return [self.pid]
+        raw = bytes(buffer)
+        count = struct.unpack_from("<I", raw, 4)[0]
+        width = ctypes.sizeof(ctypes.c_size_t)
+        return [struct.unpack_from("<Q" if width == 8 else "<I", raw, 8 + i * width)[0] for i in range(count)]
+
+    def wait_server(self, timeout=180):
+        """The endpoint's client once <datadir>/mcp/server.json names this copy's pid. Bounded."""
+        path, deadline = self.datadir / "mcp" / "server.json", time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.exited():
+                raise RuntimeError("the copy ended during start, exit code %d" % self.exit_code())
+            try:
+                info = json.loads(path.read_text(encoding="utf-8"))
+                if info.get("pid") == self.pid:
+                    client = McpClient(info["url"], info["token"])
+                    client.initialize()
+                    return client
+            except (OSError, ValueError, KeyError):
+                pass
+            time.sleep(1)
+        raise TimeoutError("no MCP endpoint after %d s" % timeout)
+
+    def instance_api(self, timeout=60):
+        """http://127.0.0.1:<port> of the copy's own instance API, from <datadir>/hub/instances/<pid>.json."""
+        path, deadline = self.datadir / "hub" / "instances" / ("%d.json" % self.pid), time.monotonic() + timeout
+        while time.monotonic() < deadline and not self.exited():
+            try:
+                port = json.loads(path.read_text(encoding="utf-8")).get("port", 0)
+                if port:
+                    return "http://127.0.0.1:%d" % port
+            except (OSError, ValueError):
+                pass
+            time.sleep(1)
+        return None
+
+    # -- the private desktop: every window call runs on one thread attached to it -------------
+
+    def _desktop_thread(self):
+        if not SetThreadDesktop(self.desktop):
+            self.log("SetThreadDesktop failed %d" % ctypes.get_last_error())
+        while True:
+            with self._wake:
+                while not self._tasks:
+                    self._wake.wait()
+                task = self._tasks.pop(0)
+            if task is None:
+                return
+            fn, box, done = task
+            try:
+                box.append(fn())
+            except Exception as err:  # reported to the caller
+                box.append(err)
+            done.set()
+
+    def _on_desktop(self, fn, timeout=30):
+        box, done = [], threading.Event()
+        with self._wake:
+            self._tasks.append((fn, box, done))
+            self._wake.notify()
+        if not done.wait(timeout):
+            raise TimeoutError("the desktop thread did not answer")
+        if isinstance(box[0], Exception):
+            raise box[0]
+        return box[0]
+
+    def windows(self, visible_only=True):
+        """The copy's top-level windows: [{hwnd, pid, title, class, rect, visible}], this job's processes only."""
+        def collect():
+            found, pids = [], set(self.job_pids())
+
+            def each(hwnd, _):
+                pid = wintypes.DWORD(0)
+                GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value not in pids:
+                    return True
+                visible = bool(IsWindowVisible(hwnd))
+                if visible_only and not visible:
+                    return True
+                title, cls, rect = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256), wintypes.RECT()
+                GetWindowTextW(hwnd, title, 256)
+                GetClassNameW(hwnd, cls, 256)
+                GetWindowRect(hwnd, ctypes.byref(rect))
+                found.append({"hwnd": int(hwnd), "pid": pid.value, "title": title.value, "class": cls.value,
+                              "rect": [rect.left, rect.top, rect.right, rect.bottom], "visible": visible})
+                return True
+
+            EnumDesktopWindows(self.desktop, ENUMPROC(each), 0)
+            return found
+        return self._on_desktop(collect)
+
+    def screenshot(self, hwnd, path):
+        """Pictures one of the copy's windows with PrintWindow (nothing is shown anywhere). Returns (w, h)."""
+        self._own(hwnd)
+
+        def shoot():
+            rect = wintypes.RECT()
+            GetWindowRect(hwnd, ctypes.byref(rect))
+            width, height = rect.right - rect.left, rect.bottom - rect.top
+            if width <= 0 or height <= 0:
+                raise RuntimeError("the window has no size")
+            window_dc = GetWindowDC(hwnd)
+            memory_dc = CreateCompatibleDC(window_dc)
+            bitmap = CreateCompatibleBitmap(window_dc, width, height)
+            old = SelectObject(memory_dc, bitmap)
+            PrintWindow(hwnd, memory_dc, PW_RENDERFULLCONTENT)
+            SelectObject(memory_dc, old)
+            header = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+            bits = ctypes.create_string_buffer(width * height * 4)
+            GetDIBits(memory_dc, bitmap, 0, height, bits, ctypes.byref(header), 0)
+            DeleteObject(bitmap)
+            DeleteDC(memory_dc)
+            ReleaseDC(hwnd, window_dc)
+            write_png(path, bits.raw, width, height)
+            return width, height
+        return self._on_desktop(shoot)
+
+    def _own(self, hwnd):
+        if int(hwnd) not in {w["hwnd"] for w in self.windows(visible_only=False)}:
+            raise PermissionError("window 0x%X does not belong to the copy this launcher started" % int(hwnd))
+
+    def close_window(self, hwnd):
+        """Posts WM_CLOSE to one window of the copy, as a click on its close box would. Never another process's."""
+        self._own(hwnd)
+        return self._on_desktop(lambda: bool(PostMessageW(hwnd, WM_CLOSE, 0, 0)))
+
+    # -- outbound connections -----------------------------------------------------------------
+
+    def tcp_remote(self):
+        """{(pid, remote address, remote port)} of this job's TCP connections to another computer, now."""
+        pids, found = set(self.job_pids()), set()
+        for family in (2, 23):
+            size = wintypes.DWORD(0)
+            GetExtendedTcpTable(None, ctypes.byref(size), False, family, 5, 0)
+            buffer = ctypes.create_string_buffer(size.value + 4096)
+            size = wintypes.DWORD(len(buffer))
+            if GetExtendedTcpTable(buffer, ctypes.byref(size), False, family, 5, 0) != 0:
+                continue
+            raw, count = buffer.raw, struct.unpack_from("<I", buffer.raw, 0)[0]
+            for i in range(count):
+                if family == 2:  # MIB_TCPROW_OWNER_PID: state, local addr, local port, remote addr, remote port, pid
+                    state, _, _, remote, rport, pid = struct.unpack_from("<I4sI4sII", raw, 4 + i * 24)
+                    address = ".".join(str(b) for b in remote)
+                else:  # MIB_TCP6ROW_OWNER_PID: local addr, scope, port, remote addr, scope, port, state, pid
+                    _, _, _, remote, _, rport, state, pid = struct.unpack_from("<16sII16sIIII", raw, 4 + i * 56)
+                    address = "::1" if remote == b"\0" * 15 + b"\x01" else ":".join("%02x%02x" % (remote[j], remote[j + 1]) for j in range(0, 16, 2))
+                if pid in pids and state != 2 and not loopback(address) and remote.strip(b"\0"):
+                    found.add((pid, address, ((rport & 0xFF) << 8) | ((rport >> 8) & 0xFF)))
+        return found
+
+    def sample_outbound(self, interval=0.25):
+        """Samples tcp_remote() on a thread until stop(); a connection shorter than the interval can be missed."""
+        self._sampling = True
+
+        def loop():
+            while self._sampling and not self.exited():
+                for item in self.tcp_remote():
+                    self._remote.setdefault(item, time.strftime("%H:%M:%S"))
+                time.sleep(interval)
+        threading.Thread(target=loop, daemon=True).start()
+
+    def outbound_seen(self):
+        return [{"pid": pid, "main": pid == self.pid, "address": address, "port": port, "first_seen": at}
+                for (pid, address, port), at in sorted(self._remote.items())]
+
+    # -- end ----------------------------------------------------------------------------------
+
+    def stop(self, timeout=30):
+        """Asks the main window to close; ends the job object if the copy has not ended in `timeout` s (D17)."""
+        self._sampling = False
+        if self.process is None:
+            return None
+        if not self.exited():
+            try:
+                for window in self.windows():
+                    if window["pid"] == self.pid:
+                        self.close_window(window["hwnd"])
+            except Exception as err:
+                self.log("closing the windows: %s" % err)
+            if WaitForSingleObject(self.process, int(timeout * 1000)) != 0:
+                self.log("still running %d s after WM_CLOSE: ending the job object (only the tree started here)" % timeout)
+                self.ended_by_job = True
+                TerminateJobObject(self.job, 1)
+                WaitForSingleObject(self.process, 10000)
+        code = self.exit_code()
+        TerminateJobObject(self.job, 1)  # helpers (WebView2) that outlived the main process
+        with self._wake:
+            self._tasks.append(None)
+            self._wake.notify()
+        if self._worker is not None:
+            self._worker.join(5)
+        CloseHandle(self.process)
+        CloseHandle(self.job)
+        CloseDesktop(self.desktop)
+        self.process = self.job = self.desktop = None
+        self.log("ended, exit code %d%s" % (code, " (by the job object)" if self.ended_by_job else ""))
+        return code
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *exc):
+        self.stop()
+
+
+# ---- checks -----------------------------------------------------------------------------------
+
+def check_dialog(copy, client, post, report):
+    """A dialog opened by an instance-API request in flight: the endpoint still answers, lists it, and the copy
+    goes on once the dialog is closed (tests/design_orca_mcp_port.md, section 11.3)."""
+    base = copy.instance_api()
+    if base is None:
+        report["dialog"] = {"ok": False, "why": "no instance API"}
+        return False
+    route, _, form = post.partition("|")
+    result = {}
+
+    def send():
+        request = urllib.request.Request(base + route, data=form.encode("utf-8"), method="POST",
+                                         headers={"Content-Type": "application/x-www-form-urlencoded"})
+        started = time.monotonic()
+        try:
+            with urllib.request.urlopen(request, timeout=120) as reply:
+                result.update(status=reply.status, body=reply.read().decode("utf-8", "replace")[:300])
+        except urllib.error.HTTPError as err:
+            result.update(status=err.code, body=err.read().decode("utf-8", "replace")[:300])
+        except Exception as err:
+            result.update(error=repr(err))
+        result["seconds"] = round(time.monotonic() - started, 1)
+
+    before = client.call("app_state")["dialogs"]
+    thread = threading.Thread(target=send, daemon=True)
+    thread.start()
+    opened = client.call("app_wait", {"for": "dialog", "timeout_s": 30})
+    during = client.call("app_state")
+    in_flight = thread.is_alive()
+    closed = []
+    titles = {d["title"] for d in during["dialogs"]}
+    for window in copy.windows():
+        if window["pid"] == copy.pid and window["title"] in titles:
+            copy.close_window(window["hwnd"])
+            closed.append(window["title"])
+    gone = client.call("app_wait", {"for": "no_dialog", "timeout_s": 30})
+    thread.join(60)
+    after = client.call("app_state")["dialogs"]
+    ok = (not before and opened.get("satisfied") and len(during["dialogs"]) >= 1 and in_flight and closed and
+          gone.get("satisfied") and not thread.is_alive() and not after)
+    report["dialog"] = {"ok": bool(ok), "request": route, "dialogs_before": before, "dialogs_during": during["dialogs"],
+                        "request_in_flight_while_listed": in_flight, "closed_by_wm_close": closed,
+                        "dialogs_after": after, "request_result": result}
+    return bool(ok)
+
+
+def run(args):
+    out = Path(args.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    lines = []
+
+    def log(text):
+        lines.append("%s %s" % (time.strftime("%H:%M:%S"), text))
+        print(text, flush=True)
+
+    report = {"exe": str(args.exe), "datadir": str(args.datadir), "checks": {}}
+    ok = True
+    copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
+    try:
+        copy.start()
+        copy.sample_outbound()
+        client = copy.wait_server(args.start_timeout)
+        report["tools"] = [tool["name"] for tool in client.tools()]
+        ready = client.call("app_wait", {"for": "ready", "timeout_s": 50})
+        state = client.call("app_state")
+        report["ready"], report["app_state"] = ready, state
+        log("ready: %s, tools: %s" % (ready, ", ".join(report["tools"])))
+        report["discovery_file"] = str(copy.datadir / "mcp" / "server.json")
+        if args.settle:
+            time.sleep(args.settle)
+        if "dialog" in args.check:
+            passed = check_dialog(copy, client, args.dialog_post, report)
+            log("check dialog: %s" % ("pass" if passed else "FAIL"))
+            report["checks"]["dialog"] = passed
+            ok = ok and passed
+        if args.shot:
+            for index, window in enumerate(w for w in copy.windows() if w["rect"][2] - w["rect"][0] > 50):
+                size = copy.screenshot(window["hwnd"], str(out / ("window%d.png" % index)))
+                log("window %d: '%s' %s %dx%d" % (index, window["title"], window["class"], size[0], size[1]))
+        state = client.call("app_state")
+        report["app_state_end"] = state
+        report["app_log_refusals"] = [line for line in client.call("app_log", {"lines": 400, "level": "warning"})["lines"]
+                                      if "Refused in agent test mode" in line]
+        if "outbound" in args.check:
+            seen = copy.outbound_seen()
+            main = [item for item in seen if item["main"]]
+            report["outbound"] = {"all": seen, "main_process": main, "refused": state["agent_test_mode"]["refused"],
+                                  "note": "TCP connections sampled every 0.25 s; shorter ones and UDP sends can be missed"}
+            passed = not main and state["agent_test_mode"]["on"]
+            log("check outbound: %s (main process %d, helper processes %d, refused %d)" %
+                ("pass" if passed else "FAIL", len(main), len(seen) - len(main), state["agent_test_mode"]["refused"]))
+            report["checks"]["outbound"] = passed
+            ok = ok and passed
+    except Exception as err:
+        ok = False
+        report["error"] = repr(err)
+        log("FAILED: %r" % err)
+    finally:
+        try:
+            report["exit_code"] = copy.stop(args.stop_timeout)
+            report["ended_by_job_object"] = copy.ended_by_job
+            report["server_json_removed"] = not (Path(args.datadir) / "mcp" / "server.json").exists()
+        except Exception as err:
+            log("stop: %r" % err)
+    report["ok"] = ok
+    (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (out / "run.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return 0 if ok else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run", help="start a test copy, run checks against its MCP endpoint, end it")
+    r.add_argument("--exe", required=True)
+    r.add_argument("--datadir", required=True, help="scratch data folder; never the default one")
+    r.add_argument("--out", required=True, help="folder for report.json, run.log and pictures")
+    r.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick")
+    r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
+    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog"])
+    r.add_argument("--dialog-post", default="", help="'/api/route|form body': an instance-API request that opens a dialog")
+    r.add_argument("--settle", type=float, default=0, help="seconds to keep the copy running before the checks")
+    r.add_argument("--shot", action="store_true", help="picture the copy's windows with PrintWindow")
+    r.add_argument("--start-timeout", type=int, default=180)
+    r.add_argument("--stop-timeout", type=int, default=30)
+    args = parser.parse_args()
+    try:
+        check_datadir(args.datadir, args.exe)
+    except ValueError as err:
+        parser.error(str(err))
+    return run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

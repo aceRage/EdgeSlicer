@@ -10220,6 +10220,12 @@ bool GUI_App::config_wizard_startup()
                                << ", privacy flag=\"" << isAgree << "\" -> wizard: " << StartupWizard::reason_name(reason);
     if (reason == StartupWizard::Reason::None)
         return false;
+    // MCP port: a test copy starts on an empty scratch data folder every time. The first-run wizard is a modal
+    // web dialog that needs a person and offers downloads; agent test mode goes on with the default printer.
+    if (Slic3r::AgentTestMode::enabled()) {
+        BOOST_LOG_TRIVIAL(warning) << "config_wizard_startup: agent test mode, the wizard is not shown";
+        return false;
+    }
 
     if (m_hub_managed && RemoteAccess::get().hidden()) {
         // Ultra: the wizard needs a person; a printer-less instance cannot serve the phone anyway.
