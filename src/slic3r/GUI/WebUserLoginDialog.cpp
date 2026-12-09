@@ -1,4 +1,5 @@
 #include "WebUserLoginDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include <algorithm>
 #include <string.h>
@@ -425,7 +426,7 @@ void ZUserLogin::OnScriptMessage(wxWebViewEvent &evt)
             if (!jump_url.empty()) {
                 CallAfter([this, jump_url] {
                     wxString url = wxString::FromUTF8(jump_url);
-                    wxLaunchDefaultBrowser(url);
+                    Slic3r::GUI::launch_default_browser(url);
                     });
             }
         }
@@ -434,7 +435,7 @@ void ZUserLogin::OnScriptMessage(wxWebViewEvent &evt)
             if (!jump_url.empty()) {
                 CallAfter([this, jump_url] {
                     wxString url = wxString::FromUTF8(jump_url);
-                    wxLaunchDefaultBrowser(url);
+                    Slic3r::GUI::launch_default_browser(url);
                     });
             }
             return;

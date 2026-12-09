@@ -31,6 +31,7 @@
 #import <WebKit/WebKit.h>
 
 #include "ModelBrowserPanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -605,7 +606,7 @@ void ModelBrowserPanel::Impl::build_ui()
     btn_external->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         const std::string url = current_url();
         if (untrusted::is_safe_to_open_externally(url) && url.rfind("mailto:", 0) != 0)
-            wxLaunchDefaultBrowser(from_u8(url));
+            Slic3r::GUI::launch_default_browser(from_u8(url));
     });
     btn_retry->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { create_browser(); });
     notice_close->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { hide_notice(); });
@@ -1202,7 +1203,7 @@ WKWebView* ModelBrowserPanel::Impl::create_popup(WKWebView* sender, WKWebViewCon
         // A web page outside the model sites, in the user's own web browser (http/https only).
         if (untrusted::is_safe_to_open_externally(target) && target.rfind("mailto:", 0) != 0) {
             const wxString url = from_u8(target);
-            owner->CallAfter([url]() { wxLaunchDefaultBrowser(url); });
+            owner->CallAfter([url]() { Slic3r::GUI::launch_default_browser(url); });
         }
         return nil;
     case WindowAction::AppLink:

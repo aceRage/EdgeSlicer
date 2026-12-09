@@ -1,4 +1,5 @@
 #include "OAuthDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "GUI_App.hpp"
 #include "Jobs/BoostThreadWorker.hpp"
@@ -62,7 +63,7 @@ bool OAuthDialog::Show(bool show)
         replace_job(*m_worker, std::move(job));
 
         // Open login URL in external browser
-        wxLaunchDefaultBrowser(_params.login_url);
+        Slic3r::GUI::launch_default_browser(_params.login_url);
     }
 
     return DPIDialog::Show(show);

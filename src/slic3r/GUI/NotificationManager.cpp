@@ -1,4 +1,5 @@
 #include "NotificationManager.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "HintNotification.hpp"
 #include "SlicingProgressNotification.hpp"
@@ -69,6 +70,7 @@ namespace {
 
 	void open_folder(const std::string& path)
 	{
+		if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 		// Code taken from desktop_open_datadir_folder()
 
 		// Execute command to open a file explorer, platform dependent.

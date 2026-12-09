@@ -1,4 +1,5 @@
 #include "Plater.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/StartupProfile.hpp"
 #include "AccountStatus.hpp"
@@ -2453,7 +2454,7 @@ static void open_multiace_preflight_in_app(const std::string& page_url, bool rel
                          mf->m_tabpanel->FindPage(mf->m_printer_view) :
                          wxNOT_FOUND;
     if (idx == wxNOT_FOUND) {
-        wxLaunchDefaultBrowser(wxString::FromUTF8(page_url.c_str()));
+        Slic3r::GUI::launch_default_browser(wxString::FromUTF8(page_url.c_str()));
         return;
     }
     mf->m_tabpanel->SetSelection(idx);
@@ -2933,7 +2934,7 @@ Sidebar::Sidebar(Plater *parent)
             SetCursor(wxCURSOR_ARROW);
         });
         bed_type_title->Bind(wxEVT_LEFT_UP, [bed_type_title, this](wxMouseEvent &e) {
-            wxLaunchDefaultBrowser("https://github.com/SoftFever/OrcaSlicer/wiki/bed-types");
+            Slic3r::GUI::launch_default_browser("https://github.com/SoftFever/OrcaSlicer/wiki/bed-types");
         });
 
         AppConfig *app_config = wxGetApp().app_config;
@@ -26737,7 +26738,7 @@ static void show_bambu_connect_unavailable(wxWindow *parent, bool installed_but_
     dlg.SetOKCancelLabels(_L("Open Bambu Connect page"), _L("Close"));
     dlg.CentreOnScreen();
     if (dlg.ShowModal() == wxID_OK)
-        wxLaunchDefaultBrowser(BambuConnect::INFO_URL);
+        Slic3r::GUI::launch_default_browser(BambuConnect::INFO_URL);
 }
 
 void Plater::send_to_bambu_connect(bool all_plates)
@@ -26820,7 +26821,7 @@ void Plater::send_to_bambu_connect(bool all_plates)
     // The path holds the user's temp folder; log the leaf and the size only.
     BOOST_LOG_TRIVIAL(info) << "Send to Bambu Connect: " << (all_plates ? "all plates" : "plate") << ", file "
                             << into_u8(from_path(output_path.filename())) << ", url length " << url.size();
-    if (!wxLaunchDefaultBrowser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
+    if (!Slic3r::GUI::launch_default_browser(from_u8(url), wxBROWSER_NOBUSYCURSOR)) {
         BOOST_LOG_TRIVIAL(warning) << "Send to Bambu Connect: the bambu-connect:// URL could not be opened";
         EDGE_LIFECYCLE_ONLY(bambu_connect_finished(false, "Bambu Connect could not be opened");)
         show_bambu_connect_unavailable(this, true);

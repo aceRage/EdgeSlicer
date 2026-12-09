@@ -1,4 +1,5 @@
 #include "libslic3r/Technologies.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 #include "GUI_App.hpp"
 #include "AmsTypes.hpp"
@@ -367,6 +368,7 @@ private:
 
 void start_ping_test()
 {
+    if (Slic3r::AgentTestMode::refuse("pinging other hosts")) return;
     return;
     wxArrayString output;
     wxExecute("ping www.amazon.com", output, wxEXEC_NODISABLE);
@@ -3939,7 +3941,7 @@ bool GUI_App::on_init_inner()
                 switch (result)
                 {
                  case wxID_YES:
-                     wxLaunchDefaultBrowser(download_url);
+                     Slic3r::GUI::launch_default_browser(download_url);
                      wxGetApp().mainframe->Close(true);
                      break;
                  case wxID_NO:
@@ -4292,7 +4294,7 @@ bool GUI_App::on_init_inner()
         m_updateDialog->Hide();
         m_updateDialog->Bind(EVT_DOWN_URL_PACK, [this](wxCommandEvent& event) {
             auto downloadUlr = m_updateDialog->getUrl();
-            wxLaunchDefaultBrowser(downloadUlr);
+            Slic3r::GUI::launch_default_browser(downloadUlr);
         });
     }
     // Was "mainframe construction" and covered new MainFrame too; that has its own mark now.
@@ -5214,7 +5216,7 @@ void GUI_App::link_to_network_check()
     else {
         url = "https://status.bambulab.com";
     }
-    wxLaunchDefaultBrowser(url);
+    Slic3r::GUI::launch_default_browser(url);
 }
 
 void GUI_App::link_to_lan_only_wiki()
@@ -5231,7 +5233,7 @@ void GUI_App::link_to_lan_only_wiki()
     else {
         url = "https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode";
     }
-    wxLaunchDefaultBrowser(url);
+    Slic3r::GUI::launch_default_browser(url);
 }
 
 bool GUI_App::tabs_as_menu() const
@@ -5590,7 +5592,7 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
         m_updateDialog->Hide();
         m_updateDialog->Bind(EVT_DOWN_URL_PACK, [this](wxCommandEvent& event) {
             auto downloadUlr = m_updateDialog->getUrl();
-            wxLaunchDefaultBrowser(downloadUlr);
+            Slic3r::GUI::launch_default_browser(downloadUlr);
         });
     }
     if (is_editor())
@@ -6780,7 +6782,7 @@ static void launch_external_url_from_page(const std::string& url)
         BOOST_LOG_TRIVIAL(warning) << "web bridge: refused to open a non-web URL (" << page_origin_for_log(url) << ")";
         return;
     }
-    wxLaunchDefaultBrowser(wxString::FromUTF8(url));
+    Slic3r::GUI::launch_default_browser(wxString::FromUTF8(url));
 }
 
 std::string GUI_App::handle_web_request(std::string cmd, const std::vector<std::string>& limitCmds)
@@ -9663,7 +9665,7 @@ void GUI_App::open_mall_page_dialog()
         link_url += "?from=EdgeSlicer";
     }
 
-    wxLaunchDefaultBrowser(link_url);
+    Slic3r::GUI::launch_default_browser(link_url);
 }
 
 void GUI_App::open_publish_page_dialog()
@@ -9698,7 +9700,7 @@ void GUI_App::open_publish_page_dialog()
         link_url = host_url + model_url;
     }
 
-    wxLaunchDefaultBrowser(link_url);
+    Slic3r::GUI::launch_default_browser(link_url);
 }
 
 char GUI_App::from_hex(char ch) {
@@ -10254,7 +10256,7 @@ void GUI_App::check_updates(const bool verbose)
 
 bool GUI_App::open_browser_with_warning_dialog(const wxString& url, int flags/* = 0*/)
 {
-    return wxLaunchDefaultBrowser(url, flags);
+    return Slic3r::GUI::launch_default_browser(url, flags);
 }
 
 // static method accepting a wxWindow object as first parameter

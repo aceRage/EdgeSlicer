@@ -1,4 +1,5 @@
 #include "BambuStudioLauncher.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -378,6 +379,7 @@ static DiscoveryResult discover_windows_real()
 
 LaunchResult open_in_bambu_studio(const std::string &file_path, const std::string &custom_exe_path)
 {
+    if (Slic3r::AgentTestMode::refuse("starting Bambu Studio")) return {};
     LaunchResult result;
 
     std::string exe_path;
@@ -412,6 +414,7 @@ LaunchResult open_in_bambu_studio(const std::string &file_path, const std::strin
 namespace {
 int run_and_wait(const std::vector<std::string> &argv)
 {
+    if (Slic3r::AgentTestMode::refuse("starting a program")) return -1;
     try {
         const boost::filesystem::path exe = boost::process::search_path(argv.front());
         if (exe.empty()) {

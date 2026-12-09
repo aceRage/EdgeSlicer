@@ -1,4 +1,5 @@
 #include "PostProcessor.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Exception.hpp"
@@ -479,6 +480,9 @@ static bool run_post_process_scripts_impl(std::string &src_path, bool make_copy,
                               !slicing_pipeline_plugin->values.empty();
     if (!have_scripts && !have_plugins)
         return false;
+    // MCP port, D15: agent test mode starts no other program; a profile with scripts fails loudly.
+    if (have_scripts && Slic3r::AgentTestMode::refuse("running post-processing scripts"))
+        throw Slic3r::RuntimeError(Slic3r::AgentTestMode::refusal("running post-processing scripts"));
 
     std::string path;
     if (make_copy) {

@@ -1,4 +1,5 @@
 #include "PrinterErrorMsgDlg.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include <wx/uri.h>
 #include <wx/utils.h>
 #include "slic3r/GUI/I18N.hpp"
@@ -113,7 +114,7 @@ void PrinterErrorMsgDlg::onOperator1(wxCommandEvent &event)
     auto it = s_errorCodeDataMap.find(m_errorCode);
     if (s_errorCodeDataMap.find(m_errorCode) != s_errorCodeDataMap.end()) {
         wxURI uri(_L(it->second.wikiUrl));
-        wxLaunchDefaultBrowser(uri.BuildURI());
+        Slic3r::GUI::launch_default_browser(uri.BuildURI());
         return;
     } else if (m_errorCode == "E0088") {
         MultiComMgr::inst()->putCommand(m_comId, new ComPlateDetectCtrl("continue"));

@@ -1,4 +1,5 @@
 #include "BindDialog.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "GUI_App.hpp"
 
 #include <wx/wx.h>
@@ -110,7 +111,7 @@ PingCodeBindDialog::PingCodeBindDialog(Plater* plater /*= nullptr*/)
 
     m_link_show_ping_code_wiki->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {
         m_ping_code_wiki = "https://wiki.bambulab.com/en/bambu-studio/manual/pin-code";
-        wxLaunchDefaultBrowser(m_ping_code_wiki);
+        Slic3r::GUI::launch_default_browser(m_ping_code_wiki);
     });
 
     m_text_input_title = new wxStaticText(request_bind_panel, wxID_ANY, _L("Pin Code"));
@@ -514,7 +515,7 @@ PingCodeBindDialog::~PingCodeBindDialog() {
          else{
              url = "https://www.bambulab.com/policies/privacy";
          }
-         wxLaunchDefaultBrowser(url);
+         Slic3r::GUI::launch_default_browser(url);
      });
      m_link_privacy_title->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) {SetCursor(wxCURSOR_HAND);});
      m_link_privacy_title->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) {SetCursor(wxCURSOR_ARROW);});

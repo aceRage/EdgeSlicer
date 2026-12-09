@@ -1,4 +1,5 @@
 #include "HomePanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -343,7 +344,7 @@ void HomePanel::on_navigating(wxWebViewEvent& evt)
     // Never away from Home: a web link goes to the system browser, anything else nowhere.
     evt.Veto();
     if (boost::istarts_with(url, "https://") || boost::istarts_with(url, "http://"))
-        wxLaunchDefaultBrowser(evt.GetURL());
+        Slic3r::GUI::launch_default_browser(evt.GetURL());
     else
         BOOST_LOG_TRIVIAL(info) << "HomePanel: dropped a navigation away from the Home page";
 }
@@ -353,7 +354,7 @@ void HomePanel::on_new_window(wxWebViewEvent& evt)
     const std::string url = evt.GetURL().ToStdString(wxConvUTF8);
     if (evt.GetNavigationAction() == wxWEBVIEW_NAV_ACTION_USER &&
         (boost::istarts_with(url, "https://") || boost::istarts_with(url, "http://")))
-        wxLaunchDefaultBrowser(evt.GetURL());
+        Slic3r::GUI::launch_default_browser(evt.GetURL());
 }
 
 void HomePanel::on_script_message(wxWebViewEvent& evt)

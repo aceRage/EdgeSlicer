@@ -1,4 +1,5 @@
 #include "StatusPanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "FilamentCommands.hpp"
 
 #include "I18N.hpp"
@@ -149,7 +150,7 @@ static void market_model_scoring_page(int design_id)
         boost::algorithm::replace_first(url, std::to_string(design_id), "");
         url = sub_url + url;
         try {
-            if (!url.empty()) { wxLaunchDefaultBrowser(url); }
+            if (!url.empty()) { Slic3r::GUI::launch_default_browser(url); }
         } catch (...) {
             return;
         }

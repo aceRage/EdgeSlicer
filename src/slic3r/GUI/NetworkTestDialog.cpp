@@ -1,4 +1,5 @@
 #include "NetworkTestDialog.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "MainFrame.hpp"
 #include "FirewallCheckDialog.hpp"
 #include "I18N.hpp"
@@ -560,6 +561,7 @@ void NetworkTestRunner::test_url(TestJob job, wxString name, wxString url)
 
 void NetworkTestRunner::test_ping(wxString server)
 {
+	if (Slic3r::AgentTestMode::refuse("pinging another host")) return;
 	update_status(-1, "");
 	update_status(-1, "Starting ping test to " + server + "...");
 

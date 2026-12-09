@@ -1,4 +1,5 @@
 #include "ExternalEditor.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -226,6 +227,7 @@ std::string association_executable(const std::string &extension)
 
 bool launch(const std::vector<std::string> &argv, const std::string &log_tag)
 {
+    if (Slic3r::AgentTestMode::refuse("starting an external editor")) return false;
     if (argv.empty())
         return false;
 #ifdef _WIN32

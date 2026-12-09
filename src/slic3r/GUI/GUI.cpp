@@ -1,4 +1,5 @@
 #include "GUI.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/PresetQuarantine.hpp"
 
 #include <boost/filesystem/path.hpp>
@@ -607,6 +608,7 @@ void login()
 
 void desktop_open_datadir_folder()
 {
+	if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 	// Execute command to open a file explorer, platform dependent.
 	// FIXME: The const_casts aren't needed in wxWidgets 3.1, remove them when we upgrade.
 
@@ -655,6 +657,7 @@ void desktop_open_datadir_folder()
 
 void desktop_open_any_folderEx(const std::string& path)
 {
+    if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 #ifdef _WIN32
     wxString widepath = wxString::FromUTF8(path);
     widepath.Replace("/", "\\");
@@ -667,6 +670,7 @@ void desktop_open_any_folderEx(const std::string& path)
 
 void desktop_open_folder(const std::string& path)
 {
+    if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
 #ifdef _WIN32
     wxString widepath = wxString::FromUTF8(path);
     wxString cmd = L"explorer \"" + widepath + L"\"";
@@ -682,6 +686,7 @@ void desktop_open_folder(const std::string& path)
 
 void desktop_open_any_folder( const std::string& path )
 {
+    if (Slic3r::AgentTestMode::refuse("opening a folder in the file manager")) return;
     // Execute command to open a file explorer, platform dependent.
     // FIXME: The const_casts aren't needed in wxWidgets 3.1, remove them when we upgrade.
 

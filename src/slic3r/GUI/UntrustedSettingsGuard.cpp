@@ -1,4 +1,5 @@
 #include "UntrustedSettingsGuard.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
@@ -274,7 +275,7 @@ void open_project_attachment(const boost::filesystem::path &path)
         return;
     }
     if (untrusted::is_safe_attachment_to_launch(boost::nowide::narrow(path.filename().wstring()))) {
-        wxLaunchDefaultApplication(path.wstring(), 0);
+        Slic3r::GUI::launch_default_application(path.wstring(), 0);
     } else {
         BOOST_LOG_TRIVIAL(info) << "Project attachment of a type that can run code; showing it in its folder instead";
         desktop_open_any_folderEx(utf8);
