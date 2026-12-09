@@ -975,6 +975,21 @@ and FlashForge's log export, which only reads local system information.
 - The scratch folder is not pre-seeded: with the wizard cut it starts empty, which also avoids copying absolute
   paths from another folder (11.1).
 
+**Found by the private-desktop runs (2026-12-08):**
+
+- On Windows the application library is a module of its own with its own copy of `common_func`, so the
+  executable's `--mcp` never reached it and agent test mode stayed off. The library now reads the flag itself
+  (`common::read_mcp_from_command_line`) and refuses a real profile a second time.
+- "No outbound connection beyond loopback" holds for the main process only. In each run one WebView2 helper
+  (`msedgewebview2.exe`, in the copy's job) opened one connection to a Microsoft address on port 443. The app's
+  own cuts do not reach that process; the launcher reports it and does not fail on it. Open for phase 3.
+- The dialog check posts a broken file to the instance API's `/api/project/open`, which only opens files under
+  `<datadir>/hub/uploads/<folder>/`; the file has to be put there first. Both dialogs were listed by `app_state`
+  while the request was in flight, and nothing answered them.
+- Of the three new test cases the phase 2 scope names, two exist (default data folder refused; a refused action is
+  counted and logged). "A Send attempt is refused at the chokepoint" is covered by code only: no test drives a
+  real send path, and "excluded tools are absent" has nothing to check until a tool is unlisted.
+
 ### 11.5 Decisions added by phase 0
 
 | # | Decision | Recommended answer |

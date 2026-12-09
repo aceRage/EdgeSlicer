@@ -249,6 +249,24 @@ def write_png(path, bgra, width, height):
                   chunk(b"IDAT", zlib.compress(bytes(rows), 1)) + chunk(b"IEND", b""))
 
 
+def image_name(pid):
+    """File name of a process's executable, or "" when it has gone or cannot be opened."""
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        buffer, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return ""
+        return os.path.basename(buffer.value)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def loopback(address):
     return address.startswith("127.") or address in ("::1", "0.0.0.0", "::")
 
@@ -266,7 +284,7 @@ class TestCopy:
         self.pid = 0
         self.ended_by_job = False
         self._tasks, self._wake, self._worker = [], threading.Condition(), None
-        self._remote, self._sampling = {}, False
+        self._remote, self._images, self._sampling = {}, {}, False
 
     # -- start --------------------------------------------------------------------------------
 
@@ -489,11 +507,14 @@ class TestCopy:
             while self._sampling and not self.exited():
                 for item in self.tcp_remote():
                     self._remote.setdefault(item, time.strftime("%H:%M:%S"))
+                    if item[0] not in self._images:
+                        self._images[item[0]] = image_name(item[0])
                 time.sleep(interval)
         threading.Thread(target=loop, daemon=True).start()
 
     def outbound_seen(self):
-        return [{"pid": pid, "main": pid == self.pid, "address": address, "port": port, "first_seen": at}
+        return [{"pid": pid, "main": pid == self.pid, "image": self._images.get(pid, ""), "address": address,
+                 "port": port, "first_seen": at}
                 for (pid, address, port), at in sorted(self._remote.items())]
 
     # -- end ----------------------------------------------------------------------------------
