@@ -1239,8 +1239,8 @@ so such a plate reports `skipped` without a reason.
 which drive the Operations layer through fakes we do not have; ours are the path rules, the name rules, the
 setting rules, the served and absent command names, and the live loop.
 
-**Checks (build 767c4d7616, job 3055; the last commit's build and counts are in the PR).** automation_tests 218 cases, slic3rutils_tests 1905, libslic3r_tests 3922
-(4 expected failures, as on main), fff_print_tests 1616: all pass. Gate: 10 of 10 identical to main's baseline.
+**Checks (build 0967f8a445, job 3056).** automation_tests 218 cases, slic3rutils_tests 1905, libslic3r_tests 3923
+(4 expected failures, as on main), fff_print_tests 1616: all pass. Gate: 10 of 10 identical to main's baseline (on this build the first run had two cases fail to slice and a rerun right after was 10 of 10; cause not found).
 `edge_mcp.py run --check commands --seed-send-preset` on a fresh scratch data folder, private desktop: 38
 asserts and 28 refusals hold, outbound check clean (main process 0 connections), 6 refusals logged.
 
