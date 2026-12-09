@@ -53,6 +53,7 @@
 #include <wx/gdicmn.h>
 #include <wx/glcanvas.h>
 #include <wx/grid.h>
+#include <wx/html/htmlwin.h>
 #include <wx/listbox.h>
 #include <wx/listctrl.h>
 #include <wx/menu.h>
@@ -176,6 +177,9 @@ std::string kind_of(wxWindow* w)
         return "selector";
     if (dynamic_cast<wxStaticText*>(w) != nullptr)
         return "label";
+    // Edge: the message of our message and error dialogs is a wxHtmlWindow; its text is its value.
+    if (dynamic_cast<wxHtmlWindow*>(w) != nullptr)
+        return "html";
     // Custom-drawn controls (the StaticBox family and the like) show a label but have no class of their own
     // here. Windows gives a window created without a label its name as its text, so a label that is the window's
     // own default name (a bare panel's "panel") is none.
@@ -253,6 +257,20 @@ std::string value_of(wxWindow* w)
 {
     if (auto* web = dynamic_cast<wxWebView*>(w))
         return without_query(into_u8(web->GetCurrentURL()));
+    if (auto* html = dynamic_cast<wxHtmlWindow*>(w)) {
+        // The shown text, without its markup; a long page is cut.
+        static constexpr std::size_t kMaxHtmlText = 4000;
+        wxString text = html->ToText();
+        std::string out = into_u8(text.Trim().Trim(false));
+        if (out.size() > kMaxHtmlText) {
+            std::size_t cut = kMaxHtmlText;
+            while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80)
+                --cut; // not inside a UTF-8 sequence
+            out.erase(cut);
+            out += " ...";
+        }
+        return out;
+    }
     if (auto* spin = dynamic_cast<::SpinInput*>(w))
         return std::to_string(spin->GetValue());
     if (auto* spin = dynamic_cast<wxSpinCtrl*>(w))
@@ -358,6 +376,9 @@ std::string label_of(wxWindow* w)
             label.clear();
     }
     label.Replace("\n", " ");
+    // Windows gives a window created without a label its name as its text: a bare panel's "panel" is no label.
+    if (label == w->GetName() && is_default_name(into_u8(label), w))
+        return {};
     return into_u8(wxStripMenuCodes(label));
 }
 
@@ -1078,7 +1099,7 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
     }
     // Web views and canvases are listed by their own means; the composite inputs are one control to the agent,
     // not their inner text field and buttons; a table's inner windows are its rows.
-    if (kind == "webview" || kind == "canvas" || kind == "text" || kind == "spin" || kind == "combo" || kind == "checkbox" ||
+    if (kind == "webview" || kind == "canvas" || kind == "html" || kind == "text" || kind == "spin" || kind == "combo" || kind == "checkbox" ||
         kind == "selector" || dynamic_cast<wxGrid*>(w) != nullptr)
         return;
     // Popups are listed after the window they belong to (snapshot()).
