@@ -2900,7 +2900,8 @@ static void export_local_z_plan_debug(const PrintObject &print_object, coordf_t 
 // another filament): the row prints the walls on whole layers (LayerTools::wall_filament resolves it per layer), and
 // the region is not a mixed region for the whole-object Local-Z plan, whose passes would take the region's infill
 // along. A region whose walls and solid infill share the row (a part or object on the row, or paint) is planned as
-// before, and so is a row the walls list never offers (pointillism, image rows, colour stops).
+// before, and so is a row the walls list never offers (pointillism, image rows). A colour-stop gradient's walls
+// follow its stops on whole layers (MixedFilamentManager::resolve_z_gradient).
 static bool region_walls_only_on_mixed_row(const PrintRegionConfig &config, const MixedFilamentManager &mixed_mgr, size_t num_physical)
 {
     const int wall = config.wall_filament.value;
@@ -2975,8 +2976,8 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
     return segmentation;
 }
 
-// True when a region of this object prints its walls with a multi-colour (colour stops) gradient row. Such a
-// row only exists through the Local-Z Ratio plan (its third and later colours have no whole-layer pick), so the
+// True when a region of this object prints with a multi-colour (colour stops) gradient row. On a part such a
+// row prints through the Local-Z Ratio plan (the whole-layer pick of a walls-only region is not used there), so the
 // object gets the whole-object plan even with dithering_local_z_whole_objects off. Two-colour gradient rows are
 // left to the routing of #1371: whole-layer picks (MixedFilamentManager::resolve_z_gradient) with the mixed colour
 // sublayer off, ramped Ratio passes (whole_object_local_z_segmentation_for_ratio_gradients) with it on.
@@ -2993,7 +2994,10 @@ static bool object_has_whole_object_gradient_row(const PrintObject &print_object
             continue;
         const unsigned int filament_id = unsigned(std::max(0, region->config().wall_filament.value));
         const MixedFilament *mf = mixed_mgr.mixed_filament_from_id(filament_id, num_physical);
-        if (mf != nullptr && mf->gradient_enabled && mf->has_gradient_stops())
+        // A region with only its walls on the row ("Filament for Features") is not planned: its walls follow the
+        // stops on whole layers (MixedFilamentManager::resolve_z_gradient).
+        if (mf != nullptr && mf->gradient_enabled && mf->has_gradient_stops() &&
+            !region_walls_only_on_mixed_row(region->config(), mixed_mgr, num_physical))
             return true;
     }
     return false;

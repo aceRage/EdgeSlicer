@@ -565,7 +565,9 @@ public:
     // when the row is a two-component gradient (is_simple_gradient) and the object's Local-Z sub-layer plan, if it
     // has one, leaves this layer whole (a plan carries gradients itself; a Ratio plan never splits the first
     // layer). Component A's share ramps from gradient_start at the bottom of the
-    // object to gradient_end at its top (mixed_z_gradient_layer_picks). 0 when none of this applies, so the
+    // object to gradient_end at its top (mixed_z_gradient_layer_picks). A colour-stop row on a layer where no region
+    // prints both its walls and its solid infill on the row (walls / outer wall only, "Filament for Features") takes
+    // its stops' pick instead (mixed_z_gradient_stop_layer_picks), plan or not. 0 when none of this applies, so the
     // caller keeps its ordinary resolution.
     unsigned int resolve_z_gradient(unsigned int       filament_id,
                                     size_t             num_physical,
@@ -824,12 +826,12 @@ inline bool is_simple_gradient(const MixedFilament& mf)
 
 // Mixed filaments in "Filament for Features" (phase 1: Walls / Outer wall). A row offered there prints one physical
 // filament per whole layer (ratio / cycle / pattern rows alternate as on a part, a two-colour Z gradient follows its
-// ramp by height), so it can print the walls of a region whose infill stays on another filament. Left out: rows
-// that split a layer in XY (pointillism, image rows; they need a painted mask), colour-stop gradients (they print
-// only through the Local-Z Ratio plan) and deleted or disabled rows.
+// ramp by height, a colour-stop gradient follows its stops by height: MixedFilamentManager::resolve_z_gradient), so
+// it can print the walls of a region whose infill stays on another filament. Left out: rows that split a layer in
+// XY (pointillism, image rows; they need a painted mask) and deleted or disabled rows.
 inline bool mixed_row_is_wall_feature_filament(const MixedFilament &mf)
 {
-    return mf.enabled && !mf.deleted && !mf.has_gradient_stops() &&
+    return mf.enabled && !mf.deleted &&
            mf.distribution_mode != int(MixedFilament::SameLayerPointillisme) &&
            mf.distribution_mode != int(MixedFilament::ImageWeighted);
 }

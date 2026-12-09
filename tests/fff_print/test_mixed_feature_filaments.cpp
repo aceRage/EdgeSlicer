@@ -1,7 +1,7 @@
 // Mixed filaments in "Filament for Features" (phase 1: Walls / Outer wall). A part, a height range or the process can
 // set wall_filament / outer_wall_filament to a mixed row (a virtual id after the physical filaments) while the
 // infill stays on a physical filament. The walls print the row's physical pick per whole layer (a ratio row alternates
-// as on a part, a two-colour Z gradient follows its ramp by height), only physical T commands reach the G-code, the
+// as on a part, a two-colour Z gradient follows its ramp by height, a colour-stop gradient its stops), only physical T commands reach the G-code, the
 // infill keeps its own filament and the region is not pulled into a Local-Z sub-layer plan.
 
 #include <catch2/catch.hpp>
@@ -11,6 +11,7 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/MixedFilamentConfigRemap.hpp"
+#include "libslic3r/MixedSublayer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -430,11 +431,268 @@ TEST_CASE("Mixed feature filaments: the walls list offers whole-layer rows only"
     MixedFilament stops;
     stops.gradient_enabled = true;
     stops.gradient_stops   = { { 1, 0.f, 0.2f }, { 2, 0.4f, 0.6f }, { 3, 0.8f, 1.f } };
-    CHECK_FALSE(mixed_row_is_wall_feature_filament(stops));
+    CHECK(mixed_row_is_wall_feature_filament(stops)); // follows its stops on whole layers
     MixedFilament dots;
     dots.distribution_mode = int(MixedFilament::SameLayerPointillisme);
     CHECK_FALSE(mixed_row_is_wall_feature_filament(dots));
     MixedFilament gone;
     gone.deleted = true;
     CHECK_FALSE(mixed_row_is_wall_feature_filament(gone));
+}
+
+// ---- Colour-stop gradients on the walls -------------------------------------------------------------------------
+// Four physical filaments (red, green, blue, white) and mixed row 5: a 3-stop gradient red > green > blue (holds
+// 0..0.2, 0.4..0.6, 0.8..1). Filament 4 (white) prints the infill.
+
+namespace {
+
+DynamicPrintConfig featmix_stops_config(bool sublayer, const std::string &tower)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_extruders(4);
+    config.set_num_filaments(4);
+    const std::vector<std::string> colours { "#FF0000", "#00FF00", "#0000FF", "#FFFFFF" };
+    config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75, 1.75, 1.75 };
+    config.option<ConfigOptionStrings>("filament_colour")->values  = colours;
+    config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4, 0.4, 0.4 };
+    config.option<ConfigOptionFloats>("min_layer_height")->values  = { 0.04, 0.04, 0.04, 0.04 };
+    config.option<ConfigOptionBool>("single_extruder_multi_material")->value = false;
+    for (const char *key : { "line_width", "initial_layer_line_width", "outer_wall_line_width", "inner_wall_line_width",
+                             "top_surface_line_width", "sparse_infill_line_width", "internal_solid_infill_line_width" })
+        if (auto *o = config.option<ConfigOptionFloatOrPercent>(key); o != nullptr) {
+            o->value   = 0.42;
+            o->percent = false;
+        }
+    config.set_deserialize_strict({
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "use_relative_e_distances", "1" },
+        { "layer_change_gcode", "G92 E0" },
+        { "enable_mixed_color_sublayer", sublayer ? "1" : "0" },
+        { "dithering_local_z_mode", "0" },
+        { "wall_loops", "2" },
+        { "sparse_infill_density", "20%" },
+        { "wipe_tower_x", "15" },
+        { "wipe_tower_y", "15" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+    });
+    if (tower == "type2")
+        config.set_deserialize_strict({ { "wipe_tower_type", "type2" } });
+    config.option<ConfigOptionBool>("enable_prime_tower")->value = !tower.empty();
+
+    MixedFilamentManager mgr;
+    mgr.add_custom_filament(1, 2, 50, colours);
+    MixedFilament &row       = mgr.mixed_filaments().back();
+    row.gradient_enabled     = true;
+    row.gradient_stops       = { { 1, 0.f, 0.2f }, { 2, 0.4f, 0.6f }, { 3, 0.8f, 1.f } };
+    row.gradient_stop_curves = { {}, {} };
+    row.sublayer_method      = 3;
+    config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mgr.serialize_custom_entries()));
+    return config;
+}
+
+// A 10 x 10 x 20 cube at x 100..110 (100 layers of 0.2 mm) on `extruder`; `keys` set on its part.
+ModelObject *featmix_stops_cube(Model &model, int extruder, const std::map<std::string, int> &keys)
+{
+    ModelObject *object = model.add_object();
+    object->name        = "featmix_stops_cube";
+    ModelVolume *v      = object->add_volume(TriangleMesh(its_make_cube(10., 10., 20.)));
+    v->config.set("extruder", extruder);
+    for (const auto &[key, value] : keys)
+        v->config.set(key, value);
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    return object;
+}
+
+std::string featmix_stops_slice(Print &print, Model &model, const DynamicPrintConfig &config, bool tower)
+{
+    print.apply(model, config);
+    print.apply(model, config);
+    const StringObjectException err = print.validate();
+    INFO(err.string);
+    REQUIRE(err.string.empty());
+    print.set_status_silent();
+    const MixedFilament *mf = print.mixed_filament_manager().mixed_filament_from_id(5, 4);
+    REQUIRE(mf != nullptr);
+    REQUIRE(mf->has_gradient_stops());
+    std::string gcode = Test::gcode(print);
+    REQUIRE(print.has_wipe_tower() == tower);
+    return gcode;
+}
+
+// The whole-layer stop picks over the object's layers, as 0-based tools.
+std::vector<int> expected_stop_tools(const Print &print, const PrintObject &object)
+{
+    std::vector<double> heights;
+    for (const Layer *layer : object.layers())
+        heights.push_back(layer->height);
+    const std::vector<unsigned int> picks =
+        mixed_z_gradient_stop_layer_picks(*print.mixed_filament_manager().mixed_filament_from_id(5, 4), 4, heights);
+    std::vector<int> tools;
+    for (unsigned int p : picks)
+        tools.push_back(int(p) - 1);
+    return tools;
+}
+
+} // namespace
+
+TEST_CASE("Mixed feature filaments: the whole-layer stop picks follow the stops", "[MixedFeatureFilaments][GradientStops]")
+{
+    MixedFilament row;
+    row.component_a          = 1;
+    row.component_b          = 2;
+    row.gradient_enabled     = true;
+    row.gradient_stops       = { { 1, 0.f, 0.2f }, { 2, 0.4f, 0.6f }, { 3, 0.8f, 1.f } };
+    row.gradient_stop_curves = { {}, {} };
+    const std::vector<double>       heights(100, 0.2);
+    const std::vector<unsigned int> picks = mixed_z_gradient_stop_layer_picks(row, 4, heights);
+    REQUIRE(picks.size() == 100);
+    std::map<unsigned int, size_t> count;
+    for (size_t i = 0; i < picks.size(); ++i) {
+        const double t = (2. * double(i) + 1.) / 200.;
+        INFO("layer " << i << " t " << t);
+        // Inside the holds (a layer of margin: the deficit may owe the colour before it up to a layer).
+        if (t < 0.19)
+            CHECK(picks[i] == 1);
+        else if (t > 0.41 && t < 0.59)
+            CHECK(picks[i] == 2);
+        else if (t > 0.81)
+            CHECK(picks[i] == 3);
+        if (t > 0.41)
+            CHECK(picks[i] != 1);
+        if (t < 0.59)
+            CHECK(picks[i] != 3);
+        ++count[picks[i]];
+    }
+    // Each colour's height matches its share of the ramp: 30 layers each (holds + half of each transition).
+    for (unsigned int f : { 1u, 2u, 3u })
+        CHECK(std::abs(int(count[f]) - (f == 2 ? 40 : 30)) <= 2);
+    // The first `count` picks are the same as the full list's.
+    const std::vector<unsigned int> first = mixed_z_gradient_stop_layer_picks(row, 4, heights, 37);
+    REQUIRE(first.size() == 37);
+    CHECK(std::equal(first.begin(), first.end(), picks.begin()));
+}
+
+TEST_CASE("Mixed feature filaments: a colour-stop gradient on the walls follows its stops by height, the infill keeps its filament",
+          "[MixedFeatureFilaments][Slice][GradientStops]")
+{
+    const FeatmixAutoGenerateOff auto_generate_off;
+    const bool                   sublayer = GENERATE(false, true);
+    const std::string            tower    = GENERATE(as<std::string>{}, "", "type2");
+    const bool                   outer    = GENERATE(false, true); // the row on the outer wall only
+    INFO("sublayer key " << sublayer << ", prime tower '" << tower << "', outer wall only " << outer);
+    Print print;
+    Model model;
+    featmix_stops_cube(model, 4, { { outer ? "outer_wall_filament" : "wall_filament", 5 } });
+    const std::string  gcode  = featmix_stops_slice(print, model, featmix_stops_config(sublayer, tower), !tower.empty());
+    const PrintObject &object = *print.objects().front();
+    // The walls-only row does not put the object into the whole-object Local-Z plan.
+    CHECK(object.local_z_intervals().empty());
+
+    const FeatmixGcode     g        = featmix_parse(gcode);
+    const std::vector<int> expected = expected_stop_tools(print, object);
+    CHECK(std::all_of(g.tools.begin(), g.tools.end(), [](int t) { return t >= 0 && t < 4; }));
+    REQUIRE(g.layers.size() == expected.size());
+    REQUIRE(expected.size() == 100);
+    std::set<int> wall_tools;
+    for (size_t i = 0; i < g.layers.size(); ++i) {
+        const double t = (2. * double(i) + 1.) / 200.;
+        INFO("layer " << i << " t " << t);
+        const FeatmixLayer &l = g.layers[i];
+        CHECK(only_tool(l.outer) == expected[i]);
+        CHECK(only_tool(l.inner) == (outer ? 3 : expected[i]));
+        if (!l.infill.empty())
+            CHECK(only_tool(l.infill) == 3);
+        // The stops: red at the bottom, green in the middle, blue at the top.
+        if (t < 0.19)
+            CHECK(expected[i] == 0);
+        else if (t > 0.41 && t < 0.59)
+            CHECK(expected[i] == 1);
+        else if (t > 0.81)
+            CHECK(expected[i] == 2);
+        wall_tools.insert(only_tool(l.outer));
+    }
+    CHECK(wall_tools == std::set<int>{ 0, 1, 2 });
+    if (!tower.empty())
+        check_tower_continuity(print);
+}
+
+// A part on the colour-stop row keeps the #1377 whole-object Ratio plan: the walls-only pick never answers for a layer
+// where a region prints its walls and solid infill on the row. resolve_z_gradient must give what it gave before
+// (0 on planned layers, the A/B ramp pick on a layer the plan leaves whole).
+TEST_CASE("Mixed feature filaments: a part on a colour-stop row keeps its Local-Z plan", "[MixedFeatureFilaments][Slice][GradientStops]")
+{
+    const FeatmixAutoGenerateOff auto_generate_off;
+    const bool                   sublayer = GENERATE(false, true);
+    const std::string            tower    = GENERATE(as<std::string>{}, "", "type2");
+    INFO("sublayer key " << sublayer << ", prime tower '" << tower << "'");
+    Print print;
+    Model model;
+    featmix_stops_cube(model, 5, {});
+    const std::string  gcode  = featmix_stops_slice(print, model, featmix_stops_config(sublayer, tower), !tower.empty());
+    const PrintObject &object = *print.objects().front();
+    const std::vector<LocalZInterval> &intervals = object.local_z_intervals();
+    REQUIRE(!intervals.empty());
+
+    const MixedFilamentManager &mgr = print.mixed_filament_manager();
+    const MixedFilament        &row = *mgr.mixed_filament_from_id(5, 4);
+    std::vector<double>         heights;
+    for (const Layer *layer : object.layers())
+        heights.push_back(layer->height);
+    const std::vector<uint8_t> ab_picks = mixed_z_gradient_layer_picks(double(row.gradient_start), double(row.gradient_end), heights);
+    size_t whole_layers = 0;
+    for (size_t i = 0; i < object.layer_count(); ++i) {
+        const float z = float(object.get_layer(int(i))->print_z);
+        INFO("layer " << i << " z " << z);
+        const auto it = std::find_if(intervals.begin(), intervals.end(),
+                                     [z](const LocalZInterval &interval) { return std::abs(interval.z_hi - double(z)) <= 1e-3; });
+        // The rule before colour-stop walls: planned layers 0, other layers the A/B ramp.
+        const unsigned int before = (it == intervals.end() || it->has_mixed_paint) ? 0u :
+                                                                                      (ab_picks[i] != 0 ? row.component_a : row.component_b);
+        whole_layers += before != 0 ? 1 : 0;
+        CHECK(mgr.resolve_z_gradient(5, 4, &object, z) == before);
+    }
+    CHECK(whole_layers < object.layer_count() / 2); // the plan carries most layers
+    // All three stop filaments print.
+    const FeatmixGcode g = featmix_parse(gcode);
+    for (int tool : { 0, 1, 2 })
+        CHECK(g.tools.count(tool) == 1);
+}
+
+// The owner's shape with a colour-stop row: a part on the row and a height range at the top (t > 0.8) with grey inner
+// walls (filament 4) and the outer wall on the row. Inside the range no region prints walls and infill on the row,
+// so the outer wall follows the stops there (the third colour), and the inner walls are grey.
+TEST_CASE("Mixed feature filaments: a height range puts physical inner walls inside a colour-stop part",
+          "[MixedFeatureFilaments][Slice][GradientStops]")
+{
+    const FeatmixAutoGenerateOff auto_generate_off;
+    const bool                   sublayer = GENERATE(false, true);
+    INFO("sublayer key " << sublayer);
+    Print        print;
+    Model        model;
+    ModelObject *object = featmix_stops_cube(model, 5, {});
+    DynamicPrintConfig range;
+    range.set_key_value("wall_filament", new ConfigOptionInt(4));
+    range.set_key_value("outer_wall_filament", new ConfigOptionInt(5));
+    object->layer_config_ranges[t_layer_height_range{ 17., 20. }].assign_config(std::move(range));
+    const std::string  gcode = featmix_stops_slice(print, model, featmix_stops_config(sublayer, ""), false);
+    const PrintObject &po    = *print.objects().front();
+
+    const FeatmixGcode g = featmix_parse(gcode);
+    CHECK(std::all_of(g.tools.begin(), g.tools.end(), [](int t) { return t >= 0 && t < 4; }));
+    REQUIRE(g.layers.size() == po.layer_count());
+    size_t in_range = 0;
+    for (size_t i = 0; i < g.layers.size(); ++i) {
+        const double z = po.get_layer(int(i))->print_z;
+        INFO("layer " << i << " z " << z);
+        const FeatmixLayer &l = g.layers[i];
+        if (z > 17.1) {
+            CHECK(only_tool(l.inner) == 3);
+            CHECK(only_tool(l.outer) == 2);
+            ++in_range;
+        }
+    }
+    CHECK(in_range > 10);
 }

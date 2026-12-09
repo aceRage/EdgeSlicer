@@ -1832,9 +1832,15 @@ static void reload_print_tab_after_wall_remap()
 }
 
 // The label of a mixed row in a "Filament for Features" list: "Mixed 5: F1 + F2 (50/50)",
-// "Gradient 5: F1 > F2", "Pattern 5: F1 + F2".
+// "Gradient 5: F1 > F2", "Gradient 5: F1 > F2 > F3" (colour stops), "Pattern 5: F1 + F2".
 static wxString mixed_feature_filament_label(const MixedFilament &mf, unsigned int virtual_id)
 {
+    if (mf.has_gradient_stops()) {
+        wxString label = wxString::Format(_L("Gradient %u:"), virtual_id);
+        for (size_t i = 0; i < mf.gradient_stops.size(); ++i)
+            label << (i == 0 ? " F" : " > F") << mf.gradient_stops[i].filament;
+        return label;
+    }
     if (mf.gradient_enabled && mf.component_a != mf.component_b)
         return wxString::Format(_L("Gradient %u: F%u > F%u"), virtual_id, mf.component_a, mf.component_b);
     if (!MixedFilamentManager::normalize_manual_pattern(mf.manual_pattern).empty())
