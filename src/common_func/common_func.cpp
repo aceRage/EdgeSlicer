@@ -222,6 +222,13 @@ namespace common
 
     std::string datadir_override() { return g_datadir_override; }
 
+    void read_mcp_from_command_line(int argc, char** argv)
+    {
+        const std::string keep = g_datadir_override;
+        set_datadir_from_command_line(argc, argv);
+        g_datadir_override = keep;
+    }
+
     bool mcp_requested() { return g_mcp_request.mcp; }
 
     int mcp_port() { return g_mcp_request.has_port && g_mcp_request.port_ok ? g_mcp_request.port : 0; }
@@ -252,7 +259,7 @@ namespace common
 #endif
         if (!app_folder.empty())
             roots.emplace_back(app_folder / "data_dir");
-        return Slic3r::McpLaunchGuard::refusal(g_mcp_request, path_from_utf8(g_datadir_override), roots);
+        return Slic3r::McpLaunchGuard::refusal(g_mcp_request, path_from_utf8(g_mcp_request.datadir), roots);
     }
 
     bool is_relaunch_after_arg(const char* arg) { return arg != nullptr && std::strcmp(arg, "--relaunch-after") == 0; }

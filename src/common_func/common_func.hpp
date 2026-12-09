@@ -53,6 +53,11 @@ namespace common
 	// set_datadir_from_command_line() and before initSentry(), the first thing that reads a data folder; on a
 	// refusal print it and end the process.
 	std::string mcp_launch_refusal();
+	// Reads --mcp, --mcp-port and --datadir for the three functions here and changes nothing else (the --datadir
+	// that datadir_override() and app_data_dir() answer with stays as it was). For the application library on
+	// Windows, which is a module of its own with its own copy of this file: the executable's
+	// set_datadir_from_command_line() did not reach it.
+	void read_mcp_from_command_line(int argc, char** argv);
 	// --mcp or --mcp-port was on the command line.
 	bool mcp_requested();
 	// The --mcp-port value, 0 when it was not given.

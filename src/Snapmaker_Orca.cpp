@@ -8800,6 +8800,14 @@ extern "C" {
         for (size_t i = 0; i < argc; ++ i)
             argv_ptrs[i] = argv_narrow[i].data();
 
+        // MCP port: this library has its own copy of common_func, which the executable's check did not fill.
+        // Read --mcp here too and refuse again, so the library never serves on a real profile whatever loads it.
+        common::read_mcp_from_command_line(argc, argv_ptrs.data());
+        if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+            std::fprintf(stderr, "%s\n", refused.c_str());
+            return 2;
+        }
+
         // Dump before unwinding, while the stack still names what asked for the memory. Throwing
         // std::bad_alloc is standard-permitted here and is what reaches generic_exception_handle()
         // (GUI: "running out of memory" dialog), or std::terminate -> abort -> the Sentry crash handler.
