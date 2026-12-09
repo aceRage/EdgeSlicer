@@ -2852,6 +2852,8 @@ wxWindow* PreferencesDialog::create_page_slicing()
         update_auto_reslice_for_memory_mode(app_config->get("memory_mode"));
     }
     add_row(sec, create_item_checkbox(_L("Auto arrange plate after cloning"), row(sec), _L("Auto arrange plate after object cloning"), 50, "auto_arrange"));
+    add_row(sec, create_item_checkbox(_L("Show options when adding a primitive"), row(sec),
+        _L("If enabled, a dialog asks for the dimensions of a primitive shape before it is added."), 50, "enable_primitive_size_dialog"));
     add_row(sec, create_item_checkbox(_L("Show print-by-object caution notices"), row(sec),
         _L("Show the advisory notices suggesting auto-arrange, and the pre-slice caution, when Print sequence is set to \"By object\". Turn off here or via \"Do not show again\" on the notice itself."), 50, "show_print_by_object_caution"));
     add_row(sec, create_item_checkbox(_L("Allow high/low temperature filament mixing"), row(sec), _L("If enabled, allows printing with both high-temperature and low-temperature filaments simultaneously."), 50, "allow_filament_temp_mixing",
