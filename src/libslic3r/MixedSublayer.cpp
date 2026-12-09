@@ -64,7 +64,12 @@ unsigned int MixedFilamentManager::resolve_z_gradient(unsigned int       filamen
             target = i;
         heights.push_back(layers[i]->height);
     }
-    const std::vector<uint8_t> picks = mixed_z_gradient_layer_picks(double(mf->gradient_start), double(mf->gradient_end), heights);
+    // A custom curve (the curve editor) shapes the ramp; a row without one keeps the linear start -> end ramp
+    // exactly as before.
+    const std::vector<uint8_t> picks =
+        mf->gradient_curve.size() >= 2 && !mf->has_gradient_stops() ?
+            mixed_z_gradient_layer_picks([mf](double t) { return double(mf->gradient_ratio_a_at(float(t))); }, heights) :
+            mixed_z_gradient_layer_picks(double(mf->gradient_start), double(mf->gradient_end), heights);
     return picks[target] != 0 ? mf->component_a : mf->component_b;
 }
 
@@ -90,11 +95,26 @@ bool mixed_sublayer_legacy_mode(const std::vector<MixedFilament> &rows, bool ena
     return std::all_of(rows.begin(), rows.end(), [](const MixedFilament &mf) { return mf.sublayer_method == int(MixedSublayerMethod::Auto); });
 }
 
-std::vector<MixedRatioComponent> mixed_ratio_components(const MixedFilament &row, size_t num_physical, double gradient_ratio_a)
+std::vector<MixedRatioComponent> mixed_ratio_components(const MixedFilament &row, size_t num_physical, double gradient_t)
 {
     std::vector<MixedRatioComponent> out;
-    const std::vector<unsigned int> ids = MixedFilamentManager::decode_gradient_component_ids(row.gradient_component_ids, num_physical);
-    if (ids.size() >= 3) {
+    // A gradient share at exactly 0 or 1 keeps the zero-share component, so the planner still prints a pure
+    // single-colour layer (and drains that component's carry) instead of falling back to the 50/50 cadence.
+    // The component list of a gradient row is the same on every layer, so its carry-over stays aligned.
+    bool keep_zero_share = false;
+    const bool at_height = gradient_t >= 0. && gradient_t <= 1. && row.gradient_enabled;
+    const std::vector<unsigned int> ids = row.has_gradient_stops() ? std::vector<unsigned int>() :
+        MixedFilamentManager::decode_gradient_component_ids(row.gradient_component_ids, num_physical);
+    if (row.has_gradient_stops()) {
+        if (at_height) {
+            for (const auto &[filament, share] : evaluate_mixed_gradient_stops(row.gradient_stops, row.gradient_stop_curves, float(gradient_t)))
+                out.push_back({ filament, double(share), 0. });
+            keep_zero_share = true;
+        } else {
+            for (const MixedGradientStop &s : row.gradient_stops)
+                out.push_back({ s.filament, 1., 0. });
+        }
+    } else if (ids.size() >= 3) {
         std::vector<double> weights;
         {
             std::string token;
@@ -113,8 +133,10 @@ std::vector<MixedRatioComponent> mixed_ratio_components(const MixedFilament &row
             out.push_back({ ids[i], weights[i], 0. });
     } else {
         double share_b = double(std::clamp(row.mix_b_percent, 0, 100)) / 100.;
-        if (gradient_ratio_a > 0. && gradient_ratio_a < 1.)
-            share_b = 1. - gradient_ratio_a;
+        if (at_height && row.component_a != row.component_b) {
+            share_b         = 1. - std::clamp(double(row.gradient_ratio_a_at(float(gradient_t))), 0., 1.);
+            keep_zero_share = true;
+        }
         out.push_back({ row.component_a, 1. - share_b, 0. });
         out.push_back({ row.component_b, share_b, 0. });
     }
@@ -122,7 +144,7 @@ std::vector<MixedRatioComponent> mixed_ratio_components(const MixedFilament &row
     // Drop invalid, duplicate and zero-share components, then normalize.
     std::vector<MixedRatioComponent> clean;
     for (const MixedRatioComponent &c : out) {
-        if (c.extruder == 0 || (num_physical > 0 && c.extruder > num_physical) || c.ratio <= k_mixsub_eps)
+        if (c.extruder == 0 || (num_physical > 0 && c.extruder > num_physical) || (!keep_zero_share && c.ratio <= k_mixsub_eps))
             continue;
         auto it = std::find_if(clean.begin(), clean.end(), [&c](const MixedRatioComponent &o) { return o.extruder == c.extruder; });
         if (it != clean.end())
@@ -149,6 +171,27 @@ std::vector<MixedRatioPass> plan_mixed_ratio_layer(const std::vector<MixedRatioC
         return passes;
     if (state.carry.size() != n)
         state.carry.assign(n, 0.);
+
+    // A component at 0 % (a gradient outside its part of the height) must not keep a balance: left alone it
+    // would surface later as a stray whole layer once the active components' wants dip below it (a grey layer
+    // where orange starts giving way to yellow). Hand it to the active components by their share, so the
+    // carries still sum to what they did.
+    {
+        double active_sum = 0.;
+        double orphaned   = 0.;
+        for (size_t i = 0; i < n; ++i) {
+            if (components[i].ratio > k_mixsub_eps)
+                active_sum += components[i].ratio;
+            else {
+                orphaned += state.carry[i];
+                state.carry[i] = 0.;
+            }
+        }
+        if (active_sum > k_mixsub_eps && orphaned != 0.)
+            for (size_t i = 0; i < n; ++i)
+                if (components[i].ratio > k_mixsub_eps)
+                    state.carry[i] += orphaned * components[i].ratio / active_sum;
+    }
 
     std::vector<double> want(n);
     for (size_t i = 0; i < n; ++i)
@@ -189,11 +232,13 @@ std::vector<MixedRatioPass> plan_mixed_ratio_layer(const std::vector<MixedRatioC
 
     size_t eligible_count = size_t(std::count(eligible.begin(), eligible.end(), uint8_t(1)));
     if (eligible_count == 0) {
-        // Revert to cadence: the whole layer goes to the component owed the most.
-        size_t best = 0;
-        for (size_t i = 1; i < n; ++i)
-            if (want[i] > want[best] + k_mixsub_eps)
+        // Revert to cadence: the whole layer goes to the component owed the most (never one at 0 %).
+        size_t best = n;
+        for (size_t i = 0; i < n; ++i)
+            if (components[i].ratio > k_mixsub_eps && (best == n || want[i] > want[best] + k_mixsub_eps))
                 best = i;
+        if (best == n)
+            best = 0;
         std::fill(height.begin(), height.end(), 0.);
         height[best] = layer_height;
     }
@@ -559,25 +604,31 @@ BambuMixedImportResult convert_bambu_mixed_slots(DynamicPrintConfig &config, con
             }
             start = std::clamp(start, 0.01, 0.99);
             end   = std::clamp(end, 0.01, 0.99);
-            if (std::abs(start - end) >= double(MixedFilament::k_min_gradient_difference)) {
+            // Custom curve ("x,y|x,y|..."; x = height, y = the first component's share, the same
+            // convention as gradient_range). A curve whose ends are equal is still a real gradient.
+            const std::string curve_str = i < slots.gradient_curve.size() ? slots.gradient_curve[i] : std::string();
+            const MixedGradientCurve curve = decode_bambu_gradient_curve(curve_str);
+            const bool has_curve = curve.size() >= 2 && !mixed_gradient_curve_is_linear(curve);
+            if (has_curve) {
                 row.gradient_enabled = true;
-                row.gradient_start   = float(start);
-                row.gradient_end     = float(end);
+                row.gradient_curve   = curve;
+                row.gradient_start   = std::clamp(curve.front().y, 0.01f, 0.99f);
+                row.gradient_end     = std::clamp(curve.back().y, 0.01f, 0.99f);
+            } else {
+                if (curve.size() >= 2) { // a straight-line curve is just a range
+                    start = std::clamp(double(curve.front().y), 0.01, 0.99);
+                    end   = std::clamp(double(curve.back().y), 0.01, 0.99);
+                }
+                if (std::abs(start - end) >= double(MixedFilament::k_min_gradient_difference)) {
+                    row.gradient_enabled = true;
+                    row.gradient_start   = float(start);
+                    row.gradient_end     = float(end);
+                }
             }
-        }
-        // D11: the custom curve and the per-part gradient are dropped; the linear range is kept.
-        const bool had_curve    = i < slots.gradient_curve.size() && !slots.gradient_curve[i].empty();
-        const bool had_per_part = i < slots.gradient_per_part.size() && slots.gradient_per_part[i];
-        if (had_curve || had_per_part) {
-            std::string notice = "Bambu Studio mixed filament " + std::to_string(i + 1) + ": ";
-            if (had_curve)
-                notice += "custom gradient curve";
-            if (had_curve && had_per_part)
-                notice += " and ";
-            if (had_per_part)
-                notice += "per-part gradient";
-            notice += " not supported, imported as a linear gradient over the whole object";
-            result.notices.push_back(notice);
+            if (!curve_str.empty() && curve.empty())
+                result.notices.push_back("Bambu Studio mixed filament " + std::to_string(i + 1) +
+                                         ": unreadable gradient curve, imported as a linear gradient");
+            row.gradient_per_part = row.gradient_enabled && i < slots.gradient_per_part.size() && slots.gradient_per_part[i];
         }
         slot_to_row.emplace_back(i, mgr.mixed_filaments().size() - 1);
     }
@@ -783,6 +834,19 @@ BambuMixedExport expand_bambu_mixed_slots(DynamicPrintConfig &config, unsigned i
         if (gradient) {
             out.slots.gradient[slot]       = true;
             out.slots.gradient_range[slot] = mixsub_format_share(double(row.gradient_start)) + "," + mixsub_format_share(double(row.gradient_end));
+            MixedGradientCurve curve = normalize_mixed_gradient_curve(row.gradient_curve);
+            if (row.has_gradient_stops()) {
+                // Bambu Studio gradients have two colours: keep the first transition, then hold the second colour.
+                const MixedGradientStops              first_two(row.gradient_stops.begin(), row.gradient_stops.begin() + 2);
+                const std::vector<MixedGradientCurve> first_curve(row.gradient_stop_curves.begin(),
+                                                                  row.gradient_stop_curves.begin() + std::min<size_t>(1, row.gradient_stop_curves.size()));
+                curve = mixed_gradient_stops_to_curve(first_two, first_curve);
+                out.notes.push_back("mixed filament " + std::to_string(vid) + ": Bambu Studio gradients have two colours, only the first " +
+                                    "transition of its " + std::to_string(row.gradient_stops.size()) + "-colour gradient is exported");
+            }
+            if (curve.size() >= 2 && !mixed_gradient_curve_is_linear(curve))
+                out.slots.gradient_curve[slot] = encode_bambu_gradient_curve(curve);
+            out.slots.gradient_per_part[slot] = row.gradient_per_part;
         }
 
         const MixedSublayerMethod method = mixed_sublayer_effective_method(row.sublayer_method, enable_sublayer, local_z_mode, gradient);
