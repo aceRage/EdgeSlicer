@@ -73,6 +73,13 @@ struct BakeRecord
     uint64_t                                paint_hash = 0;
     // Facet count of the mesh the bake ran on; a different count means `owned` is stale.
     uint32_t                                facets     = 0;
+    // What the airbrush alone wrote on the `owned` triangles (the bake before touch-ups made with
+    // other tools were put back on top). Anything the paint holds there that differs from it is a
+    // touch-up the next bake keeps (fix/airbrush-keep-touchups). Only `owned` triangles appear.
+    TriangleSelector::TriangleSplittingData baked;
+    // False for a record written before `baked` existed (blob minor < 2): touch-ups on owned
+    // triangles can then only be found while the paint is still in sync.
+    bool                                    baked_known = false;
 
     bool valid() const { return facets != 0; }
     void clear() { *this = BakeRecord(); }

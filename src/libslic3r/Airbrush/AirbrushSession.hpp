@@ -174,9 +174,17 @@ struct BakeJob
     TriangleSelector::TriangleSplittingData current;   // the volume's paint when the job started
     AirbrushBakeParams                      params;
     LadderLookup                            ladder;
-    // Re-bake over paint edited elsewhere (or over a record from another mesh), replacing it on the
-    // airbrush's own facets. False: such a job stops with ForeignEdit and changes nothing.
+    // "Reset to spray": re-bake over paint edited elsewhere (or over a record from another mesh),
+    // replacing it on the airbrush's own facets. False (the default): edits made with other tools
+    // since the last bake are kept (TouchUps); only a legacy record whose edits cannot be told
+    // apart stops with ForeignEdit.
     bool                                    overwrite = false;
+    // The volume's field as it was last baked (its record and parameters), for a legacy record
+    // without BakeRecord::baked: the last bake is made again from it to find the touch-ups.
+    std::shared_ptr<const AirbrushField>    committed;
+    // The field carries strokes made since the last bake: where they changed the spray it goes on
+    // top of touch-ups (TouchUps::new_spray_wins). False for a parameter-only re-bake.
+    bool                                    new_strokes = true;
 };
 
 struct BakeJobResult
@@ -189,6 +197,9 @@ struct BakeJobResult
     TriangleSelector::TriangleSplittingData painting;
     AirbrushBakeStats                       stats;
     double                                  bake_ms = 0.;
+    // The baked paint still carries touch-ups made with other tools on the airbrushed triangles
+    // (the panel's "Reset to spray"), worked out on the worker.
+    bool                                    has_touchups = false;
 };
 
 // Runs on any thread; touches nothing but its argument.
