@@ -1205,6 +1205,12 @@ links are resolved. `.obj` is not accepted (its `mtllib` line names a second fil
 nor `.gcode`, `.gcode.3mf`, `.zip`. A project is opened from a copy, so nothing the app does later (its own
 File > Save, auto-save, backup) can write the caller's file.
 
+What a project file itself asks for: the loader's own guard (`UntrustedInput`) drops print hosts, scripts,
+plugins and a bed model or texture on a share. Its share test missed the mixed-slash form Windows also takes
+(`\/host/share`); fixed here in `is_remote_file_reference`, with a test in `libslic3r_tests`. Still open: on
+Mac and Linux the Project tab may fetch a picture a project's description names (Windows has the dead proxy);
+not checked on those systems.
+
 **Writing (frame 2).** `project_save` takes a name, never a path: letters, digits, space, `-`, `_`, `.`; no
 device names; the file lands in `<datadir>/mcp/out/`. No command exports G-code, sends, prints or uploads.
 `plate_list` names the app's own working G-code file in its temporary folder (`gcode_file`), to read.
@@ -1229,37 +1235,44 @@ the list to the guards.
 early returns before a slice (filament grouping, the dual-nozzle question, the pre-slice guards) record no run,
 so such a plate reports `skipped` without a reason.
 
-**Checks (build 767c4d7616, job 3055).** automation_tests 218 cases, slic3rutils_tests 1905, libslic3r_tests 3922
+**Tests.** Ported: upstream's `RunStatus` cases (16). Not ported: its `test_mcp_tools` cases for these commands,
+which drive the Operations layer through fakes we do not have; ours are the path rules, the name rules, the
+setting rules, the served and absent command names, and the live loop.
+
+**Checks (build 767c4d7616, job 3055; the last commit's build and counts are in the PR).** automation_tests 218 cases, slic3rutils_tests 1905, libslic3r_tests 3922
 (4 expected failures, as on main), fff_print_tests 1616: all pass. Gate: 10 of 10 identical to main's baseline.
 `edge_mcp.py run --check commands --seed-send-preset` on a fresh scratch data folder, private desktop: 38
 asserts and 28 refusals hold, outbound check clean (main process 0 connections), 6 refusals logged.
 
 - Loop: select a system printer, import the Benchy from `resources/handy_models`, select it (outline and
   bracket in the canvas picture), `settings_set layer_height` and read it back, slice (`done`, `ok`), Preview
-  (picture: line-type legend, layer slider, G-code window, sliced Benchy), save, new, open the saved file: the
-  setting is still there.
+  (picture: plate thumbnail, layer slider, G-code window and the line-type legend, which covers most of the
+  sliced model at this window size), save, new, open the saved file: the setting is still there.
 - Outside file: a project outside the data folder is opened, edited and saved with the app's own File > Save:
   the source's hash and time are unchanged, its folder holds nothing new, the copy was written.
 - Fake printer: the seeded printer preset whose host is a reserved test address is selected and a plate sliced:
-  no outbound connection from the main process.
+  no outbound connection from the main process; two "HTTP request to another host" refusals are logged at that
+  moment. In every run that shows the Home tab, one helper process (the system web view) makes a connection of
+  its own at start, as in earlier phases; the main process makes none.
 - GUI against CLI: the saved project sliced by the same build's CLI. 89250 `G1` lines on both sides and no
   differing G-code line; the files differ in the time stamp, the thumbnail block (the CLI ran without
   thumbnails) and five comment lines the CLI adds (`filament cost`, `filament_cost`, `inherits_group`,
-  `time_cost`, `total filament cost`).
+  `time_cost`, `total filament cost`). Why the CLI writes those five and the app does not was not looked into.
 
 **Not kept, or open.**
 
 - One PR, not two: 2.8k lines, under the 3k mark.
 - `.obj` import (see above). No `job_cancel`: a running slice is waited for.
 - Selecting a printer carries the process settings over to the new printer's process (the app's own behaviour),
-  so the process shows as modified afterwards even with `unsaved: discard`.
+  so the process shows as modified afterwards even with `unsaved: discard`; `discard` drops the edits of presets
+  that get replaced, not of a filament that still fits.
+- The dialog-list fix is in `AutomationRuntime.cpp`, a file of the phase 2 PR.
 - After a slice the app may show the Preview by itself; `view_set` is still the way to be sure.
 - Every `project_open` leaves a copy under `<datadir>/mcp/in/`; nothing removes them (a scratch folder).
 - Not driven live: a path on a mapped network drive, the pre-slice dialogs, `unsaved: keep`, filament slots
   above 0, several plates (`plates: "all"`), `superseded`.
-- Seen in the code and left alone, none reachable by these commands: `bed_custom_model` in a 3MF is stripped
-  only for the plain UNC form; the Project tab's description may fetch an image on Mac and Linux; the web view's
-  navigation veto lets `file://host/share` through; "Reload from disk" reads `source.input_file`.
+- Seen in the code and left alone, not reachable by these commands: the web view's navigation veto lets
+  `file://host/share` through; "Reload from disk" reads `source.input_file`.
 - Not ported: upstream's Operations layer but `RunStatus`, preset save / rename / delete, filament slot
   commands, Preferences commands, object and plate settings, export, send.
 - Mac and Linux: not built here (the Mac session builds the stack).

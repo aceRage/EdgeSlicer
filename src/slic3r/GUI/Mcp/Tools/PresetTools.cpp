@@ -182,7 +182,8 @@ void register_preset_tools(CommandCatalog& catalog)
         "Select a printer, process or filament preset by the name preset_list gives, as its selector does. For a "
         "filament, `slot` (from 0, default 0) is the filament slot. The app would ask what to do with unsaved edits of "
         "the preset it leaves; this command never asks: `unsaved` is \"refuse\" (default: fail with code "
-        "unsaved_changes), \"discard\" or \"keep\" (carry the edits over to the new preset, where they stay unsaved). "
+        "unsaved_changes), \"discard\" (edits of a preset that gets replaced are dropped; edits of one that stays, as a filament that still "
+        "fits the new printer, stay) or \"keep\" (carry the edits over to the new preset, where they stay unsaved). "
         "Selecting a printer can change the process and the filaments to ones that fit it, and the app carries the "
         "process settings over to the new printer's process, which then shows as modified: the reply's `selection` "
         "says what is selected and modified afterwards. A printer preset may name a printer's address; agent test mode refuses "
@@ -218,16 +219,17 @@ void register_preset_tools(CommandCatalog& catalog)
                 if (same)
                     return json{{"changed", false}, {"selection", selection_json(bundle)}};
 
-                // A printer change can replace the process and the filaments too, so their edits count.
-                const bool dirty = presets.current_is_dirty() ||
-                                   (kind == Preset::TYPE_PRINTER && (bundle.prints.current_is_dirty() || bundle.filaments.current_is_dirty()));
+                // A printer change can replace the process and the filaments too, and a process change the filament,
+                // so their edits count.
+                const bool dirty = presets.current_is_dirty() || (kind == Preset::TYPE_PRINTER && bundle.prints.current_is_dirty()) ||
+                                   (kind != Preset::TYPE_FILAMENT && bundle.filaments.current_is_dirty());
                 if (dirty && unsaved == "refuse")
                     throw ToolFailure("The presets have unsaved edits. Pass unsaved: \"discard\" to drop them or \"keep\" to carry them over.",
                                       {{"code", "unsaved_changes"}, {"dirty", dirty_json(bundle)}});
                 const bool               keep = unsaved == "keep";
                 const DynamicPrintConfig printer_edits  = keep && kind == Preset::TYPE_PRINTER ? unsaved_edits(bundle.printers) : DynamicPrintConfig();
                 const DynamicPrintConfig process_edits  = keep && kind != Preset::TYPE_FILAMENT ? unsaved_edits(bundle.prints) : DynamicPrintConfig();
-                const DynamicPrintConfig filament_edits = keep && kind != Preset::TYPE_PRINT ? unsaved_edits(bundle.filaments) : DynamicPrintConfig();
+                const DynamicPrintConfig filament_edits = keep ? unsaved_edits(bundle.filaments) : DynamicPrintConfig();
                 auto                     put_back       = [](Preset::Type t, const DynamicPrintConfig& edits) {
                     if (!edits.empty())
                         preset_tab(t).load_config(edits);
@@ -247,6 +249,7 @@ void register_preset_tools(CommandCatalog& catalog)
                 } else if (kind == Preset::TYPE_PRINT) {
                     preset_tab(kind).select_preset(name, false, "", true);
                     put_back(Preset::TYPE_PRINT, process_edits);
+                    put_back(Preset::TYPE_FILAMENT, filament_edits);
                     ui_plater().on_config_change(bundle.full_config());
                 } else {
                     // The steps of Plater::priv::on_select_preset for a filament, with force on the tab.
