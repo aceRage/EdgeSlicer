@@ -124,10 +124,13 @@ std::vector<wxWindow*> popups_of(wxWindow* top);
 
 // What a window is to an agent: "button", "checkbox", "text", ... or "" for plain containers.
 std::string kind_of(wxWindow* w);
-// What it shows as its value. A field that holds a secret (a password style, or named kSecretField) shows none.
+// What it shows as its value. A field that holds a secret (holds_secret()) shows none.
 std::string value_of(wxWindow* w);
 // Whether value_of() withholds the window's text.
 bool holds_secret(wxWindow* w);
+// Whether a text field called `label`, editing the setting `option`, holds a secret by what it is called: a
+// password, an access code, an API key, a token, a serial number.
+bool secret_by_name(const std::string& label, const std::string& option);
 // 1/0 for a control with an on/off state, 2 for a checkbox that shows neither, -1 for one without.
 int checked_of(wxWindow* w);
 std::string label_of(wxWindow* w);

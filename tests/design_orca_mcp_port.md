@@ -1018,8 +1018,10 @@ but no command takes one yet.
 
 **Rules this slice sets:**
 
-- **Secrets:** a text field with the password style, or named `kSecretField`, shows no value; its node says
-  `value withheld`. A web view's address is listed without its query and fragment.
+- **Secrets:** a text field shows no value (its node says `value withheld`) when it has the password style, is
+  named `kSecretField`, or is called a secret: its row label, tooltip or setting key holds password, passcode,
+  access code, API key, token, secret or serial number. Only two fields in the tree use the password style, so the
+  name rule carries most of it; it is a word list, not a guarantee. A web view's address is listed without its query and fragment.
 - **`app_quit` never opens a dialog.** It refuses, with a `code`, when a modal dialog is open (`dialog_open`), a
   gizmo is mid-edit (`gizmo_editing`), a project switch is running (`project_switching`), or the window has unsaved
   changes or more than one open project (`unsaved_changes`) unless the caller passes `discard: true`. Only then it
@@ -1033,8 +1035,8 @@ but no command takes one yet.
 
 **Still open after 3a, for 3b and 3c:**
 
-- The test that drives a real send path through an input command and shows the block holds needs a command that
-  clicks: it lands with 3c.
+- The test that drives a real send path through a command that presses a button and shows the block holds lands
+  with 3b: `dialog_answer` is the first such command.
 - The rule for file dialogs and for anything that could write outside the scratch data folder or the paths the
   caller named lands with 3b (dialog answering). In 3a nothing answers a dialog.
 - Dialogs the system draws (file, message, colour boxes) cannot be read: wx has no windows inside them.
@@ -1042,7 +1044,8 @@ but no command takes one yet.
   applied: the environment variable `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (for example
   `--disable-background-networking --disable-component-update --no-pings`), set by the launcher for the copy only.
   It is not verified to remove the connection.
-- `app_quit` is verified on Windows only.
+- The branch is built and run on Windows only. Not compiled on macOS or Linux: `class_name()`'s demangling branch
+  and `main_menus()`'s menu-bar branch are unbuilt there.
 
 ### 11.5 Decisions added by phase 0
 

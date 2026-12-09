@@ -4,7 +4,15 @@
 
 #include <catch2/catch.hpp>
 
+#include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/Mcp/UiRefs.hpp"
+#include "slic3r/GUI/Mcp/WindowNames.hpp"
+
+#include <wx/app.h>
+#include <wx/frame.h>
+#include <wx/init.h>
+#include <wx/stattext.h>
+#include <wx/textctrl.h>
 
 #include <nlohmann/json.hpp>
 
@@ -132,4 +140,44 @@ TEST_CASE("Mcp: the ref table forgets the oldest refs beyond its cap", "[Mcp]")
     std::string err;
     CHECK(refs.resolve(first, 1, err) == nullptr);
     CHECK(err.find("Unknown ref") != std::string::npos);
+}
+
+TEST_CASE("Mcp: a field is a secret by what it is called", "[Mcp][Edge]")
+{
+    CHECK(secret_by_name("Access code", ""));
+    CHECK(secret_by_name("API Key / Password", ""));
+    CHECK(secret_by_name("", "printhost_apikey"));
+    CHECK(secret_by_name("", "printhost_password"));
+    CHECK(secret_by_name("Bearer token", ""));
+    CHECK(secret_by_name("Serial number", ""));
+    CHECK_FALSE(secret_by_name("Layer height", "layer_height"));
+    CHECK_FALSE(secret_by_name("Host name", "print_host"));
+    CHECK_FALSE(secret_by_name("Printer name", ""));
+}
+
+TEST_CASE("Mcp: a field that holds a secret shows no value", "[Mcp][Edge]")
+{
+    if (wxApp::GetInstance() == nullptr) {
+        wxApp::SetInstance(new wxApp());
+        static wxChar  arg0[] = wxT("slic3rutils_tests");
+        static wxChar* argv[] = {arg0, nullptr};
+        static int     argc   = 1;
+        REQUIRE(wxEntryStart(argc, argv));
+    }
+    auto* frame    = new wxFrame(nullptr, wxID_ANY, "t");
+    auto* plain    = new wxTextCtrl(frame, wxID_ANY, "0.2", wxPoint(200, 0), wxSize(80, 24));
+    auto* password = new wxTextCtrl(frame, wxID_ANY, "hunter2", wxPoint(200, 40), wxSize(80, 24), wxTE_PASSWORD);
+    auto* named    = new wxTextCtrl(frame, wxID_ANY, "abc123", wxPoint(200, 80), wxSize(80, 24), 0, wxDefaultValidator, kSecretField);
+    // A plain field whose row calls it an access code, as the printer dialogs lay theirs out.
+    new wxStaticText(frame, wxID_ANY, "Access code", wxPoint(0, 124), wxSize(150, 20));
+    auto* by_label = new wxTextCtrl(frame, wxID_ANY, "12345678", wxPoint(200, 120), wxSize(80, 24));
+
+    CHECK(value_of(plain) == "0.2");
+    CHECK_FALSE(holds_secret(plain));
+    for (wxTextCtrl* field : {password, named, by_label}) {
+        CHECK(holds_secret(field));
+        CHECK(value_of(field).empty());
+    }
+    CHECK(kind_of(password) == "text");
+    frame->Destroy();
 }

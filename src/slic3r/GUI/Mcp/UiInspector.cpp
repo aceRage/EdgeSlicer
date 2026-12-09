@@ -213,6 +213,10 @@ bool has_page_titles(const wxBookCtrlBase& book)
 
 } // namespace
 
+namespace {
+std::string row_label(wxWindow* w);
+}
+
 std::optional<SelectorChoices> selector_choices(wxWindow* w)
 {
     SelectorChoices out;
@@ -238,6 +242,16 @@ std::optional<SelectorChoices> selector_choices(wxWindow* w)
     return out;
 }
 
+bool secret_by_name(const std::string& label, const std::string& option)
+{
+    const std::string text = inspector_lower(label + " " + option);
+    for (const char* word : {"password", "passcode", "access code", "access_code", "api key", "apikey", "api_key", "token", "secret",
+                             "serial number"})
+        if (text.find(word) != std::string::npos)
+            return true;
+    return false;
+}
+
 bool holds_secret(wxWindow* w)
 {
     if (w == nullptr)
@@ -248,9 +262,14 @@ bool holds_secret(wxWindow* w)
     };
     if (secret(w))
         return true;
-    if (auto* ti = dynamic_cast<::TextInput*>(w); ti != nullptr && ti->GetTextCtrl() != nullptr)
-        return secret(ti->GetTextCtrl());
-    return false;
+    if (auto* ti = dynamic_cast<::TextInput*>(w); ti != nullptr && ti->GetTextCtrl() != nullptr && secret(ti->GetTextCtrl()))
+        return true;
+    // Edge: most of our fields for access codes, API keys and tokens are plain text inputs, so a text field is
+    // also judged by what it is called.
+    if (text_entry(w) == nullptr)
+        return false;
+    wxString tip = w->GetToolTipText().BeforeFirst(wxUniChar(10));
+    return secret_by_name(row_label(w) + " " + into_u8(w->GetLabel()) + " " + into_u8(tip), option_key_of(w));
 }
 
 std::string value_of(wxWindow* w)
