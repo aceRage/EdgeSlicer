@@ -6913,10 +6913,11 @@ void HubServer::handle_hub(tcp::socket& client, Request& r)
     } else if (r.path == "/hub/newlink" && r.method == "POST") {
         // The one route that replaces the phone link. Everything saved from the old one stops
         // working, so the hub page and the tray both ask the person before calling it.
-        new_link();
         // ?forget_known=1: also stop every phone that could reconnect by itself on the LAN (the
         // choice to make when the link is replaced because a phone was lost or given away).
+        // Forgotten first, so no known phone can reconnect between the two steps.
         if (query_param(r.query, "forget_known") == "1") forget_known_devices();
+        new_link();
         respond_json(client, 200, info_json().dump());
     } else if (r.path == "/hub/discover" && r.method == "GET") {
         respond_json(client, 200, discover_json().dump());
@@ -7422,13 +7423,24 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
         if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
         std::string body;
         if (!read_small_body(client, r, body, 16 * 1024)) { respond_json(client, 413, json_error("that is too large for a device")); return; }
+        // The key this (platform, token) row had before, if any: a re-registration with a new key
+        // replaces it, and the old key must then stop qualifying for reconnect too.
+        std::string old_key;
+        try {
+            const json in = json::parse(body);
+            if (in.is_object() && in.contains("platform") && in["platform"].is_string() && in.contains("token") && in["token"].is_string())
+                old_key = AppPush::device_key_for_token(in["platform"].get<std::string>(), in["token"].get<std::string>());
+        } catch (...) {}
         const auto res = AppPush::register_device(body);
         if (res.first == 200) {
             // The phone's public key is also what lets it reconnect on the LAN later without the
             // prompt (docs/hub_lan_discovery.md), even after a new link.
             try {
-                const json in = json::parse(body);
-                remember_known_device(in.value("p256dh", std::string()), in.value("label", std::string()));
+                const json  in    = json::parse(body);
+                const auto  sval  = [&in](const char* k) { return (in.contains(k) && in[k].is_string()) ? in[k].get<std::string>() : std::string(); };
+                const std::string key = sval("p256dh");
+                if (!old_key.empty() && old_key != key) forget_known_device(old_key);
+                remember_known_device(key, sval("label"));
             } catch (...) {}
             write_hub_json();
         }
@@ -7975,20 +7987,23 @@ bool HubServer::start()
         // one and a fresh pair is minted below.
         m_identity = Testing::identity_from_settings(j.dump());
         // LAN discovery: both switches default on; the known phones survive a new link on purpose.
-        {
+        // Its own try: a malformed entry must never stop the token below from loading.
+        try {
             std::lock_guard<std::mutex> plock(m_pair_mutex);
             m_lan_pairing     = j.value("lan_pairing", true);
             m_reconnect_known = j.value("reconnect_known", true);
             if (j.contains("known_devices") && j["known_devices"].is_array()) {
                 m_known_loaded = true;
                 for (const auto& e : j["known_devices"]) {
-                    if (!e.is_object()) continue;
-                    const std::string key = e.value("key", std::string());
-                    if (m_known_devices.remember(key, e.value("label", std::string()), e.value("added", 0LL)))
-                        m_known_devices.touch(key, e.value("seen", 0LL));
+                    try {
+                        if (!e.is_object()) continue;
+                        const std::string key = e.value("key", std::string());
+                        if (m_known_devices.remember(key, e.value("label", std::string()), e.value("added", 0LL)))
+                            m_known_devices.touch(key, e.value("seen", 0LL));
+                    } catch (...) {} // one bad entry is skipped, not the list
                 }
             }
-        }
+        } catch (...) {}
         // A data dir written before this existed gets its version from what it can still see: the
         // links it remembers replacing, plus this one. Only ever a floor, and it only ever grows.
         m_token_version = std::max(1, j.value("token_version", 0));
@@ -8581,16 +8596,18 @@ public:
                              "the old link also stop getting notifications until they are paired again.",
                              "New phone link", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION) != wxYES)
                 return;
-            m_server.new_link();
             // Phones that registered for notifications can reconnect on the LAN by themselves, even
             // with the new link (docs/hub_lan_discovery.md). When the link is replaced because a
-            // phone was lost or given away, that is exactly what must not happen.
+            // phone was lost or given away, that is exactly what must not happen - so this is asked,
+            // and acted on, BEFORE the old link dies: otherwise a known phone could reconnect in the
+            // moment between the new link and the answer.
             if (m_server.known_device_count() > 0 &&
                 wxMessageBox("Should the phones that were already paired be able to reconnect on this network by themselves?\n\n"
-                             "Choose No if you made the new link because a phone was lost, stolen or given away: then every "
+                             "Choose No if you are making the new link because a phone was lost, stolen or given away: then every "
                              "phone has to be paired again (QR code, or a request you allow here).",
                              "New phone link", wxYES_NO | wxYES_DEFAULT | wxICON_QUESTION) == wxNO)
                 m_server.forget_known_devices();
+            m_server.new_link();
             refresh();
             open_page(); // where the new code is
         }, ID_NEWLINK);
@@ -8600,8 +8617,9 @@ public:
 #ifdef __APPLE__
             mac_activate_app();
 #endif
-            if (wxMessageBox("Forget every phone that can reconnect by itself?\n\nThey keep working with the link they have, but if "
-                             "they lose it they have to be paired again (QR code, or a request you allow here).",
+            if (wxMessageBox("Forget every phone that can reconnect by itself?\n\nA phone that still has a working link registers "
+                             "again the next time its app starts. To lock a phone out, also make a new phone link (and answer No "
+                             "to the question about paired phones).",
                              "Phones that reconnect by themselves", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION) == wxYES)
                 m_server.forget_known_devices();
         }, ID_FORGET_KNOWN);

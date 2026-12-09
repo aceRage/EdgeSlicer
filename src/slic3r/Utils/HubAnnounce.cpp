@@ -111,8 +111,9 @@ struct Registration
 void WINAPI on_complete(DWORD status, PVOID context, PVOID instance)
 {
     auto* r = static_cast<Registration*>(context);
-    // The OS hands us a copy of the instance either way; it is ours to free.
-    if (instance && api().free_instance) api().free_instance(instance);
+    // The OS documents handing us a copy of the instance, ours to free. Never free our own
+    // constructed one here, should it ever pass that pointer back: stop() frees that one.
+    if (instance && api().free_instance && !(r && instance == r->instance)) api().free_instance(instance);
     if (!r) return;
     if (r->deregistering.load()) {
         if (r->dereg_done) ::SetEvent(r->dereg_done);
