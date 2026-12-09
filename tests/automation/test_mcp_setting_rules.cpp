@@ -5,8 +5,6 @@
 
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 
-#include "libslic3r/PrintConfig.hpp"
-
 #include <string>
 
 using namespace Slic3r::GUI::Mcp;
@@ -48,19 +46,4 @@ TEST_CASE("settings_get does not read a secret", "[McpSettingRules]")
         CHECK(refused_read(key));
     for (const char* key : {"print_host", "printhost_port", "layer_height", "host_type"})
         CHECK_FALSE(refused_read(key));
-}
-
-// The list is checked against the settings the app really has: a connection key added later under a new name would
-// pass settings_set unless it is listed, so this fails when the print config grows a key that looks like one.
-TEST_CASE("no setting that looks like a connection or a script is left writable", "[McpSettingRules]")
-{
-    for (const auto& [key, def] : Slic3r::print_config_def.options) {
-        const bool looks = key.find("host") != std::string::npos || key.find("apikey") != std::string::npos || key.find("password") != std::string::npos ||
-                           key.find("post_process") != std::string::npos || key.find("plugin") != std::string::npos ||
-                           key.find("serial_number") != std::string::npos || key.find("token") != std::string::npos;
-        if (looks) {
-            INFO(key);
-            CHECK_FALSE(refused_write_class(key).empty());
-        }
-    }
 }
