@@ -182,6 +182,9 @@ struct BakeJob
     // The volume's field as it was last baked (its record and parameters), for a legacy record
     // without BakeRecord::baked: the last bake is made again from it to find the touch-ups.
     std::shared_ptr<const AirbrushField>    committed;
+    // The field carries strokes made since the last bake: where they changed the spray it goes on
+    // top of touch-ups (TouchUps::new_spray_wins). False for a parameter-only re-bake.
+    bool                                    new_strokes = true;
 };
 
 struct BakeJobResult
@@ -194,6 +197,9 @@ struct BakeJobResult
     TriangleSelector::TriangleSplittingData painting;
     AirbrushBakeStats                       stats;
     double                                  bake_ms = 0.;
+    // The baked paint still carries touch-ups made with other tools on the airbrushed triangles
+    // (the panel's "Reset to spray"), worked out on the worker.
+    bool                                    has_touchups = false;
 };
 
 // Runs on any thread; touches nothing but its argument.

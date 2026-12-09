@@ -152,13 +152,17 @@ struct AirbrushBakeStats
 //   * a leaf the new spray does not decide (background) keeps the touch-up;
 //   * a leaf the new spray decides the same way as the last bake keeps the touch-up (the spray did
 //     not change there, the touch-up is newer);
-//   * a leaf the new spray decides differently from the last bake takes the new spray (it is newer
-//     than the touch-up: spraying over a filled area paints on top of the fill).
+//   * with `new_spray_wins` (the field carries strokes made since the last bake), a leaf the new
+//     spray decides differently from the last bake takes the new spray (it is newer than the
+//     touch-up: spraying over a filled area paints on top of the fill). Without it - a re-bake
+//     for a parameter change (grain, seed), a scale or a mesh edit - touch-ups always win, so
+//     re-dithering never lands specks on them.
 // Triangles where `before` and `after` agree bit for bit are baked exactly as without touch-ups.
 struct TouchUps
 {
     const TriangleSelector::TriangleSplittingData *before = nullptr;
     const TriangleSelector::TriangleSplittingData *after  = nullptr;
+    bool                                           new_spray_wins = false;
 };
 
 struct AirbrushBakeResult
@@ -221,7 +225,8 @@ enum class OnForeignPaintEdit {
 // False (and nothing changed) when the volume has no field, the bake failed, or the paint was edited
 // elsewhere and `on_edit` is Refuse.
 bool airbrush_bake_volume(ModelVolume &volume, const AirbrushBakeParams &params, const LadderLookup &ladder = {},
-                          AirbrushBakeStats *stats = nullptr, OnForeignPaintEdit on_edit = OnForeignPaintEdit::Keep);
+                          AirbrushBakeStats *stats = nullptr, OnForeignPaintEdit on_edit = OnForeignPaintEdit::Keep,
+                          bool new_spray_wins = false);
 
 // Is the volume's painting still the one the field's last bake produced (D16)? False when someone
 // edited the paint without the airbrush, or the field was never baked.

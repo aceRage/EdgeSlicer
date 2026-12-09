@@ -995,6 +995,9 @@ void GLGizmoMmuSegmentation::airbrush_start_bake()
         job.current          = mv->mmu_segmentation_facets.get_data();
         // The field as last baked: for a legacy record it finds the touch-ups to keep.
         job.committed        = mv->airbrush_field;
+        // Strokes since the last bake go on top of touch-ups where they change the spray; a
+        // parameter-only re-bake (grain, seed, nozzle) never lands specks on them.
+        job.new_strokes      = !p.pending.empty();
         Airbrush::AirbrushBakeParams params;
         if (!Airbrush::AirbrushBakeParams::from_string(p.field->bake_params(), params))
             params = part_params(ab.brush, *mv, airbrush_printer_nozzle());
@@ -1079,6 +1082,8 @@ void GLGizmoMmuSegmentation::airbrush_poll_bake(bool wait)
             Plater::TakeSnapshot snapshot(wxGetApp().plater(), into_u8(_L("Airbrush")), UndoRedo::SnapshotType::GizmoAction);
             Airbrush::commit_bake(*mv, out.result);
         }
+        // The panel's "Reset to spray" reads this instead of diffing the paint on the UI thread.
+        ab.touchups.insert_or_assign(mv->id().id, std::make_pair(mv->mmu_segmentation_facets.timestamp(), out.result.has_touchups));
         ModelObject *sel_mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
         if (sel_mo == mo && idx < int(m_triangle_selectors.size())) {
             if (out.selector) {
@@ -1916,8 +1921,8 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
             airbrush_schedule(1);
         }
         if (ImGui::IsItemHovered())
-            m_imgui->tooltip(_L("Bake the spray again. Edits made with other tools on the airbrushed areas are replaced by the "
-                                "spray; edits elsewhere stay."),
+            m_imgui->tooltip(_L("Bake the spray again. Edits made with other tools where the spray reaches are replaced; "
+                                "edits elsewhere stay."),
                              max_tooltip_width);
         ImGui::SameLine();
         if (m_imgui->button(_L("Discard spray"))) {
@@ -1956,9 +1961,9 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
                 airbrush_schedule(1);
             }
             if (ImGui::IsItemHovered())
-                m_imgui->tooltip(_L("Edits made with other tools (fill, brush, eraser...) on the airbrushed areas are kept when the "
-                                    "spray is baked, and new spray goes on top of them. This bakes the spray again and replaces "
-                                    "those edits on the airbrushed areas; edits elsewhere stay."),
+                m_imgui->tooltip(_L("Edits made with other tools (fill, brush, eraser...) where the spray reaches are kept when the "
+                                    "spray is baked; only new spray strokes go on top of them. This bakes the spray again and "
+                                    "replaces those edits; edits elsewhere stay."),
                                  max_tooltip_width);
         }
     }

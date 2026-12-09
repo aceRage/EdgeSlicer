@@ -365,7 +365,7 @@ BakeJobResult run_bake_job(const BakeJob &job)
             r.status = BakeJobResult::Status::ForeignEdit;
             return r;
         }
-        touchups = TouchUps{ &before, &job.current };
+        touchups = TouchUps{ &before, &job.current, job.new_strokes };
     }
     AirbrushBakeResult b = airbrush_bake(its, *f, job.current, job.params, job.ladder, touchups);
     if (!b.ok) {
@@ -375,6 +375,10 @@ BakeJobResult run_bake_job(const BakeJob &job)
     f->record() = std::move(b.record);
     f->set_bake_params(job.params.to_string());
     f->set_anchor(its);
+    if (b.stats.triangles_touched_up > 0) {
+        TriangleSelector::TriangleSplittingData ref;
+        r.has_touchups = airbrush_previous_bake(*f, its.indices.size(), b.painting, ref) && airbrush_paintings_differ(ref, b.painting);
+    }
     r.field    = std::move(f);
     r.painting = std::move(b.painting);
     r.stats    = b.stats;

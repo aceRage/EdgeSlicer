@@ -713,7 +713,7 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
     record.baked_known = true;
     std::vector<int> states;
     std::vector<int> pure, merged;
-    std::vector<ImageFillLeaf> edit_leaves;
+    std::vector<ImageFillLeaf> edit_leaves, anc_leaves;
     for (size_t f = 0; f < n; ++f) {
         TriEval &te    = tri[f];
         if (!edited.empty() && edited[f]) {
@@ -743,16 +743,23 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
             }
             edit_leaves.clear();
             image_fill_subdivide(a, b, c, d, edit_leaves);
-            const float g = flat[f] ? gtop.grain_mm : gwall.grain_mm;
+            // The airbrush decides on the bake's own leaves (depth[f]); a finer leaf takes the
+            // decision of the bake leaf it lies in (leaves come depth-first, so that is index >>
+            // 2 * (d - depth[f])), exactly as the plain bake would have painted it.
+            anc_leaves.clear();
+            image_fill_subdivide(a, b, c, depth[f], anc_leaves);
+            const int   shift = 2 * (d - depth[f]);
+            const float g     = flat[f] ? gtop.grain_mm : gwall.grain_mm;
             pure.assign(edit_leaves.size(), 0);
             merged.assign(edit_leaves.size(), 0);
             bool sprayed = false, spray_same = true;
             for (size_t l = 0; l < edit_leaves.size(); ++l) {
                 const Vec3f p   = edit_leaves[l].centroid();
-                const Vec2d q   = project_for_class(p.cast<double>() - field.origin(), cls[f]);
+                const Vec3f pa  = anc_leaves[l >> shift].centroid();
+                const Vec2d q   = project_for_class(pa.cast<double>() - field.origin(), cls[f]);
                 const auto  ci  = cells.find(GrainKey{ cls[f], int(flat[f]), int64_t(std::floor(q.x() / g)), int64_t(std::floor(q.y() / g)) });
                 const int   sp  = ci != cells.end() && ci->second.outcome > 0 ? ci->second.outcome : 0;
-                const int   nw  = sp > 0 ? sp : existing.at(f, p);
+                const int   nw  = sp > 0 ? sp : existing.at(f, pa);
                 const int   was = before_q->at(size_t(edited_local[f]), p);
                 const int   now = after_q->at(size_t(edited_local[f]), p);
                 pure[l]         = nw;
@@ -769,7 +776,7 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
                 spray_same &= nw == was;
                 if (now == was)
                     merged[l] = nw;
-                else if (sp > 0 && nw != was)
+                else if (touchups.new_spray_wins && sp > 0 && nw != was)
                     merged[l] = nw;
                 else {
                     merged[l] = now;
@@ -777,7 +784,8 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
                 }
             }
             auto it_before = before_ranges.find(int(f));
-            if (sprayed) {
+            const bool claim = sprayed || te.touched;
+            if (claim) {
                 record.owned.push_back(int(f));
                 if (auto it = base_ranges.find(int(f)); it != base_ranges.end())
                     append_subtree(record.under, int(f), base, it->second);
@@ -787,16 +795,16 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
                 // and so does the reference.
                 if (it_after != after_ranges->end())
                     append_subtree(out, int(f), *touchups.after, it_after->second);
-                if (sprayed && it_before != before_ranges.end())
+                if (claim && it_before != before_ranges.end())
                     append_subtree(record.baked, int(f), *touchups.before, it_before->second);
-                else if (sprayed) {
+                else if (claim) {
                     record.baked.triangles_to_split.emplace_back(int(f), int(record.baked.bitstream.size()));
                     encode_collapsed(record.baked.bitstream, d, pure.data(), pure.size());
                 }
             } else {
                 out.triangles_to_split.emplace_back(int(f), int(out.bitstream.size()));
                 encode_collapsed(out.bitstream, d, merged.data(), merged.size());
-                if (sprayed) {
+                if (claim) {
                     record.baked.triangles_to_split.emplace_back(int(f), int(record.baked.bitstream.size()));
                     encode_collapsed(record.baked.bitstream, d, pure.data(), pure.size());
                 }
@@ -836,23 +844,35 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
             encode_collapsed(out.bitstream, te.depth, states.data(), states.size());
             record.baked.triangles_to_split.emplace_back(int(f), int(record.baked.bitstream.size()));
             record.baked.bitstream.insert(record.baked.bitstream.end(), out.bitstream.begin() + start, out.bitstream.end());
+        } else if (te.touched) {
+            // The field reaches this facet but decided no speck on it: its paint stays bit for bit,
+            // and the record covers it too, so a touch-up made here later is told from the paint
+            // under the spray (and a re-dither never lands specks on it).
+            record.owned.push_back(int(f));
+            if (it != base_ranges.end()) {
+                append_subtree(record.under, int(f), base, it->second);
+                append_subtree(record.baked, int(f), base, it->second);
+                append_subtree(out, int(f), base, it->second);
+            }
         } else if (it != base_ranges.end())
             append_subtree(out, int(f), base, it->second);
         te.leaves.clear();
         te.leaves.shrink_to_fit();
     }
     // A facet whose whole leaf array collapsed to state 0 is unpainted: serialize() would omit it.
-    {
+    auto prune = [](TriangleSelector::TriangleSplittingData &data) {
         TriangleSelector::TriangleSplittingData pruned;
-        const auto                              ranges = subtree_ranges(out);
+        const auto                              ranges = subtree_ranges(data);
         for (const auto &[t, r] : ranges) {
-            const bool single_zero_leaf = r.second - r.first == 4 && !out.bitstream[r.first] && !out.bitstream[r.first + 1] &&
-                                          !out.bitstream[r.first + 2] && !out.bitstream[r.first + 3];
+            const bool single_zero_leaf = r.second - r.first == 4 && !data.bitstream[r.first] && !data.bitstream[r.first + 1] &&
+                                          !data.bitstream[r.first + 2] && !data.bitstream[r.first + 3];
             if (!single_zero_leaf)
-                append_subtree(pruned, t, out, r);
+                append_subtree(pruned, t, data, r);
         }
-        out = std::move(pruned);
-    }
+        data = std::move(pruned);
+    };
+    prune(out);
+    prune(record.baked);
     finish_used_states(out);
     finish_used_states(record.under);
     finish_used_states(record.baked);
@@ -958,7 +978,7 @@ bool carry_touchups(const AirbrushField &field, const indexed_triangle_set &old_
 } // namespace
 
 bool airbrush_bake_volume(ModelVolume &volume, const AirbrushBakeParams &params, const LadderLookup &ladder, AirbrushBakeStats *stats,
-                          OnForeignPaintEdit on_edit)
+                          OnForeignPaintEdit on_edit, bool new_spray_wins)
 {
     if (!volume.airbrush_field)
         return false;
@@ -971,7 +991,7 @@ bool airbrush_bake_volume(ModelVolume &volume, const AirbrushBakeParams &params,
     TouchUps                                touchups;
     if (on_edit == OnForeignPaintEdit::Keep && rec.valid()) {
         if (airbrush_touchup_reference(volume.mesh().its, *volume.airbrush_field, current, ladder, before))
-            touchups = TouchUps{ &before, &current };
+            touchups = TouchUps{ &before, &current, new_spray_wins };
         else if (!in_sync)
             return false;   // edits that cannot be told from the spray are never replaced silently
     }

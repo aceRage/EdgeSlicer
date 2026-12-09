@@ -273,7 +273,8 @@ TEST_CASE("Airbrush touch-ups: other tools' edits survive the next bake", "[Airb
     {
         // Filament 3 over the filled facet: the spray changes there, so it paints on the fill.
         spray(vol, 1, 10.3f, 10.6f, 1.5f, 1.f);
-        REQUIRE(airbrush_bake_volume(vol, bp));
+        // (a bake that carries new strokes, as the gizmo's job after a stroke)
+        REQUIRE(airbrush_bake_volume(vol, bp, {}, nullptr, OnForeignPaintEdit::Keep, true));
         const auto now = vol.mmu_segmentation_facets.get_data();
         CHECK(area_of(vol, now, 3, filled) > 0.);
         // ... and the remote fill, which the new spray did not reach, is untouched.
@@ -421,6 +422,104 @@ TEST_CASE("Airbrush touch-ups: blob, undo archive and remap", "[Airbrush][Airbru
     }
 }
 
+// A brush stroke of the plain painting tool: a circle of `radius` at (x, y) on the top.
+void brush(ModelVolume &vol, float x, float y, float radius, EnforcerBlockerType state)
+{
+    TriangleSelector sel(vol.mesh());
+    sel.deserialize(vol.mmu_segmentation_facets.get_data(), true);
+    const Vec3f c = top_point(vol.mesh().its, x, y);
+    const int   f = top_facet(vol.mesh().its, x, y);
+    REQUIRE(f >= 0);
+    sel.select_patch(f,
+                     TriangleSelector::SinglePointCursor::cursor_factory(c, c + Vec3f(0.f, 0.f, 100.f), radius,
+                                                                         TriangleSelector::CursorType::CIRCLE, Transform3d::Identity(),
+                                                                         TriangleSelector::ClippingPlane()),
+                     state, Transform3d::Identity(), true);
+    vol.mmu_segmentation_facets.set(sel);
+}
+
+TEST_CASE("Airbrush touch-ups: speckled spray, fine brush touch-ups, re-bakes without new strokes", "[Airbrush][AirbrushTouchups]")
+{
+    TuPart       part;
+    ModelVolume &vol = *part.vol;
+    auto         bp  = tu_params();
+    // Specks, not a solid tone: decisions vary cell by cell.
+    spray(vol, 0, 10.f, 10.f, 5.f, 0.3f);
+    REQUIRE(airbrush_bake_volume(vol, bp));
+    REQUIRE(total_area_of(vol, 2) > 0.);
+    // An airbrushed facet of the top near the middle (specks: not every facet carries one).
+    int filled = -1;
+    {
+        const Vec3f p  = top_point(part.its(), 10.3f, 10.6f);
+        float       bd = std::numeric_limits<float>::max();
+        for (int t : vol.airbrush_field->record().owned) {
+            const auto &its = part.its();
+            const Vec3f c   = (its.vertices[its.indices[t][0]] + its.vertices[its.indices[t][1]] + its.vertices[its.indices[t][2]]) / 3.f;
+            if (std::abs(c.z() - p.z()) < 1e-3f && (c - p).squaredNorm() < bd) {
+                bd     = (c - p).squaredNorm();
+                filled = t;
+            }
+        }
+    }
+    REQUIRE(filled >= 0);
+    // A bucket fill of one facet and a small brush dab, finer than the bake's leaves, elsewhere.
+    fill_facets(vol, { filled }, EnforcerBlockerType::Extruder5);
+    brush(vol, 8.4f, 9.3f, 0.3f, EnforcerBlockerType::Extruder4);
+    const double brushed = total_area_of(vol, 4);
+    REQUIRE(brushed > 0.);
+    const auto edited = vol.mmu_segmentation_facets.get_data();
+
+    SECTION("the same field bakes back exactly the edited paint")
+    {
+        AirbrushBakeStats st;
+        REQUIRE(airbrush_bake_volume(vol, bp, {}, &st, OnForeignPaintEdit::Keep, true));
+        CHECK(st.triangles_touched_up >= 2);
+        CHECK(vol.mmu_segmentation_facets.get_data() == edited);
+        CHECK(airbrush_has_touchups(vol));
+    }
+    SECTION("a parameter-only re-bake (new seed) re-dithers the spray but never over the touch-ups")
+    {
+        bp.seed = 12345;
+        REQUIRE(airbrush_bake_volume(vol, bp));
+        CHECK(fully(vol, 5, filled));
+        CHECK_THAT(total_area_of(vol, 4), WithinAbs(brushed, 1e-6));
+    }
+    SECTION("scale keeps them")
+    {
+        vol.scale_geometry_after_creation(Vec3f(1.5f, 1.5f, 1.5f));
+        REQUIRE(vol.airbrush_field);
+        CHECK(fully(vol, 5, filled));
+        CHECK_THAT(total_area_of(vol, 4), WithinAbs(brushed * 1.5 * 1.5, 1e-4));
+    }
+    SECTION("a different mesh (remesh / repair) carries them over")
+    {
+        const indexed_triangle_set old_its   = vol.mesh().its;
+        const auto                 old_paint = vol.mmu_segmentation_facets.get_data();
+        const Vec3f                probe     = (old_its.vertices[old_its.indices[filled][0]] + old_its.vertices[old_its.indices[filled][1]] +
+                                   old_its.vertices[old_its.indices[filled][2]]) / 3.f;
+        // The same box, triangulated twice as fine, in the same place.
+        indexed_triangle_set fine = tu_box(20, 20, 10, 0.5);
+        const Vec3d          off  = bounding_box(old_its).min - bounding_box(fine).min;
+        for (auto &v : fine.vertices)
+            v += off.cast<float>();
+        vol.set_mesh(TriangleMesh(fine));
+        vol.mmu_segmentation_facets.reset();
+        REQUIRE(airbrush_after_mesh_replaced(vol, old_its, old_paint));
+        int   nf = -1;
+        float bd = std::numeric_limits<float>::max();
+        for (size_t f = 0; f < fine.indices.size(); ++f) {
+            const Vec3f c = (fine.vertices[fine.indices[f][0]] + fine.vertices[fine.indices[f][1]] + fine.vertices[fine.indices[f][2]]) / 3.f;
+            if ((c - probe).squaredNorm() < bd) {
+                bd = (c - probe).squaredNorm();
+                nf = int(f);
+            }
+        }
+        REQUIRE(nf >= 0);
+        CHECK(area_of(vol, vol.mmu_segmentation_facets.get_data(), 5, nf) > 0.9 * facet_area(fine, nf));
+        CHECK(total_area_of(vol, 4) > 0.5 * brushed);
+    }
+}
+
 TEST_CASE("Airbrush touch-ups: airbrush -> other tool -> airbrush, five times", "[Airbrush][AirbrushTouchups]")
 {
     TuPart       part;
@@ -470,7 +569,11 @@ TEST_CASE("Airbrush touch-ups: bake timings with and without touch-ups", "[Airbr
     fill_facets(vol, fills, EnforcerBlockerType::Extruder5);
     AirbrushBakeStats st;
     const double kept = time_ms([&] { REQUIRE(airbrush_bake_volume(vol, bp, {}, &st)); });
-    std::cout << "AirbrushTouchupBench: " << part.its().indices.size() << " facets; first bake " << first << " ms, re-bake " << again
-              << " ms, re-bake keeping " << st.triangles_touched_up << " touched-up triangles " << kept << " ms" << std::endl;
+    const BakeRecord &rec = vol.airbrush_field->record();
+    std::cout << "AirbrushTouchupBench: " << part.its().indices.size() << " facets, " << rec.owned.size() << " airbrushed; first bake " << first
+              << " ms, re-bake " << again << " ms, re-bake keeping " << st.triangles_touched_up << " touched-up triangles " << kept
+              << " ms; blob " << vol.airbrush_field->to_blob().size() << " bytes (under " << rec.under.bitstream.size() / 8 << ", baked "
+              << rec.baked.bitstream.size() / 8 << "), paint " << vol.mmu_segmentation_facets.get_data().bitstream.size() / 8 << " bytes"
+              << std::endl;
     CHECK(st.triangles_touched_up > 0);
 }
