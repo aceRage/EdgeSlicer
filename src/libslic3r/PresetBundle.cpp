@@ -2269,6 +2269,43 @@ bool PresetBundle::generic_filament_matches(const Preset &generic, const Preset 
            type == first_string_value(specific, "filament_type");
 }
 
+PresetBundle::FilamentAliasRank PresetBundle::filament_alias_rank(const PresetCollection &filaments, const Preset &candidate,
+                                                                 const std::string &alias)
+{
+    if (alias.empty() || candidate.is_default || candidate.is_external)
+        return FilamentAliasRank::None;
+    if (candidate.alias == alias) {
+        if (is_generic_library_filament(candidate))
+            return FilamentAliasRank::Generic;
+        return candidate.is_system ? FilamentAliasRank::PrinterSpecific : FilamentAliasRank::UserDerived;
+    }
+    // User presets carry no alias of their own ("Just system presets have aliases"): take their parent's.
+    if (candidate.alias.empty() && !candidate.is_system) {
+        const auto *inherits = dynamic_cast<const ConfigOptionString *>(candidate.config.option("inherits"));
+        if (inherits != nullptr && !inherits->value.empty()) {
+            const Preset *parent = const_cast<PresetCollection &>(filaments).find_preset(inherits->value, false, true);
+            if (parent != nullptr && parent->alias == alias)
+                return FilamentAliasRank::UserDerived;
+        }
+    }
+    return FilamentAliasRank::None;
+}
+
+std::vector<PresetBundle::FilamentGenericFallback> PresetBundle::filament_generic_fallbacks(const std::vector<std::string> &before) const
+{
+    std::vector<FilamentGenericFallback> out;
+    auto &collection = const_cast<PresetCollection &>(filaments);
+    for (size_t i = 0; i < std::min(before.size(), filament_presets.size()); ++i) {
+        if (before[i] == filament_presets[i])
+            continue;
+        const Preset *from = collection.find_preset(before[i], false, true);
+        const Preset *to   = collection.find_preset(filament_presets[i], false, true);
+        if (from != nullptr && to != nullptr && !is_generic_library_filament(*from) && is_generic_library_filament(*to))
+            out.push_back({ i, before[i], filament_presets[i] });
+    }
+    return out;
+}
+
 std::set<std::string> PresetBundle::shadowed_generic_filaments(const std::vector<unsigned int> &filament_ids) const
 {
     std::set<std::string> out;
@@ -7789,19 +7826,37 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
         std::string  m_remembered_name;
     };
 
+    // Owner report 2026-12-09 (H3C -> U1 with Panchroma PLA landing on "@System"): an alias match no longer
+    // takes the first preset of that alias by name. The printer's own system preset wins outright; a user
+    // preset of the same filament comes next and the generic library "@System" last (filament_alias_rank).
+    // first_compatible_idx() stops only at max(), so the lower two keep looking for a better one.
+    auto alias_match_quality = [this](const Preset &preset, const std::string &alias) -> int {
+        switch (PresetBundle::filament_alias_rank(this->filaments, preset, alias)) {
+        case FilamentAliasRank::PrinterSpecific: return std::numeric_limits<int>::max();
+        case FilamentAliasRank::UserDerived:     return std::numeric_limits<int>::max() - 2;
+        case FilamentAliasRank::Generic:         return std::numeric_limits<int>::max() - 3;
+        default:                                 return 0;
+        }
+    };
+    using AliasMatchQuality = decltype(alias_match_quality);
+
     // Matching by the layer height in addition.
     class PreferedFilamentProfileMatch : public PreferedProfileMatch
     {
     public:
-        PreferedFilamentProfileMatch(const Preset *preset, const std::string &prefered_name) :
-            PreferedProfileMatch(preset ? preset->alias : std::string(), prefered_name),
-            m_prefered_filament_type(preset ? preset->config.opt_string("filament_type", 0) : std::string()) {}
+        PreferedFilamentProfileMatch(const Preset *preset, const std::string &prefered_name, const AliasMatchQuality &alias_quality) :
+            PreferedProfileMatch(std::string(), prefered_name),
+            m_prefered_alias(preset ? preset->alias : std::string()),
+            m_prefered_filament_type(preset ? preset->config.opt_string("filament_type", 0) : std::string()),
+            m_alias_quality(alias_quality) {}
 
         int operator()(const Preset &preset) const
         {
             // Don't match any properties of the "-- default --" profile or the external profiles when switching printer profile.
             if (preset.is_default || preset.is_external)
                 return 0;
+            if (const int alias_quality = m_alias_quality(preset, m_prefered_alias); alias_quality > 0)
+                return alias_quality;
             int match_quality = PreferedProfileMatch::operator()(preset);
             if (match_quality < std::numeric_limits<int>::max()) {
                 match_quality += 1;
@@ -7812,17 +7867,20 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
         }
 
     private:
-        const std::string m_prefered_filament_type;
+        const std::string        m_prefered_alias;
+        const std::string        m_prefered_filament_type;
+        const AliasMatchQuality &m_alias_quality;
     };
 
     // Matching by the layer height in addition.
     class PreferedFilamentsProfileMatch
     {
     public:
-        PreferedFilamentsProfileMatch(const Preset *preset, const std::vector<std::string> &prefered_names) :
+        PreferedFilamentsProfileMatch(const Preset *preset, const std::vector<std::string> &prefered_names, const AliasMatchQuality &alias_quality) :
             m_prefered_alias(preset ? preset->alias : std::string()),
             m_prefered_filament_type(preset ? preset->config.opt_string("filament_type", 0) : std::string("PLA")), // BBS: default choose PLA
-            m_prefered_names(prefered_names)
+            m_prefered_names(prefered_names),
+            m_alias_quality(alias_quality)
             {}
 
         int operator()(const Preset &preset) const
@@ -7830,9 +7888,9 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
             // Don't match any properties of the "-- default --" profile or the external profiles when switching printer profile.
             if (preset.is_default || preset.is_external)
                 return 0;
-            if (! m_prefered_alias.empty() && m_prefered_alias == preset.alias)
-                // Matching an alias, always take this preset with priority.
-                return std::numeric_limits<int>::max();
+            // Matching an alias takes this preset with priority (the printer's own first, see alias_match_quality).
+            if (const int alias_quality = m_alias_quality(preset, m_prefered_alias); alias_quality > 0)
+                return alias_quality;
             int match_quality = (std::find(m_prefered_names.begin(), m_prefered_names.end(), preset.name) != m_prefered_names.end()) + 1;
             if (! m_prefered_filament_type.empty() && m_prefered_filament_type == preset.config.opt_string("filament_type", 0))
                 match_quality *= 10;
@@ -7843,6 +7901,7 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
         const std::string               m_prefered_alias;
         const std::string               m_prefered_filament_type;
         const std::vector<std::string> &m_prefered_names;
+        const AliasMatchQuality        &m_alias_quality;
     };
 
     BOOST_LOG_TRIVIAL(info) << boost::format("update_compatibility for all presets enter");
@@ -7881,7 +7940,7 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
 
         // First select a first compatible profile for the preset editor.
         this->filaments.update_compatible(printer_preset_with_vendor_profile, &print_preset_with_vendor_profile, select_other_filament_if_incompatible,
-            PreferedFilamentsProfileMatch(this->filaments.get_selected_idx() == size_t(-1) ? nullptr : filament_match_source(&this->filaments.get_edited_preset()), prefered_filament_profiles));
+            PreferedFilamentsProfileMatch(this->filaments.get_selected_idx() == size_t(-1) ? nullptr : filament_match_source(&this->filaments.get_edited_preset()), prefered_filament_profiles, alias_match_quality));
         if (select_other_filament_if_incompatible != PresetSelectCompatibleType::Never) {
             // Verify validity of the current filament presets.
             const std::string prefered_filament_profile = prefered_filament_profiles.empty() ? std::string() : prefered_filament_profiles.front();
@@ -7897,7 +7956,7 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
                         // Pick a compatible profile. If there are prefered_filament_profiles, use them.
                         filament_name = this->filaments.first_compatible(
                             PreferedFilamentProfileMatch(filament_match_source(preset),
-                                (idx < prefered_filament_profiles.size()) ? prefered_filament_profiles[idx] : prefered_filament_profile)).name;
+                                (idx < prefered_filament_profiles.size()) ? prefered_filament_profiles[idx] : prefered_filament_profile, alias_match_quality)).name;
                 }
             }
         }
