@@ -16,6 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <clocale>
 #include <cstddef>
 #include <set>
 #include <string>
@@ -157,6 +158,19 @@ TEST_CASE("Mcp: a field is a secret by what it is called", "[Mcp][Edge]")
 
 TEST_CASE("Mcp: a field that holds a secret shows no value", "[Mcp][Edge]")
 {
+    // Starting wx sets the process locale from the environment (on macOS LC_CTYPE becomes UTF-8, where
+    // std::isalnum(0xC3) is true), which changes what the cases after this one see. The locale this case found
+    // is put back when it ends, however it ends.
+    struct LocaleGuard
+    {
+        std::string saved;
+        LocaleGuard()
+        {
+            const char* now = std::setlocale(LC_ALL, nullptr);
+            saved           = now != nullptr ? now : "C";
+        }
+        ~LocaleGuard() { std::setlocale(LC_ALL, saved.c_str()); }
+    } locale_guard;
     if (wxApp::GetInstance() == nullptr) {
         wxApp::SetInstance(new wxApp());
         static wxChar  arg0[] = wxT("slic3rutils_tests");
