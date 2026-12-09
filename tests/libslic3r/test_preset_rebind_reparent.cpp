@@ -329,6 +329,52 @@ TEST_CASE("Re-parenting keeps the resolved config identical", "[Preset][PresetRe
     CHECK(listed_on(*reloaded, POKE_12, U1));
 }
 
+TEST_CASE("A parent that already fits still offers candidates, minus the parent itself", "[Preset][PresetRebind]")
+{
+    ScopedTemporaryDir temp;
+    write_user_process(temp.root, "OnU1", R"("inherits":")" + U1_FINE + R"(","wall_loops":"6","sparse_infill_density":"33%")");
+    write_user_process(temp.root, "OnX1C", R"("inherits":")" + X1C_FINE + R"(","wall_loops":"5")");
+    auto prints = make_prints(temp.root);
+    TestPrinter u1(U1), x1c(X1C);
+    const Preset *on_u1  = prints->find_preset("OnU1", false);
+    const Preset *on_x1c = prints->find_preset("OnX1C", false);
+    REQUIRE(on_u1 != nullptr);
+    REQUIRE(on_x1c != nullptr);
+
+    // The parent fits the printer: not a misfit, yet the other U1 processes are offered, never the parent.
+    CHECK_FALSE(prints->parent_misfits_printer(*on_u1, u1.with_vendor()));
+    const auto candidates = prints->reparent_candidates(*on_u1, u1.with_vendor());
+    REQUIRE(candidates.size() == 3);
+    CHECK(candidates[0]->name == U1_DETAIL); // same 0.12 layer height first
+    CHECK(candidates[1]->name == U1_OPTIMAL);
+    CHECK(candidates[2]->name == U1_STD);
+    for (const Preset *c : candidates)
+        CHECK(c->name != U1_FINE);
+
+    // The only system process the X1C accepts is its own parent: nothing to offer.
+    CHECK(prints->reparent_candidates(*on_x1c, x1c.with_vendor()).empty());
+
+    // Round trip: switching a fitting parent keeps the resolved config identical, on disk and reloaded.
+    const DynamicPrintConfig before = on_u1->config;
+    REQUIRE(before.opt_int("wall_loops") == 6);
+    prints->select_preset_by_name("OnU1", true);
+    prints->save_current_preset("OnU1", false, false, nullptr, nullptr, ProjectPresetPrinters::Keep, U1, U1_DETAIL);
+    CHECK(prints->find_preset("OnU1", false)->inherits() == U1_DETAIL);
+    CHECK(value_differences(before, prints->find_preset("OnU1", false)->config).empty());
+    CHECK(read_json(temp.root / PRESET_PRINT_NAME / "OnU1.json")["inherits"] == U1_DETAIL);
+
+    auto reloaded = make_prints(temp.root);
+    const Preset *r = reloaded->find_preset("OnU1", false);
+    REQUIRE(r != nullptr);
+    CHECK(r->inherits() == U1_DETAIL);
+    CHECK(value_differences(before, r->config).empty());
+    // Now the old parent is a candidate and the new one is not.
+    const auto after = reloaded->reparent_candidates(*r, u1.with_vendor());
+    CHECK(after.size() == 3);
+    for (const Preset *c : after)
+        CHECK(c->name != U1_DETAIL);
+}
+
 TEST_CASE("Re-parenting a preset that followed its parent's printers follows the new parent's", "[Preset][PresetRebind]")
 {
     ScopedTemporaryDir temp;
