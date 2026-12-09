@@ -112,6 +112,7 @@ enum FileType
     FT_STEP,
     FT_STL,
     FT_OBJ,
+    FT_DRC,
     FT_AMF,
     FT_3MF,
     FT_GCODE_3MF,

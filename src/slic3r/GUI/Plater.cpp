@@ -96,6 +96,7 @@
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Format/STL.hpp"
+#include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/Format/DXF.hpp"
 #include "libslic3r/Format/STEP.hpp"
 #include "libslic3r/Format/STEPExport.hpp"
@@ -16290,7 +16291,7 @@ fs::path Plater::priv::get_export_file_path(GUI::FileType file_type)
     if (file_type == FT_3MF)
         // for 3mf take the path from the project filename, if any
         output_file = into_path(get_project_filename(".3mf"));
-    else if (file_type == FT_STL) {
+    else if (file_type == FT_STL || file_type == FT_DRC) {
         if (obj_idx > 0 && obj_idx < this->model.objects.size() && selection.is_single_full_object()) {
             output_file = this->model.objects[obj_idx]->get_export_filename();
         }
@@ -16331,6 +16332,7 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type)
     wxString wildcard;
     switch (file_type) {
         case FT_STL:
+        case FT_DRC:
         case FT_AMF:
         case FT_3MF:
         case FT_GCODE:
@@ -16350,6 +16352,12 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type)
         {
             output_file.replace_extension("stl");
             dlg_title = _L("Export STL file:");
+            break;
+        }
+        case FT_DRC:
+        {
+            output_file.replace_extension("drc");
+            dlg_title = _L("Export Draco file:");
             break;
         }
         case FT_AMF:
@@ -26966,9 +26974,23 @@ TriangleMesh Plater::combine_mesh_fff(const ModelObject& mo, int instance_id, st
 
 // BBS export with/without boolean, however, stil merge mesh
 #define EXPORT_WITH_BOOLEAN 0
-void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
+void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, FileType file_type)
 {
     if (p->model.objects.empty()) { return; }
+
+    const bool        draco     = file_type == FT_DRC;
+    const std::string extension = draco ? ".drc" : ".stl";
+    // Draco quantization bits from the configuration: 0 is lossless, 8 to 30 is lossy. Anything else is lossless.
+    int drc_bits = DRC_BITS_DEFAULT;
+    if (draco) {
+        try {
+            drc_bits = std::stoi(wxGetApp().app_config->get("drc_bits"));
+        } catch (const std::exception &) {
+            drc_bits = DRC_BITS_DEFAULT;
+        }
+        if (drc_bits < DRC_BITS_MIN || drc_bits > DRC_BITS_MAX)
+            drc_bits = DRC_BITS_DEFAULT;
+    }
 
     wxString path;
     if (multi_stls) {
@@ -26978,7 +27000,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
             path = dlg.GetPath() + "/";
         }
     } else {
-        path = p->get_export_file(FT_STL);
+        path = p->get_export_file(draco ? FT_DRC : FT_STL);
     }
     if (path.empty()) { return; }
     const std::string path_u8 = into_u8(path);
@@ -27133,17 +27155,17 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
     // A file that could not be written (a name the file system refuses, a full disk) used to be
     // reported as nothing at all; collect them and say so once.
     std::vector<std::string> failed_files;
-    auto store = [&failed_files](const std::string &file, TriangleMesh &mesh) {
-        if (!Slic3r::store_stl(file.c_str(), &mesh, true))
+    auto store = [&failed_files, draco, drc_bits](const std::string &file, TriangleMesh &mesh) {
+        if (!(draco ? Slic3r::store_drc(file.c_str(), &mesh, drc_bits) : Slic3r::store_stl(file.c_str(), &mesh, true)))
             failed_files.push_back(file);
     };
-    auto report_failed = [this, &failed_files]() {
+    auto report_failed = [this, &failed_files, draco]() {
         if (failed_files.empty())
             return;
         wxString files;
         for (const std::string &file : failed_files)
             files += "\n" + from_u8(file);
-        show_error(this, _L("The following STL files could not be written:") + files);
+        show_error(this, (draco ? _L("The following DRC files could not be written:") : _L("The following STL files could not be written:")) + files);
     };
 
     TriangleMesh mesh;
@@ -27175,7 +27197,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
                 auto mesh = mesh_to_export(*object, i.second);
                 mesh.translate(-object->origin_translation.cast<float>());
 
-                store(stl_export_file_path(path_u8, object->name), mesh);
+                store(stl_export_file_path(path_u8, object->name, extension), mesh);
             }
             report_failed();
             return;
@@ -27189,7 +27211,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
         for (const ModelObject* o : p->model.objects) {
             auto mesh = mesh_to_export(*o, -1);
             mesh.translate(-o->origin_translation.cast<float>());
-            store(stl_export_file_path(path_u8, o->name), mesh);
+            store(stl_export_file_path(path_u8, o->name, extension), mesh);
         }
         report_failed();
         return;

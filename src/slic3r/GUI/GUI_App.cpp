@@ -1059,6 +1059,7 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
     /* FT_STEP */ {"STEP files"sv, {".stp"sv, ".step"sv}},
     /* FT_STL */ {"STL files"sv, {".stl"sv}},
     /* FT_OBJ */ {"OBJ files"sv, {".obj"sv}},
+    /* FT_DRC */ {"Draco files"sv, {".drc"sv}},
     /* FT_AMF */ {"AMF files"sv, {".amf"sv, ".zip.amf"sv, ".xml"sv}},
     /* FT_3MF */ {"3MF files"sv, {".3mf"sv}},
     /* FT_GCODE_3MF */ {"Gcode 3MF files"sv, {".gcode.3mf"sv}},
