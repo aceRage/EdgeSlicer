@@ -10399,6 +10399,8 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
         	       on_page                                ? PresetSelectCompatibleType::Never  :
         	       show_incompatible_presets              ? PresetSelectCompatibleType::OnlyIfWasCompatible : PresetSelectCompatibleType::Always;
         };
+        // Owner report 2026-12-09: the filaments ahead of a printer switch, to say which ones only had the generic "@System" left.
+        const std::vector<std::string> filaments_before_switch = printer_tab ? m_preset_bundle->filament_presets : std::vector<std::string>();
         if (current_dirty || delete_current || print_tab || printer_tab)
             m_preset_bundle->update_compatible(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
@@ -10500,6 +10502,16 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
 
                 wxGetApp().plater()->sidebar().on_filaments_change(m_preset_bundle->filament_presets.size());
             }
+        }
+
+        // Owner report 2026-12-09: a filament the new printer has no profile of its own for falls back to the generic
+        // library "@System" one, which is usually less tuned. Say so instead of switching silently.
+        if (printer_tab && !filaments_before_switch.empty()) {
+            const std::vector<PresetBundle::FilamentGenericFallback> fallbacks = m_preset_bundle->filament_generic_fallbacks(filaments_before_switch);
+            const std::string printer_name = m_presets->get_edited_preset().name;
+            for (const PresetBundle::FilamentGenericFallback &fb : fallbacks)
+                m_carry_notes.emplace_back((boost::format(_u8L("Filament %1% now uses the generic \"%2%\": there is no profile of it for %3%.")) %
+                                            (fb.slot + 1) % fb.to % printer_name).str());
         }
 
         // Ultra: carry the previous process settings onto the process preset the new printer ended
