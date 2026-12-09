@@ -1043,7 +1043,15 @@ def check_screenshot(copy, client, report, out):
 
     # A web page: the Home tab is a web view. The picture is for looking at; the check is only that the tab's area
     # is not one flat colour.
+    tabs = [l.strip() for l in client.call("widget_list", {"query": "tab", "target": "main", "max_nodes": 2000}).get("tree", "").splitlines()
+            if "] tab " in l]
+    result["tabs"] = tabs[:16]
+    # The Home tab shows an icon and no text: it is the main notebook's first tab, before Prepare.
     ref, line = _ref_of(client, "tab", "\"Home\"", "main")
+    prepare = next((i for i, l in enumerate(tabs) if "Prepare\"" in l), -1)
+    if ref is None and prepare > 0:
+        line = tabs[prepare - 1]
+        ref = line[1:line.index("]")]
     result["home_tab"] = line
     if ref is None:
         result["home_tab_note"] = "no Home tab listed; the web page check did not run"

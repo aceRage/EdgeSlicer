@@ -1105,6 +1105,78 @@ such cut yet and must get one before a test copy there is given a printer preset
 One helper connection to a Microsoft address still shows after the cut (seen once per start, port 443): it does not
 go through the proxy setting. It is the connection the owner has not decided on.
 
+### 11.4.5 Phase 4 as built (branch `feat/mcp-screenshot`, stacked on `feat/mcp-input`)
+
+**Command added:** `window_screenshot {target, max_dim}` returns a PNG of what the app shows, as an MCP image
+block in the reply. `target`: `main` (default), `canvas`, `dialog` (the innermost open modal dialog) or a window's
+ref from `window_list`. It only reads (inspect guard), so it works while a dialog is open.
+
+**Not upstream's capture.** `ScreenCapture.cpp`, `ScreenCapture_win.cpp` and `ScreenCapture_mac.mm` are not ported.
+Upstream reads windows through Windows Graphics Capture, ScreenCaptureKit and XGetImage and reads popups from the
+screen's DC. Here a picture is made from the app's own windows only:
+
+- **canvas:** `GLCanvas3D::render_and_capture()` draws the frame `render()` draws (scene, bed, gizmos, toolbars,
+  ImGui panels, the current camera) into a framebuffer object of the canvas's size and reads it back. Nothing is
+  presented. Upstream reads the window's back buffer instead; a framebuffer object does not depend on the window
+  being composed on a screen. Left out of the frame: the picking pass, so hover highlights stay as the last frame
+  had them. Refused: a canvas that is not shown, one that is mid-frame, and the Showcase view (its own renderer).
+- **a window:** `Mcp/WindowCapture.cpp` asks the window to print itself into a memory bitmap (`PrintWindow` with
+  `PW_RENDERFULLCONTENT`, then plain `WM_PRINT` if that comes back one colour), on the handle of a wx window of
+  this process, checked against the process id. The 3D canvas, which `PrintWindow` leaves blank, is filled in from
+  its framebuffer capture at the place it sits. The picture is the window's visible frame, title bar included.
+- **Windows Graphics Capture is left out.** It can draw a border and is built to capture what a screen shows;
+  `PrintWindow` gave every picture the check asks for.
+- **macOS and Linux:** the window targets answer `unsupported`. No ScreenCaptureKit, no screen-recording
+  permission, no fall-back to the screen. `canvas` uses no platform code and is expected to work there; it is not
+  built or run there in this phase.
+
+**Not in a window's picture:** open menus, drop-down lists and tooltips, and other windows of the app lying over
+it (a main-window picture taken behind Preferences shows the main window alone). A dialog the system draws
+(message, colour, file box) is refused as `native_dialog`.
+
+**The reply and its limits (`Mcp/McpImage.cpp`, in the automation core, no wx):** the capture is scaled down to
+`max_dim` on its long edge (default 1280, 256 to 2000, by averaging), encoded as an 8-bit RGB PNG, and halved again
+while the PNG is over 6 MiB. A capture over 16384 pixels on an edge is refused. The text block gives `width`,
+`height`, `image_width`, `image_height`, `image_bytes`, `source` (framebuffer or print_window) and `approximate`
+with a `note` when a part may differ.
+
+**No file is written by the app.** Upstream's `save_path`, `overwrite`, `include_image` and its always-written
+file in the session folder are cut; an argument named `save_path` is refused by the schema. The launcher saves the
+picture on the caller's side: `edge_mcp.py screenshot --datadir <dd> --file shot.png [--target canvas]`, and
+`McpClient.screenshot()`.
+
+**A rule difference to know:** `widget_list` shows no value for a field that holds a secret; a picture shows the
+window as it is. With a scratch data folder there is nothing real to show, but the two commands differ.
+
+**Source scan (tests/automation/test_agent_test_mode.cpp):** no source file may use a screen, monitor or
+window-system capture API (Windows Graphics Capture, desktop duplication, CGWindowList, CGDisplay, ScreenCaptureKit,
+XGetImage, GDK root window reads); a screen DC or the desktop window may appear only in the six files that hold
+one today (text measuring, font metrics, DPI, dark mode), none of which may copy pixels from it; `PrintWindow` may
+appear only in the AMS preview tool and `WindowCapture.cpp`.
+
+**Tests:** `tests/automation/test_mcp_image.cpp` (the limits, the downscale, base64, the PNG's header and pixels,
+the byte cap, the image block in a reply). The capture itself can only be checked live.
+
+**Live check (`edge_mcp.py run --check screenshot`), private desktop, scratch data folder, OrcaCube:**
+
+| What | Seen |
+|---|---|
+| canvas | 672x725, the canvas's own size (not the 512x512 thumbnail): bed with grid and plate name, the cube and its base selected with their outline, the top toolbar, the plate's side buttons, the view cube, the camera buttons and the ImGui "selected objects" notice. Taken twice: identical. |
+| canvas after View > Top (a click inside the app) | The bed seen from above, the view cube showing Top; 38% of sampled pixels differ from the first picture. |
+| main | 1188x794: title bar, tab bar, project strip, the Printer, Filaments and Process panels, and the 3D view in its place, aligned with the toolbar around it. |
+| dialog (Preferences, opened by `widget_click` on its menu item) | 1214x753: title, search box, the six page buttons, the rows with their combo boxes and checkboxes. The same picture by the dialog's ref from `window_list`. |
+| main with the Home tab | The Home page, which is a WebView2 page, shows: side list, "Recent", the project card. |
+| limits and refusals | `max_dim` 256 gives 256x171; a stale ref, no dialog, `max_dim` 10 and 100000, and `save_path` are refused; `canvas` on the Home tab is refused as `not_shown`. |
+| files and desktop | `<datadir>/mcp` holds `server.json` and `token` only; the visible desktop's foreground window is unchanged and is not the copy's. |
+
+**Not done, not checked:**
+- anti-aliasing uses at most 4 samples, which may differ slightly from the window's own frame;
+- a picture of the Preview tab after slicing, the Assemble view and the Showcase view (refused) were not taken;
+- a maximized window, a second monitor and a scale other than 100% were not tried;
+- no reference-image compare is committed: the two same-view pictures were identical in this run, but one run on
+  one GPU is not enough to commit a pixel reference;
+- nothing was built or run on macOS or Linux.
+
 ### 11.5 Decisions added by phase 0
 
 | # | Decision | Recommended answer |
