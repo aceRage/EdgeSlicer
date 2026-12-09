@@ -1,4 +1,5 @@
 #include "PrinterStorage.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "ElegooCanvas.hpp"    // canvas_capable_model: the Centauri Carbon 1
 #include "ElegooSdcpFiles.hpp" // the CC1 backend
@@ -121,7 +122,7 @@ std::string url_encode_segment(const std::string& s)
     std::string        out;
     out.reserve(s.size() * 3);
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
             out += (char) c;
         } else {
             out += '%';

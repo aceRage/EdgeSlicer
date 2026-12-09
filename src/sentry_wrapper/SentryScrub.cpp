@@ -2,6 +2,7 @@
 // it has no dependencies beyond the standard library.
 
 #include "SentryScrub.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -15,7 +16,7 @@ using Re = std::regex;
 const auto kFlags  = std::regex::ECMAScript | std::regex::optimize;
 const auto kFlagsI = std::regex::ECMAScript | std::regex::optimize | std::regex::icase;
 
-bool is_word_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+bool is_word_char(char c) { return Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)) || c == '_'; }
 
 std::string to_lower(std::string s)
 {
@@ -367,7 +368,7 @@ std::string scrub_long_tokens(const std::string& s)
         if ((pos > 0 && is_word_char(src[pos - 1])) || v.rfind("lambda_", 0) == 0)
             return v;
         const auto digits  = std::count_if(v.begin(), v.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); });
-        const auto letters = std::count_if(v.begin(), v.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)); });
+        const auto letters = std::count_if(v.begin(), v.end(), [](char c) { return Slic3r::is_ascii_alpha(static_cast<unsigned char>(c)); });
         const auto seps    = std::count_if(v.begin(), v.end(), [](char c) { return c == '_' || c == '-'; });
         return (digits >= 3 && letters >= 3 && seps <= 4) ? std::string("<token>") : v;
     });

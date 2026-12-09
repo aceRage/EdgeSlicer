@@ -35,6 +35,7 @@ set(lisbslic3r_sources
     AnyPtr.hpp
     AppConfig.cpp
     AppConfig.hpp
+    AsciiCtype.hpp
     BambuConfigCompat.cpp
     BambuConfigCompat.hpp
     PresetQuarantine.cpp

@@ -1,4 +1,5 @@
 #include "HighFlowCompat.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/AllowlistManager.hpp"
 
@@ -42,8 +43,8 @@ bool has_material_token(const std::string &value, const std::string_view token)
     while (position != std::string::npos)
     {
         const size_t end = position + token.size();
-        const bool left_boundary = position == 0 || !std::isalnum(static_cast<unsigned char>(value[position - 1]));
-        const bool right_boundary = end == value.size() || !std::isalnum(static_cast<unsigned char>(value[end]));
+        const bool left_boundary = position == 0 || !Slic3r::is_ascii_alnum(static_cast<unsigned char>(value[position - 1]));
+        const bool right_boundary = end == value.size() || !Slic3r::is_ascii_alnum(static_cast<unsigned char>(value[end]));
         if (left_boundary && right_boundary)
             return true;
 

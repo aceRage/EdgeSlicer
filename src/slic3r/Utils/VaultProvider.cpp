@@ -1,4 +1,5 @@
 #include "VaultProvider.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/UntrustedInput.hpp"
 
@@ -267,7 +268,7 @@ std::string error_code(const std::string& body)
     std::string code = e ? e->child_text("Code") : std::string();
     if (code.size() > 60) code.resize(60);
     for (char& c : code)
-        if (!std::isalnum((unsigned char) c)) c = '_';
+        if (!Slic3r::is_ascii_alnum((unsigned char) c)) c = '_';
     return code;
 }
 
@@ -828,7 +829,7 @@ std::string make_id(const std::string& name, uint32_t random)
 {
     std::string id;
     for (unsigned char c : name) {
-        if (std::isalnum(c))
+        if (Slic3r::is_ascii_alnum(c))
             id += char(std::tolower(c));
         else if (!id.empty() && id.back() != '-')
             id += '-';
@@ -1164,7 +1165,7 @@ std::string uri_encode(const std::string& s, bool keep_slash)
     static const char* h = "0123456789ABCDEF";
     std::string        out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || (keep_slash && c == '/'))
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || (keep_slash && c == '/'))
             out += char(c);
         else {
             out += '%';

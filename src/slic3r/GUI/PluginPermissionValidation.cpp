@@ -1,4 +1,5 @@
 #include "PluginPermissionValidation.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "I18N.hpp"
 
@@ -42,7 +43,7 @@ bool is_absolute_permission_path(const std::string& value, PermissionPathStyle s
 {
     style = resolved_path_style(style);
     if (style == PermissionPathStyle::Windows) {
-        if (value.size() >= 3 && std::isalpha(static_cast<unsigned char>(value[0])) && value[1] == ':' &&
+        if (value.size() >= 3 && Slic3r::is_ascii_alpha(static_cast<unsigned char>(value[0])) && value[1] == ':' &&
             is_path_separator(value[2], style))
             return true;
 

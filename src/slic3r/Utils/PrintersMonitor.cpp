@@ -1,4 +1,5 @@
 #include "PrintersMonitor.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -105,7 +106,7 @@ static bool is_identifier(const std::string& s)
 {
     if (s.empty() || s.size() > 64) return false;
     if (std::isdigit((unsigned char) s[0])) return false;
-    return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '$'; });
+    return std::all_of(s.begin(), s.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '_' || c == '$'; });
 }
 
 std::string script_call(const std::string& fn, const json& arg)
@@ -539,7 +540,7 @@ std::string device_page_id(const std::string& url)
 bool valid_archive_id(const std::string& id)
 {
     if (id.empty() || id.size() > 128 || id[0] == '.') return false;
-    return std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '_' || c == '-'; });
+    return std::all_of(id.begin(), id.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '.' || c == '_' || c == '-'; });
 }
 
 static std::string lower(std::string s)
@@ -553,7 +554,7 @@ std::string url_encode_segment(const std::string& s)
     static const char* hex = "0123456789ABCDEF";
     std::string out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '.' || c == '_' || c == '~') out += (char) c;
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~') out += (char) c;
         else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
     }
     return out;

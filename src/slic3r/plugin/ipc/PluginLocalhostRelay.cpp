@@ -1,4 +1,5 @@
 #include "PluginLocalhostRelay.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <boost/asio/ip/address.hpp>
 
@@ -342,7 +343,7 @@ std::string latin1_to_utf8(const std::string& in)
 
 bool is_tchar(unsigned char c)
 {
-    return std::isalnum(c) || std::string("!#$%&'*+-.^_`|~").find(char(c)) != std::string::npos;
+    return Slic3r::is_ascii_alnum(c) || std::string("!#$%&'*+-.^_`|~").find(char(c)) != std::string::npos;
 }
 
 // ---- staged files --------------------------------------------------------------------------

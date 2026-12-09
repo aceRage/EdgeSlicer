@@ -1,4 +1,5 @@
 #include "FFUtils.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include <cstdint>
 #include <cctype>
 #include <chrono>
@@ -668,7 +669,7 @@ std::string compact_material_text(const wxString &str)
     std::string compact;
     compact.reserve(raw.size());
     for (unsigned char ch : raw) {
-        if (std::isalnum(ch))
+        if (Slic3r::is_ascii_alnum(ch))
             compact.push_back(char(std::toupper(ch)));
     }
     return compact;

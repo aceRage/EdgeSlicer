@@ -1,4 +1,5 @@
 #include "VendorConnector.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "HomeTabLogic.hpp"
 
@@ -51,7 +52,7 @@ static bool has_control(const std::string& s)
 static bool is_token(const std::string& s)
 {
     return !s.empty() && s.size() <= 64 &&
-           std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_' || c == '.'; });
+           std::all_of(s.begin(), s.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.'; });
 }
 
 static std::string text_of(const json& j, const char* key, size_t max_len = 400)
@@ -167,7 +168,7 @@ std::string url_encode(const std::string& s)
     static const char* hex = "0123456789ABCDEF";
     std::string        out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
             out += char(c);
         else {
             out += '%';
@@ -521,7 +522,7 @@ std::string make_id(const std::string& name, uint32_t random)
 {
     std::string id;
     for (unsigned char c : name) {
-        if (std::isalnum(c))
+        if (Slic3r::is_ascii_alnum(c))
             id += char(std::tolower(c));
         else if (!id.empty() && id.back() != '-')
             id += '-';
@@ -1721,7 +1722,7 @@ bool is_importable_link(const std::string& url, std::string* error)
         host.pop_back();
     if (host.empty() || host.size() > 253)
         return fail("The link has no host name.");
-    if (!std::all_of(host.begin(), host.end(), [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '.'; }))
+    if (!std::all_of(host.begin(), host.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '-' || c == '.'; }))
         return fail("The host name has characters that are not allowed.");
     std::vector<std::string> labels;
     for (size_t b = 0;;) {

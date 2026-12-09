@@ -1,4 +1,5 @@
 #include "RemoteAccess.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GcodeArchive.hpp"
@@ -241,8 +242,8 @@ static std::string dialog_class_name(wxDialog* dlg)
     if (colons != std::string::npos) name = name.substr(colons + 2);
     for (const char* prefix : { "class ", "struct " })
         if (name.compare(0, std::strlen(prefix), prefix) == 0) name = name.substr(std::strlen(prefix));
-    while (!name.empty() && !(std::isalnum((unsigned char) name.back()) || name.back() == '_')) name.pop_back();
-    if (name.empty() || !(std::isalpha((unsigned char) name[0]) || name[0] == '_'))
+    while (!name.empty() && !(Slic3r::is_ascii_alnum((unsigned char) name.back()) || name.back() == '_')) name.pop_back();
+    if (name.empty() || !(Slic3r::is_ascii_alpha((unsigned char) name[0]) || name[0] == '_'))
         name = dlg->GetClassInfo() ? std::string(wxString(dlg->GetClassInfo()->GetClassName()).ToUTF8().data()) : std::string("wxDialog");
     return name;
 }

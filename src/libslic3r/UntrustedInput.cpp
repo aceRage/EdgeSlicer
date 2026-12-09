@@ -8,6 +8,7 @@
 #endif
 
 #include "UntrustedInput.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "Config.hpp"
 #include "PrintConfig.hpp"
@@ -171,10 +172,10 @@ bool parse_url(const std::string &url, Url &out)
     if (colon == std::string::npos || colon == 0)
         return false;
     std::string scheme = to_lower(url.substr(0, colon));
-    if (!std::isalpha((unsigned char)scheme[0]))
+    if (!Slic3r::is_ascii_alpha((unsigned char)scheme[0]))
         return false;
     for (char c : scheme)
-        if (!(std::isalnum((unsigned char)c) || c == '+' || c == '-' || c == '.'))
+        if (!(Slic3r::is_ascii_alnum((unsigned char)c) || c == '+' || c == '-' || c == '.'))
             return false;
     if (url.compare(colon, 3, "://") != 0)
         return false;
@@ -347,7 +348,7 @@ std::string local_path_from_file_url(const std::string &url)
     for (unsigned char c : path)
         if (c < 0x20 || c == 0x7f)
             return std::string();
-    if (path.size() >= 3 && path[0] == '/' && std::isalpha((unsigned char)path[1]) && path[2] == ':')
+    if (path.size() >= 3 && path[0] == '/' && Slic3r::is_ascii_alpha((unsigned char)path[1]) && path[2] == ':')
         path = path.substr(1); // "/C:/x" -> "C:/x"
     else if (path.size() >= 2 && (path[1] == '/' || path[1] == '\\'))
         return std::string(); // "//server/share" after decoding

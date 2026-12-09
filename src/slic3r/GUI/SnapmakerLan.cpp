@@ -1,4 +1,5 @@
 #include "SnapmakerLan.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "FilamentCommands.hpp"
 
 #include "GUI_App.hpp"
@@ -214,7 +215,7 @@ bool is_lan_host(const std::string& host_in)
     const std::string host = host_of(host_in);
     if (host.empty() || host.size() > 253 || is_cloud_host(host)) return false;
     for (char c : host)
-        if (!(std::isalnum((unsigned char) c) || c == '.' || c == '-' || c == '_' || c == ':' || c == '%'))
+        if (!(Slic3r::is_ascii_alnum((unsigned char) c) || c == '.' || c == '-' || c == '_' || c == ':' || c == '%'))
             return false;
     return true;
 }

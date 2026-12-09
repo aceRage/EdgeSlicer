@@ -2,6 +2,7 @@
 // Http, nlohmann::json, the OS); only the tray icon at the bottom of this file uses wx, with its
 // own minimal wxApp (never GUI_App) created by run_server().
 #include "RemoteHub.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "BambuCamRelay.hpp"
 #include "ElegooCamRelay.hpp"
@@ -240,7 +241,7 @@ static std::string percent_encode(const std::string& s)
     static const char* hex = "0123456789ABCDEF";
     std::string out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char) c;
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char) c;
         else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
     }
     return out;
@@ -2328,7 +2329,7 @@ std::string Testing::js_encode_uri_component(const std::string& s)
     std::string out;
     for (unsigned char c : s) {
         // encodeURIComponent leaves A-Z a-z 0-9 - _ . ! ~ * ' ( ) as they are.
-        if (std::isalnum(c) || (c != 0 && std::strchr("-_.!~*'()", (char) c) != nullptr)) out += (char) c;
+        if (Slic3r::is_ascii_alnum(c) || (c != 0 && std::strchr("-_.!~*'()", (char) c) != nullptr)) out += (char) c;
         else { out += '%'; out += hx[c >> 4]; out += hx[c & 15]; }
     }
     return out;
@@ -2488,7 +2489,7 @@ static std::string job_name_stem(const std::string& s)
     // >= 0x80 (UTF-8) are kept as they are.
     for (char& c : lower) {
         const unsigned char u = (unsigned char) c;
-        if (u >= 0x80 || std::isalnum(u) || c == '-' || c == '(' || c == ')' || c == '+' || c == '.') continue;
+        if (u >= 0x80 || Slic3r::is_ascii_alnum(u) || c == '-' || c == '(' || c == ')' || c == '+' || c == '.') continue;
         c = '_';
     }
     return lower;
@@ -3316,7 +3317,7 @@ static std::string u1_h264_url(const json& host)
 static std::string u1_stream_name(const std::string& id)
 {
     std::string n = "u1_";
-    for (unsigned char c : id) n += std::isalnum(c) ? (char) c : '_';
+    for (unsigned char c : id) n += Slic3r::is_ascii_alnum(c) ? (char) c : '_';
     return n;
 }
 
@@ -3325,7 +3326,7 @@ static std::string encode_component(const std::string& s)
     static const char* hx = "0123456789ABCDEF";
     std::string out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char) c;
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char) c;
         else { out += '%'; out += hx[c >> 4]; out += hx[c & 15]; }
     }
     return out;
