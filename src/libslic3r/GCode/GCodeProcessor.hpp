@@ -982,6 +982,7 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // False until the G-code selects its first filament. m_extruder_id starts at 0 only as a placeholder
         // (BambuStudio / OrcaSlicer start at -1): the first selection is a load, not a change away from filament 0.
         bool m_filament_selected;
+        int  m_locked_filament = -1; // see set_locked_filament()
         std::vector<int> m_output_tool_filaments; // Per-nozzle process P4: see set_output_tool_filaments()
         std::map<unsigned int, std::set<unsigned int>> m_first_layer_phase_layers; // see set_first_layer_phase_layers()
         ExtruderColors m_extruder_colors;
@@ -1055,6 +1056,21 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // Per-nozzle process P4: the filament each G-code tool prints (output_tool_filaments), when the G-code names
         // assigned tools rather than filaments; empty otherwise. T<n> is read back as that filament.
         void set_output_tool_filaments(std::vector<int> tool_filaments) { m_output_tool_filaments = std::move(tool_filaments); }
+        // EdgeSlicer print modes (Copy / Mirror): the start G-code selects the right nozzle ("T1") for the firmware's
+        // copy macro, but every path prints with filament 1 on the left nozzle. Books what follows to that filament,
+        // without a filament change, and without writing a T command.
+        void select_filament_without_change(unsigned int id)
+        {
+            if (id >= m_result.extruders_count || id >= m_extruder_colors.size())
+                return;
+            m_extruder_id       = static_cast<unsigned char>(id);
+            m_cp_color.current  = m_extruder_colors[id];
+            m_filament_selected = true;
+        }
+        // EdgeSlicer print modes (Copy / Mirror): every T command of the G-code (the start G-code's "T0" and "T1") selects
+        // this filament: no filament change is counted or timed and no tool change move is stored. -1 (the default, and
+        // after reset()) reads T commands as usual. Set after reset(), before the start G-code is processed.
+        void set_locked_filament(int id) { m_locked_filament = id; }
         // Mixed first slab (review S3): per filament, the G-code layers (1-based, after the first) on which it still
         // prints its first layer because its bed slab is extruded there. A tool change pre-heat on those layers takes
         // the first layer temperature. Empty without a bed slab.

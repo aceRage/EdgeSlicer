@@ -62,7 +62,14 @@ private:
     // Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
     // Returns the adjusted G-code.
     std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    // EdgeSlicer, part fan per tool: the SET_FAN_SPEED lines written after the T line of `tool` (a G-code tool),
+    // its fan at fan_speed (percent), the others at 0. Empty when that tool names no fan.
+    std::string tool_part_fan_gcode(unsigned int tool, int fan_speed, unsigned int part_cooling_fan_min_pwm) const;
 
+    // EdgeSlicer, part fan per tool: tool_part_fan_name per G-code tool, and the distinct names in the order they are
+    // written. Both empty (the feature off) unless the flavor is Klipper and two or more different names are set.
+    std::vector<std::string>    m_tool_part_fan_names;
+    std::vector<std::string>    m_tool_part_fan_order;
     // G-code snippet cached for the support layers preceding an object layer.
     std::string                 m_gcode;
     // Internal data.

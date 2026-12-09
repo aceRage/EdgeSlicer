@@ -1,0 +1,25 @@
+{
+    "type": "process",
+    "name": "0.16mm Optimal @Sovol M1D 0.4 nozzle",
+    "inherits": "0.20mm Standard @Sovol M1D 0.4 nozzle",
+    "from": "system",
+    "setting_id": "0bsHVzDS76BavJUR",
+    "instantiation": "true",
+    "layer_height": "0.16",
+    "initial_layer_print_height": "0.2",
+    "bottom_shell_layers": "4",
+    "top_shell_layers": "6",
+    "min_width_top_surface": "100%",
+    "gap_fill_target": "topbottom",
+    "internal_solid_infill_speed": "300",
+    "gap_infill_speed": "300",
+    "sparse_infill_speed": "330",
+    "overhang_3_4_speed": "10",
+    "overhang_4_4_speed": "10",
+    "seam_gap": "15%",
+    "slowdown_for_curled_perimeters": "0",
+    "prime_volume": "30",
+    "compatible_printers": [
+        "Sovol M1D 0.4 nozzle"
+    ]
+}

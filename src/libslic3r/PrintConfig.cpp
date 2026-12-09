@@ -680,6 +680,15 @@ static t_config_enum_values s_keys_map_PrimeVolumeMode {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrimeVolumeMode)
 
+// EdgeSlicer print modes (Sovol M1D). The keys are what the CLI takes (--print-mode copy).
+static t_config_enum_values s_keys_map_PrintModeType {
+    { "multi",  int(PrintModeType::pmMulti) },
+    { "single", int(PrintModeType::pmSingle) },
+    { "copy",   int(PrintModeType::pmCopy) },
+    { "mirror", int(PrintModeType::pmMirror) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrintModeType)
+
 // Ultra (dual-nozzle) shared helpers (see PrintConfig.hpp).
 bool has_nozzle_rack(const PrintConfig &config)
 {
@@ -5979,6 +5988,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));
 
+    // EdgeSlicer: part fan per tool (Sovol M1D and other Klipper machines whose tools have their own part fans).
+    def = this->add("tool_part_fan_name", coStrings);
+    def->label = L("Part fan name (Klipper)");
+    def->tooltip = L("For printers whose tools have their own part cooling fans, controlled by Klipper's SET_FAN_SPEED: "
+                     "the name of this tool's fan in the printer's Klipper configuration (for example fan0). "
+                     "At every tool change the fan of the tool that takes over is set to the current part cooling "
+                     "fan speed, and the other tools' fans are switched off. "
+                     "Leave it empty for printers whose firmware handles this itself. Used only with Klipper "
+                     "G-code and when at least two different fan names are set.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionStrings { "" });
+
 
     def = this->add("time_cost", coFloat);
     def->label = L("Time cost");
@@ -8548,6 +8569,58 @@ void PrintConfigDef::init_fff_params()
                      "placeholder (the Snapmaker U1 profiles do).");
     def->min = 0;
     def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    // EdgeSlicer print modes (Sovol M1D: tool 0 is the left nozzle, tools 1-6 the right nozzle's filament slots). The
+    // mode and its tool are project settings (s_project_options), like the plate type; the printer says whether it has
+    // them. The machine G-code writes each mode's commands through the print_mode_name / print_mode_extruder /
+    // print_mode_temperature(_initial_layer) placeholders (GCode.cpp), which follow the effective mode (PrintMode.hpp).
+    def = this->add("print_mode_support", coBool);
+    def->label = L("Print modes");
+    def->tooltip = L("The printer offers the print modes Multi, Single, Copy and Mirror (Sovol M1D). Off: the mode "
+                     "settings are ignored and every print is Multi.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("print_mode_copy_exclude_area", coPoints);
+    def->label = L("Copy mode exclude area");
+    def->tooltip = L("In Copy mode, the bed exclude area: the part of the bed the left nozzle cannot print on because the "
+                     "right nozzle prints the copy there. Same format as Bed exclude area.");
+    def->mode = comDevelop;
+    def->gui_type = ConfigOptionDef::GUIType::one_string;
+    def->set_default_value(new ConfigOptionPoints{ Vec2d(0, 0) });
+
+    def = this->add("print_mode_mirror_exclude_area", coPoints);
+    def->label = L("Mirror mode exclude area");
+    def->tooltip = L("In Mirror mode, the bed exclude area: the part of the bed the left nozzle cannot print on because the "
+                     "right nozzle prints the mirrored copy there. Same format as Bed exclude area.");
+    def->mode = comDevelop;
+    def->gui_type = ConfigOptionDef::GUIType::one_string;
+    def->set_default_value(new ConfigOptionPoints{ Vec2d(0, 0) });
+
+    def = this->add("print_mode", coEnum);
+    def->label = L("Print mode");
+    def->tooltip = L("Multi: every filament, with tool changes. Single: one tool prints everything. Copy: the left nozzle "
+                     "prints with filament 1 and the right nozzle prints a copy beside it. Mirror: as Copy, the copy "
+                     "mirrored. Only on printers that offer print modes.");
+    def->enum_keys_map = &ConfigOptionEnum<PrintModeType>::get_enum_values();
+    def->enum_values.push_back("multi");
+    def->enum_values.push_back("single");
+    def->enum_values.push_back("copy");
+    def->enum_values.push_back("mirror");
+    def->enum_labels.push_back(L("Multi"));
+    def->enum_labels.push_back(L("Single"));
+    def->enum_labels.push_back(L("Copy"));
+    def->enum_labels.push_back(L("Mirror"));
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionEnum<PrintModeType>(pmMulti));
+
+    def = this->add("print_mode_tool", coInt);
+    def->label = L("Print mode tool");
+    def->tooltip = L("Single: the tool that prints everything (0 = left nozzle). Copy and Mirror: the right nozzle's slot "
+                     "that prints the copy (1 or more; 0 means 1).");
+    def->min = 0;
+    def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("seam_position", coEnum);
@@ -12115,7 +12188,9 @@ void PrintConfigDef::init_extruder_option_keys()
         "retract_when_changing_layer", "retract_length_toolchange", "retract_restart_extra_toolchange", "extruder_colour",
         "default_filament_profile","retraction_distances_when_cut","long_retractions_when_cut",
         // Snapmaker: flow-variant (already defined; resized with nozzle_diameter)
-        "nozzle_volume_type"
+        "nozzle_volume_type",
+        // EdgeSlicer: part fan per tool
+        "tool_part_fan_name"
     };
 
     m_extruder_retract_keys = {

@@ -85,6 +85,9 @@ inline const std::set<std::string> &project_config_fill_skip_keys()
         "has_filament_switcher",
         "device_tool_count",
         "device_changer",
+        // EdgeSlicer print modes: project-owned (s_project_options), a project without them prints Multi
+        "print_mode",
+        "print_mode_tool",
         // Edge #117 mapping config (not on main yet; skip so a later merge does not fill them)
         "filament_physical_map",
         "flush_volumes_synced",

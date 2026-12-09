@@ -8819,6 +8819,10 @@ if (is_marlin_flavor)
                 optgroup = page->new_optgroup(L("Position"), L"param_position");
                 optgroup->append_single_option_line("extruder_offset", "", extruder_idx);
 
+                // EdgeSlicer: part fan per tool (Klipper SET_FAN_SPEED at tool changes).
+                optgroup = page->new_optgroup(L("Cooling Fan"), L"param_cooling_fan");
+                optgroup->append_single_option_line("tool_part_fan_name", "", extruder_idx);
+
                 //BBS: don't show retract related config menu in machine page
                 // Per-variant retraction settings: the slot the slicer reads for this extruder.
                 auto field = [this, extruder_idx](const char *key) { return int(extruder_field_index(key, extruder_idx)); };
