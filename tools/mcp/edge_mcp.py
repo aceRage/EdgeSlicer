@@ -24,9 +24,11 @@ The launcher is Windows only. The client (``McpClient``) is plain HTTP and works
 
     python edge_mcp.py run --exe C:/Dev/EdgeSlicerTest/<name>/EdgeSlicer.exe --datadir C:/Dev/EdgeSlicerTest/<name>_dd \\
         --out <folder> [--check outbound] [--check dialog --dialog-post "/api/...|form body"] [--shot]
+    python edge_mcp.py screenshot --datadir <the running copy's scratch folder> --file shot.png [--target canvas]
 """
 
 import argparse
+import base64
 import re
 import ctypes
 import json
@@ -138,6 +140,32 @@ class McpClient:
             return json.loads(text)
         except ValueError:
             return text
+
+    def call_with_images(self, name, arguments=None):
+        """A tool's reply as (value, [image bytes]); raises McpError when the tool reports an error."""
+        result = self.post("tools/call", {"name": name, "arguments": arguments or {}})
+        blocks = result.get("content", [])
+        text = "\n".join(block.get("text", "") for block in blocks if block.get("type") == "text")
+        if result.get("isError"):
+            raise McpError(text)
+        images = [base64.b64decode(block["data"]) for block in blocks if block.get("type") == "image"]
+        try:
+            return json.loads(text), images
+        except ValueError:
+            return text, images
+
+    def screenshot(self, path, target="main", max_dim=None):
+        """window_screenshot's picture written to `path` on this side (the app writes no file); returns the reply's
+        values with `file` and `png`, the picture's bytes."""
+        arguments = {"target": target}
+        if max_dim:
+            arguments["max_dim"] = int(max_dim)
+        info, images = self.call_with_images("window_screenshot", arguments)
+        if len(images) != 1 or images[0][:8] != b"\x89PNG\r\n\x1a\n":
+            raise McpError("window_screenshot returned no PNG")
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(images[0])
+        return dict(info, file=str(path), png=images[0])
 
 
 # ---- Win32 ------------------------------------------------------------------------------------
@@ -254,6 +282,88 @@ def write_png(path, bgra, width, height):
     with open(path, "wb") as out:
         out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
                   chunk(b"IDAT", zlib.compress(bytes(rows), 1)) + chunk(b"IEND", b""))
+
+
+def read_png(data):
+    """(width, height, rgb bytes) of an 8-bit RGB or RGBA PNG that is not interlaced, as the app writes them."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    at, packed, header = 8, b"", None
+    while at + 8 <= len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            packed += body
+        at += 12 + size
+    width, height, depth, colour, _, _, interlace = header
+    if depth != 8 or colour not in (2, 6) or interlace:
+        raise ValueError("unsupported PNG (depth %d, colour type %d, interlace %d)" % (depth, colour, interlace))
+    bpp = 3 if colour == 2 else 4
+    raw = zlib.decompress(packed)
+    stride = width * bpp
+    rows, previous = [], bytearray(stride)
+    for y in range(height):
+        kind = raw[y * (stride + 1)]
+        row = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if kind == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 255
+        elif kind == 2:
+            for i in range(stride):
+                row[i] = (row[i] + previous[i]) & 255
+        elif kind == 3:
+            for i in range(stride):
+                row[i] = (row[i] + (((row[i - bpp] if i >= bpp else 0) + previous[i]) >> 1)) & 255
+        elif kind == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = previous[i]
+                c = previous[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(bytes(row) if bpp == 3 else bytes(b for i, b in enumerate(row) if i % 4 != 3))
+        previous = row
+    return width, height, b"".join(rows)
+
+
+def picture_stats(png, box=None):
+    """What a picture holds, for telling a drawn one from a blank one: its size, how many colours a grid of sample
+    points has, and the share of the samples that differ from the most common colour. `box` (x0, y0, x1, y1 as
+    fractions) looks at a part of it."""
+    width, height, rgb = read_png(png)
+    x0, y0, x1, y1 = box or (0.0, 0.0, 1.0, 1.0)
+    counts = {}
+    step_x = max(1, int(width * (x1 - x0)) // 160)
+    step_y = max(1, int(height * (y1 - y0)) // 120)
+    for y in range(int(height * y0), int(height * y1), step_y):
+        for x in range(int(width * x0), int(width * x1), step_x):
+            at = (y * width + x) * 3
+            colour = rgb[at:at + 3]
+            counts[colour] = counts.get(colour, 0) + 1
+    total = sum(counts.values()) or 1
+    return {"width": width, "height": height, "colours": len(counts), "samples": total,
+            "off_common": round(1 - max(counts.values(), default=0) / total, 4)}
+
+
+def picture_difference(png_a, png_b):
+    """The share of a grid of sample points whose colour differs between two pictures of the same size; 1.0 when the
+    sizes differ."""
+    wa, ha, a = read_png(png_a)
+    wb, hb, b = read_png(png_b)
+    if (wa, ha) != (wb, hb):
+        return 1.0
+    step_x, step_y = max(1, wa // 200), max(1, ha // 150)
+    differ = total = 0
+    for y in range(0, ha, step_y):
+        for x in range(0, wa, step_x):
+            at = (y * wa + x) * 3
+            total += 1
+            if any(abs(a[at + c] - b[at + c]) > 8 for c in range(3)):
+                differ += 1
+    return round(differ / (total or 1), 4)
 
 
 def image_name(pid):
@@ -805,6 +915,164 @@ def check_click(copy, client, report):
     return bool(ok)
 
 
+def _wait_dialogs(client, want, timeout=15):
+    """Waits until app_state lists a dialog (want True) or none (want False); returns the dialogs."""
+    end = time.time() + timeout
+    dialogs = client.call("app_state")["dialogs"]
+    while bool(dialogs) != want and time.time() < end:
+        time.sleep(0.3)
+        dialogs = client.call("app_state")["dialogs"]
+    return dialogs
+
+
+def check_screenshot(copy, client, report, out):
+    """window_screenshot gives pictures of the copy's own windows, made inside the app, and saves nothing itself:
+
+    * canvas: the 3D view at its own size, drawn (many colours), and different after the View menu's Top;
+    * main: the main window, with the 3D view filled in where it sits;
+    * dialog: Preferences, opened with widget_click, by the target `dialog` and by its ref from window_list;
+    * main with the Home tab's web page showing;
+    * the size limit (max_dim) and the refusals (stale ref, no dialog, an out-of-range max_dim);
+    * no picture file under the data folder, and the visible desktop's foreground window and pointer unchanged.
+
+    The pictures go to `out` for a person, or the agent, to look at: this check cannot tell a right picture from a
+    wrong one that is merely colourful."""
+    out = Path(out)
+    result, ok = {"files": {}}, True
+    desk_before = copy.visible_desktop()
+
+    def shoot(name, target, **kw):
+        info = client.screenshot(out / (name + ".png"), target, **kw)
+        png = info.pop("png")
+        info["stats"] = picture_stats(png)
+        result["files"][name] = info
+        return info, png
+
+    def need(name, passed):
+        nonlocal ok
+        result.setdefault("asserts", {})[name] = bool(passed)
+        ok = ok and bool(passed)
+
+    need("tool_listed", "window_screenshot" in [tool["name"] for tool in client.tools()])
+
+    # The 3D view. max_dim 2000 so the picture is the capture itself unless the canvas is larger than that.
+    canvas_a, png_a = shoot("canvas_default", "canvas", max_dim=2000)
+    need("canvas_source", canvas_a.get("source") == "framebuffer")
+    need("canvas_size", canvas_a["width"] >= 300 and canvas_a["height"] >= 200 and
+         (canvas_a["width"], canvas_a["height"]) != (512, 512))
+    need("canvas_drawn", canvas_a["stats"]["colours"] >= 40 and canvas_a["stats"]["off_common"] >= 0.2)
+    # The same view twice is the same picture, or close to it: the capture is stable enough to compare.
+    _, png_again = shoot("canvas_default_again", "canvas", max_dim=2000)
+    result["same_view_difference"] = picture_difference(png_a, png_again)
+    need("canvas_stable", result["same_view_difference"] <= 0.02)
+    ref, line = _ref_of(client, "menu_item", "] menu_item \"Top")
+    result["view_item"] = line
+    if ref is None:
+        need("view_item_listed", False)
+    else:
+        result["view_click"] = client.call("widget_click", {"ref": ref})
+        time.sleep(1.5)
+        canvas_b, png_b = shoot("canvas_top", "canvas", max_dim=2000)
+        result["view_change_difference"] = picture_difference(png_a, png_b)
+        need("canvas_changes_with_view", result["view_change_difference"] >= 0.05)
+        need("canvas_top_drawn", canvas_b["stats"]["colours"] >= 20)
+
+    # The main window, with the 3D view in it.
+    windows = client.call("window_list")["windows"]
+    main_entry = next((w for w in windows if w.get("kind") == "main"), {})
+    main, png_main = shoot("main", "main", max_dim=2000)
+    result["main_window"] = {key: main_entry.get(key) for key in ("width", "height", "state")}
+    need("main_source", main.get("source") == "print_window")
+    need("main_size", main["width"] >= 600 and abs(main["width"] - (main_entry.get("width") or 0)) <= 40)
+    need("main_drawn", main["stats"]["colours"] >= 60)
+    need("main_canvas_filled", not main.get("approximate"))
+    # The middle of the right half is the 3D view: it must not be the blank area PrintWindow alone leaves.
+    result["main_canvas_area"] = picture_stats(png_main, (0.45, 0.3, 0.95, 0.8))
+    need("main_canvas_area_drawn", result["main_canvas_area"]["colours"] >= 20)
+    # The size limit: the default is 1280 on the long edge, and 256 is the least.
+    small, _ = shoot("main_256", "main", max_dim=256)
+    need("max_dim_256", max(small["image_width"], small["image_height"]) == 256 and small["stats"]["width"] == small["image_width"])
+    default, _ = shoot("main_default", "main")
+    need("max_dim_default", max(default["image_width"], default["image_height"]) <= 1280)
+
+    # Refusals.
+    refusals = {}
+    for name, arguments, code in (("stale_ref", {"target": "w99999999"}, "stale_ref"), ("no_dialog", {"target": "dialog"}, "no_dialog"),
+                                  ("max_dim_low", {"target": "main", "max_dim": 10}, ""),
+                                  ("max_dim_high", {"target": "main", "max_dim": 100000}, ""),
+                                  ("save_path", {"target": "main", "save_path": str(out / "never.png")}, "")):
+        try:
+            client.call("window_screenshot", arguments)
+            refusals[name] = False
+        except McpError as err:
+            refusals[name] = code in str(err)
+    result["refusals"] = refusals
+    need("refusals", all(refusals.values()))
+    need("no_caller_path_written", not (out / "never.png").exists())
+
+    # A wx dialog: Preferences, opened by a click inside the app.
+    ref, line = _ref_of(client, "menu_item", "Preferences")
+    result["preferences_item"] = line
+    if ref is None:
+        need("preferences_listed", False)
+    else:
+        client.call("widget_click", {"ref": ref})
+        dialogs = _wait_dialogs(client, True)
+        result["dialogs_open"] = dialogs
+        need("preferences_open", bool(dialogs))
+        if dialogs:
+            dialog, _ = shoot("dialog_preferences", "dialog", max_dim=2000)
+            need("dialog_source", dialog.get("source") == "print_window")
+            need("dialog_drawn", dialog["stats"]["colours"] >= 15 and dialog["width"] >= 200 and dialog["height"] >= 150)
+            listed = [w for w in client.call("window_list")["windows"] if w.get("modal") and w.get("ref")]
+            result["dialog_window"] = listed[-1] if listed else None
+            if listed:
+                by_ref, _ = shoot("dialog_by_ref", listed[-1]["ref"], max_dim=2000)
+                need("named_window", (by_ref["width"], by_ref["height"]) == (dialog["width"], dialog["height"]))
+                need("dialog_matches_window_list", abs(dialog["width"] - listed[-1]["width"]) <= 40)
+            else:
+                need("named_window", False)
+            # The main window is still pictured while a dialog is open: the tool only reads.
+            behind, _ = shoot("main_behind_dialog", "main")
+            need("main_behind_dialog", behind["stats"]["colours"] >= 60)
+            try:
+                client.call("dialog_answer", {"button": "close"})
+            except McpError as err:
+                result["dialog_close_error"] = str(err)[:300]
+            need("dialog_closed", not _wait_dialogs(client, False))
+
+    # A web page: the Home tab is a web view. The picture is for looking at; the check is only that the tab's area
+    # is not one flat colour.
+    ref, line = _ref_of(client, "tab", "\"Home\"", "main")
+    result["home_tab"] = line
+    if ref is None:
+        result["home_tab_note"] = "no Home tab listed; the web page check did not run"
+    else:
+        client.call("widget_click", {"ref": ref})
+        time.sleep(4)
+        home, png_home = shoot("main_home", "main", max_dim=2000)
+        result["home_area"] = picture_stats(png_home, (0.1, 0.2, 0.9, 0.9))
+        need("home_page_drawn", result["home_area"]["colours"] >= 15)
+        try:
+            client.call("window_screenshot", {"target": "canvas"})
+            result["canvas_on_home"] = "pictured"
+        except McpError as err:
+            result["canvas_on_home"] = str(err)[:200]
+        need("canvas_refused_off_tab", "not_shown" in result["canvas_on_home"])
+
+    # The app wrote no picture: nothing but the caller's side saved one.
+    mcp_dir = Path(copy.datadir) / "mcp"
+    result["mcp_dir"] = sorted(p.name for p in mcp_dir.iterdir()) if mcp_dir.is_dir() else []
+    need("app_saved_no_picture", not [name for name in result["mcp_dir"] if name.lower().endswith((".png", ".jpg", ".bmp"))])
+    result["visible_desktop_before"] = desk_before
+    result["visible_desktop_after"] = copy.visible_desktop()
+    need("visible_desktop_untouched", not result["visible_desktop_after"]["foreground_is_copy"] and
+         result["visible_desktop_after"]["foreground"] == desk_before["foreground"])
+    result["ok"] = ok
+    report["screenshot"] = result
+    return ok
+
+
 SEND_PRESET = "MCP test J1"
 # TEST-NET-1 (RFC 5737): an address reserved for documentation, never a real device. The cut must refuse it before
 # any connection is tried, so nothing is sent there either way.
@@ -964,6 +1232,12 @@ def run(args):
                 log("check %s: %s" % (name, "pass" if passed else "FAIL"))
                 report["checks"][name] = passed
                 ok = ok and passed
+        if "screenshot" in args.check:
+            passed = check_screenshot(copy, client, report, out)
+            log("check screenshot: %s (%s)" % ("pass" if passed else "FAIL", ", ".join(
+                name for name, good in report["screenshot"].get("asserts", {}).items() if not good) or "all asserts hold"))
+            report["checks"]["screenshot"] = passed
+            ok = ok and passed
         if "dialog" in args.check:
             passed = check_dialog(copy, client, args.dialog_post, report, not args.close_dialogs_by_message)
             log("check dialog: %s" % ("pass" if passed else "FAIL"))
@@ -1028,7 +1302,7 @@ def main():
     r.add_argument("--out", required=True, help="folder for report.json, run.log and pictures")
     r.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick")
     r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
-    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "sendpath"])
+    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "sendpath", "screenshot"])
     r.add_argument("--seed-send-preset", action="store_true",
                    help="before the start, write the test printer preset the sendpath check uses into the scratch "
                                  "data folder (a Snapmaker J1 whose host is the documentation address 192.0.2.1)")
@@ -1040,7 +1314,19 @@ def main():
     r.add_argument("--shot", action="store_true", help="picture the copy's windows with PrintWindow")
     r.add_argument("--start-timeout", type=int, default=180)
     r.add_argument("--stop-timeout", type=int, default=30)
+    s = sub.add_parser("screenshot", help="save a picture of a running test copy's window (window_screenshot)")
+    s.add_argument("--datadir", required=True, help="the running copy's scratch data folder (its mcp/server.json)")
+    s.add_argument("--file", required=True, help="the .png to write, on this side; the app writes no file")
+    s.add_argument("--target", default="main", help="main, canvas, dialog, or a window's ref from window_list")
+    s.add_argument("--max-dim", type=int, default=0, help="long edge in pixels, 256 to 2000; default 1280")
     args = parser.parse_args()
+    if args.command == "screenshot":
+        client = McpClient.from_datadir(args.datadir)
+        client.initialize()
+        info = client.screenshot(args.file, args.target, args.max_dim or None)
+        info.pop("png")
+        print(json.dumps(info))
+        return 0
     try:
         check_datadir(args.datadir, args.exe)
     except ValueError as err:

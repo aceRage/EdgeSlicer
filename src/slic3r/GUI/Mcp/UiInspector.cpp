@@ -1221,6 +1221,23 @@ json UiInspector::windows()
     return out;
 }
 
+wxTopLevelWindow* UiInspector::top_level(const std::string& ref)
+{
+    std::string     err;
+    const UiTarget* t = m_refs.resolve(ref, m_ui_generation(), err);
+    if (t == nullptr)
+        throw ToolFailure(err, {{"code", "stale_ref"}});
+    wxWindow* w = t->kind == UiTarget::Kind::Window && t->page < 0 ? t->window.get() : nullptr;
+    if (t->kind == UiTarget::Kind::Window && t->page < 0 && w == nullptr)
+        throw ToolFailure("The window is gone; call window_list again", {{"code", "stale_ref"}});
+    auto* tlw = dynamic_cast<wxTopLevelWindow*>(w);
+    if (tlw == nullptr)
+        throw ToolFailure("That ref is no window: give main, canvas, dialog or a window's ref from window_list", {{"code", "unsupported"}});
+    if (hidden_from_automation(tlw))
+        throw ToolFailure("That window is hidden from automation", {{"code", "hidden"}});
+    return tlw;
+}
+
 // ---- click (phase 3c) -------------------------------------------------------------------------
 
 namespace {

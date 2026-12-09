@@ -12,6 +12,7 @@
 #include <boost/filesystem/path.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <sstream>
@@ -197,10 +198,10 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
 {
     const std::string text = GUI::Mcp::server_info().instructions;
     CHECK(text.size() < 4096);
-    for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "dialog_answer", "widget_click"})
+    for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "dialog_answer", "widget_click", "window_screenshot"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
-    for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_screenshot",
+    for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_save_screenshot", "recording_",
                                "widget_set_value", "keyboard_press", "mouse_gesture", "page_buttons", "script_run", "replay_", "action_run", "object_list", "plate_slice", "settings_", "job_cancel"})
         CHECK(text.find(absent) == std::string::npos);
 }
@@ -337,5 +338,170 @@ TEST_CASE("Phase 3: no call site drives the system pointer or keyboard", "[Agent
     INFO("in-app input only: synthesize wx events or call the handler; never the system's pointer or keyboard");
     CHECK(found == std::vector<std::string>{});
     CHECK(allowed_hits <= 1);
+}
+#endif
+
+// MCP port phase 4: a screenshot is made from the app's own windows (a framebuffer render of the 3D view, and a
+// window printing itself into memory). Nothing in the source tree may read the screen, the desktop, a monitor or
+// another program's window. The scan is of every source file, so a capture path added later cannot bring one in.
+#ifdef EDGE_SOURCE_DIR
+namespace {
+
+std::string without_spaces(const std::string& code)
+{
+    std::string out;
+    for (char c : code)
+        if (c != ' ' && c != '\t')
+            out += c;
+    return out;
+}
+
+// Whether `name(` is called in the line (spaces removed): not as part of a longer identifier.
+bool calls(const std::string& packed, const std::string& name)
+{
+    for (std::size_t at = packed.find(name + "("); at != std::string::npos; at = packed.find(name + "(", at + 1))
+        if (at == 0 || !scan_ident(packed[at - 1]))
+            return true;
+    return false;
+}
+
+// An API whose only use is to capture a screen, a monitor or a window through the window system: Windows Graphics
+// Capture, desktop duplication, CoreGraphics and ScreenCaptureKit captures, X11 and GDK reads of a window or the
+// root window. Any use at all.
+bool capture_api(const std::string& code)
+{
+    static const std::vector<std::string> names{"GraphicsCaptureItem", "GraphicsCaptureSession", "Direct3D11CaptureFramePool",
+                                                "CreateForMonitor", "IDXGIOutputDuplication", "DuplicateOutput",
+                                                "CGWindowListCreateImage", "CGDisplayCreateImage", "CGDisplayStream",
+                                                "SCScreenshotManager", "SCStream", "SCShareableContent", "XGetImage",
+                                                "XShmGetImage", "XCompositeNameWindowPixmap", "gdk_pixbuf_get_from_window",
+                                                "gdk_get_default_root_window", "gdk_screen_get_root_window"};
+    for (const std::string& name : names)
+        if (code.find(name) != std::string::npos)
+            return true;
+    return false;
+}
+
+// A device context of the whole screen or of a window's frame, or the desktop window's handle.
+bool holds_screen_dc(const std::string& code)
+{
+    const std::string packed = without_spaces(code);
+    if (packed.find("wxScreenDC") != std::string::npos)
+        return true;
+    for (const char* whole : {"GetDC(nullptr)", "GetDC(NULL)", "GetDC(0)"})
+        for (std::size_t at = packed.find(whole); at != std::string::npos; at = packed.find(whole, at + 1))
+            if (at == 0 || !scan_ident(packed[at - 1]))
+                return true;
+    for (const char* name : {"GetDesktopWindow", "GetWindowDC", "CreateDC", "CreateDCW", "CreateDCA"})
+        if (calls(packed, name))
+            return true;
+    return false;
+}
+
+// A call that copies pixels out of a device context.
+bool copies_pixels(const std::string& code)
+{
+    const std::string packed = without_spaces(code);
+    for (const char* name : {"BitBlt", "StretchBlt", "Blit", "StretchBlit", "GetPixel", "GetDIBits", "GetAsBitmap"})
+        if (calls(packed, name))
+            return true;
+    return false;
+}
+
+bool prints_window(const std::string& code) { return calls(without_spaces(code), "PrintWindow"); }
+
+} // namespace
+
+TEST_CASE("Phase 4: the scan for screen reads finds them and leaves look-alikes", "[AgentTestMode][Mcp]")
+{
+    for (const char* api : {"auto item = GraphicsCaptureItem::CreateFromVisual(v);", "interop->CreateForMonitor(monitor, iid, &item);",
+                            "CGImageRef image = CGWindowListCreateImage(bounds, option, id, kCGWindowImageDefault);",
+                            "[SCShareableContent getShareableContentWithCompletionHandler:handler];",
+                            "XImage* image = XGetImage(display, root, 0, 0, w, h, AllPlanes, ZPixmap);",
+                            "GdkPixbuf* p = gdk_pixbuf_get_from_window(gdk_get_default_root_window(), 0, 0, w, h);",
+                            "hr = output->DuplicateOutput(device, &duplication);"}) {
+        INFO(api);
+        CHECK(capture_api(api));
+    }
+    for (const char* dc : {"wxScreenDC dc;", "HDC screen = ::GetDC(nullptr);", "HDC hDC = GetDC(NULL);", "HDC dc = GetDC( 0 );",
+                           "HWND desktop = ::GetDesktopWindow();", "HDC frame = GetWindowDC(hwnd);",
+                           "HDC display = CreateDCW(L\"DISPLAY\", nullptr, nullptr, nullptr);"}) {
+        INFO(dc);
+        CHECK(holds_screen_dc(dc));
+    }
+    for (const char* copy : {"::BitBlt(memory, 0, 0, w, h, screen, x, y, SRCCOPY);", "memdc.Blit({0, 0}, sz, &dc, {0, 0});",
+                             "StretchBlt(dst, 0, 0, w, h, src, 0, 0, sw, sh, SRCCOPY);", "COLORREF c = GetPixel(dc, x, y);",
+                             "wxBitmap shot = dc.GetAsBitmap();"}) {
+        INFO(copy);
+        CHECK(copies_pixels(copy));
+    }
+    CHECK(prints_window("const bool ok = ::PrintWindow(hwnd, memory, flags) != 0;"));
+    // Look-alikes: a window's own DC, a memory DC, a client DC, our own functions.
+    for (const char* other : {"HDC memory = ::CreateCompatibleDC(nullptr);", "HDC dc = ::GetDC(hwnd);", "wxClientDC dc(this);",
+                              "wxMemoryDC memdc;", "bool print_window(HWND hwnd, int width, int height);", "HDC dc = GetDC(m_hwnd);",
+                              "image.GetSubImage(rect);", "ok = MyPrintWindow(hwnd);"}) {
+        INFO(other);
+        CHECK_FALSE(capture_api(other));
+        CHECK_FALSE(holds_screen_dc(other));
+        CHECK_FALSE(copies_pixels(other));
+        CHECK_FALSE(prints_window(other));
+    }
+}
+
+TEST_CASE("Phase 4: no call site reads the screen, the desktop or another program's window", "[AgentTestMode][Mcp]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path root = fs::path(EDGE_SOURCE_DIR) / "src";
+    REQUIRE(fs::is_directory(root / "slic3r" / "GUI" / "Mcp"));
+    // Files that hold a screen DC or the desktop window today, none of them to copy pixels: text measuring
+    // (FlashForge widgets), a font's metrics (Emboss), the system DPI (GUI_Utils) and dark mode's theme calls.
+    // A new file here is a new reader of the screen and needs a look before it joins the list.
+    const std::vector<std::string> screen_dc_files{"Emboss.cpp", "DeviceListPanel.cpp", "FFWebViewPanel.cpp", "GUI_Utils.cpp", "FFButton.cpp",
+                                                   "dark_mode.cpp"};
+    // DeviceListPanel.cpp measures text with a screen DC in one function and, in another, copies its own paint DC
+    // into a bitmap. No other file with a screen DC may copy pixels at all.
+    const std::string screen_dc_with_copy = "DeviceListPanel.cpp";
+    // PrintWindow asks one window to draw itself into a bitmap. Both callers pass the handle of a wx window of this
+    // process: the AMS preview tool, and the MCP window capture, which also checks the handle's process.
+    const std::vector<std::string> print_window_files{"AmsUiPreview.cpp", "WindowCapture.cpp"};
+
+    const auto listed = [](const std::vector<std::string>& names, const fs::path& file) {
+        return std::find(names.begin(), names.end(), file.filename().string()) != names.end();
+    };
+    std::vector<std::string> apis, screen_dcs, copies, prints;
+    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        const fs::path&   file = it->path();
+        const std::string ext  = file.extension().string();
+        if (!fs::is_regular_file(file) || (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".mm" && ext != ".m"))
+            continue;
+        boost::nowide::ifstream  in(file.string().c_str());
+        std::string              line;
+        bool                     has_screen_dc = false;
+        std::vector<std::string> file_copies;
+        for (int number = 1; std::getline(in, line); ++number) {
+            const std::string code  = line.substr(0, line.find("//"));
+            const std::string where = file.string() + ":" + std::to_string(number);
+            if (capture_api(code))
+                apis.push_back(where);
+            if (holds_screen_dc(code)) {
+                has_screen_dc = true;
+                if (!listed(screen_dc_files, file))
+                    screen_dcs.push_back(where);
+            }
+            if (copies_pixels(code))
+                file_copies.push_back(where);
+            if (prints_window(code) && !listed(print_window_files, file))
+                prints.push_back(where);
+        }
+        if (has_screen_dc && file.filename().string() != screen_dc_with_copy)
+            copies.insert(copies.end(), file_copies.begin(), file_copies.end());
+        if (has_screen_dc && file.filename().string() == screen_dc_with_copy)
+            CHECK(file_copies.size() <= 1);
+    }
+    INFO("a picture comes from the app's own windows: GLCanvas3D::render_and_capture() and Mcp/WindowCapture.cpp");
+    CHECK(apis == std::vector<std::string>{});
+    CHECK(screen_dcs == std::vector<std::string>{});
+    CHECK(copies == std::vector<std::string>{});
+    CHECK(prints == std::vector<std::string>{});
 }
 #endif

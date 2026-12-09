@@ -3763,6 +3763,10 @@ void GLCanvas3D::render(bool only_init)
         return;
     }
 
+    // Edge, MCP port phase 4: render_and_capture()'s frame goes to a framebuffer object, not to the window.
+    if (m_frame_capture != nullptr && !_begin_frame_capture())
+        return;
+
     const Size& cnv_size = get_canvas_size();
     // Probably due to different order of events on Linux/GTK2, when one switched from 3D scene
     // to preview, this was called before canvas had its final size. It reported zero width
@@ -3794,7 +3798,9 @@ void GLCanvas3D::render(bool only_init)
     camera.UpdateFrustum();
     wxGetApp().imgui()->new_frame();
 
-    if (m_picking_enabled) {
+    // Edge, MCP port phase 4: no picking in a captured frame. It reads single pixels back, which a multisampled
+    // framebuffer object does not allow, and a capture must not change what is hovered.
+    if (m_picking_enabled && m_frame_capture == nullptr) {
         if (m_rectangle_selection.is_dragging())
             // picking pass using rectangle selection
             _rectangular_selection_picking_pass();
@@ -4122,6 +4128,15 @@ void GLCanvas3D::render(bool only_init)
     // logged too, so a user log shows the renderer came up without errors.
     report_frame_gl_errors("frame");
 
+    // Edge, MCP port phase 4: a captured frame is read back and never presented.
+    if (m_frame_capture != nullptr) {
+        _end_frame_capture();
+        report_frame_gl_errors("frame capture");
+        if (show_render_stats)
+            m_frame_profiler->end_frame();
+        return;
+    }
+
     // Code run from inside this frame - a modal dialog a gizmo opened from its ImGui panel, a
     // synchronous paint of another canvas - may have made a different surface current. Bind this one
     // again before presenting, so the swap is not issued against a window the context no longer
@@ -4144,6 +4159,148 @@ void GLCanvas3D::render(bool only_init)
         if (show_render_stats)
             m_frame_profiler->end_frame();
     }
+}
+
+bool GLCanvas3D::render_and_capture(std::vector<unsigned char>& rgb, int& width, int& height, std::string& err)
+{
+    rgb.clear();
+    width = height = 0;
+    if (m_in_render) {
+        err = "The 3D view is in the middle of drawing a frame (a dialog was opened from it); capture the window instead";
+        return false;
+    }
+    if (m_canvas == nullptr || !_is_shown_on_screen()) {
+        err = "The 3D view is not shown; switch to its tab first";
+        return false;
+    }
+    if (m_canvas_type == ECanvasType::CanvasShowcase) {
+        err = "The Showcase view draws its own frame, which is not captured yet";
+        return false;
+    }
+    // A change that takes more than one frame to show (an ImGui window sizing itself to new content, a camera
+    // that was asked to zoom) is drawn by the idle loop's next frames. A capture is often the first frame after
+    // the change, so two ordinary frames go to the window first.
+    render();
+    render();
+    FrameCapture capture;
+    capture.rgb     = &rgb;
+    m_frame_capture = &capture;
+    Slic3r::ScopeGuard reset([this]() { m_frame_capture = nullptr; });
+    render();
+    if (!capture.done) {
+        err = capture.error.empty() ? "The 3D view did not draw a frame" : capture.error;
+        rgb.clear();
+        return false;
+    }
+    width  = capture.width;
+    height = capture.height;
+    return true;
+}
+
+bool GLCanvas3D::_begin_frame_capture()
+{
+    FrameCapture& c = *m_frame_capture;
+    if (OpenGLManager::get_framebuffers_type() != OpenGLManager::EFramebufferType::Arb) {
+        c.error = "This OpenGL has no framebuffer objects; the 3D view cannot be captured";
+        return false;
+    }
+    const Size size = get_canvas_size();
+    c.width  = size.get_width();
+    c.height = size.get_height();
+    if (c.width < 10 || c.height < 10) {
+        c.error = "The 3D view has no size yet";
+        return false;
+    }
+    c.multisample = OpenGLManager::can_multisample();
+    GLint max_samples = 0;
+    glsafe(::glGetIntegerv(GL_MAX_SAMPLES, &max_samples));
+    const GLsizei samples = std::max<GLint>(1, std::min<GLint>(max_samples, 4));
+
+    GLuint fbo = 0, color = 0, depth = 0;
+    glsafe(::glGenFramebuffers(1, &fbo));
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, fbo));
+    glsafe(::glGenRenderbuffers(1, &color));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, color));
+    if (c.multisample)
+        glsafe(::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, c.width, c.height));
+    else
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, c.width, c.height));
+    glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color));
+    glsafe(::glGenRenderbuffers(1, &depth));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, depth));
+    if (c.multisample)
+        glsafe(::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, c.width, c.height));
+    else
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, c.width, c.height));
+    glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth));
+    glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, 0));
+    c.fbo   = fbo;
+    c.color = color;
+    c.depth = depth;
+    if (::glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        c.error = "The framebuffer for the capture is not complete";
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+        glsafe(::glDeleteRenderbuffers(1, &color));
+        glsafe(::glDeleteRenderbuffers(1, &depth));
+        glsafe(::glDeleteFramebuffers(1, &fbo));
+        c.fbo = c.color = c.depth = 0;
+        return false;
+    }
+    return true;
+}
+
+void GLCanvas3D::_end_frame_capture()
+{
+    FrameCapture& c = *m_frame_capture;
+    const int     w = c.width, h = c.height;
+    std::vector<unsigned char> pixels(size_t(w) * size_t(h) * 4);
+    GLuint fbo = c.fbo, color = c.color, depth = c.depth;
+    bool   read = false;
+    if (c.multisample) {
+        // A multisampled buffer is not read directly: resolve it into a plain one first.
+        GLuint resolve_fbo = 0, resolve_color = 0;
+        glsafe(::glGenFramebuffers(1, &resolve_fbo));
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, resolve_fbo));
+        glsafe(::glGenRenderbuffers(1, &resolve_color));
+        glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, resolve_color));
+        glsafe(::glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h));
+        glsafe(::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, resolve_color));
+        glsafe(::glBindRenderbuffer(GL_RENDERBUFFER, 0));
+        if (::glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo));
+            glsafe(::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_fbo));
+            glsafe(::glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST));
+            glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_fbo));
+            glsafe(::glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void*)pixels.data()));
+            read = true;
+        } else
+            c.error = "The framebuffer for the capture's resolve is not complete";
+        glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+        glsafe(::glDeleteRenderbuffers(1, &resolve_color));
+        glsafe(::glDeleteFramebuffers(1, &resolve_fbo));
+    } else {
+        glsafe(::glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void*)pixels.data()));
+        read = true;
+    }
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
+    glsafe(::glDeleteRenderbuffers(1, &color));
+    glsafe(::glDeleteRenderbuffers(1, &depth));
+    glsafe(::glDeleteFramebuffers(1, &fbo));
+    c.fbo = c.color = c.depth = 0;
+    if (!read)
+        return;
+    // OpenGL rows run bottom-up.
+    c.rgb->resize(size_t(w) * size_t(h) * 3);
+    unsigned char* rgb = c.rgb->data();
+    for (int y = 0; y < h; ++y) {
+        const unsigned char* src = pixels.data() + size_t(h - 1 - y) * size_t(w) * 4;
+        for (int x = 0; x < w; ++x, src += 4, rgb += 3) {
+            rgb[0] = src[0];
+            rgb[1] = src[1];
+            rgb[2] = src[2];
+        }
+    }
+    c.done = true;
 }
 
 static const char* gl_canvas_type_name(GLCanvas3D::ECanvasType type)
