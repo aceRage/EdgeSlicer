@@ -928,7 +928,7 @@ no non-loopback socket, which would catch what this list misses.
 ### 11.4.1 Phase 2 as built (branch `feat/mcp-endpoint`, stacked on `feat/mcp-core`)
 
 **Served:** `EdgeSlicer.exe --mcp --datadir <scratch> [--mcp-port N]` starts agent test mode and, at the end of
-`post_init`, the MCP endpoint on `127.0.0.1` (bearer token from `EDGE_MCP_TOKEN` or `<datadir>/mcp/token`; port
+`post_init` (see the 2026-12-09 fix below), the MCP endpoint on `127.0.0.1` (bearer token from `EDGE_MCP_TOKEN` or `<datadir>/mcp/token`; port
 picked by the system unless `--mcp-port` names one; port, pid and token published in `<datadir>/mcp/server.json`,
 removed when the endpoint closes). Three tools: `app_state`, `app_wait`, `app_log`.
 
@@ -989,6 +989,13 @@ and FlashForge's log export, which only reads local system information.
 - Of the three new test cases the phase 2 scope names, two exist (default data folder refused; a refused action is
   counted and logged). "A Send attempt is refused at the chokepoint" is covered by code only: no test drives a
   real send path, and "excluded tools are absent" has nothing to check until a tool is unlisted.
+
+**Found by the Mac build (2026-12-09), fixed:** the endpoint was started at the end of the `GUI_App` constructor
+instead of `post_init()`. `--mcp-port` was ignored (`init_params` is set after the constructor), and a start-up
+that failed destroyed the application while the endpoint still served (use-after-free in a request). It now starts
+at the end of `post_init()`; `McpEndpoint::shut_down()` shuts the request gate first and is final; `~GUI_App` stops
+the endpoint for the paths where `OnExit` never runs. The gate is `McpRequestGate.hpp`, tested in
+`tests/automation`. No graceful quit tool yet (phase 3): the Mac has to end a copy with SIGTERM.
 
 ### 11.5 Decisions added by phase 0
 
