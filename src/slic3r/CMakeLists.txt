@@ -1111,6 +1111,11 @@ set(SLIC3R_GUI_SOURCES
     Utils/HubHomeLogic.hpp
     Utils/HubMosaic.cpp
     Utils/HubMosaic.hpp
+    Utils/HubPairing.cpp
+    Utils/HubPairing.hpp
+    Utils/HubPairingReconnect.cpp
+    Utils/HubAnnounce.cpp
+    Utils/HubAnnounce.hpp
     Utils/PrintersMonitor.cpp
     Utils/PrintersMonitor.hpp
     Utils/HubHandover.hpp
@@ -1557,6 +1562,8 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/SendMultiMachinePage.cpp                  # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
     GUI/DeviceTab/uiDeviceUpdateVersion.cpp       # #define VERSION_STR breaks paho's async_client.h in neighbours
     Utils/Bonjour.cpp                             # optional becomes ambiguous (std vs boost) after a neighbour's using-directive
+    Utils/HubAnnounce.cpp                         # windows.h with its own macros; file-local names (api, s_current)
+    Utils/HubPairingReconnect.cpp                 # file-local OpenSSL helpers (EcKey, hmac_sha256) also in WebPush.cpp
     GUI/BitmapCache.cpp                           # defines NANOSVG(RAST)_IMPLEMENTATION before its include
     GUI/GLTexture.cpp                             # defines STB_DXT_IMPLEMENTATION before its include
     GUI/IconManager.cpp                           # defines STB_RECT_PACK_IMPLEMENTATION before its include

@@ -66,6 +66,7 @@ add_executable(${_TEST_NAME}_tests
     hub_mosaic_tests.cpp
     hub_handover_tests.cpp
     hub_quit_tests.cpp
+    hub_pairing_tests.cpp
     web_load_retry_tests.cpp
     webview2_args_tests.cpp
     webview2_userdata_tests.cpp

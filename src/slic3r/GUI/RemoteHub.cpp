@@ -27,6 +27,8 @@
 #include "slic3r/Utils/TailscaleCli.hpp" // where the CLI lives per platform, and the POSIX way to run it
 #include "slic3r/Utils/HubPlatform.hpp"   // go2rtc/ffmpeg lookup, macOS/Linux firewall, port holder, route, keep-alive, child processes
 #include "slic3r/Utils/HubQuit.hpp"
+#include "slic3r/Utils/HubPairing.hpp"    // LAN discovery: the TXT record, pairing requests, known-phone reconnect
+#include "slic3r/Utils/HubAnnounce.hpp"   // LAN discovery: the OS mDNS registration
 #include "slic3r/Utils/HubMosaic.hpp"     // the TV wall's camera mosaic (one H.264 stream per page)       // SIGTERM/SIGINT/SIGHUP -> the tray's Quit, and the shutdown safety net
 
 #include <boost/asio.hpp>
@@ -96,6 +98,9 @@
 #include <wx/msgdlg.h>
 #include <wx/notifmsg.h>
 #include <wx/taskbar.h>
+#include <wx/button.h>
+#include <wx/sizer.h>
+#include <wx/stattext.h>
 #ifdef __APPLE__
 #include "slic3r/Utils/MacDarkMode.hpp" // mac_make_accessory_app, mac_activate_app
 #endif
@@ -2638,7 +2643,10 @@ std::vector<std::string> Testing::pair_features()
                                    // POST /printers/<id>/forget, and `configured` on the /summary rows
                                    "forget_printer",
                                    // the same route removes the printer at its source; /summary rows carry `remove`
-                                   "remove_printer" };
+                                   "remove_printer",
+                                   // GET /discover/v1/id, the mDNS announcement and the /discover/v1/pair* routes
+                                   // (docs/hub_lan_discovery.md): a paired app may store hubid and heal by LAN scan
+                                   "lan_discovery" };
     for (const std::string& s : SliceV1::pair_features())
         f.push_back(s);
     for (const std::string& s : PaintV1::pair_features())
@@ -3904,6 +3912,60 @@ private:
     // counter rather than the number of remembered old tokens, because that list is capped at
     // three: a client comparing versions must see a number that only ever goes up.
     int                            m_token_version { 1 };
+
+public:
+    // ---- LAN discovery and pairing (docs/hub_lan_discovery.md) ----
+    // What the tray app plugs in so a pairing request can reach the person at the PC. Every hook
+    // is called on a server thread and marshals to the GUI thread itself; none may block.
+    struct PairHooks
+    {
+        std::function<void(const HubPairing::PendingView&)>                    show;   // the Allow / Deny prompt
+        std::function<void(const std::string& id)>                             close;  // that prompt is moot (timed out, cancelled)
+        std::function<void(const std::string& title, const std::string& text)> notice; // "<phone> reconnected"
+    };
+    void set_pair_hooks(PairHooks hooks);
+    // The owner's answer (the prompt, or POST /hub/discover/decide). False when no longer pending.
+    bool pair_decide(const std::string& id, bool allow, const char* source);
+    bool lan_pairing();
+    bool reconnect_known();
+    void set_lan_pairing(bool on);
+    void set_reconnect_known(bool on);
+    int  known_device_count();
+    int  forget_known_devices(); // every one; answers how many
+    // From loop(): time out requests (closing their prompts) and keep the mDNS announcement in
+    // step with the phone switch, the port, the address and the pairing setting.
+    void discover_tick();
+    void announce_stop();
+
+private:
+    void handle_discover(tcp::socket& client, Request& r, const std::string& rest, const std::string& peer_ip, bool peer_loopback,
+                         bool peer_private, bool phone);
+    json discover_json();
+    void remember_known_device(const std::string& key, const std::string& label);
+    void forget_known_device(const std::string& key);
+
+    static std::string os_random_bytes(size_t n)
+    {
+        std::random_device rd;
+        std::string        s;
+        while (s.size() < n) s += (char) (rd() & 0xffu);
+        return s;
+    }
+
+    // m_pair_mutex guards everything below it and is never held together with m_mutex.
+    std::mutex                     m_pair_mutex;
+    HubPairing::Requests           m_pair_requests { &HubServer::os_random_bytes };
+    HubPairing::Challenges         m_pair_challenges { &HubServer::os_random_bytes };
+    HubPairing::KnownDevices       m_known_devices;
+    bool                           m_known_loaded { false }; // settings.json had a "known_devices" list
+    PairHooks                      m_pair_hooks;
+    bool                           m_lan_pairing { true };
+    bool                           m_reconnect_known { true };
+    // The announcement (loop thread only, apart from the flags).
+    HubAnnounce::Service           m_announced;
+    long long                      m_announce_checked_ms { 0 };
+    std::atomic<bool>              m_announce_dirty { true };
+    std::atomic<bool>              m_announce_active { false };
 };
 
 // The tray balloon, set by HubApp once the icon exists (the server itself is wx-free and runs on
@@ -3931,6 +3993,14 @@ json HubServer::info_json()
     const FirewallState fw     = firewall_state(false);     // takes m_mutex itself: before the lock below
     const FirewallState lan_fw = lan_firewall_state(false); // ditto
     json j;
+    {
+        // LAN discovery's switches (m_pair_mutex is never held with m_mutex, so before it).
+        std::lock_guard<std::mutex> plock(m_pair_mutex);
+        j["lan_pairing"]     = m_lan_pairing;
+        j["reconnect_known"] = m_reconnect_known;
+        j["known_devices"]   = (int) m_known_devices.entries().size();
+    }
+    j["lan_announced"] = m_announce_active.load();
     std::lock_guard<std::mutex> lock(m_mutex);
     json v;
     v["webrtc_port"]  = m_webrtc_port;
@@ -4042,6 +4112,17 @@ void HubServer::write_hub_json()
         // hub.json deliberately does NOT get a copy - that file is the one instances and the page
         // read, and the private key has no business being anywhere they can see it.
         if (m_identity.valid()) st["identity"] = json::parse(Testing::identity_settings_dump(m_identity));
+    }
+    {
+        // LAN discovery (docs/hub_lan_discovery.md): the two switches and the phones that may
+        // reconnect by themselves. Public keys and labels only; never a request, a secret or a nonce.
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        st["lan_pairing"]     = m_lan_pairing;
+        st["reconnect_known"] = m_reconnect_known;
+        json known            = json::array();
+        for (const auto& e : m_known_devices.entries())
+            known.push_back(json{ { "key", e.key }, { "label", e.label }, { "added", e.added_ms }, { "seen", e.seen_ms } });
+        st["known_devices"] = known;
     }
     // The notification destinations live here too, and for the same reason: a hub restart must
     // not lose the relay somebody set up. RemoteNotify owns them; this is the only writer of the
@@ -6438,6 +6519,7 @@ bool HubServer::set_phone(bool on, const std::string& token)
     }
     if (!changed) return true;
     const bool ok = bind(on);
+    m_announce_dirty = true; // on: announce on the LAN; off: withdraw (discover_tick)
     write_hub_json();
     BOOST_LOG_TRIVIAL(info) << "RemoteHub: phone access " << (on ? "on" : "off");
     return ok;
@@ -6832,7 +6914,46 @@ void HubServer::handle_hub(tcp::socket& client, Request& r)
         // The one route that replaces the phone link. Everything saved from the old one stops
         // working, so the hub page and the tray both ask the person before calling it.
         new_link();
+        // ?forget_known=1: also stop every phone that could reconnect by itself on the LAN (the
+        // choice to make when the link is replaced because a phone was lost or given away).
+        if (query_param(r.query, "forget_known") == "1") forget_known_devices();
         respond_json(client, 200, info_json().dump());
+    } else if (r.path == "/hub/discover" && r.method == "GET") {
+        respond_json(client, 200, discover_json().dump());
+    } else if (r.path == "/hub/discover" && r.method == "POST") {
+        // {"lan_pairing": bool, "reconnect_known": bool} - either or both.
+        std::string body;
+        if (!read_small_body(client, r, body, 4096)) { respond_json(client, 413, json_error("request too large")); return; }
+        try {
+            const json in = json::parse(body);
+            if (in.contains("lan_pairing") && in["lan_pairing"].is_boolean()) set_lan_pairing(in["lan_pairing"].get<bool>());
+            if (in.contains("reconnect_known") && in["reconnect_known"].is_boolean()) set_reconnect_known(in["reconnect_known"].get<bool>());
+        } catch (...) { respond_json(client, 400, json_error("the body must be JSON")); return; }
+        respond_json(client, 200, discover_json().dump());
+    } else if (r.path == "/hub/discover/decide" && r.method == "POST") {
+        // {"id": "<request id>", "allow": bool} - the same answer as the PC prompt's buttons.
+        std::string body;
+        if (!read_small_body(client, r, body, 4096)) { respond_json(client, 413, json_error("request too large")); return; }
+        std::string id;
+        bool        allow = false;
+        try {
+            const json in = json::parse(body);
+            id    = in.value("id", std::string());
+            allow = in.value("allow", false);
+        } catch (...) { respond_json(client, 400, json_error("the body must be JSON")); return; }
+        if (!pair_decide(id, allow, "the control plane")) { respond_json(client, 404, json_error("no such pending request")); return; }
+        respond_json(client, 200, discover_json().dump());
+    } else if (r.path == "/hub/discover/forget" && r.method == "POST") {
+        // {"key": "<p256dh>"} or {"all": true} - phones that may no longer reconnect by themselves.
+        std::string body;
+        if (!read_small_body(client, r, body, 4096)) { respond_json(client, 413, json_error("request too large")); return; }
+        try {
+            const json in = json::parse(body);
+            if (in.value("all", false)) forget_known_devices();
+            else forget_known_device(in.value("key", std::string()));
+        } catch (...) { respond_json(client, 400, json_error("the body must be JSON")); return; }
+        write_hub_json();
+        respond_json(client, 200, discover_json().dump());
     } else if (r.path == "/hub/notify" && r.method == "GET") {
         // Every credential here (an ntfy topic, a Pushover key, a webhook's secret path) comes
         // back masked to its last four characters. This route lives on the admin listener, so
@@ -6931,8 +7052,12 @@ void HubServer::handle_hub(tcp::socket& client, Request& r)
         // not, why in a sentence. The .p8 and the service account appear here only as "has_key".
         respond_json(client, 200, AppPush::masked_json().dump());
     } else if (r.path == "/hub/apppush" && r.method == "DELETE") {
+        const std::string removed_key = AppPush::device_key_for_id(query_param(r.query, "id"));
         const auto res = AppPush::remove(query_param(r.query, "id"));
-        if (res.first == 200) write_hub_json();
+        if (res.first == 200) {
+            forget_known_device(removed_key); // removed on the PC: no reconnect without the prompt
+            write_hub_json();
+        }
         respond_json(client, res.first, res.second);
     } else if (r.path == "/hub/apppush/options" && r.method == "POST") {
         if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
@@ -7298,7 +7423,15 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
         std::string body;
         if (!read_small_body(client, r, body, 16 * 1024)) { respond_json(client, 413, json_error("that is too large for a device")); return; }
         const auto res = AppPush::register_device(body);
-        if (res.first == 200) write_hub_json();
+        if (res.first == 200) {
+            // The phone's public key is also what lets it reconnect on the LAN later without the
+            // prompt (docs/hub_lan_discovery.md), even after a new link.
+            try {
+                const json in = json::parse(body);
+                remember_known_device(in.value("p256dh", std::string()), in.value("label", std::string()));
+            } catch (...) {}
+            write_hub_json();
+        }
         respond_json(client, res.first, res.second);
         return;
     }
@@ -7308,6 +7441,12 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
         // device token is registered here.
         std::string body;
         if (!read_small_body(client, r, body, 16 * 1024)) { respond_json(client, 413, json_error("that is too large")); return; }
+        // An unpaired phone no longer reconnects by itself either.
+        try {
+            const json in = json::parse(body);
+            if (in.is_object())
+                forget_known_device(AppPush::device_key_for_token(in.value("platform", std::string()), in.value("token", std::string())));
+        } catch (...) {}
         const auto res = AppPush::forget_device(body);
         write_hub_json();
         respond_json(client, res.first, res.second);
@@ -7644,6 +7783,13 @@ void HubServer::serve(std::unique_ptr<tcp::socket> owner, bool admin)
             handle_hub(client, r);
             return;
         }
+        // LAN discovery (docs/hub_lan_discovery.md): GET /discover/v1/id answers anybody who got
+        // this far; the pairing routes answer only a LAN peer (never a loopback peer - that is
+        // Tailscale Serve, the relay or a tunnel - nor a relayed stream), with phone access on.
+        if (r.path.compare(0, 13, "/discover/v1/") == 0) {
+            handle_discover(client, r, r.path.substr(13), peer.to_string(), peer.is_loopback(), is_private_v4(peer), phone);
+            return;
+        }
         // /r/<token>/... - the token pulled out of the path first, so it can be compared in
         // constant time instead of as a path prefix.
         const std::string prefix = "/r/" + token;
@@ -7828,6 +7974,21 @@ bool HubServer::start()
         // before this existed, or one whose identity object is malformed, simply yields an invalid
         // one and a fresh pair is minted below.
         m_identity = Testing::identity_from_settings(j.dump());
+        // LAN discovery: both switches default on; the known phones survive a new link on purpose.
+        {
+            std::lock_guard<std::mutex> plock(m_pair_mutex);
+            m_lan_pairing     = j.value("lan_pairing", true);
+            m_reconnect_known = j.value("reconnect_known", true);
+            if (j.contains("known_devices") && j["known_devices"].is_array()) {
+                m_known_loaded = true;
+                for (const auto& e : j["known_devices"]) {
+                    if (!e.is_object()) continue;
+                    const std::string key = e.value("key", std::string());
+                    if (m_known_devices.remember(key, e.value("label", std::string()), e.value("added", 0LL)))
+                        m_known_devices.touch(key, e.value("seen", 0LL));
+                }
+            }
+        }
         // A data dir written before this existed gets its version from what it can still see: the
         // links it remembers replacing, plus this one. Only ever a floor, and it only ever grows.
         m_token_version = std::max(1, j.value("token_version", 0));
@@ -7865,6 +8026,19 @@ bool HubServer::start()
     // the very first push can be signed. Only AppPush's memory holds the private half.
     AppPush::set_identity(m_identity.hubid, m_identity.public_hex, m_identity.private_hex);
     AppPush::start(apppush_saved);  // reads the .p8 and the service account, if either is set
+    // The first start with LAN discovery: the phones already registered for notifications are the
+    // phones that may reconnect by themselves. Once, then settings.json's list is the truth.
+    {
+        std::lock_guard<std::mutex> plock(m_pair_mutex);
+        if (!m_known_loaded) {
+            for (const auto& kv : AppPush::device_keys())
+                m_known_devices.remember(kv.first, HubPairing::sanitize_device_name(kv.second), now_unix() * 1000);
+            m_known_loaded = true;
+            if (!m_known_devices.entries().empty())
+                BOOST_LOG_TRIVIAL(info) << "RemoteHub: " << m_known_devices.entries().size()
+                                        << " registered phone(s) may reconnect on the LAN without the prompt";
+        }
+    }
     RemoteNotify::start(notify_saved); // the relay worker; deliver() is a no-op until it has one
 
     const auto t_gc = std::chrono::steady_clock::now();
@@ -7944,6 +8118,8 @@ void HubServer::loop(bool idle_exit)
         // A phone subscribed, or the sender pruned one the push service said was gone. Saving
         // from here means the sender thread never has to reach back into HubServer.
         if (WebPush::consume_dirty() || AppPush::consume_dirty()) write_hub_json();
+        // LAN discovery: pairing requests that timed out, and the mDNS announcement.
+        try { discover_tick(); } catch (...) {}
         if (!idle_exit) continue;
         bool phone;
         {
@@ -7963,6 +8139,14 @@ void HubServer::loop(bool idle_exit)
 
 bool HubServer::shutdown()
 {
+    // Off the LAN first: a phone that browses now must not find a hub that is going away. The
+    // loop thread has ended by now, so the announcement is ours alone (bounded wait, ~1.5 s).
+    announce_stop();
+    {
+        // Nobody is left to answer a prompt.
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        m_pair_hooks = PairHooks();
+    }
     {
         // The exit note first, then hub.json: a slicer that finds hub.json gone must find the note.
         const char* reason = m_quit_reason.load();
@@ -8023,6 +8207,355 @@ bool HubServer::shutdown()
     return drained;
 }
 
+// ------------------------------------------------- LAN discovery and pairing ----
+// docs/hub_lan_discovery.md is the protocol; HubPairing.hpp the pure rules it is built from.
+
+void HubServer::set_pair_hooks(PairHooks hooks)
+{
+    std::lock_guard<std::mutex> lock(m_pair_mutex);
+    m_pair_hooks = std::move(hooks);
+}
+
+bool HubServer::pair_decide(const std::string& id, bool allow, const char* source)
+{
+    bool ok;
+    {
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        ok = m_pair_requests.decide(id, allow, now_millis());
+    }
+    if (ok)
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: LAN pairing request " << (allow ? "allowed" : "denied") << " from " << source;
+    return ok;
+}
+
+bool HubServer::lan_pairing()
+{
+    std::lock_guard<std::mutex> lock(m_pair_mutex);
+    return m_lan_pairing;
+}
+
+bool HubServer::reconnect_known()
+{
+    std::lock_guard<std::mutex> lock(m_pair_mutex);
+    return m_reconnect_known;
+}
+
+void HubServer::set_lan_pairing(bool on)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        if (m_lan_pairing == on) return;
+        m_lan_pairing = on;
+    }
+    m_announce_dirty = true; // the TXT record says whether requests are taken
+    write_hub_json();
+    BOOST_LOG_TRIVIAL(info) << "RemoteHub: LAN pairing requests " << (on ? "on" : "off");
+}
+
+void HubServer::set_reconnect_known(bool on)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        if (m_reconnect_known == on) return;
+        m_reconnect_known = on;
+    }
+    write_hub_json();
+    BOOST_LOG_TRIVIAL(info) << "RemoteHub: automatic reconnect of known phones " << (on ? "on" : "off");
+}
+
+int HubServer::known_device_count()
+{
+    std::lock_guard<std::mutex> lock(m_pair_mutex);
+    return (int) m_known_devices.entries().size();
+}
+
+int HubServer::forget_known_devices()
+{
+    int n;
+    {
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        n = (int) m_known_devices.entries().size();
+        m_known_devices.forget_all();
+    }
+    write_hub_json();
+    BOOST_LOG_TRIVIAL(info) << "RemoteHub: " << n << " phone(s) can no longer reconnect on the LAN without the prompt";
+    return n;
+}
+
+void HubServer::remember_known_device(const std::string& key, const std::string& label)
+{
+    if (!HubPairing::valid_device_key(key)) return;
+    std::lock_guard<std::mutex> lock(m_pair_mutex);
+    m_known_devices.remember(key, HubPairing::sanitize_device_name(label), now_millis());
+}
+
+void HubServer::forget_known_device(const std::string& key)
+{
+    if (key.empty()) return;
+    bool gone;
+    {
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        gone = m_known_devices.forget(key);
+    }
+    if (gone) BOOST_LOG_TRIVIAL(info) << "RemoteHub: a phone was removed and can no longer reconnect without the prompt";
+}
+
+void HubServer::announce_stop()
+{
+    HubAnnounce::stop();
+    m_announce_active = false;
+    m_announced       = HubAnnounce::Service();
+}
+
+void HubServer::discover_tick()
+{
+    const long long          now = now_millis();
+    std::vector<std::string> expired;
+    PairHooks                hooks;
+    {
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        expired = m_pair_requests.expire(now);
+        hooks   = m_pair_hooks;
+    }
+    for (const std::string& id : expired) {
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: a LAN pairing request was not answered in time and was refused";
+        if (hooks.close) hooks.close(id);
+    }
+
+    // The announcement: on a change of the phone switch or the pairing setting at once, otherwise
+    // every 30 s (the address or the port may have moved under us).
+    if (!m_announce_dirty.exchange(false) && now - m_announce_checked_ms < 30 * 1000) return;
+    m_announce_checked_ms = now;
+    bool        phone, lan;
+    int         port;
+    std::string hubid, inst;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        phone = m_phone;
+        lan   = m_lan;
+        port  = m_port;
+        hubid = m_identity.hubid;
+        inst  = m_hub_instance;
+    }
+    HubAnnounce::Service want;
+    if (phone && lan && port > 0) {
+        const std::vector<std::string> ips = lan_ips(); // a socket and a resolver call: never under a lock
+        if (!ips.empty()) {
+            HubPairing::AnnounceInfo info;
+            info.hubid        = hubid;
+            info.hub_instance = inst;
+            info.name         = hub_name();
+            info.version      = SLIC3R_VERSION;
+            info.pairing      = lan_pairing();
+            want.label        = HubPairing::instance_label(hub_name());
+            want.port         = port;
+            want.ipv4         = ips.front();
+            want.txt          = HubPairing::txt_entries(info);
+        }
+    }
+    if (want == m_announced) return; // a failed start is retried only when something changes
+    if (want.port == 0) {
+        if (m_announce_active) BOOST_LOG_TRIVIAL(info) << "RemoteHub: phone access is off, no longer announced on the LAN";
+        announce_stop();
+        return;
+    }
+    m_announce_active = HubAnnounce::start(want);
+    m_announced       = want;
+}
+
+json HubServer::discover_json()
+{
+    json j;
+    const long long now = now_millis();
+    std::lock_guard<std::mutex> lock(m_pair_mutex);
+    j["lan_pairing"]     = m_lan_pairing;
+    j["reconnect_known"] = m_reconnect_known;
+    j["announcing"]      = m_announce_active.load();
+    j["service_type"]    = HubPairing::SERVICE_TYPE;
+    const HubPairing::PendingView p = m_pair_requests.pending();
+    if (p.id.empty()) j["pending"] = nullptr;
+    else j["pending"] = json{ { "id", p.id }, { "device", p.device }, { "ip", p.ip }, { "code", p.code },
+                              { "expires_in", std::max<long long>(0, (p.expires_at_ms - now) / 1000) } };
+    j["known_devices"] = json::array();
+    for (const auto& e : m_known_devices.entries())
+        j["known_devices"].push_back(json{ { "key", e.key }, { "label", e.label }, { "added", e.added_ms }, { "seen", e.seen_ms } });
+    return j;
+}
+
+void HubServer::handle_discover(tcp::socket& client, Request& r, const std::string& rest, const std::string& peer_ip,
+                                bool peer_loopback, bool peer_private, bool phone)
+{
+    // Never cached, never framed, and no CORS headers at all: a web page elsewhere on the LAN
+    // cannot read any of these answers.
+    auto send = [&client](int status, const json& j, const std::string& extra = std::string()) {
+        respond(client, status, "application/json", j.dump(), "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\n" + extra);
+    };
+    bool pairing_on, reconnect_on;
+    {
+        std::lock_guard<std::mutex> lock(m_pair_mutex);
+        pairing_on   = m_lan_pairing;
+        reconnect_on = m_reconnect_known;
+    }
+
+    // Who is this hub? Harmless, and answered to anybody who reached the listener: the same facts
+    // the mDNS TXT record carries. Never the token.
+    if (rest == "id") {
+        if (r.method != "GET") { send(405, json{ { "error", "method_not_allowed" } }); return; }
+        std::string hubid, inst;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            hubid = m_identity.hubid;
+            inst  = m_hub_instance;
+        }
+        send(200, json{ { "service", "edgeslicer-hub" }, { "proto", HubPairing::PROTOCOL_VERSION }, { "hubid", hubid },
+                        { "hub_instance", inst }, { "name", hub_name() }, { "version", std::string(SLIC3R_VERSION) },
+                        { "pairing", pairing_on && phone }, { "reconnect", pairing_on && reconnect_on && phone } });
+        return;
+    }
+
+    // Everything else is the pairing routes: the LAN only.
+    const bool through_serve = r.forwarded || r.funnel || !r.ts_login.empty();
+    const auto verdict       = HubPairing::check_origin(peer_loopback, peer_private, r.via_relay, through_serve, phone, pairing_on);
+    if (verdict != HubPairing::OriginVerdict::Ok) {
+        send(403, json{ { "error", HubPairing::origin_error(verdict) } });
+        return;
+    }
+    if (r.method != "POST") { send(405, json{ { "error", "method_not_allowed" } }); return; }
+    if (r.sec_fetch_site == "cross-site") { send(403, json{ { "error", "cross_site" } }); return; }
+    if (r.content_type.compare(0, 16, "application/json") != 0) { send(415, json{ { "error", "content_type" } }); return; }
+    std::string body;
+    if (!read_small_body(client, r, body, 4096)) { send(413, json{ { "error", "too_large" } }); return; }
+    json in;
+    try { in = json::parse(body); } catch (...) {}
+    if (!in.is_object()) { send(400, json{ { "error", "bad_json" } }); return; }
+    auto str = [](const json& o, const char* k) {
+        return (o.is_object() && o.contains(k) && o[k].is_string()) ? o[k].get<std::string>() : std::string();
+    };
+    const long long now = now_millis();
+
+    if (rest == "pair/challenge") {
+        if (!reconnect_on) { send(403, json{ { "error", "reconnect_off" } }); return; }
+        HubPairing::Challenges::Issued is;
+        {
+            std::lock_guard<std::mutex> lock(m_pair_mutex);
+            is = m_pair_challenges.issue(now);
+        }
+        if (is.nonce.empty()) { send(503, json{ { "error", "no_challenge" } }); return; }
+        send(200, json{ { "nonce", is.nonce }, { "hub_key", is.hub_key }, { "expires_in", is.expires_in_ms / 1000 } });
+        return;
+    }
+
+    if (rest == "pair") {
+        const std::string device = str(in, "device"), secret = str(in, "secret");
+        if (!HubPairing::valid_secret(secret)) { send(400, json{ { "error", "bad_secret" } }); return; }
+        const bool  requested = in.contains("known") && in["known"].is_object();
+        const json  known     = requested ? in["known"] : json::object();
+        std::string hubid;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            hubid = m_identity.hubid;
+        }
+        HubPairing::CreateResult     res;
+        HubPairing::ReconnectVerdict rv;
+        HubPairing::PendingView      view;
+        PairHooks                    hooks;
+        std::string                  label;
+        bool                         no_prompt = false;
+        {
+            std::lock_guard<std::mutex> lock(m_pair_mutex);
+            rv = HubPairing::verify_reconnect(m_pair_challenges, m_known_devices, m_reconnect_known, requested, str(known, "key"),
+                                              str(known, "nonce"), str(known, "proof"), secret, hubid, now);
+            const bool auto_ok = rv == HubPairing::ReconnectVerdict::Approved;
+            hooks              = m_pair_hooks;
+            if (!auto_ok && !hooks.show) no_prompt = true;
+            else {
+                // A reconnecting phone is named by what it registered as, never by what this
+                // request claims.
+                if (auto_ok)
+                    if (const auto* e = m_known_devices.find(str(known, "key"))) label = e->label;
+                res = m_pair_requests.create(peer_ip, auto_ok && !label.empty() ? label : device, secret, now, auto_ok);
+                if (auto_ok && res.outcome == HubPairing::CreateOutcome::Created) m_known_devices.touch(str(known, "key"), now);
+                view = m_pair_requests.pending();
+            }
+        }
+        if (no_prompt) { send(503, json{ { "error", "no_prompt" } }); return; }
+        const bool auto_ok = rv == HubPairing::ReconnectVerdict::Approved;
+        switch (res.outcome) {
+        case HubPairing::CreateOutcome::Invalid: send(400, json{ { "error", "bad_secret" } }); return;
+        case HubPairing::CreateOutcome::Busy:
+        case HubPairing::CreateOutcome::RateLimited: {
+            const long long s     = (res.retry_after_ms + 999) / 1000;
+            const bool      busy  = res.outcome == HubPairing::CreateOutcome::Busy;
+            if (!busy) BOOST_LOG_TRIVIAL(warning) << "RemoteHub: LAN pairing request from " << peer_ip << " refused (rate limit)";
+            send(busy ? 409 : 429, json{ { "error", busy ? "busy" : "rate_limited" }, { "retry_after", s } },
+                 "Retry-After: " + std::to_string(s) + "\r\n");
+            return;
+        }
+        case HubPairing::CreateOutcome::Created: break;
+        }
+        if (auto_ok) {
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: known phone '" << res.device << "' reconnected from " << peer_ip
+                                    << " (key agreement verified, no prompt)";
+            if (hooks.notice) hooks.notice("Phone reconnected", res.device + " reconnected to this hub over the local network.");
+            write_hub_json(); // its last-seen time
+        } else {
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: LAN pairing request from " << peer_ip << " ('" << res.device
+                                    << "'), asking on the PC (reconnect check: " << HubPairing::reconnect_verdict_name(rv) << ")";
+            if (hooks.show && !view.id.empty()) hooks.show(view);
+        }
+        send(202, json{ { "id", res.id }, { "code", res.code }, { "expires_in", res.expires_in_ms / 1000 }, { "poll_after", 2 },
+                        { "auto", auto_ok } });
+        return;
+    }
+
+    if (rest == "pair/status") {
+        HubPairing::PollResult pr;
+        {
+            std::lock_guard<std::mutex> lock(m_pair_mutex);
+            pr = m_pair_requests.poll(str(in, "id"), str(in, "secret"), now);
+        }
+        switch (pr.outcome) {
+        case HubPairing::PollOutcome::Unknown: send(404, json{ { "error", "unknown" } }); return;
+        case HubPairing::PollOutcome::Pending:
+            send(200, json{ { "state", "pending" }, { "expires_in", pr.expires_in_ms / 1000 }, { "poll_after", 2 } });
+            return;
+        case HubPairing::PollOutcome::Denied: send(200, json{ { "state", "denied" } }); return;
+        case HubPairing::PollOutcome::Expired: send(200, json{ { "state", "expired" } }); return;
+        case HubPairing::PollOutcome::Cancelled: send(200, json{ { "state", "cancelled" } }); return;
+        case HubPairing::PollOutcome::Approved: break;
+        }
+        // Read at delivery, not at approval: a "new link" in between hands over the new one.
+        const PhoneLinks links = phone_links();
+        json             pair  = pair_json(false);
+        std::string      token;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            token = m_token;
+        }
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: LAN pairing: the phone link was handed to " << peer_ip;
+        send(200, json{ { "state", "approved" }, { "token", token }, { "url", links.lan }, { "pair", pair } });
+        return;
+    }
+
+    if (rest == "pair/cancel") {
+        const std::string id = str(in, "id");
+        bool              ok, was_prompted;
+        PairHooks         hooks;
+        {
+            std::lock_guard<std::mutex> lock(m_pair_mutex);
+            was_prompted = m_pair_requests.pending().id == id;
+            ok           = m_pair_requests.cancel(id, str(in, "secret"), now);
+            hooks        = m_pair_hooks;
+        }
+        if (!ok) { send(404, json{ { "error", "unknown" } }); return; }
+        if (was_prompted && hooks.close) hooks.close(id);
+        BOOST_LOG_TRIVIAL(info) << "RemoteHub: a LAN pairing request was withdrawn by the phone";
+        send(200, json{ { "state", "cancelled" } });
+        return;
+    }
+    send(404, json{ { "error", "no_such_route" } });
+}
+
 // ------------------------------------------------------------ tray icon ----
 
 // The hub's face on the desktop: phone access toggle, the hub page (QR code, link, open
@@ -8031,6 +8564,7 @@ class HubTaskBarIcon : public wxTaskBarIcon
 {
 public:
     enum { ID_STATUS = wxID_HIGHEST + 100, ID_PHONE, ID_NEWLINK, ID_PAGE, ID_NEW, ID_NEW_HIDDEN, ID_QUIT,
+           ID_LANPAIR, ID_RECONNECT, ID_FORGET_KNOWN,
            ID_INST_FIRST = wxID_HIGHEST + 200, ID_INST_PER = 3, ID_INST_MAX = 32,
            ID_INST_LAST = ID_INST_FIRST + ID_INST_PER * ID_INST_MAX };
 
@@ -8048,9 +8582,29 @@ public:
                              "New phone link", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION) != wxYES)
                 return;
             m_server.new_link();
+            // Phones that registered for notifications can reconnect on the LAN by themselves, even
+            // with the new link (docs/hub_lan_discovery.md). When the link is replaced because a
+            // phone was lost or given away, that is exactly what must not happen.
+            if (m_server.known_device_count() > 0 &&
+                wxMessageBox("Should the phones that were already paired be able to reconnect on this network by themselves?\n\n"
+                             "Choose No if you made the new link because a phone was lost, stolen or given away: then every "
+                             "phone has to be paired again (QR code, or a request you allow here).",
+                             "New phone link", wxYES_NO | wxYES_DEFAULT | wxICON_QUESTION) == wxNO)
+                m_server.forget_known_devices();
             refresh();
             open_page(); // where the new code is
         }, ID_NEWLINK);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_server.set_lan_pairing(!m_server.lan_pairing()); }, ID_LANPAIR);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_server.set_reconnect_known(!m_server.reconnect_known()); }, ID_RECONNECT);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+#ifdef __APPLE__
+            mac_activate_app();
+#endif
+            if (wxMessageBox("Forget every phone that can reconnect by itself?\n\nThey keep working with the link they have, but if "
+                             "they lose it they have to be paired again (QR code, or a request you allow here).",
+                             "Phones that reconnect by themselves", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION) == wxYES)
+                m_server.forget_known_devices();
+        }, ID_FORGET_KNOWN);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { open_page(); }, ID_PAGE);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_server.spawn_slicer(""); }, ID_NEW);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_server.spawn_slicer("", true); }, ID_NEW_HIDDEN);
@@ -8113,6 +8667,15 @@ public:
         menu->AppendSeparator();
         menu->AppendCheckItem(ID_PHONE, "Phone access")->Check(st.phone);
         menu->Append(ID_NEWLINK, "New phone link (breaks saved links and icons)...");
+        {
+            // LAN discovery (docs/hub_lan_discovery.md).
+            auto* lan = new wxMenu;
+            lan->AppendCheckItem(ID_LANPAIR, "Allow pairing requests from phones on this network")->Check(m_server.lan_pairing());
+            lan->AppendCheckItem(ID_RECONNECT, "Reconnect known phones automatically")->Check(m_server.reconnect_known());
+            const int known = m_server.known_device_count();
+            lan->Append(ID_FORGET_KNOWN, wxString::Format("Forget phones that reconnect by themselves (%d)...", known))->Enable(known > 0);
+            menu->AppendSubMenu(lan, "Phone pairing on this network");
+        }
         menu->Append(ID_PAGE, st.phone ? "Open hub page (QR code, link, slicers)" : "Open hub page");
         menu->Append(ID_NEW, "Open a new slicer window");
         menu->Append(ID_NEW_HIDDEN, "Open a new hidden slicer");
@@ -8162,6 +8725,79 @@ private:
     std::function<void()> m_on_quit;
     wxIcon                m_icon;
     std::vector<long>     m_menu_pids; // menu order -> pid, rebuilt with every popup
+};
+
+// "<device> wants to connect to this hub - Allow / Deny" (docs/hub_lan_discovery.md). Modeless, so
+// the hub's GUI thread never waits on it and a timeout or the phone's own Cancel can close it. Deny
+// is the default button, Escape and the window's X are Deny, and the device name was already
+// stripped of control and bidi characters (HubPairing::sanitize_device_name) and is shown as plain
+// text (SetLabelText: no mnemonics). It must be a wxDialog: HubApp::FilterEvent turns a close of
+// anything else into a hub quit.
+class PairPromptDialog : public wxDialog
+{
+public:
+    PairPromptDialog(const HubPairing::PendingView& v, std::function<void(bool)> on_answer)
+        : wxDialog(nullptr, wxID_ANY, "Edge Hub - connect a phone?", wxDefaultPosition, wxDefaultSize,
+                   wxDEFAULT_DIALOG_STYLE | wxSTAY_ON_TOP)
+        , m_id(v.id)
+        , m_on_answer(std::move(on_answer))
+    {
+        auto* top = new wxBoxSizer(wxVERTICAL);
+        auto  text = [this, top](const wxString& s, int point_delta, bool bold, int gap) {
+            auto* t = new wxStaticText(this, wxID_ANY, wxEmptyString);
+            t->SetLabelText(s);
+            wxFont f = t->GetFont();
+            if (point_delta) f.SetPointSize(f.GetPointSize() + point_delta);
+            if (bold) f.SetWeight(wxFONTWEIGHT_BOLD);
+            t->SetFont(f);
+            t->Wrap(FromDIP(420));
+            top->Add(t, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(gap));
+            return t;
+        };
+        text(wxString::FromUTF8(v.device) + " wants to connect to this hub", 2, true, 18);
+        text("The request came from " + wxString::FromUTF8(v.ip) + " on this network. Allow it only if this is your own "
+             "device and it shows the same code:", 0, false, 12);
+        text(wxString::FromUTF8(HubPairing::spaced_code(v.code)), 10, true, 10);
+        text("Allowing gives the device this hub's phone link: it can see your printers and cameras and control prints. "
+             "If you do not recognise it, choose Deny. The request is refused by itself after two minutes.", 0, false, 12);
+        auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+        auto* deny    = new wxButton(this, wxID_CANCEL, "Deny");
+        auto* allow   = new wxButton(this, wxID_OK, "Allow");
+        buttons->AddStretchSpacer();
+        buttons->Add(deny, 0, wxRIGHT, FromDIP(8));
+        buttons->Add(allow, 0);
+        top->Add(buttons, 0, wxEXPAND | wxALL, FromDIP(18));
+        deny->SetDefault();
+        deny->SetFocus();
+        SetEscapeId(wxID_CANCEL);
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { answer(false); }, wxID_CANCEL);
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { answer(true); }, wxID_OK);
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { answer(false); });
+        SetSizerAndFit(top);
+        CentreOnScreen();
+    }
+
+    const std::string& id() const { return m_id; }
+
+    // The request ended without an answer from here (timed out, the phone cancelled, the hub stops).
+    void dismiss()
+    {
+        m_answered = true;
+        Destroy();
+    }
+
+private:
+    void answer(bool allow)
+    {
+        if (m_answered) return;
+        m_answered = true;
+        if (m_on_answer) m_on_answer(allow);
+        Destroy();
+    }
+
+    std::string               m_id;
+    std::function<void(bool)> m_on_answer;
+    bool                      m_answered { false };
 };
 
 // A wxApp with no windows: the tray icon plus the server running on its own thread.
@@ -8215,6 +8851,17 @@ public:
         set_balloon([this](const std::string& title, const std::string& text, const std::string& severity) {
             if (m_icon) m_icon->balloon(title, text, severity);
         });
+        // LAN pairing: the Allow / Deny prompt and the "reconnected" notice (server threads call
+        // these; the work is handed to this GUI thread).
+        {
+            HubServer::PairHooks hooks;
+            hooks.show   = [this](const HubPairing::PendingView& v) { CallAfter([this, v]() { show_pair_prompt(v); }); };
+            hooks.close  = [this](const std::string& id) { CallAfter([this, id]() { close_pair_prompt(id); }); };
+            hooks.notice = [](const std::string& title, const std::string& text) {
+                if (BalloonFn fn = balloon_fn()) fn(title, text, "info");
+            };
+            m_server.set_pair_hooks(std::move(hooks));
+        }
         m_thread = std::thread([this]() {
             m_server.loop(false);
             arm_watchdog(); // the quit has begun, whatever asked for it
@@ -8341,6 +8988,11 @@ private:
         arm_watchdog();
         m_timer.Stop();
         set_balloon(nullptr); // the icon is about to go; nothing may reach it after this
+        m_server.set_pair_hooks(HubServer::PairHooks()); // ... nor a pairing prompt
+        if (m_prompt) {
+            m_prompt->dismiss();
+            m_prompt = nullptr;
+        }
         m_server.request_quit(reason);
         if (m_thread.joinable()) m_thread.join();
         if (!m_server.shutdown()) {
@@ -8351,6 +9003,36 @@ private:
         }
     }
 
+    // GUI thread only. One pending request at a time (HubPairing::Requests), so one prompt.
+    void show_pair_prompt(const HubPairing::PendingView& v)
+    {
+        if (m_stopped) return;
+        if (m_prompt) {
+            m_prompt->dismiss();
+            m_prompt = nullptr;
+        }
+#ifdef __APPLE__
+        mac_activate_app(); // the hub is a menu-bar (accessory) app: bring the question to the front
+#endif
+        const std::string id = v.id;
+        m_prompt = new PairPromptDialog(v, [this, id](bool allow) {
+            m_prompt = nullptr;
+            m_server.pair_decide(id, allow, "the PC prompt");
+        });
+        m_prompt->Show();
+        m_prompt->Raise();
+        m_prompt->RequestUserAttention();
+    }
+
+    void close_pair_prompt(const std::string& id)
+    {
+        if (m_prompt && m_prompt->id() == id) {
+            m_prompt->dismiss();
+            m_prompt = nullptr;
+        }
+    }
+
+    PairPromptDialog* m_prompt { nullptr };
     inline static HubApp* s_app { nullptr }; // for on_power_off(); set and read on the GUI thread only
     std::unique_ptr<HubServer> m_owned; // released, not destroyed, if shutdown() could not drain
     HubServer&      m_server;
