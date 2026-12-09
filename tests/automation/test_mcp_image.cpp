@@ -8,13 +8,14 @@
 #include "slic3r/GUI/Mcp/McpImage.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 
-#include "libslic3r/PNGReadWrite.hpp"
+#include <miniz.h>
 
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <random>
 #include <string>
+#include <vector>
 
 using namespace Slic3r::GUI;
 using namespace Slic3r::GUI::Mcp;
@@ -154,22 +155,30 @@ TEST_CASE("Phase 4: the PNG is an 8-bit RGB image of the given size that decodes
     CHECK(int(static_cast<unsigned char>(png[25])) == 2); // colour type RGB
     CHECK(int(static_cast<unsigned char>(png[28])) == 0); // not interlaced
 
-    Slic3r::png::ImageColorscale decoded;
-    REQUIRE(Slic3r::png::decode_colored_png(Slic3r::png::ReadBuf{png.data(), png.size()}, decoded));
-    REQUIRE(decoded.cols == 5);
-    REQUIRE(decoded.rows == 3);
-    REQUIRE(decoded.bytes_per_pixel >= 3);
-    const std::size_t bpp = std::size_t(decoded.bytes_per_pixel);
-    // One odd pixel and fourteen plain ones. Which row the decoder puts first is its own matter; that the picture
-    // is the right way up is seen in the live check's pictures.
-    int odd = 0, plain = 0;
-    for (std::size_t i = 0; i < 15; ++i) {
-        const unsigned char* p = decoded.buf.data() + i * bpp;
-        odd += p[0] == 255 && p[1] == 0 && p[2] == 0;
-        plain += p[0] == 10 && p[1] == 200 && p[2] == 30;
+    // The pixels, unpacked here: the chunks' IDAT data inflated gives one filter byte and the row's RGB per row.
+    // (libslic3r's PNG reader is not used: it would pull most of libslic3r into this suite's link.)
+    std::string packed;
+    for (std::size_t at = 8; at + 12 <= png.size();) {
+        const std::size_t size = be32(png, at);
+        if (png.compare(at + 4, 4, "IDAT") == 0)
+            packed.append(png, at + 8, size);
+        at += 12 + size;
     }
-    CHECK(odd == 1);
-    CHECK(plain == 14);
+    std::vector<unsigned char> raw(3 * (1 + 5 * 3));
+    mz_ulong                   raw_size = mz_ulong(raw.size());
+    REQUIRE(mz_uncompress(raw.data(), &raw_size, reinterpret_cast<const unsigned char*>(packed.data()), mz_ulong(packed.size())) == MZ_OK);
+    REQUIRE(raw_size == raw.size());
+    for (int y = 0; y < 3; ++y) {
+        const unsigned char* row = raw.data() + std::size_t(y) * 16;
+        REQUIRE(int(row[0]) == 0); // filter: none
+        for (int x = 0; x < 5; ++x) {
+            const unsigned char* p     = row + 1 + x * 3;
+            const bool           first = x == 0 && y == 0; // rows top to bottom: the odd pixel is the first
+            CHECK(int(p[0]) == (first ? 255 : 10));
+            CHECK(int(p[1]) == (first ? 0 : 200));
+            CHECK(int(p[2]) == (first ? 0 : 30));
+        }
+    }
 
     CHECK(encode_png(RgbImage()).empty());
 }
