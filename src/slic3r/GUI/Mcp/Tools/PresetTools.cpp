@@ -157,7 +157,7 @@ void register_preset_tools(CommandCatalog& catalog)
                 int                omitted  = 0;
                 for (auto it = presets.begin(); it != presets.end(); ++it) {
                     const Preset& preset = *it;
-                    if (!preset.is_visible || (kind != Preset::TYPE_PRINTER && !preset.is_compatible && preset.name != selected))
+                    if (preset.name != selected && (!preset.is_visible || (kind != Preset::TYPE_PRINTER && !preset.is_compatible)))
                         continue;
                     if (!query.empty()) {
                         std::string lower = preset.name;
@@ -183,8 +183,9 @@ void register_preset_tools(CommandCatalog& catalog)
         "filament, `slot` (from 0, default 0) is the filament slot. The app would ask what to do with unsaved edits of "
         "the preset it leaves; this command never asks: `unsaved` is \"refuse\" (default: fail with code "
         "unsaved_changes), \"discard\" or \"keep\" (carry the edits over to the new preset, where they stay unsaved). "
-        "Selecting a printer can change the process and the filaments to ones that fit it: the reply's `selection` "
-        "says what is selected afterwards. A printer preset may name a printer's address; agent test mode refuses "
+        "Selecting a printer can change the process and the filaments to ones that fit it, and the app carries the "
+        "process settings over to the new printer's process, which then shows as modified: the reply's `selection` "
+        "says what is selected and modified afterwards. A printer preset may name a printer's address; agent test mode refuses "
         "every contact with it.",
         object_schema({{"type", enum_prop({"printer", "process", "filament"}, "Which preset.")},
                        {"name", prop("string", "The preset's name.")},

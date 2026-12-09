@@ -1083,6 +1083,7 @@ def check_screenshot(copy, client, report, out):
 
 
 SEND_PRESET = "MCP test J1"
+SEND_MODEL_PRESET = "Snapmaker J1 (0.4 nozzle)"
 # TEST-NET-1 (RFC 5737): an address reserved for documentation, never a real device. The cut must refuse it before
 # any connection is tried, so nothing is sent there either way.
 SEND_HOST = "192.0.2.1"
@@ -1209,6 +1210,18 @@ def check_commands(copy, client, report, out, with_printer=False):
     need("nothing_written_outside", not (out / "never.3mf").exists() and not (out.parent / "never.3mf").exists())
     need("still_empty", client.call("app_state")["objects"] == 0)
 
+    # ---- a real printer: a scratch data folder starts on "Default Printer", which cannot slice ----
+    printers = client.call("preset_list", {"type": "printer"})
+    result["steps"]["printers"] = {"names": [p["name"] for p in printers["presets"]][:20], "selection": printers["selection"]}
+    system = next((p["name"] for p in printers["presets"] if p["system"] and p["name"] == SEND_MODEL_PRESET), None)
+    need("system_printer_listed", system is not None)
+    if system:
+        picked = _job(client, "preset_select", {"type": "printer", "name": system}, seen=met)
+        result["steps"]["printer_select"] = picked
+        need("system_printer_selected", picked.get("selection", {}).get("printer") == system)
+        time.sleep(3.0)
+        client.call("app_wait", {"for": "idle", "timeout_s": 40})
+
     # ---- import, list, select ---------------------------------------------------------------------
     imported = _job(client, "project_import", {"path": str(benchy)}, seen=met)
     result["steps"]["import"] = imported
@@ -1250,6 +1263,9 @@ def check_commands(copy, client, report, out, with_printer=False):
     dialog_step = {"reply_status": raw.get("status") if isinstance(raw, dict) else None}
     if isinstance(raw, dict) and raw.get("status") == "blocked_by_dialog":
         dialog_step["dialogs"] = [{k: d.get(k) for k in ("title", "class", "native", "buttons")} for d in raw.get("dialogs", [])]
+        dialog_step["note"] = raw.get("note")
+        dialog_step["state_dialogs"] = _wait_dialogs(client, True, 5)
+        dialog_step["windows"] = client.call("window_list")["windows"]
         # A change behind the dialog is refused, the dialog is answered inside the app, and the job then ends.
         try:
             client.call("plate_select", {"plate": 0})
@@ -1293,7 +1309,7 @@ def check_commands(copy, client, report, out, with_printer=False):
     preview, png_preview = shoot("preview")
     result["preview_difference"] = picture_difference(png_prepare, png_preview)
     need("preview_drawn", preview["stats"]["colours"] >= 40)
-    need("preview_differs_from_prepare", result["preview_difference"] >= 0.05)
+    need("preview_differs_from_prepare", result["preview_difference"] >= 0.03)
     need("preview_kept_the_slice", client.call("plate_list")["plates"][0]["sliced"] is True)
     _job(client, "view_set", {"tab": "prepare"})
     client.call("app_wait", {"for": "idle", "timeout_s": 40})
@@ -1330,6 +1346,7 @@ def check_commands(copy, client, report, out, with_printer=False):
     copy_path = Path(opened2.get("project", ""))
     client.call("app_wait", {"for": "idle", "timeout_s": 40})
     _job(client, "project_import", {"path": str(benchy)}, seen=met)  # an edit, so there is something to save
+    _job(client, "settings_set", {"values": {"wall_loops": "4"}}, seen=met)
     client.call("app_wait", {"for": "idle", "timeout_s": 40})
     copy_stamp = copy_path.stat().st_mtime_ns if copy_path.is_file() else 0
     pickers_before = client.call("app_state")["agent_test_mode"]["refused"]

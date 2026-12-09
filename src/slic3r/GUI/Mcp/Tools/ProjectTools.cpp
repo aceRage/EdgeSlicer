@@ -244,7 +244,12 @@ void register_project_tools(CommandCatalog& catalog)
                 refuse_while_busy(plater);
                 const size_t                before = plater.model().objects.size();
                 const std::vector<fs::path> files{source};
-                const std::vector<size_t>   added = plater.load_files(files, LoadStrategy::LoadModel);
+                std::vector<size_t>         added;
+                {
+                    // As File > Import does: one undo step, which is also what marks the project as changed.
+                    Plater::TakeSnapshot snapshot(&plater, "Import Objects: " + path_to_utf8(source.filename()));
+                    added = plater.load_files(files, LoadStrategy::LoadModel);
+                }
                 Plater&                     now   = ui_plater();
                 if (added.empty() && now.model().objects.size() <= before)
                     fail("import_failed", "Nothing was imported from that file");

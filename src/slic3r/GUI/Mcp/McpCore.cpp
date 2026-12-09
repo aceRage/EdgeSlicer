@@ -496,6 +496,7 @@ ToolResult McpCore::run(const NativeCommand& def, const nlohmann::json& args, co
     auto       next_probe = start + m_timing.soft_budget;
     // The dialog the last probe found on top of the job, which a second probe must find there too.
     std::optional<std::uint64_t> seen_on_top;
+    int                          empty_listings = 0;
     for (;;) {
         const auto now  = std::chrono::steady_clock::now();
         const auto stop = std::min(deadline, next_probe);
@@ -524,6 +525,12 @@ ToolResult McpCore::run(const NativeCommand& def, const nlohmann::json& args, co
             if (seen_on_top != p->guards.top_dialog) {
                 seen_on_top = p->guards.top_dialog;
                 next_probe  = std::chrono::steady_clock::now();
+                continue;
+            }
+            // A dialog counts as modal a moment before it is on screen and listed: the reply names the dialog,
+            // so an empty listing is probed again (a few times; a dialog that never lists is still reported).
+            if (p->guards.dialogs.empty() && empty_listings++ < 12) {
+                next_probe = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
                 continue;
             }
             return finish(blocked(p->guards.dialogs, false));
