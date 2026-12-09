@@ -134,6 +134,7 @@ TEST_CASE("Export all objects as STLs names each file safely", "[stl][Regression
     CHECK(stl_export_file_path(dir, "a:b*c?d\"e<f>g|h\\i") == dir + "a_b_c_d_e_f_g_h_i.stl");
     CHECK(stl_export_file_path(dir, "  ") == dir + "object.stl");
     CHECK(stl_export_file_path(dir, "Cube") == dir + "Cube.stl");
+    CHECK(stl_export_file_path(dir, "bracket / v2", ".drc") == dir + "bracket _ v2.drc");
 
     TriangleMesh mesh(its_make_cube(10., 10., 10.));
     const std::string first = stl_export_file_path(dir, "part/1");

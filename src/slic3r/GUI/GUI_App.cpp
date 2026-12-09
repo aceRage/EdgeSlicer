@@ -1059,6 +1059,7 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
     /* FT_STEP */ {"STEP files"sv, {".stp"sv, ".step"sv}},
     /* FT_STL */ {"STL files"sv, {".stl"sv}},
     /* FT_OBJ */ {"OBJ files"sv, {".obj"sv}},
+    /* FT_DRC */ {"Draco files"sv, {".drc"sv}},
     /* FT_AMF */ {"AMF files"sv, {".amf"sv, ".zip.amf"sv, ".xml"sv}},
     /* FT_3MF */ {"3MF files"sv, {".3mf"sv}},
     /* FT_GCODE_3MF */ {"Gcode 3MF files"sv, {".gcode.3mf"sv}},
@@ -1066,11 +1067,11 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
 #ifdef __APPLE__
     /* FT_MODEL — keep in sync with zip_model_extensions() plus .zip */
     {"Supported files"sv,
-     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".usd"sv, ".usda"sv, ".usdc"sv,
+     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".drc"sv, ".usd"sv, ".usda"sv, ".usdc"sv,
       ".usdz"sv, ".abc"sv, ".ply"sv, ".zip"sv}},
 #else
     /* FT_MODEL — keep in sync with zip_model_extensions() plus .zip */
-    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".zip"sv}},
+    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".glb"sv, ".gltf"sv, ".drc"sv, ".zip"sv}},
 #endif
     /* FT_ZIP */ {"ZIP files"sv, {".zip"sv}},
     /* FT_PROJECT */ {"Project files"sv, {".3mf"sv}},

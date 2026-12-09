@@ -130,7 +130,7 @@ std::string env_utf8(const char* name)
 const std::vector<std::string_view>& zip_model_extensions()
 {
     static const std::vector<std::string_view> exts = {
-        ".3mf", ".stl", ".oltp", ".stp", ".step", ".svg", ".amf", ".obj", ".glb", ".gltf"
+        ".3mf", ".stl", ".oltp", ".stp", ".step", ".svg", ".amf", ".obj", ".glb", ".gltf", ".drc"
 #ifdef __APPLE__
         ,
         ".usd", ".usda", ".usdc", ".usdz", ".abc", ".ply"
