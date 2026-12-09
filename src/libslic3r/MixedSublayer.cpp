@@ -41,6 +41,37 @@ unsigned int MixedFilamentManager::resolve_z_gradient(unsigned int       filamen
         return 0;
     if (mf->component_a < 1 || mf->component_a > num_physical || mf->component_b < 1 || mf->component_b > num_physical)
         return 0;
+    // "Filament for Features": a colour-stop gradient that prints only walls on this layer (no region of the layer
+    // has both its walls and its solid infill on the row, so the Local-Z plan has nothing of the row here: see
+    // region_walls_only_on_mixed_row, PrintObjectSlice.cpp) follows all its stops on whole layers over the object's
+    // height. A layer where a part (or paint) prints on the row keeps the rules below exactly as before.
+    if (mf->has_gradient_stops()) {
+        const auto &layers = object->layers();
+        if (layers.empty())
+            return 0;
+        size_t target = 0;
+        for (size_t i = 0; i < layers.size(); ++i)
+            if (layers[i]->print_z <= double(layer_print_z) + 1e-3)
+                target = i;
+        bool row_planned_here = false;
+        for (const LayerRegion *layerm : layers[target]->regions()) {
+            if (layerm == nullptr || layerm->slices.empty())
+                continue;
+            const PrintRegionConfig &cfg = layerm->region().config();
+            if (cfg.wall_filament.value == int(filament_id) && cfg.solid_infill_filament.value == cfg.wall_filament.value) {
+                row_planned_here = true;
+                break;
+            }
+        }
+        if (!row_planned_here) {
+            std::vector<double> heights;
+            heights.reserve(layers.size());
+            for (const Layer *layer : layers)
+                heights.push_back(layer->height);
+            const std::vector<unsigned int> picks = mixed_z_gradient_stop_layer_picks(*mf, num_physical, heights, target + 1);
+            return target < picks.size() ? picks[target] : 0;
+        }
+    }
     // An object with a Local-Z sub-layer plan (painted, Subdivide / Ratio) prints its gradient through the plan. A
     // layer the plan leaves whole (a Ratio row's first layer, never split, as in Bambu Studio) takes the whole-layer
     // pick below, so the first layer prints the start component, as Bambu Studio's does.
@@ -158,6 +189,44 @@ std::vector<MixedRatioComponent> mixed_ratio_components(const MixedFilament &row
     for (MixedRatioComponent &c : clean)
         c.ratio /= sum;
     return clean;
+}
+
+std::vector<unsigned int> mixed_z_gradient_stop_layer_picks(const MixedFilament &row, size_t num_physical,
+                                                            const std::vector<double> &layer_heights, size_t count)
+{
+    const size_t              n_layers = layer_heights.size();
+    const size_t              n_out    = std::min(count, n_layers);
+    std::vector<unsigned int> picks(n_out, 0u);
+    if (n_out == 0)
+        return picks;
+    // Height each filament was asked for so far, less the height it printed; aligned with `filaments`.
+    std::vector<unsigned int> filaments;
+    std::vector<double>       deficit;
+    const double              n = double(n_layers);
+    for (size_t i = 0; i < n_out; ++i) {
+        const double h = std::max(0., layer_heights[i]);
+        const double t = (2. * double(i) + 1.) / (2. * n);
+        const std::vector<MixedRatioComponent> components = mixed_ratio_components(row, num_physical, t);
+        if (components.empty())
+            continue;
+        for (const MixedRatioComponent &c : components) {
+            auto it = std::find(filaments.begin(), filaments.end(), c.extruder);
+            if (it == filaments.end()) {
+                filaments.push_back(c.extruder);
+                deficit.push_back(0.);
+                it = filaments.end() - 1;
+            }
+            deficit[size_t(it - filaments.begin())] += c.ratio * h;
+        }
+        // The largest deficit prints the layer; ties go to the filament met first (the earlier stop).
+        size_t best = 0;
+        for (size_t k = 1; k < deficit.size(); ++k)
+            if (deficit[k] > deficit[best] + k_mixsub_eps)
+                best = k;
+        picks[i] = filaments[best];
+        deficit[best] -= h;
+    }
+    return picks;
 }
 
 std::vector<MixedRatioPass> plan_mixed_ratio_layer(const std::vector<MixedRatioComponent> &components,
