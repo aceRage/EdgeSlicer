@@ -1844,6 +1844,12 @@ void GUI_App::post_init()
     // Startup is over at the next idle event (see the wxEVT_IDLE handler).
     m_startup_settle_pending = true;
 
+    // MCP port: the endpoint opens here, once OnInit has succeeded, the main frame exists and init_params (the
+    // --mcp-port) is set. Never earlier: a start-up that fails destroys the application object, and nothing may be
+    // serving then. A Showcase render job (the early return above) gets no endpoint.
+    if (Slic3r::AgentTestMode::enabled() && is_editor())
+        mcp_start();
+
     BOOST_LOG_TRIVIAL(info) << "finished post_init";
 //BBS: remove the single instance currently
 #ifdef _WIN32
@@ -1906,10 +1912,6 @@ GUI_App::GUI_App()
     flush_logs();
     m_fltviews.set_app(this);
     profiler.mark("m_fltviews.set_app");
-
-    // MCP port: the endpoint opens once the main frame has finished starting.
-    if (Slic3r::AgentTestMode::enabled() && is_editor())
-        mcp_start();
 }
 
 void GUI_App::mcp_start()
@@ -1939,14 +1941,14 @@ void GUI_App::mcp_frame_closing(bool recreate)
         return;
     }
     if (m_mcp_endpoint != nullptr)
-        m_mcp_endpoint->close();
+        m_mcp_endpoint->shut_down();
     m_automation->stop();
 }
 
 void GUI_App::mcp_stop()
 {
     if (m_mcp_endpoint != nullptr) {
-        m_mcp_endpoint->close();
+        m_mcp_endpoint->shut_down();
         if (m_automation)
             m_automation->stop();
         if (m_mcp_endpoint->drain(std::chrono::seconds(10))) {
@@ -2922,6 +2924,9 @@ GUI_App::~GUI_App()
     GUI_App::m_app_alive.store(false);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": enter");
+    // MCP port: OnExit does this, but it does not run when OnInit failed or the object is destroyed another way.
+    // Nothing may serve, and no request may be inside the runtime, once the members below start to go.
+    mcp_stop();
 #ifdef EDGE_PYTHON_PLUGINS
     Slic3r::PluginManager::instance().shutdown();
     Slic3r::PythonInterpreter::instance().shutdown();

@@ -617,6 +617,7 @@ def run(args):
     report = {"exe": str(args.exe), "datadir": str(args.datadir), "checks": {}}
     ok = True
     copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
+    client = None
     try:
         copy.start()
         copy.sample_outbound()
@@ -627,6 +628,14 @@ def run(args):
         report["ready"], report["app_state"] = ready, state
         log("ready: %s, tools: %s" % (ready, ", ".join(report["tools"])))
         report["discovery_file"] = str(copy.datadir / "mcp" / "server.json")
+        if args.port:
+            # --mcp-port is honoured: the discovery file and app_state both name the port that was asked for.
+            served = json.loads((copy.datadir / "mcp" / "server.json").read_text(encoding="utf-8")).get("port")
+            passed = served == args.port and state["mcp"].get("port") == args.port
+            log("check port: %s (asked %d, server.json %s, app_state %s)" %
+                ("pass" if passed else "FAIL", args.port, served, state["mcp"].get("port")))
+            report["checks"]["port"] = passed
+            ok = ok and passed
         if args.settle:
             time.sleep(args.settle)
         if "dialog" in args.check:
@@ -661,6 +670,17 @@ def run(args):
             report["exit_code"] = copy.stop(args.stop_timeout)
             report["ended_by_job_object"] = copy.ended_by_job
             report["server_json_removed"] = not (Path(args.datadir) / "mcp" / "server.json").exists()
+            # Nothing serves once the copy has ended: a request to the port it used is not answered.
+            try:
+                client.call("app_state")
+                report["served_after_exit"] = True
+            except Exception as err:
+                report["served_after_exit"] = False
+                report["after_exit_error"] = repr(err)[:200]
+            passed = not report["served_after_exit"] and report["server_json_removed"]
+            log("check after exit: %s" % ("pass" if passed else "FAIL"))
+            report["checks"]["after_exit"] = passed
+            ok = ok and passed
         except Exception as err:
             log("stop: %r" % err)
     report["ok"] = ok

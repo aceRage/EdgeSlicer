@@ -12,7 +12,7 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 class AutomationRuntime;
 class McpHttpServer;
 class McpProtocol;
-struct RequestGate;
+template<class T> class McpRequestGate;
 
 // The MCP server, the automation runtime's front end: HTTP on the loopback, the protocol, the request gate, the
 // token and the discovery file. It reaches the runtime's core through the protocol and holds the runtime by
@@ -38,6 +38,9 @@ public:
     // Closes the socket, removes the discovery file and closes the runtime's client scope. The request gate stays
     // for requests in flight. UI thread.
     void close();
+    // close() for good, when the application starts to shut down: from this call on no request reaches the
+    // protocol (one already inside it finishes; drain() waits for it) and open() refuses.
+    void shut_down();
     // After close(): waits until no request thread is inside the protocol; false when one still is after
     // `timeout`, and the endpoint and the runtime must then be leaked. An endpoint that has been drained does not
     // serve again: a later request gets 503.
@@ -60,7 +63,9 @@ private:
     // Made by the first open() and kept across close(): request threads of an endpoint closed earlier may still be
     // inside the protocol, which they reach through the gate.
     std::unique_ptr<McpProtocol>   m_protocol;
+    using RequestGate = McpRequestGate<McpProtocol>;
     std::shared_ptr<RequestGate>   m_gate;
+    bool                           m_final { false };
     std::unique_ptr<McpHttpServer> m_http;
 };
 

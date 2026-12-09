@@ -4,6 +4,7 @@
 #include "McpHttpServer.hpp"
 #include "McpPaths.hpp"
 #include "McpProtocol.hpp"
+#include "McpRequestGate.hpp"
 #include "McpToken.hpp"
 
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -31,16 +32,6 @@
 #endif
 
 namespace Slic3r { namespace GUI { namespace Mcp {
-
-// HTTP request threads can outlive the server they came from; they reach the protocol through this gate, which
-// drain() closes before the endpoint goes away.
-struct RequestGate
-{
-    std::mutex              mutex;
-    std::condition_variable cv;
-    McpProtocol*            protocol = nullptr;
-    int                     active   = 0;
-};
 
 using nlohmann::json;
 
@@ -80,33 +71,20 @@ bool McpEndpoint::open(int port, std::string& err)
     }
 
     // Request threads of an endpoint closed earlier may still be using the protocol object.
-    if (!m_protocol) {
-        m_protocol       = std::make_unique<McpProtocol>(m_runtime.catalog(), m_runtime.core(), server_info());
-        m_gate           = std::make_shared<RequestGate>();
-        m_gate->protocol = m_protocol.get();
+    if (m_final) {
+        err = "MCP server: the endpoint was shut down and does not serve again";
+        return false;
     }
+    if (!m_protocol) {
+        m_protocol = std::make_unique<McpProtocol>(m_runtime.catalog(), m_runtime.core(), server_info());
+        m_gate     = std::make_shared<RequestGate>();
+    }
+    m_gate->set(m_protocol.get());
     m_http = std::make_unique<McpHttpServer>(token, [gate = m_gate](const PostRequest& r) -> PostReply {
-        McpProtocol* protocol = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(gate->mutex);
-            protocol = gate->protocol;
-            if (protocol == nullptr)
-                return {503, shutting_down_reply()};
-            ++gate->active;
-        }
-        struct Leave
-        {
-            RequestGate& gate;
-            ~Leave()
-            {
-                {
-                    std::lock_guard<std::mutex> lock(gate.mutex);
-                    --gate.active;
-                }
-                gate.cv.notify_all();
-            }
-        } leave{*gate};
-        return protocol->handle_post(r);
+        RequestGate::Pass pass(*gate);
+        if (pass.get() == nullptr)
+            return {503, shutting_down_reply()};
+        return pass.get()->handle_post(r);
     });
     // The client scope opens before the port does: a request that arrives at once must find it open.
     m_runtime.open_client_scope();
@@ -133,6 +111,15 @@ bool McpEndpoint::open(int port, std::string& err)
     return true;
 }
 
+void McpEndpoint::shut_down()
+{
+    m_final = true;
+    // First, so a request that was accepted but has not reached the protocol yet gets 503.
+    if (m_gate)
+        m_gate->shut();
+    close();
+}
+
 void McpEndpoint::close()
 {
     m_runtime.close_client_scope();
@@ -148,12 +135,9 @@ void McpEndpoint::close()
 
 bool McpEndpoint::drain(std::chrono::milliseconds timeout)
 {
-    if (!m_gate)
-        return true;
-    std::unique_lock<std::mutex> lock(m_gate->mutex);
+    m_final = true;
     // A request that comes after this gets 503 rather than the protocol.
-    m_gate->protocol = nullptr;
-    return m_gate->cv.wait_for(lock, timeout, [this] { return m_gate->active == 0; });
+    return !m_gate || m_gate->wait_idle(timeout);
 }
 
 json McpEndpoint::describe() const
