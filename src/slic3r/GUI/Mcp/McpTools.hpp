@@ -16,6 +16,10 @@
 #include <utility>
 #include <vector>
 
+namespace Slic3r { namespace GUI {
+class Plater;
+}} // namespace Slic3r::GUI
+
 namespace Slic3r { namespace GUI { namespace Mcp {
 
 // The catalog of the commands this build registers, sealed. Built on first use; any thread afterwards.
@@ -24,7 +28,11 @@ const CommandCatalog& edge_commands();
 // ---- tool families (Tools/*.cpp) --------------------------------------------------------------
 void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wait, app_log, app_quit
 void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click
-void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot
+void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot, view_set
+// Edge, phase 5: the project, its objects and its plates.
+void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save
+void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, object_select
+void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice
 
 // ---- schema helpers (Tools/ToolsCommon.cpp) ---------------------------------------------------
 
@@ -37,6 +45,16 @@ nlohmann::json enum_prop(std::vector<std::string> values, const std::string& des
 
 // Pure observation: listed, inline, read-only, inspect guard, not journaled.
 NativeCommand inspect_tool(std::string name, std::string title, std::string description, nlohmann::json schema, CommandFn handler);
+// A command that changes the app or the project: listed, a job (so a call that a dialog holds up answers
+// blocked_by_dialog and goes on once dialog_answer ends the dialog), mutate guard (refused behind a modal dialog and
+// inside another call), not journaled. `group` is the heading tool_list puts it under.
+NativeCommand change_tool(std::string name, std::string title, std::string group, std::string description, nlohmann::json schema,
+                          CommandFn handler);
+// The Plater on screen, fetched anew in every UI closure: opening a project in the project strip can put another
+// Plater there. Fails with not_ready before the main window is up. UI thread.
+Plater& ui_plater();
+// ToolFailure with {"code": code} as its data.
+[[noreturn]] void fail(const std::string& code, const std::string& message);
 
 // Typed argument access with defaults; schema validation has already checked the types. arg_int() refuses a
 // number that is no int. arg_string() gives the fallback for a missing or non-string member.

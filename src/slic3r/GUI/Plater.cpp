@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <deque>
 #include <numeric>
 #include <memory>
 #include <optional>
@@ -13084,6 +13085,27 @@ struct Plater::priv
     bool m_ignore_event{false};
     bool m_slice_all{false};
     bool m_is_slicing {false};
+    // Edge, MCP port phase 5 (OrcaSlicer #17819): counters and records from which a command tells how the slice it
+    // asked for ended (Operations/RunStatus.hpp). Bookkeeping only: nothing here changes what slices or when.
+    static constexpr size_t       kKeepSliceRuns = 1024;
+    uint64_t                      project_revision {0};  // bumped by every change a slice result depends on
+    uint64_t                      slice_request_seq {0}; // Slice plate / Slice all requests
+    uint64_t                      slice_run_seq {0};     // background runs, and requests refused before one
+    uint64_t                      slice_cancel_seq {0};  // cancel_slicing() calls
+    std::deque<Plater::SliceRun>  slice_runs;
+    std::deque<uint64_t>          interrupted_slice_requests; // requests another request came in on while slicing
+    // Inside on_action_slice_plate / on_action_slice_all, or Slice all moving to its next plate.
+    bool                          in_slice_request {false};
+    std::string                   last_validation_error;
+    void begin_slice_request();
+    void note_run_started();
+    void note_run_rejected(const std::string& error);
+    void note_request_refused(const std::string& reason)
+    {
+        if (in_slice_request)
+            note_run_rejected(reason);
+    }
+    void note_process_completed(bool cancelled, bool success, const std::string& error);
     // Orca #11407: auto slice after changes
     bool auto_reslice_pending {false};
     bool auto_reslice_after_cancel {false};
@@ -14084,6 +14106,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                 }
             }
             set_plater_dirty(true);
+            ++project_revision;
 
             preview->on_tick_changed(tick_event_type);
 
@@ -16618,6 +16641,7 @@ void Plater::priv::delete_all_objects_from_model()
 
 void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
 {
+    ++project_revision;
     // As in Orca: the snapshot and load_current_presets() below can flip the aggregate dirty state
     // back and forth before it settles; coalesce those into one ProjectDirtyChanged.
     EDGE_LIFECYCLE_ONLY(ProjectDirtyStateManager::NotificationSuppressor dirty_notify_suppressor(dirty_state);)
@@ -17302,6 +17326,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         // update string by type
         q->post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%")%err.string%warnings.size();
+        last_validation_error = err.string;
 
         if (err.string.empty()) {
             // Pass the warnings from validation and either show notifications,
@@ -17401,6 +17426,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         this->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate, false);
 
         process_completed_with_error = partplate_list.get_curr_plate_index();
+        if (in_slice_request)
+            note_run_rejected(delayed_error_message.empty() ? last_validation_error : delayed_error_message);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: set to process_completed_with_error, return_state=%2%")%__LINE__%return_state;
     }
     else
@@ -17954,6 +17981,7 @@ bool Plater::priv::restart_background_process(unsigned int state)
             const bool explicit_request = (state & UPDATE_BACKGROUND_PROCESS_FORCE_RESTART) != 0 && !this->m_slice_all;
             if (!DualNozzle::allow_slice_start(q, this->background_process.get_current_plate(), explicit_request)) {
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: held back by the filament arrangement gate, state=%2%")%__LINE__%state;
+                note_request_refused("The slice was held back: the filament arrangement of this plate was not confirmed");
                 return false;
             }
             if (DualNozzle::preset_is_dual_nozzle_bambu())
@@ -17963,6 +17991,7 @@ bool Plater::priv::restart_background_process(unsigned int state)
         }
         // The print is valid and it can be started.
         if (this->background_process.start()) {
+            note_run_started();
             if (!show_warning_dialog)
                 on_slicing_began();
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: start successfully")%__LINE__;
@@ -17973,6 +18002,7 @@ bool Plater::priv::restart_background_process(unsigned int state)
         PartPlate* cur_plate = background_process.get_current_plate();
         if (cur_plate->is_slice_result_valid() && ((state & UPDATE_BACKGROUND_PROCESS_FORCE_RESTART) != 0)) {
             if (this->background_process.start()) {
+                note_run_started();
                 if (!show_warning_dialog)
                     on_slicing_began();
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: start successfully")%__LINE__;
@@ -19936,6 +19966,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         }
     }
 
+    note_process_completed(evt.cancelled(), evt.success(), evt.error() ? evt.format_error_message().first : std::string());
     exporting_status = ExportingStatus::NOT_EXPORTING;
 
 
@@ -19986,6 +20017,8 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         }
 
         q->Freeze();
+        in_slice_request = true;
+        ScopeGuard end_request([this] { in_slice_request = false; });
         q->select_plate(m_cur_slice_plate);
         partplate_list.select_plate_view();
         int ret = q->start_next_slice();
@@ -20061,6 +20094,9 @@ void Plater::priv::on_action_open_project(SimpleEvent&)
 void Plater::priv::on_action_slice_plate(SimpleEvent&)
 {
     if (q != nullptr) {
+        begin_slice_request();
+        in_slice_request = true;
+        ScopeGuard end_request([this] { in_slice_request = false; });
         BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ":received slice plate event\n" ;
         //BBS update extruder params and speed table before slicing
         const Slic3r::DynamicPrintConfig& config = wxGetApp().preset_bundle->full_config();
@@ -20094,6 +20130,9 @@ void Plater::priv::on_action_slice_plate(SimpleEvent&)
 void Plater::priv::on_action_slice_all(SimpleEvent&)
 {
     if (q != nullptr) {
+        begin_slice_request();
+        in_slice_request = true;
+        ScopeGuard end_request([this] { in_slice_request = false; });
         BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ":received slice project event\n" ;
         //BBS update extruder params and speed table before slicing
         const Slic3r::DynamicPrintConfig& config = wxGetApp().preset_bundle->full_config();
@@ -21661,6 +21700,7 @@ void Plater::priv::sync_model_wipe_tower_from_config()
 
 void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRedo::SnapshotType snapshot_type)
 {
+    ++project_revision;
     if (m_prevent_snapshots > 0)
         return;
     assert(m_prevent_snapshots >= 0);
@@ -21815,6 +21855,7 @@ bool Plater::priv::up_to_date(bool saved, bool backup)
 
 void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator it_snapshot)
 {
+    ++project_revision;
     // Make sure that no updating function calls take_snapshot until we are done.
     SuppressSnapshots snapshot_supressor(q);
 
@@ -27955,6 +27996,7 @@ bool Plater::reslice()
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
     {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": process_completed_with_error, return directly");
+        p->note_request_refused(plate_validation_error(p->partplate_list.get_curr_plate_index()));
         reset_gcode_toolpaths();
         return true;
     }
@@ -30276,6 +30318,7 @@ void Plater::notify_filament_usage_changed()
 
 void Plater::on_config_change(const DynamicPrintConfig &config)
 {
+    ++p->project_revision;
     bool update_scheduled = false;
     bool bed_shape_changed = false;
     bool print_sequence_changed = false;
@@ -31298,7 +31341,12 @@ int Plater::select_plate(int plate_index, bool need_slice)
 {
     int ret;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: plate %2%, need_slice %3% ")%__LINE__ %plate_index  %need_slice;
-    take_snapshot("select partplate!");
+    {
+        // Selecting a plate changes nothing a slice depends on, and Slice all selects each plate in turn.
+        const uint64_t revision = p->project_revision;
+        take_snapshot("select partplate!");
+        p->project_revision = revision;
+    }
     PartPlate* const plate_left = p->partplate_list.get_curr_plate();
     ret = p->partplate_list.select_plate(plate_index);
     if (!ret) {
@@ -31522,6 +31570,7 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
         // update string by type
         post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%, model_fits %3%")%err.string%warnings.size() %model_fits;
+        p->last_validation_error = err.string;
 
         if (err.string.empty()) {
             // Print::validate() passed, but GUI-layer blockers (filament temp
@@ -31968,10 +32017,113 @@ bool Plater::is_background_process_slicing() const
 // callback (Plater::priv::init_notification_manager).
 bool Plater::cancel_slicing()
 {
+    ++p->slice_cancel_seq;
     if (p->background_process.idle())
         return false;
     p->background_process.stop();
     return true;
+}
+
+// Edge, MCP port phase 5: the slice bookkeeping of OrcaSlicer #17819 (Plater.hpp, struct SliceRun).
+void Plater::request_slice(bool all_plates)
+{
+    SimpleEvent evt(all_plates ? EVT_GLTOOLBAR_SLICE_ALL : EVT_GLTOOLBAR_SLICE_PLATE);
+    if (all_plates)
+        p->on_action_slice_all(evt);
+    else
+        p->on_action_slice_plate(evt);
+}
+
+bool Plater::is_slicing_any() const
+{
+    return p->m_is_slicing || p->background_process.running() || is_background_process_update_scheduled() || p->auto_reslice_pending;
+}
+
+uint64_t Plater::project_revision() const { return p->project_revision; }
+uint64_t Plater::slice_request_seq() const { return p->slice_request_seq; }
+
+bool Plater::slice_request_interrupted(uint64_t request_seq) const
+{
+    const auto& interrupted = p->interrupted_slice_requests;
+    return std::find(interrupted.begin(), interrupted.end(), request_seq) != interrupted.end();
+}
+
+uint64_t Plater::slice_run_seq() const { return p->slice_run_seq; }
+uint64_t Plater::slice_cancel_seq() const { return p->slice_cancel_seq; }
+
+std::string Plater::plate_validation_error(int plate) const
+{
+    if (p->process_completed_with_error != plate)
+        return {};
+    const std::string& error = p->delayed_error_message.empty() ? p->last_validation_error : p->delayed_error_message;
+    return error.empty() ? std::string("The plate cannot be sliced as configured") : error;
+}
+
+std::optional<Plater::SliceRun> Plater::slice_run(uint64_t seq) const
+{
+    for (const SliceRun& run : p->slice_runs)
+        if (run.seq == seq)
+            return run;
+    return std::nullopt;
+}
+
+void Plater::priv::begin_slice_request()
+{
+    if (m_is_slicing || background_process.running()) {
+        interrupted_slice_requests.push_back(slice_request_seq);
+        while (interrupted_slice_requests.size() > kKeepSliceRuns)
+            interrupted_slice_requests.pop_front();
+    }
+    ++slice_request_seq;
+}
+
+void Plater::priv::note_run_started()
+{
+    for (Plater::SliceRun& run : slice_runs)
+        if (!run.finished) {
+            run.finished              = true;
+            run.cancelled             = true;
+            run.revision_at_finish    = project_revision;
+            run.request_seq_at_finish = slice_request_seq;
+        }
+    Plater::SliceRun run;
+    run.seq                  = ++slice_run_seq;
+    run.request_seq_at_start = slice_request_seq;
+    run.for_request          = in_slice_request;
+    run.plate                = partplate_list.get_curr_plate_index();
+    slice_runs.push_back(run);
+    while (slice_runs.size() > kKeepSliceRuns)
+        slice_runs.pop_front();
+}
+
+void Plater::priv::note_run_rejected(const std::string& error)
+{
+    Plater::SliceRun run;
+    run.seq                   = ++slice_run_seq;
+    run.finished              = true;
+    run.error                 = error.empty() ? std::string("The plate cannot be sliced as configured") : error;
+    run.revision_at_finish    = project_revision;
+    run.request_seq_at_finish = slice_request_seq;
+    run.request_seq_at_start  = slice_request_seq;
+    run.for_request           = true;
+    run.plate                 = partplate_list.get_curr_plate_index();
+    slice_runs.push_back(run);
+    while (slice_runs.size() > kKeepSliceRuns)
+        slice_runs.pop_front();
+}
+
+void Plater::priv::note_process_completed(bool cancelled, bool success, const std::string& error)
+{
+    for (auto it = slice_runs.rbegin(); it != slice_runs.rend(); ++it)
+        if (!it->finished) {
+            it->finished              = true;
+            it->cancelled             = cancelled;
+            it->ok                    = success && !cancelled && error.empty();
+            it->error                 = error;
+            it->revision_at_finish    = project_revision;
+            it->request_seq_at_finish = slice_request_seq;
+            break;
+        }
 }
 
 //BBS: update slicing context

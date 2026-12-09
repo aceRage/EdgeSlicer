@@ -1,8 +1,10 @@
 #ifndef slic3r_Plater_hpp_
 #define slic3r_Plater_hpp_
 
+#include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1072,6 +1074,39 @@ public:
     // What the slicing notification's Cancel does: stop the background process (a slice-all run
     // ends with it). False when the background process was idle (nothing to stop at this moment).
     bool cancel_slicing();
+
+    // Edge, MCP port phase 5: what OrcaSlicer #17819 records of slice requests and background runs, so a command
+    // can tell how the slice it asked for ended (Operations/RunStatus.hpp). UI thread. Export runs are not recorded.
+    // What the Slice plate / Slice all button does.
+    void request_slice(bool all_plates);
+    // Slicing, about to (an update of the background process is scheduled), or an automatic reslice is pending.
+    bool is_slicing_any() const;
+    // Why `plate` cannot be sliced as configured (its validation error), or "" when nothing holds it back.
+    std::string plate_validation_error(int plate) const;
+    // A background run, or a slice request refused before running (recorded finished, with the error).
+    struct SliceRun
+    {
+        uint64_t    seq       = 0;
+        bool        finished  = false;
+        bool        cancelled = false;
+        bool        ok        = false; // finished with a result
+        std::string error;
+        uint64_t    revision_at_finish    = 0;
+        uint64_t    request_seq_at_finish = 0;
+        uint64_t    request_seq_at_start  = 0;
+        // Started by a slice request, or by Slice all moving to its next plate. A reslice from a Preview switch or
+        // automatic slicing, or an export, also runs under the latest request number but is not that request's.
+        bool        for_request           = false;
+        int         plate                 = -1;
+    };
+    uint64_t                project_revision() const;
+    uint64_t                slice_request_seq() const;
+    // Whether a later request came while request `request_seq` was still slicing.
+    bool                    slice_request_interrupted(uint64_t request_seq) const;
+    uint64_t                slice_run_seq() const;
+    std::optional<SliceRun> slice_run(uint64_t seq) const;
+    // Counts cancel_slicing() calls, so a caller that has yet to request its slice can tell a cancel came first.
+    uint64_t                slice_cancel_seq() const;
     //BBS: update slicing context
     void update_slicing_context_to_current_partplate();
     //BBS: show object info

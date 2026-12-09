@@ -31,6 +31,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpCore.hpp
     Mcp/McpHttpServer.cpp
     Mcp/McpHttpServer.hpp
+    Mcp/McpFileRules.cpp
+    Mcp/McpFileRules.hpp
     Mcp/McpImage.cpp
     Mcp/McpImage.hpp
     Mcp/McpJournal.cpp
@@ -48,6 +50,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpToken.cpp
     Mcp/McpToken.hpp
     Mcp/UiInvoker.cpp
+    Operations/RunStatus.cpp
+    Operations/RunStatus.hpp
     Mcp/UiInvoker.hpp
     Mcp/WindowNames.hpp
 )

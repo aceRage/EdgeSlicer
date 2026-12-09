@@ -1,0 +1,143 @@
+#include <catch2/catch.hpp>
+
+// Edge, phase 5 of the MCP port: which files project_open / project_import may read and what project_save may be
+// told (McpFileRules.hpp). These are the checks on the text. The tool repeats them on the path the file system
+// resolves (links, mapped drives), which needs a running copy.
+
+#include "slic3r/GUI/Mcp/McpFileRules.hpp"
+
+#include <string>
+
+using namespace Slic3r::GUI::Mcp;
+
+namespace {
+
+std::string read_code(const std::string& path, FileUse use = FileUse::OpenProject, bool windows = true)
+{
+    return check_read_path(path, use, windows).code;
+}
+
+std::string save_code(const std::string& name)
+{
+    std::string file;
+    return check_save_name(name, file).code;
+}
+
+} // namespace
+
+TEST_CASE("a local project file is read on Windows and elsewhere", "[McpFileRules]")
+{
+    CHECK(read_code("C:\\models\\cube.3mf") == "");
+    CHECK(read_code("c:/models/Cube.3MF") == "");
+    CHECK(read_code("D:\\a b\\..\\c\\x.3mf") == "");
+    CHECK(read_code("/home/me/cube.3mf", FileUse::OpenProject, false) == "");
+}
+
+TEST_CASE("a path on another machine is refused before the file system sees it", "[McpFileRules]")
+{
+    for (bool windows : {true, false}) {
+        CHECK(read_code("\\\\server\\share\\cube.3mf", FileUse::OpenProject, windows) == "network_path");
+        CHECK(read_code("//server/share/cube.3mf", FileUse::OpenProject, windows) == "network_path");
+        CHECK(read_code("\\/server/share/cube.3mf", FileUse::OpenProject, windows) == "network_path");
+        CHECK(read_code("\\\\?\\UNC\\server\\share\\cube.3mf", FileUse::OpenProject, windows) == "network_path");
+        CHECK(read_code("\\\\?\\C:\\models\\cube.3mf", FileUse::OpenProject, windows) == "network_path");
+        CHECK(read_code("\\\\.\\C:\\models\\cube.3mf", FileUse::OpenProject, windows) == "network_path");
+        CHECK(read_code("\\??\\C:\\models\\cube.3mf", FileUse::OpenProject, windows) == "network_path");
+        CHECK(read_code("\\\\192.0.2.1\\c$\\cube.stl", FileUse::ImportModel, windows) == "network_path");
+    }
+}
+
+TEST_CASE("an address is refused whatever its scheme", "[McpFileRules]")
+{
+    for (bool windows : {true, false}) {
+        CHECK(read_code("https://example.com/cube.3mf", FileUse::OpenProject, windows) == "url");
+        CHECK(read_code("http://127.0.0.1/cube.3mf", FileUse::OpenProject, windows) == "url");
+        CHECK(read_code("file:///C:/models/cube.3mf", FileUse::OpenProject, windows) == "url");
+        CHECK(read_code("file:C:/models/cube.3mf", FileUse::OpenProject, windows) == "url");
+        CHECK(read_code("ftp://example.com/cube.stl", FileUse::ImportModel, windows) == "url");
+        CHECK(read_code("orcaslicer://open?file=https://example.com/cube.3mf", FileUse::OpenProject, windows) == "url");
+        CHECK(read_code("bambustudio:cube.3mf", FileUse::OpenProject, windows) == "url");
+    }
+}
+
+TEST_CASE("a path that is not a full path is refused", "[McpFileRules]")
+{
+    CHECK(read_code("cube.3mf") == "relative_path");
+    CHECK(read_code("models\\cube.3mf") == "relative_path");
+    CHECK(read_code("..\\cube.3mf") == "relative_path");
+    CHECK(read_code("C:cube.3mf") == "relative_path");   // relative to the drive's current folder
+    CHECK(read_code("\\models\\cube.3mf") == "relative_path"); // relative to the current drive
+    CHECK(read_code("/models/cube.3mf") == "relative_path");
+    CHECK(read_code("models/cube.3mf", FileUse::OpenProject, false) == "relative_path");
+    CHECK(read_code("") == "empty_path");
+}
+
+TEST_CASE("a path that names a stream, a device or a control character is refused", "[McpFileRules]")
+{
+    CHECK(read_code("C:\\models\\cube.3mf:hidden.3mf") == "invalid_path");
+    CHECK(read_code("C:\\models\\cube.txt::$DATA.3mf") == "invalid_path");
+    CHECK(read_code("C:\\models\\NUL.3mf") == "invalid_path");
+    CHECK(read_code("C:\\con\\cube.3mf") == "invalid_path");
+    CHECK(read_code("C:\\models\\COM1.3mf") == "invalid_path");
+    CHECK(read_code("C:\\models\\lpt9.stl", FileUse::ImportModel) == "invalid_path");
+    CHECK(read_code("C:\\models.\\cube.3mf") == "invalid_path");
+    CHECK(read_code("C:\\models \\cube.3mf") == "invalid_path");
+    CHECK(read_code(std::string("C:\\models\\cu\nbe.3mf")) == "invalid_path");
+    CHECK(read_code(std::string("C:\\models\\cube.3mf") + std::string(1, '\0') + ".exe") == "invalid_path");
+    CHECK(read_code("C:\\" + std::string(1100, 'a') + ".3mf") == "invalid_path");
+    // Not devices: a longer name that starts like one.
+    CHECK(read_code("C:\\models\\console.3mf") == "");
+    CHECK(read_code("C:\\models\\com10.3mf") == "");
+    CHECK(is_device_name("nul"));
+    CHECK(is_device_name("NUL.tar.gz"));
+    CHECK(is_device_name("Aux "));
+    CHECK_FALSE(is_device_name("null"));
+}
+
+TEST_CASE("only project and model files are read", "[McpFileRules]")
+{
+    CHECK(read_code("C:\\m\\cube.stl") == "unsupported_type");
+    CHECK(read_code("C:\\m\\cube.zip") == "unsupported_type");
+    CHECK(read_code("C:\\m\\cube") == "unsupported_type");
+    CHECK(read_code("C:\\m\\.3mf") == "unsupported_type");
+    CHECK(read_code("C:\\m\\plate_1.gcode.3mf") == "unsupported_type");
+    CHECK(read_code("C:\\m\\plate_1.GCODE.3MF", FileUse::ImportModel) == "unsupported_type");
+    CHECK(read_code("C:\\m\\plate_1.gcode", FileUse::ImportModel) == "unsupported_type");
+    CHECK(read_code("C:\\m\\run.exe", FileUse::ImportModel) == "unsupported_type");
+    CHECK(read_code("C:\\m\\run.py", FileUse::ImportModel) == "unsupported_type");
+    CHECK(read_code("C:\\m\\pack.zip", FileUse::ImportModel) == "unsupported_type");
+    CHECK(read_code("C:\\m\\cube.3mf.exe") == "unsupported_type");
+    // An OBJ's mtllib line names another file, which the reader would look for on any machine it names.
+    CHECK(read_code("C:\\m\\cube.obj", FileUse::ImportModel) == "unsupported_type");
+    CHECK(read_code("C:\\m\\cube.zip.amf", FileUse::ImportModel) == "unsupported_type");
+    CHECK(read_code("C:\\m\\cube.svg", FileUse::ImportModel) == "unsupported_type");
+    CHECK(read_code("C:\\m\\cube.gltf", FileUse::ImportModel) == "unsupported_type");
+    for (const char* ok : {"cube.stl", "cube.STL", "cube.3mf", "cube.amf", "cube.step", "cube.stp"})
+        CHECK(read_code(std::string("C:\\m\\") + ok, FileUse::ImportModel) == "");
+    CHECK(check_read_path("C:\\m\\cube.zip", FileUse::ImportModel).message.find(".stl") != std::string::npos);
+}
+
+TEST_CASE("a project is saved under a name, never a place", "[McpFileRules]")
+{
+    std::string file;
+    CHECK_FALSE(check_save_name("benchy", file));
+    CHECK(file == "benchy.3mf");
+    CHECK_FALSE(check_save_name("Benchy v2 - test_1.3MF", file));
+    CHECK(file == "Benchy v2 - test_1.3mf");
+    CHECK_FALSE(check_save_name("a.b", file));
+    CHECK(file == "a.b.3mf");
+
+    CHECK(save_code("") == "empty_name");
+    CHECK(save_code(".3mf") == "invalid_name");
+    for (const char* bad : {"..\\benchy", "../benchy", "out/benchy", "out\\benchy", "C:benchy", "C:\\benchy.3mf", "\\\\server\\share\\benchy",
+                            "benchy:stream", "ben*chy", "ben?chy", "\"benchy\"", "<benchy>", "ben|chy", "benchy\n", "..", ".", ".hidden",
+                            "benchy.", "benchy ", " benchy", "a..b", "nul", "NUL.3mf", "com1", "plate_1.gcode", "plate_1.gcode.3mf",
+                            "caf\xc3\xa9"})
+        CHECK(save_code(bad) == "invalid_name");
+    CHECK(save_code(std::string(81, 'a')) == "invalid_name");
+    CHECK(save_code(std::string(80, 'a')) == "");
+    // A refused name leaves no file name behind.
+    file = "kept";
+    CHECK(check_save_name("../x", file));
+    CHECK(file.empty());
+}
