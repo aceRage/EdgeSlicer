@@ -147,6 +147,9 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
             for (const Preset *candidate : m_presets->reparent_candidates(edited, printer))
                 m_reparent_names.push_back(candidate->name);
         }
+        BOOST_LOG_TRIVIAL(info) << "SavePresetDialog: reparent offer for \"" << edited.name << "\" parent=\"" << (parent ? parent->name : std::string())
+                                << "\" misfits=" << misfits << " printer=\"" << printer.preset.name << "\" printer_inherits=\""
+                                << printer.preset.inherits() << "\" candidates=" << m_reparent_names.size();
         if (!m_reparent_names.empty()) {
             auto *parent_text = new wxStaticText(m_parent, wxID_ANY,
                                                  misfits ? format_wxstr(_L("Parent: %1% (not made for this printer)"), parent->name) :

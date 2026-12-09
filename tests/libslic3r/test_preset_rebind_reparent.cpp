@@ -435,6 +435,34 @@ TEST_CASE("A user printer made from a system printer resolves to it for re-paren
                                      printers.get_edited_preset_with_vendor_profile()));
 }
 
+TEST_CASE("Re-parent candidates do not depend on the preset's own printer binding", "[Preset][PresetRebind]")
+{
+    const std::string copy_name = U1 + " - Copy";
+    TestPrinters      printers;
+    add_printer(printers, U1, "", true);
+    add_printer(printers, copy_name, U1, false);
+    printers.select_preset_by_name(copy_name, true);
+    const PresetWithVendorProfile printer = printers.get_edited_preset_with_vendor_profile();
+
+    ScopedTemporaryDir temp;
+    const std::string  parent = R"("inherits":")" + X1C_FINE + R"(",)";
+    write_user_process(temp.root, "EveryPrinter", parent + R"("compatible_printers":[])");
+    write_user_process(temp.root, "ThisPrinter", parent + R"("compatible_printers":[")" + U1 + R"("])");
+    write_user_process(temp.root, "OtherPrinter", parent + R"("compatible_printers":[")" + H3C + R"("])");
+    write_user_process(temp.root, "Follows", parent + R"("wall_loops":"6")");
+    auto prints = make_prints(temp.root);
+
+    for (const char *name : { "EveryPrinter", "ThisPrinter", "OtherPrinter", "Follows" }) {
+        INFO("binding of " << name);
+        const Preset *p = prints->find_preset(name, false);
+        REQUIRE(p != nullptr);
+        CHECK(prints->parent_misfits_printer(*p, printer));
+        const auto candidates = prints->reparent_candidates(*p, printer);
+        REQUIRE(candidates.size() == 4);
+        CHECK(candidates[0]->name == U1_FINE);
+    }
+}
+
 TEST_CASE("Re-parenting a preset that followed its parent's printers follows the new parent's", "[Preset][PresetRebind]")
 {
     ScopedTemporaryDir temp;
