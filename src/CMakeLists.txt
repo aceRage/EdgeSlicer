@@ -23,6 +23,8 @@ set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CA
 add_subdirectory(libslic3r)
 
 if (SLIC3R_GUI)
+    # Before wxWidgets is found, so the automation core builds without wx (see its CMakeLists.txt).
+    add_subdirectory(libslic3r_automation)
     # imgui, imguizmo, and hidapi are now included from deps_src
 
     if(WIN32)
