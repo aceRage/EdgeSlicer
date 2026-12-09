@@ -1419,7 +1419,7 @@ TEST_CASE("Paint split membrane P0: the painted cylinder, both paths", "[.][Pain
             const double l0 = ((b.y() - c.y()) * (x - c.x()) + (c.x() - b.x()) * (y - c.y())) / den;
             const double l1 = ((c.y() - a.y()) * (x - c.x()) + (a.x() - c.x()) * (y - c.y())) / den;
             const double l2 = 1. - l0 - l1;
-            if (l0 < 0. || l1 < 0. || l2 < 0.)
+            if (l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9) // on an edge: either side, not neither
                 continue;
             z = std::min(z, l0 * a.z() + l1 * b.z() + l2 * c.z());
         }
