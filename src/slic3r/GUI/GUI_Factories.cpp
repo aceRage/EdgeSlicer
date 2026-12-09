@@ -15,6 +15,7 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "Plater.hpp"
+#include "Jobs/Job.hpp"
 #include "ImageToObjectDialog.hpp"
 #include "LayerlingPanel.hpp"
 #include "ObjectDataViewModel.hpp"
@@ -730,32 +731,36 @@ wxMenu* MenuFactory::append_submenu_add_generic(wxMenu* menu, ModelVolumeType ty
 wxMenu* MenuFactory::append_submenu_add_handy_model(wxMenu* menu, ModelVolumeType type) {
     auto sub_menu = new wxMenu;
 
-    for (auto &item : {L("Orca Cube"), L("Orca Tolerance Test"), L("3DBenchy"), L("Autodesk FDM Test"),
-                       L("Voron Cube"), L("Stanford Bunny"), L("Orca String Hell") }) {
+    // The menu label, the files to load and the per-model behaviour in one table (as OrcaSlicer does).
+    // Edge ships these as 3MF/STL: it has no Draco (.drc) reader.
+    struct HandyModel
+    {
+        const char*              label;
+        std::vector<std::string> file_names;
+        bool                     arrange_after_import = false;
+        bool                     is_stringhell        = false;
+    };
+    static const std::vector<HandyModel> models = {
+        {L("Orca Cube"),           {"OrcaCube_v2.3mf", "OrcaPlug_v2.stl"},                   true},
+        {L("OrcaSliced Combo"),    {"OrcaSliced.3mf", "OrcaCube_v2.3mf", "OrcaPlug_v2.stl"}, true},
+        {L("Orca Badge"),          {"OrcaBadge.3mf"}},
+        {L("Orca Tolerance Test"), {"OrcaToleranceTest.stl"}},
+        {L("3DBenchy"),            {"3DBenchy.3mf"}},
+        {L("Cali Cat"),            {"calicat.stl"}},
+        {L("Autodesk FDM Test"),   {"ksr_fdmtest_v4.3mf"}},
+        {L("Voron Cube"),          {"Voron_Design_Cube_v7.3mf"}},
+        {L("Stanford Bunny"),      {"Stanford_Bunny.3mf"}},
+        {L("Orca String Hell"),    {"Orca_stringhell.3mf"},                                  false, true},
+    };
+
+    for (const HandyModel& item : models) {
         append_menu_item(
-            sub_menu, wxID_ANY, _(item), "",
-            [type, item](wxCommandEvent&) {
+            sub_menu, wxID_ANY, _(item.label), "",
+            [item](wxCommandEvent&) {
                 std::vector<boost::filesystem::path> input_files;
-                bool                                 is_stringhell = false;
-                std::string                          file_name     = item;
-                if (file_name == L("Orca Cube"))
-                    file_name = "OrcaCube_v2.3mf";
-                else if (file_name == L("Orca Tolerance Test"))
-                    file_name = "OrcaToleranceTest.stl";
-                else if (file_name == L("3DBenchy"))
-                    file_name = "3DBenchy.3mf";
-                else if (file_name == L("Autodesk FDM Test"))
-                    file_name = "ksr_fdmtest_v4.3mf";
-                else if (file_name == L("Voron Cube"))
-                    file_name = "Voron_Design_Cube_v7.3mf";
-                else if (file_name == L("Stanford Bunny"))
-                    file_name = "Stanford_Bunny.3mf";
-                else if (file_name == L("Orca String Hell")) {
-                    file_name     = "Orca_stringhell.3mf";
-                    is_stringhell = true;
-                } else
-                    return;
-                input_files.push_back((boost::filesystem::path(Slic3r::resources_dir()) / "handy_models" / file_name));
+                const bool                           is_stringhell = item.is_stringhell;
+                for (const std::string& file_name : item.file_names)
+                    input_files.push_back((boost::filesystem::path(Slic3r::resources_dir()) / "handy_models" / file_name));
                 Plater* currentPlater = plater();
                 if (currentPlater == nullptr)
                 {
@@ -774,6 +779,11 @@ wxMenu* MenuFactory::append_submenu_add_handy_model(wxMenu* menu, ModelVolumeTyp
                     }
                 }
                 model.InitializeAssemblyPositions(loadedObjects);
+                // Several files land on top of each other: spread them out.
+                if (item.arrange_after_import) {
+                    currentPlater->set_prepare_state(Job::PREPARE_STATE_DEFAULT);
+                    currentPlater->arrange();
+                }
 
                 // Suggest to change settings for stringhell
                 // This serves as mini tutorial for new users
