@@ -74,7 +74,7 @@ json app_state(AutomationRuntime& runtime)
                {"agent_test_mode", {{"on", AgentTestMode::enabled()}, {"refused", AgentTestMode::refused_count()}}},
                {"jobs", runtime.jobs().list()}};
     // The Bambu network plug-in as the app found it; agent test mode never loads it.
-    state["network_plugin"] = {{"loaded", NetworkAgent::is_network_module_loaded()}};
+    state["network_plugin"] = {{"loaded", app.getAgent() != nullptr}};
     // The folder Help > Show Configuration Folder opens: the presets, the app configuration and the logs.
     state["config_folder"] = data_dir();
     MainFrame* frame  = app.mainframe;

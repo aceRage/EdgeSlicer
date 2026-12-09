@@ -925,6 +925,56 @@ no non-loopback socket, which would catch what this list misses.
   commands we register before anything serves it.
 - The merge checks do not run `automation_tests` until the lead adds it to their test list.
 
+### 11.4.1 Phase 2 as built (branch `feat/mcp-endpoint`, stacked on `feat/mcp-core`)
+
+**Served:** `EdgeSlicer.exe --mcp --datadir <scratch> [--mcp-port N]` starts agent test mode and, at the end of
+`post_init`, the MCP endpoint on `127.0.0.1` (bearer token from `EDGE_MCP_TOKEN` or `<datadir>/mcp/token`; port
+picked by the system unless `--mcp-port` names one; port, pid and token published in `<datadir>/mcp/server.json`,
+removed when the endpoint closes). Three tools: `app_state`, `app_wait`, `app_log`.
+
+**Fail closed.** `--mcp` (or `--mcp-port` alone) is refused with exit code 2 before `initSentry()`, the first
+reader of a data folder, in both entry points, unless `--datadir` is absolute and outside the per-user application
+data folder as a whole (`%APPDATA%`, `~/Library/Application Support`, the XDG config folder) and outside the
+portable `data_dir`; ports 13618, 13619 and 13640-13659 are refused too (`src/common_func/McpLaunchGuard.hpp`,
+header-only, unit-tested in `tests/automation`).
+
+**Agent test mode** (`libslic3r/AgentTestMode`) is set in `GUI_Run` before the app object exists. Beside the 11.2
+chokepoints it cuts: the startup wizard (a fresh scratch folder would open it every time), HTTP redirects (one from
+a loopback page could name another host), every web view navigation to another host
+(`WebView::CreateWebView`), and the program launches of D15.
+
+**D15 as built.** `slic3r/GUI/AgentLaunch.hpp` holds `launch_default_browser()` and `launch_default_application()`;
+all 91 `wxLaunchDefaultBrowser` / `wxLaunchDefaultApplication` calls in 46 files go through them, and a test in
+`tests/automation` fails if a raw call comes back. The launches that do not use wx's two functions refuse at their
+own function: the file manager (`desktop_open_*`, two `open_folder`), the external editor, Bambu Studio, Blender, a
+second EdgeSlicer (`start_new_slicer_or_gcodeviewer`), the hub's `spawn_process` / `run_capture`, the camera stream
+tools, ping, the elevated firewall fix, the WebView2 runtime download and post-processing scripts (which throw, so
+an export with scripts fails loudly). Not cut, on purpose: the bundled helpers EdgeSlicer runs for itself (paint
+split worker, ffmpeg for Showcase, the plug-in host, which is behind its own off-by-default flag), drive eject,
+and FlashForge's log export, which only reads local system information.
+
+**Differences from the phase 2 scope above:**
+
+- No `RemoteAccess::Mode::Automation`. Seventeen call sites test `dialog_mode() != Mode::Interactive` to
+  auto-answer; a fourth value would have to be taught to each. In agent test mode `dialog_mode()` returns
+  `Interactive` first thing, so nothing answers a dialog, the modal tracker sees every Enter and Exit, and a
+  phone-style request that opens a dialog waits until the dialog is closed.
+- `ModalTracker` is the stack only (upstream's class and method names); auto-answer rules, native dialogs and
+  button presses come with phase 3.
+- `AutomationRuntime` is the skeleton: dispatcher on `RemoteAccess::post_to_main` (the `MainThreadGate`),
+  `UiInvoker`, `JobRegistry`, `McpCore`, ready and suspend/resume. No recorder, activity log, journal, inspector,
+  plug-in or run scopes.
+- `McpEndpoint` has no takeover of a port another window holds: every copy has its own data folder and an
+  ephemeral port.
+- Deferred to the phase that brings what they act on: `tool_list` / `tool_describe` / `tool_call` (nothing is
+  unlisted yet), `undo` / `redo` (no command changes the project yet), `job_cancel` (no cancellable job yet),
+  `ActivityLog`.
+- `tools/mcp/edge_mcp.py` is new, not a port of `orca_mcp.py`: a ctypes launcher (private desktop, job object,
+  PrintWindow, WM_CLOSE to its own windows only, D17) plus a small HTTP client and the two checks below. No
+  Windows-only C++ was added, so there is nothing to guard for macOS and Linux beyond the existing `#ifdef`s.
+- The scratch folder is not pre-seeded: with the wizard cut it starts empty, which also avoids copying absolute
+  paths from another folder (11.1).
+
 ### 11.5 Decisions added by phase 0
 
 | # | Decision | Recommended answer |
