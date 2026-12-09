@@ -381,7 +381,7 @@ wxString FFUtils::wrapString(wxDC &dc, const wxString &str, int width)
 {
     auto findFirstWrapPos = [](const wxString &str, size_t start) {
         for (size_t i = start + 1; i < str.size(); ++i) {
-            if (isspace(str[i]) || str[i] == '-') {
+            if (wxIsspace(str[i]) || str[i] == '-') {
                 return i;
             }
         }
@@ -540,7 +540,7 @@ long FFUtils::getHttpHeaders(const std::string &url, const std::vector<std::stri
             for (auto &key : clientData.second) {
                 bool equal = true;
                 for (size_t i = 0; i < header.size() && i < key.size(); ++i) {
-                    if (tolower(header[i]) != tolower(key[i])) {
+                    if (Slic3r::ascii_tolower(header[i]) != Slic3r::ascii_tolower(key[i])) {
                         equal = false;
                         break;
                     }
@@ -670,7 +670,7 @@ std::string compact_material_text(const wxString &str)
     compact.reserve(raw.size());
     for (unsigned char ch : raw) {
         if (Slic3r::is_ascii_alnum(ch))
-            compact.push_back(char(std::toupper(ch)));
+            compact.push_back(char(Slic3r::ascii_toupper(ch)));
     }
     return compact;
 }

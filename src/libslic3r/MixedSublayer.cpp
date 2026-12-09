@@ -1,4 +1,5 @@
 #include "MixedSublayer.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "MixedFilament.hpp"
 #include "LocalZOrderOptimizer.hpp"
@@ -460,9 +461,9 @@ static std::vector<std::string> mixsub_split_trimmed(const std::string &s, char 
     std::string              tok;
     while (std::getline(ss, tok, sep)) {
         size_t lo = 0, hi = tok.size();
-        while (lo < hi && std::isspace(static_cast<unsigned char>(tok[lo])))
+        while (lo < hi && Slic3r::is_ascii_space(static_cast<unsigned char>(tok[lo])))
             ++lo;
-        while (hi > lo && std::isspace(static_cast<unsigned char>(tok[hi - 1])))
+        while (hi > lo && Slic3r::is_ascii_space(static_cast<unsigned char>(tok[hi - 1])))
             --hi;
         out.push_back(tok.substr(lo, hi - lo));
     }

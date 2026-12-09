@@ -42,7 +42,7 @@ std::vector<std::string> words(const std::string &text)
     std::string              w;
     for (unsigned char c : text) {
         if (Slic3r::is_ascii_alnum(c))
-            w.push_back(char(std::tolower(c)));
+            w.push_back(char(Slic3r::ascii_tolower(c)));
         else if (!w.empty()) {
             out.push_back(w);
             w.clear();
@@ -607,7 +607,7 @@ bool skin_plain_template(const std::string &text, std::vector<double> &out)
         return true;
     };
     for (char c : text) {
-        if (c == ',' || std::isspace((unsigned char) c)) {
+        if (c == ',' || Slic3r::is_ascii_space((unsigned char) c)) {
             if (!flush())
                 return false;
         } else if (std::isdigit((unsigned char) c) || c == '.')

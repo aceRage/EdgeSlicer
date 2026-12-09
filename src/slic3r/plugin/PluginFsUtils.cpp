@@ -411,9 +411,9 @@ bool is_valid_plugin_id(const std::string& id)
     if (is_reserved_plugin_directory_name(id))
         return false;
     // `test.` is reserved for the sandbox test harness (EdgeSlicer.t.* monikers).
-    if (id.size() >= 5 && id[4] == '.' && std::tolower(static_cast<unsigned char>(id[0])) == 't' &&
-        std::tolower(static_cast<unsigned char>(id[1])) == 'e' && std::tolower(static_cast<unsigned char>(id[2])) == 's' &&
-        std::tolower(static_cast<unsigned char>(id[3])) == 't')
+    if (id.size() >= 5 && id[4] == '.' && Slic3r::ascii_tolower(static_cast<unsigned char>(id[0])) == 't' &&
+        Slic3r::ascii_tolower(static_cast<unsigned char>(id[1])) == 'e' && Slic3r::ascii_tolower(static_cast<unsigned char>(id[2])) == 's' &&
+        Slic3r::ascii_tolower(static_cast<unsigned char>(id[3])) == 't')
         return false;
 
     for (unsigned char ch : id) {
@@ -639,7 +639,7 @@ std::string normalize_package_name(const std::string& name)
         if (ch == '-' || ch == '.')
             result += '_';
         else
-            result += static_cast<char>(std::tolower(ch));
+            result += static_cast<char>(Slic3r::ascii_tolower(ch));
     }
     return result;
 }
@@ -666,7 +666,7 @@ void parse_metadata_rfc822(const std::string&        content,
         if (current_header.empty())
             return;
         std::string lower = current_header;
-        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return Slic3r::ascii_tolower(c); });
 
         if (lower == "name")
             out_name = current_value;
@@ -729,7 +729,7 @@ void parse_metadata_rfc822(const std::string&        content,
 bool is_reserved_plugin_directory_name(const std::string& name)
 {
     std::string lower = name;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return lower == PLUGIN_SUBSCRIBED_DIR || lower == PLUGIN_DATA_DIR || lower == PLUGIN_DEPENDENCY_LOCKS_DIR;
 }
 

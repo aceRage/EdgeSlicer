@@ -1,4 +1,5 @@
 #include "BambuFlowSupport.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "PresetFlowVariant.hpp"
 
@@ -140,7 +141,7 @@ DeriveResult derive(DynamicPrintConfig &config)
 
 NozzleVolumeType nozzle_flow_from_device_code(char code)
 {
-    switch (char(std::toupper((unsigned char) code))) {
+    switch (char(Slic3r::ascii_toupper((unsigned char) code))) {
     case 'H':
     case 'E': return NozzleVolumeType::nvtHighFlow;
     default: return NozzleVolumeType::nvtStandard;

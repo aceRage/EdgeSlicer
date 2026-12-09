@@ -1,4 +1,5 @@
 #include "PlatePrintHistoryDialog.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "PartPlate.hpp"
 #include "GUI_App.hpp"
@@ -65,7 +66,7 @@ wxString PlatePrintHistoryDialog::connection_label(const std::string &key)
     std::string s = key;
     std::replace(s.begin(), s.end(), '_', ' ');
     if (!s.empty())
-        s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+        s[0] = static_cast<char>(Slic3r::ascii_toupper(static_cast<unsigned char>(s[0])));
     return wxString::FromUTF8(s.c_str());
 }
 

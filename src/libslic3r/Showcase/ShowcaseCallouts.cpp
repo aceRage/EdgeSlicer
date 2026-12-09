@@ -1,4 +1,5 @@
 #include "ShowcaseCallouts.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "ShowcaseSurfaceColours.hpp"
 #include "ShowcaseScene.hpp"   // parse_hex_color
 
@@ -49,16 +50,16 @@ const char *const LAYOUT_NAMES[] = { "auto", "columns", "legend", "bands" };
 
 std::string co_lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
 std::string co_trim(const std::string &s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b]))
+    while (b < e && Slic3r::is_ascii_space((unsigned char) s[b]))
         ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1]))
+    while (e > b && Slic3r::is_ascii_space((unsigned char) s[e - 1]))
         --e;
     return s.substr(b, e - b);
 }
@@ -66,7 +67,7 @@ std::string co_trim(const std::string &s)
 std::string co_upper_hex(const std::string &hex)
 {
     std::string out = co_trim(hex);
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
     if (!out.empty() && out[0] != '#')
         out = "#" + out;
     // "#RRGGBBAA" -> "#RRGGBB": names and the library ignore alpha.
@@ -843,7 +844,7 @@ std::string product_name(const std::string &preset_name, const std::string &vend
         return co_trim(preset_name);
     if (!v.empty()) {
         const std::string lname = co_lower(name), lv = co_lower(v);
-        if (lname.size() > lv.size() && lname.compare(0, lv.size(), lv) == 0 && std::isspace((unsigned char) lname[lv.size()]))
+        if (lname.size() > lv.size() && lname.compare(0, lv.size(), lv) == 0 && Slic3r::is_ascii_space((unsigned char) lname[lv.size()]))
             return co_trim(name.substr(v.size()));
         // "Bambu PLA Basic" from "Bambu Lab": the maker's first word starts the name.
         const size_t vs = lv.find(' '), ns = lname.find(' ');

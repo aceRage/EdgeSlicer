@@ -141,7 +141,7 @@ bool is_windows_reserved_device_name(const std::string &seg)
             if (n == 0xB2) { upper.push_back('2'); i += 2; continue; } // ²
             if (n == 0xB3) { upper.push_back('3'); i += 2; continue; } // ³
         }
-        upper.push_back(char(std::toupper(c)));
+        upper.push_back(char(Slic3r::ascii_toupper(c)));
         ++i;
     }
     while (!upper.empty() && upper.back() == ' ')

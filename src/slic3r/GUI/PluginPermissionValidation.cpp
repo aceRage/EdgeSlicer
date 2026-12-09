@@ -280,7 +280,7 @@ bool normalize_network_permission(const std::string& raw, std::string& normalize
 
     std::string scheme = value.substr(0, scheme_end);
     std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
+        return static_cast<char>(Slic3r::ascii_tolower(c));
     });
     if (scheme != "http" && scheme != "https") {
         error = _L("Only http:// and https:// URLs are supported for network permissions.");

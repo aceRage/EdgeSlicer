@@ -70,7 +70,7 @@ std::string normalize_colour(const std::string& colour)
         hex.resize(6);
     else if (hex.size() != 6)
         return {};
-    std::transform(hex.begin(), hex.end(), hex.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    std::transform(hex.begin(), hex.end(), hex.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
     return "#" + hex;
 }
 

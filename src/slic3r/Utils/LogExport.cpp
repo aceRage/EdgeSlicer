@@ -35,7 +35,7 @@ bool ends_with(const std::string& s, const char* suffix)
 std::string lower(std::string s)
 {
     for (char& c : s)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
+        c = char(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s;
 }
 

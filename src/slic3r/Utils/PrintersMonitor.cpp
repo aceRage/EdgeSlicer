@@ -545,7 +545,7 @@ bool valid_archive_id(const std::string& id)
 
 static std::string lower(std::string s)
 {
-    for (char& c : s) c = (char) std::tolower((unsigned char) c);
+    for (char& c : s) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     return s;
 }
 
@@ -638,8 +638,8 @@ void enrich_rows(json& printers, const CoverIndex& covers, const std::map<std::s
 static std::string trim(const std::string& s)
 {
     size_t a = 0, b = s.size();
-    while (a < b && std::isspace((unsigned char) s[a])) ++a;
-    while (b > a && std::isspace((unsigned char) s[b - 1])) --b;
+    while (a < b && Slic3r::is_ascii_space((unsigned char) s[a])) ++a;
+    while (b > a && Slic3r::is_ascii_space((unsigned char) s[b - 1])) --b;
     return s.substr(a, b - a);
 }
 

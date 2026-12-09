@@ -18,7 +18,7 @@ namespace {
 
 std::string to_lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -27,7 +27,7 @@ bool starts_with_ci(const std::string &s, const std::string &prefix)
     if (s.size() < prefix.size())
         return false;
     for (size_t i = 0; i < prefix.size(); ++i)
-        if (std::tolower((unsigned char)s[i]) != std::tolower((unsigned char)prefix[i]))
+        if (Slic3r::ascii_tolower((unsigned char)s[i]) != Slic3r::ascii_tolower((unsigned char)prefix[i]))
             return false;
     return true;
 }

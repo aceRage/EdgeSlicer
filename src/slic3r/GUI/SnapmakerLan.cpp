@@ -171,7 +171,7 @@ std::string host_of(const std::string& address)
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -266,10 +266,10 @@ bool match_host(const std::vector<Device>& list, const std::string& address, Dev
 {
     std::string host = host_of(address);
     if (host.empty() || is_cloud_host(host)) return false;
-    for (char& c : host) c = (char) std::tolower((unsigned char) c);
+    for (char& c : host) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     for (const Device& d : list) {
         std::string ip = host_of(d.ip);
-        for (char& c : ip) c = (char) std::tolower((unsigned char) c);
+        for (char& c : ip) c = (char) Slic3r::ascii_tolower((unsigned char) c);
         if (!ip.empty() && ip == host) { out = d; return true; }
     }
     return false;
@@ -1339,7 +1339,7 @@ static double color_distance(const std::string& a, const std::string& b)
 static std::string upper_hex(const std::string& s)
 {
     std::string out = s;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return (char) std::toupper(c); });
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return (char) Slic3r::ascii_toupper(c); });
     return out;
 }
 

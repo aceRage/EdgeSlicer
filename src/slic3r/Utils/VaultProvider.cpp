@@ -22,7 +22,7 @@ namespace {
 
 std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -225,7 +225,7 @@ bool parse_xml(const std::string& s, Xml& doc, std::string& error)
         } else {
             // A start tag; attributes are skipped (quoted values may hold '>').
             size_t j = i + 1;
-            while (j < n && !std::isspace((unsigned char) s[j]) && s[j] != '>' && s[j] != '/')
+            while (j < n && !Slic3r::is_ascii_space((unsigned char) s[j]) && s[j] != '>' && s[j] != '/')
                 ++j;
             const std::string name = local_name(s.substr(i + 1, j - i - 1));
             char              quote = 0;
@@ -732,7 +732,7 @@ static bool plain_id(const std::string& s, size_t max)
     if (s.size() > max)
         return false;
     for (unsigned char c : s)
-        if (!(std::islower(c) || std::isdigit(c) || c == '-'))
+        if (!(Slic3r::is_ascii_lower(c) || std::isdigit(c) || c == '-'))
             return false;
     return true;
 }
@@ -791,7 +791,7 @@ Spec spec_from_json(const json& j)
         if (s.bucket.size() < 3 || s.bucket.size() > 63)
             throw std::runtime_error("Enter the bucket's name (3 to 63 characters).");
         for (unsigned char c : s.bucket)
-            if (!(std::islower(c) || std::isdigit(c) || c == '-' || c == '.' || c == '_'))
+            if (!(Slic3r::is_ascii_lower(c) || std::isdigit(c) || c == '-' || c == '.' || c == '_'))
                 throw std::runtime_error("The bucket's name may only have letters, digits, '-', '_' and '.'.");
         s.region = lower(trim(str(j, "region")));
         if (!plain_id(s.region, 40))
@@ -830,7 +830,7 @@ std::string make_id(const std::string& name, uint32_t random)
     std::string id;
     for (unsigned char c : name) {
         if (Slic3r::is_ascii_alnum(c))
-            id += char(std::tolower(c));
+            id += char(Slic3r::ascii_tolower(c));
         else if (!id.empty() && id.back() != '-')
             id += '-';
         if (id.size() >= 24)

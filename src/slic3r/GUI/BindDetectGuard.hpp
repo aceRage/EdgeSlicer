@@ -9,6 +9,7 @@
 // (tests/slic3rutils/bind_detect_guard_tests.cpp).
 
 #include "slic3r/Utils/bambu_networking.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -36,12 +37,12 @@ inline std::string trim(const std::string &s)
 }
 inline std::string upper(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::toupper(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_toupper(c); });
     return s;
 }
 inline std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 } // namespace bind_detect_detail
@@ -51,7 +52,7 @@ inline std::string lower(std::string s)
 inline bool is_usable_serial(const std::string &sn)
 {
     if (sn.empty() || sn.size() > 64) return false;
-    return std::all_of(sn.begin(), sn.end(), [](unsigned char c) { return std::isalnum(c) != 0; });
+    return std::all_of(sn.begin(), sn.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) != 0; });
 }
 
 // Checks and normalises what bind_detect returned. Returns the code the dialog acts on:

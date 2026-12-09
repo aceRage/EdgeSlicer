@@ -100,7 +100,7 @@ std::string user_hdri_slug(const std::string &file_name)
         if (Slic3r::is_ascii_alnum(c) && c < 128) {
             if (sep && !slug.empty())
                 slug.push_back('_');
-            slug.push_back(char(std::tolower(c)));
+            slug.push_back(char(Slic3r::ascii_tolower(c)));
             sep = false;
         } else
             sep = true;

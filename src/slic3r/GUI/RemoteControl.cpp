@@ -1,4 +1,5 @@
 #include "RemoteControl.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "AmsTypes.hpp"
 #include "BambuRackTemps.hpp"
@@ -229,7 +230,7 @@ static std::string tray_rgb(const std::string& rrggbbaa)
     for (size_t i = 0; i < 6; ++i)
         if (!std::isxdigit((unsigned char) rrggbbaa[i])) return std::string();
     std::string out = "#" + rrggbbaa.substr(0, 6);
-    for (char& c : out) c = (char) std::toupper((unsigned char) c);
+    for (char& c : out) c = (char) Slic3r::ascii_toupper((unsigned char) c);
     return out;
 }
 
@@ -419,7 +420,7 @@ bool speaks_sdcp(const std::string& host_type_key, const std::string& printer_mo
 {
     if (host_type_key != "elegoolink") return false;
     std::string m = printer_model;
-    std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     // The Centauri Carbon 2 / Centauri 2 speak MQTT (a different adapter in elegoo-link).
     return m.find("carbon 2") == std::string::npos && m.find("centauri 2") == std::string::npos;
 }

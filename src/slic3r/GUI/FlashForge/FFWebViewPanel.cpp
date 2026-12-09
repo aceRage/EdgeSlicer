@@ -1,4 +1,5 @@
 #include "FFWebViewPanel.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include <algorithm>
 #include <chrono>
 #include <map>
@@ -527,7 +528,7 @@ bool CheckDownloadUrl::IsDownloadUrl(const wxString &url, const std::string &con
      && matchesDisposition.size() > 1) {
         std::string type = matchesDisposition[1].str();
         for (auto &ch : type) {
-            ch = tolower(ch);
+            ch = Slic3r::ascii_tolower(ch);
         }
         if (type == "attachment") {
             return true;

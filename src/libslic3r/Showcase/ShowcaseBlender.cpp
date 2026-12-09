@@ -114,7 +114,7 @@ bp_json bp_camera(const BlenderCamera &c)
 std::string bp_image_ext(const std::string &ext)
 {
     std::string e = ext;
-    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return e == "jpeg" ? "jpg" : e.empty() ? "png" : e;
 }
 

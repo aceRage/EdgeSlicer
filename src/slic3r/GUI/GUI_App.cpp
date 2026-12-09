@@ -1,4 +1,5 @@
 #include "libslic3r/Technologies.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 #include "GUI_App.hpp"
 #include "AmsTypes.hpp"
@@ -7349,7 +7350,7 @@ std::optional<std::vector<unsigned char>> load_signature_key()
     if (key.empty())
         return std::nullopt;
 
-    key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char ch) { return std::isspace(ch); }), key.end());
+    key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char ch) { return Slic3r::is_ascii_space(ch); }), key.end());
     std::replace(key.begin(), key.end(), '-', '+');
     std::replace(key.begin(), key.end(), '_', '/');
     while (key.size() % 4 != 0)
@@ -9620,7 +9621,7 @@ void GUI_App::open_publish_page_dialog()
 }
 
 char GUI_App::from_hex(char ch) {
-    return isdigit(ch) ? ch - '0' : tolower(ch) - 'a' + 10;
+    return isdigit(ch) ? ch - '0' : Slic3r::ascii_tolower(ch) - 'a' + 10;
 }
 
 std::string GUI_App::url_decode(std::string value) {
