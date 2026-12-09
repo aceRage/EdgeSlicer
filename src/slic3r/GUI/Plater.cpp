@@ -8596,6 +8596,10 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
             mfs.back().gradient_enabled            = r.gradient_enabled;
             mfs.back().gradient_start              = r.gradient_start;
             mfs.back().gradient_end                = r.gradient_end;
+            mfs.back().gradient_curve              = r.gradient_curve;
+            mfs.back().gradient_per_part           = r.gradient_per_part;
+            mfs.back().gradient_stops              = r.gradient_stops;
+            mfs.back().gradient_stop_curves        = r.gradient_stop_curves;
             mfs.back().display_color             = r.display_color;
             mfs.back().ui_mode                       = r.ui_mode;
             mfs.back().sublayer_method               = r.sublayer_method;
@@ -8895,6 +8899,10 @@ void Sidebar::update_color_mix_panel()
             mfs2[i].gradient_enabled           = r.gradient_enabled;
             mfs2[i].gradient_start             = r.gradient_start;
             mfs2[i].gradient_end               = r.gradient_end;
+            mfs2[i].gradient_curve              = r.gradient_curve;
+            mfs2[i].gradient_per_part           = r.gradient_per_part;
+            mfs2[i].gradient_stops              = r.gradient_stops;
+            mfs2[i].gradient_stop_curves        = r.gradient_stop_curves;
             mfs2[i].display_color               = r.display_color;
             mfs2[i].ui_mode                       = r.ui_mode;
             mfs2[i].sublayer_method               = r.sublayer_method;
@@ -8946,6 +8954,10 @@ void Sidebar::update_color_mix_panel()
                 mfs2[i].gradient_enabled           = r.gradient_enabled;
                 mfs2[i].gradient_start             = r.gradient_start;
                 mfs2[i].gradient_end               = r.gradient_end;
+                mfs2[i].gradient_curve              = r.gradient_curve;
+                mfs2[i].gradient_per_part           = r.gradient_per_part;
+                mfs2[i].gradient_stops              = r.gradient_stops;
+                mfs2[i].gradient_stop_curves        = r.gradient_stop_curves;
                 mfs2[i].ui_mode                       = r.ui_mode;
                 mfs2[i].sublayer_method               = r.sublayer_method;
                 mfs2[i].sublayer_bs_order             = r.sublayer_bs_order;
