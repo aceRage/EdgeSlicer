@@ -35,6 +35,7 @@
 
 #include <wx/anybutton.h>
 #include <wx/arrstr.h>
+#include <wx/aui/framemanager.h> // before floatpane.h, which names wxAuiManager without declaring it
 #include <wx/aui/floatpane.h>
 #include <wx/bookctrl.h>
 #include <wx/button.h>
