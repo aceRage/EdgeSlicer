@@ -132,21 +132,28 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         sizer->Add(m_every_printer, 0, wxEXPAND | wxTOP | wxLEFT, BORDER_W);
     }
 
-    // Edge: a process preset whose system parent is not made for the current printer carries that printer's
-    // values for every setting it does not change. Offer a system process that fits the current printer as
-    // the new parent (nearest layer height first); the preset keeps every value it has now.
+    // Edge: a user process preset can move to another system parent that fits the current printer (nearest
+    // layer height first); the preset keeps every value it has now. Matters most when its parent is not made
+    // for the printer (it then carries the other printer's values for every setting it does not change).
     if (m_type == Preset::TYPE_PRINT) {
         PresetBundle                 *bundle  = wxGetApp().preset_bundle;
         const Preset                 &edited  = m_presets->get_edited_preset();
         const PresetWithVendorProfile printer = bundle->printers.get_edited_preset_with_vendor_profile();
         const Preset                 *parent  = m_presets->get_preset_parent(edited);
-        if (parent != nullptr && m_presets->parent_misfits_printer(edited, printer)) {
+        // Always offered for a user preset with a system parent (any compatible system process, the
+        // current parent left out); the suffix shows only when the parent misfits the printer.
+        const bool misfits = parent != nullptr && m_presets->parent_misfits_printer(edited, printer);
+        if (parent != nullptr && parent->is_system && !edited.is_system && !edited.is_default) {
             for (const Preset *candidate : m_presets->reparent_candidates(edited, printer))
                 m_reparent_names.push_back(candidate->name);
         }
+        BOOST_LOG_TRIVIAL(info) << "SavePresetDialog: reparent offer for \"" << edited.name << "\" parent=\"" << (parent ? parent->name : std::string())
+                                << "\" misfits=" << misfits << " printer=\"" << printer.preset.name << "\" printer_inherits=\""
+                                << printer.preset.inherits() << "\" candidates=" << m_reparent_names.size();
         if (!m_reparent_names.empty()) {
             auto *parent_text = new wxStaticText(m_parent, wxID_ANY,
-                                                 format_wxstr(_L("Parent: %1% (not made for this printer)"), parent->name));
+                                                 misfits ? format_wxstr(_L("Parent: %1% (not made for this printer)"), parent->name) :
+                                                           format_wxstr(_L("Parent: %1%"), parent->name));
             parent_text->SetFont(::Label::Body_12);
             sizer->Add(parent_text, 0, wxEXPAND | wxTOP | wxLEFT, BORDER_W);
 
