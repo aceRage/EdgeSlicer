@@ -139,7 +139,8 @@ Body `{"id","secret"}`: the app gave up; the PC prompt closes. `200 {"state":"ca
 
 ## 4. Known phones reconnect without the prompt
 
-A phone that registered for notifications (`POST /r/<token>/push/device`) gave the hub its
+A phone that registered for notifications (`POST /r/<token>/push/device`), or recorded its key on
+its own (`POST /r/<token>/known-device`, 4.5), gave the hub its
 `p256dh`: the public half of a P-256 key pair it generated (Android: Keystore `PURPOSE_AGREE_KEY`
 on API 31+, software key in EncryptedSharedPreferences below; iOS: `P256.KeyAgreement` in the
 Keychain). That key is an **ECDH key** - on Android 12+ it cannot sign - so possession is proved by
@@ -149,7 +150,7 @@ The hub keeps every registered `p256dh` (with the app's `label`) in its own list
 `settings.json` -> `known_devices`. The list **survives a "new link"** (that is when a phone needs
 it) and is pruned when:
 
-- the app unpairs (`DELETE /r/<token>/push/device`),
+- the app unpairs (`DELETE /r/<token>/push/device`) or removes the key (`DELETE /r/<token>/known-device`),
 - the device is removed on the hub page (`DELETE /hub/apppush?id=`),
 - the owner forgets it: tray "Phone pairing on this network > Forget phones that reconnect by
   themselves", `POST /hub/discover/forget {"key"}` / `{"all":true}`, or answers **No** to the new
@@ -159,7 +160,7 @@ it) and is pruned when:
 On first start with this feature the list is seeded from the devices already registered.
 
 Forgetting alone does not lock a phone out: a phone that still holds a working link re-registers
-(`/push/device`) on its next cold launch and becomes known again. To lock a phone out, forget the
+(`/push/device` or `/known-device`) on its next cold launch and becomes known again. To lock a phone out, forget the
 known phones **and** make a new link (the tray asks about known phones *before* replacing the link,
 and `?forget_known=1` forgets before rotating, so no known phone can reconnect in between). The hub
 page's own "New link" button does not ask this question (it keeps known phones); use the tray or
@@ -225,6 +226,54 @@ is made up for the test; none of them is a real key, nonce or secret.
 | `proof` | `LmbKixwEBl164as0ZnMH_6RvU2y3M6K1g05nxAdrAaw` |
 
 Z is the same from both sides: ECDH(device private, `hub_key`) and ECDH(hub private, `key`).
+
+### 4.5 `POST` / `DELETE /r/<token>/known-device` - the key without a push registration
+
+`/push/device` needs an APNs or FCM token, so a phone without one (a build without Firebase, a
+phone where push registration failed) never gave the hub its key and always got the prompt
+(`reconnect check: unknown_device` in hub.log). This route records the same key on its own. The
+app should call it after every pairing (QR, LAN approval or reconnect) and on cold launch, whether
+or not push works. It is behind the normal `/r/<token>/` gate (wrong or old token: the same 404 or
+replaced-link page as every phone route; LAN callers need phone access on) and the pair features
+list carries `"known_device"`. `Content-Type: application/json`, body at most 4 KB. Push rows are
+not touched, and `/push/device` keeps recording the key as before.
+
+Record or refresh:
+
+```
+POST /r/<token>/known-device
+{"key": "<p256dh, base64url, 65-byte uncompressed P-256 point>", "label": "Pixel 9", "app_version": "1.4.0 (812)"}
+
+200 {"ok": true, "known": true, "label": "Pixel 9"}
+```
+
+- `key` is required and must be a point on P-256 (`0x04 || X || Y`, base64url; padding tolerated
+  but send it unpadded and byte-for-byte the same as `known.key` in 4.2, because the hub compares
+  the strings).
+- `label` is optional. It is cleaned like a prompt's device name (controls and invisible
+  characters dropped, spaces collapsed, at most 40 characters); the answer gives the stored form.
+  Sent again with the same key, it replaces the label; left out, the stored label stays (a first
+  record without one is "Unknown device").
+- `app_version` is optional, filtered to `A-Z a-z 0-9 . _ + - ( )` and space (32 characters), and
+  only logged, never stored.
+- Idempotent: the same key updates the label and the last-seen time and never adds a second row.
+  At 64 known phones the least recently seen one is dropped (it gets the prompt next time).
+
+Remove:
+
+```
+DELETE /r/<token>/known-device
+{"key": "<p256dh>"}
+
+200 {"ok": true}
+```
+
+The answer is the same whether the key was there or not. Only that key is removed; a push row with
+the same key stays (and its next `/push/device` re-registration records the key again).
+
+Errors (both methods): `400 {"error": "bad_json"}` (not a JSON object), `400 {"error": "bad_key"}`
+(missing, not base64url, not 65 bytes starting `0x04`, or not on the curve), `413` (body too large),
+`415` (not JSON). The log names the label and app version, never the key.
 
 ## 5. Settings and the control plane (loopback, `X-Hub-Secret`)
 

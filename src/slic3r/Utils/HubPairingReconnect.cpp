@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include <nlohmann/json.hpp>
+
 #include <openssl/bn.h>
 #include <openssl/ec.h>
 #include <openssl/ecdh.h>
@@ -236,7 +238,9 @@ bool Challenges::consume(const std::string& nonce, long long now_ms, std::string
 bool valid_device_key(const std::string& key_b64u)
 {
     std::string raw;
-    return key_b64u.size() <= 100 && b64url_decode(key_b64u, raw) && raw.size() == 65 && (unsigned char) raw[0] == 0x04;
+    if (!(key_b64u.size() <= 100 && b64url_decode(key_b64u, raw) && raw.size() == 65 && (unsigned char) raw[0] == 0x04)) return false;
+    EcKey k; // and a point on P-256, not just 65 bytes that look like one
+    return ec_from_public(raw, k);
 }
 
 bool KnownDevices::remember(const std::string& key, const std::string& label, long long now_ms)
@@ -320,6 +324,66 @@ ReconnectVerdict verify_reconnect(Challenges& challenges, const KnownDevices& kn
     zero(z);
     zero(k);
     return ct_equal(expected, proof_b64u) ? ReconnectVerdict::Approved : ReconnectVerdict::BadProof;
+}
+
+// ------------------------------------------------- /r/<token>/known-device ----
+
+namespace {
+
+// "1.4.0 (812)" and the like: letters, digits and . _ + - ( ) and spaces, at most 32 characters.
+std::string clean_app_version(const std::string& raw)
+{
+    std::string out;
+    for (char c : raw.substr(0, std::min<size_t>(raw.size(), 64))) {
+        if (out.size() >= 32) break;
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || std::strchr("._+-() ", c)) out += c;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+std::string error_body(const char* code)
+{
+    nlohmann::json j;
+    j["error"] = code;
+    return j.dump();
+}
+
+} // namespace
+
+KnownDeviceReply known_device_route(KnownDevices& known, bool remove, const std::string& body, long long now_ms)
+{
+    KnownDeviceReply r;
+    nlohmann::json   in;
+    try {
+        in = nlohmann::json::parse(body);
+    } catch (...) {}
+    if (!in.is_object()) { r.body = error_body("bad_json"); return r; }
+    const auto str = [&in](const char* k) { return (in.contains(k) && in[k].is_string()) ? in[k].get<std::string>() : std::string(); };
+    const std::string key = str("key");
+    if (!valid_device_key(key)) { r.body = error_body("bad_key"); return r; }
+
+    nlohmann::json ok;
+    ok["ok"] = true;
+    if (remove) {
+        // The same answer whether the key was there or not.
+        r.existed = known.forget(key);
+        r.changed = r.existed;
+    } else {
+        const KnownDevices::Entry* before = known.find(key);
+        r.existed           = before != nullptr;
+        // No label sent keeps the one the hub has; a first registration without one is "Unknown device".
+        const std::string raw_label = str("label");
+        r.label       = (raw_label.empty() && before) ? before->label : sanitize_device_name(raw_label);
+        r.app_version = clean_app_version(str("app_version"));
+        known.remember(key, r.label, now_ms);
+        r.changed = true;
+        ok["known"] = true;
+        ok["label"] = r.label;
+    }
+    r.status = 200;
+    r.body   = ok.dump();
+    return r;
 }
 
 } // namespace HubPairing

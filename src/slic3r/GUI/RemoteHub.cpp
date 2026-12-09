@@ -2646,7 +2646,9 @@ std::vector<std::string> Testing::pair_features()
                                    "remove_printer",
                                    // GET /discover/v1/id, the mDNS announcement and the /discover/v1/pair* routes
                                    // (docs/hub_lan_discovery.md): a paired app may store hubid and heal by LAN scan
-                                   "lan_discovery" };
+                                   "lan_discovery",
+                                   // POST/DELETE /r/<token>/known-device: the reconnect key without a push registration
+                                   "known_device" };
     for (const std::string& s : SliceV1::pair_features())
         f.push_back(s);
     for (const std::string& s : PaintV1::pair_features())
@@ -7464,6 +7466,31 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
         respond_json(client, res.first, res.second);
         return;
     }
+    if (rest == "/known-device" && (r.method == "POST" || r.method == "DELETE")) {
+        // The app's reconnect key on its own, for a phone that never registers for push (no APNs
+        // or FCM token). Behind the token like everything here; push rows are not touched.
+        // docs/hub_lan_discovery.md 4.5.
+        if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
+        std::string body;
+        if (!read_small_body(client, r, body, 4 * 1024)) { respond_json(client, 413, json_error("that is too large")); return; }
+        const bool                     remove = r.method == "DELETE";
+        HubPairing::KnownDeviceReply   rep;
+        {
+            std::lock_guard<std::mutex> lock(m_pair_mutex);
+            rep = HubPairing::known_device_route(m_known_devices, remove, body, now_millis());
+        }
+        if (rep.changed) write_hub_json();
+        // Never the key itself in the log.
+        if (rep.status == 200 && !remove)
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: '" << rep.label << "'" << (rep.app_version.empty() ? "" : " (app " + rep.app_version + ")")
+                                    << (rep.existed ? " refreshed its" : " registered a") << " reconnect key";
+        else if (rep.status == 200 && rep.existed)
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: a phone removed its reconnect key and will get the prompt next time";
+        else if (rep.status != 200)
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: known-device " << r.method << " refused (" << rep.body << ")";
+        respond_json(client, rep.status, rep.body);
+        return;
+    }
     if (rest == "/push/activity" && (r.method == "POST" || r.method == "DELETE")) {
         // Hub-driven Live Activity updates (opt-in): the app hands over an activity's push token,
         // or says it ended one (AppPush::register_activity / forget_activity).
@@ -7509,6 +7536,8 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
             { {"method", "DELETE"}, {"path", "/push/subscription"}, {"description", "body {endpoint} - this browser unsubscribed"} },
             { {"method", "POST"}, {"path", "/push/device"},        {"description", "the native app's APNs/FCM device token plus its own p256dh/auth; re-post it on every cold launch. Optional: priority_kinds [kind...] (sent at high priority), all_events (past the hub's filter; the phone decides), level_hint (APNs interruption-level on the priority kinds)"} },
             { {"method", "DELETE"}, {"path", "/push/device"},      {"description", "body {platform, token} - this device unpaired"} },
+            { {"method", "POST"}, {"path", "/known-device"},       {"description", "body {key (p256dh, base64url), label, app_version} - this phone may reconnect on the LAN without the prompt (no push registration needed)"} },
+            { {"method", "DELETE"}, {"path", "/known-device"},     {"description", "body {key} - it may not any more"} },
             { {"method", "POST"}, {"path", "/push/test"},          {"description", "body {platform, token, kind, delay_s 0-30} - one test notification of that kind to this device only, sent as a real one would be; answers {ok, status, priority, ttl, interruption_level}"} },
             { {"method", "POST"}, {"path", "/push/activity"},      {"description", "hub-driven Live Activity updates (opt-in with live_activity {enabled, start_token, frequent} on /push/device): body {platform apns, token, printer (id or push_id), job, activity_token, started_at} - the push token of a Live Activity on this phone"} },
             { {"method", "DELETE"}, {"path", "/push/activity"},    {"description", "body {platform, token, printer, dismissed} - that activity ended (dismissed: the person removed it)"} }
@@ -7805,26 +7834,17 @@ void HubServer::serve(std::unique_ptr<tcp::socket> owner, bool admin)
         // /r/<token>/... - the token pulled out of the path first, so it can be compared in
         // constant time instead of as a path prefix.
         const std::string prefix = "/r/" + token;
-        std::string       rest, given;
-        bool              token_ok = false;
-        if (r.path.compare(0, 3, "/r/") == 0) {
-            const size_t slash = r.path.find('/', 3);
-            given    = r.path.substr(3, slash == std::string::npos ? std::string::npos : slash - 3);
-            token_ok = ct_equal(given, token);
-            if (slash != std::string::npos) rest = r.path.substr(slash);
-        }
-        if (!token_ok || (!phone && !peer.is_loopback())) {
+        std::string       rest;
+        const auto        gate = HubPairing::phone_route_gate(r.path, token, old_tokens, phone, peer.is_loopback(), rest);
+        if (gate != HubPairing::PhoneGate::Ok) {
             // A link we replaced ourselves gets a page saying so - an installed icon or a saved QR
             // would otherwise open a blank 404 and nobody could tell it from a typo. Same reach as
             // a live link (the LAN only while phone access is on), same constant-time compare, and
             // the page names neither the new token nor anything else.
-            if (!token_ok && (phone || peer.is_loopback()))
-                for (const std::string& old : old_tokens)
-                    if (ct_equal(given, old)) {
-                        respond(client, 404, "text/html; charset=utf-8", REPLACED_LINK_PAGE, "X-Frame-Options: DENY\r\n");
-                        return;
-                    }
-            respond(client, 404, "text/plain", "not found");
+            if (gate == HubPairing::PhoneGate::ReplacedLink)
+                respond(client, 404, "text/html; charset=utf-8", REPLACED_LINK_PAGE, "X-Frame-Options: DENY\r\n");
+            else
+                respond(client, 404, "text/plain", "not found");
             return;
         }
         if (rest.empty()) { respond(client, 302, "text/plain", "", "Location: " + prefix + "/\r\n"); return; }

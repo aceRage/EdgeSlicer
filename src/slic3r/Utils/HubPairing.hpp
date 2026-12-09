@@ -298,5 +298,30 @@ ReconnectVerdict verify_reconnect(Challenges& challenges, const KnownDevices& kn
                                   const std::string& device_key_b64u, const std::string& nonce_b64u, const std::string& proof_b64u,
                                   const std::string& secret, const std::string& hubid, long long now_ms);
 
+// ---- POST / DELETE /r/<token>/known-device (docs/hub_lan_discovery.md 4.5) ----
+// The app records its reconnect key directly, so a phone that never registers for push (no APNs
+// or FCM token, such as a build without Firebase) can still reconnect without the prompt. The
+// caller has already passed the token gate and holds the lock that guards `known`.
+//   POST   {"key": p256dh, "label": "Pixel 8", "app_version": "1.4.0"} -> remember or refresh
+//   DELETE {"key": p256dh}                                            -> forget (same answer either way)
+struct KnownDeviceReply
+{
+    int         status { 400 };
+    std::string body;               // the JSON answer
+    bool        changed { false };  // the list changed: save the settings
+    bool        existed { false };  // POST: refreshed an entry that was there; DELETE: removed one
+    std::string label;              // POST: the label stored (cleaned)
+    std::string app_version;        // cleaned, for the log only (never stored)
+};
+KnownDeviceReply known_device_route(KnownDevices& known, bool remove, const std::string& body, long long now_ms);
+
+// The /r/<token>/... gate: the token is pulled out of the path and compared in constant time.
+// Ok fills `rest` (the path after the token, possibly empty). The LAN needs phone access on; a
+// loopback peer (the PC itself, Tailscale Serve, the relay) always passes. ReplacedLink: one of
+// the links this hub replaced, which gets a page saying so. Anything else is a plain 404.
+enum class PhoneGate { Ok, ReplacedLink, NotFound };
+PhoneGate phone_route_gate(const std::string& path, const std::string& token, const std::vector<std::string>& old_tokens,
+                           bool phone_on, bool peer_loopback, std::string& rest);
+
 } // namespace HubPairing
 } // namespace Slic3r

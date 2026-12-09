@@ -431,5 +431,28 @@ PendingView Requests::pending() const
     return v;
 }
 
+PhoneGate phone_route_gate(const std::string& path, const std::string& token, const std::vector<std::string>& old_tokens,
+                           bool phone_on, bool peer_loopback, std::string& rest)
+{
+    rest.clear();
+    std::string given, after;
+    bool        token_ok = false;
+    if (path.compare(0, 3, "/r/") == 0) {
+        const size_t slash = path.find('/', 3);
+        given    = path.substr(3, slash == std::string::npos ? std::string::npos : slash - 3);
+        token_ok = ct_equal(given, token);
+        if (slash != std::string::npos) after = path.substr(slash);
+    }
+    const bool reachable = phone_on || peer_loopback;
+    if (token_ok && reachable) {
+        rest = after;
+        return PhoneGate::Ok;
+    }
+    if (!token_ok && reachable)
+        for (const std::string& old : old_tokens)
+            if (ct_equal(given, old)) return PhoneGate::ReplacedLink;
+    return PhoneGate::NotFound;
+}
+
 } // namespace HubPairing
 } // namespace Slic3r

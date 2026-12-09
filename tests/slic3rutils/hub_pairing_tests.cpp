@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <set>
+#include <vector>
 #include <string>
 
 using namespace Slic3r::HubPairing;
@@ -528,4 +529,151 @@ TEST_CASE("hub reconnect: known-answer vector shared with the app (EdgeSlicerApp
 
     // The app's proof.
     CHECK(reconnect_proof(device_priv, hub_key, nonce, secret, key, hubid) == proof);
+}
+
+// ---- POST / DELETE /r/<token>/known-device ----
+
+namespace {
+
+std::string known_body(const std::string& key, const std::string& label = "", const std::string& app_version = "")
+{
+    std::string b = "{\"key\":\"" + key + "\"";
+    if (!label.empty()) b += ",\"label\":\"" + label + "\"";
+    if (!app_version.empty()) b += ",\"app_version\":\"" + app_version + "\"";
+    return b + "}";
+}
+
+ReconnectVerdict try_reconnect(KnownDevices& known, const Phone& phone, long long now)
+{
+    Challenges ch(fake_random());
+    const auto is    = ch.issue(now);
+    const auto proof = reconnect_proof(phone.priv, is.hub_key, is.nonce, SECRET_A, phone.key, HUBID);
+    return verify_reconnect(ch, known, true, true, phone.key, is.nonce, proof, SECRET_A, HUBID, now + 1);
+}
+
+} // namespace
+
+TEST_CASE("known-device: a registered key reconnects without the prompt", "[HubPairing][known_device]")
+{
+    Phone        phone;
+    KnownDevices known;
+    // Before: never registered (what the owner's Firebase-less build saw).
+    CHECK(try_reconnect(known, phone, 100) == ReconnectVerdict::UnknownDevice);
+
+    auto rep = known_device_route(known, false, known_body(phone.key, "Pixel 9", "1.4.0 (812)"), 1000);
+    CHECK(rep.status == 200);
+    CHECK(rep.changed);
+    CHECK_FALSE(rep.existed);
+    CHECK(rep.label == "Pixel 9");
+    CHECK(rep.app_version == "1.4.0 (812)");
+    CHECK(rep.body.find(phone.key) == std::string::npos); // the answer never echoes the key
+    REQUIRE(known.find(phone.key) != nullptr);
+    CHECK(known.find(phone.key)->label == "Pixel 9");
+    CHECK(try_reconnect(known, phone, 2000) == ReconnectVerdict::Approved);
+
+    // Idempotent: the same key refreshes the label and the last-seen time, never a second row.
+    rep = known_device_route(known, false, known_body(phone.key, "Pixel 9 Pro"), 5000);
+    CHECK(rep.status == 200);
+    CHECK(rep.existed);
+    REQUIRE(known.entries().size() == 1);
+    CHECK(known.find(phone.key)->label == "Pixel 9 Pro");
+    CHECK(known.find(phone.key)->seen_ms == 5000);
+    CHECK(known.find(phone.key)->added_ms == 1000);
+    // No label sent keeps the one the hub has.
+    rep = known_device_route(known, false, known_body(phone.key), 6000);
+    CHECK(known.find(phone.key)->label == "Pixel 9 Pro");
+    // Labels are cleaned like the prompt's device names; app_version is filtered.
+    rep = known_device_route(known, false, known_body(phone.key, "  Pixel\\u0007   9  ", "1.4<script>"), 7000);
+    CHECK(known.find(phone.key)->label == "Pixel 9");
+    CHECK(rep.app_version == "1.4script");
+}
+
+TEST_CASE("known-device: delete sends the phone back to the prompt", "[HubPairing][known_device]")
+{
+    Phone        phone, other;
+    KnownDevices known;
+    REQUIRE(known_device_route(known, false, known_body(phone.key, "Pixel 9"), 0).status == 200);
+    REQUIRE(known_device_route(known, false, known_body(other.key, "iPhone"), 0).status == 200);
+
+    auto rep = known_device_route(known, true, known_body(phone.key), 10);
+    CHECK(rep.status == 200);
+    CHECK(rep.existed);
+    CHECK(rep.changed);
+    CHECK(known.find(phone.key) == nullptr);
+    CHECK(known.find(other.key) != nullptr); // only that key
+    CHECK(try_reconnect(known, phone, 20) == ReconnectVerdict::UnknownDevice);
+
+    // The same answer when the key is not there, so DELETE cannot probe the list.
+    const auto again = known_device_route(known, true, known_body(phone.key), 30);
+    CHECK(again.status == 200);
+    CHECK(again.body == rep.body);
+    CHECK_FALSE(again.changed);
+}
+
+TEST_CASE("known-device: a bad key or body is 400 and changes nothing", "[HubPairing][known_device]")
+{
+    Phone        phone;
+    KnownDevices known;
+    std::string  off_curve(65, '\x01');
+    off_curve[0] = '\x04'; // the right shape, but not a point on P-256
+    std::string  raw;
+    REQUIRE(b64url_decode(phone.key, raw));
+    for (const std::string& body : { std::string("not json"), std::string("[]"), std::string("{}"), std::string("{\"key\":42}"),
+                                     known_body("not-a-key"), known_body(b64url_encode(std::string(65, '\x05'))),
+                                     known_body(b64url_encode(off_curve)), known_body(b64url_encode(raw.substr(0, 33))),
+                                     known_body(phone.key + "AAAA") }) {
+        for (bool remove : { false, true }) {
+            const auto rep = known_device_route(known, remove, body, 0);
+            CHECK(rep.status == 400);
+            CHECK_FALSE(rep.changed);
+            CHECK(rep.body.find("\"error\"") != std::string::npos);
+        }
+    }
+    CHECK(known.entries().empty());
+    CHECK(known_device_route(known, false, "not json", 0).body == "{\"error\":\"bad_json\"}");
+    CHECK(known_device_route(known, false, known_body("not-a-key"), 0).body == "{\"error\":\"bad_key\"}");
+}
+
+TEST_CASE("known-device: the list stays capped", "[HubPairing][known_device]")
+{
+    KnownDevices             known;
+    std::vector<std::string> keys;
+    for (size_t i = 0; i < MAX_KNOWN_DEVICES; ++i) {
+        Phone p;
+        keys.push_back(p.key);
+        REQUIRE(known_device_route(known, false, known_body(p.key, "p"), (long long) i + 10).status == 200);
+    }
+    CHECK(known.entries().size() == MAX_KNOWN_DEVICES);
+    // Refreshing the first one keeps it; the next new phone pushes out the least recently seen.
+    REQUIRE(known_device_route(known, false, known_body(keys[0], "p"), 1000).status == 200);
+    Phone extra;
+    REQUIRE(known_device_route(known, false, known_body(extra.key, "new"), 2000).status == 200);
+    CHECK(known.entries().size() == MAX_KNOWN_DEVICES);
+    CHECK(known.find(keys[0]) != nullptr);
+    CHECK(known.find(keys[1]) == nullptr);
+    CHECK(known.find(extra.key) != nullptr);
+}
+
+TEST_CASE("known-device: the route sits behind the normal token gate", "[HubPairing][known_device]")
+{
+    const std::string              token = "AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+    const std::vector<std::string> old   = { "OldOldOldOldOldOldOldOldOldOld01" };
+    std::string                    rest;
+    // Right token: through to the route, from the LAN with phone access on or from loopback.
+    CHECK(phone_route_gate("/r/" + token + "/known-device", token, old, true, false, rest) == PhoneGate::Ok);
+    CHECK(rest == "/known-device");
+    CHECK(phone_route_gate("/r/" + token + "/known-device", token, old, false, true, rest) == PhoneGate::Ok);
+    // Phone access off: the LAN gets the plain 404.
+    CHECK(phone_route_gate("/r/" + token + "/known-device", token, old, false, false, rest) == PhoneGate::NotFound);
+    CHECK(rest.empty());
+    // Wrong token: 404; a replaced link: the replaced-link page; neither reaches the route.
+    CHECK(phone_route_gate("/r/" + token.substr(1) + "x/known-device", token, old, true, false, rest) == PhoneGate::NotFound);
+    CHECK(phone_route_gate("/r//known-device", token, old, true, false, rest) == PhoneGate::NotFound);
+    CHECK(phone_route_gate("/known-device", token, old, true, false, rest) == PhoneGate::NotFound);
+    CHECK(phone_route_gate("/r/" + old[0] + "/known-device", token, old, true, false, rest) == PhoneGate::ReplacedLink);
+    CHECK(phone_route_gate("/r/" + old[0] + "/known-device", token, old, false, false, rest) == PhoneGate::NotFound);
+    CHECK(rest.empty());
+    // No path after the token: Ok with an empty rest (the server redirects to the slash).
+    CHECK(phone_route_gate("/r/" + token, token, old, true, false, rest) == PhoneGate::Ok);
+    CHECK(rest.empty());
 }
