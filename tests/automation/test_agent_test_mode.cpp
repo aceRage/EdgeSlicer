@@ -241,11 +241,11 @@ TEST_CASE("Phase 3: no call site drives the system pointer or keyboard", "[Agent
     REQUIRE(fs::is_directory(root / "slic3r" / "GUI" / "Mcp"));
     // Calls: a name followed by "(", not part of a longer identifier and not a member or a namespace's own
     // (ImGui::SetCursorPos is ImGui's layout cursor; `const wxMouseEvent& mouse_event)` is a parameter).
-    const std::vector<std::string> calls{"SendInput", "mouse_event", "keybd_event", "SetCursorPos", "SetPhysicalCursorPos",
-                                         "XWarpPointer", "WarpPointer"};
+    const std::vector<std::string> calls{"SendInput", "mouse_event", "keybd_event", "SetCursorPos", "SetPhysicalCursorPos"};
     // Any use at all.
     const std::vector<std::string> names{"CGEventPost", "CGEventCreateMouseEvent", "CGEventCreateKeyboardEvent", "CGWarpMouseCursorPosition",
-                                         "CGDisplayMoveCursorToPoint", "XTestFake", "wxUIActionSimulator"};
+                                         "CGDisplayMoveCursorToPoint", "XTestFake", "wxUIActionSimulator",
+                                         "WarpPointer", "gdk_device_warp", "gdk_display_warp_pointer"};
     // One use predates the port: on GTK and macOS the object list ends a cell's edit by a simulated Return key
     // (Windows takes another path). It is no automation path; anything else must not appear.
     const std::string                      allowed_file = "GUI_ObjectList.cpp";

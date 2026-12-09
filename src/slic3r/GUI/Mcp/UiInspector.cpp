@@ -427,7 +427,21 @@ std::vector<wxTopLevelWindow*> top_level_windows(ModalTracker& modals)
 // path is the same on every platform.
 std::string menu_label(const wxMenuItem& item) { return into_u8(item.GetItemLabelText()); }
 
-// The menus of the main window: its menu bar on macOS, the title bar's File and dropdown menus elsewhere.
+// The menu `menu` is a submenu of, at any depth, or `menu` itself.
+wxMenu& menu_root(wxMenu& menu)
+{
+    wxMenu* root = &menu;
+    while (root->GetParent() != nullptr)
+        root = root->GetParent();
+    return *root;
+}
+
+// A menu path's next step: "File>Export"; an item of a menu without a name of its own is named alone.
+std::string menu_path(const std::string& prefix, const std::string& label) { return prefix.empty() ? label : prefix + ">" + label; }
+
+// The menus of the main window: its menu bar on macOS; elsewhere the title bar's File menu, its dropdown menu
+// and its Calibration menu. Edge: the dropdown holds items of its own beside its submenus (Preferences, Themes,
+// Costs), so it is listed whole under no name: "Edit>Undo", "Preferences".
 std::vector<std::pair<std::string, wxMenu*>> main_menus()
 {
     std::vector<std::pair<std::string, wxMenu*>> out;
@@ -440,23 +454,16 @@ std::vector<std::pair<std::string, wxMenu*>> main_menus()
         return out;
     }
     if (BBLTopbar* topbar = frame->topbar()) {
-        if (wxMenu* file = topbar->GetFileMenu())
+        wxMenu* top  = topbar->GetTopMenu();
+        wxMenu* file = topbar->GetFileMenu();
+        if (file != nullptr && &menu_root(*file) != top)
             out.emplace_back(into_u8(_L("File")), file);
-        if (wxMenu* top = topbar->GetTopMenu())
-            for (wxMenuItem* item : top->GetMenuItems())
-                if (item->IsSubMenu())
-                    out.emplace_back(menu_label(*item), item->GetSubMenu());
+        if (top != nullptr)
+            out.emplace_back(std::string(), top);
+        if (wxMenu* calib = topbar->GetCalibMenu(); calib != nullptr && calib->GetMenuItemCount() > 0)
+            out.emplace_back(into_u8(_L("Calibration")), calib);
     }
     return out;
-}
-
-// The menu `menu` is a submenu of, at any depth, or `menu` itself.
-wxMenu& menu_root(wxMenu& menu)
-{
-    wxMenu* root = &menu;
-    while (root->GetParent() != nullptr)
-        root = root->GetParent();
-    return *root;
 }
 
 // Finds a menu item by id under the main menus, with its label path.
@@ -466,7 +473,7 @@ wxMenuItem* find_menu_item(int id, std::string* path)
         for (wxMenuItem* item : menu->GetMenuItems()) {
             if (item->IsSeparator())
                 continue;
-            const std::string here = prefix + ">" + menu_label(*item);
+            const std::string here = menu_path(prefix, menu_label(*item));
             if (item->GetId() == id && !item->IsSubMenu()) {
                 if (path)
                     *path = here;
@@ -903,7 +910,7 @@ void UiInspector::add_menus(wxMenu* menu, const std::string& path, wxWindow* fra
         if (item->IsSeparator())
             continue;
         const std::string label = menu_label(*item);
-        const std::string here  = path + ">" + label;
+        const std::string here  = menu_path(path, label);
         UiNode node;
         node.kind    = item->IsSubMenu() ? "menu" : "menu_item";
         node.label   = label;
@@ -932,6 +939,22 @@ void UiInspector::add_menus(wxMenu* menu, const std::string& path, wxWindow* fra
 
 void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& o)
 {
+    // A dialog the system draws has no wx windows inside and may not report itself shown while its box is up: it
+    // is one line that says so.
+    if (auto* dialog = dynamic_cast<wxDialog*>(w); dialog != nullptr && is_native_dialog(dialog)) {
+        UiNode node;
+        node.kind  = "dialog";
+        node.cls   = short_class(w);
+        node.label = label_of(w);
+        node.note  = "drawn by the system: its text and buttons cannot be read";
+        node.depth = depth;
+        UiTarget t;
+        t.kind    = UiTarget::Kind::Window;
+        t.window  = w;
+        t.locator = {{"class", node.cls}};
+        push(std::move(node), std::move(t), nodes, omitted, o);
+        return;
+    }
     if (o.visible_only && !w->IsShownOnScreen())
         return;
     const std::string kind = kind_of(w);
@@ -995,7 +1018,8 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
             if (updated.insert(&menu_root(*entry.second)).second)
                 update_menu_ui(*entry.second, *w);
         for (const auto& [label_text, menu] : menus) {
-            if (o.query.empty() && int(nodes.size()) < o.max_nodes) {
+            // A menu without a name of its own has no line: its items and submenus are listed at its place.
+            if (!label_text.empty() && o.query.empty() && int(nodes.size()) < o.max_nodes) {
                 UiNode m;
                 m.ref   = "-";
                 m.kind  = "menu";
@@ -1003,7 +1027,7 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
                 m.depth = child_depth;
                 nodes.push_back(m);
             }
-            add_menus(menu, label_text, w, child_depth + 1, nodes, omitted, o);
+            add_menus(menu, label_text, w, label_text.empty() ? child_depth : child_depth + 1, nodes, omitted, o);
         }
     }
     // A notebook's pages, so one can be picked by its tab.

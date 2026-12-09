@@ -1027,7 +1027,7 @@ but no command takes one yet.
   it saves nothing and writes no project file. The reply is sent first; the close runs a quarter second later.
 - **No OS-level input, ever.** A source-scan test (tests/automation, "Phase 3: no call site drives the system
   pointer or keyboard") fails the build's tests on `SendInput`, `mouse_event`, `keybd_event`, `SetCursorPos`,
-  `CGEvent*`, `XTest*`, pointer warps and `wxUIActionSimulator` anywhere under `src/`. One use predates the port and
+  `CGEvent*`, `XTest*`, pointer warps (`WarpPointer` in any form, GDK's) and `wxUIActionSimulator` anywhere under `src/`. One use predates the port and
   is allowed by file name: `GUI_ObjectList.cpp` ends a cell edit with a simulated Return on GTK and macOS (not on
   Windows). `ImGui::SetCursorPos` is ImGui's layout cursor and is not matched.
 
