@@ -139,6 +139,26 @@ struct AirbrushBakeStats
     bool   top_tone_fallback  = false;
     float  grain_wall_mm      = 0.f;
     float  grain_top_mm       = 0.f;
+    // Touch-ups (fix/airbrush-keep-touchups): triangles whose paint other tools changed since the
+    // last bake, and the leaves on them that kept the other tool's paint.
+    size_t triangles_touched_up = 0;
+    size_t leaves_kept          = 0;
+};
+
+// Paint edited with other tools since the last bake (fill, smart fill, brush, eraser...), for
+// airbrush_bake() to keep. `before` is the whole painting as the last bake left it (the airbrush's
+// own result on the triangles it owned), `after` the painting now, both on the mesh being baked.
+// Wherever the two differ the paint was touched up, and the bake keeps the touch-up:
+//   * a leaf the new spray does not decide (background) keeps the touch-up;
+//   * a leaf the new spray decides the same way as the last bake keeps the touch-up (the spray did
+//     not change there, the touch-up is newer);
+//   * a leaf the new spray decides differently from the last bake takes the new spray (it is newer
+//     than the touch-up: spraying over a filled area paints on top of the fill).
+// Triangles where `before` and `after` agree bit for bit are baked exactly as without touch-ups.
+struct TouchUps
+{
+    const TriangleSelector::TriangleSplittingData *before = nullptr;
+    const TriangleSelector::TriangleSplittingData *after  = nullptr;
 };
 
 struct AirbrushBakeResult
@@ -159,16 +179,41 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set                     
                                  const AirbrushField                            &field,
                                  const TriangleSelector::TriangleSplittingData &current,
                                  const AirbrushBakeParams                       &params,
-                                 const LadderLookup                             &ladder = {});
+                                 const LadderLookup                             &ladder = {},
+                                 const TouchUps                                 &touchups = {});
+
+// The painting as the field's last bake left it on a mesh of `facets` triangles: `current` with the
+// record's owned triangles put back to what the airbrush wrote there (BakeRecord::baked). For a
+// record written before `baked` existed, `current` itself while it is still in sync. False when
+// there is no valid record for this mesh, or a legacy record whose paint was edited.
+bool airbrush_previous_bake(const AirbrushField &field, size_t facets, const TriangleSelector::TriangleSplittingData &current,
+                            TriangleSelector::TriangleSplittingData &out);
+
+// The reference airbrush_bake() keeps touch-ups against: airbrush_previous_bake(), or for a legacy
+// record whose paint was edited, the last bake made again from `committed` (the field as it was
+// baked, with its stored parameters) over `current`. False when neither is possible.
+bool airbrush_touchup_reference(const indexed_triangle_set &its, const AirbrushField &committed,
+                                const TriangleSelector::TriangleSplittingData &current, const LadderLookup &ladder,
+                                TriangleSelector::TriangleSplittingData &out);
+
+// True when two paintings differ on any triangle (bit for bit per triangle subtree).
+bool airbrush_paintings_differ(const TriangleSelector::TriangleSplittingData &a, const TriangleSelector::TriangleSplittingData &b);
+
+// Has the volume's paint been touched up with other tools on the airbrush's own triangles since the
+// last bake? ("Reset to spray" in the panel would drop those edits.) A legacy record that is out of
+// sync counts as touched up.
+bool airbrush_has_touchups(const ModelVolume &volume);
 
 // What to do when the volume's paint was edited since the last bake by something that does not know
 // about the field (design 3.7: another slicer, or the plain brush on an airbrushed facet).
 enum class OnForeignPaintEdit {
-    // Do nothing and return false; the GUI asks the user first (P2).
+    // Do nothing and return false.
     Refuse,
     // Re-bake from the field: the edits on the airbrush's own facets are replaced by the paint that
-    // was there before the airbrush; edits elsewhere are kept.
+    // was there before the airbrush; edits elsewhere are kept ("Reset to spray").
     Overwrite,
+    // Re-bake and keep the edits (TouchUps above). The default since fix/airbrush-keep-touchups.
+    Keep,
 };
 
 // The convenience the GUI (P2) and the tests use: bake volume.airbrush_field into
@@ -176,7 +221,7 @@ enum class OnForeignPaintEdit {
 // False (and nothing changed) when the volume has no field, the bake failed, or the paint was edited
 // elsewhere and `on_edit` is Refuse.
 bool airbrush_bake_volume(ModelVolume &volume, const AirbrushBakeParams &params, const LadderLookup &ladder = {},
-                          AirbrushBakeStats *stats = nullptr, OnForeignPaintEdit on_edit = OnForeignPaintEdit::Refuse);
+                          AirbrushBakeStats *stats = nullptr, OnForeignPaintEdit on_edit = OnForeignPaintEdit::Keep);
 
 // Is the volume's painting still the one the field's last bake produced (D16)? False when someone
 // edited the paint without the airbrush, or the field was never baked.

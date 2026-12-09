@@ -43,6 +43,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <future>
 #include <optional>
 #include <random>
@@ -179,9 +180,11 @@ struct GLGizmoMmuSegmentation::AirbrushState
         std::unordered_map<uint64_t, Chunk>        chunks;
         uint32_t serial       = 0;   // strokes (and parameter changes) so far
         uint32_t baked_serial = 0;   // ... of which the model's paint has these
-        bool     foreign        = false;   // the last bake stopped: paint edited elsewhere
+        // The last bake stopped: a legacy record (no BakeRecord::baked) whose paint was edited
+        // elsewhere and could not be told from the spray. Edits on a current record are kept.
+        bool     foreign        = false;
         bool     stale          = false;   // ... the record belongs to another mesh
-        bool     overwrite_next = false;   // the user said "re-bake over it"
+        bool     overwrite_next = false;   // the user said "Reset to spray"
 
         bool needs_bake(bool in_stroke) const { return field && !in_stroke && serial > baked_serial && !foreign && !stale; }
     };
@@ -257,6 +260,10 @@ struct GLGizmoMmuSegmentation::AirbrushState
     bool                                   cost_swap_assumed = false;
 
     std::unique_ptr<wxTimer> timer;
+
+    // Does a part carry touch-ups made with other tools on airbrushed areas ("Reset to spray")?
+    // Per volume, for the paint timestamp it was worked out for.
+    std::map<size_t, std::pair<ObjectBase::Timestamp, bool>> touchups;
 
     bool baking() const { return bake.valid(); }
     // A part being sprayed or dragged on is not baked until the release.
@@ -894,6 +901,15 @@ void GLGizmoMmuSegmentation::airbrush_flush_pending(bool commit)
     airbrush_finish_pending();
 }
 
+void GLGizmoMmuSegmentation::airbrush_on_tool_switch(wchar_t old_tool, wchar_t new_tool)
+{
+    if (old_tool != ImGui::AirbrushPaintIcon || new_tool == ImGui::AirbrushPaintIcon)
+        return;
+    // Bake what is waiting (and wait for a bake already running) before the other tool touches the
+    // paint; the next bake then keeps that tool's edits (TouchUps).
+    airbrush_flush_pending(true);
+}
+
 void GLGizmoMmuSegmentation::airbrush_after_remap(ModelObject *mo, const EnforcerBlockerStateMap &state_map)
 {
     if (mo == nullptr)
@@ -977,6 +993,8 @@ void GLGizmoMmuSegmentation::airbrush_start_bake()
         ab.bake_copy_ms      = ms_since(t0);
         job.mesh             = p.mesh;
         job.current          = mv->mmu_segmentation_facets.get_data();
+        // The field as last baked: for a legacy record it finds the touch-ups to keep.
+        job.committed        = mv->airbrush_field;
         Airbrush::AirbrushBakeParams params;
         if (!Airbrush::AirbrushBakeParams::from_string(p.field->bake_params(), params))
             params = part_params(ab.brush, *mv, airbrush_printer_nozzle());
@@ -1327,6 +1345,9 @@ void GLGizmoMmuSegmentation::airbrush_finish_pending()
         airbrush_release();
     if (ab.baking() || ab.any_needs_bake()) {
         wxBusyCursor wait;
+        const auto   t0 = Clock::now();
+        // Everything still waiting goes in as one undo step (the commits below take none of their own).
+        Plater::TakeSnapshot snapshot(wxGetApp().plater(), into_u8(_L("Airbrush")), UndoRedo::SnapshotType::GizmoAction);
         // One bake per part at most; each pass waits for the running one and starts the next.
         for (size_t guard = 0; guard <= 2 * ab.parts.size() + 1; ++guard) {
             airbrush_poll_bake(true);
@@ -1334,6 +1355,7 @@ void GLGizmoMmuSegmentation::airbrush_finish_pending()
             if (!ab.baking())
                 break;
         }
+        BOOST_LOG_TRIVIAL(info) << "Airbrush: pending spray baked before leaving the tool in " << ms_since(t0) << " ms";
     }
     if (ab.timer)
         ab.timer->Stop();
@@ -1878,27 +1900,67 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
     if (!ab.last_error.empty())
         warn(GUI::format_wxstr(_L("The bake failed: %1%"), ab.last_error));
 
-    // Paint edited elsewhere since the last bake (design 3.7): ask before replacing it.
+    // Paint edited with other tools since the last bake is kept by every bake (fix/airbrush-keep-
+    // touchups). Two cases still ask: a mesh that changed under the record, and a project saved
+    // before touch-ups were tracked whose paint was edited (its edits cannot be told from the spray).
     for (size_t idx = 0; idx < ab.parts.size(); ++idx) {
         auto &p = ab.parts[idx];
         if (!p.foreign && !p.stale)
             continue;
         ImGui::PushID(int(idx));
         warn(p.stale ? _L("This part's mesh changed since its last airbrush bake.") :
-                                        _L("This part's paint was changed by another tool since its last airbrush bake."));
-        hint(_L("Re-baking puts the airbrushed areas back to the spray and replaces those edits there. Discarding drops the "
-                "spray that has not been baked yet."));
-        if (m_imgui->button(_L("Re-bake"))) {
+                       _L("This part's paint was edited in an older version, so the bake cannot keep those edits."));
+        if (m_imgui->button(_L("Reset to spray"))) {
             p.foreign = p.stale = false;
             p.overwrite_next    = true;
             airbrush_schedule(1);
         }
+        if (ImGui::IsItemHovered())
+            m_imgui->tooltip(_L("Bake the spray again. Edits made with other tools on the airbrushed areas are replaced by the "
+                                "spray; edits elsewhere stay."),
+                             max_tooltip_width);
         ImGui::SameLine();
         if (m_imgui->button(_L("Discard spray"))) {
             p = AirbrushState::Part();
             m_parent.set_as_dirty();
         }
+        if (ImGui::IsItemHovered())
+            m_imgui->tooltip(_L("Drop the spray that has not been baked yet and leave the paint as it is."), max_tooltip_width);
         ImGui::PopID();
+    }
+    // "Reset to spray" for parts whose airbrushed areas carry touch-ups made with other tools.
+    if (ModelObject *mo = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr; mo != nullptr && !ab.baking()) {
+        std::vector<int> touched;
+        int              idx = -1;
+        for (ModelVolume *mv : mo->volumes) {
+            if (!mv->is_model_part())
+                continue;
+            ++idx;
+            if (!mv->airbrush_field)
+                continue;
+            const ObjectBase::Timestamp ts = mv->mmu_segmentation_facets.timestamp();
+            auto it = ab.touchups.find(mv->id().id);
+            if (it == ab.touchups.end() || it->second.first != ts)
+                it = ab.touchups.insert_or_assign(mv->id().id, std::make_pair(ts, Airbrush::airbrush_has_touchups(*mv))).first;
+            if (it->second.second && !(idx < int(ab.parts.size()) && (ab.parts[size_t(idx)].foreign || ab.parts[size_t(idx)].stale)))
+                touched.push_back(idx);
+        }
+        if (!touched.empty()) {
+            if (m_imgui->button(_L("Reset to spray"))) {
+                for (int i : touched)
+                    if (ModelVolume *mv = model_part(mo, i)) {
+                        auto &p = ensure_part(ab, i, *mv);
+                        p.overwrite_next = true;
+                        ++p.serial;
+                    }
+                airbrush_schedule(1);
+            }
+            if (ImGui::IsItemHovered())
+                m_imgui->tooltip(_L("Edits made with other tools (fill, brush, eraser...) on the airbrushed areas are kept when the "
+                                    "spray is baked, and new spray goes on top of them. This bakes the spray again and replaces "
+                                    "those edits on the airbrushed areas; edits elsewhere stay."),
+                                 max_tooltip_width);
+        }
     }
 
     // The cost meter (D8): one line; the details are in its tooltip.

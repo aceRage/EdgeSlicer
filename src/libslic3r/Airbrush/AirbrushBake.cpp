@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -216,13 +217,14 @@ std::vector<EnforcerBlockerType> painted_states(const TriangleSelector::Triangle
     return out;
 }
 
-// `current` with every triangle in `record.owned` replaced by its `record.under` subtree (or by
-// nothing, when it carried no paint before the airbrush).
-TriangleSelector::TriangleSplittingData restore_under(const TriangleSelector::TriangleSplittingData &current, const BakeRecord &record)
+// `current` with every triangle in `owned` replaced by its `replacement` subtree (or by nothing,
+// when `replacement` has none).
+TriangleSelector::TriangleSplittingData replace_owned(const TriangleSelector::TriangleSplittingData &current, const std::vector<int> &owned_list,
+                                                      const TriangleSelector::TriangleSplittingData &replacement)
 {
-    const std::set<int> owned(record.owned.begin(), record.owned.end());
+    const std::set<int> owned(owned_list.begin(), owned_list.end());
     const auto          cur   = subtree_ranges(current);
-    const auto          under = subtree_ranges(record.under);
+    const auto          under = subtree_ranges(replacement);
     TriangleSelector::TriangleSplittingData out;
     std::set<int> tris;
     for (const auto &kv : cur)
@@ -233,11 +235,47 @@ TriangleSelector::TriangleSplittingData restore_under(const TriangleSelector::Tr
     for (int t : tris) {
         if (owned.count(t)) {
             if (auto it = under.find(t); it != under.end())
-                append_subtree(out, t, record.under, it->second);
+                append_subtree(out, t, replacement, it->second);
         } else if (auto it = cur.find(t); it != cur.end())
             append_subtree(out, t, current, it->second);
     }
     finish_used_states(out);
+    return out;
+}
+
+// `current` with every triangle in `record.owned` replaced by its `record.under` subtree (or by
+// nothing, when it carried no paint before the airbrush).
+TriangleSelector::TriangleSplittingData restore_under(const TriangleSelector::TriangleSplittingData &current, const BakeRecord &record)
+{
+    return replace_owned(current, record.owned, record.under);
+}
+
+// Do triangle t's subtrees in a and b (ranges from subtree_ranges) hold the same bits? A triangle
+// missing from one painting is unpainted there.
+bool same_subtree(const TriangleSelector::TriangleSplittingData &a, const std::map<int, std::pair<size_t, size_t>> &ra,
+                  const TriangleSelector::TriangleSplittingData &b, const std::map<int, std::pair<size_t, size_t>> &rb, int t)
+{
+    const auto ia = ra.find(t), ib = rb.find(t);
+    if (ia == ra.end() || ib == rb.end())
+        return ia == ra.end() && ib == rb.end();
+    const size_t na = ia->second.second - ia->second.first, nb = ib->second.second - ib->second.first;
+    return na == nb && std::equal(a.bitstream.begin() + ia->second.first, a.bitstream.begin() + ia->second.second,
+                                  b.bitstream.begin() + ib->second.first);
+}
+
+// The triangles whose subtrees differ between a and b.
+std::vector<int> differing_triangles(const TriangleSelector::TriangleSplittingData &a, const TriangleSelector::TriangleSplittingData &b)
+{
+    const auto    ra = subtree_ranges(a), rb = subtree_ranges(b);
+    std::set<int> tris;
+    for (const auto &kv : ra)
+        tris.insert(kv.first);
+    for (const auto &kv : rb)
+        tris.insert(kv.first);
+    std::vector<int> out;
+    for (int t : tris)
+        if (!same_subtree(a, ra, b, rb, t))
+            out.push_back(t);
     return out;
 }
 
@@ -272,6 +310,18 @@ public:
         }
     }
     bool any() const { return m_any; }
+    // The area of the smallest painted sub-triangle of t (0 when t is unpainted).
+    float finest_area(size_t t) const
+    {
+        float best = 0.f;
+        if (t < m_by_tri.size())
+            for (const SubTri &s : m_by_tri[t]) {
+                const float a = 0.5f * (s.b - s.a).cross(s.c - s.a).norm();
+                if (a > 0.f && (best == 0.f || a < best))
+                    best = a;
+            }
+        return best;
+    }
     // The state at point p of original triangle t; 0 when unpainted there.
     int at(size_t t, const Vec3f &p) const
     {
@@ -367,7 +417,7 @@ struct CellAcc
 // =============================================================================================
 
 AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const AirbrushField &field, const TriangleSelector::TriangleSplittingData &current,
-                                 const AirbrushBakeParams &params_in, const LadderLookup &ladder)
+                                 const AirbrushBakeParams &params_in, const LadderLookup &ladder, const TouchUps &touchups)
 {
     // Grain, floors and the low band are print sizes; the bake works in mesh mm.
     AirbrushBakeParams params = params_in;
@@ -617,14 +667,144 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
         }
     });
 
+    // Touch-ups (TouchUps in the header): the triangles other tools changed since the last bake, and
+    // point location in the paint before and after those edits, on those triangles only.
+    std::vector<char> edited;
+    std::vector<int>  edited_local;   // facet -> its index in the small mesh of edited facets
+    std::unique_ptr<ExistingPaint> before_q, after_q;
+    std::optional<std::map<int, std::pair<size_t, size_t>>> after_ranges;
+    if (touchups.before != nullptr && touchups.after != nullptr) {
+        const std::vector<int> diff = differing_triangles(*touchups.before, *touchups.after);
+        if (!diff.empty()) {
+            edited.assign(n, 0);
+            edited_local.assign(n, -1);
+            // Point location runs on a mesh of the edited facets alone (unshared vertices), so its
+            // cost follows the touch-ups, not the size of the part.
+            indexed_triangle_set sub;
+            for (int t : diff)
+                if (t >= 0 && size_t(t) < n) {
+                    edited[size_t(t)]       = 1;
+                    edited_local[size_t(t)] = int(sub.indices.size());
+                    const int v0            = int(sub.vertices.size());
+                    for (int k = 0; k < 3; ++k)
+                        sub.vertices.push_back(its.vertices[size_t(its.indices[size_t(t)][k])]);
+                    sub.indices.emplace_back(v0, v0 + 1, v0 + 2);
+                }
+            auto to_local = [&](const TriangleSelector::TriangleSplittingData &d) {
+                TriangleSelector::TriangleSplittingData out;
+                for (const auto &[t, r] : subtree_ranges(d))
+                    if (t >= 0 && size_t(t) < n && edited_local[size_t(t)] >= 0)
+                        append_subtree(out, edited_local[size_t(t)], d, r);
+                finish_used_states(out);
+                return out;
+            };
+            before_q     = std::make_unique<ExistingPaint>(sub, to_local(*touchups.before));
+            after_q      = std::make_unique<ExistingPaint>(sub, to_local(*touchups.after));
+            after_ranges = subtree_ranges(*touchups.after);
+        }
+    }
+    const auto before_ranges = before_q ? subtree_ranges(*touchups.before) : std::map<int, std::pair<size_t, size_t>>();
+
     // Pass D: per facet, the leaf states and the bitstream.
     const auto base_ranges = subtree_ranges(base);
     TriangleSelector::TriangleSplittingData out;
     BakeRecord                              record;
-    record.facets = uint32_t(n);
+    record.facets      = uint32_t(n);
+    record.baked_known = true;
     std::vector<int> states;
+    std::vector<int> pure, merged;
+    std::vector<ImageFillLeaf> edit_leaves;
     for (size_t f = 0; f < n; ++f) {
         TriEval &te    = tri[f];
+        if (!edited.empty() && edited[f]) {
+            // A touched-up triangle: leaves at least as fine as the touch-up (capped), each taking
+            // the new spray, the touch-up or what was under the airbrush (TouchUps).
+            ++res.stats.triangles_touched_up;
+            auto it_after = after_ranges->find(int(f));
+            if (cls[f] < 0) {
+                // Degenerate: the spray never lands here; keep the paint as it is.
+                if (it_after != after_ranges->end())
+                    append_subtree(out, int(f), *touchups.after, it_after->second);
+                te.leaves.clear();
+                continue;
+            }
+            const Vec3f a = its.vertices[size_t(its.indices[f][0])], b = its.vertices[size_t(its.indices[f][1])],
+                        c = its.vertices[size_t(its.indices[f][2])];
+            int         d = depth[f];
+            {
+                const float area   = 0.5f * (b - a).cross(c - a).norm();
+                const float finest = after_q->finest_area(size_t(edited_local[f]));
+                if (finest > 0.f && area > finest) {
+                    const int want = int(std::ceil(0.5 * std::log2(double(area) / double(finest)) - 1e-3));
+                    d              = std::max(d, std::min(want, depth[f] + 2));
+                }
+                while (d > depth[f] && d > 6)   // finer than the bake only up to 4^6 leaves a triangle
+                    --d;
+            }
+            edit_leaves.clear();
+            image_fill_subdivide(a, b, c, d, edit_leaves);
+            const float g = flat[f] ? gtop.grain_mm : gwall.grain_mm;
+            pure.assign(edit_leaves.size(), 0);
+            merged.assign(edit_leaves.size(), 0);
+            bool sprayed = false, spray_same = true;
+            for (size_t l = 0; l < edit_leaves.size(); ++l) {
+                const Vec3f p   = edit_leaves[l].centroid();
+                const Vec2d q   = project_for_class(p.cast<double>() - field.origin(), cls[f]);
+                const auto  ci  = cells.find(GrainKey{ cls[f], int(flat[f]), int64_t(std::floor(q.x() / g)), int64_t(std::floor(q.y() / g)) });
+                const int   sp  = ci != cells.end() && ci->second.outcome > 0 ? ci->second.outcome : 0;
+                const int   nw  = sp > 0 ? sp : existing.at(f, p);
+                const int   was = before_q->at(size_t(edited_local[f]), p);
+                const int   now = after_q->at(size_t(edited_local[f]), p);
+                pure[l]         = nw;
+                if (sp > 0) {
+                    sprayed = true;
+                    ++res.stats.leaves_airbrushed;
+                    if (ci->second.is_mix) {
+                        ++res.stats.leaves_mix;
+                        if (flat[f])
+                            ++res.stats.mix_on_flat_leaves;
+                    } else
+                        ++res.stats.leaves_speck;
+                }
+                spray_same &= nw == was;
+                if (now == was)
+                    merged[l] = nw;
+                else if (sp > 0 && nw != was)
+                    merged[l] = nw;
+                else {
+                    merged[l] = now;
+                    ++res.stats.leaves_kept;
+                }
+            }
+            auto it_before = before_ranges.find(int(f));
+            if (sprayed) {
+                record.owned.push_back(int(f));
+                if (auto it = base_ranges.find(int(f)); it != base_ranges.end())
+                    append_subtree(record.under, int(f), base, it->second);
+            }
+            if (spray_same) {
+                // The spray did not change on this triangle: the touched-up paint stays bit for bit,
+                // and so does the reference.
+                if (it_after != after_ranges->end())
+                    append_subtree(out, int(f), *touchups.after, it_after->second);
+                if (sprayed && it_before != before_ranges.end())
+                    append_subtree(record.baked, int(f), *touchups.before, it_before->second);
+                else if (sprayed) {
+                    record.baked.triangles_to_split.emplace_back(int(f), int(record.baked.bitstream.size()));
+                    encode_collapsed(record.baked.bitstream, d, pure.data(), pure.size());
+                }
+            } else {
+                out.triangles_to_split.emplace_back(int(f), int(out.bitstream.size()));
+                encode_collapsed(out.bitstream, d, merged.data(), merged.size());
+                if (sprayed) {
+                    record.baked.triangles_to_split.emplace_back(int(f), int(record.baked.bitstream.size()));
+                    encode_collapsed(record.baked.bitstream, d, pure.data(), pure.size());
+                }
+            }
+            te.leaves.clear();
+            te.leaves.shrink_to_fit();
+            continue;
+        }
         bool     owned = false;
         if (te.touched) {
             states.assign(te.leaves.size(), 0);
@@ -651,8 +831,11 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
             record.owned.push_back(int(f));
             if (it != base_ranges.end())
                 append_subtree(record.under, int(f), base, it->second);
-            out.triangles_to_split.emplace_back(int(f), int(out.bitstream.size()));
+            const size_t start = out.bitstream.size();
+            out.triangles_to_split.emplace_back(int(f), int(start));
             encode_collapsed(out.bitstream, te.depth, states.data(), states.size());
+            record.baked.triangles_to_split.emplace_back(int(f), int(record.baked.bitstream.size()));
+            record.baked.bitstream.insert(record.baked.bitstream.end(), out.bitstream.begin() + start, out.bitstream.end());
         } else if (it != base_ranges.end())
             append_subtree(out, int(f), base, it->second);
         te.leaves.clear();
@@ -672,6 +855,7 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
     }
     finish_used_states(out);
     finish_used_states(record.under);
+    finish_used_states(record.baked);
     record.paint_hash         = paint_hash(out);
     res.stats.triangles_owned = record.owned.size();
     res.painting              = std::move(out);
@@ -680,15 +864,118 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
     return res;
 }
 
+// =============================================================================================
+// Touch-ups made with other tools (fix/airbrush-keep-touchups)
+// =============================================================================================
+
+bool airbrush_previous_bake(const AirbrushField &field, size_t facets, const TriangleSelector::TriangleSplittingData &current,
+                            TriangleSelector::TriangleSplittingData &out)
+{
+    const BakeRecord &rec = field.record();
+    if (!rec.valid() || rec.facets != uint32_t(facets))
+        return false;
+    if (rec.baked_known) {
+        out = replace_owned(current, rec.owned, rec.baked);
+        return true;
+    }
+    if (rec.paint_hash == paint_hash(current)) {
+        out = current;
+        return true;
+    }
+    return false;
+}
+
+bool airbrush_touchup_reference(const indexed_triangle_set &its, const AirbrushField &committed,
+                                const TriangleSelector::TriangleSplittingData &current, const LadderLookup &ladder,
+                                TriangleSelector::TriangleSplittingData &out)
+{
+    if (airbrush_previous_bake(committed, its.indices.size(), current, out))
+        return true;
+    const BakeRecord &rec = committed.record();
+    if (!rec.valid() || rec.facets != uint32_t(its.indices.size()))
+        return false;
+    // A legacy record whose paint was edited: the bake is deterministic, so the field as it was
+    // baked, with the parameters it was baked with, over the same under-paint gives the last bake
+    // again (unless the project's mixed filaments changed since).
+    AirbrushBakeParams params;
+    if (!AirbrushBakeParams::from_string(committed.bake_params(), params))
+        return false;
+    AirbrushBakeResult r = airbrush_bake(its, committed, current, params, ladder);
+    if (!r.ok)
+        return false;
+    out = std::move(r.painting);
+    return true;
+}
+
+bool airbrush_paintings_differ(const TriangleSelector::TriangleSplittingData &a, const TriangleSelector::TriangleSplittingData &b)
+{
+    return !differing_triangles(a, b).empty();
+}
+
+bool airbrush_has_touchups(const ModelVolume &volume)
+{
+    if (!volume.airbrush_field)
+        return false;
+    const BakeRecord &rec = volume.airbrush_field->record();
+    const size_t      n   = volume.mesh().its.indices.size();
+    if (!rec.valid() || rec.facets != uint32_t(n))
+        return false;
+    const TriangleSelector::TriangleSplittingData &current = volume.mmu_segmentation_facets.get_data();
+    if (!rec.baked_known)
+        return rec.paint_hash != paint_hash(current);
+    if (rec.paint_hash == paint_hash(current) && rec.owned.empty())
+        return false;
+    TriangleSelector::TriangleSplittingData before;
+    return airbrush_previous_bake(*volume.airbrush_field, n, current, before) && airbrush_paintings_differ(before, current);
+}
+
+namespace {
+// The touch-ups of a field's old mesh carried onto the volume's new mesh: the reference and the
+// paint, both moved the way the under-paint is. False when there are none (or none can be found).
+bool carry_touchups(const AirbrushField &field, const indexed_triangle_set &old_its, const TriangleSelector::TriangleSplittingData &old_paint,
+                    const indexed_triangle_set &new_its, const Transform3d &old_to_new, const LadderLookup &ladder,
+                    TriangleSelector::TriangleSplittingData &before, TriangleSelector::TriangleSplittingData &after)
+{
+    if (old_paint.triangles_to_split.empty() || old_its.indices.empty())
+        return false;
+    // The stored reference only: the transform hooks pass the already moved mesh as `old_its`, so a
+    // legacy record cannot be baked again here (its touch-ups are replaced, as before).
+    (void) ladder;
+    TriangleSelector::TriangleSplittingData ref;
+    if (!airbrush_previous_bake(field, old_its.indices.size(), old_paint, ref) || !airbrush_paintings_differ(ref, old_paint))
+        return false;
+    if (old_its.indices == new_its.indices) {
+        // Positions moved (scale, mirror, transform), triangles kept: the paint holds as it is.
+        before = std::move(ref);
+        after  = old_paint;
+    } else {
+        const Transform3d new_to_old = old_to_new.inverse();
+        before = ref.triangles_to_split.empty() ? ref : TriangleSelector::remap_painting(old_its, ref, new_its, new_to_old, std::nullopt);
+        after  = TriangleSelector::remap_painting(old_its, old_paint, new_its, new_to_old, std::nullopt);
+    }
+    return true;
+}
+} // namespace
+
 bool airbrush_bake_volume(ModelVolume &volume, const AirbrushBakeParams &params, const LadderLookup &ladder, AirbrushBakeStats *stats,
                           OnForeignPaintEdit on_edit)
 {
     if (!volume.airbrush_field)
         return false;
     const BakeRecord &rec = volume.airbrush_field->record();
-    if (on_edit == OnForeignPaintEdit::Refuse && rec.valid() && rec.paint_hash != paint_hash(volume.mmu_segmentation_facets.get_data()))
+    const TriangleSelector::TriangleSplittingData &current = volume.mmu_segmentation_facets.get_data();
+    const bool in_sync = !rec.valid() || rec.paint_hash == paint_hash(current);
+    if (on_edit == OnForeignPaintEdit::Refuse && !in_sync)
         return false;
-    AirbrushBakeResult r = airbrush_bake(volume.mesh().its, *volume.airbrush_field, volume.mmu_segmentation_facets.get_data(), params, ladder);
+    TriangleSelector::TriangleSplittingData before;
+    TouchUps                                touchups;
+    if (on_edit == OnForeignPaintEdit::Keep && rec.valid()) {
+        if (airbrush_touchup_reference(volume.mesh().its, *volume.airbrush_field, current, ladder, before))
+            touchups = TouchUps{ &before, &current };
+        else if (!in_sync)
+            return false;   // edits that cannot be told from the spray are never replaced silently
+    }
+    AirbrushBakeResult r = airbrush_bake(volume.mesh().its, *volume.airbrush_field, current, params, ladder, touchups);
     if (!r.ok)
         return false;
     auto f = std::make_shared<AirbrushField>(*volume.airbrush_field);
@@ -724,11 +1011,15 @@ bool airbrush_rebake_after_mesh_edit(ModelVolume &volume, const indexed_triangle
     TriangleSelector::TriangleSplittingData new_base;
     if (!old_base.triangles_to_split.empty())
         new_base = TriangleSelector::remap_painting(old_its, old_base, volume.mesh().its, old_to_new.inverse(), std::nullopt);
+    TriangleSelector::TriangleSplittingData before, after;
+    TouchUps                                touchups;
+    if (carry_touchups(old_field, old_its, old_paint, volume.mesh().its, old_to_new, ladder, before, after))
+        touchups = TouchUps{ &before, &after };
     auto f = std::make_shared<AirbrushField>(old_field);
     if (!old_to_new.matrix().isIdentity(1e-12))
         f->transform(old_to_new);
     f->record().clear();
-    AirbrushBakeResult r = airbrush_bake(volume.mesh().its, *f, new_base, params, ladder);
+    AirbrushBakeResult r = airbrush_bake(volume.mesh().its, *f, new_base, params, ladder, touchups);
     if (!r.ok)
         return false;
     f->record() = std::move(r.record);
@@ -815,7 +1106,13 @@ bool airbrush_carry_field(ModelVolume &volume, const AirbrushField &field, const
     AirbrushBakeParams params;
     if (!AirbrushBakeParams::from_string(field.bake_params(), params))
         params = AirbrushBakeParams();
-    AirbrushBakeResult r = airbrush_bake(its, *f, new_base, params, default_ladder());
+    const LadderLookup ladder = default_ladder();
+    // Touch-ups made with other tools come along with the paint.
+    TriangleSelector::TriangleSplittingData before, after;
+    TouchUps                                touchups;
+    if (carry_touchups(field, old_its, old_paint, its, old_to_new, ladder, before, after))
+        touchups = TouchUps{ &before, &after };
+    AirbrushBakeResult r = airbrush_bake(its, *f, new_base, params, ladder, touchups);
     if (!r.ok) {
         volume.airbrush_field.reset();
         return false;
@@ -889,6 +1186,17 @@ std::shared_ptr<AirbrushField> airbrush_remap_field(const AirbrushField &field, 
         TriangleSelector::TriangleSplittingData under = sel.serialize();
         if (!(under == rec.under)) {
             rec.under = std::move(under);
+            changed   = true;
+        }
+    }
+    // ... and so did the airbrush's own result, or every remapped speck would read as a touch-up.
+    if (rec.valid() && rec.baked_known && rec.facets == uint32_t(mesh.its.indices.size()) && !rec.baked.triangles_to_split.empty()) {
+        TriangleSelector sel(mesh);
+        sel.deserialize(rec.baked, false);
+        sel.remap_triangle_state(state_map);
+        TriangleSelector::TriangleSplittingData baked = sel.serialize();
+        if (!(baked == rec.baked)) {
+            rec.baked = std::move(baked);
             changed   = true;
         }
     }

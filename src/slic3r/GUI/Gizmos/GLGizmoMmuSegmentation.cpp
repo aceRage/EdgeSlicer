@@ -357,6 +357,7 @@ bool GLGizmoMmuSegmentation::on_number_key_down(int number)
 }
 
 bool GLGizmoMmuSegmentation::on_key_down_select_tool_type(int keyCode) {
+    const wchar_t old_tool = m_current_tool;
     switch (keyCode)
     {
     case 'F':
@@ -381,6 +382,7 @@ bool GLGizmoMmuSegmentation::on_key_down_select_tool_type(int keyCode) {
         return false;
         break;
     }
+    airbrush_on_tool_switch(old_tool, m_current_tool);
     return true;
 }
 
@@ -775,6 +777,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         ImGui::PopStyleVar(1);
 
         if (btn_clicked && m_current_tool != tool_ids[i]) {
+            airbrush_on_tool_switch(m_current_tool, tool_ids[i]);
             m_current_tool = tool_ids[i];
             for (auto &triangle_selector : m_triangle_selectors) {
                 triangle_selector->seed_fill_unselect_all_triangles();
