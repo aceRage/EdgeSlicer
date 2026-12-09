@@ -15,16 +15,17 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 
 // The modal dialogs that are open, outermost first. UI thread only.
 //
-// Edge, phase 2 of the MCP port: this is the stack alone, under the names of OrcaSlicer's ModalTracker
-// (#17819), so that phase 3 can put upstream's file in its place: no auto-answer rules, no native dialogs, no
-// reading of a dialog's controls, no button presses. app_state lists the dialogs and the guards refuse a Mutate
-// call behind one.
+// Edge: the stack, under the names of OrcaSlicer's ModalTracker (#17819), plus what phase 3b needs of upstream's
+// file: a dialog's buttons and a press of one. Not ported: auto-answer rules, presses of a system-drawn message
+// box, a picker answered with a path. app_state lists the dialogs and the guards refuse a Mutate call behind one.
 //
-// It never answers a dialog: Enter() always returns wxID_NONE. wx calls the hook registered last first and stops
-// at the first hook that answers, and a dialog a hook answers gets no Exit() on any hook (wx/modalhook.h). So a
-// hook called after this one must not answer either, or the stack would keep a dialog that never opened. In agent
-// test mode, the only mode this tracker runs in, RemoteAccess's dialog policy answers nothing
-// (tests/design_orca_mcp_port.md, section 11.3).
+// The one dialog it answers is a file or folder picker, which never opens in a test copy: Enter() returns
+// wxID_CANCEL for it, as if the person had cancelled, and it is not put on the stack. The rule is default-deny: no
+// command hands a path to a dialog, so no dialog command can write to a place the caller did not name. Every other
+// dialog gets wxID_NONE and opens. wx calls the hook registered last first and stops at the first hook that
+// answers, and a dialog a hook answers gets no Exit() on any hook (wx/modalhook.h). So a hook called after this one
+// must not answer either, or the stack would keep a dialog that never opened. In agent test mode, the only mode
+// this tracker runs in, RemoteAccess's dialog policy answers nothing (tests/design_orca_mcp_port.md, section 11.3).
 class ModalTracker : public wxModalDialogHook
 {
 public:
@@ -40,10 +41,12 @@ public:
     // A number that names `dialog` for as long as it is open, never reused; 0 when it is not open.
     std::uint64_t serial(const wxDialog* dialog) const;
     bool          any_open() const { return !m_stack.empty(); }
-    // [{id, title, class, shown}], outermost first.
+    // [{id, title, class, shown, native, buttons}], outermost first.
     nlohmann::json snapshot() const;
     // How many dialogs opened since the tracker was made.
     std::uint64_t opened() const { return m_next - 1; }
+    // How many file and folder pickers were cancelled as they opened.
+    std::uint64_t pickers_refused() const { return m_pickers_refused; }
 
 protected:
     int  Enter(wxDialog* dialog) override;
@@ -57,7 +60,36 @@ private:
     };
     std::vector<Entry> m_stack;
     std::uint64_t      m_next = 1;
+    std::uint64_t      m_pickers_refused = 0;
 };
+
+// True for dialogs the system draws (wxMessageDialog, file, folder, colour and font pickers): they have no wx
+// windows inside to read or press.
+bool is_native_dialog(wxDialog* dialog);
+// True for file and folder pickers, which a test copy never opens (ModalTracker).
+bool is_picker(wxDialog* dialog);
+// The standard id a button name stands for (yes, no, ok, cancel, close, apply, save) or a numeric id, or wxID_NONE.
+int standard_dialog_button(const std::string& button);
+// The shown buttons of a wx dialog: [{id, label, enabled}]. Empty for a dialog the system draws. UI thread only.
+nlohmann::json dialog_buttons(wxDialog* dialog);
+// The id a button name, label (mnemonic and case aside) or numeric id stands for among the dialog's shown
+// buttons, or wxID_NONE. UI thread only.
+int resolve_dialog_button(wxDialog* dialog, const std::string& button);
+// The shown button with `id` in `dialog`, or nullptr. UI thread only.
+wxWindow* find_dialog_button(wxDialog* dialog, int id);
+
+// What press_dialog_button() did.
+enum class DialogPress
+{
+    Pressed,  // the button's own handler ran
+    Ended,    // no shown button has the id, and the dialog was ended with cancel or close
+    Disabled, // the button is shown but disabled: nothing happened
+    Missing,  // no shown button has the id: nothing happened
+};
+// Presses the button with `id` in `dialog` by handing its click event to its own handler, in this process: no
+// pointer moves and no key is sent. Without such a button, cancel and close end a modal dialog as its close box
+// does. A disabled button is not pressed: the dialog disabled it on purpose. UI thread only.
+DialogPress press_dialog_button(wxDialog* dialog, int id);
 
 // A window's C++ class as the compiler names it, without "class " / "struct "; "" for none.
 std::string class_name(const wxWindow* window);
