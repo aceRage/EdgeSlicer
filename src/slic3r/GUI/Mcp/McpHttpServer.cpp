@@ -279,7 +279,7 @@ struct McpHttpServer::Impl::Session : std::enable_shared_from_this<McpHttpServer
         response = {};
         response.version(11);
         response.result(http::status(status));
-        response.set(http::field::server, "OrcaSlicer-MCP");
+        response.set(http::field::server, "EdgeSlicer-MCP");
         response.set(http::field::cache_control, "no-store");
         if (status == 405)
             response.set(http::field::allow, "POST");
@@ -361,6 +361,10 @@ bool McpHttpServer::start(uint16_t port, std::string& error)
         // Lets a restarted server bind while its old connections sit in TIME_WAIT. POSIX still
         // refuses a second listener on the port; Windows' SO_REUSEADDR would not, so it stays off.
         m_impl->acceptor.set_option(tcp::acceptor::reuse_address(true));
+#else
+        // Edge: without this a later socket that sets SO_REUSEADDR can bind the same port on Windows, and which of the
+        // two then gets each connection is undefined. Our page server learned that on 13619 (HttpServer.cpp).
+        m_impl->acceptor.set_option(net::detail::socket_option::boolean<SOL_SOCKET, SO_EXCLUSIVEADDRUSE>(true));
 #endif
         m_impl->acceptor.bind(endpoint);
         m_impl->acceptor.listen(net::socket_base::max_listen_connections);

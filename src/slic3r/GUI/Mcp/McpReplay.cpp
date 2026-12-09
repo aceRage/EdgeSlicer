@@ -36,7 +36,7 @@ std::optional<std::string> version_error(const json& field)
     if (theirs->maj() == ours.maj() && (ours.maj() == 0 ? theirs->min() == ours.min() : theirs->min() <= ours.min()))
         return std::nullopt;
     return "the replay is format " + field.get<std::string>() +
-           (*theirs > ours ? ", written for a newer OrcaSlicer" : ", which this OrcaSlicer no longer reads") +
+           (*theirs > ours ? ", written for a newer EdgeSlicer" : ", which this EdgeSlicer no longer reads") +
            "; this one reads format " + REPLAY_VERSION;
 }
 

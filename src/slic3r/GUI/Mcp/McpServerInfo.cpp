@@ -11,8 +11,10 @@ namespace {
 
 // Server instructions shown to the model; clients truncate them at 4096 characters. They hold what every command
 // relies on and no one command's description can say once for all: what a command's own description says stays there.
+// Edge: this is upstream's text for upstream's full command set. Nothing serves it yet; the endpoint port trims it to
+// the commands EdgeSlicer registers before the server first answers a client.
 const char* kInstructions =
-    "OrcaSlicer, a 3D-printing slicer, driven through its GUI.\n"
+    "EdgeSlicer, a 3D-printing slicer, driven through its GUI.\n"
     "Workflow: `app_state` (ready? which presets, plates, dialogs?) -> act -> check with `object_list`, `plate_list`, "
     "`settings_get`, `plate_slice`'s reply or `plate_slice_stats`; `window_screenshot` only for what they do not report.\n"
     "Finding what to call:\n"

@@ -24,7 +24,7 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 inline constexpr char kPluginUnloaded[] = "The plugin that made this call has been unloaded";
 // What a call of a plugin without permission to call the tools fails with, with the code kToolsNotAllowed.
 inline constexpr char kPluginToolsRefused[] =
-    "This plugin is not allowed to call OrcaSlicer's tools. A person allows them when OrcaSlicer asks, or on the "
+    "This plugin is not allowed to call EdgeSlicer's tools. A person allows them when EdgeSlicer asks, or on the "
     "Permissions tab of the Plugins dialog; a plugin can also declare them as it loads with "
     "orca.request_permissions(tools=True).";
 inline constexpr char kToolsNotAllowed[] = "tools_not_allowed";

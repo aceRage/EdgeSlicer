@@ -67,7 +67,7 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
                               std::chrono::milliseconds queue_timeout)
 {
     if (m_shared->stopped)
-        throw ToolFailure("OrcaSlicer is shutting down");
+        throw ToolFailure("EdgeSlicer is shutting down");
 
     auto call = std::make_shared<UiCall>();
     {
@@ -90,11 +90,11 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
         nlohmann::json value;
         bool           not_run = false;
         if (shared->stopped) {
-            error = "OrcaSlicer is shutting down";
+            error = "EdgeSlicer is shutting down";
         } else {
             const GuardState g = shared->guards_on_ui ? shared->guards_on_ui() : GuardState{};
             if (g.closing)
-                error = "OrcaSlicer is shutting down";
+                error = "EdgeSlicer is shutting down";
             else if (g.suspended) {
                 error   = "The UI is being recreated (language change); retry in a moment";
                 not_run = true;
@@ -141,7 +141,7 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
     if (call->state == CallState::Queued) {
         call->state = CallState::Abandoned;
         if (m_shared->stopped)
-            throw ToolFailure("OrcaSlicer is shutting down");
+            throw ToolFailure("EdgeSlicer is shutting down");
         if (nlohmann::json dialogs = open_dialogs(); topmost_dialog_is_native(dialogs))
             throw UiCallNotRun("A native dialog holds the UI thread until a person answers it, so the call was not run; register "
                                "dialog_auto_answer before the step that opens one",

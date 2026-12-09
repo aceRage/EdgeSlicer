@@ -359,7 +359,7 @@ std::string McpCore::start_job(const NativeCommand& def, const nlohmann::json& a
     // journal too: an entry still running would keep its place, and its arguments' bytes, until the
     // journal is cleared.
     if (!enter()) {
-        refused = ToolResult::error("OrcaSlicer is shutting down");
+        refused = ToolResult::error("EdgeSlicer is shutting down");
         if (seq != 0)
             m_journal->job_ended(seq, refused);
         m_jobs.finish(job, refused);
@@ -405,7 +405,7 @@ ToolResult McpCore::run(const NativeCommand& def, const nlohmann::json& args, co
                         bool person, const nlohmann::json& origin)
 {
     if (m_ui.is_shutdown() || !enter())
-        return ToolResult::error("OrcaSlicer is shutting down");
+        return ToolResult::error("EdgeSlicer is shutting down");
     struct Leave { McpCore* core; ~Leave() { core->leave(); } } leave_on_return{this};
 
     // Only client calls are journaled; a replay's own steps run again through the replay, and a plugin's calls
@@ -502,7 +502,7 @@ ToolResult McpCore::run(const NativeCommand& def, const nlohmann::json& args, co
         if (auto r = m_jobs.wait(job, std::chrono::duration_cast<std::chrono::milliseconds>(stop > now ? stop - now : std::chrono::milliseconds(0))))
             return finish(std::move(*r));
         if (m_ui.is_shutdown())
-            return finish(ToolResult::error("OrcaSlicer is shutting down"));
+            return finish(ToolResult::error("EdgeSlicer is shutting down"));
         if (std::chrono::steady_clock::now() >= deadline)
             break;
         // Past the soft budget: if a modal dialog is open, the job is almost certainly waiting on it,
@@ -510,7 +510,7 @@ ToolResult McpCore::run(const NativeCommand& def, const nlohmann::json& args, co
         const auto p = m_ui.probe(m_timing.probe_timeout);
         // A stop makes the probe return nothing, which must not read as a held UI thread.
         if (m_ui.is_shutdown())
-            return finish(ToolResult::error("OrcaSlicer is shutting down"));
+            return finish(ToolResult::error("EdgeSlicer is shutting down"));
         const std::uint64_t own = dialog_of(job);
         if (p && p->guards.modal && !p->guards.top_closing && (own == 0 || p->guards.top_dialog != own)) {
             // A dialog can close between the probe and here; a finished job wins.
@@ -556,7 +556,7 @@ void McpCore::admit(const std::string& job) const
             return;
     }
     throw ToolFailure("Busy: a background job (arrange, orient, fill bed, or one a gizmo started, such as Text typing) is "
-                      "running in OrcaSlicer; app_wait {for:\"idle\"} before changing the project");
+                      "running in EdgeSlicer; app_wait {for:\"idle\"} before changing the project");
 }
 
 bool McpCore::worker_busy() const { return m_worker.busy && m_worker.busy(); }
@@ -643,7 +643,7 @@ ToolResult McpCore::await_worker(const std::string& job, const std::string& tool
         m_worker_cancelled = false;
     }
     if (m_ui.is_shutdown())
-        return ToolResult::error("OrcaSlicer is shutting down");
+        return ToolResult::error("EdgeSlicer is shutting down");
     if (result.is_error)
         return result;
     if (timed_out)

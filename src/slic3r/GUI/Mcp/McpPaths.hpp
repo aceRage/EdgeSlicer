@@ -43,7 +43,7 @@ void set_run_output_dir(const boost::filesystem::path& dir);
 // not created: the run creates it.
 boost::filesystem::path replay_output_dir(std::time_t when = std::time(nullptr));
 
-// A path in `dir` for a new file named "OrcaSlicer-<kind>-YYYYMMDD-HHMMSS<extension>" for the local time
+// A path in `dir` for a new file named "EdgeSlicer-<kind>-YYYYMMDD-HHMMSS<extension>" for the local time
 // `when`, so files of one kind sort by when they were made and say where they came from. A name taken by a
 // file, or by one with any of `companions` (the extensions of files made from it later), gets "-2", "-3"...
 boost::filesystem::path timestamped_path(const boost::filesystem::path& dir, const std::string& kind, const std::string& extension,

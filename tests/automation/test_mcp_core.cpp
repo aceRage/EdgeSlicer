@@ -1647,7 +1647,7 @@ TEST_CASE("a job refused at shutdown after it registered ends its journal entry"
 
     const ToolResult r = core.call(*registry.find("dialog_answer"), args_of_mib(65));
     REQUIRE(r.is_error);
-    CHECK(r.message == "OrcaSlicer is shutting down");
+    CHECK(r.message == "EdgeSlicer is shutting down");
     // An entry left running would hold its 65 MiB against the cap, so the next call, not it, would go.
     journal.end(journal.begin("settings_set", {{"values", {{"wall_loops", 3}}}}), ToolResult::ok());
     CHECK(journal.to_replay("s")["steps"].size() == 1);
@@ -1943,7 +1943,7 @@ TEST_CASE("a plugin's calls and its jobs' child calls are refused while it may n
     allowed = false;
     const ToolResult inline_call = h.core->call_plugin(*h.registry.find("look"), json::object(), "measure");
     CHECK(inline_call.is_error);
-    CHECK(inline_call.message.find("not allowed to call OrcaSlicer's tools") != std::string::npos);
+    CHECK(inline_call.message.find("not allowed to call EdgeSlicer's tools") != std::string::npos);
     CHECK(inline_call.data.value("code", "") == "tools_not_allowed");
     const ToolResult job_call = h.core->call_plugin(*h.registry.find("make"), json::object(), "measure");
     CHECK(job_call.is_error);

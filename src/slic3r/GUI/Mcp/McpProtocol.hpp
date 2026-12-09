@@ -25,8 +25,9 @@ inline const std::vector<std::string>& legacy_versions()
 
 struct ServerInfo
 {
-    std::string name = "orcaslicer";
-    std::string title = "OrcaSlicer";
+    // Edge: our own name, so a client that also has OrcaSlicer configured tells the two servers apart.
+    std::string name = "edgeslicer";
+    std::string title = "EdgeSlicer";
     std::string version;
     std::string instructions;
 };

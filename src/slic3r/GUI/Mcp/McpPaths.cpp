@@ -209,7 +209,7 @@ fs::path replay_output_dir(std::time_t when)
 fs::path timestamped_path(const fs::path& dir, const std::string& kind, const std::string& extension, const std::vector<std::string>& companions,
                           std::time_t when)
 {
-    const std::string         stem = "OrcaSlicer-" + kind + "-" + time_text(when);
+    const std::string         stem = "EdgeSlicer-" + kind + "-" + time_text(when);
     boost::system::error_code ec;
     for (int n = 1;; ++n) {
         const std::string name  = n == 1 ? stem : stem + "-" + std::to_string(n);
