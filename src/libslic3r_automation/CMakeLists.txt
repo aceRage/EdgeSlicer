@@ -47,6 +47,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpReplay.cpp
     Mcp/McpReplay.hpp
     Mcp/McpServerInfo.cpp
+    Mcp/McpSettingRules.cpp
+    Mcp/McpSettingRules.hpp
     Mcp/McpToken.cpp
     Mcp/McpToken.hpp
     Mcp/UiInvoker.cpp

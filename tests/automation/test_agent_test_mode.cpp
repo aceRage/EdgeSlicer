@@ -200,11 +200,11 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
     CHECK(text.size() < 4096);
     for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "dialog_answer", "widget_click", "window_screenshot",
                                "project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list",
-                               "plate_select", "plate_slice", "view_set"})
+                               "plate_select", "plate_slice", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
     for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_save_screenshot", "recording_",
-                               "widget_set_value", "keyboard_press", "mouse_gesture", "page_buttons", "script_run", "replay_", "action_run", "settings_", "preset_", "project_export", "plate_export", "job_cancel"})
+                               "widget_set_value", "keyboard_press", "mouse_gesture", "page_buttons", "script_run", "replay_", "action_run", "preset_save", "preset_delete", "preferences_", "object_settings", "project_export", "plate_export", "job_cancel"})
         CHECK(text.find(absent) == std::string::npos);
 }
 

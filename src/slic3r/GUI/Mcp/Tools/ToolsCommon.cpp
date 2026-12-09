@@ -33,6 +33,7 @@ const CommandCatalog& edge_commands()
         register_project_tools(*built);
         register_object_tools(*built);
         register_plate_tools(*built);
+        register_preset_tools(*built);
         built->seal();
         return built;
     }();
