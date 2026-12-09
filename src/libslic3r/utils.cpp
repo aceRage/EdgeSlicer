@@ -462,6 +462,13 @@ void set_log_observer(std::function<void(int severity, const std::string& messag
     core->add_sink(g_log_observer_sink);
 }
 
+std::string get_log_file_name()
+{
+	if (!g_log_sink)
+		return {};
+	return g_log_sink->locked_backend()->get_current_file_name().string();
+}
+
 void flush_logs()
 {
 	if (g_log_sink)

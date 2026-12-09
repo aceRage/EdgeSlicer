@@ -1,4 +1,5 @@
 #include "PrintHost.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <atomic>
 #include <climits>
@@ -503,6 +504,10 @@ void PrintHostJobQueue::priv::remove_source()
 
 void PrintHostJobQueue::priv::perform_job(PrintHostJob the_job)
 {
+    // Agent test mode: nothing goes to a print host, the scripts that run before the upload included. The queue
+    // reports what a job throws as its error.
+    if (Slic3r::AgentTestMode::refuse("upload to a print host"))
+        throw std::runtime_error(Slic3r::AgentTestMode::refusal("upload to a print host"));
     emit_progress(0);   // Indicate the upload is starting
 
     // Ultra: what went where, read before upload() takes the data - the queue deletes the temporary

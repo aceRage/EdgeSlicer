@@ -1,4 +1,5 @@
 #include "Bonjour.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <cstdint>
 #include <algorithm>
@@ -883,6 +884,11 @@ Bonjour::priv::priv(std::string&& service)
 
 void Bonjour::priv::lookup_perform()
 {
+	// Agent test mode: no LAN discovery. The owner's printers must not be found by a test copy.
+	if (Slic3r::AgentTestMode::refuse("LAN discovery (mDNS lookup)")) {
+		if (completefn) { completefn(); }
+		return;
+	}
 	service_dn = (boost::format("_%1%._%2%.local") % service % protocol).str();
 
 	std::shared_ptr< boost::asio::io_service > io_service(new boost::asio::io_service);
@@ -981,6 +987,9 @@ void Bonjour::priv::lookup_perform()
 
 void Bonjour::priv::resolve_perform()
 {
+	// Agent test mode: no LAN discovery.
+	if (Slic3r::AgentTestMode::refuse("LAN discovery (mDNS resolve)"))
+		return;
 	// reply callback is shared to every UDPSession which is called on same thread as io_service->run();
 	// thus no need to mutex replies in reply_callback, same should go with the timer
 	std::vector<BonjourReply> replies;

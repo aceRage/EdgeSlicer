@@ -6,6 +6,7 @@
 #include <Windows.h>
 #include <shellapi.h>
 #include <wchar.h>
+#include <cstdio>
 #include <shlobj.h>
 #include "sentry_wrapper/SentryWrapper.hpp"
 #include "common_func/common_func.hpp"
@@ -256,6 +257,11 @@ int wmain(int argc, wchar_t** argv)
     // A relaunch waits for the instance it replaces first (see common_func.hpp).
     common::wait_for_relaunch_parent(argc, argv);
     common::set_datadir_from_command_line(argc, argv);
+    // MCP port: --mcp never runs on a real profile. Refused before anything reads a data folder.
+    if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+        std::fprintf(stderr, "%s\n", refused.c_str());
+        return 2;
+    }
     initSentry();
     // argv above is CommandLineToArgvW's own copy; blank secret option values in the original
     // (the one a crash minidump carries). Nothing reads GetCommandLineW() after this.

@@ -15880,6 +15880,20 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->cli_params = "option";
     def->set_default_value(new ConfigOptionBool(false));
 
+    // MCP port (OrcaSlicer #17819). Both are read from the raw command line before anything else
+    // (common::mcp_launch_refusal()); they are defined here so the parser accepts them.
+    def = this->add("mcp", coBool);
+    def->label = L("Serve the MCP endpoint (agent test mode)");
+    def->tooltip = L("For automated tests only. Starts the MCP endpoint on 127.0.0.1 and puts this copy in agent test mode: nothing is sent to a printer, no other computer is contacted and no browser or other program is opened. Needs --datadir with a scratch folder; refused on the default data folder.");
+    def->cli_params = "option";
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("mcp_port", coInt);
+    def->label = L("MCP endpoint port");
+    def->tooltip = L("The loopback port of the MCP endpoint; 0 or left out lets the system pick one, which <datadir>/mcp/server.json then names. Implies --mcp.");
+    def->cli_params = "port";
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("take_hub", coBool);
     def->label = L("Start or take over the hub");
     def->tooltip = L("Normal hub behaviour even when EDGESLICER_NO_HUB or an edgeslicer_no_hub marker file asks for none. Also set by EDGESLICER_TAKE_HUB=1.");

@@ -1,4 +1,5 @@
 #include "FFUtils.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include <cstdint>
 #include <cctype>
 #include <chrono>
@@ -531,6 +532,9 @@ std::string FFUtils::urlUnescape(const std::string &str)
 long FFUtils::getHttpHeaders(const std::string &url, const std::vector<std::string> &keys,
     const std::string &userAgent, std::map<std::string, std::string> &headerMap, int msTimeout)
 {
+    // Agent test mode: this request does not go through Http, so it is refused here.
+    if (Slic3r::AgentTestMode::refuse_url(url, "HTTP header request to another host"))
+        return -1;
     using client_data_t = std::pair<std::map<std::string, std::string> &, const std::vector<std::string> &>;
     size_t (*headerCallback)(char *, size_t, size_t, void *) =
         [](char *buffer, size_t size, size_t nitems, void *userData)-> size_t {

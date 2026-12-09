@@ -1,4 +1,5 @@
 #include "Plater.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/StartupProfile.hpp"
 #include "AccountStatus.hpp"
 #include "MixedFilamentDialog.hpp"
@@ -26741,6 +26742,9 @@ static void show_bambu_connect_unavailable(wxWindow *parent, bool installed_but_
 
 void Plater::send_to_bambu_connect(bool all_plates)
 {
+    // Agent test mode: the hand-off opens bambu-connect:// in another program, past every other cut.
+    if (Slic3r::AgentTestMode::refuse("Bambu Connect hand-off"))
+        return;
     if (p->model.objects.empty())
         return;
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;

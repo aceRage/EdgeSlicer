@@ -5,6 +5,10 @@
 #include "AmsUiPreview.hpp"
 #include "DarkModeBackground.hpp"
 #include "RemoteAccess.hpp"
+#include "Mcp/AutomationRuntime.hpp"
+#include "Mcp/McpEndpoint.hpp"
+#include "Mcp/McpTools.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "BambuSetupNoticeDialog.hpp"
 #include "RemoteHub.hpp"
 #include "PartPlate.hpp"
@@ -1737,9 +1741,12 @@ void GUI_App::post_init()
             std::string language = GUI::into_u8(current_language_code());
             std::string network_ver = Slic3r::NetworkAgent::get_version();
             bool        sys_preset  = app_config->get("sync_system_preset") == "true";
-            this->preset_updater->sync(http_url, language, network_ver, sys_preset ? preset_bundle : nullptr);
-            this->preset_updater->sync_web_async(true);
-            this->check_new_version_sf(false, false);
+            // MCP port: agent test mode fetches no presets, pages or version information.
+            if (!Slic3r::AgentTestMode::enabled()) {
+                this->preset_updater->sync(http_url, language, network_ver, sys_preset ? preset_bundle : nullptr);
+                this->preset_updater->sync_web_async(true);
+                this->check_new_version_sf(false, false);
+            }
             after_profile.mark("preset_updater sync/sync_web_async/check_new_version_sf");
             if (!cw_showed)
                 this->check_legacy_user_filament_presets(false);
@@ -1747,7 +1754,7 @@ void GUI_App::post_init()
             // Bambu Lab's resources only for people with a Bambu printer or login (privacy audit
             // 2026-10); otherwise look again every 30 s, so a printer added later still gets them.
             this->maybe_start_bambu_sync("startup");
-            if (!m_bambu_sync_started && !m_bambu_sync_timer) {
+            if (!m_bambu_sync_started && !m_bambu_sync_timer && !Slic3r::AgentTestMode::enabled()) {
                 m_bambu_sync_timer = new wxTimer();
                 m_bambu_sync_timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) { maybe_start_bambu_sync("later"); });
                 m_bambu_sync_timer->Start(30000);
@@ -1897,6 +1904,60 @@ GUI_App::GUI_App()
     flush_logs();
     m_fltviews.set_app(this);
     profiler.mark("m_fltviews.set_app");
+
+    // MCP port: the endpoint opens once the main frame has finished starting.
+    if (Slic3r::AgentTestMode::enabled() && is_editor())
+        mcp_start();
+}
+
+void GUI_App::mcp_start()
+{
+    if (m_automation || m_mcp_endpoint != nullptr)
+        return;
+    std::string err;
+    m_automation.reset(new Mcp::AutomationRuntime(Mcp::edge_commands()));
+    if (!m_automation->start(err)) {
+        BOOST_LOG_TRIVIAL(error) << "MCP server not started: " << err;
+        return;
+    }
+    m_automation->mark_ready();
+    m_mcp_endpoint = new Mcp::McpEndpoint(*m_automation);
+    const int port = init_params != nullptr ? init_params->mcp_port : 0;
+    if (!m_mcp_endpoint->open(port, err))
+        BOOST_LOG_TRIVIAL(error) << "MCP server not started: " << err;
+    flush_logs();
+}
+
+void GUI_App::mcp_frame_closing(bool recreate)
+{
+    if (!m_automation)
+        return;
+    if (recreate) {
+        m_automation->suspend();
+        return;
+    }
+    if (m_mcp_endpoint != nullptr)
+        m_mcp_endpoint->close();
+    m_automation->stop();
+}
+
+void GUI_App::mcp_stop()
+{
+    if (m_mcp_endpoint != nullptr) {
+        m_mcp_endpoint->close();
+        if (m_automation)
+            m_automation->stop();
+        if (m_mcp_endpoint->drain(std::chrono::seconds(10))) {
+            delete m_mcp_endpoint;
+        } else {
+            // A request thread is still inside the protocol, which uses the runtime: both stay.
+            BOOST_LOG_TRIVIAL(error) << "MCP server: a request did not return; leaving the endpoint in place";
+            (void) m_automation.release();
+        }
+        m_mcp_endpoint = nullptr;
+    }
+    // Stops it and frees it once its calls have returned (AutomationRuntimeDeleter).
+    m_automation.reset();
 }
 
 void GUI_App::shutdown(bool isRecreate)
@@ -2045,6 +2106,12 @@ int GUI_App::download_plugin(std::string name, std::string package_name, Install
     // The one gate in front of the Bambu CDN: EdgeSlicer never downloads Bambu's network plug-in
     // (owner decision, 2026-10), nor the virtual-camera tools. Only the camera component, which the
     // user is asked about first, may pass (see bambu_cdn_package_allowed()).
+    // MCP port: agent test mode downloads nothing.
+    if (Slic3r::AgentTestMode::refuse("downloading a plug-in")) {
+        bool cancel = false;
+        if (pro_fn) pro_fn(InstallStatusDownloadFailed, 0, cancel);
+        return -1;
+    }
     if (!bambu_cdn_package_allowed(package_name)) {
         BOOST_LOG_TRIVIAL(warning) << "[download_plugin]: refused '" << name << "/" << package_name
                                    << "' - EdgeSlicer does not download Bambu plug-ins";
@@ -3367,6 +3434,9 @@ int GUI_App::OnExit()
     // is quick; it does not throw.
     ZipCleanup::shutdown();
 
+    // MCP port: before anything a call could still be reading goes away.
+    mcp_stop();
+
     // Stop before the device manager goes away: the worker formats state that
     // was read from it, and its destructor clears the presence from the profile.
     m_discord_presence.reset();
@@ -4531,12 +4601,13 @@ bool GUI_App::on_init_network(bool try_backup)
     StartupProfiler profiler("GUI_App::on_init_network");
 
     // Showcase S5: a render job loads no network plug-in and reaches no printer or cloud.
-    if (s_showcase_render_mode) {
+    // MCP port: nor does a copy in agent test mode.
+    if (s_showcase_render_mode || Slic3r::AgentTestMode::enabled()) {
         if (!m_device_manager)
             m_device_manager = new Slic3r::DeviceManager();
         if (!m_user_manager)
             m_user_manager = new Slic3r::UserManager();
-        BOOST_LOG_TRIVIAL(info) << "showcase-render: no network";
+        BOOST_LOG_TRIVIAL(info) << (s_showcase_render_mode ? "showcase-render: no network" : "agent test mode: no network plug-in");
         return true;
     }
 
@@ -4679,6 +4750,9 @@ bool GUI_App::init_flashnetwork(const std::string &explicit_path)
 {
     if (m_flashnetwork_loaded)
         return true;
+    // MCP port: agent test mode loads no vendor network library.
+    if (Slic3r::AgentTestMode::refuse("loading the FlashForge network library"))
+        return false;
 
     m_flashnetwork_error.clear();
     m_flashnetwork_path.clear();
@@ -5551,6 +5625,9 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
 
     m_is_recreating_gui = false;
     RemoteAccess::reopen_gui_gate(); // closed by mainframe->shutdown(true) above
+    // MCP port: suspended by mainframe->shutdown(true) too.
+    if (m_automation)
+        m_automation->resume();
 
     //reload home and device page
     sm_disconnect_current_machine(true);
@@ -6227,6 +6304,9 @@ static bool sm_network_connected()
 
 void GUI_App::sm_start_silent_login()
 {
+    // MCP port: agent test mode signs in nowhere.
+    if (Slic3r::AgentTestMode::enabled())
+        return;
     SMSilentLogin::StartupInputs in;
     in.pref_enabled      = app_config->get_bool(SMSilentLogin::k_pref_key);
     // Only someone who signed in on this computer has a session to come back to; everybody else
@@ -6270,6 +6350,9 @@ void GUI_App::sm_start_silent_login()
 void GUI_App::maybe_start_bambu_sync(const char* why)
 {
     if (m_bambu_sync_started || m_is_closing || !preset_updater || !app_config)
+        return;
+    // MCP port: agent test mode fetches nothing from Bambu Lab.
+    if (Slic3r::AgentTestMode::enabled())
         return;
 
     BambuSync::Inputs in;

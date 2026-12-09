@@ -1,4 +1,5 @@
 #include "RemoteControl.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "AmsTypes.hpp"
 #include "BambuRackTemps.hpp"
@@ -1562,6 +1563,11 @@ static void run_elegoo(std::shared_ptr<Prepared> p, Sink& sink)
 
 void run(std::shared_ptr<Prepared> p, Sink sink)
 {
+    // Agent test mode: no command reaches a printer.
+    if (Slic3r::AgentTestMode::refuse("printer control")) {
+        sink.done(false, Slic3r::AgentTestMode::refusal("printer control"), json::object());
+        return;
+    }
     try {
         if (p->kind == "bambu")       run_bambu(p, sink);
         else if (p->kind == "elegoo") run_elegoo(p, sink);

@@ -1,4 +1,5 @@
 #include "Http.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -698,6 +699,12 @@ std::string Http::priv::body_size_error()
 
 void Http::priv::http_perform()
 {
+	// Agent test mode: a test copy reaches this computer only (tests/design_orca_mcp_port.md, D16). Refused through
+	// the error callback, as every caller waits for one of its callbacks.
+	if (Slic3r::AgentTestMode::refuse_url(url, "HTTP request to another host")) {
+		if (errorfn) { errorfn(std::string(), Slic3r::AgentTestMode::refusal("HTTP request to another host"), 0); }
+		return;
+	}
 	const bool tls_verify = Http::tls_verify_for(url, tls_policy, ca_file_set);
 	apply_tls_options(curl, tls_verify, ca_file_set, no_revoke);
 

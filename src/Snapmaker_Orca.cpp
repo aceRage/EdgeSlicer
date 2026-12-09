@@ -2080,6 +2080,9 @@ int CLI::run(int argc, char **argv)
         params.start_hidden = m_config.opt_bool("hidden");
         params.no_hub_flag   = m_config.opt_bool("no_hub");
         params.take_hub_flag = m_config.opt_bool("take_hub");
+        // MCP port: main() already refused a start that may not serve (common::mcp_launch_refusal()).
+        params.mcp      = common::mcp_requested();
+        params.mcp_port = common::mcp_port();
 
         std::vector<std::string>    gcode_files;
         std::vector<std::string>    non_gcode_files;
@@ -8832,6 +8835,11 @@ int main(int argc, char **argv)
     // A relaunch waits for the instance it replaces first (see common_func.hpp).
     common::wait_for_relaunch_parent(argc, argv);
     common::set_datadir_from_command_line(argc, argv);
+    // MCP port: --mcp never runs on a real profile. Refused before anything reads a data folder.
+    if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+        std::fprintf(stderr, "%s\n", refused.c_str());
+        return 2;
+    }
     initSentry();
     auto soft_start_time = get_time_timestamp();    
     // Parse from copies, then blank secret option values in the originals: those sit at the

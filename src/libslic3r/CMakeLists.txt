@@ -33,6 +33,8 @@ set(lisbslic3r_sources
     Algorithm/RegionExpansion.cpp
     Algorithm/RegionExpansion.hpp
     AnyPtr.hpp
+    AgentTestMode.cpp
+    AgentTestMode.hpp
     AppConfig.cpp
     AppConfig.hpp
     BambuConfigCompat.cpp

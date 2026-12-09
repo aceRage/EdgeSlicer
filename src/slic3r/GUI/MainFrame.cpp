@@ -1285,6 +1285,9 @@ void MainFrame::shutdown(bool isRecreate)
     // with this frame, and a request that ran after that crashed (c2a7d4de, 2026-09-22). A quit
     // also takes this instance off the hub's list now, so the hub stops routing requests here;
     // a language switch's rebuild reopens the gate once the new frame exists (recreate_GUI).
+    // MCP port: the endpoint closes (a rebuild only suspends it) before the gate drops what its
+    // calls have queued for this thread.
+    wxGetApp().mcp_frame_closing(isRecreate);
     RemoteAccess::close_gui_gate(!isRecreate);
     if (!isRecreate)
         RemoteAccess::get().stop();

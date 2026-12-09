@@ -47,6 +47,17 @@ namespace common
 	// That --datadir (UTF-8), or "" when the command line had none.
 	std::string datadir_override();
 
+	// MCP port: why a start with --mcp or --mcp-port may not go ahead, or "" when it may (and always "" without
+	// them). --mcp needs a --datadir outside the per-user application data folder and the portable data_dir, and
+	// a port EdgeSlicer does not use otherwise (McpLaunchGuard.hpp). Call it right after
+	// set_datadir_from_command_line() and before initSentry(), the first thing that reads a data folder; on a
+	// refusal print it and end the process.
+	std::string mcp_launch_refusal();
+	// --mcp or --mcp-port was on the command line.
+	bool mcp_requested();
+	// The --mcp-port value, 0 when it was not given.
+	int mcp_port();
+
 	// EdgeSlicer relaunching itself (GUI_App::request_relaunch) starts the new process with
 	// "--relaunch-after <pid of the old one>". Call this first thing in main(): it waits until
 	// that process has exited (at most two minutes; at once when it is gone already), so the new

@@ -1,0 +1,198 @@
+#include "AutomationRuntime.hpp"
+
+#include "AutomationRuntimePtr.hpp"
+#include "JobRegistry.hpp"
+#include "McpCore.hpp"
+#include "ModalTracker.hpp"
+#include "UiInvoker.hpp"
+#include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/Jobs/Worker.hpp"
+#include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/RemoteAccess.hpp"
+
+#include <boost/log/trivial.hpp>
+
+#include <wx/app.h>
+#include <wx/dialog.h>
+#include <wx/event.h>
+#include <wx/thread.h>
+#include <wx/timer.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Slic3r { namespace GUI { namespace Mcp {
+
+namespace {
+
+// Edge: closures go through the main-thread gate RemoteAccess keeps for phone requests. A closure posted while the
+// main window is closing or being rebuilt is dropped there; its caller then gives up after the queue timeout, or at
+// once when the guards already say closing or suspended.
+class GateDispatcher final : public UiDispatcher
+{
+public:
+    void post(std::function<void()> fn) override
+    {
+        if (wxTheApp == nullptr)
+            return;
+        RemoteAccess::post_to_main(std::move(fn));
+#ifdef __WXMSW__
+        // CallAfter wakes only wx's own loop. In a native modal loop, a menu's or a system dialog's, wx runs queued
+        // events from a message hook when the loop takes a message off the thread's queue, so give it one rather
+        // than wait for an unrelated message.
+        wxWakeUpMainThread();
+#endif
+    }
+};
+
+// Whether the Prepare canvas has loaded OpenGL: its functions, shaders and the ImGui font.
+bool canvas_gl_ready()
+{
+    Plater*     plater = wxGetApp().plater();
+    GLCanvas3D* canvas = plater != nullptr ? plater->canvas3D() : nullptr;
+    return canvas == nullptr || canvas->is_initialized();
+}
+
+// The Plater's UI job worker, as McpCore watches it for jobs that calls start.
+WorkerHooks ui_job_worker_hooks()
+{
+    WorkerHooks hooks;
+    hooks.busy = [] {
+        Plater* plater = wxGetApp().plater();
+        return plater != nullptr && !plater->get_ui_job_worker().is_idle();
+    };
+    hooks.cancel = [] {
+        if (Plater* plater = wxGetApp().plater())
+            plater->get_ui_job_worker().cancel();
+    };
+    return hooks;
+}
+
+} // namespace
+
+void AutomationRuntimeDeleter::operator()(AutomationRuntime* runtime) const
+{
+    runtime->stop();
+    if (runtime->drain(std::chrono::seconds(10)))
+        delete runtime;
+    else
+        BOOST_LOG_TRIVIAL(error) << "Automation runtime: a call did not return; leaving it in place";
+}
+
+AutomationRuntime::AutomationRuntime(const CommandCatalog& catalog) : m_catalog(catalog) {}
+
+// Reached only through AutomationRuntimeDeleter, after drain() saw every thread leave.
+AutomationRuntime::~AutomationRuntime() = default;
+
+GuardState AutomationRuntime::guards_on_ui() const
+{
+    GuardState g;
+    g.suspended = m_suspended;
+    // The gate is closed for a quit and for a rebuild; a rebuild is `suspended`.
+    g.closing   = m_stopping || wxTheApp == nullptr || wxGetApp().is_closing() || (!m_suspended && RemoteAccess::gui_closing());
+    if (m_modals) {
+        wxDialog* const top = m_modals->top();
+        g.modal             = top != nullptr;
+        g.top_dialog        = m_modals->serial(top);
+        // EndModal() hides a wx dialog at once.
+        g.top_closing = top != nullptr && !top->IsShown();
+    }
+    return g;
+}
+
+bool AutomationRuntime::start(std::string& err)
+{
+    if (m_stopping) {
+        err = "The automation runtime has stopped for exit";
+        return false;
+    }
+    if (m_core == nullptr) {
+        m_dispatcher = std::make_unique<GateDispatcher>();
+        m_modals     = std::make_unique<ModalTracker>();
+        // The dialogs are read on the UI thread only (ModalTracker), so the invoker gets no reader for other threads.
+        m_invoker    = std::make_unique<UiInvoker>(*m_dispatcher, [this] { return guards_on_ui(); }, [this] { return m_generation.load(); });
+        m_core       = std::make_unique<McpCore>(m_catalog, *m_invoker, m_jobs, nullptr, CoreTiming{}, ui_job_worker_hooks());
+        // A command reaches the runtime through its call's context (ToolContext::runtime()).
+        m_core->set_runtime(this);
+        BOOST_LOG_TRIVIAL(info) << "Automation runtime started";
+    }
+    return true;
+}
+
+void AutomationRuntime::stop()
+{
+    if (m_core == nullptr || m_stopping.exchange(true))
+        return;
+    BOOST_LOG_TRIVIAL(info) << "Automation runtime stopping";
+    if (m_ready_timer)
+        m_ready_timer->Stop();
+    // Wake everything that waits, so running calls return.
+    m_invoker->shutdown();
+    m_jobs.wake_all();
+    m_core->shutdown();
+    close_client_scope();
+}
+
+bool AutomationRuntime::drain(std::chrono::milliseconds timeout)
+{
+    if (m_core == nullptr)
+        return true;
+    return m_core->drain(timeout);
+}
+
+void AutomationRuntime::suspend()
+{
+    m_suspended = true;
+    ++m_generation;
+}
+
+void AutomationRuntime::resume()
+{
+    ++m_generation;
+    m_suspended = false;
+}
+
+void AutomationRuntime::mark_ready()
+{
+    if (m_ready || m_ready_timer)
+        return;
+    // Starting on Home, the Prepare canvas loads OpenGL at idle after post_init(). When the hidden canvas can't get
+    // a GL context, the first draw of Prepare loads it instead, so ready stops waiting after 10 s.
+    if (canvas_gl_ready()) {
+        set_ready();
+        return;
+    }
+    const auto since = std::chrono::steady_clock::now();
+    m_ready_timer    = std::make_unique<wxTimer>();
+    m_ready_timer->Bind(wxEVT_TIMER, [this, since](wxTimerEvent&) {
+        if (m_stopping || (!canvas_gl_ready() && std::chrono::steady_clock::now() - since < std::chrono::seconds(10)))
+            return;
+        m_ready_timer->Stop();
+        if (!canvas_gl_ready())
+            BOOST_LOG_TRIVIAL(warning) << "Automation runtime ready before the 3D view loaded OpenGL";
+        set_ready();
+    });
+    m_ready_timer->Start(100);
+}
+
+void AutomationRuntime::set_ready()
+{
+    m_ready = true;
+    BOOST_LOG_TRIVIAL(info) << "Automation runtime ready";
+}
+
+void AutomationRuntime::post_ui(std::function<void()> fn)
+{
+    if (m_dispatcher)
+        m_dispatcher->post(std::move(fn));
+}
+
+}}} // namespace Slic3r::GUI::Mcp
