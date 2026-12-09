@@ -194,8 +194,12 @@ TEST_CASE("Filament switch: no printer profile, still compatible, user presets",
         CHECK(fallbacks.front().slot == 0);
         CHECK(fallbacks.front().from == "Bambu PLA Basic @BBL H3C");
         CHECK(fallbacks.front().to == "Bambu PLA Basic @System");
-        // ... and back: the H3C's own again.
+        // ... and back. On the H3C copy @System is still compatible, so it stays (nothing moves silently);
+        // the system H3C excludes it (Orca excluded_from), so that one takes its own again.
         switch_to(b, h3c);
+        CHECK(b.filament_presets == std::vector<std::string>{ "Bambu PLA Basic @System" });
+        switch_to(b, u1);
+        switch_to(b, printer_name(H3C, false));
         CHECK(b.filament_presets == std::vector<std::string>{ "Bambu PLA Basic @BBL H3C" });
     }
 
