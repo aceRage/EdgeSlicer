@@ -25,6 +25,7 @@
 #include "ExtruderAreas.hpp"
 #include "ThinFeatures.hpp"
 #include "AdaptiveLayerMerge.hpp"
+#include "PrintMode.hpp"
 #include "libslic3r.h"
 
 #include <Eigen/Geometry>
@@ -711,7 +712,8 @@ public:
     // INTERFACE filament is used only when has_support_material().
     bool                        uses_support_filament() const { return this->has_support_material() || this->has_support_addons(); }
     // Checks if the model object is painted using the multi-material painting gizmo.
-    bool                        is_mm_painted()         const { return this->model_object()->is_mm_painted(); }
+    // EdgeSlicer print modes: in Single / Copy / Mirror the colour paint is ignored, so the object is not painted.
+    bool                        is_mm_painted()         const;
     // Checks if the model object is painted using the fuzzy skin painting gizmo.
     bool                        is_fuzzy_skin_painted() const { return this->model_object()->is_fuzzy_skin_painted(); }
     // Paint Depth Stage 2 (Task 3 item 1, docs/superpowers/specs/2026-08-31-paint-depth-design.md
@@ -800,9 +802,11 @@ public:
     // The same, minus slots above `num_filaments` (those cannot print; they are reported instead).
     std::vector<unsigned int>   support_group_interface_extruders_in_range(unsigned int num_filaments) const
     {
-        return this->model_object() == nullptr ? std::vector<unsigned int>() :
+        return this->model_object() == nullptr || this->print_mode_forced() ? std::vector<unsigned int>() :
             support_group_interface_extruders(*this->model_object(), m_config.support_interface_filament.value, num_filaments);
     }
+    // EdgeSlicer print modes: true while the print is in Single / Copy / Mirror (one filament, no tool change).
+    bool                        print_mode_forced() const;
     // Ultra (support groups, plan Stage 4b): true when some support group asks for a different
     // number of interface layers than the object does. Classic tree supports cannot honour that -
     // the roof layer count comes out of influence-area propagation in draw_circles(), object-wide -
@@ -1809,6 +1813,8 @@ public:
     // Mixed nozzle sizes: the first layer Print::apply() raised because only bigger nozzles print on the bed
     // (mixed_plate_bed_first_layer()). Not raised() otherwise.
     const MixedPlateBedFirstLayer &mixed_bed_first_layer() const { return m_mixed_bed_first_layer; }
+    // EdgeSlicer print modes (print_mode_support printers): the effective mode apply() resolved. Multi otherwise.
+    const PrintModeState          &print_mode() const { return m_print_mode; }
     // The 0-based filament ids the plate prints with, from print regions and object configs only (never from the
     // model volumes, so it is safe inside the parallel slicing steps). Mixed virtual filaments are expanded to
     // their physical components. This plate-wide list feeds the mixed-diameter gate above; the band planner's
@@ -2172,6 +2178,7 @@ private:
     // so apply() compares an incoming map with this, not with that output (see keep_sliced_filament_map).
     std::vector<int>                                      m_filament_map_input;
     MixedPlateBedFirstLayer                               m_mixed_bed_first_layer;
+    PrintModeState                                        m_print_mode;
     std::vector<double>                                   m_plate_bed_slab_nozzles;
     // filament_volume_type as the config last handed it to apply(). On a dual-nozzle printer with High Flow
     // support the slice rewrites m_config.filament_volume_type from the final filament_map (ToolOrdering,

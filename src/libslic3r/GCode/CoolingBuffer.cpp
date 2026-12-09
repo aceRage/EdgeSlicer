@@ -5,11 +5,13 @@
 #include "MinLayerTimePause.hpp"
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/log/trivial.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <cstring>
 #include <float.h>
 #include <string_view>
@@ -46,6 +48,45 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_t
         m_num_extruders = std::max(ex.id() + 1, m_num_extruders);
         m_extruder_ids.emplace_back(ex.id());
     }
+
+    // EdgeSlicer, part fan per tool: on Klipper with at least two different fan names. The fans are written from the
+    // highest tool down, each name once (Sovol M1D: fan1 of T1-T6, then fan0 of T0, as SovolSlicer writes them).
+    // EdgeSlicer print modes: not in Single / Copy / Mirror, which never change the tool (Copy / Mirror repeat every
+    // M106 for the right nozzle's fan instead, GCode::GCodeOutputStream).
+    if (m_config.gcode_flavor.value == gcfKlipper && ! resolve_print_mode(m_config).forced()) {
+        std::vector<std::string> names = m_config.tool_part_fan_name.values;
+        for (std::string &name : names)
+            boost::trim(name);
+        std::vector<std::string> order;
+        for (size_t tool = names.size(); tool-- > 0;)
+            if (! names[tool].empty() && std::find(order.begin(), order.end(), names[tool]) == order.end())
+                order.push_back(names[tool]);
+        if (order.size() >= 2) {
+            m_tool_part_fan_names = std::move(names);
+            m_tool_part_fan_order = std::move(order);
+        }
+    }
+}
+
+std::string CoolingBuffer::tool_part_fan_gcode(unsigned int tool, int fan_speed, unsigned int part_cooling_fan_min_pwm) const
+{
+    if (tool >= m_tool_part_fan_names.size() || m_tool_part_fan_names[tool].empty())
+        return {};
+    // The speed of the M106 in force, as a 0..1 fraction of the percent: 50 -> 0.5, 100 -> 1, 35 -> 0.35.
+    int percent = std::clamp(fan_speed, 0, 100);
+    if (percent > 0 && percent < int(part_cooling_fan_min_pwm))
+        percent = std::min(int(part_cooling_fan_min_pwm), 100);
+    std::string speed = std::to_string(percent / 100);
+    if (const int hundredths = percent % 100; hundredths != 0) {
+        speed += '.';
+        speed += char('0' + hundredths / 10);
+        if (hundredths % 10 != 0)
+            speed += char('0' + hundredths % 10);
+    }
+    std::string out;
+    for (const std::string &fan : m_tool_part_fan_order)
+        out += "SET_FAN_SPEED FAN=" + fan + " SPEED=" + (fan == m_tool_part_fan_names[tool] ? speed : std::string("0")) + "\n";
+    return out;
 }
 
 void CoolingBuffer::reset(const Vec3d &position)
@@ -1361,10 +1402,14 @@ std::string CoolingBuffer::apply_layer_cooldown(
             new_gcode.append(pos, line_start - pos);
         if (line->type & CoolingLine::TYPE_SET_TOOL) {
             unsigned int new_extruder = 0;
+            // EdgeSlicer, part fan per tool: the G-code tool taking over, when the filament changes.
+            std::optional<unsigned int> part_fan_tool;
             auto ret = std::from_chars(line_start + m_toolchange_prefix.size(), line_end, new_extruder);
             if (std::errc::invalid_argument != ret.ec) {
+                const unsigned int output_tool = new_extruder;
                 new_extruder = filament_of_output_tool(new_extruder);
                 if (new_extruder != m_current_extruder) {
+                    part_fan_tool      = output_tool;
                     m_current_extruder = new_extruder;
                     cumulative_time = 0.f;
                     search_time     = 0.f;
@@ -1378,6 +1423,17 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 }
             }
             new_gcode.append(line_start, line_end - line_start);
+            // EdgeSlicer, part fan per tool: the new tool's own fan takes the part fan speed written for it just
+            // above, the other tools' fans stop.
+            if (part_fan_tool && ! m_tool_part_fan_order.empty()) {
+                const std::string fans = tool_part_fan_gcode(*part_fan_tool, m_current_fan_speed >= 0 ? m_current_fan_speed : m_fan_speed,
+                                                             part_cooling_fan_min_pwm);
+                if (! fans.empty()) {
+                    if (! new_gcode.empty() && new_gcode.back() != '\n')
+                        new_gcode += '\n';
+                    new_gcode += fans;
+                }
+            }
         } else if (line->type & CoolingLine::TYPE_OVERHANG_FAN_START) {
             pre_started = false;
             if (overhang_fan_control && !fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START]) {

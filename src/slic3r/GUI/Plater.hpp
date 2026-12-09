@@ -256,6 +256,9 @@ public:
     std::vector<unsigned int> get_ui_ordered_filament_ids() const;
     // BBS
     void on_bed_type_change(BedType bed_type);
+    // EdgeSlicer print modes: the Print mode row under the printer follows the printer and the project (shown only
+    // for a printer with print_mode_support).
+    void update_print_mode_panel();
     void load_ams_list(std::string const & device, MachineObject* obj);
     // Static: reads only the printer, so the unit tests can build it with no window.
     static std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
@@ -779,6 +782,9 @@ public:
     void on_bed_type_change(BedType bed_type);
     bool update_filament_colors_in_full_config();
     void on_config_change(const DynamicPrintConfig &config);
+    // EdgeSlicer print modes: the sidebar's Print mode row wrote print_mode / print_mode_tool into the project config.
+    // The plate (Copy / Mirror exclusion area), the plates' slice results and the project's dirty state follow.
+    void on_print_mode_changed();
     // Owner hand test 2026-12-03 (mixed H2D 0.8 + 0.2): replace a Plate or tool process made for another nozzle size
     // (PresetBundle::replace_incompatible_plate_process, prune_nozzle_processes) and show one notification per replacement.
     // Called on project load, nozzle size changes and printer switches. The Tabs reload afterwards (CallAfter).

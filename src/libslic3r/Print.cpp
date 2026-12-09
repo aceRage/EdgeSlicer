@@ -868,6 +868,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "initial_layer_fan_speed",
         "fan_kickstart",
         "part_cooling_fan_min_pwm",
+        "tool_part_fan_name",
         "fan_speedup_overhangs",
         "fan_speedup_time",
         "filament_colour",
@@ -1397,6 +1398,9 @@ bool Print::is_step_done(PrintObjectStep step) const
 // returns 0-based indices of used extruders
 std::vector<unsigned int> Print::object_extruders() const
 {
+    // EdgeSlicer print modes: Single / Copy / Mirror print every object with one filament.
+    if (m_print_mode.forced())
+        return { unsigned(m_print_mode.filament) };
     std::vector<unsigned int> extruders;
     extruders.reserve(m_print_regions.size() * m_objects.size() * 3);
 
@@ -1510,7 +1514,7 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
 {
     const size_t num_physical  = m_config.filament_diameter.size();
     const size_t num_filaments = m_mixed_filament_mgr.total_filaments(num_physical);
-    if (num_physical < 2 || config.paint_depth_mode.value != pdmUnlimited ||
+    if (m_print_mode.forced() || num_physical < 2 || config.paint_depth_mode.value != pdmUnlimited ||
         ! std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
             return !volume->is_model_part() || volume->is_mm_painted_everywhere();
         }))
@@ -1535,6 +1539,12 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
 // returns 0-based indices of used extruders
 std::vector<unsigned int> Print::support_material_extruders() const
 {
+    // EdgeSlicer print modes: the supports print with the one forced filament too.
+    if (m_print_mode.forced()) {
+        const bool any_support = std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+            return object->has_support_material() || object->has_support_addons(); });
+        return any_support ? std::vector<unsigned int>{ unsigned(m_print_mode.filament) } : std::vector<unsigned int>{};
+    }
     std::vector<unsigned int> extruders;
     bool support_uses_current_extruder = false;
     // Bound by physical + mixed virtual count so a mixed support filament is not
@@ -1596,6 +1606,9 @@ bool Print::append_support_extruders(const PrintObjectConfig &config, unsigned i
 // returns 0-based indices of used extruders
 std::vector<unsigned int> Print::extruders(bool conside_custom_gcode, bool include_brim_filaments) const
 {
+    // EdgeSlicer print modes: Single / Copy / Mirror use one filament: no tool change, brim filament or tower filament.
+    if (m_print_mode.forced())
+        return { unsigned(m_print_mode.filament) };
     std::vector<unsigned int> extruders = this->object_extruders();
     append(extruders, this->support_material_extruders());
     // Orca #17655: a chosen brim filament prints the brim even when nothing else on the plate uses it.
@@ -3311,6 +3324,9 @@ static std::vector<unsigned int> used_mixed_filament_ids(const Print &print)
     const size_t                num_physical = print.config().filament_diameter.size();
     const MixedFilamentManager &mgr          = print.mixed_filament_manager();
     std::vector<unsigned int>   ids;
+    // EdgeSlicer print modes: Single / Copy / Mirror print one physical filament; paint and assignments are ignored.
+    if (print.print_mode().forced())
+        return ids;
     auto add = [&](int id) {
         if (id > 0 && mgr.is_mixed(unsigned(id), num_physical))
             ids.push_back(unsigned(id));
@@ -3460,6 +3476,20 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    // EdgeSlicer print modes: Single prints with the filament of its tool's slot, which the project must have.
+    if (m_print_mode.mode == pmSingle && size_t(m_print_mode.filament) >= m_config.filament_diameter.size())
+        return { Slic3r::format(_u8L("Single mode prints with tool %1%, but the project has no filament for that slot. "
+                                     "Add filaments up to slot %2% or pick another tool."),
+                                m_print_mode.tool, m_print_mode.tool + 1),
+                 nullptr, "print_mode_tool" };
+    // Copy / Mirror: the right nozzle's part fan follows the left one through a Klipper SET_FAN_SPEED line, which needs
+    // the tool's fan name. Without it the copying nozzle prints with no part cooling.
+    if (m_print_mode.copy_or_mirror() && print_mode_repeat_fan_name(m_print_mode, m_config).empty())
+        warn(Slic3r::format(_u8L("%1% mode: the part fan of tool %2% will not run. Its fan is switched with a Klipper "
+                                 "SET_FAN_SPEED command, which needs the Klipper G-code flavor and a part fan name for that tool."),
+                            m_print_mode.mode == pmCopy ? _u8L("Copy") : _u8L("Mirror"), m_print_mode.tool),
+             "tool_part_fan_name");
 
     // Orca #17655: the brim filament is a physical tool. The GUI lists only physical filaments for the option;
     // this guards loaded projects and the CLI against a mixed (virtual) slot.
