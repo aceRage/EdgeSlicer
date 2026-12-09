@@ -375,6 +375,66 @@ TEST_CASE("A parent that already fits still offers candidates, minus the parent 
         CHECK(c->name != U1_DETAIL);
 }
 
+namespace {
+struct TestPrinters : public PresetCollection
+{
+    TestPrinters() : PresetCollection(Preset::TYPE_PRINTER, Preset::printer_options(), static_cast<const PrintRegionConfig &>(FullPrintConfig::defaults())) {}
+};
+
+void add_printer(PresetCollection &printers, const std::string &name, const std::string &inherits, bool system)
+{
+    DynamicPrintConfig config = printers.default_preset().config;
+    if (!inherits.empty())
+        config.option<ConfigOptionString>("inherits", true)->value = inherits;
+    printers.load_preset("", name, config, false);
+    Preset *preset    = printers.find_preset(name, false, true);
+    preset->is_system = system;
+    preset->is_visible = true;
+}
+} // namespace
+
+TEST_CASE("A user printer made from a system printer resolves to it for re-parenting and binding", "[Preset][PresetRebind]")
+{
+    const std::string copy_name = U1 + " - Copy";
+    const std::string copy2_name = U1 + " - Copy - Copy";
+    TestPrinters      printers;
+    add_printer(printers, U1, "", true);
+    add_printer(printers, X1C, "", true);
+    add_printer(printers, copy_name, U1, false);
+    add_printer(printers, copy2_name, copy_name, false);
+
+    ScopedTemporaryDir temp;
+    write_owner_presets(temp.root);
+    auto prints = make_prints(temp.root);
+    const Preset *p12 = prints->find_preset(POKE_12, false);
+    REQUIRE(p12 != nullptr);
+
+    for (const std::string &name : { copy_name, copy2_name }) {
+        INFO("printer " << name);
+        printers.select_preset_by_name(name, true);
+        // "Use for every printer" unticked binds to the system base, never the "- Copy".
+        CHECK(printers.get_selected_preset_base().name == U1);
+        const PresetWithVendorProfile printer = printers.get_edited_preset_with_vendor_profile();
+        // The X1C parent is a misfit and the U1 processes are offered, as on the system printer itself.
+        CHECK(prints->parent_misfits_printer(*p12, printer));
+        const auto candidates = prints->reparent_candidates(*p12, printer);
+        REQUIRE(candidates.size() == 4);
+        CHECK(candidates[0]->name == U1_FINE);
+        // A user process that fits every printer is listed for the copy too.
+        CHECK(is_compatible_with_printer(prints->get_preset_with_vendor_profile(*p12), printer));
+    }
+
+    // Saved with the box unticked from the copy: bound to the system printer's name.
+    printers.select_preset_by_name(copy_name, true);
+    prints->select_preset_by_name(POKE_12, true);
+    prints->save_current_preset(POKE_12, false, false, nullptr, nullptr, ProjectPresetPrinters::ThisPrinter,
+                               printers.get_selected_preset_base().name, U1_FINE);
+    CHECK(list_of(*prints, POKE_12) == std::vector<std::string>{ U1 });
+    CHECK(prints->find_preset(POKE_12, false)->inherits() == U1_FINE);
+    CHECK(is_compatible_with_printer(prints->get_preset_with_vendor_profile(*prints->find_preset(POKE_12, false)),
+                                     printers.get_edited_preset_with_vendor_profile()));
+}
+
 TEST_CASE("Re-parenting a preset that followed its parent's printers follows the new parent's", "[Preset][PresetRebind]")
 {
     ScopedTemporaryDir temp;
