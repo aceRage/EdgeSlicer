@@ -893,7 +893,10 @@ def check_sendpath(copy, client, report):
     result["dialogs_left"] = client.call("app_state")["dialogs"]
     result["main_process_outbound"] = [item for item in copy.outbound_seen() if item["main"]]
     result["upload_refused"] = any("upload to a print host" in l or "send to a printer" in l for l in result["refusals"])
+    # No process of the copy, the web view's helpers included, may have tried the printer's address.
+    result["host_contacted_by"] = [item["image"] for item in copy.outbound_seen() if item["address"] == SEND_HOST]
     result["ok"] = (result["upload_refused"] and not result["dialogs_left"] and not result["main_process_outbound"] and
+                    not result["host_contacted_by"] and
                     result["after_upload"]["refused_after"] > refused_before)
     return bool(result["ok"])
 
