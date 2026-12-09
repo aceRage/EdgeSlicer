@@ -1,4 +1,5 @@
 #include "BambuConnect.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -35,7 +36,7 @@ bool is_uri_component_unreserved(unsigned char c)
 
 std::string to_lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -215,7 +216,7 @@ Installed detect_linux(bool query_ran, const std::string &xdg_mime_output)
     if (!query_ran)
         return Installed::Unknown;
     std::string out = xdg_mime_output;
-    out.erase(std::remove_if(out.begin(), out.end(), [](unsigned char c) { return std::isspace(c) != 0; }), out.end());
+    out.erase(std::remove_if(out.begin(), out.end(), [](unsigned char c) { return Slic3r::is_ascii_space(c) != 0; }), out.end());
     return out.empty() ? Installed::No : Installed::Yes;
 }
 

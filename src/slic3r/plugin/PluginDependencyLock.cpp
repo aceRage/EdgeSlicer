@@ -236,7 +236,7 @@ std::string normalized_requirement_name(const std::string& requirement)
     for (; i < requirement.size(); ++i) {
         const char c = requirement[i];
         if (Slic3r::is_ascii_alnum(static_cast<unsigned char>(c))) {
-            name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            name += static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
             last_sep = false;
         } else if (c == '-' || c == '_' || c == '.') {
             if (name.empty())

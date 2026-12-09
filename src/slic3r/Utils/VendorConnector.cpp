@@ -23,7 +23,7 @@ using json = nlohmann::json;
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -303,7 +303,7 @@ Spec spec_from_json(const json& j)
         throw std::runtime_error("A connector is a JSON object.");
     Spec s;
     s.id = text_of(j, "id", 64);
-    if (!s.id.empty() && !std::all_of(s.id.begin(), s.id.end(), [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-'; }))
+    if (!s.id.empty() && !std::all_of(s.id.begin(), s.id.end(), [](unsigned char c) { return Slic3r::is_ascii_lower(c) || std::isdigit(c) || c == '-'; }))
         throw std::runtime_error("\"id\" may only have a-z, 0-9 and -.");
     s.name = text_of(j, "name", 80);
     if (s.name.empty())
@@ -409,7 +409,7 @@ Spec spec_from_json(const json& j)
         if (!dl["method"].is_string())
             throw std::runtime_error("The download method must be GET or POST.");
         std::string method = trim(dl["method"].get<std::string>());
-        std::transform(method.begin(), method.end(), method.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+        std::transform(method.begin(), method.end(), method.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
         if (!method.empty() && method != "GET" && method != "POST")
             throw std::runtime_error("The download method must be GET or POST.");
         s.download_method = method.empty() ? std::string("GET") : method;
@@ -523,7 +523,7 @@ std::string make_id(const std::string& name, uint32_t random)
     std::string id;
     for (unsigned char c : name) {
         if (Slic3r::is_ascii_alnum(c))
-            id += char(std::tolower(c));
+            id += char(Slic3r::ascii_tolower(c));
         else if (!id.empty() && id.back() != '-')
             id += '-';
         if (id.size() >= 24)
@@ -1251,7 +1251,7 @@ EndpointResult call_download_endpoint(const Spec& spec, const Secrets& secrets, 
             else if (media.empty() || media == "text/plain") { // no say from the server: look at the first character
                 char first = 0;
                 for (size_t i = 0; i < size && first == 0; ++i)
-                    if (!std::isspace((unsigned char) data[i]))
+                    if (!Slic3r::is_ascii_space((unsigned char) data[i]))
                         first = data[i];
                 st.mode = first == '{' || first == '[' || first == 0 ? AsJson : first == '<' ? AsPage : AsFile;
             } else

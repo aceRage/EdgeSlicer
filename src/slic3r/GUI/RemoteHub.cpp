@@ -346,7 +346,7 @@ static std::string timestamp_compact()
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -2481,7 +2481,7 @@ static std::string job_name_stem(const std::string& s)
     while (b < e && (s[b] == ' ' || s[b] == '\t')) ++b;
     while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t')) --e;
     std::string lower = s.substr(b, e - b);
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     for (const char* ext : { ".gcode.3mf", ".3mf", ".gcode" }) {
         const size_t n = std::strlen(ext);
         if (lower.size() > n && lower.compare(lower.size() - n, n, ext) == 0) {

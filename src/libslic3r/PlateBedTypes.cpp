@@ -1,4 +1,5 @@
 #include "PlateBedTypes.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -98,7 +99,7 @@ static std::string normalize_bed_type_name(std::string s)
 {
     boost::trim(s);
     for (char &c : s)
-        c = (c == ' ' || c == '-') ? '_' : char(std::tolower(static_cast<unsigned char>(c)));
+        c = (c == ' ' || c == '-') ? '_' : char(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s;
 }
 

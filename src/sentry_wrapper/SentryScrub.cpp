@@ -21,7 +21,7 @@ bool is_word_char(char c) { return Slic3r::is_ascii_alnum(static_cast<unsigned c
 std::string to_lower(std::string s)
 {
     for (char& c : s)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        c = static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s;
 }
 
@@ -199,7 +199,7 @@ std::string scrub_key_values(const std::string& s)
             v_end = v_begin;
             while (v_end < s.size()) {
                 const char c = s[v_end];
-                if (std::isspace(static_cast<unsigned char>(c)) || c == '"' || c == '\'' || c == ',' || c == ';' ||
+                if (Slic3r::is_ascii_space(static_cast<unsigned char>(c)) || c == '"' || c == '\'' || c == ',' || c == ';' ||
                     c == '&' || c == '}' || c == ']' || c == ')' || c == '<' || c == '>' || c == '\\')
                     break;
                 ++v_end;

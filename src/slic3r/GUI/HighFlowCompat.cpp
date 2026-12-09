@@ -26,7 +26,7 @@ std::string normalize(const std::string &value)
     bool previous_space = false;
     for (const char ch : normalized)
     {
-        const bool is_space = std::isspace(static_cast<unsigned char>(ch)) != 0;
+        const bool is_space = Slic3r::is_ascii_space(static_cast<unsigned char>(ch)) != 0;
         if (is_space && previous_space)
             continue;
 

@@ -1,4 +1,5 @@
 #include "PrintHostDeviceStatus.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "CrealityPrint.hpp"
 #include "CrealityPrintModel.hpp"
@@ -1485,7 +1486,7 @@ bool qidi_box_capable_model(const std::string& printer_model)
     std::string m;
     for (char c : printer_model)
         if (c != ' ' && c != '-' && c != '_')
-            m += (char) std::tolower((unsigned char) c);
+            m += (char) Slic3r::ascii_tolower((unsigned char) c);
     if (m.find("qidi") == std::string::npos)
         return false;
     for (const char* family : { "q2", "max4", "plus4", "plus5" })

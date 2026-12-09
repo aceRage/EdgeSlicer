@@ -35,7 +35,7 @@ namespace {
 
 std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -49,9 +49,9 @@ bool starts_with(const std::string &s, const std::string &prefix) { return s.com
 std::string trim(const std::string &s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b]))
+    while (b < e && Slic3r::is_ascii_space((unsigned char) s[b]))
         ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1]))
+    while (e > b && Slic3r::is_ascii_space((unsigned char) s[e - 1]))
         --e;
     return s.substr(b, e - b);
 }
@@ -650,7 +650,7 @@ std::string strip_comment(const std::string &line)
                 quote = 0;
         } else if (c == '\'' || c == '"') {
             quote = c;
-        } else if (c == '#' && (i == 0 || std::isspace((unsigned char) line[i - 1]))) {
+        } else if (c == '#' && (i == 0 || Slic3r::is_ascii_space((unsigned char) line[i - 1]))) {
             return line.substr(0, i);
         }
     }
@@ -738,7 +738,7 @@ std::vector<FundingLink> parse_funding_yml(const std::string &text)
         pos              = eol == std::string::npos ? text.size() : eol + 1;
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
-        if (line.empty() || std::isspace((unsigned char) line[0]))
+        if (line.empty() || Slic3r::is_ascii_space((unsigned char) line[0]))
             continue; // only top-level keys
         line = strip_comment(line);
         const size_t colon = line.find(':');
@@ -862,7 +862,7 @@ std::string normalize_colour(const char *c)
         if (!std::isxdigit((unsigned char) s[i]))
             return std::string();
     s = s.substr(0, 7);
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return char(Slic3r::ascii_toupper(ch)); });
     return s;
 }
 
@@ -1119,7 +1119,7 @@ CustomUrl normalize_custom_url(const std::string &input)
         return r;
     }
     for (unsigned char c : s)
-        if (c < 0x20 || c == 0x7F || std::isspace(c)) {
+        if (c < 0x20 || c == 0x7F || Slic3r::is_ascii_space(c)) {
             r.error = "the address contains spaces or control characters";
             return r;
         }
@@ -1399,7 +1399,7 @@ bool write_colour_3mf(const fs::path &file, const std::vector<ColouredMesh> &bod
          "  <basematerials id=\"1\">\n";
     for (const ColouredMesh &b : bodies) {
         std::string c = is_hex_colour(b.colour) ? b.colour : std::string("#808080");
-        std::transform(c.begin(), c.end(), c.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+        std::transform(c.begin(), c.end(), c.begin(), [](unsigned char ch) { return char(Slic3r::ascii_toupper(ch)); });
         m << "   <base name=\"" << xml_attr(b.name) << "\" displaycolor=\"" << c << "FF\"/>\n";
     }
     m << "  </basematerials>\n";

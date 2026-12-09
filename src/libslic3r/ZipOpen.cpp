@@ -25,7 +25,7 @@ namespace {
 std::string ascii_lower(std::string s)
 {
     for (char& c : s)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        c = static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s;
 }
 
@@ -47,7 +47,7 @@ bool iequals(const std::string& a, const std::string& b) { return ascii_lower(a)
 
 void trim_inplace(std::string& s)
 {
-    const auto not_space = [](unsigned char c) { return !std::isspace(c); };
+    const auto not_space = [](unsigned char c) { return !Slic3r::is_ascii_space(c); };
     s.erase(s.begin(), std::find_if(s.begin(), s.end(), not_space));
     s.erase(std::find_if(s.rbegin(), s.rend(), not_space).base(), s.end());
 }
@@ -230,7 +230,7 @@ bool split_keyword(std::string line, std::string& keyword, std::string& rest)
     if (line.empty())
         return false;
     size_t sp = 0;
-    while (sp < line.size() && !std::isspace(static_cast<unsigned char>(line[sp])))
+    while (sp < line.size() && !Slic3r::is_ascii_space(static_cast<unsigned char>(line[sp])))
         ++sp;
     keyword = ascii_lower(line.substr(0, sp));
     rest    = line.substr(sp);
@@ -249,7 +249,7 @@ std::vector<std::string> split_tokens(const std::string& text)
     std::vector<std::string> out;
     size_t                   i = 0;
     while (i < text.size()) {
-        while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i])))
+        while (i < text.size() && Slic3r::is_ascii_space(static_cast<unsigned char>(text[i])))
             ++i;
         if (i >= text.size())
             break;
@@ -259,7 +259,7 @@ std::vector<std::string> split_tokens(const std::string& text)
             i = close == std::string::npos ? text.size() : close + 1;
         } else {
             size_t end = i;
-            while (end < text.size() && !std::isspace(static_cast<unsigned char>(text[end])))
+            while (end < text.size() && !Slic3r::is_ascii_space(static_cast<unsigned char>(text[end])))
                 ++end;
             out.push_back(text.substr(i, end - i));
             i = end;

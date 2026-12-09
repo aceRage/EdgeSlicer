@@ -1,4 +1,5 @@
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/AsciiCtype.hpp"
 #include "DeviceManager.hpp"
 #include "AccountStatus.hpp"
 #include "FilamentCommands.hpp"
@@ -6642,7 +6643,7 @@ void MachineObject::parse_new_info(json print)
                     nozzle_obj.nozzle_flow = BambuFlowSupport::nozzle_flow_from_device_code(type[1]);
 
                 if (type.length() >= 2) {
-                    switch ((char) std::toupper((unsigned char) type[1])) {
+                    switch ((char) Slic3r::ascii_toupper((unsigned char) type[1])) {
                     case 'H': nozzle_obj.volume_exact = NozzleVolumeType::nvtHighFlow; break;
                     case 'U': nozzle_obj.volume_exact = NozzleVolumeType::nvtTPUHighFlow; break;
                     case 'T': nozzle_obj.volume_exact = NozzleVolumeType::nvtTPU285; break; // BBS 2.9.1 T_FLOW

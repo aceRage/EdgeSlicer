@@ -1,4 +1,5 @@
 #include "BambuDualNozzleSync.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "BambuExtruderMap.hpp"
 #include "LocalesUtils.hpp"
 
@@ -20,8 +21,8 @@ std::string norm_color(const std::string &in)
 {
     std::string s;
     for (char c : in)
-        if (c != '#' && !std::isspace((unsigned char) c))
-            s.push_back((char) std::toupper((unsigned char) c));
+        if (c != '#' && !Slic3r::is_ascii_space((unsigned char) c))
+            s.push_back((char) Slic3r::ascii_toupper((unsigned char) c));
     if (s.size() < 6)
         return "";
     s.resize(6);
@@ -44,7 +45,7 @@ bool rgb_of(const std::string &in, int &r, int &g, int &b)
 
 std::string upper(std::string s)
 {
-    for (char &c : s) c = (char) std::toupper((unsigned char) c);
+    for (char &c : s) c = (char) Slic3r::ascii_toupper((unsigned char) c);
     return s;
 }
 

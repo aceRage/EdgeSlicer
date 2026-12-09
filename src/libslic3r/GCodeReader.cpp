@@ -1,4 +1,5 @@
 #include "GCodeReader.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/log/trivial.hpp>
@@ -218,7 +219,7 @@ bool GCodeReader::parse_file_internal(const std::string &filename, ParseLineCall
 
             const char* begin_new = begin;
             begin_new = skip_whitespaces(begin_new);
-            if (std::toupper(*begin_new) == 'N')
+            if (Slic3r::ascii_toupper(*begin_new) == 'N')
                 begin_new = skip_word(begin_new);
             begin_new = skip_whitespaces(begin_new);
             this->parse_line(begin_new, end, gline, parse_line_callback);

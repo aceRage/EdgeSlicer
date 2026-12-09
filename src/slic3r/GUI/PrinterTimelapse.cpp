@@ -25,7 +25,7 @@ namespace {
 
 std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -50,8 +50,8 @@ bool is_picture_name(const std::string& name)
 std::string trim(const std::string& s)
 {
     size_t a = 0, b = s.size();
-    while (a < b && std::isspace((unsigned char) s[a])) ++a;
-    while (b > a && std::isspace((unsigned char) s[b - 1])) --b;
+    while (a < b && Slic3r::is_ascii_space((unsigned char) s[a])) ++a;
+    while (b > a && Slic3r::is_ascii_space((unsigned char) s[b - 1])) --b;
     return s.substr(a, b - a);
 }
 
