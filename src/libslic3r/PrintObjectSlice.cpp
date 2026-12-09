@@ -2896,6 +2896,20 @@ static void export_local_z_plan_debug(const PrintObject &print_object, coordf_t 
     }
 }
 
+// "Filament for Features" with a mixed row on the walls only (wall_filament on a mixed row, the solid infill on
+// another filament): the row prints the walls on whole layers (LayerTools::wall_filament resolves it per layer), and
+// the region is not a mixed region for the whole-object Local-Z plan, whose passes would take the region's infill
+// along. A region whose walls and solid infill share the row (a part or object on the row, or paint) is planned as
+// before, and so is a row the walls list never offers (pointillism, image rows, colour stops).
+static bool region_walls_only_on_mixed_row(const PrintRegionConfig &config, const MixedFilamentManager &mixed_mgr, size_t num_physical)
+{
+    const int wall = config.wall_filament.value;
+    if (wall <= 0 || config.solid_infill_filament.value == wall)
+        return false;
+    const MixedFilament *mf = mixed_mgr.mixed_filament_from_id(unsigned(wall), num_physical);
+    return mf != nullptr && mixed_row_is_wall_feature_filament(*mf);
+}
+
 static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by_mixed_wall(const PrintObject &print_object)
 {
     std::vector<std::vector<ExPolygons>> segmentation;
@@ -2926,6 +2940,8 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
             if (!mixed_mgr.is_mixed(filament_id, num_physical))
                 continue;
             if (filament_id >= segmentation[layer_id].size())
+                continue;
+            if (region_walls_only_on_mixed_row(layerm->region().config(), mixed_mgr, num_physical))
                 continue;
 
             ExPolygons state_masks = to_expolygons(layerm->slices.surfaces);

@@ -5014,12 +5014,19 @@ DynamicPrintConfig PresetBundle::full_fff_config(const std::vector<int> *filamen
         if (auto *opt = dynamic_cast<ConfigOptionInt*>(out.option(key, false)); opt != nullptr && (opt->value < 0 || opt->value > int(num_filaments)))
             opt->value = 0;
 
+    // Mixed filaments in "Filament for Features" (phase 1): the walls and the outer wall may name a mixed row (ids
+    // after the physical filaments); the slicer resolves it to a physical filament per layer. A row that is gone
+    // falls back as a missing filament does (walls: filament 1; outer wall: 0, follow the walls).
+    const int num_wall_filaments = int(this->mixed_filaments.total_filaments(num_filaments));
+    if (auto *opt = dynamic_cast<ConfigOptionInt*>(out.option("outer_wall_filament", false)); opt != nullptr && (opt->value < 0 || opt->value > num_wall_filaments))
+        opt->value = 0;
     static const char* keys_1based[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament"};
     for (size_t i = 0; i < sizeof(keys_1based) / sizeof(keys_1based[0]); ++ i) {
         std::string key = std::string(keys_1based[i]);
         auto *opt = dynamic_cast<ConfigOptionInt*>(out.option(key, false));
         assert(opt != nullptr);
-        if(opt->value < 1 || opt->value > int(num_filaments))
+        const int bound = i == 0 ? num_wall_filaments : int(num_filaments);
+        if(opt->value < 1 || opt->value > bound)
             opt->value = 1;
     }
     out.option<ConfigOptionString >("print_settings_id",    true)->value  = this->plate_print_preset_name();

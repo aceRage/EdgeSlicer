@@ -822,6 +822,18 @@ inline bool is_simple_gradient(const MixedFilament& mf)
         && count_ids(mf.gradient_component_ids) < 3;
 }
 
+// Mixed filaments in "Filament for Features" (phase 1: Walls / Outer wall). A row offered there prints one physical
+// filament per whole layer (ratio / cycle / pattern rows alternate as on a part, a two-colour Z gradient follows its
+// ramp by height), so it can print the walls of a region whose infill stays on another filament. Left out: rows
+// that split a layer in XY (pointillism, image rows; they need a painted mask), colour-stop gradients (they print
+// only through the Local-Z Ratio plan) and deleted or disabled rows.
+inline bool mixed_row_is_wall_feature_filament(const MixedFilament &mf)
+{
+    return mf.enabled && !mf.deleted && !mf.has_gradient_stops() &&
+           mf.distribution_mode != int(MixedFilament::SameLayerPointillisme) &&
+           mf.distribution_mode != int(MixedFilament::ImageWeighted);
+}
+
 } // namespace Slic3r
 
 #endif /* slic3r_MixedFilament_hpp_ */
