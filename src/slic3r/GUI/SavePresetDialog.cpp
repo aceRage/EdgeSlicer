@@ -10,6 +10,7 @@
 #include <wx/stattext.h>
 #include <wx/wupdlock.h>
 #include <wx/checkbox.h>
+#include <wx/choice.h>
 
 #include "libslic3r/PresetBundle.hpp"
 
@@ -115,14 +116,72 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
 
     // Ultra: a project preset normally lists only for the printers its parent profile covers, and a
     // printer switch replaces it. Ticked, it is listed for every printer and stays selected.
+    // Edge: offered for user presets too (it used to be greyed and unticked for them, being enabled only
+    // with "Preset Inside Project"). It opens with the preset's real state; for a user preset only a change
+    // counts: ticked lists it for every printer, unticked lists it for the current printer alone.
     if (m_type == Preset::TYPE_PRINT || m_type == Preset::TYPE_FILAMENT) {
         m_every_printer = new wxCheckBox(m_parent, wxID_ANY, _L("Use for every printer"));
-        m_every_printer->SetToolTip(_L("Only for a preset inside the project: list it for every printer, and keep it "
-                                       "selected when you switch printers. Otherwise it is offered only for the printers "
-                                       "its parent preset is made for."));
-        const Preset &edited = m_presets->get_edited_preset();
-        m_every_printer->SetValue(edited.is_project_embedded && Preset::fits_every_printer(edited.config));
+        m_every_printer->SetToolTip(_L("Ticked, the preset is listed for every printer (and a preset inside the project stays "
+                                       "selected when you switch printers). Unticking it lists a user preset for the current "
+                                       "printer only; a preset inside the project goes back to the printers its parent preset "
+                                       "is made for."));
+        const Preset &edited    = m_presets->get_edited_preset();
+        // A user copy of a system filament is pinned to the current printer on save (Orca), so it opens unticked.
+        m_every_printer_initial = Preset::fits_every_printer(edited.config) && !(edited.is_system && m_type == Preset::TYPE_FILAMENT);
+        m_every_printer->SetValue(m_every_printer_initial);
         sizer->Add(m_every_printer, 0, wxEXPAND | wxTOP | wxLEFT, BORDER_W);
+    }
+
+    // Edge: a process preset whose system parent is not made for the current printer carries that printer's
+    // values for every setting it does not change. Offer a system process that fits the current printer as
+    // the new parent (nearest layer height first); the preset keeps every value it has now.
+    if (m_type == Preset::TYPE_PRINT) {
+        PresetBundle                 *bundle  = wxGetApp().preset_bundle;
+        const Preset                 &edited  = m_presets->get_edited_preset();
+        const PresetWithVendorProfile printer = bundle->printers.get_edited_preset_with_vendor_profile();
+        const Preset                 *parent  = m_presets->get_preset_parent(edited);
+        if (parent != nullptr && m_presets->parent_misfits_printer(edited, printer)) {
+            for (const Preset *candidate : m_presets->reparent_candidates(edited, printer))
+                m_reparent_names.push_back(candidate->name);
+        }
+        if (!m_reparent_names.empty()) {
+            auto *parent_text = new wxStaticText(m_parent, wxID_ANY,
+                                                 format_wxstr(_L("Parent: %1% (not made for this printer)"), parent->name));
+            parent_text->SetFont(::Label::Body_12);
+            sizer->Add(parent_text, 0, wxEXPAND | wxTOP | wxLEFT, BORDER_W);
+
+            wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+            m_reparent      = new wxCheckBox(m_parent, wxID_ANY, _L("Change parent to"));
+            const wxString tip = _L("The preset keeps every value it has now, so it slices the same on this printer. "
+                                    "Values it took from the old parent that differ from the new one are kept as its own.");
+            m_reparent->SetToolTip(tip);
+            m_reparent_choice = new wxChoice(m_parent, wxID_ANY);
+            for (const std::string &name : m_reparent_names)
+                m_reparent_choice->Append(from_u8(name));
+            m_reparent_choice->SetSelection(0);
+            m_reparent_choice->SetToolTip(tip);
+            m_reparent_choice->Enable(false);
+            m_reparent->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &e) {
+                m_reparent_choice->Enable(m_reparent->GetValue());
+                e.Skip();
+            });
+            row->Add(m_reparent, 0, wxALIGN_CENTER_VERTICAL);
+            row->Add(m_reparent_choice, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, m_parent->FromDIP(5));
+            sizer->Add(row, 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, BORDER_W);
+        } else if (parent != nullptr && !parent->is_system) {
+            // A preset built on another user preset takes its values from that preset: re-parent that one.
+            const Preset *base = m_presets->get_preset_base(edited);
+            if (base != nullptr && base != &edited && base->is_system &&
+                !is_compatible_with_printer(m_presets->get_preset_with_vendor_profile(*base), printer)) {
+                auto *hint = new wxStaticText(m_parent, wxID_ANY,
+                                              format_wxstr(_L("Its values come from \"%1%\", which is based on \"%2%\" (not made for this "
+                                                              "printer). Change the parent of \"%1%\" to move both to this printer."),
+                                                           parent->name, base->name));
+                hint->SetFont(::Label::Body_12);
+                hint->Wrap(m_parent->FromDIP(360));
+                sizer->Add(hint, 0, wxEXPAND | wxTOP | wxLEFT, BORDER_W);
+            }
+        }
     }
 
     // Developer mode (a flag on top of the settings view since 2026-11-25; it used to be the comDevelop level).
@@ -187,8 +246,6 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
 
     m_radio_group->Bind(wxEVT_COMMAND_RADIOBOX_SELECTED, [this](wxCommandEvent &e) {
         m_save_to_project = m_radio_group->GetSelection() == 1;
-        if (m_every_printer)
-            m_every_printer->Enable(m_save_to_project);
     });
 
     bool is_project_embedded = m_presets->get_edited_preset().is_project_embedded;
@@ -253,8 +310,7 @@ void SavePresetDialog::Item::update()
         m_radio_group->Enable();
         m_radio_group->SetSelection(m_save_to_project ? 1 : 0);
     }
-    if (m_every_printer)
-        m_every_printer->Enable(m_save_to_project);
+    // Edge: "Use for every printer" stays enabled for user presets too (see the constructor).
 
     m_valid_label->SetLabel(info_line);
     m_valid_label->Show(!info_line.IsEmpty());
@@ -388,9 +444,32 @@ bool SavePresetDialog::get_save_to_project_selection(Preset::Type type)
 
 ProjectPresetPrinters SavePresetDialog::Item::project_printers() const
 {
-    if (!m_save_to_project || m_every_printer == nullptr)
+    if (m_every_printer == nullptr)
         return ProjectPresetPrinters::Keep;
-    return m_every_printer->GetValue() ? ProjectPresetPrinters::EveryPrinter : ProjectPresetPrinters::FollowParent;
+    const bool every = m_every_printer->GetValue();
+    if (m_save_to_project)
+        return every ? ProjectPresetPrinters::EveryPrinter : ProjectPresetPrinters::FollowParent;
+    // Edge: a user preset changes its printers only when the tick was changed: a preset listed for its parent's
+    // printers (or a list of its own) keeps that list when saved with the box left unticked, and a save without
+    // the dialog shown (just-edit, input from elsewhere) changes nothing.
+    if (every == m_every_printer_initial)
+        return ProjectPresetPrinters::Keep;
+    return every ? ProjectPresetPrinters::EveryPrinter : ProjectPresetPrinters::ThisPrinter;
+}
+
+std::string SavePresetDialog::Item::new_parent() const
+{
+    if (m_reparent == nullptr || !m_reparent->GetValue() || m_reparent_choice == nullptr)
+        return std::string();
+    const int sel = m_reparent_choice->GetSelection();
+    return sel >= 0 && size_t(sel) < m_reparent_names.size() ? m_reparent_names[size_t(sel)] : std::string();
+}
+
+std::string SavePresetDialog::get_new_parent(Preset::Type type)
+{
+    for (const Item *item : m_items)
+        if (item->type() == type) return item->new_parent();
+    return std::string();
 }
 
 ProjectPresetPrinters SavePresetDialog::get_project_printers_selection(Preset::Type type)
