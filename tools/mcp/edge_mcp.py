@@ -1307,7 +1307,8 @@ def check_commands(copy, client, report, out, with_printer=False):
     client.call("app_wait", {"for": "idle", "timeout_s": 40})
     time.sleep(3.0)
     preview, png_preview = shoot("preview")
-    result["preview_difference"] = picture_difference(png_prepare, png_preview)
+    # Against the Prepare picture from before the slice: the app may show the Preview by itself once a slice ends.
+    result["preview_difference"] = picture_difference(png_selected, png_preview)
     need("preview_drawn", preview["stats"]["colours"] >= 40)
     need("preview_differs_from_prepare", result["preview_difference"] >= 0.03)
     need("preview_kept_the_slice", client.call("plate_list")["plates"][0]["sliced"] is True)
