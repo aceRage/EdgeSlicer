@@ -25,6 +25,18 @@ The launcher is Windows only. The client (``McpClient``) is plain HTTP and works
     python edge_mcp.py run --exe C:/Dev/EdgeSlicerTest/<name>/EdgeSlicer.exe --datadir C:/Dev/EdgeSlicerTest/<name>_dd \\
         --out <folder> [--check outbound] [--check dialog --dialog-post "/api/...|form body"] [--shot]
     python edge_mcp.py screenshot --datadir <the running copy's scratch folder> --file shot.png [--target canvas]
+
+A session, to drive a copy step by step. ``start`` holds the copy and stays in the foreground (run it in the
+background); the copy ends with it, whatever way it ends. Several copies can run at once, each with its own data
+folder.
+
+    python edge_mcp.py start --exe <exe> --datadir <scratch> --out <folder> [--arg FILE]... [--seed-send-preset] [--port N]
+    python edge_mcp.py call  --datadir <scratch> TOOL ['{"json": "arguments"}'] [--args-file F] [--file shot.png]
+    python edge_mcp.py tools --datadir <scratch> [--brief]
+    python edge_mcp.py stop  --datadir <scratch> [--discard]
+
+``call``, ``tools`` and ``stop`` exit with 0, with 1 when the tool refused (the refusal's code is printed) or the
+copy did not end, with 2 for a wrong command line and with 3 when no copy answers for the data folder.
 """
 
 import argparse
@@ -1736,9 +1748,267 @@ def run(args):
     return 0 if ok else 1
 
 
+# ---- a session: one copy held by `start`, driven by `call`, ended by `stop` --------------------
+
+# Exit codes of call, tools and stop.
+EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_NO_COPY = 0, 1, 2, 3
+
+
+class NoCopy(RuntimeError):
+    """No running copy answers for this data folder."""
+
+
+def session_file(datadir):
+    """What `start` writes next to the copy's own server.json while it holds the copy: its pid, the copy's pid and
+    the --out folder. It holds no token."""
+    return Path(datadir) / "mcp" / "session.json"
+
+
+def connect(datadir, timeout=70):
+    """The client of the copy that runs with `datadir`; raises NoCopy when there is none."""
+    path = Path(datadir) / "mcp" / "server.json"
+    try:
+        client = McpClient.from_datadir(datadir, timeout=timeout)
+    except (OSError, ValueError, KeyError) as err:
+        raise NoCopy("no running copy for %s (%s: %s)" % (datadir, path, type(err).__name__))
+    try:
+        client.initialize()
+    except (OSError, ValueError, McpError) as err:  # URLError is an OSError: nothing listens on the port any more
+        raise NoCopy("the copy of %s does not answer: %s" % (datadir, str(err)[:200]))
+    return client
+
+
+def tool_arguments(text, args_file):
+    """The arguments of `call` as a dict: the JSON given on the command line or the JSON in a file, not both.
+    Raises ValueError with what is wrong."""
+    if text and args_file:
+        raise ValueError("give the arguments as JSON or with --args-file, not both")
+    if args_file:
+        try:
+            text = Path(args_file).read_text(encoding="utf-8-sig")
+        except OSError as err:
+            raise ValueError("--args-file: %s" % err)
+    if not text or not text.strip():
+        return {}
+    try:
+        value = json.loads(text)
+    except ValueError as err:
+        raise ValueError("the arguments are not JSON: %s" % err)
+    if not isinstance(value, dict):
+        raise ValueError('the arguments are a JSON object, like {"plates": "all"}')
+    return value
+
+
+def brief_schema(tool):
+    """One line for a tool: name(argument: type, optional?: type = default)."""
+    schema = tool.get("inputSchema") or {}
+    required = set(schema.get("required") or [])
+    parts = []
+    for name, spec in (schema.get("properties") or {}).items():
+        kind = spec.get("type", "any")
+        if isinstance(kind, list):
+            kind = "|".join(kind)
+        if "enum" in spec:
+            kind = "|".join(json.dumps(v) for v in spec["enum"])
+        text = "%s%s: %s" % (name, "" if name in required else "?", kind)
+        if "default" in spec:
+            text += " = %s" % json.dumps(spec["default"])
+        parts.append(text)
+    return "%s(%s)" % (tool.get("name", "?"), ", ".join(parts))
+
+
+def _emit(value):
+    print(value if isinstance(value, str) else json.dumps(value), flush=True)
+
+
+def _refusal(err):
+    """What a refused call prints: the refusal's code first, then its text."""
+    return {"refused": True, "code": _code(err), "error": str(err)}
+
+
+def command_call(args):
+    arguments = tool_arguments(args.json, args.args_file)
+    # A wait the tool was asked for must not be cut short by this side's own time limit.
+    asked = arguments.get("timeout_s")
+    timeout = max(args.timeout, (asked if isinstance(asked, (int, float)) and not isinstance(asked, bool) else 0) + 30)
+    try:
+        client = connect(args.datadir, timeout)
+        value, images = client.call_with_images(args.tool, arguments)
+    except NoCopy as err:
+        _emit({"refused": False, "code": "no_copy", "error": str(err)})
+        return EXIT_NO_COPY
+    except McpError as err:
+        _emit(_refusal(err))
+        return EXIT_REFUSED
+    except OSError as err:  # the copy ended, or did not answer in time, during the call
+        _emit({"refused": False, "code": "no_reply", "error": str(err)[:300]})
+        return EXIT_NO_COPY
+    if images:
+        if not args.file:
+            note = {"images": len(images), "note": "give --file to save the picture"}
+            value = dict(value, **note) if isinstance(value, dict) else {"result": value, **note}
+        else:
+            target = Path(args.file)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            files = []
+            for index, data in enumerate(images):
+                path = target if index == 0 else target.with_name("%s_%d%s" % (target.stem, index + 1, target.suffix))
+                path.write_bytes(data)
+                files.append(str(path))
+            more = {"file": files[0]} if len(files) == 1 else {"file": files[0], "files": files}
+            value = dict(value, **more) if isinstance(value, dict) else {"result": value, **more}
+    _emit(value)
+    return EXIT_OK
+
+
+def command_tools(args):
+    try:
+        tools = connect(args.datadir).tools()
+    except NoCopy as err:
+        _emit({"refused": False, "code": "no_copy", "error": str(err)})
+        return EXIT_NO_COPY
+    if args.brief:
+        for tool in tools:
+            print(brief_schema(tool))
+    else:
+        print(json.dumps([{"name": t.get("name"), "description": t.get("description", ""), "inputSchema": t.get("inputSchema", {})}
+                          for t in tools], indent=1))
+    return EXIT_OK
+
+
+def copy_gone(client):
+    """True when nothing listens any more where the copy served: the connection is refused. A copy that is slow
+    to answer, or answers with an error, has not ended."""
+    try:
+        client.post("ping")
+    except urllib.error.URLError as err:
+        return isinstance(err.reason, ConnectionRefusedError)
+    except ConnectionRefusedError:
+        return True
+    except (McpError, OSError, ValueError):
+        return False
+    return False
+
+
+def command_stop(args):
+    """Asks the copy to quit. 0: it ended. 1: it refused (unsaved changes without --discard, a dialog in the way)
+    or did not end in --timeout seconds. 3: there was no copy to ask."""
+    try:
+        client = connect(args.datadir)
+    except NoCopy as err:
+        _emit({"ended": True, "code": "no_copy", "error": str(err)})
+        return EXIT_NO_COPY
+    try:
+        reply = client.call("app_quit", {"discard": True} if args.discard else {})
+    except McpError as err:
+        _emit(dict(_refusal(err), ended=False))
+        return EXIT_REFUSED
+    except OSError as err:
+        reply = {"note": "no reply to app_quit: %s" % str(err)[:200]}
+    deadline = time.monotonic() + args.timeout
+    client.timeout = 5
+    ended = copy_gone(client)
+    while not ended and time.monotonic() < deadline:
+        time.sleep(0.5)
+        ended = copy_gone(client)
+    # The holder (`start`) removes its file once the copy's whole process tree is gone.
+    holder_done = not session_file(args.datadir).exists()
+    while ended and not holder_done and time.monotonic() < deadline + 10:
+        time.sleep(0.5)
+        holder_done = not session_file(args.datadir).exists()
+    _emit({"ended": ended, "holder_ended": holder_done, "app_quit": reply})
+    return EXIT_OK if ended else EXIT_REFUSED
+
+
+def command_start(args):
+    """Starts a copy as `run` does and holds it: returns when the copy has ended. The copy's job object belongs to
+    this process, so the copy ends with it whatever way this process ends."""
+    out = Path(args.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    log_path = out / "run.log"
+    log_path.write_text("", encoding="utf-8")
+
+    def log(text):
+        with open(log_path, "a", encoding="utf-8") as stream:  # line by line: the holder may be ended from outside
+            stream.write("%s %s\n" % (time.strftime("%H:%M:%S"), text))
+        print(text, flush=True)
+
+    if args.seed_send_preset:
+        seed_send_preset(args.datadir, args.exe)
+    try:
+        copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
+    except RuntimeError as err:
+        log("FAILED: %s" % err)
+        return EXIT_USAGE
+    note = session_file(copy.datadir)
+    client, code, failed = None, None, False
+    try:
+        copy.start()
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(json.dumps({"holder_pid": os.getpid(), "pid": copy.pid, "out": str(out)}), encoding="utf-8")
+        copy.sample_outbound()
+        client = copy.wait_server(args.start_timeout)
+        ready = client.call("app_wait", {"for": "ready", "timeout_s": 50})
+        info = json.loads((copy.datadir / "mcp" / "server.json").read_text(encoding="utf-8"))
+        # The one line a caller waits for. No token: `call` reads it from server.json.
+        log("READY " + json.dumps({"pid": copy.pid, "port": info.get("port"), "datadir": str(copy.datadir),
+                                   "ready": bool(isinstance(ready, dict) and ready.get("satisfied")),
+                                   "tools": len(client.tools())}))
+        while not copy.exited():
+            time.sleep(0.5)
+        log("the copy ended")
+    except KeyboardInterrupt:
+        log("interrupted: ending the copy")
+    except Exception as err:
+        failed = True
+        log("FAILED: %r" % err)
+    finally:
+        try:
+            main_process = [item for item in copy.outbound_seen() if item["main"]]
+            log("outbound connections seen from the copy's main process: %d" % len(main_process))
+            if copy.process is not None:
+                code = copy.stop(args.stop_timeout, client)
+                log("ended by %s" % (copy.ended_by or "?"))
+        except Exception as err:
+            log("stop: %r" % err)
+        try:
+            note.unlink()
+        except OSError:
+            pass
+    return EXIT_REFUSED if failed or code != 0 else EXIT_OK
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    b = sub.add_parser("start", help="start a test copy and hold it until it ends (run this in the background); "
+                                     "prints one READY line when its MCP endpoint answers")
+    b.add_argument("--exe", required=True)
+    b.add_argument("--datadir", required=True, help="scratch data folder; never the default one")
+    b.add_argument("--out", required=True, help="folder for run.log")
+    b.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick, so several copies can run")
+    b.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
+    b.add_argument("--seed-send-preset", action="store_true",
+                   help="before the start, write the test printer preset into the scratch data folder (it must have "
+                        "been started once)")
+    b.add_argument("--start-timeout", type=int, default=180)
+    b.add_argument("--stop-timeout", type=int, default=30)
+    c = sub.add_parser("call", help="one tool call to a running copy; prints the reply as JSON. Exit 1 with the "
+                                    "refusal's code when the tool refuses, 3 when no copy answers")
+    c.add_argument("--datadir", required=True, help="the running copy's scratch data folder (its mcp/server.json)")
+    c.add_argument("tool")
+    c.add_argument("json", nargs="?", default="", help="the tool's arguments as a JSON object")
+    c.add_argument("--args-file", help="a file with the arguments as a JSON object (no shell quoting)")
+    c.add_argument("--file", help="where to write the picture a tool returns (window_screenshot)")
+    c.add_argument("--timeout", type=float, default=70, help="seconds to wait for the reply")
+    t = sub.add_parser("tools", help="the running copy's tools with their argument schemas (tools/list)")
+    t.add_argument("--datadir", required=True)
+    t.add_argument("--brief", action="store_true", help="one line per tool: name(argument: type, optional?: type)")
+    e = sub.add_parser("stop", help="ask a running copy to quit (app_quit). Exit 0 when it ended, 1 when it refused "
+                                    "or did not end, 3 when there was no copy")
+    e.add_argument("--datadir", required=True)
+    e.add_argument("--discard", action="store_true", help="drop unsaved changes of the scratch copy")
+    e.add_argument("--timeout", type=float, default=30, help="seconds to wait for the copy to end")
     r = sub.add_parser("run", help="start a test copy, run checks against its MCP endpoint, end it")
     r.add_argument("--exe", required=True)
     r.add_argument("--datadir", required=True, help="scratch data folder; never the default one")
@@ -1763,6 +2033,15 @@ def main(argv=None):
     s.add_argument("--target", default="main", help="main, canvas, dialog, or a window's ref from window_list")
     s.add_argument("--max-dim", type=int, default=0, help="long edge in pixels, 256 to 2000; default 1280")
     args = parser.parse_args(argv)
+    if args.command == "call":
+        try:
+            return command_call(args)
+        except ValueError as err:
+            parser.error(str(err))
+    if args.command == "tools":
+        return command_tools(args)
+    if args.command == "stop":
+        return command_stop(args)
     if args.command == "screenshot":
         client = McpClient.from_datadir(args.datadir)
         client.initialize()
@@ -1774,6 +2053,8 @@ def main(argv=None):
         check_datadir(args.datadir, args.exe)
     except ValueError as err:
         parser.error(str(err))
+    if args.command == "start":
+        return command_start(args)
     return run(args)
 
 
