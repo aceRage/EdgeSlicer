@@ -1,6 +1,7 @@
-// The commands of the GUI: what is on screen, read as an agent names it, and a click on it.
-// Edge, the MCP port (OrcaSlicer #17819): widget_list, dialog_answer and widget_click (clicks only, by ref),
-// from upstream's Tools/GuiTools.cpp. Not ported: widget_set_value, keyboard_press,
+// The commands of the GUI: what is on screen, read as an agent names it, a click on it and a value for it.
+// Edge, the MCP port (OrcaSlicer #17819): widget_list, dialog_answer, widget_click (clicks only, by ref) and
+// widget_set (Edge's cut of upstream's set-value command: by ref, queued, no ImGui fields or list rows),
+// from upstream's Tools/GuiTools.cpp. Not ported: keyboard_press,
 // mouse_gesture, dialog_auto_answer, page_buttons.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
@@ -45,7 +46,10 @@ void register_gui_tools(CommandCatalog& catalog)
         "A setting field carries its config option key. A list's rows follow it (at most 200 per list). A field that "
         "holds a secret shows no value. A 3D canvas and a web page are each one element here: what is inside them is not "
         "listed yet, and a dialog the system draws (a file or message box) cannot be read. `max_nodes` (default 400, max "
-        "2000) bounds the reply; `omitted` says how much was left out. `widget_click` takes a ref. An element a person "
+        "2000) bounds the reply; `omitted` says how much was left out. `widget_click` and `widget_set` take a ref. A "
+        "combo box or choice shows its picked row as its value and names its rows after `options:`, in order (a row's "
+        "place is its index from 0); a long list is cut after 12 rows and says how many more there are (a widget_set "
+        "with a value that is no row answers with up to 200 of them). An element a person "
         "could not see where it is carries a mark: `[scrolled out]` (out of its scrolling panel: widget_click scrolls it "
         "into view first) or `[off-screen]` (no room for it in the window, or past the window's edge: widget_click "
         "refuses it). The buttons of the title bar (File, Account, Calibration, save, undo...) are listed under "
@@ -178,10 +182,10 @@ void register_gui_tools(CommandCatalog& catalog)
         "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
         "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
         "stale ref (call widget_list again), an element that is not shown, disabled or hidden from automation, any "
-        "other kind of element (fields, combos, list rows, toolbar buttons, the 3D canvas and web pages are not clicked "
-        "yet: `unsupported`), and, "
+        "other kind of element (fields and combos take a value by widget_set; list rows, toolbar buttons, the 3D canvas "
+        "and web pages are not clicked yet: `unsupported`), and, "
         "while a modal dialog is open, any element outside that dialog. With no dialog open a click is a change like "
-        "any other: it is refused while a slice or another operation holds the project (app_wait first). It types nothing: no command enters text. "
+        "any other: it is refused while a slice or another operation holds the project (app_wait first). It types nothing: widget_set does. "
         "An element a person could not see is not clicked: one scrolled out of its panel is first scrolled into view by "
         "the panel's own scrolling (the reply then has `scrolled: true`); one with no room in its window or past its "
         "edge is refused with `not_shown` (widget_list marks it `[off-screen]`). "
@@ -207,6 +211,55 @@ void register_gui_tools(CommandCatalog& catalog)
     click.guard   = GuardClass::Recover;
     click.journal = true; // an action, as upstream records it
     catalog.add(click);
+
+    NativeCommand set = inspect_tool(
+        "widget_set", L("Set a control's value"),
+        "Gives one control a value by its `ref` from widget_list, the way a person's edit does: the control takes "
+        "the value and its own change events are handed to its handlers, so what an edit by hand sets off runs (a "
+        "setting field marks its preset modified, a preset list switches the preset, a Preferences choice is "
+        "stored). It happens inside the app: no pointer moves, no key is sent and nothing is focused. `value` by "
+        "kind: a text field takes a string (or a number, written as text); a number field (spin) and a slider a "
+        "whole number; a checkbox, switch, toggle or radio button true or false; a combo box, choice, list box or "
+        "radio group one of its rows, by its label as widget_list shows it or by its index from 0 (a label that "
+        "several rows carry needs the index; headings and the rows of a preset list that start the setup wizard "
+        "are no choice). `commit`, for a text or number field: focus (default: the field is left, which is when a "
+        "setting field stores what was typed), enter (Enter first, then left) or none (the text only, nothing "
+        "stored). It is queued and runs right after the reply, because a change may open a dialog (a preset "
+        "switch asks about unsaved changes, a field refuses a value): the reply says what was asked "
+        "(`value_before`, and `value`, `checked` or `index` + `selected`), not what came of it. Follow with "
+        "app_state, widget_list or settings_get, and window_list or app_state.dialogs for a dialog. A checkbox "
+        "that is as asked already gets nothing (`changed: false`). Refused as widget_click refuses: a stale ref, "
+        "an element that is not shown, disabled (`disabled`), hidden from automation, with no room in its window "
+        "(`not_shown`; one scrolled out of its panel is scrolled into view first, `scrolled: true`), outside the "
+        "open modal dialog, or, with no dialog open, while a slice or another operation holds the project. Also "
+        "refused: a value the control cannot take (`invalid_arguments`, with the rows of a list in `options`), a "
+        "read-only field (`read_only`), and with `unsupported` and the control's `class`: a field that holds a "
+        "secret (a password, an access code, a key), a checkbox with three states, text of one's own in a combo "
+        "box, and every other kind of element (menu items, tabs, list and table rows, toolbar buttons, colour "
+        "pickers, the 3D canvas, web pages).",
+        object_schema({{"ref", prop("string", "The control's ref from widget_list, for example w12")},
+                       {"value", json{{"type", json::array({"string", "number", "boolean"})},
+                                      {"description", "The text, the number, true or false, or a row's label or index"}}},
+                       {"commit", enum_prop({"focus", "enter", "none"}, "How a text or number field stores the text; default focus")}},
+                      {"ref", "value"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string  ref     = arg_string(args, "ref");
+            const std::string  commit  = arg_string(args, "commit", "focus");
+            const json         value   = args.is_object() && args.contains("value") ? args["value"] : json();
+            AutomationRuntime& runtime = ctx.runtime();
+            return ToolResult::ok(ctx.run_ui([&runtime, ref, value, commit] {
+                // As for a click: inside an open dialog the inspector keeps the change to that dialog; without one
+                // it is a change like any other.
+                runtime.core().guard_input_target(runtime.modals().top() != nullptr);
+                return runtime.inspector().set_value(ref, value, commit);
+            }));
+        });
+    set.group      = "The GUI";
+    set.read_only  = false;
+    set.idempotent = false;
+    set.guard      = GuardClass::Recover; // as widget_click: a dialog's own fields must take a value
+    set.journal    = true;
+    catalog.add(set);
 
     answer.group      = "The GUI";
     answer.read_only  = false;

@@ -308,9 +308,130 @@ bool row_matches(const std::vector<std::string>& path, const std::vector<std::st
     return true;
 }
 
+// ---- a value for a control (widget_set) ---------------------------------------------------------
+
 namespace {
 
-constexpr const char* kPlateIcons[kPlateIconCount] = {"plate", "delete", "orient", "arrange", "lock",
+std::string trimmed_lower(const std::string& text)
+{
+    std::size_t a = 0, b = text.size();
+    while (a < b && (text[a] == ' ' || text[a] == '\t'))
+        ++a;
+    while (b > a && (text[b - 1] == ' ' || text[b - 1] == '\t'))
+        --b;
+    std::string out = text.substr(a, b - a);
+    for (char& c : out)
+        if (c >= 'A' && c <= 'Z')
+            c = char(c - 'A' + 'a');
+    return out;
+}
+
+} // namespace
+
+std::optional<bool> wanted_checked(const nlohmann::json& value)
+{
+    if (value.is_boolean())
+        return value.get<bool>();
+    if (value.is_number_integer() || value.is_number_unsigned()) {
+        const auto n = value.get<long long>();
+        if (n == 0 || n == 1)
+            return n == 1;
+        return std::nullopt;
+    }
+    if (!value.is_string())
+        return std::nullopt;
+    const std::string text = trimmed_lower(value.get<std::string>());
+    for (const char* yes : {"true", "on", "yes", "1", "checked"})
+        if (text == yes)
+            return true;
+    for (const char* no : {"false", "off", "no", "0", "unchecked"})
+        if (text == no)
+            return false;
+    return std::nullopt;
+}
+
+std::optional<std::string> wanted_text(const nlohmann::json& value)
+{
+    if (value.is_string())
+        return value.get<std::string>();
+    if (value.is_boolean())
+        return std::string(value.get<bool>() ? "1" : "0");
+    if (value.is_number())
+        return value.dump();
+    return std::nullopt;
+}
+
+nlohmann::json options_listing(const std::vector<std::string>& options, std::size_t cap)
+{
+    nlohmann::json rows = nlohmann::json::array();
+    for (std::size_t i = 0; i < options.size() && i < cap; ++i)
+        rows.push_back({{"index", i}, {"label", options[i]}});
+    nlohmann::json out{{"options", std::move(rows)}};
+    if (options.size() > cap)
+        out["omitted"] = options.size() - cap;
+    return out;
+}
+
+OptionPick pick_option(const std::vector<std::string>& options, const nlohmann::json& value, const std::vector<bool>& blocked)
+{
+    static constexpr std::size_t kListed = 200;
+    OptionPick pick;
+    const auto is_blocked = [&blocked](std::size_t i) { return i < blocked.size() && blocked[i]; };
+    const auto fail       = [&](std::string why) {
+        pick.index   = -1;
+        pick.error   = std::move(why);
+        pick.details = options_listing(options, kListed);
+        return pick;
+    };
+    if (value.is_number_integer() || value.is_number_unsigned()) {
+        const long long n = value.is_number_unsigned() && value.get<unsigned long long>() > 1000000ull ? -1 : value.get<long long>();
+        if (n < 0 || n >= static_cast<long long>(options.size()))
+            return fail("There is no row " + value.dump() + ": the list has " + std::to_string(options.size()) + " rows, counted from 0");
+        if (is_blocked(std::size_t(n)))
+            return fail("Row " + std::to_string(n) + " (\"" + options[std::size_t(n)] + "\") is a heading or a row that opens something else, not a choice");
+        pick.index = int(n);
+        return pick;
+    }
+    if (!value.is_string())
+        return fail("Give the row's label as a string, or its index as a whole number");
+    const std::string        text = value.get<std::string>();
+    std::vector<std::size_t> hits;
+    for (std::size_t i = 0; i < options.size(); ++i)
+        if (!is_blocked(i) && options[i] == text)
+            hits.push_back(i);
+    if (hits.empty()) {
+        const std::string loose = trimmed_lower(text);
+        for (std::size_t i = 0; i < options.size(); ++i)
+            if (!is_blocked(i) && trimmed_lower(options[i]) == loose)
+                hits.push_back(i);
+    }
+    if (hits.empty())
+        return fail("\"" + text + "\" is not one of the choices");
+    if (hits.size() > 1) {
+        std::string where;
+        for (std::size_t i : hits)
+            where += (where.empty() ? "" : ", ") + std::to_string(i);
+        return fail(std::to_string(hits.size()) + " rows are called \"" + text + "\": give the index of the one meant (" + where + ")");
+    }
+    pick.index = int(hits.front());
+    return pick;
+}
+
+std::string options_note(const std::vector<std::string>& options, std::size_t cap)
+{
+    if (options.empty())
+        return "options: none";
+    std::string out = "options: ";
+    for (std::size_t i = 0; i < options.size() && i < cap; ++i)
+        out += (i == 0 ? "" : " | ") + (options[i].empty() ? std::string("-") : options[i]);
+    if (options.size() > cap)
+        out += " (+" + std::to_string(options.size() - cap) + " more)";
+    return out;
+}
+
+namespace {
+
+constexpr const char* kPlateIcons[kPlateIconCount] ={"plate", "delete", "orient", "arrange", "lock",
                                                       "settings", "name", "move_to_front", "filament_map", "imex_mode"};
 
 } // namespace

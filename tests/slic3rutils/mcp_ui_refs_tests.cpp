@@ -89,6 +89,126 @@ TEST_CASE("Mcp: a truncated snapshot ends with a marker naming how much was left
     CHECK(out.find("... 37 more nodes") != std::string::npos);
 }
 
+// ---- Edge: a value for a control (widget_set) ---------------------------------------------------
+
+TEST_CASE("Mcp: a checkbox takes true or false in the forms people write them", "[Mcp][Edge]")
+{
+    using nlohmann::json;
+    for (const json& yes : {json(true), json(1), json("true"), json("TRUE"), json(" on "), json("yes"), json("1"), json("checked")})
+        CHECK(wanted_checked(yes) == std::optional<bool>(true));
+    for (const json& no : {json(false), json(0), json("false"), json("Off"), json("no"), json("0"), json("unchecked")})
+        CHECK(wanted_checked(no) == std::optional<bool>(false));
+    for (const json& neither : {json("maybe"), json(""), json(2), json(-1), json(0.5), json(nullptr), json::array({true}), json::object()})
+        CHECK_FALSE(wanted_checked(neither).has_value());
+}
+
+TEST_CASE("Mcp: a text field takes a string as it is and a number as JSON writes it", "[Mcp][Edge]")
+{
+    using nlohmann::json;
+    CHECK(wanted_text(json("0.20")) == std::optional<std::string>("0.20"));
+    CHECK(wanted_text(json("")) == std::optional<std::string>(""));
+    CHECK(wanted_text(json(" 15% ")) == std::optional<std::string>(" 15% "));
+    CHECK(wanted_text(json(3)) == std::optional<std::string>("3"));
+    CHECK(wanted_text(json(-2)) == std::optional<std::string>("-2"));
+    CHECK(wanted_text(json(0.25)) == std::optional<std::string>("0.25"));
+    CHECK(wanted_text(json(true)) == std::optional<std::string>("1"));
+    CHECK(wanted_text(json(false)) == std::optional<std::string>("0"));
+    CHECK_FALSE(wanted_text(json(nullptr)).has_value());
+    CHECK_FALSE(wanted_text(json::array({"a"})).has_value());
+    CHECK_FALSE(wanted_text(json::object()).has_value());
+}
+
+TEST_CASE("Mcp: a row of a list is picked by its label or by its index", "[Mcp][Edge]")
+{
+    using nlohmann::json;
+    const std::vector<std::string> rows{"0.20mm Standard", "0.16mm Optimal", "0.12mm Fine", "Generic PLA"};
+    CHECK(pick_option(rows, json("0.16mm Optimal")).index == 1);
+    CHECK(pick_option(rows, json(0)).index == 0);
+    CHECK(pick_option(rows, json(3)).index == 3);
+    // Without regard to case and outer spaces, when no row is written exactly so.
+    CHECK(pick_option(rows, json(" generic pla ")).index == 3);
+    CHECK(pick_option(rows, json("0.12MM FINE")).index == 2);
+    CHECK(pick_option(rows, json("0.16mm Optimal")).error.empty());
+
+    // A string stays a label: "1" is no index.
+    const OptionPick digit = pick_option(rows, json("1"));
+    CHECK(digit.index == -1);
+    CHECK(digit.error.find("not one of the choices") != std::string::npos);
+    CHECK(pick_option({"2", "1", "0"}, json("1")).index == 1);
+    CHECK(pick_option({"2", "1", "0"}, json(1)).index == 1);
+    CHECK(pick_option({"2", "1", "0"}, json("0")).index == 2);
+}
+
+TEST_CASE("Mcp: a value that names no row, or more than one, is no pick and lists the rows", "[Mcp][Edge]")
+{
+    using nlohmann::json;
+    const std::vector<std::string> rows{"Bambu PLA Basic", "Generic PLA", "Bambu PLA Basic", "generic pla"};
+    const OptionPick none = pick_option(rows, json("Generic PETG"));
+    CHECK(none.index == -1);
+    CHECK(none.error == "\"Generic PETG\" is not one of the choices");
+    REQUIRE(none.details["options"].size() == 4);
+    CHECK(none.details["options"][1] == json{{"index", 1}, {"label", "Generic PLA"}});
+    CHECK_FALSE(none.details.contains("omitted"));
+
+    // The favourites of a preset list repeat a row: the label alone does not say which.
+    const OptionPick twice = pick_option(rows, json("Bambu PLA Basic"));
+    CHECK(twice.index == -1);
+    CHECK(twice.error.find("2 rows are called \"Bambu PLA Basic\"") != std::string::npos);
+    CHECK(twice.error.find("(0, 2)") != std::string::npos);
+    CHECK(pick_option(rows, json(2)).index == 2);
+    // A row written exactly so wins over one that differs by case.
+    CHECK(pick_option(rows, json("Generic PLA")).index == 1);
+    CHECK(pick_option(rows, json("generic pla")).index == 3);
+    CHECK(pick_option(rows, json("GENERIC PLA")).index == -1);
+
+    for (const json& out_of_range : {json(-1), json(4), json(99)})
+        CHECK(pick_option(rows, out_of_range).index == -1);
+    CHECK(pick_option(rows, json(4)).error.find("4 rows, counted from 0") != std::string::npos);
+    for (const json& wrong : {json(1.5), json(true), json(nullptr), json::array({1})})
+        CHECK(pick_option(rows, wrong).index == -1);
+    CHECK(pick_option({}, json(0)).index == -1);
+    CHECK(pick_option({}, json("x")).index == -1);
+}
+
+TEST_CASE("Mcp: a heading or a row that opens something else cannot be picked", "[Mcp][Edge]")
+{
+    using nlohmann::json;
+    const std::vector<std::string> rows{"System presets", "Generic PLA", "Add/Remove filaments", "Generic PLA"};
+    const std::vector<bool>        blocked{true, false, true, true};
+    CHECK(pick_option(rows, json("Generic PLA"), blocked).index == 1); // the blocked twin does not make it two
+    const OptionPick heading = pick_option(rows, json(0), blocked);
+    CHECK(heading.index == -1);
+    CHECK(heading.error.find("\"System presets\"") != std::string::npos);
+    CHECK(pick_option(rows, json("Add/Remove filaments"), blocked).index == -1);
+    CHECK(pick_option(rows, json(2), blocked).index == -1);
+    // A shorter mask leaves the rows past it free.
+    CHECK(pick_option(rows, json(3), {true}).index == 3);
+}
+
+TEST_CASE("Mcp: a combo box names its rows on its line, a long list cut short and counted", "[Mcp][Edge]")
+{
+    CHECK(options_note({"Grid", "Gyroid", "Honeycomb"}, 12) == "options: Grid | Gyroid | Honeycomb");
+    CHECK(options_note({"Grid", "Gyroid", "Honeycomb"}, 3) == "options: Grid | Gyroid | Honeycomb");
+    CHECK(options_note({"Grid", "Gyroid", "Honeycomb", "Cubic", "Line"}, 2) == "options: Grid | Gyroid (+3 more)");
+    CHECK(options_note({"A", "", "B"}, 12) == "options: A | - | B"); // a row without a label keeps its place
+    CHECK(options_note({}, 12) == "options: none");
+
+    std::vector<std::string> many;
+    for (int i = 0; i < 250; ++i)
+        many.push_back("Row " + std::to_string(i));
+    const nlohmann::json listing = options_listing(many, 200);
+    CHECK(listing["options"].size() == 200);
+    CHECK(listing["options"][199] == nlohmann::json{{"index", 199}, {"label", "Row 199"}});
+    CHECK(listing["omitted"] == 50);
+    CHECK(pick_option(many, nlohmann::json("Row 249")).index == 249);
+    CHECK(pick_option(many, nlohmann::json("Row 250")).details["omitted"] == 50);
+
+    UiNode combo = node("w9", "combo", "Sparse infill pattern", 1);
+    combo.value  = "Grid";
+    combo.note   = options_note({"Grid", "Gyroid", "Honeycomb"}, 2);
+    CHECK(format_snapshot({combo}, 0).find("options: Grid | Gyroid (+1 more)") != std::string::npos);
+}
+
 // ---- Edge: what a person can see (off-screen controls) ------------------------------------------
 
 TEST_CASE("Mcp: a control marked scrolled out or off-screen says so on its line", "[Mcp][Edge]")

@@ -24,6 +24,8 @@ The launcher is Windows only. The client (``McpClient``) is plain HTTP and works
 
     python edge_mcp.py run --exe C:/Dev/EdgeSlicerTest/<name>/EdgeSlicer.exe --datadir C:/Dev/EdgeSlicerTest/<name>_dd \\
         --out <folder> [--check outbound] [--check dialog --dialog-post "/api/...|form body"] [--shot]
+        [--check set]   (widget_set: fields, checkboxes, combo boxes and preset lists take a value, read back from
+                         settings_get, app_state and the scratch conf; runs last, as it leaves the presets edited)
     python edge_mcp.py screenshot --datadir <the running copy's scratch folder> --file shot.png [--target canvas]
 
 A session, to drive a copy step by step. ``start`` holds the copy and stays in the foreground (run it in the
@@ -999,6 +1001,230 @@ def check_click(copy, client, report):
     return bool(ok)
 
 
+def _wait_for(read, good, timeout=10):
+    """Reads until `good(value)` or the time is up; returns the last value read."""
+    end = time.time() + timeout
+    value = read()
+    while not good(value) and time.time() < end:
+        time.sleep(0.3)
+        value = read()
+    return value
+
+
+def check_set(copy, client, report, datadir):
+    """widget_set gives a control a value the way an edit by hand does, and each step is read back from somewhere
+    the control does not own: settings_get (the value and the preset's modified list), app_state (the preset in use)
+    and the scratch data folder's conf (a Preferences choice). Steps: a process setting's text field, a checkbox
+    scrolled out of the sidebar, a setting's combo box, the process preset list, a value the field refuses (the call
+    returns and the app's question is listed as a dialog), a combo box of Preferences; then what is refused."""
+    keys = ["layer_height", "initial_layer_print_height", "only_one_wall_top", "seam_position"]
+    result = {"steps": {}, "refusals": {}}
+    steps, refusals = result["steps"], result["refusals"]
+    desk_before = copy.visible_desktop()
+
+    def settings():
+        return client.call("settings_get", {"keys": keys})
+
+    def ref_of(query, text, target="main"):
+        return _ref_of(client, query, text, target)
+
+    def timed(arguments):
+        start = time.time()
+        reply = client.call("widget_set", arguments)
+        return reply, round(time.time() - start, 2)
+
+    before = settings()
+    result["before"] = before
+
+    # 1. A text field of the process settings: the value arrives and the preset is marked modified.
+    #    The field of a setting the preset does not hold modified yet (an earlier check may have set layer_height).
+    key, label = next(((k, l) for k, l in (("layer_height", "Layer height"), ("initial_layer_print_height", "First layer height"))
+                       if k not in before["modified"]), ("layer_height", "Layer height"))
+    ref, line = ref_of(key, 'text "%s"' % label)
+    want = "0.24" if before["values"].get(key) != "0.24" else "0.2"
+    step = {"line": line, "option": key, "modified_before": before["modified"]}
+    if ref:
+        step["reply"], step["seconds"] = timed({"ref": ref, "value": want})
+        got = _wait_for(settings, lambda s: s["values"].get(key) == want)
+        step.update(value=got["values"].get(key), modified=got["modified"],
+                    ok=got["values"].get(key) == want and key in got["modified"] and key not in before["modified"])
+    steps["text_field_marks_preset_modified"] = step
+
+    # 2. A checkbox, scrolled out of the sidebar at the start: scrolled into view, then toggled; asked again, nothing.
+    ref, line = ref_of("only_one_wall_top", "] checkbox")
+    step = {"line": line}
+    if ref:
+        was = before["values"].get("only_one_wall_top") == "1"
+        step["reply"], step["seconds"] = timed({"ref": ref, "value": not was})
+        got = _wait_for(settings, lambda s: (s["values"].get("only_one_wall_top") == "1") != was)
+        ref, step["line_after"] = ref_of("only_one_wall_top", "] checkbox")
+        step["again"] = client.call("widget_set", {"ref": ref, "value": not was}) if ref else {}
+        step.update(value=got["values"].get("only_one_wall_top"),
+                    ok=(got["values"].get("only_one_wall_top") == "1") != was and step["again"].get("changed") is False and
+                    ("[checked]" in step["line_after"]) != was)
+    steps["checkbox_toggles"] = step
+
+    # 3. A combo box of the settings, by a row's label.
+    ref, line = ref_of("seam_position", "] combo")
+    step = {"line": line}
+    if ref:
+        label, value = ("Back", "back") if before["values"].get("seam_position") != "back" else ("Random", "random")
+        step["reply"], step["seconds"] = timed({"ref": ref, "value": label})
+        got = _wait_for(settings, lambda s: s["values"].get("seam_position") == value)
+        step.update(value=got["values"].get("seam_position"), ok=got["values"].get("seam_position") == value and "options: " in line)
+    steps["setting_combo_picks_a_row"] = step
+
+    # 4. The process preset list: the pick switches the preset (read from app_state, not from the list).
+    ref, line = ref_of("TabPresetComboBox", "] combo")
+    step = {"line": line[:200]}
+    if ref:
+        now = client.call("app_state")["presets"]["process"]
+        names = [p["name"] for p in client.call("preset_list", {"type": "process"})["presets"]]
+        other = next((n for n in names if n != now), None)
+        step.update(preset_before=now, picked=other)
+        try:
+            client.call("widget_set", {"ref": ref, "value": 0})
+            step["heading_refused"] = False
+        except McpError as err:
+            step["heading_refused"] = "invalid_arguments" in str(err)
+        if other:
+            step["reply"], step["seconds"] = timed({"ref": ref, "value": other})
+            state = _wait_for(lambda: client.call("app_state"), lambda s: s["presets"]["process"] == other or s["dialogs"])
+            step["dialogs"] = [d.get("title") for d in state["dialogs"]]
+            step["preset_after"] = state["presets"]["process"]
+            step["ok"] = state["presets"]["process"] == other and step["heading_refused"]
+    steps["preset_combo_switches_preset"] = step
+
+    # 4b. A filament list of the sidebar: the first filament becomes another preset.
+    ref, line = ref_of("PlaterPresetComboBox", '= "Generic PLA"')
+    step = {"line": line[:160]}
+    if ref:
+        step["filaments_before"] = client.call("app_state")["presets"]["filaments"]
+        try:
+            step["reply"], step["seconds"] = timed({"ref": ref, "value": "Generic PETG"})
+        except McpError as err:
+            step["error"] = str(err)[:300]
+        state = _wait_for(lambda: client.call("app_state"),
+                          lambda s: s["presets"]["filaments"] != step["filaments_before"] or s["dialogs"])
+        step["dialogs"] = [d.get("title") for d in state["dialogs"]]
+        step["filaments_after"] = state["presets"]["filaments"]
+        step["ok"] = "PETG" in " ".join(state["presets"]["filaments"]) and not state["dialogs"]
+    steps["filament_combo_switches_filament"] = step
+
+    # 5. A value the field refuses: the app asks in a modal dialog. The call has returned by then, and the dialog
+    #    is listed and answered like any other.
+    ref, line = ref_of("layer_height", 'text "Layer height"')
+    step = {"line": line}
+    if ref:
+        step["reply"], step["seconds"] = timed({"ref": ref, "value": "5"})
+        dialogs = _wait_dialogs(client, True)
+        step["dialogs"] = [{"title": d.get("title"), "buttons": [b.get("label") for b in d.get("buttons", [])]} for d in dialogs]
+        step["window_list"] = [w.get("title") for w in client.call("window_list")["windows"] if w.get("modal")]
+        behind = None
+        if dialogs:
+            try:  # the main window's field, behind the dialog
+                client.call("widget_set", {"ref": ref, "value": "0.2"})
+                behind = False
+            except McpError as err:
+                behind = "dialog_open" in str(err)
+            labels = [b.get("label") for b in dialogs[-1].get("buttons", [])]
+            client.call("dialog_answer", {"button": "Adjust" if "Adjust" in labels else "cancel"})
+        refusals["behind_a_dialog"] = behind
+        step["dialogs_left"] = len(_wait_dialogs(client, False))
+        step["value_after"] = settings()["values"].get("layer_height")
+        step["ok"] = bool(dialogs) and bool(step["window_list"]) and step["seconds"] < 5 and step["dialogs_left"] == 0 and behind is True
+    steps["dialog_from_a_set_does_not_hold_the_call"] = step
+
+    # 6. A combo box of Preferences (a modal dialog): the choice is stored in the scratch data folder's conf.
+    def stored_page():
+        try:
+            body = Path(datadir, "EdgeSlicer.conf").read_text(encoding="utf-8", errors="replace")
+            body = body[:body.rindex("}") + 1]
+            return json.loads(body).get("app", {}).get("default_page")
+        except (OSError, ValueError):
+            return None
+
+    step = {"stored_before": stored_page()}
+    item, _ = _ref_of(client, "menu_item", '"Preferences"')
+    if item:
+        client.call("widget_click", {"ref": item})
+        opened = _wait_dialogs(client, True)
+        ref, step["line"] = _ref_of(client, "Default Page", "] combo", "dialog")
+        if opened and ref:
+            index = 0 if "= \"Prepare\"" in step["line"] else 1
+            step["reply"], step["seconds"] = timed({"ref": ref, "value": ("Home", "Prepare")[index]})
+            time.sleep(1)
+            _, step["line_after"] = _ref_of(client, "Default Page", "] combo", "dialog")
+            try:
+                client.call("widget_set", {"ref": ref, "value": "Nowhere"})
+                refusals["no_such_row"] = False
+            except McpError as err:
+                refusals["no_such_row"] = "invalid_arguments" in str(err) and "Prepare" in str(err)
+        if opened:
+            client.call("dialog_answer", {"button": "close"})
+            _wait_dialogs(client, False)
+        if opened and ref:
+            step["stored_after"] = _wait_for(stored_page, lambda v: v == str(index), 20)
+            step["ok"] = step["stored_after"] == str(index) and step["stored_before"] != str(index)
+    steps["preferences_combo_is_stored"] = step
+
+    # What is refused, each with its code.
+    def refused(name, arguments, *needles):
+        try:
+            client.call("widget_set", arguments)
+            refusals[name] = False
+        except McpError as err:
+            refusals[name] = all(n in str(err) for n in needles)
+
+    refused("stale_ref", {"ref": "w99999999", "value": "1"}, "stale_ref")
+    ref, _ = ref_of("button", "] button")
+    if ref:
+        refused("a_button", {"ref": ref, "value": "1"}, "unsupported", "class")
+    ref, result["disabled_line"] = ref_of("Bed type", "[disabled]")
+    if ref:
+        refused("disabled", {"ref": ref, "value": 0}, "disabled")
+    ref, _ = ref_of("only_one_wall_top", "] checkbox")
+    if ref:
+        refused("not_true_or_false", {"ref": ref, "value": "maybe"}, "invalid_arguments")
+    ref, _ = ref_of("layer_height", 'text "Layer height"')
+    if ref:
+        refused("bad_commit", {"ref": ref, "value": "0.2", "commit": "tab"}, "commit")
+    ref, _ = _ref_of(client, "menu_item", '"Preferences"')
+    if ref:
+        refused("a_menu_item", {"ref": ref, "value": "1"}, "unsupported")
+
+    result["after"] = settings()
+    result["visible_desktop_before"] = desk_before
+    # 7. The printer list, last: a heading is no choice, and another printer's row switches the printer. A data
+    #    folder with one printer only has no such row, and the step is left out.
+    printer = client.call("app_state")["presets"]["printer"]
+    #    It is the first preset list of the sidebar. A system printer's row is its model ("Snapmaker J1") where
+    #    app_state gives the preset ("Snapmaker J1 (0.4 nozzle)"), so the row in use is read from the line.
+    ref, line = ref_of("PlaterPresetComboBox", "] combo")
+    shown = line.split('= "', 1)[1].split('"', 1)[0] if '= "' in line else ""
+    rows = [r.strip() for r in line.split("[options: ", 1)[1].split("]", 1)[0].split(" | ")] if "[options: " in line else []
+    other = next((r for r in rows if not r.startswith("---") and "more)" not in r and r != shown), None)
+    if ref and other:
+        step = {"line": line[:260], "printer_before": printer, "picked": other}
+        heading = next((i for i, r in enumerate(rows) if r.startswith("---")), None)
+        if heading is not None:
+            refused("a_heading_row", {"ref": ref, "value": heading}, "invalid_arguments")
+        step["reply"], step["seconds"] = timed({"ref": ref, "value": other})
+        state = _wait_for(lambda: client.call("app_state"), lambda s: s["presets"]["printer"] != printer or s["dialogs"])
+        step["dialogs"] = [d.get("title") for d in state["dialogs"]]
+        step["printer_after"] = state["presets"]["printer"]
+        step["ok"] = state["presets"]["printer"].startswith(other) and state["presets"]["printer"] != printer and not state["dialogs"]
+        steps["printer_combo_switches_printer"] = step
+
+    result["visible_desktop_after"] = copy.visible_desktop()
+    result["failed"] = [name for name, step in steps.items() if not step.get("ok")] + \
+                       ["refusal " + name for name, good in refusals.items() if good is not True]
+    ok = not result["failed"] and len(refusals) >= 8 and not result["visible_desktop_after"]["foreground_is_copy"]
+    result["ok"] = bool(ok)
+    report["set"] = result
+    return bool(ok)
+
+
 def _wait_dialogs(client, want, timeout=15):
     """Waits until app_state lists a dialog (want True) or none (want False); returns the dialogs."""
     end = time.time() + timeout
@@ -1840,6 +2066,12 @@ def run(args):
             log("check dialog: %s" % ("pass" if passed else "FAIL"))
             report["checks"]["dialog"] = passed
             ok = ok and passed
+        if "set" in args.check:
+            # Last of the checks that act: it leaves the presets edited and switched, which the others do not expect.
+            passed = check_set(copy, client, report, args.datadir)
+            log("check set: %s (%s)" % ("pass" if passed else "FAIL", ", ".join(report["set"]["failed"]) or "all steps hold"))
+            report["checks"]["set"] = passed
+            ok = ok and passed
         if args.shot:
             for index, window in enumerate(w for w in copy.windows() if w["rect"][2] - w["rect"][0] > 50):
                 size = copy.screenshot(window["hwnd"], str(out / ("window%d.png" % index)))
@@ -2214,7 +2446,7 @@ def main(argv=None):
                         "(default %s: room for Slice plate, Print and the tab gear, which a click cannot reach in a "
                         "narrower window); keep leaves the conf alone" % WINDOW_DEFAULT)
     r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
-    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "sendpath", "screenshot", "commands"])
+    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "set", "sendpath", "screenshot", "commands"])
     r.add_argument("--seed-send-preset", action="store_true",
                    help="before the start, write the test printer preset the sendpath check uses into the scratch "
                                  "data folder (a Snapmaker J1 whose host is the documentation address 192.0.2.1)")

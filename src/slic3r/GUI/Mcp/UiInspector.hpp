@@ -110,6 +110,17 @@ public:
     // a stale ref, an element that is hidden, disabled or hidden from automation, and any other kind.
     nlohmann::json click(const std::string& ref);
 
+    // Gives the control `ref` stands for a value, inside the app, the way a person's edit does: the control gets
+    // the value and its own change events are handed to its handlers, queued to run right after the call returns
+    // (a change may open a dialog). Nothing is focused and no key is sent. Supported: a text field (wxTextCtrl, our
+    // TextInput) and a number field (SpinInput, wxSpinCtrl, wxSpinCtrlDouble), a checkbox, switch, toggle or radio
+    // button, a RadioGroup, a combo box, choice or list box (one of its rows, by label or by index) and a slider.
+    // `commit`, for a text field: "focus" (the field is left, which is when our setting fields store the value),
+    // "enter" (Enter, then left) or "none" (the text only). Throws ToolFailure as click() does, and for a value
+    // the control cannot take (invalid_arguments, with the rows of a list), a read-only field (read_only), a
+    // field that holds a secret and any other control (unsupported, with its class).
+    nlohmann::json set_value(const std::string& ref, const nlohmann::json& value, const std::string& commit = "focus");
+
     // The top-level window a ref from windows() or snapshot() stands for. Throws ToolFailure for a stale
     // ref (stale_ref), a ref of anything but a top-level window (unsupported) and a window hidden from
     // automation (hidden).
@@ -122,6 +133,9 @@ private:
                    const SnapshotOptions& options);
     bool push(UiNode node, UiTarget target, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
     std::string add_ref(UiTarget target);
+    // What a ref stands for, for an action on it. Throws for a stale ref (stale_ref) and, while a modal dialog is
+    // open, for anything outside that dialog (dialog_open).
+    const UiTarget& input_target(const std::string& ref);
 
     ModalTracker&             m_modals;
     std::function<uint64_t()> m_ui_generation;
@@ -190,6 +204,18 @@ struct SelectorChoices
     int                      selected = -1;
 };
 std::optional<SelectorChoices> selector_choices(wxWindow* w);
+
+// The rows of a control a person picks one of from a list: a combo box (wxComboBox, our ComboBox and the preset
+// lists), a choice, a list box. Nothing for any other window.
+struct Choices
+{
+    std::vector<std::string> labels;
+    std::vector<bool>        blocked;       // a heading, a disabled row, a preset list's row that starts the wizard
+    int                      selected = -1; // -1 for none, and for a list box that takes several
+};
+std::optional<Choices> choices_of(wxWindow* w);
+// How many rows of a combo box a snapshot line names; the rest are counted ("+7 more").
+constexpr std::size_t kListedOptions = 12;
 
 // The rows of a list in the order it shows them, at most `limit`.
 std::vector<ListRow> list_rows(wxWindow* list, std::size_t limit = std::numeric_limits<std::size_t>::max());
