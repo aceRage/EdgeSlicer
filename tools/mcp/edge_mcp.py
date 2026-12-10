@@ -11,7 +11,8 @@ What it does, and never more than this:
 * refuses a data folder inside ``%APPDATA%`` or the portable ``data_dir`` next to the executable (the app refuses
   the same on its side, before it reads anything);
 * reads the endpoint's port and token from ``<datadir>/mcp/server.json`` and calls tools over HTTP on 127.0.0.1;
-* pictures the copy's windows with PrintWindow, and closes a dialog by posting WM_CLOSE to a window of its own job;
+* pictures the copy's windows with PrintWindow; answers a dialog with the copy's ``dialog_answer`` command (or, with
+  ``--close-dialogs-by-message``, by posting WM_CLOSE to a window of its own job);
 * at the end asks the copy to quit with its ``app_quit`` command, then by WM_CLOSE to its main window, and only if
   it has not ended in time ends the job object: only the process tree started here (decision D17);
 * reads, and only reads, which window the visible desktop has in front and where its pointer is, to show that a
@@ -597,7 +598,7 @@ class TestCopy:
 
 # ---- checks -----------------------------------------------------------------------------------
 
-def check_dialog(copy, client, post, report):
+def check_dialog(copy, client, post, report, args_answer=True):
     """A dialog opened by an instance-API request in flight: the endpoint still answers, lists it, and the copy
     goes on once the dialog is closed (tests/design_orca_mcp_port.md, section 11.3)."""
     base = copy.instance_api()
@@ -643,18 +644,49 @@ def check_dialog(copy, client, post, report):
         read = {"error": repr(err)[:300]}
     read_ok = bool(read.get("nodes")) and bool(read.get("windows")) and read.get("quit_refused") is True
     closed = []
-    titles = {d["title"] for d in during["dialogs"]}
-    for window in copy.windows():
-        if window["pid"] == copy.pid and window["title"] in titles:
-            copy.close_window(window["hwnd"])
-            closed.append(window["title"])
+    answered = []
+    if args_answer:
+        # Phase 3b: each dialog is answered by dialog_answer, innermost first: its own OK, else cancel (which ends
+        # a dialog that has no such button). Nothing is posted to a window.
+        for _ in range(8):
+            dialogs = client.call("app_state")["dialogs"]
+            if not dialogs:
+                break
+            top = dialogs[-1]
+            labels = [b["label"].lower() for b in top.get("buttons", []) if b.get("enabled")]
+            button = "ok" if "ok" in labels else "cancel"
+            try:
+                reply = client.call("dialog_answer", {"button": button, "dialog": top["id"]})
+                answered.append({"title": top["title"], "button": button, "buttons": top.get("buttons"),
+                                 "reply": {k: reply.get(k) for k in ("queued", "label", "ends_without_button")}})
+            except McpError as err:
+                answered.append({"title": top["title"], "button": button, "error": str(err)[:200]})
+                break
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and any(d["id"] == top["id"] for d in client.call("app_state")["dialogs"]):
+                time.sleep(0.1)
+        closed = [a["title"] for a in answered if "error" not in a]
+        # A wrong button name and a stale dialog id are refused.
+        try:
+            client.call("dialog_answer", {"button": "ok"})
+            read["answer_without_dialog_refused"] = False
+        except McpError as err:
+            read["answer_without_dialog_refused"] = "no_dialog" in str(err)
+        read_ok = read_ok and read["answer_without_dialog_refused"] is True
+    else:
+        titles = {d["title"] for d in during["dialogs"]}
+        for window in copy.windows():
+            if window["pid"] == copy.pid and window["title"] in titles:
+                copy.close_window(window["hwnd"])
+                closed.append(window["title"])
     gone = client.call("app_wait", {"for": "no_dialog", "timeout_s": 30})
     thread.join(60)
     after = client.call("app_state")["dialogs"]
     ok = (not before and opened.get("satisfied") and len(during["dialogs"]) >= 1 and in_flight and closed and
           gone.get("satisfied") and not thread.is_alive() and not after and read_ok)
     report["dialog"] = {"ok": bool(ok), "read_while_open": read, "request": route, "dialogs_before": before, "dialogs_during": during["dialogs"],
-                        "request_in_flight_while_listed": in_flight, "closed_by_wm_close": closed,
+                        "request_in_flight_while_listed": in_flight,
+                        "closed_by": "dialog_answer" if args_answer else "WM_CLOSE", "closed": closed, "answered": answered,
                         "dialogs_after": after, "request_result": result}
     return bool(ok)
 
@@ -742,7 +774,7 @@ def run(args):
             report["checks"]["inspect"] = passed
             ok = ok and passed
         if "dialog" in args.check:
-            passed = check_dialog(copy, client, args.dialog_post, report)
+            passed = check_dialog(copy, client, args.dialog_post, report, not args.close_dialogs_by_message)
             log("check dialog: %s" % ("pass" if passed else "FAIL"))
             report["checks"]["dialog"] = passed
             ok = ok and passed
@@ -806,6 +838,8 @@ def main():
     r.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick")
     r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
     r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect"])
+    r.add_argument("--close-dialogs-by-message", action="store_true",
+                   help="close the dialog check's dialogs by WM_CLOSE as before dialog_answer existed")
     r.add_argument("--no-quit-tool", action="store_true", help="end by WM_CLOSE as before app_quit existed")
     r.add_argument("--dialog-post", default="", help="'/api/route|form body': an instance-API request that opens a dialog")
     r.add_argument("--settle", type=float, default=0, help="seconds to keep the copy running before the checks")

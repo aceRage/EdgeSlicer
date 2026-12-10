@@ -4,11 +4,16 @@
 
 #include <catch2/catch.hpp>
 
+#include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
 #include "slic3r/GUI/Mcp/UiRefs.hpp"
 #include "slic3r/GUI/Mcp/WindowNames.hpp"
 
 #include <wx/app.h>
+#include <wx/button.h>
+#include <wx/dialog.h>
+#include <wx/dirdlg.h>
+#include <wx/filedlg.h>
 #include <wx/frame.h>
 #include <wx/init.h>
 #include <wx/stattext.h>
@@ -194,4 +199,106 @@ TEST_CASE("Mcp: a field that holds a secret shows no value", "[Mcp][Edge]")
     }
     CHECK(kind_of(password) == "text");
     frame->Destroy();
+}
+
+// ---- phase 3b: dialogs ------------------------------------------------------------------------
+
+namespace {
+
+void ensure_wx_for_mcp_tests()
+{
+    if (wxApp::GetInstance() != nullptr)
+        return;
+    wxApp::SetInstance(new wxApp());
+    static wxChar  arg0[] = wxT("slic3rutils_tests");
+    static wxChar* argv[] = {arg0, nullptr};
+    static int     argc   = 1;
+    REQUIRE(wxEntryStart(argc, argv));
+}
+
+struct McpLocaleGuard
+{
+    std::string saved;
+    McpLocaleGuard()
+    {
+        const char* now = std::setlocale(LC_ALL, nullptr);
+        saved           = now != nullptr ? now : "C";
+    }
+    ~McpLocaleGuard() { std::setlocale(LC_ALL, saved.c_str()); }
+};
+
+} // namespace
+
+TEST_CASE("Mcp: a button name stands for its standard id", "[Mcp][Edge]")
+{
+    CHECK(standard_dialog_button("ok") == wxID_OK);
+    CHECK(standard_dialog_button("OK") == wxID_OK);
+    CHECK(standard_dialog_button("yes") == wxID_YES);
+    CHECK(standard_dialog_button("no") == wxID_NO);
+    CHECK(standard_dialog_button("cancel") == wxID_CANCEL);
+    CHECK(standard_dialog_button("close") == wxID_CLOSE);
+    CHECK(standard_dialog_button("apply") == wxID_APPLY);
+    CHECK(standard_dialog_button("save") == wxID_SAVE);
+    CHECK(standard_dialog_button("15100") == 15100);
+    CHECK(standard_dialog_button("Discard") == wxID_NONE);
+    CHECK(standard_dialog_button("") == wxID_NONE);
+    CHECK(standard_dialog_button("12345678901234567890") == wxID_NONE);
+}
+
+TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; other dialogs are not", "[Mcp][Edge]")
+{
+    McpLocaleGuard locale_guard;
+    ensure_wx_for_mcp_tests();
+    // The dialogs are made and never shown: nothing here calls ShowModal().
+    wxFileDialog file(nullptr, "Save as");
+    wxDirDialog  folder(nullptr, "Choose a folder");
+    wxDialog     plain(nullptr, wxID_ANY, "Plain");
+    CHECK(is_picker(&file));
+    CHECK(is_picker(&folder));
+    CHECK_FALSE(is_picker(&plain));
+    CHECK(is_native_dialog(&file));
+    CHECK_FALSE(is_native_dialog(&plain));
+    // A picker has no buttons a command could press, and no press reaches it.
+    CHECK(dialog_buttons(&file).empty());
+    CHECK(resolve_dialog_button(&file, "ok") == wxID_NONE);
+    CHECK(press_dialog_button(&file, wxID_OK) == DialogPress::Missing);
+    CHECK(press_dialog_button(&file, wxID_CANCEL) == DialogPress::Missing);
+}
+
+TEST_CASE("Mcp: a dialog's button is pressed through its own handler, and a disabled one is not", "[Mcp][Edge]")
+{
+    McpLocaleGuard locale_guard;
+    ensure_wx_for_mcp_tests();
+    wxDialog dialog(nullptr, wxID_ANY, "Unsaved changes");
+    auto*    save    = new wxButton(&dialog, wxID_SAVE, "&Save");
+    auto*    discard = new wxButton(&dialog, 15100, "Do&n't save");
+    auto*    apply   = new wxButton(&dialog, wxID_APPLY, "Apply");
+    auto*    hidden  = new wxButton(&dialog, wxID_YES, "Yes");
+    apply->Disable();
+    hidden->Hide();
+    int saved = 0, discarded = 0, applied = 0;
+    save->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { ++saved; });
+    discard->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { ++discarded; });
+    apply->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { ++applied; });
+
+    const json buttons = dialog_buttons(&dialog);
+    REQUIRE(buttons.size() == 3); // the hidden one is not listed
+    CHECK(buttons[0] == json{{"id", wxID_SAVE}, {"label", "Save"}, {"enabled", true}});
+    CHECK(buttons[1] == json{{"id", 15100}, {"label", "Don't save"}, {"enabled", true}});
+    CHECK(buttons[2]["enabled"] == false);
+
+    CHECK(resolve_dialog_button(&dialog, "save") == wxID_SAVE);
+    CHECK(resolve_dialog_button(&dialog, "don't save") == 15100);
+    CHECK(resolve_dialog_button(&dialog, "15100") == 15100);
+    CHECK(resolve_dialog_button(&dialog, "yes") == wxID_NONE); // hidden
+    CHECK(resolve_dialog_button(&dialog, "ok") == wxID_NONE);
+
+    CHECK(press_dialog_button(&dialog, 15100) == DialogPress::Pressed);
+    CHECK(discarded == 1);
+    CHECK(saved == 0);
+    CHECK(press_dialog_button(&dialog, wxID_APPLY) == DialogPress::Disabled);
+    CHECK(applied == 0);
+    CHECK(press_dialog_button(&dialog, wxID_YES) == DialogPress::Missing);
+    // Not modal here, so cancel has no dialog loop to end.
+    CHECK(press_dialog_button(&dialog, wxID_CANCEL) == DialogPress::Missing);
 }

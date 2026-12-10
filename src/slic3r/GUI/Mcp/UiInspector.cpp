@@ -532,14 +532,6 @@ wxMenuItem* find_menu_item(int id, std::string* path)
     return nullptr;
 }
 
-// A dialog the system draws: wx has no windows inside it to walk.
-bool is_native_dialog(wxDialog* dialog)
-{
-    return dynamic_cast<wxMessageDialog*>(dialog) != nullptr || dynamic_cast<wxFileDialog*>(dialog) != nullptr ||
-           dynamic_cast<wxDirDialog*>(dialog) != nullptr || dynamic_cast<wxColourDialog*>(dialog) != nullptr ||
-           dynamic_cast<wxFontDialog*>(dialog) != nullptr;
-}
-
 } // namespace
 
 // ---- popups and rows of lists -----------------------------------------------------------------
