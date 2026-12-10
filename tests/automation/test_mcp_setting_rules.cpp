@@ -42,8 +42,14 @@ TEST_CASE("every refused class says why", "[McpSettingRules]")
 
 TEST_CASE("settings_get does not read a secret", "[McpSettingRules]")
 {
-    for (const char* key : {"printhost_apikey", "printhost_user", "printhost_password", "hub_token"})
+    for (const char* key : {"printhost_apikey", "printhost_user", "printhost_password", "hub_token", "printhost_cafile", "flashforge_serial_number"})
         CHECK(refused_read(key));
     for (const char* key : {"print_host", "printhost_port", "layer_height", "host_type"})
         CHECK_FALSE(refused_read(key));
+    // An address is given, unless it carries a user name or password.
+    CHECK_FALSE(refused_read_value("print_host", "192.0.2.1"));
+    CHECK_FALSE(refused_read_value("print_host", "http://printer.test:7125/"));
+    CHECK(refused_read_value("print_host", "http://user:secret@printer.test/"));
+    CHECK(refused_read_value("print_host_webui", "user@printer.test"));
+    CHECK_FALSE(refused_read_value("filament_notes", "mail me@example.test"));
 }

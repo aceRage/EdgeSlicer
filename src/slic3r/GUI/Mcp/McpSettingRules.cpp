@@ -21,7 +21,22 @@ std::string refused_write_class(const std::string& key)
     return {};
 }
 
-bool refused_read(const std::string& key) { return key == "printhost_apikey" || key == "printhost_user" || key == "printhost_password" || key == "hub_token"; }
+bool refused_read(const std::string& key)
+{
+    static const char* const secret[] = {"printhost_apikey", "printhost_user", "printhost_password", "hub_token",
+                                         // A file on this computer, and what names one printer.
+                                         "printhost_cafile", "flashforge_serial_number"};
+    for (const char* k : secret)
+        if (key == k)
+            return true;
+    return false;
+}
+
+bool refused_read_value(const std::string& key, const std::string& value)
+{
+    // "user:password@host" is a way to write an address; the part before the "@" is a secret.
+    return (key == "print_host" || key == "print_host_webui") && value.find('@') != std::string::npos;
+}
 
 std::string refused_class_reason(const std::string& cls)
 {

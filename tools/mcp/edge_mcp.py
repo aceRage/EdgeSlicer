@@ -1225,6 +1225,7 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("save_up", "project_save", {"name": "..\\never"}, "invalid_name"),
             ("save_empty_project", "project_save", {"name": "empty"}, "empty_project"),
             ("slice_empty", "plate_slice", {}, "plate_empty"),
+            ("slice_negative", "plate_slice", {"plates": -1}, "no_such_plate"),
             ("preview_unsliced", "view_set", {"tab": "preview"}, "not_sliced"),
             ("set_print_host", "settings_set", {"scope": "printer", "values": {"print_host": SEND_HOST}}, "refused_key"),
             ("set_host_type", "settings_set", {"scope": "printer", "values": {"host_type": "octoprint"}}, "refused_key"),

@@ -29,6 +29,9 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 std::string refused_write_class(const std::string& key);
 // True when settings_get does not give `key`'s value.
 bool refused_read(const std::string& key);
+// True when settings_get does not give this value of `key`, which it gives otherwise: a printer address that
+// carries a user name or password.
+bool refused_read_value(const std::string& key, const std::string& value);
 // What to tell the caller about a refused class.
 std::string refused_class_reason(const std::string& cls);
 

@@ -158,6 +158,9 @@ void register_plate_tools(CommandCatalog& catalog)
             const json which = args.is_object() && args.contains("plates") ? args["plates"] : json("current");
             if (which.is_string() && which != "all" && which != "current")
                 fail("invalid_argument", "plates is \"all\", \"current\" or a plate index");
+            // A negative index is refused here; one past the last plate is no_such_plate below, where the count is known.
+            if (which.is_number_integer() && (which.get<int64_t>() < 0 || which.get<int64_t>() > 100000))
+                fail("no_such_plate", "plates is \"all\", \"current\" or the index of a plate, from 0");
             const bool all     = which.is_string() && which.get<std::string>() == "all";
             const int  index   = which.is_number_integer() ? which.get<int>() : -1;
             const auto timeout = std::chrono::seconds(std::clamp(arg_int(args, "timeout_s", 1800), 10, 7200));

@@ -280,7 +280,8 @@ void register_preset_tools(CommandCatalog& catalog)
         "wall_loops, sparse_infill_density, ...); without it the reply holds the settings with unsaved edits. Values are "
         "text in the form a preset file has them (a per-filament or per-extruder setting is a comma-separated list). "
         "`modified` lists the keys with unsaved edits. A filament's settings are those of the preset the Filament "
-        "tab shows (`preset`). The keys that hold a printer's credentials are not read.",
+        "tab shows (`preset`). The keys that hold a printer's credentials, its certificate file or its serial number are not read, nor an "
+        "address that carries a user name or password: the reply lists them under `refused`.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
                        {"keys", {{"type", "array"}, {"items", {{"type", "string"}}}, {"maxItems", 200}, {"description", "Setting names; default: the modified ones."}}}}),
         [](const json& args, ToolContext& ctx) {
@@ -308,7 +309,12 @@ void register_preset_tools(CommandCatalog& catalog)
                         unknown.push_back(key);
                         continue;
                     }
-                    values[key] = edited.config.opt_serialize(key);
+                    const std::string value = edited.config.opt_serialize(key);
+                    if (refused_read_value(key, value)) {
+                        refused.push_back(key);
+                        continue;
+                    }
+                    values[key] = value;
                 }
                 json out{{"scope", scope}, {"preset", edited.name}, {"values", std::move(values)}, {"modified", modified}};
                 if (!unknown.empty())
