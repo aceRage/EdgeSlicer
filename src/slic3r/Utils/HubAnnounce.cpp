@@ -250,7 +250,10 @@ bool start(const Service& s)
                                                        nullptr, nullptr);
     if (err != kDNSServiceErr_NoError) {
         s_ref = nullptr;
-        BOOST_LOG_TRIVIAL(warning) << "HubAnnounce: DNSServiceRegister failed, error " << err;
+        // kDNSServiceErr_NoAuth (-65555): macOS's Local Network privacy refused it - the service type
+        // must be listed in the app's Info.plist NSBonjourServices (cmake/modules/MacOSXBundleInfo.plist.in).
+        BOOST_LOG_TRIVIAL(warning) << "HubAnnounce: DNSServiceRegister failed, error " << err
+                                   << (err == kDNSServiceErr_NoAuth ? " (not allowed: is the type in Info.plist NSBonjourServices?)" : "");
         return false;
     }
     BOOST_LOG_TRIVIAL(info) << "HubAnnounce: announced " << HubPairing::SERVICE_TYPE << " on port " << s.port;
