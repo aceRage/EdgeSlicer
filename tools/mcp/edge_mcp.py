@@ -31,6 +31,12 @@ background); the copy ends with it, whatever way it ends. Several copies can run
 folder.
 
     python edge_mcp.py start --exe <exe> --datadir <scratch> --out <folder> [--arg FILE]... [--seed-send-preset] [--port N]
+                             [--window WxH|keep]
+
+``start`` and ``run`` set the main window's size in the scratch data folder's EdgeSlicer.conf before the copy starts
+(``--window``, default 1700x900; ``keep`` leaves the conf alone): a narrower window has no room for Slice plate, Print
+and the tab gear, and a click on a button the window has no room for is refused.
+
     python edge_mcp.py ready --datadir <scratch> [--timeout S]
     python edge_mcp.py call  --datadir <scratch> TOOL ['{"json": "arguments"}'] [--args-file F] [--file shot.png]
     python edge_mcp.py tools --datadir <scratch> [--brief]
@@ -1781,7 +1787,8 @@ def run(args):
     try:
         log("window: %s" % set_window(args.datadir, args.exe, args.window))
     except ValueError as err:
-        raise SystemExit(str(err))
+        log("FAILED: %s" % err)
+        return EXIT_USAGE
     copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
     client = None
     try:

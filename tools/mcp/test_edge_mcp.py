@@ -348,6 +348,17 @@ class WindowSize(unittest.TestCase):
             self.assertFalse(out.exists())
             self.assertEqual(self.window_of(conf), "0; 0; 1200; 800; 0")
 
+    def test_start_and_run_exit_with_2_on_a_conf_they_cannot_read_and_start_nothing(self):
+        with FakeProfileRoot() as fake:
+            conf = fake.scratch / "EdgeSlicer.conf"
+            conf.write_bytes(b"not a conf")
+            for name in ("start", "run"):
+                code, printed = command([name, "--exe", str(fake.exe), "--datadir", str(fake.scratch), "--out", str(fake.scratch / "out")])
+                self.assertEqual(code, edge_mcp.EXIT_USAGE, msg=name)
+                self.assertIn("--window keep", printed, msg=name)
+            self.assertEqual(conf.read_bytes(), b"not a conf")
+            self.assertFalse((fake.scratch / "mcp").exists())  # no copy was started: no session note, no token
+
 
 class SessionArguments(unittest.TestCase):
     def test_arguments_come_as_json_or_from_a_file(self):
