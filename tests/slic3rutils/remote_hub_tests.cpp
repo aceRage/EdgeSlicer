@@ -1543,3 +1543,251 @@ TEST_CASE("leftover printers: /pair lists forget_printer", "[RemoteHub][forget]"
     const auto f = Slic3r::GUI::RemoteHub::Testing::pair_features();
     CHECK(std::find(f.begin(), f.end(), "forget_printer") != f.end());
 }
+
+// ---- derived cameras (tests/design_app_add_camera.md, PR 1) ---------------------------------
+// POST /r/<token>/printers/<id>/camera derives a camera from the hub's own printer row; every
+// camera reader sees it through state_with_derived(); the Stream tab's own list never changes.
+// Documentation addresses only (192.0.2.0/24); no printer, socket or go2rtc is touched.
+
+namespace {
+const char* const DC_U1_ROW =
+    R"({"id":"sm:U1-0042","kind":"snapmaker","name":"Left U1","model":"Snapmaker U1","ip":"192.0.2.108","port":80,"configured":true})";
+const char* const DC_CC1_ROW =
+    R"({"id":"ph:cc1","kind":"printhost","name":"Carbon","ip":"192.0.2.150","configured":true,)"
+    R"("camera_hint":{"vendor":"elegoo","rkind":"elegoo","route":"/elegoo?id=","available":true,"max_streams":4,"ip":"192.0.2.150"}})";
+const long long DC_T0  = 1765000000000LL;
+const long long DC_12H = 12LL * 60 * 60 * 1000;
+
+nlohmann::json dc_hosts(const std::string& state)
+{
+    const nlohmann::json j = nlohmann::json::parse(state);
+    return j.value("hosts", nlohmann::json::array());
+}
+
+const nlohmann::json* dc_find(const nlohmann::json& hosts, const std::string& id)
+{
+    for (const auto& h : hosts)
+        if (h.value("id", std::string()) == id) return &h;
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("derived cameras: a U1 is derived and then appears in /state and in the id lookup", "[RemoteHub][derived-camera]")
+{
+    const DeriveResult r = derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0);
+    REQUIRE(r.code.empty());
+    REQUIRE(r.status == 200);
+    CHECK(r.existing.empty());
+    CHECK(r.cam.id == "sm:U1-0042");
+    CHECK(r.cam.kind == "u1");
+    CHECK(r.cam.rkind == "url");
+    CHECK(r.cam.ip == "192.0.2.108");
+    CHECK(r.cam.alias == "Left U1");
+
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, r.cam, 64);
+    const std::string tab   = R"({"hosts":[{"id":"cam1","alias":"Desk","ip":"192.0.2.9","kind":"ipcam","rkind":"go2rtc","rname":"s1a2b","rsrc":"onvif://192.0.2.9:80"}],"active":["cam1"]})";
+    const std::string state = state_with_derived(tab, derived);
+    const nlohmann::json hosts = dc_hosts(state);
+    REQUIRE(hosts.size() == 2);
+
+    // The id lookup (lookup_host, /relay/h264, the mosaic) finds it, with the address hub-side.
+    const nlohmann::json* h = dc_find(hosts, "sm:U1-0042");
+    REQUIRE(h != nullptr);
+    CHECK(h->value("ip", std::string()) == "192.0.2.108");
+    CHECK(h->value("rurl", std::string()) == "http://192.0.2.108/webcam/webrtc");
+    CHECK(h->value("derived", false));
+
+    // /state: relayed into go2rtc under a printer-id name, no address and no credential.
+    const nlohmann::json p = nlohmann::json::parse(phone_host_json(h->dump(), { "med", "low" }));
+    CHECK(p.value("id", std::string()) == "sm:U1-0042");
+    CHECK(p.value("rkind", std::string()) == "url");
+    CHECK(p.value("rname", std::string()) == "u1_sm_U1_0042");
+    CHECK(p.value("relay", false));
+    CHECK(p.value("derived", false));
+    CHECK(p.value("rurl", std::string()).empty());
+    CHECK_FALSE(p.contains("ip"));
+    CHECK_FALSE(p.contains("code"));
+    CHECK(p["qnames"].value("low", std::string()) == "u1_sm_U1_0042_low");
+    CHECK(p.dump().find("192.0.2.108") == std::string::npos);
+
+    // The Stream tab's own camera keeps its shape in /state.
+    const nlohmann::json* tabcam = dc_find(hosts, "cam1");
+    REQUIRE(tabcam != nullptr);
+    const nlohmann::json tp = nlohmann::json::parse(phone_host_json(tabcam->dump(), {}));
+    CHECK(tp.value("rname", std::string()) == "s1a2b");
+    CHECK_FALSE(tp.contains("derived"));
+}
+
+TEST_CASE("derived cameras: an Elegoo Centauri Carbon plays through the hub's Elegoo relay", "[RemoteHub][derived-camera]")
+{
+    const DeriveResult r = derive_camera("ph:cc1", DC_CC1_ROW, "{}", DC_T0);
+    REQUIRE(r.code.empty());
+    CHECK(r.cam.kind == "elegoo");
+    CHECK(r.cam.rkind == "elegoo");
+    CHECK(r.cam.ip == "192.0.2.150");
+
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, r.cam, 64);
+    const nlohmann::json hosts = dc_hosts(state_with_derived("", derived));
+    REQUIRE(hosts.size() == 1);
+    const nlohmann::json p = nlohmann::json::parse(phone_host_json(hosts[0].dump(), { "low" }));
+    CHECK(p.value("rkind", std::string()) == "elegoo");
+    CHECK(p.value("rname", std::string()).empty());
+    CHECK_FALSE(p.contains("relay"));
+    CHECK(p.dump().find("192.0.2.150") == std::string::npos);
+}
+
+TEST_CASE("derived cameras: refusals", "[RemoteHub][derived-camera]")
+{
+    SECTION("unknown printer") {
+        const DeriveResult r = derive_camera("sm:nothing", "", "", DC_T0);
+        CHECK(r.status == 404);
+        CHECK(r.code == "no_printer");
+        CHECK_FALSE(r.message.empty());
+    }
+    SECTION("not configured: a leftover row") {
+        const DeriveResult r = derive_camera("sm:U1-0042", R"({"id":"sm:U1-0042","kind":"snapmaker","ip":"192.0.2.108","configured":false})", "", DC_T0);
+        CHECK(r.status == 409);
+        CHECK(r.code == "not_configured");
+    }
+    SECTION("not configured: no window has said yet") {
+        const DeriveResult r = derive_camera("sm:U1-0042", R"({"id":"sm:U1-0042","kind":"snapmaker","ip":"192.0.2.108"})", "", DC_T0);
+        CHECK(r.code == "not_configured");
+    }
+    SECTION("unsupported kind: a Moonraker print host") {
+        const DeriveResult r = derive_camera("ph:voron", R"({"id":"ph:voron","kind":"printhost","host_type":"octoprint","ip":"192.0.2.7","configured":true})", "", DC_T0);
+        CHECK(r.status == 409);
+        CHECK(r.code == "no_camera");
+    }
+    SECTION("unsupported kind: an Elegoo Centauri Carbon 2") {
+        const DeriveResult r = derive_camera("ph:cc2",
+            R"({"id":"ph:cc2","kind":"printhost","ip":"192.0.2.151","configured":true,"cc2":{},"camera_hint":{"vendor":"elegoo","rkind":"elegoo","ip":"192.0.2.151"}})", "", DC_T0);
+        CHECK(r.code == "no_camera");
+    }
+    SECTION("a CC1 that says it has no camera") {
+        const DeriveResult r = derive_camera("ph:cc1",
+            R"({"id":"ph:cc1","kind":"printhost","configured":true,"camera_hint":{"vendor":"elegoo","rkind":"elegoo","available":false,"ip":"192.0.2.150"}})", "", DC_T0);
+        CHECK(r.code == "no_camera");
+    }
+    SECTION("a U1 with no usable address") {
+        CHECK(derive_camera("sm:1", R"({"id":"sm:1","kind":"snapmaker","ip":"","configured":true})", "", DC_T0).code == "no_lan_address");
+        CHECK(derive_camera("sm:1", R"({"id":"sm:1","kind":"snapmaker","ip":"192.0.2.1/x?y","configured":true})", "", DC_T0).code == "no_lan_address");
+        CHECK(derive_camera("sm:1", R"({"id":"sm:1","kind":"snapmaker","ip":"192.0.2.1:8080","configured":true})", "", DC_T0).code == "no_lan_address");
+    }
+}
+
+TEST_CASE("derived cameras: a Bambu printer is refused in PR 1, LAN or cloud-bound, and nothing about it is derived", "[RemoteHub][derived-camera]")
+{
+    const DeriveResult lan = derive_camera("01P00A000000001",
+        R"({"id":"01P00A000000001","kind":"bambu","lan_mode":true,"access_code_set":true,"ip":"192.0.2.20","configured":true})", "", DC_T0);
+    CHECK(lan.status == 409);
+    CHECK(lan.code == "no_camera");
+    CHECK(lan.cam.id.empty());
+    const DeriveResult cloud = derive_camera("01P00A000000002",
+        R"({"id":"01P00A000000002","kind":"bambu","lan_mode":false,"ip":"192.0.2.21","configured":true})", "", DC_T0);
+    CHECK(cloud.code == "no_camera");
+}
+
+TEST_CASE("derived cameras: a Stream-tab camera for the printer always wins", "[RemoteHub][derived-camera]")
+{
+    SECTION("by id: nothing is derived") {
+        const std::string tab = R"({"hosts":[{"id":"sm:U1-0042","alias":"Mine","ip":"192.0.2.108","rkind":"url","rurl":"http://192.0.2.108/webcam/webrtc"}]})";
+        const DeriveResult r = derive_camera("sm:U1-0042", DC_U1_ROW, tab, DC_T0);
+        CHECK(r.code.empty());
+        CHECK(r.existing == "sm:U1-0042");
+        CHECK(r.cam.id.empty());
+    }
+    SECTION("by address") {
+        const std::string tab = R"({"hosts":[{"id":"h7","alias":"U1 cam","ip":"192.0.2.108","rkind":"url","rurl":"http://192.0.2.108/webcam/webrtc"}]})";
+        const DeriveResult r = derive_camera("sm:U1-0042", DC_U1_ROW, tab, DC_T0);
+        CHECK(r.existing == "h7");
+    }
+    SECTION("a Stream-tab camera added later hides the derived one at once and drops it at the sweep") {
+        std::map<std::string, DerivedCamera> derived;
+        keep_derived(derived, derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0).cam, 64);
+        const std::string tab = R"({"hosts":[{"id":"h7","alias":"U1 cam","ip":"192.0.2.108","rkind":"url","rurl":"http://192.0.2.108/webcam/webrtc"}]})";
+        const nlohmann::json hosts = dc_hosts(state_with_derived(tab, derived));
+        CHECK(hosts.size() == 1);
+        CHECK(dc_find(hosts, "sm:U1-0042") == nullptr);
+        const auto gone = derived_to_drop(derived, { "sm:U1-0042" }, tab, DC_T0 + 1000, DC_12H);
+        REQUIRE(gone.size() == 1);
+        CHECK(gone[0] == "sm:U1-0042");
+    }
+}
+
+TEST_CASE("derived cameras: expiry", "[RemoteHub][derived-camera]")
+{
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0).cam, 64);
+    keep_derived(derived, derive_camera("ph:cc1", DC_CC1_ROW, "", DC_T0).cam, 64);
+    const std::set<std::string> rows = { "sm:U1-0042", "ph:cc1" };
+
+    CHECK(derived_to_drop(derived, rows, "", DC_T0 + DC_12H - 1, DC_12H).empty());
+    // A viewer (or another ask) on the U1 restarts its clock; the CC1 nobody watched goes at 12 h.
+    derived["sm:U1-0042"].last_used = DC_T0 + 60000;
+    auto gone = derived_to_drop(derived, rows, "", DC_T0 + DC_12H, DC_12H);
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0] == "ph:cc1");
+    // The printer's row went (Forget, the 5-minute prune) or stopped being set up.
+    gone = derived_to_drop(derived, { "ph:cc1" }, "", DC_T0 + 2000, DC_12H);
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0] == "sm:U1-0042");
+}
+
+TEST_CASE("derived cameras: the Stream tab's own list is never changed (GET /hub/state stays what it saved)", "[RemoteHub][derived-camera]")
+{
+    const std::string tab  = R"({"hosts":[{"id":"cam1","alias":"Desk","ip":"192.0.2.9","code":"x","rkind":"p1"}],"active":["cam1"],"layout":"2x2"})";
+    const std::string copy = tab;
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, derive_camera("sm:U1-0042", DC_U1_ROW, tab, DC_T0).cam, 64);
+    const std::string merged = state_with_derived(tab, derived);
+    CHECK(tab == copy);
+    CHECK(merged != tab);
+    // Everything the Stream tab saved is still there unchanged, the derived host is only appended.
+    const nlohmann::json t = nlohmann::json::parse(tab), m = nlohmann::json::parse(merged);
+    CHECK(m["active"] == t["active"]);
+    CHECK(m["layout"] == t["layout"]);
+    REQUIRE(m["hosts"].size() == 2);
+    CHECK(m["hosts"][0] == t["hosts"][0]);
+    CHECK(m["hosts"][1].value("id", std::string()) == "sm:U1-0042");
+    // No derived camera: the readers get the Stream tab's state byte for byte.
+    CHECK(state_with_derived(tab, {}) == tab);
+    CHECK(state_with_derived("", {}).empty());
+}
+
+TEST_CASE("derived cameras: at most the cap; the least recently used goes first", "[RemoteHub][derived-camera]")
+{
+    std::map<std::string, DerivedCamera> derived;
+    for (int i = 0; i < 3; ++i) {
+        DerivedCamera c;
+        c.id        = "sm:" + std::to_string(i);
+        c.last_used = DC_T0 + i;
+        CHECK(keep_derived(derived, c, 3).empty());
+    }
+    derived["sm:0"].last_used = DC_T0 + 10; // used again: now sm:1 is the oldest
+    DerivedCamera again       = derived["sm:2"];
+    CHECK(keep_derived(derived, again, 3).empty()); // the same id replaces itself
+    DerivedCamera n;
+    n.id        = "sm:new";
+    n.last_used = DC_T0 + 20;
+    CHECK(keep_derived(derived, n, 3) == "sm:1");
+    CHECK(derived.size() == 3);
+    CHECK(derived.count("sm:new") == 1);
+}
+
+TEST_CASE("derived cameras: rate limit, six a minute", "[RemoteHub][derived-camera]")
+{
+    DeriveRateLimit rl;
+    for (int i = 0; i < 6; ++i) CHECK(rl.take(DC_T0 + i * 1000, 6) == 0);
+    const long long wait = rl.take(DC_T0 + 10000, 6);
+    CHECK(wait == 50000);
+    CHECK(rl.take(DC_T0 + 59999, 6) == 1);
+    CHECK(rl.take(DC_T0 + 60000, 6) == 0); // the first one left the window
+}
+
+TEST_CASE("derived cameras: /pair lists printer_camera", "[RemoteHub][derived-camera]")
+{
+    const auto f = pair_features();
+    CHECK(std::find(f.begin(), f.end(), "printer_camera") != f.end());
+}

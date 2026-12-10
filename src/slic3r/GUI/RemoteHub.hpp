@@ -459,6 +459,86 @@ bool instance_api_allowed(const std::string& method, const std::string& sub);
 // The `features` list /pair answers with.
 std::vector<std::string> pair_features();
 
+// ---- derived cameras (tests/design_app_add_camera.md, PR 1) ----
+// POST /r/<token>/printers/<id>/camera: the app asks the hub for the camera of a printer the slicer
+// has set up, so the owner need not add it on the Stream tab first. The hub derives the camera from
+// its own printer row - never from an address, kind or URL the phone sends - and keeps it in memory
+// only, keyed by the printer id, beside the Stream tab's list and never in it (a Stream-tab save
+// replaces that list wholesale, and GET /hub/state must stay exactly what the Stream tab saved).
+// Every camera reader (lookup, /state, /summary, desired streams, the mosaic, the U1 relay) reads the
+// Stream tab's hosts plus these through one helper, state_with_derived().
+//
+// Deriving opens no connection to the printer: go2rtc and the hub's MJPEG relays connect only while
+// somebody watches.
+struct DerivedCamera
+{
+    std::string id;     // the printer id, which is also the camera id (the app's cameraFor joins on it)
+    std::string alias;  // the printer's name
+    std::string kind;   // which derivation made it: "u1" | "elegoo" (hub page, log)
+    std::string rkind;  // the Stream-tab descriptor it plays as: "url" (relayed U1) | "elegoo"
+    std::string ip;     // the printer's LAN host; hub-side only, never in a phone answer or a log line
+    long long   derived_at { 0 }; // unix ms
+    long long   last_used { 0 };  // unix ms of the last ask or viewer; expiry counts from here
+};
+
+// The refusal codes, also what the app words its message by. PR 2 (Bambu) adds lan_liveview_off,
+// no_access_code and needs_slicer, the codes a slicer window's answer maps to.
+struct DeriveResult
+{
+    int           status { 200 };
+    std::string   code;      // "" when ok; else no_printer | not_configured | no_camera | no_lan_address
+    std::string   message;   // one plain-English sentence for the app to show
+    std::string   existing;  // ok and a Stream-tab camera already watches this printer: its id (nothing derived)
+    DerivedCamera cam;       // ok and existing empty: the camera to keep
+};
+
+// Derive the camera for `printer_id` from its hub row (`row_json` as printers_json gives it, with
+// `configured`; empty when the hub has no such row) and the Stream tab's saved state. Pure.
+//   - no row: 404 no_printer; `configured` not true: 409 not_configured (a leftover, or no window
+//     has said yet);
+//   - a Stream-tab camera that already watches the printer (camera_for_printer: by id, then by the
+//     row's address) wins: ok, `existing` set, nothing derived;
+//   - a LAN Snapmaker (U1, kind snapmaker): the camera-streamer page, relayed into go2rtc as
+//     u1_<printer id>;
+//   - an Elegoo Centauri Carbon (a row with camera_hint vendor elegoo, and no cc2 block): the hub's
+//     Elegoo relay;
+//   - anything else, Bambu included (PR 2), and a CC1 whose camera_hint says it has none: 409 no_camera.
+//   - a supported printer with no usable LAN address: 409 no_lan_address.
+DeriveResult derive_camera(const std::string& printer_id, const std::string& row_json, const std::string& stream_tab_state,
+                           long long now_ms);
+
+// The Stream tab's state with the derived cameras appended to its hosts[], as Stream-tab-shaped
+// hosts ({id, alias, rkind, rcam, rurl, ip, derived: true}), so every reader's per-host code applies
+// unchanged. A derived camera a Stream-tab camera now covers (camera_for_printer) is left out: the
+// Stream tab always wins. `stream_tab_state` itself is never changed; "" or unparsable state counts
+// as no hosts (and then only the derived ones are listed).
+std::string state_with_derived(const std::string& stream_tab_state, const std::map<std::string, DerivedCamera>& derived);
+
+// One host as /state gives it to the phone, from a host of state_with_derived(): id, alias, rkind,
+// rcam, rname, rurl, relay, qnames - never an address or a credential. A derived host's rurl is
+// blank (it would name the printer's address) and it carries derived: true. `variants` are the
+// quality suffixes the hub has (quality_variants()).
+std::string phone_host_json(const std::string& host_json, const std::vector<std::string>& variants);
+
+// The derived cameras that must go now: idle for `ttl_ms` (12 h), the printer no longer in
+// `configured_rows` (its row gone, or no longer set up in the slicer), or a Stream-tab camera now
+// covering it.
+std::vector<std::string> derived_to_drop(const std::map<std::string, DerivedCamera>& derived, const std::set<std::string>& configured_rows,
+                                         const std::string& stream_tab_state, long long now_ms, long long ttl_ms);
+
+// Keep `cam` in `derived` (replacing the same id). At `cap` entries the least recently used other
+// one is dropped first; its id is returned ("" when none was).
+std::string keep_derived(std::map<std::string, DerivedCamera>& derived, const DerivedCamera& cam, size_t cap);
+
+// The route's rate limit: at most `per_minute` derives in any 60 s. take() records one and answers
+// 0, or answers how many ms until one is allowed (and records nothing). A repeat ask for a camera
+// that is already derived does not count.
+struct DeriveRateLimit
+{
+    std::vector<long long> at;
+    long long take(long long now_ms, size_t per_minute);
+};
+
 } // namespace Testing
 
 // ---- signing with the hub identity (the push forwarder's X-Hub-Sig) ----
