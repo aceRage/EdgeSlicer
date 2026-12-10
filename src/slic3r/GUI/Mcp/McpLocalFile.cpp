@@ -209,12 +209,13 @@ LocalFile resolve_local_file(const std::string& given, FileUse use, const Remote
         return refused(std::move(refusal));
     const fs::path asked = path_from_utf8(given);
 
+    const fs::path dot("."), dotdot("..");
     // The names still to walk, and the link-free path walked so far.
     std::deque<fs::path> rest;
-    const auto           push_front = [&rest](const fs::path& relative) {
+    const auto           push_front = [&rest, &dot](const fs::path& relative) {
         std::vector<fs::path> names;
         for (const fs::path& name : relative)
-            if (!name.empty() && name != "." && name != "/" && name != "\\")
+            if (!name.empty() && name != dot && name != fs::path("/") && name != fs::path("\\"))
                 names.push_back(name);
         rest.insert(rest.begin(), names.begin(), names.end());
     };
@@ -231,7 +232,7 @@ LocalFile resolve_local_file(const std::string& given, FileUse use, const Remote
     while (!rest.empty()) {
         const fs::path name = rest.front();
         rest.pop_front();
-        if (name == "..") {
+        if (name == dotdot) {
             if (walked != walked.root_path())
                 walked = walked.parent_path();
             continue;

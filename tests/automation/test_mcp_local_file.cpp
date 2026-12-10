@@ -208,7 +208,7 @@ bool same_file(const fs::path& a, const fs::path& b)
 bool goes_through(const fs::path& path, const std::string& name)
 {
     for (const fs::path& part : path)
-        if (part == name)
+        if (part == fs::path(name))
             return true;
     return false;
 }
@@ -344,7 +344,7 @@ TEST_CASE("a file link is judged by what it leads to", "[McpLocalFile]")
     const LocalFile found = resolve_local_file(utf8(good), FileUse::OpenProject, fake.probe());
     CHECK(found.refusal.code == "");
     CHECK(same_file(found.path, dir.path() / "real" / "cube.3mf"));
-    CHECK(found.path.filename() == "cube.3mf");
+    CHECK(found.path.filename() == fs::path("cube.3mf"));
 
     // A target given from the link's own folder.
     REQUIRE(link_file(relative, fs::path("real") / "cube.3mf"));
