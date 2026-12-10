@@ -182,6 +182,9 @@ void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)
         // "+ Discovered": the printers the hub could add a camera for (no address, no code).
         wxWeakRef<StreamPanel> weak(this);
         std::thread([weak]() {
+            // The hub may not run yet (an empty Stream tab never asked for it): start it as hub_start
+            // does. A --no-hub copy only looks for the owner's hub.
+            RemoteHub::ensure_running("", false);
             const auto res = RemoteHub::discover_cameras();
             wxGetApp().CallAfter([weak, res]() {
                 if (weak == nullptr || weak->m_browser == nullptr)
@@ -208,6 +211,7 @@ void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)
             return;
         wxWeakRef<StreamPanel> weak(this);
         std::thread([weak, ids]() {
+            RemoteHub::ensure_running("", false);
             const auto        res   = RemoteHub::keep_cameras(ids);
             const std::string state = RemoteHub::saved_state();
             wxGetApp().CallAfter([weak, res, state]() {
