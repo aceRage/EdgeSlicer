@@ -43,7 +43,10 @@ void register_view_tools(CommandCatalog& catalog)
         "order they opened. Each: `title`, `kind` (main, dialog, window, panel), `modal`, and for a window wx draws "
         "its `ref`, position (`x`, `y`: screen pixels of the desktop the copy runs on), `width`, `height`, `state` "
         "(normal, maximized, minimized, fullscreen) and `resizable`. A dialog the system draws has `native: true` and "
-        "nothing else. It only reads.",
+        "nothing else. A popup open from a window (a drop-down list, a popup panel: what widget_list lists for the "
+        "target popup) follows that window: `kind` popup, `owner` (the window's title), `class`, `ref`, position and "
+        "size; it has no state, and window_screenshot does not take its ref. A menu the system draws is not listed. "
+        "It only reads.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
             return ToolResult::ok(ctx.run_ui([&runtime] { return json{{"windows", runtime.inspector().windows()}}; }));

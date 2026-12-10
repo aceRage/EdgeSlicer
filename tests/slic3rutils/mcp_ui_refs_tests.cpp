@@ -10,6 +10,8 @@
 #include "slic3r/GUI/Mcp/WindowNames.hpp"
 
 #include <wx/app.h>
+#include <wx/aui/auibar.h>
+#include <wx/bitmap.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
 #include <wx/dirdlg.h>
@@ -25,6 +27,7 @@
 #include <cstddef>
 #include <set>
 #include <string>
+#include <vector>
 
 using namespace Slic3r::GUI::Mcp;
 using nlohmann::json;
@@ -84,6 +87,118 @@ TEST_CASE("Mcp: a truncated snapshot ends with a marker naming how much was left
 {
     const std::string out = format_snapshot({node("w1", "window", "Main", 0)}, 37);
     CHECK(out.find("... 37 more nodes") != std::string::npos);
+}
+
+// ---- Edge: what a person can see (off-screen controls) ------------------------------------------
+
+TEST_CASE("Mcp: a control marked scrolled out or off-screen says so on its line", "[Mcp][Edge]")
+{
+    UiNode gear = node("w16", "button", "Show or hide tabs", 1);
+    gear.cls    = "Button";
+    gear.shown  = shown_mark(Shown::OffScreen);
+    UiNode below  = node("w40", "checkbox", "Spiral vase", 1);
+    below.shown   = shown_mark(Shown::ScrolledOut);
+    below.checked = 0;
+    below.x = 10, below.y = 900, below.w = 80, below.h = 20;
+    CHECK(format_snapshot({gear, below, node("w2", "button", "OK", 1)}, 0) ==
+          "  [w16] button \"Show or hide tabs\" (Button) [off-screen]\n"
+          "  [w40] checkbox \"Spiral vase\" [unchecked] [scrolled out] @10,900 80x20\n"
+          "  [w2] button \"OK\"\n");
+    CHECK(shown_mark(Shown::Visible).empty());
+}
+
+TEST_CASE("Mcp: a control is visible when some of it lies inside every window above it", "[Mcp][Edge]")
+{
+    const ClipStep panel{{100, 100, 300, 200}, false, false};
+    const ClipStep window{{0, 0, 1200, 800}, false, false};
+    CHECK(shown_within({120, 120, 80, 24}, {panel, window}) == Shown::Visible);
+    // Half out of its panel: a person still sees and can click the half.
+    CHECK(shown_within({360, 120, 80, 24}, {panel, window}) == Shown::Visible);
+    CHECK(shown_within({120, 290, 80, 24}, {panel, window}) == Shown::Visible);
+    // Nothing above it at all (a window's own content).
+    CHECK(shown_within({5, 5, 10, 10}, {}) == Shown::Visible);
+}
+
+TEST_CASE("Mcp: a control with no size, or outside a window that does not scroll, is off-screen", "[Mcp][Edge]")
+{
+    const ClipStep panel{{100, 100, 300, 200}, false, false};
+    const ClipStep window{{0, 0, 1200, 800}, false, false};
+    // No room in its row: laid out with no size.
+    CHECK(shown_within({120, 120, 0, 0}, {panel, window}) == Shown::OffScreen);
+    CHECK(shown_within({120, 120, 80, 0}, {panel, window}) == Shown::OffScreen);
+    // Past the right edge of the window, inside a row wider than the window.
+    const ClipStep row{{0, 30, 1600, 36}, false, false};
+    CHECK(shown_within({1216, 31, 40, 36}, {row, window}) == Shown::OffScreen);
+    // Just touching the edge shares no pixel with the window.
+    CHECK(shown_within({1200, 31, 40, 36}, {row, window}) == Shown::OffScreen);
+    CHECK(shown_within({1199, 31, 40, 36}, {row, window}) == Shown::Visible);
+    // Left of and above its panel.
+    CHECK(shown_within({10, 120, 80, 24}, {panel, window}) == Shown::OffScreen);
+    CHECK(shown_within({120, 10, 80, 24}, {panel, window}) == Shown::OffScreen);
+    // Inside its panel, but in the part of the panel the window cuts off.
+    const ClipStep wide_panel{{1100, 100, 400, 200}, false, false};
+    CHECK(shown_within({1300, 120, 80, 24}, {wide_panel, window}) == Shown::OffScreen);
+    CHECK(shown_within({1150, 120, 80, 24}, {wide_panel, window}) == Shown::Visible);
+}
+
+TEST_CASE("Mcp: a control outside a panel that scrolls that way is scrolled out", "[Mcp][Edge]")
+{
+    const ClipStep scrolled{{100, 100, 300, 200}, false, true}; // scrolls up and down only
+    const ClipStep window{{0, 0, 1200, 800}, false, false};
+    CHECK(shown_within({120, 900, 80, 24}, {scrolled, window}) == Shown::ScrolledOut);
+    CHECK(shown_within({120, -50, 80, 24}, {scrolled, window}) == Shown::ScrolledOut);
+    // Out sideways, where the panel does not scroll: scrolling cannot bring it back.
+    CHECK(shown_within({500, 120, 80, 24}, {scrolled, window}) == Shown::OffScreen);
+    CHECK(shown_within({500, 900, 80, 24}, {scrolled, window}) == Shown::OffScreen);
+    const ClipStep both{{100, 100, 300, 200}, true, true};
+    CHECK(shown_within({500, 900, 80, 24}, {both, window}) == Shown::ScrolledOut);
+    // A plain panel between the control and the scrolling one does not hide the answer: the control is out of the
+    // plain panel's part that shows, which is the nearest refusal.
+    const ClipStep group{{100, 100, 300, 2000}, false, false};
+    CHECK(shown_within({120, 900, 80, 24}, {group, scrolled, window}) == Shown::ScrolledOut);
+    // A collapsed scrolling panel shows nothing, however it scrolls.
+    const ClipStep collapsed{{100, 100, 300, 0}, false, true};
+    CHECK(shown_within({120, 900, 80, 24}, {collapsed, window}) == Shown::OffScreen);
+    // The nearest window that hides it decides: scrolled out of the inner panel, whatever the outer one does.
+    const ClipStep outer{{0, 0, 600, 400}, false, true};
+    CHECK(shown_within({120, 900, 80, 24}, {scrolled, outer, window}) == Shown::ScrolledOut);
+    // Inside the inner panel, in the part of it the outer scrolling panel has scrolled away.
+    const ClipStep inner_low{{100, 500, 300, 200}, false, true};
+    CHECK(shown_within({120, 520, 80, 24}, {inner_low, outer, window}) == Shown::ScrolledOut);
+}
+
+TEST_CASE("Mcp: the parts two rectangles share", "[Mcp][Edge]")
+{
+    const UiRect both = intersection({0, 0, 100, 50}, {60, 20, 100, 100});
+    CHECK((both.x == 60 && both.y == 20 && both.w == 40 && both.h == 30));
+    const UiRect none = intersection({0, 0, 10, 10}, {50, 50, 10, 10});
+    CHECK((none.w == 0 && none.h == 0));
+}
+
+TEST_CASE("Mcp: how far a panel scrolls to bring a control inside it", "[Mcp][Edge]")
+{
+    // Inside already.
+    CHECK(scroll_delta(10, 20, 200) == 0);
+    CHECK(scroll_delta(0, 200, 200) == 0);
+    // Below: just far enough for its end to be inside.
+    CHECK(scroll_delta(500, 20, 200) == 320);
+    CHECK(scroll_delta(190, 20, 200) == 10);
+    // Above: back to its start.
+    CHECK(scroll_delta(-40, 20, 200) == -40);
+    // Longer than the panel: to its start, not past it.
+    CHECK(scroll_delta(500, 300, 200) == 500);
+    CHECK(scroll_delta(50, 300, 200) == 50);
+
+    // Whole scroll units, rounded away from 0 so the control is wholly inside.
+    CHECK(scroll_units(320, 10) == 32);
+    CHECK(scroll_units(321, 10) == 33);
+    CHECK(scroll_units(1, 10) == 1);
+    CHECK(scroll_units(-40, 10) == -4);
+    CHECK(scroll_units(-41, 10) == -5);
+    CHECK(scroll_units(0, 10) == 0);
+    // An axis that does not scroll.
+    CHECK(scroll_units(320, 0) == 0);
+    CHECK(scroll_units(320, -1) == 0);
 }
 
 TEST_CASE("Mcp: refs are never reused and resolve to their payload while alive", "[Mcp]")
@@ -243,6 +358,48 @@ TEST_CASE("Mcp: a button name stands for its standard id", "[Mcp][Edge]")
     CHECK(standard_dialog_button("Discard") == wxID_NONE);
     CHECK(standard_dialog_button("") == wxID_NONE);
     CHECK(standard_dialog_button("12345678901234567890") == wxID_NONE);
+}
+
+TEST_CASE("Mcp: a toolbar's buttons are listed with label and state; its spacers and labels are not", "[Mcp][Edge]")
+{
+    McpLocaleGuard locale_guard;
+    ensure_wx_for_mcp_tests();
+    // The frame is made and never shown, and the bar is not laid out: only what the items hold is read.
+    auto* frame = new wxFrame(nullptr, wxID_ANY, "t");
+    auto* bar   = new wxAuiToolBar(frame, wxID_ANY);
+    const int file_id = 3101, calib_id = 3102;
+    bar->AddSpacer(5);
+    bar->AddTool(file_id, "File", wxNullBitmap);
+    bar->AddSeparator();
+    bar->AddTool(wxID_SAVE, "", wxNullBitmap);
+    bar->AddTool(wxID_UNDO, "", wxNullBitmap);
+    bar->AddTool(calib_id, "Calibration", wxNullBitmap, "Calibrate the printer");
+    bar->AddStretchSpacer(1);
+    bar->AddLabel(3103, "Untitled", 100);
+    bar->AddTool(3104, "", wxNullBitmap);
+    bar->AddTool(wxID_CLOSE_FRAME, "", wxNullBitmap);
+    bar->EnableTool(wxID_UNDO, false);
+    bar->EnableTool(calib_id, false);
+
+    CHECK(kind_of(bar) == "toolbar");
+    CHECK(shown_of(frame) == Shown::Visible); // a window itself: nothing above it clips it
+    CHECK(shown_of(nullptr) == Shown::OffScreen);
+
+    const std::vector<ToolbarItem> items = toolbar_items(*bar);
+    REQUIRE(items.size() == 6);
+    CHECK((items[0].label == "File" && items[0].name.empty() && items[0].id == file_id && items[0].enabled));
+    CHECK((items[1].label.empty() && items[1].name == "save" && items[1].enabled));
+    CHECK((items[2].name == "undo" && !items[2].enabled));
+    CHECK((items[3].label == "Calibration" && items[3].tip == "Calibrate the printer" && !items[3].enabled));
+    // A button without a label that wx has no id for is named by its number.
+    CHECK((items[4].label.empty() && items[4].name == "tool3104" && items[4].enabled));
+    CHECK(items[5].name == "close");
+    for (const ToolbarItem& item : items)
+        CHECK(item.checked == -1); // plain buttons: none is a check or radio button
+
+    bar->EnableTool(wxID_UNDO, true);
+    CHECK(toolbar_items(*bar)[2].enabled);
+    frame->Destroy();
 }
 
 TEST_CASE("Mcp: a file or folder picker is one the tracker refuses to open; other dialogs are not", "[Mcp][Edge]")

@@ -31,6 +31,12 @@ background); the copy ends with it, whatever way it ends. Several copies can run
 folder.
 
     python edge_mcp.py start --exe <exe> --datadir <scratch> --out <folder> [--arg FILE]... [--seed-send-preset] [--port N]
+                             [--window WxH|keep]
+
+``start`` and ``run`` set the main window's size in the scratch data folder's EdgeSlicer.conf before the copy starts
+(``--window``, default 1700x900; ``keep`` leaves the conf alone): a narrower window has no room for Slice plate, Print
+and the tab gear, and a click on a button the window has no room for is refused.
+
     python edge_mcp.py ready --datadir <scratch> [--timeout S]
     python edge_mcp.py call  --datadir <scratch> TOOL ['{"json": "arguments"}'] [--args-file F] [--file shot.png]
     python edge_mcp.py tools --datadir <scratch> [--brief]
@@ -44,6 +50,7 @@ import argparse
 import base64
 import re
 import ctypes
+import hashlib
 import shutil
 import json
 import os
@@ -881,7 +888,15 @@ def check_inspect(copy, client, report):
               "visible_desktop_before": desk_before, "visible_desktop_after": desk_after,
               "has_preferences_menu_item": "Preferences" in menu_items.get("tree", ""),
               "has_canvas": "] canvas" in text, "fields_with_withheld_value": text.count("value withheld")}
+    # The title bar's buttons are listed apart from the menus, controls a person could not see are marked, and
+    # window_list holds the popups widget_list lists for the target popup (none open here: both empty).
+    popup_lines = [l for l in client.call("widget_list", {"target": "popup"}).get("tree", "").splitlines() if re.match(r"[[]\w+[]] popup", l)]
+    result.update(toolbar_buttons=[l.strip() for l in text.splitlines() if "] tool " in l],
+                  off_screen=text.count("[off-screen]"), scrolled_out=text.count("[scrolled out]"),
+                  popups_listed=len(popup_lines), popup_windows=len([w for w in windows if w.get("kind") == "popup"]))
+    result["has_file_toolbar_button"] = any('] tool "File"' in l for l in result["toolbar_buttons"])
     ok = (result["nodes"] and result["nodes"] > 20 and result["menu_items"] and result["menu_items"] > 20 and
+          result["has_file_toolbar_button"] and result["popups_listed"] == result["popup_windows"] and
           result["has_preferences_menu_item"] and result["buttons"] and windows and windows[0].get("kind") == "main" and
           not [key for key in changed if key not in volatile] and bad_target_refused and no_dialog_refused and
           not desk_before["foreground_is_copy"] and not desk_after["foreground_is_copy"])
@@ -936,6 +951,43 @@ def check_click(copy, client, report):
             refusals["text_field"] = False
         except McpError as err:
             refusals["text_field"] = "unsupported" in str(err)
+    # A title bar button is listed and not clicked yet: unsupported, never a click that did nothing.
+    tool, result["toolbar_button"] = _ref_of(client, "tool", '] tool "File"', "main")
+    if tool is not None:
+        try:
+            client.call("widget_click", {"ref": tool})
+            refusals["toolbar_button"] = False
+        except McpError as err:
+            refusals["toolbar_button"] = "unsupported" in str(err)
+    # A button the window has no room for is marked, and a click on it is refused.
+    hidden, result["off_screen_button"] = _ref_of(client, "button", "[off-screen]", "main")
+    if hidden is not None and "[disabled]" not in result["off_screen_button"]:
+        try:
+            client.call("widget_click", {"ref": hidden})
+            refusals["off_screen_button"] = False
+        except McpError as err:
+            refusals["off_screen_button"] = "not_shown" in str(err)
+    # A popup a click opens (the tab gear's, where the window has room for the gear) is in window_list, the same
+    # one widget_list lists for the target popup; it is listed, not pictured; a second click closes it.
+    gear, gear_line = _ref_of(client, "button", "Show or hide tabs", "main")
+    if gear is not None and "[off-screen]" not in gear_line:
+        popup = {"gear": gear_line, "click": client.call("widget_click", {"ref": gear})}
+        time.sleep(2)
+        listed = [w for w in client.call("window_list")["windows"] if w.get("kind") == "popup"]
+        lines = [l for l in client.call("widget_list", {"target": "popup"}).get("tree", "").splitlines() if re.match(r"[[]\w+[]] popup", l)]
+        popup.update(windows=listed, popup_lines=lines)
+        try:
+            client.call("window_screenshot", {"target": listed[0]["ref"] if listed else "w0"})
+            popup["screenshot_refused"] = False
+        except McpError as err:
+            popup["screenshot_refused"] = "unsupported" in str(err)
+        gear, _ = _ref_of(client, "button", "Show or hide tabs", "main")
+        client.call("widget_click", {"ref": gear})
+        time.sleep(2)
+        popup["left_open"] = len([w for w in client.call("window_list")["windows"] if w.get("kind") == "popup"])
+        result["popup"] = popup
+        refusals["popup_listed"] = (len(listed) >= 1 and len(listed) == len(lines) and bool(listed[0].get("ref")) and
+                                    listed[0].get("width", 0) > 0 and popup["screenshot_refused"] and popup["left_open"] == 0)
     result["refusals"] = refusals
     result["visible_desktop_before"] = desk_before
     result["visible_desktop_after"] = copy.visible_desktop()
@@ -1529,6 +1581,79 @@ def check_commands(copy, client, report, out, with_printer=False):
     return ok
 
 
+# ---- the main window's size -------------------------------------------------------------------
+
+# A copy starts with the main window as large as its data folder's EdgeSlicer.conf says, 1200x800 when it says
+# nothing. That has no room for Slice plate, Print and the tab gear, which widget_click then refuses (not_shown), so
+# start and run set a size with room for them unless told to keep what is there.
+WINDOW_DEFAULT = "1700x900"
+
+
+def parse_window(text):
+    """--window: (width, height) for "WxH", None for "keep". Raises ValueError for anything else."""
+    if text == "keep":
+        return None
+    found = re.fullmatch(r"(\d{3,5})x(\d{3,5})", text)
+    if not found:
+        raise ValueError("--window takes WxH (for example %s) or keep" % WINDOW_DEFAULT)
+    width, height = int(found.group(1)), int(found.group(2))
+    if not (640 <= width <= 16000 and 480 <= height <= 16000):
+        raise ValueError("--window: a width from 640 to 16000 and a height from 480 to 16000")
+    return width, height
+
+
+def conf_checksum(body):
+    """The checksum line's digits for a conf body, as the app writes them: the MD5 of the text up to its last brace,
+    read as text (line ends as LF)."""
+    return hashlib.md5(body.replace(b"\r\n", b"\n")).hexdigest().upper().encode("ascii")
+
+
+def set_window(datadir, exe, size):
+    """Sets the main window's size in the scratch data folder's EdgeSlicer.conf before the copy starts: only the
+    `window_mainframe` value, every other byte kept (the checksum line follows the edit when it was right before).
+    A folder without a conf gets one that holds this key alone. `size` None (keep) changes nothing. Returns what it
+    did, for the log. Only a file under datadir, and never a folder with real profiles."""
+    datadir = check_datadir(datadir, exe)  # before the first write
+    if size is None:
+        return "kept"
+    value = ("40; 40; %d; %d; 0" % size).encode("ascii")  # x; y; width; height; maximized
+    conf = datadir / "EdgeSlicer.conf"
+    if not conf.is_file():
+        datadir.mkdir(parents=True, exist_ok=True)
+        conf.write_bytes(b'{\n    "app": {\n        "window_mainframe": "' + value + b'"\n    }\n}\n')
+        return "%dx%d (conf created)" % size
+    raw = conf.read_bytes()
+    end = raw.rfind(b"}") + 1
+    body, tail = raw[:end], raw[end:]
+    line_end = b"\r\n" if b"\r\n" in body else b"\n"
+    key = re.compile(rb'("window_mainframe"\s*:\s*")[^"]*(")')
+    app = re.search(rb'"app"\s*:\s*\{', body)
+    if key.search(body):
+        edited, did = key.sub(lambda m: m.group(1) + value + m.group(2), body, count=1), "size changed"
+    elif app:
+        empty = body[app.end():].lstrip().startswith(b"}")
+        added = line_end + b'        "window_mainframe": "' + value + b'"' + (line_end + b"    " if empty else b",")
+        edited, did = body[:app.end()] + added + body[app.end():], "size added"
+    else:
+        start = body.find(b"{") + 1
+        empty = body[start:].lstrip().startswith(b"}")
+        added = line_end + b'    "app": {"window_mainframe": "' + value + b'"}' + (line_end if empty else b",")
+        edited, did = body[:start] + added + body[start:], "size added"
+    try:
+        ok = json.loads(edited.decode("utf-8"))["app"]["window_mainframe"] == value.decode("ascii")
+    except (ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise ValueError("--window: %s is not a conf this can set the window size in; use --window keep" % conf)
+    if edited == body:
+        return "%dx%d (already set)" % size
+    stamp = re.search(rb"# MD5 checksum ([0-9A-Fa-f]{32})", tail)
+    if stamp and stamp.group(1).upper() == conf_checksum(body):
+        tail = tail[:stamp.start(1)] + conf_checksum(edited) + tail[stamp.end(1):]
+    conf.write_bytes(edited + tail)
+    return "%dx%d (%s)" % (size + (did,))
+
+
 def seed_send_preset(datadir, exe):
     """Writes a test printer preset into a scratch data folder that has been started once: a Snapmaker J1 (a printer
     that takes the plain print-host queue, not the U1's web page) whose host is SEND_HOST. Only files under datadir."""
@@ -1551,6 +1676,11 @@ def seed_send_preset(datadir, exe):
                    "printer_settings_id": SEND_PRESET, "version": "2.4.9.10"}, out, indent=4)
     with open(os.path.join(folder, SEND_PRESET + ".info"), "w", encoding="utf-8") as out:
         out.write("sync_info = \nuser_id = \nsetting_id = \nbase_id = \nupdated_time = 0\n")
+
+
+# widget_click refuses a button the window has no room for.
+NARROW_WINDOW = ("the main window has no room for Slice plate / Print (widget_list marks them [off-screen]): start the copy "
+                 "with a wider window (--window, default %s)" % WINDOW_DEFAULT)
 
 
 def check_sendpath(copy, client, report):
@@ -1579,6 +1709,9 @@ def check_sendpath(copy, client, report):
     if ref is None or "[disabled]" in line:
         result.update(ok=False, why="Slice plate is not clickable: give a model with --arg and use --seed-send-preset", line=line)
         return False
+    if "[off-screen]" in line:
+        result.update(ok=False, why=NARROW_WINDOW, line=line)
+        return False
     steps.append({"click": "Slice plate", "reply": client.call("widget_click", {"ref": ref})})
     deadline = time.monotonic() + 240
     sliced = False
@@ -1589,6 +1722,9 @@ def check_sendpath(copy, client, report):
     ref, line = _ref_of(client, "button", '"Print"')
     if not sliced or ref is None or "[disabled]" in line:
         result.update(ok=False, why="no clickable Print button after slicing", line=line)
+        return False
+    if "[off-screen]" in line:
+        result.update(ok=False, why=NARROW_WINDOW, line=line)
         return False
     refused_before = client.call("app_state")["agent_test_mode"]["refused"]
     steps.append({"click": "Print", "reply": client.call("widget_click", {"ref": ref})})
@@ -1648,6 +1784,11 @@ def run(args):
     ok = True
     if getattr(args, "seed_send_preset", False):
         seed_send_preset(args.datadir, args.exe)
+    try:
+        log("window: %s" % set_window(args.datadir, args.exe, args.window))
+    except ValueError as err:
+        log("FAILED: %s" % err)
+        return EXIT_USAGE
     copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
     client = None
     try:
@@ -1976,6 +2117,11 @@ def command_start(args):
     if args.seed_send_preset:
         seed_send_preset(args.datadir, args.exe)
     try:
+        log("window: %s" % set_window(args.datadir, args.exe, args.window))
+    except ValueError as err:
+        log("FAILED: %s" % err)
+        return EXIT_USAGE
+    try:
         copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
     except RuntimeError as err:
         log("FAILED: %s" % err)
@@ -2033,6 +2179,10 @@ def main(argv=None):
                    help="before the start, write the test printer preset into the scratch data folder (it must have "
                         "been started once)")
     b.add_argument("--start-timeout", type=int, default=180)
+    b.add_argument("--window", type=parse_window, default=WINDOW_DEFAULT, metavar="WxH",
+                   help="the main window's size, set in the scratch data folder's EdgeSlicer.conf before the start "
+                        "(default %s: room for Slice plate, Print and the tab gear, which a click cannot reach in a "
+                        "narrower window); keep leaves the conf alone" % WINDOW_DEFAULT)
     b.add_argument("--stop-timeout", type=int, default=30)
     c = sub.add_parser("call", help="one tool call to a running copy; prints the reply as JSON. Exit 1 with the "
                                     "refusal's code when the tool refuses, 3 when no copy answers")
@@ -2059,6 +2209,10 @@ def main(argv=None):
     r.add_argument("--datadir", required=True, help="scratch data folder; never the default one")
     r.add_argument("--out", required=True, help="folder for report.json, run.log and pictures")
     r.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick")
+    r.add_argument("--window", type=parse_window, default=WINDOW_DEFAULT, metavar="WxH",
+                   help="the main window's size, set in the scratch data folder's EdgeSlicer.conf before the start "
+                        "(default %s: room for Slice plate, Print and the tab gear, which a click cannot reach in a "
+                        "narrower window); keep leaves the conf alone" % WINDOW_DEFAULT)
     r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
     r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "sendpath", "screenshot", "commands"])
     r.add_argument("--seed-send-preset", action="store_true",

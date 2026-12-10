@@ -36,6 +36,7 @@ struct UiNode
     std::string option;  // config option key of a setting field
     std::string window;  // the ImGui window an ImGui item or text is in
     std::string note;    // anything else worth saying, e.g. "clipped"
+    std::string shown;   // "" for one a person can see; else "scrolled out" or "off-screen" (Shown)
     bool        enabled = true;
     bool        focused = false;
     int         checked = -1; // -1 not checkable, 0/1 state, 2 neither (checked_of())
@@ -45,6 +46,45 @@ struct UiNode
 
 // Compact indented text, one node per line, e.g. `  [w12] button "Slice plate"`.
 std::string format_snapshot(const std::vector<UiNode>& nodes, std::size_t omitted);
+
+// ---- whether a control can be seen in its window -------------------------------------------------
+
+// A rectangle; every rectangle of one question is in the same coordinates (the screen's).
+struct UiRect
+{
+    int x = 0, y = 0, w = 0, h = 0;
+};
+
+// The part two rectangles share; one without area when they share none.
+UiRect intersection(const UiRect& a, const UiRect& b);
+
+// A window above a control, by what it lets through: its client area, and whether it scrolls its content.
+struct ClipStep
+{
+    UiRect client;
+    bool   scrolls_x = false, scrolls_y = false;
+};
+
+// Whether a person could see a control and click it:
+// Visible: some of it lies inside every window above it.
+// ScrolledOut: none of it lies inside a window above it that scrolls the way the control is out: scrolling
+//   brings it back.
+// OffScreen: it has no size (no room for it in its row), or it lies outside a window above it that does not
+//   scroll that way (past the window's edge).
+enum class Shown { Visible, ScrolledOut, OffScreen };
+
+// `above`: the windows above the control, the nearest first, up to its top-level window or popup.
+Shown shown_within(const UiRect& control, const std::vector<ClipStep>& above);
+// The mark a snapshot line carries: "", "scrolled out", "off-screen".
+std::string shown_mark(Shown shown);
+
+// How far, in pixels, a scrolled area has to move along one axis so a control at `pos` (from the start of the
+// area's client part) of `size` lies inside `client_size`: negative towards the start. A control longer than the
+// area is brought to its start. 0 when it is inside already.
+int scroll_delta(int pos, int size, int client_size);
+// That distance in scroll units of `pixels_per_unit`, rounded away from 0 so the control is wholly inside; 0 for
+// an axis that does not scroll.
+int scroll_units(int delta, int pixels_per_unit);
 
 // One item of a popup menu, from a walk that lists a submenu before its items.
 struct MenuEntry
