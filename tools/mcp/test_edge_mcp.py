@@ -177,9 +177,12 @@ class FakeCopy:
                     elif name == "window_screenshot":
                         text = json.dumps({"width": 2, "height": 1})
                         blocks = [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(fake.PNG).decode("ascii")}]
+                    elif name == "app_wait":
+                        text = json.dumps({"satisfied": True})
+                    elif name == "app_state" and not arguments:
+                        text = json.dumps({"tool": name, "arguments": {}, "dialogs": [{"id": 1, "title": "Restore"}]})
                     else:
-                        text = json.dumps({"satisfied": True} if name == "app_wait" else
-                                          {"tool": name, "arguments": arguments, "dialogs": [{"id": 1, "title": "Restore"}]})
+                        text = json.dumps({"tool": name, "arguments": arguments})
                     result = {"content": [{"type": "text", "text": text}] + blocks, "isError": error}
                 else:
                     result = {}
