@@ -2,6 +2,8 @@
 // Http, nlohmann::json, the OS); only the tray icon at the bottom of this file uses wx, with its
 // own minimal wxApp (never GUI_App) created by run_server().
 #include "RemoteHub.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include "BambuCamRelay.hpp"
@@ -723,6 +725,7 @@ static bool              started_by_hub()
 static long spawn_process(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env,
                           bool hide_console, void* job, void** process_out = nullptr)
 {
+    if (Slic3r::AgentTestMode::refuse("starting a hub helper program")) return 0;
     if (process_out) *process_out = nullptr;
 #ifdef _WIN32
     std::wstring cmd;
@@ -1185,6 +1188,7 @@ static void pump(tcp::socket& from, tcp::socket& to)
 static bool run_capture(const std::vector<std::string>& args, std::string& out, int& exit_code, int timeout_ms,
                         bool* timed_out, const std::function<bool(const std::string&)>& stop_early)
 {
+    if (Slic3r::AgentTestMode::refuse("running a helper program")) return false;
     out.clear();
     exit_code = -1;
     if (timed_out) *timed_out = false;
@@ -8757,7 +8761,7 @@ private:
     void open_page()
     {
         // The hub page lives on the control plane, not on the listener a tunnel can front.
-        wxLaunchDefaultBrowser(wxString::Format("http://127.0.0.1:%d/hub/", m_server.snapshot().admin_port));
+        Slic3r::GUI::launch_default_browser(wxString::Format("http://127.0.0.1:%d/hub/", m_server.snapshot().admin_port));
     }
 
     HubServer&            m_server;

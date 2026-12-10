@@ -1,4 +1,5 @@
 #include "PluginLocalhostRelay.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include <boost/asio/ip/address.hpp>
@@ -1148,6 +1149,11 @@ bool relay_prepare(const std::string&       plugin_key,
 
 bool relay_perform(const RelayRequest& request, const std::string& storage_dir, const std::function<bool()>& cancelled, json& reply, std::string& error)
 {
+    // Agent test mode: a plug-in's relayed request does not go through Http, so it is refused here.
+    if (Slic3r::AgentTestMode::refuse("plug-in relay request")) {
+        error = Slic3r::AgentTestMode::refusal("plug-in relay request");
+        return false;
+    }
     const RelayLimits limits = relay_limits();
     Transfer          t;
     t.limits    = &limits;

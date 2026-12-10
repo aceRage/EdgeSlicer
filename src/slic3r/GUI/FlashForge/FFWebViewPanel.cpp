@@ -1,4 +1,5 @@
 #include "FFWebViewPanel.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include <algorithm>
 #include <chrono>
@@ -804,7 +805,7 @@ void FFWebViewPanel::ShowModelDetail(const std::string &data)
 
 #ifdef __APPLE__
         if (m_modelDownloadType == "disable") {
-            wxLaunchDefaultBrowser(m_modelLoadingUrl);
+            Slic3r::GUI::launch_default_browser(m_modelLoadingUrl);
             return;
         }
 #endif
@@ -1533,7 +1534,7 @@ void FFWebViewPanel::OnMainNewWindow(wxWebViewEvent &evt)
         return;
     }
     if (evt.GetURL().Contains("auth.flashforge.com") || evt.GetURL().Contains("desktop.voxelshare.com")) {
-        wxLaunchDefaultBrowser(evt.GetURL(), wxBROWSER_NEW_WINDOW);
+        Slic3r::GUI::launch_default_browser(evt.GetURL(), wxBROWSER_NEW_WINDOW);
     } else {
         m_mainBrowser->LoadURL(evt.GetURL());
     }

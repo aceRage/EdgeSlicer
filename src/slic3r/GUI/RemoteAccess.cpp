@@ -1,4 +1,5 @@
 #include "RemoteAccess.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
@@ -184,6 +185,11 @@ RemoteAccess::AutoConfirmScope::~AutoConfirmScope() { --s_auto_confirm_depth; }
 
 RemoteAccess::Mode RemoteAccess::dialog_mode()
 {
+    // MCP port: in agent test mode nothing answers a dialog on its own, not even one a phone-style
+    // request opens. The dialog stays open, the MCP modal tracker lists it (app_state.dialogs) and the
+    // agent decides. An answered dialog would also get no Exit on the tracker's hook, which would then
+    // keep it for ever (tests/design_orca_mcp_port.md, section 11.3).
+    if (Slic3r::AgentTestMode::enabled()) return Mode::Interactive;
     if (s_auto_confirm_depth > 0) return Mode::Request;
     if (RemoteAccess::get().hidden()) return Mode::Background;
     return Mode::Interactive;
@@ -376,6 +382,10 @@ void RemoteAccess::show_window(const std::string& reason)
         BOOST_LOG_TRIVIAL(warning) << "showcase-render: a window was asked for (" << reason << "), not shown";
         return;
     }
+    // MCP port: a test copy never raises itself or takes the focus; the launcher keeps it on a desktop of
+    // its own, and this holds for a copy started any other way too.
+    if (Slic3r::AgentTestMode::refuse("showing and raising the main window"))
+        return;
     auto show = [reason]() {
         MainFrame* mf = wxGetApp().mainframe;
         if (mf == nullptr) return;
@@ -2831,6 +2841,13 @@ RemoteAccess::ApiResponse RemoteAccess::api_send_preview(int plate, const std::s
 // transfer runs on its own thread and /api/jobs/{id} follows it (kind send).
 RemoteAccess::ApiResponse RemoteAccess::api_send(int plate, const std::string& form_body)
 {
+    // Agent test mode: refused before prepare(), which can already connect to a Bambu printer.
+    if (Slic3r::AgentTestMode::refuse("send to a printer")) {
+        ApiResponse refused;
+        refused.status = 403;
+        refused.body   = nlohmann::json{{"error", Slic3r::AgentTestMode::refusal("send to a printer")}}.dump();
+        return refused;
+    }
     ApiResponse r;
     auto get = [&](const char* k) { return query_param(form_body, k); };
     auto tri = [&](const char* k) { const std::string v = get(k); return v.empty() ? -1 : ((v == "1" || v == "true") ? 1 : 0); };
@@ -2935,6 +2952,13 @@ RemoteAccess::ApiResponse RemoteAccess::api_send(int plate, const std::string& f
 // `controls` on GET /api/printers; anything else is refused before it is sent.
 RemoteAccess::ApiResponse RemoteAccess::api_printer_control(const std::string& printer, const std::string& form_body)
 {
+    // Agent test mode: no command reaches a printer.
+    if (Slic3r::AgentTestMode::refuse("printer control")) {
+        ApiResponse refused;
+        refused.status = 403;
+        refused.body   = nlohmann::json{{"error", Slic3r::AgentTestMode::refusal("printer control")}}.dump();
+        return refused;
+    }
     ApiResponse r;
     auto get = [&](const char* k) { return query_param(form_body, k); };
     RemoteControl::Request req;

@@ -616,6 +616,16 @@ set(SLIC3R_GUI_SOURCES
     GUI/ElegooCamRelay.cpp
     GUI/ElegooCamRelay.hpp
     GUI/RemoteAccess.cpp
+    GUI/Mcp/AutomationRuntime.cpp
+    GUI/Mcp/AutomationRuntime.hpp
+    GUI/Mcp/AutomationRuntimePtr.hpp
+    GUI/Mcp/McpEndpoint.cpp
+    GUI/Mcp/McpEndpoint.hpp
+    GUI/Mcp/McpTools.hpp
+    GUI/Mcp/ModalTracker.cpp
+    GUI/Mcp/ModalTracker.hpp
+    GUI/Mcp/Tools/AppTools.cpp
+    GUI/Mcp/Tools/ToolsCommon.cpp
     GUI/RemoteAccess.hpp
     GUI/RemoteControl.cpp
     GUI/RemoteControl.hpp
@@ -1680,7 +1690,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES})
 encoding_check(libslic3r_gui)
 
 find_package(libnoise REQUIRED)
-target_link_libraries(libslic3r_gui libslic3r cereal::cereal imgui imguizmo minilzo libvgcode glad OpenGL::GL hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise)
+target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo minilzo libvgcode glad OpenGL::GL hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise)
 if (EDGE_PYTHON_PLUGINS)
     target_link_libraries(libslic3r_gui pybind11::embed)
     target_compile_definitions(libslic3r_gui PUBLIC EDGE_PYTHON_PLUGINS)

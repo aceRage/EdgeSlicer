@@ -1,4 +1,5 @@
 #include "HomeVendors.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include "GUI.hpp"
@@ -538,7 +539,7 @@ bool HomeVendors::handle(const json& msg)
     } else if (command == "vendor_open") {
         if (const Vendors::Item* i = item_of(key))
             if (Vendors::is_allowed_url(i->page_url))
-                wxLaunchDefaultBrowser(wxString::FromUTF8(i->page_url));
+                Slic3r::GUI::launch_default_browser(wxString::FromUTF8(i->page_url));
     } else if (command == "vendor_copy") {
         if (const Vendors::Item* i = item_of(key))
             if (Vendors::is_allowed_url(i->page_url) && wxTheClipboard->Open()) {

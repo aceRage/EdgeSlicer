@@ -1,4 +1,5 @@
 #include "CalibrationWizardPage.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "I18N.hpp"
 #include "Widgets/Label.hpp"
 #include "MsgDialog.hpp"
@@ -457,7 +458,7 @@ void CaliPageCaption::create_wiki(wxWindow* parent)
         });
     m_wiki_text->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& e) {
         if (!m_wiki_url.empty())
-            wxLaunchDefaultBrowser(m_wiki_url);
+            Slic3r::GUI::launch_default_browser(m_wiki_url);
         });
 }
 

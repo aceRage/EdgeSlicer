@@ -6,6 +6,9 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/RemoteAccess.hpp"
 #include "slic3r/GUI/RemoteHub.hpp"
+#include "libslic3r/AgentTestMode.hpp"
+#include "common_func/common_func.hpp"
+#include <boost/log/trivial.hpp>
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/InstanceCheck.hpp"
 #include "slic3r/Utils/InstanceRouting.hpp"
@@ -58,6 +61,16 @@ int GUI_Run(GUI_InitParams &params)
         // ...and starts no hub / go2rtc from any panel (they would outlive the job).
         if (params.showcase_render)
             GUI::RemoteHub::disable_spawn();
+        // MCP port: agent test mode is a mode of the process, set before the app exists so that nothing in
+        // its start reaches a printer, the network or another program. It starts no hub or camera relay either.
+        if (params.mcp) {
+            if (const std::string refused = common::mcp_launch_refusal(); !refused.empty()) {
+                BOOST_LOG_TRIVIAL(fatal) << refused;
+                return 2;
+            }
+            Slic3r::AgentTestMode::enable();
+            GUI::RemoteHub::disable_spawn();
+        }
         GUI::GUI_App* gui = new GUI::GUI_App();
         //if (gui->get_app_mode() != GUI::GUI_App::EAppMode::GCodeViewer) {
             // G-code viewer is currently not performing instance check, a new G-code viewer is started every time.

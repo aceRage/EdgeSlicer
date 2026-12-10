@@ -194,6 +194,8 @@ void set_log_observer(std::function<void(int severity, const std::string& messag
  * TODO : This interface may have truncation issues.
  */
 void flush_logs();
+// MCP port (OrcaSlicer #17819): the log file being written, UTF-8, or "" when no log file is open.
+std::string get_log_file_name();
 
 // A special type for strings encoded in the local Windows 8-bit code page.
 // This type is only needed for Perl bindings to relay to Perl that the string is raw, not UTF-8 encoded.

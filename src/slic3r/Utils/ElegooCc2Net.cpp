@@ -3,6 +3,7 @@
 // limits its clients ("too many clients"), and the CC1 path behaves the same way.
 
 #include "ElegooCc2.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "ElegooCc2Monitor.hpp"
 #include "Http.hpp"
 
@@ -53,6 +54,11 @@ public:
 
     bool connect(const std::string& client_id, std::string& error) override
     {
+        // Agent test mode: no printer connection.
+        if (Slic3r::AgentTestMode::refuse_host(m_host, "Elegoo MQTT connection")) {
+            error = Slic3r::AgentTestMode::refusal("Elegoo MQTT connection");
+            return false;
+        }
         try {
             m_client = std::make_unique<mqtt::async_client>("tcp://" + m_host + ":" + std::to_string(MQTT_PORT), client_id);
             mqtt::connect_options opts;

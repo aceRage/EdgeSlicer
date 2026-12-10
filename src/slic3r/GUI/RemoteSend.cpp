@@ -1,4 +1,5 @@
 #include "RemoteSend.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "BambuReprint.hpp"
 #include "BambuSendMapping.hpp"
@@ -2543,6 +2544,11 @@ Sink with_lifecycle_events(const Prepared& p, Sink sink)
 
 void run(std::shared_ptr<Prepared> p, Sink sink)
 {
+    // Agent test mode: no send leaves the test copy.
+    if (Slic3r::AgentTestMode::refuse("send to a printer")) {
+        sink.done(false, Slic3r::AgentTestMode::refusal("send to a printer"), json::object());
+        return;
+    }
     // Plugin lifecycle events (flag ON only; an OFF build passes the sink on untouched).
     EDGE_LIFECYCLE_ONLY(if (p) sink = with_lifecycle_events(*p, std::move(sink));)
     try {

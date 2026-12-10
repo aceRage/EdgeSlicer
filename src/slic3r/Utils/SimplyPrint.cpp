@@ -1,4 +1,5 @@
 #include "SimplyPrint.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 
 #include <openssl/sha.h>
 #include <boost/beast/core/detail/base64.hpp>
@@ -322,7 +323,7 @@ bool SimplyPrint::do_temp_upload(const boost::filesystem::path& file_path,
             const auto url = URL_BASE_HOME"/panel?" + url_encode({{"import", "tmp:" + uuid}, {"filename", filename}});
 
             if (should_open_in_external_browser()) {
-                wxLaunchDefaultBrowser(url);
+                Slic3r::GUI::launch_default_browser(url);
             } else {
                 const auto mainframe = GUI::wxGetApp().mainframe;
                 mainframe->request_select_tab(MainFrame::TabPosition::tpMonitor);

@@ -1,4 +1,5 @@
 #include "libslic3r/Technologies.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 #include "GUI_App.hpp"
@@ -6,6 +7,10 @@
 #include "AmsUiPreview.hpp"
 #include "DarkModeBackground.hpp"
 #include "RemoteAccess.hpp"
+#include "Mcp/AutomationRuntime.hpp"
+#include "Mcp/McpEndpoint.hpp"
+#include "Mcp/McpTools.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "BambuSetupNoticeDialog.hpp"
 #include "RemoteHub.hpp"
 #include "PartPlate.hpp"
@@ -364,6 +369,7 @@ private:
 
 void start_ping_test()
 {
+    if (Slic3r::AgentTestMode::refuse("pinging other hosts")) return;
     return;
     wxArrayString output;
     wxExecute("ping www.amazon.com", output, wxEXEC_NODISABLE);
@@ -1739,9 +1745,12 @@ void GUI_App::post_init()
             std::string language = GUI::into_u8(current_language_code());
             std::string network_ver = Slic3r::NetworkAgent::get_version();
             bool        sys_preset  = app_config->get("sync_system_preset") == "true";
-            this->preset_updater->sync(http_url, language, network_ver, sys_preset ? preset_bundle : nullptr);
-            this->preset_updater->sync_web_async(true);
-            this->check_new_version_sf(false, false);
+            // MCP port: agent test mode fetches no presets, pages or version information.
+            if (!Slic3r::AgentTestMode::enabled()) {
+                this->preset_updater->sync(http_url, language, network_ver, sys_preset ? preset_bundle : nullptr);
+                this->preset_updater->sync_web_async(true);
+                this->check_new_version_sf(false, false);
+            }
             after_profile.mark("preset_updater sync/sync_web_async/check_new_version_sf");
             if (!cw_showed)
                 this->check_legacy_user_filament_presets(false);
@@ -1749,7 +1758,7 @@ void GUI_App::post_init()
             // Bambu Lab's resources only for people with a Bambu printer or login (privacy audit
             // 2026-10); otherwise look again every 30 s, so a printer added later still gets them.
             this->maybe_start_bambu_sync("startup");
-            if (!m_bambu_sync_started && !m_bambu_sync_timer) {
+            if (!m_bambu_sync_started && !m_bambu_sync_timer && !Slic3r::AgentTestMode::enabled()) {
                 m_bambu_sync_timer = new wxTimer();
                 m_bambu_sync_timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) { maybe_start_bambu_sync("later"); });
                 m_bambu_sync_timer->Start(30000);
@@ -1837,6 +1846,12 @@ void GUI_App::post_init()
     // Startup is over at the next idle event (see the wxEVT_IDLE handler).
     m_startup_settle_pending = true;
 
+    // MCP port: the endpoint opens here, once OnInit has succeeded, the main frame exists and init_params (the
+    // --mcp-port) is set. Never earlier: a start-up that fails destroys the application object, and nothing may be
+    // serving then. A Showcase render job (the early return above) gets no endpoint.
+    if (Slic3r::AgentTestMode::enabled() && is_editor())
+        mcp_start();
+
     BOOST_LOG_TRIVIAL(info) << "finished post_init";
 //BBS: remove the single instance currently
 #ifdef _WIN32
@@ -1899,6 +1914,56 @@ GUI_App::GUI_App()
     flush_logs();
     m_fltviews.set_app(this);
     profiler.mark("m_fltviews.set_app");
+}
+
+void GUI_App::mcp_start()
+{
+    if (m_automation || m_mcp_endpoint != nullptr)
+        return;
+    std::string err;
+    m_automation.reset(new Mcp::AutomationRuntime(Mcp::edge_commands()));
+    if (!m_automation->start(err)) {
+        BOOST_LOG_TRIVIAL(error) << "MCP server not started: " << err;
+        return;
+    }
+    m_automation->mark_ready();
+    m_mcp_endpoint = new Mcp::McpEndpoint(*m_automation);
+    const int port = init_params != nullptr ? init_params->mcp_port : 0;
+    if (!m_mcp_endpoint->open(port, err))
+        BOOST_LOG_TRIVIAL(error) << "MCP server not started: " << err;
+    flush_logs();
+}
+
+void GUI_App::mcp_frame_closing(bool recreate)
+{
+    if (!m_automation)
+        return;
+    if (recreate) {
+        m_automation->suspend();
+        return;
+    }
+    if (m_mcp_endpoint != nullptr)
+        m_mcp_endpoint->shut_down();
+    m_automation->stop();
+}
+
+void GUI_App::mcp_stop()
+{
+    if (m_mcp_endpoint != nullptr) {
+        m_mcp_endpoint->shut_down();
+        if (m_automation)
+            m_automation->stop();
+        if (m_mcp_endpoint->drain(std::chrono::seconds(10))) {
+            delete m_mcp_endpoint;
+        } else {
+            // A request thread is still inside the protocol, which uses the runtime: both stay.
+            BOOST_LOG_TRIVIAL(error) << "MCP server: a request did not return; leaving the endpoint in place";
+            (void) m_automation.release();
+        }
+        m_mcp_endpoint = nullptr;
+    }
+    // Stops it and frees it once its calls have returned (AutomationRuntimeDeleter).
+    m_automation.reset();
 }
 
 void GUI_App::shutdown(bool isRecreate)
@@ -2047,6 +2112,12 @@ int GUI_App::download_plugin(std::string name, std::string package_name, Install
     // The one gate in front of the Bambu CDN: EdgeSlicer never downloads Bambu's network plug-in
     // (owner decision, 2026-10), nor the virtual-camera tools. Only the camera component, which the
     // user is asked about first, may pass (see bambu_cdn_package_allowed()).
+    // MCP port: agent test mode downloads nothing.
+    if (Slic3r::AgentTestMode::refuse("downloading a plug-in")) {
+        bool cancel = false;
+        if (pro_fn) pro_fn(InstallStatusDownloadFailed, 0, cancel);
+        return -1;
+    }
     if (!bambu_cdn_package_allowed(package_name)) {
         BOOST_LOG_TRIVIAL(warning) << "[download_plugin]: refused '" << name << "/" << package_name
                                    << "' - EdgeSlicer does not download Bambu plug-ins";
@@ -2855,6 +2926,9 @@ GUI_App::~GUI_App()
     GUI_App::m_app_alive.store(false);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": enter");
+    // MCP port: OnExit does this, but it does not run when OnInit failed or the object is destroyed another way.
+    // Nothing may serve, and no request may be inside the runtime, once the members below start to go.
+    mcp_stop();
 #ifdef EDGE_PYTHON_PLUGINS
     Slic3r::PluginManager::instance().shutdown();
     Slic3r::PythonInterpreter::instance().shutdown();
@@ -3369,6 +3443,9 @@ int GUI_App::OnExit()
     // is quick; it does not throw.
     ZipCleanup::shutdown();
 
+    // MCP port: before anything a call could still be reading goes away.
+    mcp_stop();
+
     // Stop before the device manager goes away: the worker formats state that
     // was read from it, and its destructor clears the presence from the profile.
     m_discord_presence.reset();
@@ -3871,7 +3948,7 @@ bool GUI_App::on_init_inner()
                 switch (result)
                 {
                  case wxID_YES:
-                     wxLaunchDefaultBrowser(download_url);
+                     Slic3r::GUI::launch_default_browser(download_url);
                      wxGetApp().mainframe->Close(true);
                      break;
                  case wxID_NO:
@@ -4224,7 +4301,7 @@ bool GUI_App::on_init_inner()
         m_updateDialog->Hide();
         m_updateDialog->Bind(EVT_DOWN_URL_PACK, [this](wxCommandEvent& event) {
             auto downloadUlr = m_updateDialog->getUrl();
-            wxLaunchDefaultBrowser(downloadUlr);
+            Slic3r::GUI::launch_default_browser(downloadUlr);
         });
     }
     // Was "mainframe construction" and covered new MainFrame too; that has its own mark now.
@@ -4533,12 +4610,13 @@ bool GUI_App::on_init_network(bool try_backup)
     StartupProfiler profiler("GUI_App::on_init_network");
 
     // Showcase S5: a render job loads no network plug-in and reaches no printer or cloud.
-    if (s_showcase_render_mode) {
+    // MCP port: nor does a copy in agent test mode.
+    if (s_showcase_render_mode || Slic3r::AgentTestMode::enabled()) {
         if (!m_device_manager)
             m_device_manager = new Slic3r::DeviceManager();
         if (!m_user_manager)
             m_user_manager = new Slic3r::UserManager();
-        BOOST_LOG_TRIVIAL(info) << "showcase-render: no network";
+        BOOST_LOG_TRIVIAL(info) << (s_showcase_render_mode ? "showcase-render: no network" : "agent test mode: no network plug-in");
         return true;
     }
 
@@ -4681,6 +4759,9 @@ bool GUI_App::init_flashnetwork(const std::string &explicit_path)
 {
     if (m_flashnetwork_loaded)
         return true;
+    // MCP port: agent test mode loads no vendor network library.
+    if (Slic3r::AgentTestMode::refuse("loading the FlashForge network library"))
+        return false;
 
     m_flashnetwork_error.clear();
     m_flashnetwork_path.clear();
@@ -5142,7 +5223,7 @@ void GUI_App::link_to_network_check()
     else {
         url = "https://status.bambulab.com";
     }
-    wxLaunchDefaultBrowser(url);
+    Slic3r::GUI::launch_default_browser(url);
 }
 
 void GUI_App::link_to_lan_only_wiki()
@@ -5159,7 +5240,7 @@ void GUI_App::link_to_lan_only_wiki()
     else {
         url = "https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode";
     }
-    wxLaunchDefaultBrowser(url);
+    Slic3r::GUI::launch_default_browser(url);
 }
 
 bool GUI_App::tabs_as_menu() const
@@ -5518,7 +5599,7 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
         m_updateDialog->Hide();
         m_updateDialog->Bind(EVT_DOWN_URL_PACK, [this](wxCommandEvent& event) {
             auto downloadUlr = m_updateDialog->getUrl();
-            wxLaunchDefaultBrowser(downloadUlr);
+            Slic3r::GUI::launch_default_browser(downloadUlr);
         });
     }
     if (is_editor())
@@ -5553,6 +5634,9 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
 
     m_is_recreating_gui = false;
     RemoteAccess::reopen_gui_gate(); // closed by mainframe->shutdown(true) above
+    // MCP port: suspended by mainframe->shutdown(true) too.
+    if (m_automation)
+        m_automation->resume();
 
     //reload home and device page
     sm_disconnect_current_machine(true);
@@ -6229,6 +6313,9 @@ static bool sm_network_connected()
 
 void GUI_App::sm_start_silent_login()
 {
+    // MCP port: agent test mode signs in nowhere.
+    if (Slic3r::AgentTestMode::enabled())
+        return;
     SMSilentLogin::StartupInputs in;
     in.pref_enabled      = app_config->get_bool(SMSilentLogin::k_pref_key);
     // Only someone who signed in on this computer has a session to come back to; everybody else
@@ -6272,6 +6359,9 @@ void GUI_App::sm_start_silent_login()
 void GUI_App::maybe_start_bambu_sync(const char* why)
 {
     if (m_bambu_sync_started || m_is_closing || !preset_updater || !app_config)
+        return;
+    // MCP port: agent test mode fetches nothing from Bambu Lab.
+    if (Slic3r::AgentTestMode::enabled())
         return;
 
     BambuSync::Inputs in;
@@ -6699,7 +6789,7 @@ static void launch_external_url_from_page(const std::string& url)
         BOOST_LOG_TRIVIAL(warning) << "web bridge: refused to open a non-web URL (" << page_origin_for_log(url) << ")";
         return;
     }
-    wxLaunchDefaultBrowser(wxString::FromUTF8(url));
+    Slic3r::GUI::launch_default_browser(wxString::FromUTF8(url));
 }
 
 std::string GUI_App::handle_web_request(std::string cmd, const std::vector<std::string>& limitCmds)
@@ -9582,7 +9672,7 @@ void GUI_App::open_mall_page_dialog()
         link_url += "?from=EdgeSlicer";
     }
 
-    wxLaunchDefaultBrowser(link_url);
+    Slic3r::GUI::launch_default_browser(link_url);
 }
 
 void GUI_App::open_publish_page_dialog()
@@ -9617,7 +9707,7 @@ void GUI_App::open_publish_page_dialog()
         link_url = host_url + model_url;
     }
 
-    wxLaunchDefaultBrowser(link_url);
+    Slic3r::GUI::launch_default_browser(link_url);
 }
 
 char GUI_App::from_hex(char ch) {
@@ -10137,6 +10227,12 @@ bool GUI_App::config_wizard_startup()
                                << ", privacy flag=\"" << isAgree << "\" -> wizard: " << StartupWizard::reason_name(reason);
     if (reason == StartupWizard::Reason::None)
         return false;
+    // MCP port: a test copy starts on an empty scratch data folder every time. The first-run wizard is a modal
+    // web dialog that needs a person and offers downloads; agent test mode goes on with the default printer.
+    if (Slic3r::AgentTestMode::enabled()) {
+        BOOST_LOG_TRIVIAL(warning) << "config_wizard_startup: agent test mode, the wizard is not shown";
+        return false;
+    }
 
     if (m_hub_managed && RemoteAccess::get().hidden()) {
         // Ultra: the wizard needs a person; a printer-less instance cannot serve the phone anyway.
@@ -10173,7 +10269,7 @@ void GUI_App::check_updates(const bool verbose)
 
 bool GUI_App::open_browser_with_warning_dialog(const wxString& url, int flags/* = 0*/)
 {
-    return wxLaunchDefaultBrowser(url, flags);
+    return Slic3r::GUI::launch_default_browser(url, flags);
 }
 
 // static method accepting a wxWindow object as first parameter

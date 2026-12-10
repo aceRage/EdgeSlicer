@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "PrintSelectKeys.hpp"
 
 #include <wx/control.h>
@@ -1285,6 +1286,9 @@ void MainFrame::shutdown(bool isRecreate)
     // with this frame, and a request that ran after that crashed (c2a7d4de, 2026-09-22). A quit
     // also takes this instance off the hub's list now, so the hub stops routing requests here;
     // a language switch's rebuild reopens the gate once the new frame exists (recreate_GUI).
+    // MCP port: the endpoint closes (a rebuild only suspends it) before the gate drops what its
+    // calls have queued for this thread.
+    wxGetApp().mcp_frame_closing(isRecreate);
     RemoteAccess::close_gui_gate(!isRecreate);
     if (!isRecreate)
         RemoteAccess::get().stop();
@@ -3628,7 +3632,7 @@ void MainFrame::open_mobile_hub()
                 // The hub page is served by the loopback-only control plane, never by the
                 // listener a tunnel can front. No secret in the URL: /hub/ itself is the one
                 // route that does not need it, and the page sends it as a header afterwards.
-                wxLaunchDefaultBrowser(wxString::Format("http://127.0.0.1:%d/hub/", info.admin_port));
+                Slic3r::GUI::launch_default_browser(wxString::Format("http://127.0.0.1:%d/hub/", info.admin_port));
             } else {
                 MessageDialog(nullptr,
                               RemoteHub::no_hub() ? _L("No phone hub is running. This copy was started with --no-hub (or has an edgeslicer_no_hub marker file), "
@@ -4372,7 +4376,7 @@ void MainFrame::init_menubar_as_editor()
                 // Use gitee mirror for China users
                 url = "https://gitee.com/n0isyfox/orca-slicer-docs/wikis/%E6%A0%A1%E5%87%86/%E6%89%93%E5%8D%B0%E5%8F%82%E6%95%B0%E6%A0%A1%E5%87%86";
             }
-            wxLaunchDefaultBrowser(url, wxBROWSER_NEW_WINDOW);
+            Slic3r::GUI::launch_default_browser(url, wxBROWSER_NEW_WINDOW);
         }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
@@ -4508,7 +4512,7 @@ void MainFrame::init_menubar_as_editor()
         [this]() {return m_plater->is_view3D_shown();; }, this);
     // help
     append_menu_item(calib_menu, wxID_ANY, _L("Tutorial"), _L("Calibration help"),
-        [this](wxCommandEvent&) { wxLaunchDefaultBrowser("https://github.com/SoftFever/OrcaSlicer/wiki/Calibration", wxBROWSER_NEW_WINDOW); }, "", nullptr,
+        [this](wxCommandEvent&) { Slic3r::GUI::launch_default_browser("https://github.com/SoftFever/OrcaSlicer/wiki/Calibration", wxBROWSER_NEW_WINDOW); }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
     m_menubar->Append(calib_menu,wxString::Format("&%s", _L("Calibration")));
@@ -5133,7 +5137,7 @@ bool MainFrame::open_printer_device_page(const std::string& id, const PrintersMo
         return true;
     }
     case OpenWay::Browser:
-        if (wxLaunchDefaultBrowser(wxString::FromUTF8(target.url)))
+        if (Slic3r::GUI::launch_default_browser(wxString::FromUTF8(target.url)))
             return true;
         why = "The system browser did not open " + target.url;
         return false;

@@ -1,5 +1,6 @@
 // Implementation of web communication protocol for Slicer Studio
 #include "SSWCP.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "libslic3r/NozzleSync.hpp"
 #include "FilamentColorUtils.hpp"
 #include "SpoolmanDialog.hpp"
@@ -599,7 +600,7 @@ void SSWCP_Instance::sw_OpenBrowser() {
             if (!self) {
                 return;
             }
-            bool res = wxLaunchDefaultBrowser(wx_url);
+            bool res = Slic3r::GUI::launch_default_browser(wx_url);
             if (!res) {
                 self->handle_general_fail(-1, "Open browser failed");
             } else {

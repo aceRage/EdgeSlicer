@@ -1,4 +1,5 @@
 #include "AMSMaterialsSetting.hpp"
+#include "slic3r/GUI/AgentLaunch.hpp"
 #include "ExtrusionCalibration.hpp"
 #include "MsgDialog.hpp"
 #include "GUI_App.hpp"
@@ -331,7 +332,7 @@ void AMSMaterialsSetting::create_panel_kn(wxWindow* parent)
     m_ratio_text->Bind(wxEVT_LEAVE_WINDOW, [this](auto& e) {SetCursor(wxCURSOR_ARROW); });
 
     m_ratio_text->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {
-        wxLaunchDefaultBrowser(wxT("https://wiki.bambulab.com/en/software/bambu-studio/calibration_pa"));
+        Slic3r::GUI::launch_default_browser(wxT("https://wiki.bambulab.com/en/software/bambu-studio/calibration_pa"));
     });
 
 

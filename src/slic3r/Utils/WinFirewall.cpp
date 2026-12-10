@@ -1,4 +1,5 @@
 #include "WinFirewall.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include <boost/dll/runtime_symbol_info.hpp>
@@ -835,6 +836,10 @@ int run_fix_cli(int argc, char** argv)
 ElevatedOutcome run_elevated_fix(void* parent_hwnd, bool allow_public)
 {
     ElevatedOutcome out;
+    if (Slic3r::AgentTestMode::refuse("an elevated Windows Firewall change")) {
+        out.error = Slic3r::AgentTestMode::refusal("an elevated Windows Firewall change");
+        return out;
+    }
 #ifndef _WIN32
     (void) parent_hwnd; (void) allow_public;
     out.error = "Windows Firewall exists only on Windows";

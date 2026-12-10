@@ -1,4 +1,5 @@
 #include "WebView.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/Utils/MacDarkMode.hpp"
@@ -80,6 +81,7 @@ webkit_user_content_manager_unregister_script_message_handler(WebKitUserContentM
 DWORD DownloadAndInstallWV2RT() {
 
   int returnCode = 2; // Download failed
+  if (Slic3r::AgentTestMode::refuse("downloading the WebView2 runtime")) return returnCode;
   // Use fwlink to download WebView2 Bootstrapper at runtime and invoke installation
   // Broken/Invalid Https Certificate will fail to download
   // Use of the download link below is governed by the below terms. You may acquire the link
@@ -679,6 +681,20 @@ private:
 };
 #endif
 
+// MCP port: in agent test mode a web view loads pages from this computer only (local files, the page server and
+// the other loopback services). True when `url` is a page on another host; the refusal is then logged and counted.
+// The engine's own background traffic (WebView2's component updates) cannot be stopped from here.
+static bool agent_test_mode_refuses_page(const wxString& url)
+{
+    if (!Slic3r::AgentTestMode::enabled())
+        return false;
+    const wxString lower = url.Lower();
+    bool           remote = false;
+    for (const char* scheme : {"http://", "https://", "ws://", "wss://", "ftp://"})
+        remote = remote || lower.StartsWith(scheme);
+    return remote && Slic3r::AgentTestMode::refuse_url(std::string(url.ToUTF8().data()), "loading a web page");
+}
+
 wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url, wxString const & brand_tag, bool script_bridge)
 {
 #if wxUSE_WEBVIEW_EDGE
@@ -697,6 +713,8 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url, wxStr
     url2.Replace("\\", "/");
 #endif
     if (!url2.empty()) { url2 = wxURI(url2).BuildURI(); }
+    if (agent_test_mode_refuses_page(url2))
+        url2 = "about:blank";
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << ": " << url2.ToUTF8();
 
 #ifdef __WIN32__
@@ -824,6 +842,14 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url, wxStr
         Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_FATAL, "bury_point_create webview fail and use fakewebview", BP_WEB_VIEW);
         webView = new FakeWebView;
     }
+    // MCP port: every navigation of every view made here, whoever starts it (a link, a script, LoadURL).
+    if (Slic3r::AgentTestMode::enabled())
+        webView->Bind(wxEVT_WEBVIEW_NAVIGATING, [](wxWebViewEvent& evt) {
+            if (agent_test_mode_refuses_page(evt.GetURL()))
+                evt.Veto();
+            else
+                evt.Skip();
+        });
     webView->SetRefData(new WebViewRef(webView));
     g_webviews.push_back(webView);
     webView->EnableAccessToDevTools();

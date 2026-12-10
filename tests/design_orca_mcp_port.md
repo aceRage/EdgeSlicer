@@ -925,6 +925,78 @@ no non-loopback socket, which would catch what this list misses.
   commands we register before anything serves it.
 - The merge checks do not run `automation_tests` until the lead adds it to their test list.
 
+### 11.4.1 Phase 2 as built (branch `feat/mcp-endpoint`, stacked on `feat/mcp-core`)
+
+**Served:** `EdgeSlicer.exe --mcp --datadir <scratch> [--mcp-port N]` starts agent test mode and, at the end of
+`post_init` (see the 2026-12-09 fix below), the MCP endpoint on `127.0.0.1` (bearer token from `EDGE_MCP_TOKEN` or `<datadir>/mcp/token`; port
+picked by the system unless `--mcp-port` names one; port, pid and token published in `<datadir>/mcp/server.json`,
+removed when the endpoint closes). Three tools: `app_state`, `app_wait`, `app_log`.
+
+**Fail closed.** `--mcp` (or `--mcp-port` alone) is refused with exit code 2 before `initSentry()`, the first
+reader of a data folder, in both entry points, unless `--datadir` is absolute and outside the per-user application
+data folder as a whole (`%APPDATA%`, `~/Library/Application Support`, the XDG config folder) and outside the
+portable `data_dir`; ports 13618, 13619 and 13640-13659 are refused too (`src/common_func/McpLaunchGuard.hpp`,
+header-only, unit-tested in `tests/automation`).
+
+**Agent test mode** (`libslic3r/AgentTestMode`) is set in `GUI_Run` before the app object exists. Beside the 11.2
+chokepoints it cuts: the startup wizard (a fresh scratch folder would open it every time), HTTP redirects (one from
+a loopback page could name another host), every web view navigation to another host
+(`WebView::CreateWebView`), and the program launches of D15.
+
+**D15 as built.** `slic3r/GUI/AgentLaunch.hpp` holds `launch_default_browser()` and `launch_default_application()`;
+all 91 `wxLaunchDefaultBrowser` / `wxLaunchDefaultApplication` calls in 46 files go through them, and a test in
+`tests/automation` fails if a raw call comes back. The launches that do not use wx's two functions refuse at their
+own function: the file manager (`desktop_open_*`, two `open_folder`), the external editor, Bambu Studio, Blender, a
+second EdgeSlicer (`start_new_slicer_or_gcodeviewer`), the hub's `spawn_process` / `run_capture`, the camera stream
+tools, ping, the elevated firewall fix, the WebView2 runtime download and post-processing scripts (which throw, so
+an export with scripts fails loudly). Not cut, on purpose: the bundled helpers EdgeSlicer runs for itself (paint
+split worker, ffmpeg for Showcase, the plug-in host, which is behind its own off-by-default flag), drive eject,
+and FlashForge's log export, which only reads local system information.
+
+**Differences from the phase 2 scope above:**
+
+- No `RemoteAccess::Mode::Automation`. Seventeen call sites test `dialog_mode() != Mode::Interactive` to
+  auto-answer; a fourth value would have to be taught to each. In agent test mode `dialog_mode()` returns
+  `Interactive` first thing, so nothing answers a dialog, the modal tracker sees every Enter and Exit, and a
+  phone-style request that opens a dialog waits until the dialog is closed.
+- `ModalTracker` is the stack only (upstream's class and method names); auto-answer rules, native dialogs and
+  button presses come with phase 3.
+- `AutomationRuntime` is the skeleton: dispatcher on `RemoteAccess::post_to_main` (the `MainThreadGate`),
+  `UiInvoker`, `JobRegistry`, `McpCore`, ready and suspend/resume. No recorder, activity log, journal, inspector,
+  plug-in or run scopes.
+- `McpEndpoint` has no takeover of a port another window holds: every copy has its own data folder and an
+  ephemeral port.
+- Deferred to the phase that brings what they act on: `tool_list` / `tool_describe` / `tool_call` (nothing is
+  unlisted yet), `undo` / `redo` (no command changes the project yet), `job_cancel` (no cancellable job yet),
+  `ActivityLog`.
+- `tools/mcp/edge_mcp.py` is new, not a port of `orca_mcp.py`: a ctypes launcher (private desktop, job object,
+  PrintWindow, WM_CLOSE to its own windows only, D17) plus a small HTTP client and the two checks below. No
+  Windows-only C++ was added, so there is nothing to guard for macOS and Linux beyond the existing `#ifdef`s.
+- The scratch folder is not pre-seeded: with the wizard cut it starts empty, which also avoids copying absolute
+  paths from another folder (11.1).
+
+**Found by the private-desktop runs (2026-12-08):**
+
+- On Windows the application library is a module of its own with its own copy of `common_func`, so the
+  executable's `--mcp` never reached it and agent test mode stayed off. The library now reads the flag itself
+  (`common::read_mcp_from_command_line`) and refuses a real profile a second time.
+- "No outbound connection beyond loopback" holds for the main process only. In each run one WebView2 helper
+  (`msedgewebview2.exe`, in the copy's job) opened one connection to a Microsoft address on port 443. The app's
+  own cuts do not reach that process; the launcher reports it and does not fail on it. Open for phase 3.
+- The dialog check posts a broken file to the instance API's `/api/project/open`, which only opens files under
+  `<datadir>/hub/uploads/<folder>/`; the file has to be put there first. Both dialogs were listed by `app_state`
+  while the request was in flight, and nothing answered them.
+- Of the three new test cases the phase 2 scope names, two exist (default data folder refused; a refused action is
+  counted and logged). "A Send attempt is refused at the chokepoint" is covered by code only: no test drives a
+  real send path, and "excluded tools are absent" has nothing to check until a tool is unlisted.
+
+**Found by the Mac build (2026-12-09), fixed:** the endpoint was started at the end of the `GUI_App` constructor
+instead of `post_init()`. `--mcp-port` was ignored (`init_params` is set after the constructor), and a start-up
+that failed destroyed the application while the endpoint still served (use-after-free in a request). It now starts
+at the end of `post_init()`; `McpEndpoint::shut_down()` shuts the request gate first and is final; `~GUI_App` stops
+the endpoint for the paths where `OnExit` never runs. The gate is `McpRequestGate.hpp`, tested in
+`tests/automation`. No graceful quit tool yet (phase 3): the Mac has to end a copy with SIGTERM.
+
 ### 11.5 Decisions added by phase 0
 
 | # | Decision | Recommended answer |
@@ -932,3 +1004,11 @@ no non-loopback socket, which would catch what this list misses.
 | D15 | In agent test mode, what happens to the about 100 places that open the default browser or another program (`wxLaunchDefaultBrowser`, `ShellExecute`, `bambu-connect://`)? They act on the owner's real desktop. | Add one wrapper that refuses in agent test mode and move the call sites to it in phase 2 (mechanical, but it touches many files); until then exclude the tools that reach them and accept the gap for clicked links. |
 | D16 | Agent test mode at the HTTP chokepoint: loopback only, or also the public internet (for example profile downloads) with only private LAN addresses refused? | Loopback only. A test copy needs nothing from the network. |
 | D17 | Should the phase 2 launcher end a copy that does not close within a time limit by ending its job object? | Yes; the data folder is scratch. |
+
+**Decided by the owner on 2026-12-08 ("go with the recommendations, start phase 2"):**
+
+- **D15:** one wrapper refuses browser and program launches in agent test mode.
+- **D16:** loopback only at the HTTP chokepoint.
+- **D17:** the launcher may end a test copy that does not close in time by ending its job object. This holds for a
+  scratch data folder only, and only for the process tree the launcher started.
+- **D3 to D14** stay at the plan's recommendations.

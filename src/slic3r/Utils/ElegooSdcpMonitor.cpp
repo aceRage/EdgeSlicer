@@ -3,6 +3,7 @@
 // waits on a printer's network and a dead printer costs nothing but a timer.
 
 #include "ElegooSdcpMonitor.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/Utils.hpp"
@@ -372,6 +373,11 @@ private:
 
     void connect(bool checkin)
     {
+        // Agent test mode: no printer connection.
+        if (Slic3r::AgentTestMode::refuse_host(m_host, "Elegoo SDCP connection")) {
+            fail(Slic3r::AgentTestMode::refusal("Elegoo SDCP connection"));
+            return;
+        }
         m_connecting        = true;
         m_checkin           = checkin;
         m_status_since_open = false;

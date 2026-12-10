@@ -9,8 +9,10 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests.cpp
     automation_test_utils.hpp
+    test_agent_test_mode.cpp
     test_command_catalog.cpp
     test_edge_mcp.cpp
+    test_mcp_request_gate.cpp
     test_mcp_core.cpp
     test_mcp_http.cpp
     test_mcp_paths.cpp
@@ -21,6 +23,8 @@ add_executable(${_TEST_NAME}_tests
 
 target_link_libraries(${_TEST_NAME}_tests test_common libslic3r_automation libslic3r)
 target_include_directories(${_TEST_NAME}_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+# The D15 test reads the sources: no call site may open a browser or another program past the wrapper.
+target_compile_definitions(${_TEST_NAME}_tests PRIVATE EDGE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
 
