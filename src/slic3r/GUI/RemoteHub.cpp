@@ -15,6 +15,8 @@
 #include "AppPush.hpp"
 #include "HubEventDedupe.hpp"
 #include "BambuCloudWatch.hpp" // a Bambu row's age is its report's, not only the poll's
+#include "BambuNetInfo.hpp"    // camera_address: a Bambu row's camera address (derived cameras)
+#include "libslic3r/libslic3r.h" // SLIC3R_APP_KEY: the slicer's settings file the hub reads a saved access code from
 #include "HubPushOwner.hpp"
 #include "GcodeArchive.hpp" // normalize_printer: the Reprint list's printer names
 #include "SnapmakerLan.hpp" // the LAN cards a "connect" record may belong to
@@ -180,6 +182,8 @@ static const size_t      MAX_CACHED_PRINTERS = 64;
 // at most MAX_CACHED_PRINTERS of them, and at most DERIVE_PER_MINUTE new derives a minute.
 static const long long   DERIVED_IDLE_MS    = 12LL * 60 * 60 * 1000;
 static const size_t      DERIVE_PER_MINUTE  = 6;
+// A refused derive (no access code, LAN Liveview off, ...) is answered from memory for this long.
+static const long long   DERIVE_FAILURE_TTL_MS = 30 * 1000;
 // A remembered row whose printer the slicer no longer lists (a removed printer, a test printer a
 // test copy reported) goes once it has been missing from every live window's `configured` list for
 // this long. The grace covers a window that has just started and not yet read its Bambu cloud list.
@@ -2619,6 +2623,24 @@ Testing::MergedPrinterRow Testing::merge_printer_row(const std::string& cached_r
             out.keep_cached = true;
             return out;
         }
+        // A Bambu printer's camera (derived cameras, PR 2): only the window holding the printer's
+        // MQTT session knows its LAN liveview, and the address the printer reports itself. Another
+        // window's row has neither, so the last known ones are carried, as the last AMS reading is.
+        // A row that does report the liveview (turned off since, say) always replaces it.
+        bool changed = false;
+        if (bambu) {
+            const json ih = incoming.contains("camera_hint") && incoming["camera_hint"].is_object() ? incoming["camera_hint"] : json::object();
+            const json ch = cached.contains("camera_hint") && cached["camera_hint"].is_object() ? cached["camera_hint"] : json::object();
+            if (!ih.contains("liveview") && ch.contains("liveview") && ch.value("vendor", std::string()) == "bambu") {
+                incoming["camera_hint"] = ch;
+                changed                 = true;
+            }
+            if (incoming.value("ip", std::string()).empty() && !cached.value("ip", std::string()).empty()) {
+                incoming["ip"] = cached["ip"];
+                changed        = true;
+            }
+        }
+        if (changed) out.row = incoming.dump();
         if (!row_has_filament(incoming) && row_has_filament(cached)) {
             for (const char* k : { "ams", "ext_spools" }) {
                 if (!cached.contains(k)) continue;
@@ -2685,7 +2707,10 @@ std::vector<std::string> Testing::pair_features()
                                    "known_device",
                                    // POST /r/<token>/printers/<id>/camera: the hub derives a printer's camera on request
                                    // (U1, Elegoo CC1; tests/design_app_add_camera.md)
-                                   "printer_camera" };
+                                   "printer_camera",
+                                   // ... Bambu printers too, with the refusals needs_slicer, lan_liveview_off and
+                                   // no_access_code (PR 2): an app can tell an older hub's no_camera for a Bambu
+                                   "printer_camera_bambu" };
     for (const std::string& s : SliceV1::pair_features())
         f.push_back(s);
     for (const std::string& s : PaintV1::pair_features())
@@ -3412,8 +3437,106 @@ static json parse_state_or_empty(const std::string& state)
     return json::object();
 }
 
+Testing::SavedAccessCode Testing::saved_access_code(const std::string& appconfig_text, const std::string& serial)
+{
+    SavedAccessCode out;
+    // The JSON object, without the "# MD5 checksum ..." line AppConfig::save appends after it.
+    const size_t end = appconfig_text.rfind('}');
+    if (end == std::string::npos) return out;
+    json j;
+    try { j = json::parse(appconfig_text.substr(0, end + 1)); } catch (...) { return out; }
+    if (!j.is_object()) return out;
+    out.readable = true;
+    if (serial.empty()) return out;
+    for (const char* section : { "user_access_code", "access_code" }) {
+        const auto s = j.find(section);
+        if (s == j.end() || !s->is_object()) continue;
+        const auto v = s->find(serial);
+        if (v != s->end() && v->is_string() && !v->get<std::string>().empty()) {
+            out.code = v->get<std::string>();
+            return out;
+        }
+    }
+    return out;
+}
+
+Testing::BambuCameraRow Testing::bambu_camera_row(const std::string& dev_ip, const std::string& net_reported_ip,
+                                                  const std::string& liveview_word, bool has_camera)
+{
+    BambuCameraRow out;
+    out.ip = BambuNetInfo::camera_address(dev_ip, net_reported_ip);
+    json h;
+    h["vendor"] = "bambu";
+    if (liveview_word == "rtsps" || liveview_word == "rtsp" || liveview_word == "local" || liveview_word == "off") {
+        h["liveview"]  = liveview_word;
+        const bool off = liveview_word == "off";
+        if (!off) h["rkind"] = liveview_word == "local" ? "p1" : "go2rtc";
+        h["available"] = has_camera && !off;
+        if (!has_camera)  h["why"] = "no_camera";
+        else if (off)     h["why"] = "lan_liveview_off";
+    }
+    out.camera_hint = h.dump();
+    return out;
+}
+
+std::string Testing::derived_stream_name(const DerivedCamera& c)
+{
+    if (c.kind == "u1") return u1_stream_name(c.id);
+    if (c.kind == "bambu" && c.rkind == "go2rtc") {
+        std::string n = "d_";
+        for (unsigned char ch : c.id) n += Slic3r::is_ascii_alnum(ch) ? (char) ch : '_';
+        return n;
+    }
+    return {};
+}
+
+// hub.log names a printer by a short prefix of its id only (never its address).
+static std::string log_id(const std::string& id) { return id.substr(0, std::min<size_t>(id.size(), 6)) + (id.size() > 6 ? "..." : ""); }
+
+std::string Testing::derived_camera_log(const DerivedCamera& c, const std::string& outcome)
+{
+    std::string kind = c.kind;
+    if (!c.proto.empty()) kind += "/" + c.proto;
+    return "RemoteHub: camera for printer " + log_id(c.id) + " (" + kind + ") " + outcome;
+}
+
+std::string Testing::derive_refusal_json(const DeriveResult& r)
+{
+    return json{ { "error", r.message }, { "code", r.code } }.dump();
+}
+
+void Testing::DeriveFailureCache::put(const std::string& id, const DeriveResult& r, long long now_ms, long long ttl_ms)
+{
+    if (r.code.empty() || ttl_ms <= 0) return;
+    // A refused printer's entry is small; the map is bounded by the configured rows the hub keeps
+    // anyway, but drop expired entries as it goes so a long-running hub does not collect them.
+    for (auto it = m.begin(); it != m.end();)
+        it = it->second.until <= now_ms ? m.erase(it) : std::next(it);
+    Entry e;
+    e.until   = now_ms + ttl_ms;
+    e.status  = r.status;
+    e.code    = r.code;
+    e.message = r.message;
+    m[id]     = e;
+}
+
+bool Testing::DeriveFailureCache::get(const std::string& id, long long now_ms, DeriveResult& out)
+{
+    const auto it = m.find(id);
+    if (it == m.end()) return false;
+    if (it->second.until <= now_ms) {
+        m.erase(it);
+        return false;
+    }
+    out         = DeriveResult();
+    out.status  = it->second.status;
+    out.code    = it->second.code;
+    out.message = it->second.message;
+    return true;
+}
+
 Testing::DeriveResult Testing::derive_camera(const std::string& printer_id, const std::string& row_json, const std::string& stream_tab_state,
-                                             long long now_ms)
+                                             long long now_ms, const std::function<SavedAccessCode(const std::string& serial)>& saved_code)
 {
     DeriveResult res;
     auto refuse = [&res](int status, const char* code, const char* message) {
@@ -3467,9 +3590,36 @@ Testing::DeriveResult Testing::derive_camera(const std::string& printer_id, cons
         c.kind  = "elegoo";
         c.rkind = "elegoo";
         c.ip    = host;
+    } else if (kind == "bambu") {
+        // A Bambu printer, LAN mode or cloud-bound: its LAN liveview, as the Device tab's own live
+        // view plays it (MediaPlayCtrl::try_play_own - which does not look at lan_mode either). The
+        // protocol is the one the printer reported to the window holding its MQTT session, carried
+        // on the row (bambu_camera_row) and remembered by the hub across other windows' rows.
+        const std::string lv = hint.value("vendor", std::string()) == "bambu" ? hint.value("liveview", std::string()) : std::string();
+        if (lv != "rtsps" && lv != "rtsp" && lv != "local" && lv != "off")
+            return refuse(409, "needs_slicer", "Open EdgeSlicer on the PC and select this printer once, so the PC can share its camera.");
+        if (lv == "off")
+            return refuse(409, "lan_liveview_off", "LAN Liveview is off on this printer. Turn it on in the printer's settings.");
+        if (hint.contains("available") && hint["available"].is_boolean() && !hint["available"].get<bool>())
+            return refuse(409, "no_camera", "This printer reports no camera.");
+        if (!derived_host_ok(row_ip)) return refuse(409, "no_lan_address", "The PC does not know this printer's address on the network.");
+        c.kind  = "bambu";
+        c.proto = lv;
+        c.rkind = lv == "local" ? "p1" : "go2rtc";
+        c.ip    = row_ip;
+        // Last, and only now: the saved access code (D3), read from the slicer's settings file.
+        const SavedAccessCode saved = saved_code ? saved_code(printer_id) : SavedAccessCode{};
+        if (saved_code && !saved.readable)
+            return refuse(409, "needs_slicer", "Open EdgeSlicer on the PC and select this printer once, so the PC can share its camera.");
+        // The same rule own_camera_stream / BambuCamRelay apply to a code.
+        bool code_ok = !saved.code.empty() && saved.code.size() <= 32;
+        for (unsigned char ch : saved.code)
+            if (ch < 0x21 || ch > 0x7e) code_ok = false;
+        if (!code_ok)
+            return refuse(409, "no_access_code", "The PC has no access code saved for this printer. Connect to it once in EdgeSlicer on the PC.");
+        c.code = saved.code;
     } else {
-        // Bambu (PR 2: the hub reads the access code itself and asks for the liveview protocol),
-        // the Centauri Carbon 2, Moonraker print hosts, FlashForge and the rest: not derived yet.
+        // The Centauri Carbon 2, Moonraker print hosts, FlashForge and the rest: not derived yet.
         // This arm is the seam those PRs extend.
         return refuse(409, "no_camera", "This printer's camera cannot be played through the PC yet.");
     }
@@ -3500,6 +3650,18 @@ static json derived_host(const Testing::DerivedCamera& c)
     // A U1's rurl is what u1_h264_url() recognises - the camera-streamer page - so the go2rtc
     // relay, the mosaic and /relay/h264 treat it exactly like a Stream-tab U1.
     if (c.kind == "u1") h["rurl"] = "http://" + c.ip + "/webcam/webrtc";
+    if (c.kind == "bambu") {
+        // What a Stream-tab Bambu tile carries for the hub-side readers: the code for lookup_host
+        // (/bambu) and the mosaic, and for RTSPS/RTSP the go2rtc stream under a printer-id name.
+        // phone_host_json whitelists its fields, so none of ip / code / rsrc reaches a phone.
+        h["code"] = c.code;
+        h["rcam"] = c.proto == "local" ? "p1" : c.proto;
+        if (c.rkind == "go2rtc") {
+            h["rname"] = Testing::derived_stream_name(c);
+            h["rsrc"]  = c.proto == "rtsps" ? "rtspx://bblp:" + Testing::js_encode_uri_component(c.code) + "@" + c.ip + ":322/streaming/live/1"
+                                            : "rtsp://bblp:" + Testing::js_encode_uri_component(c.code) + "@" + c.ip + "/streaming/live/1";
+        }
+    }
     return h;
 }
 
@@ -4053,6 +4215,8 @@ private:
     std::string state_with_derived_locked() const { return Testing::state_with_derived(m_state, m_derived); }
     std::string state_with_derived() { std::lock_guard<std::mutex> lock(m_mutex); return state_with_derived_locked(); }
     void        touch_derived(const std::string& id); // a viewer or an ask: restart its idle clock
+    // The derived camera whose go2rtc stream (or one of its quality variants) is `src`; "" if none.
+    std::string derived_id_for_stream(const std::string& src);
     // While alive, `id` counts as being streamed (sweep_derived never expires it); touched at both ends.
     struct DerivedViewGuard
     {
@@ -4156,6 +4320,8 @@ private:
     // or stops being configured, or when a Stream-tab camera covers the printer. Guarded by m_mutex.
     std::map<std::string, Testing::DerivedCamera> m_derived;
     Testing::DeriveRateLimit       m_derive_rate; // guarded by m_mutex
+    Testing::DeriveInFlight        m_derive_inflight; // printer ids being derived right now; guarded by m_mutex
+    Testing::DeriveFailureCache    m_derive_failures; // refused printers, 30 s; guarded by m_mutex
     Testing::DerivedViewers        m_derived_viewers; // relays streaming a camera right now, by id; guarded by m_mutex
     std::atomic<int>               m_mosaic_running { 0 }; // /relay/mosaic connections running (their cells are in use)
     // When somebody last looked at the printers (/summary, /state, a proxied /api/printers): the
@@ -6345,6 +6511,17 @@ bool HubServer::lookup_host(const std::string& id, std::string& ip, std::string&
     return false;
 }
 
+std::string HubServer::derived_id_for_stream(const std::string& src)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const auto& kv : m_derived) {
+        const std::string name = Testing::derived_stream_name(kv.second);
+        if (name.empty() || src.compare(0, name.size(), name) != 0) continue;
+        if (src.size() == name.size() || src[name.size()] == '_') return kv.first;
+    }
+    return {};
+}
+
 void HubServer::touch_derived(const std::string& id)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -6352,33 +6529,80 @@ void HubServer::touch_derived(const std::string& id)
     if (it != m_derived.end()) it->second.last_used = (long long) now_millis();
 }
 
-// hub.log names a printer by a short prefix of its id only (never its address).
-static std::string log_id(const std::string& id) { return id.substr(0, std::min<size_t>(id.size(), 6)) + (id.size() > 6 ? "..." : ""); }
+// D3: a Bambu printer's saved LAN access code, read from the slicer's settings file
+// (<datadir>/EdgeSlicer.conf) - read-only, no AppConfig object, no lock, nothing written. The hub
+// never logs it and keeps it only in m_derived. Not readable (no slicer has saved settings here,
+// or the file is mid-replace): readable false, and the route answers needs_slicer.
+static Testing::SavedAccessCode read_saved_access_code(const std::string& serial)
+{
+    const std::string path = (fs::path(data_dir()) / (SLIC3R_APP_KEY ".conf")).string();
+    boost::nowide::ifstream in(path, std::ios::binary);
+    if (!in) return {};
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return Testing::saved_access_code(ss.str(), serial);
+}
 
 // POST /r/<token>/printers/<id>/camera (see handle_phone). {status, JSON body}:
 //   200 {ok, camera, derived, ready, host}  host is the /state host shape (Testing::phone_host_json);
 //       derived false: a Stream-tab camera already watches the printer, nothing was added;
 //       ready false: go2rtc has not taken the U1 stream yet - play it a moment later.
-//   404/409/503 {error, code}  code no_printer | not_configured | no_camera | no_lan_address | relay_down
-//   429 {error, code: rate_limited, retry_after}
-// Opens no connection to the printer: go2rtc and the MJPEG relay connect only while somebody watches.
+//   404/409/503 {error, code}  code no_printer | not_configured | no_camera | no_lan_address |
+//                              needs_slicer | lan_liveview_off | no_access_code | relay_down
+//   429 {error, code: rate_limited, retry_after}  (6 new cameras a minute; 1 ask per printer at a time)
+// A derive refusal is answered from a 30 s cache (DERIVE_FAILURE_TTL_MS) without redoing the work.
+// Opens no connection to the printer: go2rtc and the MJPEG relays connect only while somebody watches.
 std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& printer_id)
 {
     auto refuse = [&printer_id](int status, const std::string& code, const std::string& message) {
         BOOST_LOG_TRIVIAL(info) << "RemoteHub: camera for printer " << log_id(printer_id) << " refused: " << code;
-        return std::make_pair(status, json{ { "error", message }, { "code", code } }.dump());
+        Testing::DeriveResult r;
+        r.status  = status;
+        r.code    = code;
+        r.message = message;
+        return std::make_pair(status, Testing::derive_refusal_json(r));
     };
+    const long long now = (long long) now_millis();
+    // One ask per printer at a time (a Bambu ask reads the settings file, a go2rtc camera waits for
+    // the stream), and a refused printer is answered from the failure cache for 30 s.
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        Testing::DeriveResult cached;
+        if (m_derive_failures.get(printer_id, now, cached)) {
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: camera for printer " << log_id(printer_id) << " refused (cached): " << cached.code;
+            return std::make_pair(cached.status, Testing::derive_refusal_json(cached));
+        }
+        if (!m_derive_inflight.begin(printer_id))
+            return std::make_pair(429, json{ { "error", "This printer's camera is already being set up; try again in a moment." },
+                                             { "code", "rate_limited" }, { "retry_after", 1 } }.dump());
+    }
+    struct InFlightEnd
+    {
+        HubServer&         hub;
+        const std::string& id;
+        ~InFlightEnd()
+        {
+            std::lock_guard<std::mutex> lock(hub.m_mutex);
+            hub.m_derive_inflight.end(id);
+        }
+    } in_flight_end{ *this, printer_id };
     std::string row;
     for (const json& r : printers_json()) // takes m_mutex itself
         if (r.is_object() && r.value("id", std::string()) == printer_id) { row = r.dump(); break; }
-    const long long now = (long long) now_millis();
     std::string     tab_state;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         tab_state = m_state;
     }
-    const Testing::DeriveResult res = Testing::derive_camera(printer_id, row, tab_state, now);
+    // D3: a Bambu printer's access code comes from the slicer's own settings file, read here, only
+    // once everything else about the printer has passed, and never kept anywhere but m_derived.
+    const Testing::DeriveResult res = Testing::derive_camera(printer_id, row, tab_state, now,
+                                                             [](const std::string& serial) { return read_saved_access_code(serial); });
     if (!res.code.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_derive_failures.put(printer_id, res, now, DERIVE_FAILURE_TTL_MS);
+        }
         // A printer the hub has no row for loses a camera derived for it earlier. One that is only
         // missing from the configured list keeps it through the sweep's grace (sweep_derived), so a
         // poll round that missed a window does not cut a viewer off.
@@ -6411,8 +6635,9 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
     }
     // The relay this camera plays through must be running, or the app would get a camera that
     // can never show a picture.
-    if (cam.kind == "u1" && base.empty()) return refuse(503, "relay_down", "The PC's video relay is not running. Restart EdgeSlicer on the PC.");
-    if (cam.kind == "elegoo" && BambuCamRelay::get().port() == 0)
+    const std::string stream = Testing::derived_stream_name(cam); // "" for one not played through go2rtc
+    if (!stream.empty() && base.empty()) return refuse(503, "relay_down", "The PC's video relay is not running. Restart EdgeSlicer on the PC.");
+    if ((cam.kind == "elegoo" || cam.rkind == "p1") && BambuCamRelay::get().port() == 0)
         return refuse(503, "relay_down", "The PC's camera relay is not running. Restart EdgeSlicer on the PC.");
     // Repeat or new, decided under the same lock that takes the rate token and keeps the camera:
     // two first asks for one printer arriving together take one token and derive it once.
@@ -6421,7 +6646,9 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto it = m_derived.find(printer_id);
-        repeat        = it != m_derived.end() && it->second.kind == cam.kind && it->second.ip == cam.ip;
+        // A changed address, protocol or saved code is a new camera (a stale code would fail for 12 h).
+        repeat        = it != m_derived.end() && it->second.kind == cam.kind && it->second.ip == cam.ip &&
+                 it->second.proto == cam.proto && it->second.code == cam.code;
         if (repeat) {
             it->second.last_used = now;
             it->second.alias     = cam.alias;
@@ -6435,19 +6662,18 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
         }
     }
     if (!evicted.empty()) BOOST_LOG_TRIVIAL(info) << "RemoteHub: derived camera for printer " << log_id(evicted) << " dropped (limit)";
-    BOOST_LOG_TRIVIAL(info) << "RemoteHub: camera for printer " << log_id(printer_id) << " (" << cam.kind << ") "
-                            << (repeat ? "already derived" : "derived");
-    // A new U1 is a new go2rtc stream; an evicted camera (any kind may evict a U1) is one less.
-    // The sync worker PUTs / DELETEs; nothing connects to the printer.
+    BOOST_LOG_TRIVIAL(info) << Testing::derived_camera_log(cam, repeat ? "already derived" : "derived");
+    // A new U1 or Bambu RTSPS camera is a new go2rtc stream; an evicted camera (any kind may evict
+    // one) is one less. The sync worker PUTs / DELETEs; nothing connects to the printer.
     bool synced = false;
-    if (!repeat && (cam.kind == "u1" || !evicted.empty())) {
+    if (!repeat && (!stream.empty() || !evicted.empty())) {
         register_streams();
         synced = true;
     }
     bool ready = true;
-    if (cam.kind == "u1") {
+    if (!stream.empty()) {
         // Wait briefly for go2rtc to list the stream, so the app can play it as soon as this answers.
-        const std::string name = u1_stream_name(printer_id);
+        const std::string& name = stream;
         auto in_go2rtc = [&base, &name]() {
             bool yes = false;
             Http::get(base + "/api/streams?src=" + encode_component(name))
@@ -7434,6 +7660,7 @@ void HubServer::handle_hub(tcp::socket& client, Request& r)
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_state = body;
+            m_derive_failures.clear(); // a Stream-tab camera added for a refused printer answers at once
         }
         write_file(streams_json_path(), body);
         register_streams();
@@ -8118,7 +8345,7 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
             { {"method", "GET"},  {"path", "/pair"},                {"description", "the pairing document: name (this PC), hub, version, hub_instance, urls {lan, remote}, ips, push {webpush, apns, fcm, unified}, token_version and features"} },
             { {"method", "GET"},  {"path", "/printers/{id}/thumbnail.png"}, {"description", "the running job's picture for that printer, from the G-code archive; 404 when there is none"} },
             { {"method", "POST"}, {"path", "/printers/{id}/forget"}, {"description", "Content-Type application/json, body ignored ({}): remove a printer - the Printers tab's Remove printer. A leftover (/summary configured: false) loses its hub row; any other printer is deleted at its source first (a saved print-host device, a LAN Snapmaker with a tombstone so discovery does not re-add it, a Bambu LAN printer's login), by a live slicer window or, with none open, by the hub itself. /summary rows carry remove {mode remove|logout|explain, kind, reason?}. {ok, id, forgotten, removed, done[], reason_kind} on 200; 404 no such row; 409 {error, reason_kind} for what cannot be removed here: bambu_cloud (remove it from the Bambu account), preset_host, device_connection, needs_slicer (a Bambu LAN log out with no slicer open). Rows the slicer stops listing also go by themselves after 5 minutes, and at once when the hub starts. (The loopback control plane's POST /hub/printers/{id}/forget?removed=1 is the Printers tab's Remove printer: the printer was just deleted at its source, so it is taken off the configured list and its row goes.)"} },
-            { {"method", "POST"}, {"path", "/printers/{id}/camera"}, {"description", "Content-Type application/json, body ignored ({}): add this printer's camera on the hub when no Stream-tab camera watches it (feature printer_camera). Only the id is taken from the request; the hub derives the camera from its own row - a LAN Snapmaker U1 (relayed into go2rtc as u1_<id>) or an Elegoo Centauri Carbon (the hub's MJPEG relay) - keeps it in memory (12 h without a viewer) and lists it in /state hosts with id = the printer id and derived: true. Opens no printer connection; the relay connects while somebody watches. {ok, camera, derived, ready, host {id, alias, rkind, rcam, rname, rurl, relay?, qnames?, derived?}} on 200 (derived false: a Stream-tab camera already covers the printer; ready false: the go2rtc stream is not listed yet, play it a moment later); {error, code} otherwise: 404 no_printer, 409 not_configured | no_camera | no_lan_address, 503 relay_down, 429 rate_limited with retry_after (6 new cameras a minute)."} },
+            { {"method", "POST"}, {"path", "/printers/{id}/camera"}, {"description", "Content-Type application/json, body ignored ({}): add this printer's camera on the hub when no Stream-tab camera watches it (feature printer_camera). Only the id is taken from the request; the hub derives the camera from its own row - a LAN Snapmaker U1 (relayed into go2rtc as u1_<id>), an Elegoo Centauri Carbon (the hub's MJPEG relay) or a Bambu printer on the PC's LAN, LAN mode or cloud-bound (feature printer_camera_bambu: the LAN liveview the printer reported, RTSPS/RTSP as the go2rtc stream d_<id>, port 6000 as rkind p1 through /bambu?id=, with the access code the slicer saved on this PC - never in any answer) - keeps it in memory (12 h without a viewer) and lists it in /state hosts with id = the printer id and derived: true. Opens no printer connection; the relay connects while somebody watches. {ok, camera, derived, ready, host {id, alias, rkind, rcam, rname, rurl, relay?, qnames?, derived?}} on 200 (derived false: a Stream-tab camera already covers the printer; ready false: the go2rtc stream is not listed yet, play it a moment later); {error, code} otherwise: 404 no_printer, 409 not_configured | no_camera | no_lan_address | needs_slicer (open EdgeSlicer on the PC and select the printer once) | lan_liveview_off | no_access_code, 503 relay_down, 429 rate_limited with retry_after (6 new cameras a minute; one ask per printer at a time). A refusal is repeated from memory for 30 s."} },
             { {"method", "GET"},  {"path", "/ping.gif"},            {"description", "a 43-byte never-cached GIF; the phone page's beacon for \"is the home network reachable from here\""} },
             { {"method", "GET"},  {"path", "/events?since={id}"},   {"description", "printer events the slicer instances reported (started / finished / failed / cancelled / paused / resumed / runout / error), newest last: {events, last_id, hub_instance}. hub_instance changes only when a data dir's hub settings are created, so a client can tell an id reset from an id it has already seen"} },
             { {"method", "GET"},  {"path", "/push/key"},            {"description", "the hub's VAPID public key, for PushManager.subscribe()"} },
@@ -8385,6 +8612,12 @@ void HubServer::serve(std::unique_ptr<tcp::socket> owner, bool admin)
             // Labelled with its stream, so register_streams() can move this viewer off a stream
             // whose source it replaced or removed (and so let go2rtc close the old connection).
             tracked.tag(GO2RTC_VIEWER_TAG + query_param(r.query, "src"));
+            // A derived Bambu RTSPS camera is pulled by go2rtc straight from the printer, so this
+            // tunnel is the one sign somebody watches it: never expired mid-view. (A U1's
+            // /relay/h264 already counts; a Stream-tab stream maps to no derived camera.)
+            const std::string derived_id = derived_id_for_stream(query_param(r.query, "src"));
+            std::unique_ptr<DerivedViewGuard> viewing;
+            if (!derived_id.empty()) viewing.reset(new DerivedViewGuard(*this, derived_id));
             tunnel(client, go2rtc_port, force_close(go2rtc_head(r.head, auth)), r.pending);
             return;
         }
@@ -8485,6 +8718,7 @@ void HubServer::serve(std::unique_ptr<tcp::socket> owner, bool admin)
             const std::string new_head = "GET /bambu?ip=" + percent_encode(ip) + "&code=" + percent_encode(code) +
                                          (fps > 0 ? "&fps=" + std::to_string(fps) : "") + " HTTP/1.1\r\n" +
                                          r.head.substr(r.head.find("\r\n") + 2);
+            DerivedViewGuard viewing(*this, query_param(r.query, "id")); // a derived P1/A1 is never expired mid-view
             tunnel(client, relay, force_close(new_head), "");
         } else if (rest == "/elegoo" || rest == "/elegoo/status") {
             // A Centauri Carbon camera: the same relay the PC's Stream tab uses, so a phone is one

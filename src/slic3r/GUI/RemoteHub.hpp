@@ -474,23 +474,97 @@ struct DerivedCamera
 {
     std::string id;     // the printer id, which is also the camera id (the app's cameraFor joins on it)
     std::string alias;  // the printer's name
-    std::string kind;   // which derivation made it: "u1" | "elegoo" (hub page, log)
-    std::string rkind;  // the Stream-tab descriptor it plays as: "url" (relayed U1) | "elegoo"
+    std::string kind;   // which derivation made it: "u1" | "elegoo" | "bambu" (hub page, log)
+    std::string rkind;  // the Stream-tab descriptor it plays as: "url" (relayed U1) | "elegoo" |
+                        // "go2rtc" (Bambu RTSPS/RTSP, d_<id>) | "p1" (Bambu port 6000 via /bambu)
+    std::string proto;  // Bambu only: the printer's LAN liveview, "rtsps" | "rtsp" | "local"
     std::string ip;     // the printer's LAN host; hub-side only, never in a phone answer or a log line
+    // Bambu only: the LAN access code, read from the slicer's saved settings (D3). Hub memory only:
+    // never in a phone answer, a log line, streams.json or GET /hub/state. It goes where a Stream-tab
+    // code already goes - the loopback relay query and the go2rtc source.
+    std::string code;
     long long   derived_at { 0 }; // unix ms
     long long   last_used { 0 };  // unix ms of the last ask or viewer; expiry counts from here
     long long   unconfigured_since { 0 }; // unix ms the printer was first missing from the configured rows (0: it is there)
 };
 
-// The refusal codes, also what the app words its message by. PR 2 (Bambu) adds lan_liveview_off,
-// no_access_code and needs_slicer, the codes a slicer window's answer maps to.
+// The refusal codes, also what the app words its message by.
 struct DeriveResult
 {
     int           status { 200 };
-    std::string   code;      // "" when ok; else no_printer | not_configured | no_camera | no_lan_address
+    std::string   code;      // "" when ok; else no_printer | not_configured | no_camera | no_lan_address |
+                             // needs_slicer | lan_liveview_off | no_access_code (Bambu)
     std::string   message;   // one plain-English sentence for the app to show
     std::string   existing;  // ok and a Stream-tab camera already watches this printer: its id (nothing derived)
     DerivedCamera cam;       // ok and existing empty: the camera to keep
+};
+
+// A Bambu printer's saved LAN access code, as the slicer keeps it in its settings file
+// (<datadir>/EdgeSlicer.conf, JSON followed by a "# MD5 checksum" line): the user-typed code
+// (section user_access_code) when there is one, else the one the printer gave (access_code),
+// keyed by serial - MachineObject::get_access_code's order. `readable` is false when the text is
+// not such a file (missing, half-written, not JSON); `code` is then empty. Read-only, pure.
+struct SavedAccessCode
+{
+    bool        readable { false };
+    std::string code;
+};
+SavedAccessCode saved_access_code(const std::string& appconfig_text, const std::string& serial);
+
+// What a slicer window puts on a Bambu printer's /api/printers row for the camera (RemoteAccess):
+//   ip           - the camera's address, BambuNetInfo::camera_address: the discovered / saved one,
+//                  else the one the printer reports itself (a cloud-bound printer on the LAN whose
+//                  discovery never arrived), as the Device tab's live view uses it; "" when none;
+//   camera_hint  - no secret: {vendor "bambu", liveview "rtsps"|"rtsp"|"local"|"off", rkind
+//                  "go2rtc"|"p1", available, why "lan_liveview_off"|"no_camera"}. `liveview` is
+//                  absent (and so is everything but vendor) while the printer has not reported its
+//                  camera to this window - only the window holding its MQTT session knows it.
+// `liveview_word` is MachineObject::liveview_local as "rtsps" | "rtsp" | "local" | "off" | "" (none).
+struct BambuCameraRow
+{
+    std::string ip;
+    std::string camera_hint; // JSON object
+};
+BambuCameraRow bambu_camera_row(const std::string& dev_ip, const std::string& net_reported_ip, const std::string& liveview_word,
+                                bool has_camera);
+
+// A derived camera's go2rtc stream name: u1_<id> for a U1, d_<id> for a Bambu RTSPS/RTSP camera
+// (printer-id based - nothing derived from the access code reaches the phone, D4); "" for one that
+// is not a go2rtc stream (a CC1, a Bambu P1/A1 played through /bambu).
+std::string derived_stream_name(const DerivedCamera& c);
+
+// The one hub.log line for a derived camera's outcome: a 6-character id prefix, the kind and the
+// outcome - never the address, the access code or the whole id.
+std::string derived_camera_log(const DerivedCamera& c, const std::string& outcome);
+
+// A refusal as the route answers it: {error, code}. Nothing from the camera itself.
+std::string derive_refusal_json(const DeriveResult& r);
+
+// The route's 1-in-flight limit per printer: begin() is false while another ask for the same id is
+// being worked on (the route answers 429 rate_limited, retry_after 1).
+struct DeriveInFlight
+{
+    std::set<std::string> ids;
+    bool                  begin(const std::string& id) { return ids.insert(id).second; }
+    void                  end(const std::string& id) { ids.erase(id); }
+};
+
+// The route's failure cache: a refused printer is answered from here for `ttl_ms` (30 s), so a
+// retry loop does not make the hub redo the work (read the settings file, parse the rows). Only
+// derive refusals are kept - never a 429 or a 503. clear() when the Stream tab saves.
+struct DeriveFailureCache
+{
+    struct Entry
+    {
+        long long   until { 0 };
+        int         status { 0 };
+        std::string code;
+        std::string message;
+    };
+    std::map<std::string, Entry> m;
+    void put(const std::string& id, const DeriveResult& r, long long now_ms, long long ttl_ms);
+    bool get(const std::string& id, long long now_ms, DeriveResult& out); // false: nothing cached (an expired entry goes)
+    void clear() { m.clear(); }
 };
 
 // Derive the camera for `printer_id` from its hub row (`row_json` as printers_json gives it, with
@@ -504,10 +578,17 @@ struct DeriveResult
 //     u1_<printer id>;
 //   - an Elegoo Centauri Carbon (a row with camera_hint vendor elegoo, and no cc2 block): the hub's
 //     Elegoo relay;
-//   - anything else, Bambu included (PR 2), and a CC1 whose camera_hint says it has none: 409 no_camera.
+//   - a Bambu printer (kind bambu; LAN mode or cloud-bound, as long as the PC knows a LAN address):
+//     the protocol the printer reported (camera_hint liveview) - RTSPS/RTSP (X1, H2, P2S) as the
+//     go2rtc stream d_<printer id>, port 6000 (P1, A1) through the hub's /bambu relay - with the
+//     access code `saved_code(serial)` gives. Refused, in this order: needs_slicer (the protocol was
+//     never reported to a window, or the settings file cannot be read), lan_liveview_off,
+//     no_camera (the printer says it has none), no_lan_address, no_access_code. All 409.
+//     `saved_code` is asked only when everything else passed; without one the code is missing;
+//   - anything else, and a CC1 whose camera_hint says it has none: 409 no_camera.
 //   - a supported printer with no usable LAN address: 409 no_lan_address.
 DeriveResult derive_camera(const std::string& printer_id, const std::string& row_json, const std::string& stream_tab_state,
-                           long long now_ms);
+                           long long now_ms, const std::function<SavedAccessCode(const std::string& serial)>& saved_code = nullptr);
 
 // The Stream tab's state with the derived cameras appended to its hosts[], as Stream-tab-shaped
 // hosts ({id, alias, rkind, rcam, rurl, ip, derived: true}), so every reader's per-host code applies
