@@ -170,9 +170,11 @@ private:
 
 struct Harness
 {
-    FakeUiThread ui;
+    // Before `ui`: its thread reads and writes the guards (the invoker's reader, modal_loop() as it leaves) until it is
+    // joined, which is when `ui` is destroyed. Members go in reverse order, so these must still be there then.
     std::mutex   guards_mutex;
     GuardState   guards;
+    FakeUiThread ui;
     // The guards' dialogs double as the snapshot ModalTracker publishes to other threads.
     UiInvoker    invoker{ui,
                       [this] {
