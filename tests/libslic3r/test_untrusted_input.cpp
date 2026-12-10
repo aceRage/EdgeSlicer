@@ -1,6 +1,7 @@
 #include <edge_test_scratch.hpp>
 #include <catch2/catch.hpp>
 
+#include "libslic3r/AgentTestMode.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/EmbossShape.hpp"
 #include "libslic3r/NSVGUtils.hpp"
@@ -976,6 +977,20 @@ TEST_CASE("a bed file on a share is flagged however its slashes are written", "[
         cfg.set_key_value("bed_custom_model", new ConfigOptionString(path));
         INFO(path);
         CHECK(find_untrusted_settings(cfg, "p", TrustedValues{}).empty());
+    }
+}
+
+TEST_CASE("untrusted settings are offered for keeping only to a person, never in agent test mode", "[Untrusted][Settings]")
+{
+    {
+        Slic3r::AgentTestMode::ScopedForTests off(false);
+        CHECK(may_ask_to_keep_untrusted(true));
+        CHECK_FALSE(may_ask_to_keep_untrusted(false));
+    }
+    {
+        Slic3r::AgentTestMode::ScopedForTests on;
+        CHECK_FALSE(may_ask_to_keep_untrusted(true));
+        CHECK_FALSE(may_ask_to_keep_untrusted(false));
     }
 }
 

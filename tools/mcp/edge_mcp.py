@@ -1139,6 +1139,22 @@ def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def _plant_setting(source, target, key, value):
+    """Copies the project `source` to `target` with `key` set to `value` in its project settings. True if the
+    settings entry was found and rewritten."""
+    import zipfile
+    planted = False
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename == "Metadata/project_settings.config":
+                settings = json.loads(data.decode("utf-8"))
+                settings[key] = value
+                data, planted = json.dumps(settings, indent=4).encode("utf-8"), True
+            dst.writestr(item.filename, data)
+    return planted
+
+
 def check_commands(copy, client, report, out, with_printer=False):
     """Phase 5: the project, object, plate, preset and settings commands, as one loop on a scratch data folder.
 
@@ -1355,6 +1371,22 @@ def check_commands(copy, client, report, out, with_printer=False):
     reread = client.call("settings_get", {"keys": ["layer_height"]})
     result["steps"]["setting_after_reopen"] = reread
     need("project_kept_the_setting", reread["values"].get("layer_height") == target)
+
+    # ---- a project that carries a script: removed on open, and nobody is asked ----------------------
+    scripted = out / "scripted" / "scripted.3mf"
+    scripted.parent.mkdir(parents=True, exist_ok=True)
+    planted = _plant_setting(saved_path, scripted, "post_process", ["no_such_program_for_this_test --flag"])
+    step = {"planted": planted}
+    if planted:
+        step["open"] = _job(client, "project_open", {"path": str(scripted), "discard": True}, seen=met)
+        client.call("app_wait", {"for": "idle", "timeout_s": 40})
+        step["dialogs"] = client.call("app_state")["dialogs"]
+        step["value"] = client.call("settings_get", {"keys": ["post_process"]})["values"].get("post_process")
+    result["steps"]["scripted_project"] = step
+    need("script_planted", planted)
+    need("script_project_opened", isinstance(step.get("open"), dict) and step["open"].get("objects", 0) >= 1)
+    need("script_not_asked_about", step.get("dialogs") == [])
+    need("script_removed", planted and step.get("value") in ("", [], None))
 
     # ---- a file from outside the data folder is never written ---------------------------------------
     outside = out / "outside" / "outside_benchy.3mf"
