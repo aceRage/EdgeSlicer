@@ -19,6 +19,9 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/Camera.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -145,11 +148,22 @@ void register_view_tools(CommandCatalog& catalog)
         "Show the Prepare tab (the 3D editor) or the Preview tab (the sliced plate's toolpaths), as a click on the tab "
         "does. `tab: \"preview\"` is refused with code not_sliced while the current plate has no slice result, because "
         "the tab would start a slice by itself: call plate_slice first. The tab's 3D view draws a moment later: "
-        "`app_wait {for:\"idle\"}`, then `window_screenshot {target:\"canvas\"}` pictures it.",
-        object_schema({{"tab", enum_prop({"prepare", "preview"}, "The tab to show.")}}, {"tab"}),
+        "`app_wait {for:\"idle\"}`, then `window_screenshot {target:\"canvas\"}` pictures it. On Prepare, `gizmo` "
+        "opens the Move, Rotate or Scale tool on the selection (`none` closes the open tool), and `zoom` frames the "
+        "selection and then zooms by that factor (2 = twice as close), as the wheel does; select with object_select first.",
+        object_schema({{"tab", enum_prop({"prepare", "preview"}, "The tab to show.")},
+                       {"gizmo", enum_prop({"none", "move", "rotate", "scale"}, "Prepare only: the tool to open on the selection.")},
+                       {"zoom", prop("number", "Prepare only: frame the selection, then zoom by this factor (0.05 to 50).")}},
+                      {"tab"}),
         [](const json& args, ToolContext& ctx) {
-            const std::string tab = arg_string(args, "tab");
-            return ToolResult::ok(ctx.run_ui([tab] {
+            const std::string tab   = arg_string(args, "tab");
+            const std::string gizmo = arg_string(args, "gizmo");
+            const double      zoom  = arg_double(args, "zoom", 0.0);
+            if (args.contains("zoom") && !(zoom >= 0.05 && zoom <= 50.0))
+                fail("invalid_argument", "zoom must be between 0.05 and 50");
+            if (tab != "prepare" && (!gizmo.empty() || args.contains("zoom")))
+                fail("invalid_argument", "gizmo and zoom apply to the Prepare tab only");
+            return ToolResult::ok(ctx.run_ui([tab, gizmo, zoom] {
                 Plater&    plater = ui_plater();
                 MainFrame* frame  = wxGetApp().mainframe;
                 if (frame == nullptr)
@@ -162,7 +176,36 @@ void register_view_tools(CommandCatalog& catalog)
                 } else {
                     frame->select_tab(MainFrame::tp3DEditor);
                 }
-                return json{{"tab", tab}};
+                json reply{{"tab", tab}};
+                // Edge: a picture of the Move / Rotate / Scale tool up close (gui-self-check); no mouse needed.
+                if (GLCanvas3D* canvas = plater.get_view3D_canvas3D(); canvas != nullptr && (!gizmo.empty() || zoom > 0.0)) {
+                    if (zoom > 0.0) {
+                        if (canvas->get_selection().is_empty())
+                            fail("invalid_argument", "zoom frames the selection, and nothing is selected");
+                        canvas->zoom_to_selection();
+                        Camera& camera = plater.get_camera();
+                        camera.set_zoom(camera.get_zoom() * zoom);
+                        reply["zoom"] = camera.get_zoom();
+                    }
+                    if (!gizmo.empty()) {
+                        GLGizmosManager& gizmos = canvas->get_gizmos_manager();
+                        const GLGizmosManager::EType type = gizmo == "move"   ? GLGizmosManager::Move :
+                                                            gizmo == "rotate" ? GLGizmosManager::Rotate :
+                                                            gizmo == "scale"  ? GLGizmosManager::Scale :
+                                                                                GLGizmosManager::Undefined;
+                        // open_gizmo() closes a tool that is already open; leave it open instead.
+                        if (gizmos.get_current_type() != type) {
+                            if (type == GLGizmosManager::Undefined)
+                                gizmos.reset_all_states();
+                            else if (!gizmos.open_gizmo(type))
+                                fail("invalid_argument", "The " + gizmo + " tool cannot open on this selection");
+                        }
+                        reply["gizmo"] = gizmo;
+                    }
+                    canvas->set_as_dirty();
+                    canvas->request_extra_frame();
+                }
+                return reply;
             }));
         });
     catalog.add(view);
