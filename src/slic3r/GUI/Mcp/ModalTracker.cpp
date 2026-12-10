@@ -17,6 +17,12 @@
 
 #include <boost/log/trivial.hpp>
 
+#ifdef _WIN32
+#include <wx/msw/wrapwin.h>
+#include <commctrl.h>
+#include <cwchar>
+#endif
+
 #include <cctype>
 #include <functional>
 
@@ -83,7 +89,22 @@ int ModalTracker::Enter(wxDialog* dialog)
         return wxID_CANCEL;
     }
     m_stack.push_back({dialog, m_next++});
+    // Before the dialog's loop starts: a system message box holds the UI thread from here on some platforms.
+    publish();
     return wxID_NONE;
+}
+
+nlohmann::json ModalTracker::published() const
+{
+    std::lock_guard<std::mutex> lock(m_published_mutex);
+    return m_published;
+}
+
+void ModalTracker::publish()
+{
+    json now = snapshot();
+    std::lock_guard<std::mutex> lock(m_published_mutex);
+    m_published = std::move(now);
 }
 
 void ModalTracker::Exit(wxDialog* dialog)
@@ -92,6 +113,7 @@ void ModalTracker::Exit(wxDialog* dialog)
     const auto it = std::find_if(m_stack.rbegin(), m_stack.rend(), [dialog](const Entry& entry) { return entry.dialog == dialog; });
     if (it != m_stack.rend())
         m_stack.erase(std::next(it).base());
+    publish();
 }
 
 bool is_picker(wxDialog* dialog)
@@ -172,8 +194,109 @@ int standard_dialog_button(const std::string& button)
     return wxID_NONE;
 }
 
+json message_box_buttons(wxDialog* dialog)
+{
+    json out = json::array();
+#ifdef _WIN32
+    const auto* box = dynamic_cast<wxMessageDialogBase*>(dialog);
+    if (box == nullptr)
+        return out;
+    auto add = [&out](int id, const wxString& label) {
+        wxString text = wxStripMenuCodes(label);
+        text.Trim().Trim(false);
+        out.push_back({{"id", id}, {"label", std::string(text.ToUTF8().data())}, {"enabled", true}});
+    };
+    // The buttons wx gives the box for its style. A Help button is left out: it shows help without closing the box.
+    const long style = box->GetMessageDialogStyle();
+    if (style & wxYES_NO) {
+        add(wxID_YES, box->GetYesLabel());
+        add(wxID_NO, box->GetNoLabel());
+    } else
+        add(wxID_OK, box->GetOKLabel());
+    if (style & wxCANCEL)
+        add(wxID_CANCEL, box->GetCancelLabel());
+#else
+    (void) dialog;
+#endif
+    return out;
+}
+
+namespace {
+
+bool has_box_button(wxDialog* dialog, int id)
+{
+    const json buttons = message_box_buttons(dialog);
+    return std::any_of(buttons.begin(), buttons.end(), [id](const json& b) { return b["id"].get<int>() == id; });
+}
+
+#ifdef _WIN32
+// Whether `hwnd` is a shown, enabled dialog-class window titled `title`: a box under another modal one is disabled.
+bool is_box_window(HWND hwnd, const std::wstring& title)
+{
+    wchar_t cls[16];
+    if (!IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || GetClassNameW(hwnd, cls, 16) == 0 || std::wcscmp(cls, L"#32770") != 0)
+        return false;
+    std::wstring text(std::size_t(GetWindowTextLengthW(hwnd)) + 1, L'\0');
+    text.resize(std::size_t(std::max(0, GetWindowTextW(hwnd, text.data(), int(text.size())))));
+    return text == title;
+}
+
+// The message box or task dialog wx shows for `box`: a window of this thread, in this process, with the box's
+// caption. The thread's active window when it is one, else the first such window.
+HWND shown_box(const wxMessageDialogBase& box)
+{
+    struct Search
+    {
+        std::wstring title;
+        HWND         found = nullptr;
+    } search{box.GetTitle().ToStdWstring()};
+    if (HWND active = GetActiveWindow(); active != nullptr && is_box_window(active, search.title))
+        return active;
+    EnumThreadWindows(
+        GetCurrentThreadId(),
+        [](HWND hwnd, LPARAM param) -> BOOL {
+            auto& s = *reinterpret_cast<Search*>(param);
+            if (!is_box_window(hwnd, s.title))
+                return TRUE;
+            s.found = hwnd;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+#endif
+
+// Presses the button `id` (one of message_box_buttons()) of the open system message box `dialog`. The press is
+// queued to the box's own window, which closes once its loop runs again, after the caller returns.
+bool press_message_box(wxDialog* dialog, int id)
+{
+    if (!has_box_button(dialog, id))
+        return false;
+#ifdef _WIN32
+    const auto* box = dynamic_cast<const wxMessageDialogBase*>(dialog);
+    const HWND  hwnd = box != nullptr ? shown_box(*box) : nullptr;
+    if (hwnd == nullptr)
+        return false;
+    int win = id == wxID_YES ? IDYES : id == wxID_NO ? IDNO : id == wxID_CANCEL ? IDCANCEL : IDOK;
+    // A message box's buttons are its children, which tell it of a click by WM_COMMAND.
+    if (HWND button = GetDlgItem(hwnd, win))
+        return PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(win, BN_CLICKED), reinterpret_cast<LPARAM>(button)) != 0;
+    // A task dialog, which wx shows where Windows has one, takes a click by message. wx gives a box with only OK a
+    // Cancel button labelled OK, so that Escape closes it.
+    if (id == wxID_OK && (box->GetMessageDialogStyle() & (wxYES_NO | wxCANCEL)) == 0)
+        win = IDCANCEL;
+    return PostMessageW(hwnd, TDM_CLICK_BUTTON, WPARAM(win), 0) != 0;
+#else
+    return false;
+#endif
+}
+
+} // namespace
+
 json dialog_buttons(wxDialog* dialog)
 {
+    if (json box = message_box_buttons(dialog); !box.empty())
+        return box;
     json out = json::array();
     for (wxWindow* button : shown_buttons(dialog))
         out.push_back({{"id", button->GetId()}, {"label", button_label(button)}, {"enabled", button->IsEnabled()}});
@@ -190,6 +313,14 @@ wxWindow* find_dialog_button(wxDialog* dialog, int id)
 
 int resolve_dialog_button(wxDialog* dialog, const std::string& button)
 {
+    if (const json box = message_box_buttons(dialog); !box.empty()) {
+        const int         standard = standard_dialog_button(button);
+        const std::string wanted   = lower_ascii(button);
+        for (const json& b : box)
+            if (b["id"].get<int>() == standard || (!wanted.empty() && lower_ascii(b["label"].get<std::string>()) == wanted))
+                return b["id"].get<int>();
+        return wxID_NONE;
+    }
     const std::vector<wxWindow*> buttons = shown_buttons(dialog);
     if (const int id = standard_dialog_button(button); id != wxID_NONE)
         for (wxWindow* b : buttons)
@@ -206,6 +337,8 @@ DialogPress press_dialog_button(wxDialog* dialog, int id)
 {
     if (dialog == nullptr)
         return DialogPress::Missing;
+    if (dynamic_cast<wxMessageDialogBase*>(dialog) != nullptr)
+        return press_message_box(dialog, id) ? DialogPress::Pressed : DialogPress::Missing;
     if (wxWindow* button = find_dialog_button(dialog, id)) {
         if (!button->IsEnabled())
             return DialogPress::Disabled;

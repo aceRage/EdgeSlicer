@@ -68,8 +68,9 @@ void register_gui_tools(CommandCatalog& catalog)
         "The press happens inside the app (the button's click event is handed to its handler): no pointer moves and no "
         "key is sent. It is queued and runs right after the reply, because a button may open another dialog: follow "
         "with `app_wait {for:\"no_dialog\"}` or app_state. Refused: a disabled button (the dialog disabled it on "
-        "purpose), a button the dialog does not show, and a dialog the system draws (a message or colour box), which "
-        "has no wx buttons. `dialog` (an id from app_state.dialogs) makes the call fail unless that dialog is still the "
+        "purpose), a button the dialog does not show, and a colour or font box the system draws, which has no "
+        "buttons to press. A message box the system draws is answered too, by yes, no, ok or cancel as its buttons "
+        "are (Windows only). `dialog` (an id from app_state.dialogs) makes the call fail unless that dialog is still the "
         "innermost one. Rule for files: a file or folder picker never opens in a test copy. It is cancelled as it "
         "opens and counted as a refusal, and no command hands a path to a dialog; a button that saves writes where "
         "the app already points, which is the scratch data folder or a file the caller opened.",
@@ -89,18 +90,25 @@ void register_gui_tools(CommandCatalog& catalog)
                 if (wanted != 0 && std::uint64_t(wanted) != serial)
                     throw ToolFailure("That dialog is not the innermost open one", {{"code", "not_innermost"}, {"dialogs", modals.snapshot()}});
                 const std::string title = std::string(dialog->GetTitle().ToUTF8().data());
-                if (is_native_dialog(dialog))
+                const json buttons = dialog_buttons(dialog);
+                // A message box the system draws is answered by the buttons its style gives it; any other such
+                // dialog (a colour or font box) has nothing this command can press.
+                const bool box = is_native_dialog(dialog);
+                if (box && buttons.empty())
                     throw ToolFailure("The system draws this dialog: it has no buttons this command can press",
                                       {{"code", "native_dialog"}, {"title", title}});
-                const json buttons = dialog_buttons(dialog);
-                int        id      = resolve_dialog_button(dialog, name);
+                int id = resolve_dialog_button(dialog, name);
                 if (id == wxID_NONE) {
-                    // cancel and close end a dialog that has no such button; nothing else stands in for a button.
+                    // cancel and close end a wx dialog that has no such button; nothing else stands in for a button.
                     id = standard_dialog_button(name);
-                    if (id != wxID_CANCEL && id != wxID_CLOSE)
+                    if (box || (id != wxID_CANCEL && id != wxID_CLOSE))
                         throw ToolFailure("The dialog shows no such button", {{"code", "no_such_button"}, {"title", title}, {"buttons", buttons}});
                 }
-                wxWindow* button = find_dialog_button(dialog, id);
+                wxWindow* button = box ? nullptr : find_dialog_button(dialog, id);
+                std::string label = button != nullptr ? std::string(wxStripMenuCodes(button->GetLabel()).ToUTF8().data()) : std::string();
+                for (const json& b : buttons)
+                    if (box && b["id"].get<int>() == id)
+                        label = b["label"].get<std::string>();
                 if (button != nullptr && !button->IsEnabled())
                     throw ToolFailure("That button is disabled", {{"code", "button_disabled"}, {"title", title}, {"buttons", buttons}});
                 // Queued: the handler may open another modal dialog, whose loop would hold this call's reply.
@@ -113,8 +121,9 @@ void register_gui_tools(CommandCatalog& catalog)
                         {"dialog", serial},
                         {"title", title},
                         {"button", id},
-                        {"label", button != nullptr ? std::string(wxStripMenuCodes(button->GetLabel()).ToUTF8().data()) : std::string()},
-                        {"ends_without_button", button == nullptr},
+                        {"label", label},
+                        {"native", box},
+                        {"ends_without_button", !box && button == nullptr},
                         {"buttons", buttons}};
             }));
         });

@@ -594,7 +594,7 @@ TEST_CASE("a native dialog that the probe sees gets the native note", "[Mcp]")
     CHECK(h.jobs.wait(envelope.data["job"], 3000ms).has_value());
 }
 
-TEST_CASE("a native message box with buttons gets the native note too: dialog_answer refuses native dialogs", "[Mcp]")
+TEST_CASE("a native message box with buttons gets the dialog_answer note", "[Mcp]")
 {
     // As ModalTracker describes a message box whose buttons can be pressed (Windows, Linux).
     const json box = json::array({{{"title", "Plugin permission request"},
@@ -618,8 +618,9 @@ TEST_CASE("a native message box with buttons gets the native note too: dialog_an
     REQUIRE(envelope.data["status"] == "blocked_by_dialog");
     CHECK(envelope.data["dialogs"] == box);
     const std::string note = envelope.data.value("note", "");
-    CHECK(note.find("only a person") != std::string::npos);
-    CHECK(note.find("one of its buttons") == std::string::npos);
+    CHECK(note.find("dialog_answer") != std::string::npos);
+    CHECK(note.find("one of its buttons") != std::string::npos);
+    CHECK(note.find("only a person") == std::string::npos);
     CHECK(note.find("dialog_auto_answer") == std::string::npos);
     CHECK(h.jobs.wait(envelope.data["job"], 3000ms).has_value());
 }
