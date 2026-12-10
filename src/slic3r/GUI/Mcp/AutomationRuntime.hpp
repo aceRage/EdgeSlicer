@@ -25,9 +25,9 @@ class UiInspector;
 // What runs commands for the MCP endpoint: the dispatch core, the UI invoker, the jobs and the modal-dialog
 // tracker. Created by GUI_App in agent test mode only (--mcp); started, suspended and stopped on the UI thread.
 //
-// Edge, phase 2 of the MCP port: the skeleton of OrcaSlicer's AutomationRuntime (#17819) under its names. Not
-// here yet: the UI inspector and the GUI instruments, the recorder, the activity log, the session journal,
-// auto-answer rules, run and plugin scopes, followed calls and leases. Differences that stay:
+// Edge, the MCP port: OrcaSlicer's AutomationRuntime (#17819) under its names, with the UI inspector. Not
+// ported: the recorder, the activity log, the session journal, auto-answer rules, run and plugin scopes, followed
+// calls and leases. Differences that stay:
 // - closures reach the UI thread through RemoteAccess::post_to_main(), so they stop at the same shutdown and
 //   language-rebuild gate as phone requests (MainThreadGate), and `closing` reads that gate;
 // - the catalog is the one the caller passes (edge_commands()), not a process-wide one.

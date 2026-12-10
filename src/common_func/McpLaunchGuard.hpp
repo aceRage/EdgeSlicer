@@ -34,8 +34,8 @@ inline std::string compare_key(const std::filesystem::path& path)
         key.pop_back();
 #if defined(_WIN32) || defined(__APPLE__)
     for (char& c : key)
-        if (static_cast<unsigned char>(c) < 0x80)
-            c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (c >= 'A' && c <= 'Z') // ASCII only, whatever the locale: this file is built without libslic3r
+            c = char(c - 'A' + 'a');
 #endif
     return key;
 }

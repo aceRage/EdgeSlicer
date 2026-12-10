@@ -143,8 +143,7 @@ nlohmann::json UiInvoker::run(GuardClass guard, const std::string& tool, const s
         if (m_shared->stopped)
             throw ToolFailure("EdgeSlicer is shutting down");
         if (nlohmann::json dialogs = open_dialogs(); topmost_dialog_is_native(dialogs))
-            throw UiCallNotRun("A native dialog holds the UI thread until a person answers it, so the call was not run; register "
-                               "dialog_auto_answer before the step that opens one",
+            throw UiCallNotRun("A native dialog holds the UI thread until a person answers it, so the call was not run",
                                {{"dialogs", std::move(dialogs)}});
         throw UiCallNotRun("The UI thread is busy and did not run the call; it was not run, so it is safe to retry");
     }

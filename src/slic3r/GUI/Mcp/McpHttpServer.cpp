@@ -1,3 +1,4 @@
+#include "libslic3r/AsciiCtype.hpp"
 #include "McpHttpServer.hpp"
 #include "McpProtocol.hpp"
 
@@ -71,7 +72,7 @@ void keep_from_children(tcp::socket::native_handle_type handle)
 
 std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](char c) { return Slic3r::ascii_tolower(c); });
     return s;
 }
 

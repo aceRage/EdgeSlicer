@@ -699,7 +699,7 @@ std::string Http::priv::body_size_error()
 
 void Http::priv::http_perform()
 {
-	// Agent test mode: a test copy reaches this computer only (tests/design_orca_mcp_port.md, D16). Refused through
+	// Agent test mode: a test copy reaches this computer only (tests/design_orca_mcp_port.md). Refused through
 	// the error callback, as every caller waits for one of its callbacks.
 	if (Slic3r::AgentTestMode::refuse_url(url, "HTTP request to another host")) {
 		if (errorfn) { errorfn(std::string(), Slic3r::AgentTestMode::refusal("HTTP request to another host"), 0); }

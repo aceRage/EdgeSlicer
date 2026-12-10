@@ -230,11 +230,11 @@ bool guard_untrusted_settings(const std::string &file_label, DynamicPrintConfig 
 
     bool keep_asked = false, asked = false;
     if (!ask.empty()) {
-        if (RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive) {
+        if (may_ask_to_keep_untrusted(RemoteAccess::dialog_mode() == RemoteAccess::Mode::Interactive)) {
             keep_asked = ask_keep(file_label, ask);
             asked      = true;
         } else {
-            // Nobody is at the PC to ask: never keep.
+            // Nobody is at the PC to ask, or an agent opened the file in agent test mode: never keep.
             RemoteAccess::get().note_attention("Untrusted settings in \"" + file_label + "\"", "removed");
         }
     }

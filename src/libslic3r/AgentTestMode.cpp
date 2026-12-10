@@ -1,3 +1,4 @@
+#include "libslic3r/AsciiCtype.hpp"
 #include "AgentTestMode.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -17,7 +18,7 @@ std::atomic<unsigned long> g_refused{0};
 std::string lower(std::string s)
 {
     for (char& c : s)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
+        c = Slic3r::ascii_tolower(c);
     return s;
 }
 
@@ -125,7 +126,7 @@ bool loopback_url(const std::string& url)
         // A scheme is letters, digits, '+', '-' and '.'; anything else before "://" is not one.
         for (std::size_t i = 0; i < scheme; ++i) {
             const unsigned char c = static_cast<unsigned char>(url[i]);
-            if (!std::isalnum(c) && c != '+' && c != '-' && c != '.')
+            if (!Slic3r::is_ascii_alnum(c) && c != '+' && c != '-' && c != '.')
                 return false;
         }
         start = scheme + 3;

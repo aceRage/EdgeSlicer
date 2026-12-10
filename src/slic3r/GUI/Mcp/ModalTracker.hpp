@@ -15,7 +15,7 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 
 // The modal dialogs that are open, outermost first. UI thread only.
 //
-// Edge: the stack, under the names of OrcaSlicer's ModalTracker (#17819), plus what phase 3b needs of upstream's
+// Edge: the stack, under the names of OrcaSlicer's ModalTracker (#17819), plus what dialog_answer needs of upstream's
 // file: a dialog's buttons and a press of one. Not ported: auto-answer rules, presses of a system-drawn message
 // box, a picker answered with a path. app_state lists the dialogs and the guards refuse a Mutate call behind one.
 //

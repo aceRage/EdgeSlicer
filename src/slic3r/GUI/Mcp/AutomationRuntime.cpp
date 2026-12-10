@@ -103,6 +103,10 @@ GuardState AutomationRuntime::guards_on_ui() const
         wxDialog* const top = m_modals->top();
         g.modal             = top != nullptr;
         g.top_dialog        = m_modals->serial(top);
+        // Edge: the refusal and the blocked_by_dialog reply name the open dialogs. This runs on the UI
+        // thread, where the tracker may be read, so the description is taken here.
+        if (top != nullptr)
+            g.dialogs = m_modals->snapshot();
         // EndModal() hides a wx dialog at once.
         g.top_closing = top != nullptr && !top->IsShown();
     }

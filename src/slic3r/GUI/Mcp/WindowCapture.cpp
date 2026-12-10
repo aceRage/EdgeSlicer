@@ -1,4 +1,4 @@
-// Edge, phase 4 of the MCP port: see WindowCapture.hpp.
+// Edge, the MCP port: see WindowCapture.hpp.
 
 #include "WindowCapture.hpp"
 

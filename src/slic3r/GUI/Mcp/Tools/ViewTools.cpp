@@ -1,10 +1,13 @@
-// The place The view: the app's windows, and pictures of them.
-// Edge, phase 3 of the MCP port (OrcaSlicer #17819), first slice: window_list only, from upstream's
-// Tools/ViewTools.cpp. view_set and the window size and position commands are not ported.
-// Phase 4: window_screenshot, from upstream's Tools/RecordingTools.cpp. Cut from it: save_path, overwrite and the
+// The commands of the view: the app's windows, pictures of them, and the tab shown.
+// Edge, the MCP port (OrcaSlicer #17819): window_list, from upstream's Tools/ViewTools.cpp. The window size and
+// position commands are not ported.
+// window_screenshot, from upstream's Tools/RecordingTools.cpp. Cut from it: save_path, overwrite and the
 // file it always wrote (the app writes no picture anywhere; the caller's side saves what the reply carries),
 // include_image, widget and locator targets, and the recording tools. The capture is WindowCapture.hpp's, not
 // upstream's ScreenCapture.
+// view_set, for the Prepare and Preview tabs only. Upstream's takes every tab, the camera, the view mode and
+// the layer range. Showing the Preview of a plate that is not sliced would start a slice (the tab does that), so it
+// is refused: plate_slice is the one command that slices.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/McpImage.hpp"
@@ -14,6 +17,8 @@
 #include "slic3r/GUI/Mcp/WindowCapture.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -131,6 +136,33 @@ void register_view_tools(CommandCatalog& catalog)
         });
     shot.group = "The view";
     catalog.add(shot);
+
+    NativeCommand view = change_tool(
+        "view_set", L("Show a tab"), "The view",
+        "Show the Prepare tab (the 3D editor) or the Preview tab (the sliced plate's toolpaths), as a click on the tab "
+        "does. `tab: \"preview\"` is refused with code not_sliced while the current plate has no slice result, because "
+        "the tab would start a slice by itself: call plate_slice first. The tab's 3D view draws a moment later: "
+        "`app_wait {for:\"idle\"}`, then `window_screenshot {target:\"canvas\"}` pictures it.",
+        object_schema({{"tab", enum_prop({"prepare", "preview"}, "The tab to show.")}}, {"tab"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string tab = arg_string(args, "tab");
+            return ToolResult::ok(ctx.run_ui([tab] {
+                Plater&    plater = ui_plater();
+                MainFrame* frame  = wxGetApp().mainframe;
+                if (frame == nullptr)
+                    fail("not_ready", "The main window is not up yet");
+                if (tab == "preview") {
+                    PartPlate* plate = plater.get_partplate_list().get_curr_plate();
+                    if (plate == nullptr || !plate->is_slice_result_valid())
+                        fail("not_sliced", "The current plate is not sliced, and the Preview tab would slice it: call plate_slice first");
+                    frame->select_tab(MainFrame::tpPreview);
+                } else {
+                    frame->select_tab(MainFrame::tp3DEditor);
+                }
+                return json{{"tab", tab}};
+            }));
+        });
+    catalog.add(view);
 }
 
 }}} // namespace Slic3r::GUI::Mcp

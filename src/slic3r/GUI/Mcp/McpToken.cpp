@@ -1,3 +1,4 @@
+#include "libslic3r/AsciiCtype.hpp"
 #include "McpToken.hpp"
 #include "McpPaths.hpp"
 
@@ -143,7 +144,7 @@ std::string load_or_create_token(const fs::path& datadir, std::string& err)
         boost::nowide::ifstream in(path_to_utf8(file).c_str());
         std::string             token;
         std::getline(in, token);
-        token.erase(std::remove_if(token.begin(), token.end(), [](unsigned char c) { return std::isspace(c) != 0; }), token.end());
+        token.erase(std::remove_if(token.begin(), token.end(), [](unsigned char c) { return Slic3r::is_ascii_space(c); }), token.end());
         if (is_token(token))
             return token;
     }

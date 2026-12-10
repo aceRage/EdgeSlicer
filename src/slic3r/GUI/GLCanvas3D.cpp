@@ -3763,7 +3763,7 @@ void GLCanvas3D::render(bool only_init)
         return;
     }
 
-    // Edge, MCP port phase 4: render_and_capture()'s frame goes to a framebuffer object, not to the window.
+    // Edge, MCP port: render_and_capture()'s frame goes to a framebuffer object, not to the window.
     if (m_frame_capture != nullptr && !_begin_frame_capture())
         return;
 
@@ -3798,7 +3798,7 @@ void GLCanvas3D::render(bool only_init)
     camera.UpdateFrustum();
     wxGetApp().imgui()->new_frame();
 
-    // Edge, MCP port phase 4: no picking in a captured frame. It reads single pixels back, which a multisampled
+    // Edge, MCP port: no picking in a captured frame. It reads single pixels back, which a multisampled
     // framebuffer object does not allow, and a capture must not change what is hovered.
     if (m_picking_enabled && m_frame_capture == nullptr) {
         if (m_rectangle_selection.is_dragging())
@@ -4128,7 +4128,7 @@ void GLCanvas3D::render(bool only_init)
     // logged too, so a user log shows the renderer came up without errors.
     report_frame_gl_errors("frame");
 
-    // Edge, MCP port phase 4: a captured frame is read back and never presented.
+    // Edge, MCP port: a captured frame is read back and never presented.
     if (m_frame_capture != nullptr) {
         _end_frame_capture();
         report_frame_gl_errors("frame capture");

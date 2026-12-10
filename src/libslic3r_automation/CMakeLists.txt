@@ -4,9 +4,9 @@ project(libslic3r_automation)
 # The automation core: the command catalog's type, the dispatch core, the hand-off to the UI thread, the job
 # registry, the followed threads, the journal, the paths, argument checking, the protocol and HTTP transport,
 # what the server says of itself, the replay model and the token.
-# Edge: ported from OrcaSlicer #17819 as the first slice. Upstream's Action Replay summary (McpReplaySummary), the
-# setup text Preferences copies (McpSetup) and the stdio bridge (McpStdioBridge) are not ported. Nothing in the app
-# links this library yet: only tests/automation does.
+# Edge: ported from OrcaSlicer #17819. Upstream's Action Replay summary (McpReplaySummary), the setup text
+# Preferences copies (McpSetup) and the stdio bridge (McpStdioBridge) are not ported. libslic3r_gui and
+# tests/automation link this library.
 # It uses no wxWidgets and nothing of libslic3r_gui, which builds the automation runtime, the MCP
 # endpoint and the tool families on top of it.
 #
@@ -31,6 +31,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpCore.hpp
     Mcp/McpHttpServer.cpp
     Mcp/McpHttpServer.hpp
+    Mcp/McpFileRules.cpp
+    Mcp/McpFileRules.hpp
     Mcp/McpImage.cpp
     Mcp/McpImage.hpp
     Mcp/McpJournal.cpp
@@ -45,9 +47,13 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpReplay.cpp
     Mcp/McpReplay.hpp
     Mcp/McpServerInfo.cpp
+    Mcp/McpSettingRules.cpp
+    Mcp/McpSettingRules.hpp
     Mcp/McpToken.cpp
     Mcp/McpToken.hpp
     Mcp/UiInvoker.cpp
+    Operations/RunStatus.cpp
+    Operations/RunStatus.hpp
     Mcp/UiInvoker.hpp
     Mcp/WindowNames.hpp
 )

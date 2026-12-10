@@ -650,7 +650,7 @@ private:
 #endif
     unsigned int m_last_w, m_last_h;
     bool m_in_render;
-    // Edge, MCP port phase 4: set for the one frame render_and_capture() draws.
+    // Edge, MCP port: set for the one frame render_and_capture() draws.
     struct FrameCapture
     {
         std::vector<unsigned char>* rgb{ nullptr };
@@ -1135,7 +1135,7 @@ public:
     bool has_mouse_capture() const;
 
     void render(bool only_init = false);
-    // Edge, MCP port phase 4 (OrcaSlicer #17819, adapted): draws this canvas's frame as render() does - scene,
+    // Edge, MCP port (OrcaSlicer #17819, adapted): draws this canvas's frame as render() does - scene,
     // bed, gizmos, toolbars and ImGui panels, with the current camera - into a framebuffer object of the canvas's
     // size instead of the window, and gives its pixels as packed RGB, rows top to bottom. Nothing is presented:
     // the window keeps the frame it shows. Upstream reads the window's back buffer; a framebuffer object does not

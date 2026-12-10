@@ -1,0 +1,58 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace Slic3r { namespace GUI { namespace Mcp {
+
+// Edge, the MCP port: which files the project commands may read and write. Not in OrcaSlicer (#17819),
+// whose project_open / project_save take any absolute path (McpPaths.hpp's resolve_input_path / resolve_output_path).
+//
+// Reading (project_open, project_import): a caller's path is read and never written. Only a plain local file is
+// taken: a path that names another machine or a device, or that is an address, is refused before the file system is
+// asked about it, since asking alone would make Windows contact the machine a UNC path names. The checks here are on
+// the text only; the tool repeats them on the path the file system resolves it to (a link or a mapped drive can
+// lead to another machine), which this file cannot test without one.
+//
+// Writing (project_save): the caller gives a name, never a place. The file goes to <datadir>/mcp/out/<name>.3mf.
+
+struct FileRefusal
+{
+    std::string code;    // "" when the path or name is accepted
+    std::string message; // what to tell the caller
+    explicit operator bool() const { return !code.empty(); }
+};
+
+enum class FileUse {
+    OpenProject, // project_open: a project file
+    ImportModel, // project_import: a model file, read for its geometry
+};
+
+#ifdef _WIN32
+inline constexpr bool kWindowsPaths = true;
+#else
+inline constexpr bool kWindowsPaths = false;
+#endif
+
+// The extensions (lower case, with the dot) each use takes. Left out on purpose: .obj (its mtllib line names another
+// file, which the reader looks for wherever the line says, another machine included), .zip and .zip.amf (archives),
+// .gcode and .gcode.3mf (sliced files, which open the G-code viewer), .svg, .glb and .gltf (not needed yet).
+const std::vector<std::string>& read_extensions(FileUse use);
+
+// Is this UTF-8 text a path the command may hand to the file system? Codes: empty_path, invalid_path (a control
+// character, an alternate data stream, a device name, a name ending in a dot or a space, too long), url (any
+// scheme, file: included), network_path (\\server\share, //server/share, \\?\..., \\.\...), relative_path,
+// unsupported_type (the extension; a sliced file such as x.gcode.3mf is one). `windows` picks the rules of the
+// platform, for tests.
+FileRefusal check_read_path(const std::string& path, FileUse use, bool windows = kWindowsPaths);
+
+// A name for project_save: letters, digits, space, '-', '_' and '.', at most 80 bytes, with or without ".3mf"; no
+// separator, no leading dot, no trailing dot or space, no device name, and not a sliced file's name (x.gcode.3mf).
+// `file_name` gets the name with ".3mf". Codes: empty_name, invalid_name.
+FileRefusal check_save_name(const std::string& name, std::string& file_name);
+
+// True when `name` (one path component, without its directory) is a Windows device name such as NUL, CON or COM1,
+// with or without an extension.
+bool is_device_name(const std::string& name);
+
+}}} // namespace Slic3r::GUI::Mcp

@@ -1,3 +1,4 @@
+#include "libslic3r/AsciiCtype.hpp"
 #include "UiRefs.hpp"
 
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -103,7 +104,7 @@ std::string menu_key(std::string label, std::string current)
 {
     for (std::string* s : {&label, &current})
         for (char& c : *s)
-            c = char(std::tolower(static_cast<unsigned char>(c)));
+            c = Slic3r::ascii_tolower(c);
     const auto trim = [&label] {
         const auto first = label.find_first_not_of(' ');
         label = first == std::string::npos ? std::string() : label.substr(first, label.find_last_not_of(' ') - first + 1);

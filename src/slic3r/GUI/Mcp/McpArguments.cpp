@@ -378,7 +378,7 @@ std::string argument_error(const NativeCommand& command, json& args)
 ToolFailure argument_refusal(const std::string& name, const std::string& error)
 {
     return ToolFailure("Invalid arguments for " + name + ": " + error,
-                       {{"code", "invalid_argument"}, {"hint", "tool_describe {tool: \"" + name + "\"} gives its parameters"}});
+                       {{"code", "invalid_argument"}, {"hint", "The inputSchema of " + name + " in tools/list gives its parameters"}});
 }
 
 std::string first_sentence(const std::string& text)

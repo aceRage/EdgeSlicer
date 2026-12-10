@@ -114,11 +114,11 @@ inline DisableFeaturesSpan find_disable_features(const std::string &s, size_t fr
 inline std::string with_agent_test_proxy(const char *current)
 {
     std::string value(current == nullptr ? "" : current);
-    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
+    while (!value.empty() && Slic3r::is_ascii_space(static_cast<unsigned char>(value.back())))
         value.pop_back();
     const std::string flag(AGENT_TEST_PROXY_FLAG);
     if (value.size() >= flag.size() && value.compare(value.size() - flag.size(), flag.size(), flag) == 0 &&
-        (value.size() == flag.size() || std::isspace(static_cast<unsigned char>(value[value.size() - flag.size() - 1]))))
+        (value.size() == flag.size() || Slic3r::is_ascii_space(static_cast<unsigned char>(value[value.size() - flag.size() - 1]))))
         return value;
     return value.empty() ? flag : value + " " + flag;
 }

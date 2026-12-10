@@ -2,14 +2,14 @@
 
 // The UI inspector: reads the wx window tree as an agent names it (widget_list, window_list).
 //
-// Edge, phase 3 of the MCP port (OrcaSlicer #17819), first slice: the read side only. From upstream's UiInspector
-// this keeps the names and the order of what it ports: what a window is (kind_of, label_of, value_of, checked_of),
-// the rows of lists, the walk, the main menus and the list of top-level windows. Left for the later slices, and
-// absent rather than stubbed so they slot in: resolve() and every action (click, input, key, mouse, reveal, popup
-// menu capture), the canvas' own items (toolbars, gizmos, ImGui, plate icons) and the elements of web pages. A
-// canvas and a web view are each listed as one node.
+// Edge, the MCP port (OrcaSlicer #17819). From upstream's UiInspector this keeps the names and the order of what
+// it ports: what a window is (kind_of, label_of, value_of, checked_of), the rows of lists, the walk, the main menus,
+// the list of top-level windows, and one action, click(), for a menu item, button, toggle or tab by its ref. Not
+// ported, and absent rather than stubbed: every other action (input, key, mouse, reveal, popup menu capture), the
+// canvas' own items (toolbars, gizmos, ImGui, plate icons) and the elements of web pages. A canvas and a web view
+// are each listed as one node.
 //
-// Nothing here changes what the app shows or holds, with one exception a person causes too by opening a menu:
+// Reading changes nothing the app shows or holds, with one exception a person causes too by opening a menu:
 // listing the main menus runs their update handlers first (update_menu_ui()), so each item is listed in the state
 // it would show.
 
@@ -98,13 +98,13 @@ public:
     nlohmann::json windows();
     nlohmann::json window_entry(wxTopLevelWindow& window, bool modal);
 
-    // Phase 3c. Clicks what `ref` (from snapshot()) stands for, inside the app: the element's own event is handed
+    // Clicks what `ref` (from snapshot()) stands for, inside the app: the element's own event is handed
     // to its handler, queued to run right after the call returns. Supported: a menu item, a button (wxButton, our
     // Button and SideButton), a toggle (checkbox, switch, toggle button) and a notebook tab. Throws ToolFailure for
     // a stale ref, an element that is hidden, disabled or hidden from automation, and any other kind.
     nlohmann::json click(const std::string& ref);
 
-    // Phase 4. The top-level window a ref from windows() or snapshot() stands for. Throws ToolFailure for a stale
+    // The top-level window a ref from windows() or snapshot() stands for. Throws ToolFailure for a stale
     // ref (stale_ref), a ref of anything but a top-level window (unsupported) and a window hidden from
     // automation (hidden).
     wxTopLevelWindow* top_level(const std::string& ref);

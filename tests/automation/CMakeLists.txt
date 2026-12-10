@@ -13,12 +13,15 @@ add_executable(${_TEST_NAME}_tests
     test_command_catalog.cpp
     test_edge_mcp.cpp
     test_mcp_request_gate.cpp
+    test_mcp_setting_rules.cpp
     test_mcp_core.cpp
     test_mcp_http.cpp
+    test_mcp_file_rules.cpp
     test_mcp_image.cpp
     test_mcp_paths.cpp
     test_mcp_protocol.cpp
     test_mcp_replay.cpp
+    test_run_status.cpp
     test_mcp_token.cpp
     )
 

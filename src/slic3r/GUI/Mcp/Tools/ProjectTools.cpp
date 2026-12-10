@@ -1,0 +1,316 @@
+// The project: new, open, import, save.
+// Edge, the MCP port (OrcaSlicer #17819): project_new, project_open, project_import and project_save,
+// under upstream's names. Upstream's versions sit on its Operations layer (ProjectOps) and take any absolute path
+// for reading and writing. These call Plater's own functions and follow EdgeSlicer's file rules (McpFileRules.hpp):
+//
+//  - A caller's path is only read. project_open copies the file to <datadir>/mcp/in/ and opens the copy, so the
+//    project's own file, the one File > Save, the unsaved-changes dialog's Save and a quit would write, lies in the
+//    scratch data folder, never where the caller's file is.
+//  - project_save takes a name and writes <datadir>/mcp/out/<name>.3mf. No command takes a place to write to.
+//  - A path on another machine, a device path and an address are refused before the file system is asked, and
+//    again on the path the file system resolves the given one to.
+//
+// Dialogs: nothing here answers a dialog. What would ask about unsaved changes is refused up front (`discard`).
+// A dialog the load itself opens (settings the file carries, units, a part too small) holds the call up: the reply
+// is `blocked_by_dialog` naming it, and the call goes on once dialog_answer ends it.
+//
+// Not ported: project_export and every other export, project_info, undo and redo.
+
+#include "slic3r/GUI/Mcp/McpFileRules.hpp"
+#include "slic3r/GUI/Mcp/McpPaths.hpp"
+#include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/CommandCatalog.hpp"
+#include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/Plater.hpp"
+
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Utils.hpp"
+
+#include <boost/filesystem.hpp>
+#include <nlohmann/json.hpp>
+
+#include <wx/string.h>
+
+#include <atomic>
+#include <cstdint>
+#include <ctime>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace Slic3r { namespace GUI { namespace Mcp {
+
+using nlohmann::json;
+namespace fs = boost::filesystem;
+
+namespace {
+
+void refuse_file(const FileRefusal& refusal)
+{
+    if (refusal)
+        fail(refusal.code, refusal.message);
+}
+
+// True when the drive `path` is on is another machine's (a mapped network drive). Windows only.
+bool on_remote_drive(const fs::path& path)
+{
+#ifdef _WIN32
+    const std::wstring root = path.root_path().wstring();
+    if (root.empty())
+        return true;
+    const UINT type = ::GetDriveTypeW(root.c_str());
+    return type == DRIVE_REMOTE || type == DRIVE_NO_ROOT_DIR || type == DRIVE_UNKNOWN;
+#else
+    (void) path;
+    return false;
+#endif
+}
+
+// The caller's path as an existing local file: checked as text, then resolved (links followed) and checked again,
+// so a link or a mapped drive that leads to another machine is refused too. Any thread.
+fs::path local_file_to_read(const std::string& given, FileUse use)
+{
+    refuse_file(check_read_path(given, use));
+    const fs::path asked = path_from_utf8(given);
+    if (on_remote_drive(asked))
+        fail("network_path", "That drive is on another machine: copy the file to a local folder first");
+    boost::system::error_code ec;
+    const fs::path resolved = fs::canonical(asked, ec);
+    if (ec)
+        fail("no_such_file", "No such file: " + given);
+    refuse_file(check_read_path(path_to_utf8(resolved), use));
+    if (on_remote_drive(resolved))
+        fail("network_path", "That path leads to another machine: copy the file to a local folder first");
+    if (!fs::is_regular_file(resolved, ec) || ec)
+        fail("no_such_file", "Not a file: " + given);
+    return resolved;
+}
+
+fs::path mcp_dir(const char* name) { return path_from_utf8(Slic3r::data_dir()) / "mcp" / name; }
+
+// A new folder <datadir>/mcp/in/<time>-<n> for one opened file.
+fs::path new_inbox_folder()
+{
+    static std::atomic<unsigned> counter{0};
+    char         stamp[32] = {0};
+    const time_t now       = std::time(nullptr);
+    std::tm      local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local);
+    boost::system::error_code ec;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const fs::path dir = mcp_dir("in") / (std::string(stamp) + "-" + std::to_string(++counter));
+        fs::create_directories(dir.parent_path(), ec);
+        if (fs::create_directory(dir, ec) && !ec)
+            return dir;
+    }
+    fail("copy_failed", "Could not make a folder for the copy under the data folder");
+}
+
+// Whether `dir` is, once links are followed, the folder <datadir>/mcp/<name> and nothing else.
+bool is_own_mcp_dir(const fs::path& dir, const char* name)
+{
+    boost::system::error_code ec;
+    const fs::path real = fs::canonical(dir, ec);
+    if (ec)
+        return false;
+    const fs::path base = fs::canonical(path_from_utf8(Slic3r::data_dir()), ec);
+    if (ec)
+        return false;
+    return path_compare_key(real) == path_compare_key(base / "mcp" / name);
+}
+
+std::string project_file(Plater& plater) { return std::string(plater.get_project_filename(".3mf").ToUTF8().data()); }
+
+void refuse_while_busy(Plater& plater)
+{
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: wait for it (app_wait) first");
+}
+
+// What new and open would otherwise ask a person about.
+void refuse_unsaved(Plater& plater, bool discard, const char* what)
+{
+    if (discard)
+        return;
+    const bool project = plater.is_project_dirty() && !plater.model().objects.empty();
+    const bool presets = wxGetApp().has_current_preset_changes();
+    if (project || presets)
+        throw ToolFailure(std::string("The ") + (project ? "project" : "presets") + " have unsaved changes, which " + what +
+                              " would drop. Save first (project_save), or pass discard: true.",
+                          {{"code", "unsaved_changes"}, {"project", project}, {"presets", presets}});
+}
+
+json project_json(Plater& plater)
+{
+    return {{"project", project_file(plater)},
+            {"dirty", plater.is_project_dirty()},
+            {"objects", plater.model().objects.size()},
+            {"plates", plater.get_partplate_list().get_plate_count()}};
+}
+
+} // namespace
+
+void register_project_tools(CommandCatalog& catalog)
+{
+    NativeCommand fresh = change_tool(
+        "project_new", L("New project"), "Project",
+        "Start an empty project in place of the one on screen. Refused with code unsaved_changes while the project or "
+        "the presets have unsaved changes, unless `discard` is true: the command never asks, and never saves. The "
+        "printer, process and filament selection stays.",
+        object_schema({{"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")}}),
+        [](const json& args, ToolContext& ctx) {
+            const bool discard = arg_bool(args, "discard", false);
+            return ToolResult::ok(ctx.run_ui([discard] {
+                Plater& plater = ui_plater();
+                refuse_while_busy(plater);
+                refuse_unsaved(plater, discard, "a new project");
+                plater.new_project(true);
+                return project_json(ui_plater());
+            }));
+        });
+    catalog.add(fresh);
+
+    NativeCommand open = change_tool(
+        "project_open", L("Open project"), "Project",
+        "Open a .3mf project in place of the one on screen. `path` is a full path to a local file, which is only "
+        "read: the app copies it to <datadir>/mcp/in/ and opens the copy, so a later save never writes where your "
+        "file is (`project` in the reply is the copy, `source` your file). Refused: a path on another machine "
+        "(\\\\server\\share, a mapped network drive, a link that leads to one), an address (nothing is downloaded), a "
+        "sliced file (.gcode.3mf), a relative path. Refused with unsaved_changes while the project or the presets have "
+        "unsaved changes, unless `discard` is true. If the file makes the app ask something (settings it carries, a "
+        "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job.",
+        object_schema({{"path", prop("string", "Full path of a local .3mf project file.")},
+                       {"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")}},
+                      {"path"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string given   = arg_string(args, "path");
+            const bool        discard = arg_bool(args, "discard", false);
+            const fs::path    source  = local_file_to_read(given, FileUse::OpenProject);
+            // Refused before anything is copied.
+            ctx.run_ui([discard] {
+                Plater& plater = ui_plater();
+                refuse_while_busy(plater);
+                refuse_unsaved(plater, discard, "opening a project");
+                return json();
+            });
+            const fs::path            copy = new_inbox_folder() / source.filename();
+            boost::system::error_code ec;
+            fs::copy_file(source, copy, ec);
+            if (ec)
+                fail("copy_failed", "Could not copy the file into the data folder: " + ec.message());
+            return ToolResult::ok(ctx.run_ui([discard, copy, source] {
+                Plater& plater = ui_plater();
+                refuse_while_busy(plater);
+                refuse_unsaved(plater, discard, "opening a project");
+                const bool loaded = plater.load_project_unprompted(wxString::FromUTF8(path_to_utf8(copy).c_str()));
+                Plater&    now    = ui_plater();
+                boost::system::error_code ig;
+                const fs::path            current = path_from_utf8(project_file(now));
+                if (!loaded || current.empty() || !fs::equivalent(current, copy, ig) || ig)
+                    fail("load_failed", "The project did not load");
+                json out      = project_json(now);
+                out["source"] = path_to_utf8(source);
+                return out;
+            }));
+        });
+    catalog.add(open);
+
+    NativeCommand import = change_tool(
+        "project_import", L("Import model"), "Project",
+        "Add a model file's objects to the project on screen: .stl, .step / .stp, .amf, or a .3mf read for its geometry "
+        "only (its settings, plates and presets are not taken). `path` is a full path to a local file, which is only "
+        "read. Refused: a path on another machine, an address, a sliced file, .obj (it can name a second file to "
+        "read), archives. The reply lists the objects added, by their index in object_list. If the file makes the app "
+        "ask something (units, a part too small, several parts), the reply is blocked_by_dialog: answer with "
+        "dialog_answer, then app_wait the job.",
+        object_schema({{"path", prop("string", "Full path of a local model file.")}}, {"path"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string given  = arg_string(args, "path");
+            const fs::path    source = local_file_to_read(given, FileUse::ImportModel);
+            return ToolResult::ok(ctx.run_ui([source] {
+                Plater& plater = ui_plater();
+                refuse_while_busy(plater);
+                const size_t                before = plater.model().objects.size();
+                const std::vector<fs::path> files{source};
+                std::vector<size_t>         added;
+                {
+                    // As File > Import does: one undo step, which is also what marks the project as changed.
+                    Plater::TakeSnapshot snapshot(&plater, "Import Objects: " + path_to_utf8(source.filename()));
+                    added = plater.load_files(files, LoadStrategy::LoadModel);
+                }
+                Plater&                     now   = ui_plater();
+                if (added.empty() && now.model().objects.size() <= before)
+                    fail("import_failed", "Nothing was imported from that file");
+                json objects = json::array();
+                for (size_t i = before; i < now.model().objects.size(); ++i)
+                    objects.push_back({{"index", i}, {"name", now.model().objects[i]->name}});
+                json out     = project_json(now);
+                out["added"] = std::move(objects);
+                out["source"] = path_to_utf8(source);
+                if (MainFrame* frame = wxGetApp().mainframe)
+                    frame->select_tab(MainFrame::tp3DEditor);
+                return out;
+            }));
+        });
+    catalog.add(import);
+
+    NativeCommand save = change_tool(
+        "project_save", L("Save project"), "Project",
+        "Save the project as <datadir>/mcp/out/<name>.3mf, which becomes the project's own file. `name` is a file name "
+        "(letters, digits, space, '-', '_', '.'), never a path: no command writes to a place the caller picks, and a "
+        "file opened from elsewhere is never written over. An existing file of that name is replaced only with "
+        "`overwrite` true. Refused for an empty project. The reply's `project` is the full path, which project_open "
+        "takes.",
+        object_schema({{"name", prop("string", "File name, with or without .3mf.")},
+                       {"overwrite", prop("boolean", "Replace an existing file of that name; default false.")}},
+                      {"name"}),
+        [](const json& args, ToolContext& ctx) {
+            std::string file_name;
+            refuse_file(check_save_name(arg_string(args, "name"), file_name));
+            const bool     overwrite = arg_bool(args, "overwrite", false);
+            const fs::path dir       = mcp_dir("out");
+            boost::system::error_code ec;
+            fs::create_directories(dir, ec);
+            if (!is_own_mcp_dir(dir, "out"))
+                fail("save_failed", "The data folder's mcp/out is not a plain folder of the data folder");
+            const fs::path target = dir / path_from_utf8(file_name);
+            return ToolResult::ok(ctx.run_ui([target, overwrite] {
+                Plater& plater = ui_plater();
+                refuse_while_busy(plater);
+                if (plater.model().objects.empty())
+                    fail("empty_project", "The project is empty: there is nothing to save");
+                boost::system::error_code ig;
+                const fs::path            current = path_from_utf8(project_file(plater));
+                const bool                same    = !current.empty() && fs::exists(current, ig) && fs::equivalent(current, target, ig);
+                if (fs::exists(target, ig) && !same && !overwrite)
+                    fail("exists", "A project of that name is there already: pass overwrite: true, or another name");
+                const wxString old_name = plater.get_project_filename(".3mf");
+                const bool     old_zip  = plater.opened_from_zip();
+                plater.set_project_filename(wxString::FromUTF8(path_to_utf8(target).c_str()));
+                plater.set_opened_from_zip(false);
+                if (plater.save_project(false) != wxID_YES) {
+                    plater.set_project_filename(old_name);
+                    plater.set_opened_from_zip(old_zip);
+                    fail("save_failed", "The project was not saved");
+                }
+                json out     = project_json(plater);
+                out["bytes"] = fs::exists(target, ig) ? json(std::uintmax_t(fs::file_size(target, ig))) : json(nullptr);
+                return out;
+            }));
+        });
+    catalog.add(save);
+}
+
+}}} // namespace Slic3r::GUI::Mcp

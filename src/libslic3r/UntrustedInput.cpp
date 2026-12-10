@@ -9,6 +9,7 @@
 
 #include "UntrustedInput.hpp"
 #include "libslic3r/AsciiCtype.hpp"
+#include "libslic3r/AgentTestMode.hpp"
 
 #include "Config.hpp"
 #include "PrintConfig.hpp"
@@ -1268,6 +1269,8 @@ std::vector<UntrustedSetting> find_untrusted_settings(const DynamicPrintConfig &
                 found.push_back({key, source, opt->value, SettingRisk::NetworkEndpoint});
     return found;
 }
+
+bool may_ask_to_keep_untrusted(bool someone_can_answer) { return someone_can_answer && !AgentTestMode::enabled(); }
 
 std::size_t neutralize_settings(DynamicPrintConfig &cfg, const std::vector<UntrustedSetting> &found, const DynamicPrintConfig *baseline)
 {

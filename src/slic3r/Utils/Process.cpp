@@ -41,7 +41,7 @@ enum class NewSlicerInstanceType {
 static void start_new_slicer_or_gcodeviewer(const NewSlicerInstanceType instance_type, const std::vector<wxString> paths_to_open, bool single_instance,
                                             const std::vector<std::string>& extra_args = {}, bool own_exe = false)
 {
-	// MCP port, D15: a second copy would not be in agent test mode, nor on the scratch data folder.
+	// Agent test mode: a second copy would not be in agent test mode, nor on the scratch data folder.
 	if (Slic3r::AgentTestMode::refuse("starting another EdgeSlicer")) return;
 #ifdef _WIN32
 	wxString path;

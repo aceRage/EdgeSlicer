@@ -1,10 +1,12 @@
 // What the tool files share: the catalog, schema helpers and argument access.
-// Edge, phase 2 of the MCP port: the part of OrcaSlicer's Tools/ToolsCommon.cpp (#17819) the registered commands use.
+// Edge, the MCP port: the part of OrcaSlicer's Tools/ToolsCommon.cpp (#17819) the registered commands use.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/Plater.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -28,6 +30,10 @@ const CommandCatalog& edge_commands()
         register_app_tools(*built);
         register_gui_tools(*built);
         register_view_tools(*built);
+        register_project_tools(*built);
+        register_object_tools(*built);
+        register_plate_tools(*built);
+        register_preset_tools(*built);
         built->seal();
         return built;
     }();
@@ -68,6 +74,34 @@ NativeCommand inspect_tool(std::string name, std::string title, std::string desc
     d.guard        = GuardClass::Inspect;
     d.journal      = false;
     return d;
+}
+
+NativeCommand change_tool(std::string name, std::string title, std::string group, std::string description, json schema, CommandFn handler)
+{
+    NativeCommand d;
+    d.key          = std::move(name);
+    d.title        = std::move(title);
+    d.group        = std::move(group);
+    d.input_schema = std::move(schema);
+    d.run          = std::move(handler);
+    d.description  = std::move(description);
+    d.inline_call  = false;
+    d.listed       = true;
+    d.read_only    = false;
+    d.idempotent   = false;
+    d.guard        = GuardClass::Mutate;
+    d.journal      = false;
+    return d;
+}
+
+void fail(const std::string& code, const std::string& message) { throw ToolFailure(message, {{"code", code}}); }
+
+Plater& ui_plater()
+{
+    Plater* plater = wxGetApp().plater();
+    if (plater == nullptr)
+        fail("not_ready", "The main window is not up yet");
+    return *plater;
 }
 
 std::string arg_string(const json& args, const char* key, const std::string& fallback)
