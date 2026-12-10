@@ -1,4 +1,5 @@
 #include "ThirdPartyFilamentMap.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "../Utils/PrintHostDeviceStatus.hpp"
 
@@ -52,7 +53,7 @@ bool rgb_of(const std::string& colour, int& r, int& g, int& b)
 std::string lower_copy(std::string s)
 {
     for (char& c : s)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        c = static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s;
 }
 

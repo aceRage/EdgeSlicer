@@ -16,6 +16,7 @@ add_subdirectory(stb_dxt)     # Header-only STB DXT compression library
 add_subdirectory(Shiny)
 add_subdirectory(admesh)
 add_subdirectory(clipper)
+add_subdirectory(draco)        # Draco mesh compression, .drc files (Apache-2.0, see draco/README.md)
 add_subdirectory(colorsolver)  # nearest reachable filament mix (AGPL-3.0, see colorsolver/NOTICE)
 
 add_subdirectory(glu-libtess)

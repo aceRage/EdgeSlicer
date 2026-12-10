@@ -30,6 +30,8 @@
 #endif /* L */
 
 #include <algorithm>
+#include <cmath>
+#include <tuple>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -3283,11 +3285,33 @@ std::map<std::string, std::vector<Preset const *>> PresetCollection::get_filamen
     return filament_presets;
 }
 
+// Edge: a preset's printer binding, the list and the condition together.
+static std::pair<std::vector<std::string>, std::string> printer_binding_of(const DynamicPrintConfig &cfg)
+{
+    const auto *list      = cfg.option<ConfigOptionStrings>("compatible_printers");
+    const auto *condition = cfg.option<ConfigOptionString>("compatible_printers_condition");
+    return { list ? list->values : std::vector<std::string>(), condition ? condition->value : std::string() };
+}
+
+static void set_printer_binding(DynamicPrintConfig &cfg, const std::pair<std::vector<std::string>, std::string> &binding)
+{
+    cfg.option<ConfigOptionStrings>("compatible_printers", true)->values = binding.first;
+    Preset::compatible_printers_condition(cfg)                           = binding.second;
+}
+
 //BBS: add project embedded preset logic
 void PresetCollection::save_current_preset(const std::string &new_name, bool detach, bool save_to_project, Preset* _curr_preset, const Preset* _current_printer,
-                                           ProjectPresetPrinters project_printers)
+                                           ProjectPresetPrinters project_printers, const std::string &bind_printer, const std::string &new_parent)
 {
     Preset curr_preset = _curr_preset ? *_curr_preset : m_edited_preset;
+    // Edge: the printer binding the preset of that name has before this save. A child preset that inherits it
+    // and has no binding of its own takes the new one too (in memory; a restart reads it from the parent anyway).
+    std::optional<std::pair<std::vector<std::string>, std::string>> old_binding;
+    if (m_type != Preset::TYPE_PRINTER) {
+        auto src = this->find_preset_internal(new_name);
+        if (src != m_presets.end() && src->name == new_name && !src->is_system && !src->is_default)
+            old_binding = printer_binding_of(src->config);
+    }
     // Printer G-code sync (PR 2): the preset the edit started from, as saved, and its recorded G-code bases.
     // PR 3: filament G-code too.
     std::optional<DynamicPrintConfig> gcode_source_config;
@@ -3422,11 +3446,53 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         final_inherits = inherits;
         unlock();
     }
+    // 1a) Edge: re-parent onto a system preset (the Save dialog offers one that fits the current printer when
+    // the parent does not). The saved config is the full resolved one, so nothing the preset holds changes:
+    // the file written below is the difference to the new parent. A binding that only followed the old parent
+    // follows the new one; one of its own (every printer, a list) stays.
+    if (!detach && !new_parent.empty() && m_type != Preset::TYPE_PRINTER) {
+        auto     it_saved = this->find_preset_internal(new_name);
+        Preset  *parent   = this->find_preset2(new_parent, false);
+        if (it_saved != m_presets.end() && it_saved->name == new_name && !it_saved->is_system && !it_saved->is_default &&
+            parent != nullptr && parent->is_system && parent->name != new_name) {
+            const Preset *old_parent = this->get_preset_parent(*it_saved);
+            const bool    followed   = old_parent != nullptr && printer_binding_of(it_saved->config) == printer_binding_of(old_parent->config);
+            lock();
+            it_saved->inherits() = parent->name;
+            it_saved->base_id    = parent->setting_id;
+            if (followed)
+                set_printer_binding(it_saved->config, printer_binding_of(parent->config));
+            unlock();
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": preset " << new_name << " re-parented from "
+                                    << (old_parent ? old_parent->name : std::string("(none)")) << " to " << parent->name;
+            final_inherits = parent->name;
+        }
+    }
     // 1b) Ultra: the printers a project preset is listed for ("Use for every printer").
+    // Edge: and a user preset's (every printer, or the current printer alone).
     if (project_printers != ProjectPresetPrinters::Keep) {
         auto it_saved = this->find_preset_internal(new_name);
-        if (it_saved != m_presets.end() && it_saved->name == new_name)
-            this->set_project_preset_printers(*it_saved, project_printers);
+        if (it_saved != m_presets.end() && it_saved->name == new_name) {
+            if (it_saved->is_project_embedded)
+                this->set_project_preset_printers(*it_saved, project_printers);
+            else
+                this->set_user_preset_printers(*it_saved, project_printers, bind_printer);
+        }
+    }
+    // 1c) Edge: children that followed the old binding follow the new one (see old_binding).
+    if (old_binding) {
+        auto it_saved = this->find_preset_internal(new_name);
+        if (it_saved != m_presets.end() && it_saved->name == new_name) {
+            const auto new_binding = printer_binding_of(it_saved->config);
+            if (new_binding != *old_binding) {
+                lock();
+                for (Preset &child : m_presets)
+                    if (&child != &*it_saved && !child.is_system && !child.is_default && child.inherits() == new_name &&
+                        printer_binding_of(child.config) == *old_binding)
+                        set_printer_binding(child.config, new_binding);
+                unlock();
+            }
+        }
     }
     // 2) Activate the saved preset.
     this->select_preset_by_name(new_name, true);
@@ -3497,6 +3563,66 @@ void PresetCollection::set_project_preset_printers(Preset &preset, ProjectPreset
     if (const auto *parent_list = parent->config.option<ConfigOptionStrings>("compatible_printers"))
         list->values = parent_list->values;
     condition = Preset::compatible_printers_condition(parent->config);
+}
+
+// Edge: see the declaration. The one-printer list is the one a new user filament gets on save (the
+// selected printer's system base, so user printers made from it match through their parent).
+void PresetCollection::set_user_preset_printers(Preset &preset, ProjectPresetPrinters printers, const std::string &bind_printer)
+{
+    if (m_type == Preset::TYPE_PRINTER || preset.is_system || preset.is_default)
+        return;
+    switch (printers) {
+    case ProjectPresetPrinters::Keep: return;
+    case ProjectPresetPrinters::EveryPrinter: set_printer_binding(preset.config, {}); return;
+    case ProjectPresetPrinters::ThisPrinter:
+        if (!bind_printer.empty())
+            set_printer_binding(preset.config, { { bind_printer }, std::string() });
+        return;
+    case ProjectPresetPrinters::FollowParent:
+        if (const Preset *parent = this->get_preset_parent(preset))
+            set_printer_binding(preset.config, printer_binding_of(parent->config));
+        return;
+    }
+}
+
+static std::string preset_quality_name(const std::string &name)
+{
+    const size_t at = name.find(" @");
+    return at == std::string::npos ? name : name.substr(0, at);
+}
+
+std::vector<const Preset*> PresetCollection::reparent_candidates(const Preset &preset, const PresetWithVendorProfile &printer) const
+{
+    std::vector<const Preset*> out;
+    if (m_type != Preset::TYPE_PRINT)
+        return out;
+    auto layer_height_of = [](const Preset &p) {
+        const auto *opt = p.config.option<ConfigOptionFloat>("layer_height");
+        return opt ? opt->value : 0.;
+    };
+    const double       height  = layer_height_of(preset);
+    const Preset      *parent  = this->get_preset_parent(preset);
+    const std::string  quality = preset_quality_name(parent ? parent->name : preset.name);
+    const auto        *def     = printer.preset.config.option<ConfigOptionString>("default_print_profile");
+    const std::string  default_name = def ? def->value : std::string();
+    for (const Preset &p : m_presets)
+        if (p.is_system && !p.is_default && &p != parent && is_compatible_with_printer(this->get_preset_with_vendor_profile(p), printer))
+            out.push_back(&p);
+    // Layer heights are compared in whole microns, so 0.12 and 0.1200001 rank the same.
+    auto key = [&](const Preset *p) {
+        return std::make_tuple(std::llround(std::abs(layer_height_of(*p) - height) * 1000.), preset_quality_name(p->name) != quality,
+                               p->name != default_name, p->name);
+    };
+    std::sort(out.begin(), out.end(), [&](const Preset *a, const Preset *b) { return key(a) < key(b); });
+    return out;
+}
+
+bool PresetCollection::parent_misfits_printer(const Preset &preset, const PresetWithVendorProfile &printer) const
+{
+    if (m_type == Preset::TYPE_PRINTER || preset.is_system || preset.is_default)
+        return false;
+    const Preset *parent = this->get_preset_parent(preset);
+    return parent != nullptr && parent->is_system && !is_compatible_with_printer(this->get_preset_with_vendor_profile(*parent), printer);
 }
 
 bool PresetCollection::delete_current_preset()

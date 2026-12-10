@@ -357,6 +357,7 @@ bool GLGizmoMmuSegmentation::on_number_key_down(int number)
 }
 
 bool GLGizmoMmuSegmentation::on_key_down_select_tool_type(int keyCode) {
+    const wchar_t old_tool = m_current_tool;
     switch (keyCode)
     {
     case 'F':
@@ -381,6 +382,7 @@ bool GLGizmoMmuSegmentation::on_key_down_select_tool_type(int keyCode) {
         return false;
         break;
     }
+    airbrush_on_tool_switch(old_tool, m_current_tool);
     return true;
 }
 
@@ -602,6 +604,13 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             if (mf_data->component_b > 0 && mf_data->component_b <= m_mixed_display_context.physical_colors.size())
                 phys_b = physical_color_to_ImU32(m_mixed_display_context.physical_colors[mf_data->component_b - 1]);
             bool a_to_b = mf_data->gradient_start >= mf_data->gradient_end;
+            if (mf_data->has_gradient_stops()) {
+                // Multi-colour gradient: show its bottom and top colours.
+                const unsigned top = mf_data->gradient_stops.back().filament;
+                if (top > 0 && top <= m_mixed_display_context.physical_colors.size())
+                    phys_b = physical_color_to_ImU32(m_mixed_display_context.physical_colors[top - 1]);
+                a_to_b = true;
+            }
             ImU32 bottom_col = a_to_b ? phys_a : phys_b;
             ImU32 top_col    = a_to_b ? phys_b : phys_a;
 
@@ -768,6 +777,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         ImGui::PopStyleVar(1);
 
         if (btn_clicked && m_current_tool != tool_ids[i]) {
+            airbrush_on_tool_switch(m_current_tool, tool_ids[i]);
             m_current_tool = tool_ids[i];
             for (auto &triangle_selector : m_triangle_selectors) {
                 triangle_selector->seed_fill_unselect_all_triangles();

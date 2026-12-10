@@ -1,4 +1,5 @@
 #include "HMS.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -589,7 +590,7 @@ bool HMSQuery::is_valid_code(const std::string& code, std::string& normalized)
     for (char c : code) {
         if (c == ' ' || c == '-' || c == '_') continue;
         if (!std::isxdigit((unsigned char) c)) return false;
-        normalized.push_back((char) std::toupper((unsigned char) c));
+        normalized.push_back((char) Slic3r::ascii_toupper((unsigned char) c));
     }
     // The two shapes a printer reports: a print_error, or an HMS attr/code pair.
     return normalized.size() == 8 || normalized.size() == 16;

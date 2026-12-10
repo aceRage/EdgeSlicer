@@ -1,4 +1,5 @@
 #include "PluginLoader.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "PluginDependencyLock.hpp"
 
 // plugin_loader fills and tears down a Plugin, so it needs the complete type. The
@@ -248,7 +249,7 @@ void skip_ws(const std::string& s, size_t& i)
         ++i;
 }
 
-bool is_letter_or_digit(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; }
+bool is_letter_or_digit(char c) { return Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)) != 0; }
 
 bool starts_with_at(const std::string& s, size_t i, const char* lit)
 {

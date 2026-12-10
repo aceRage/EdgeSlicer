@@ -1,4 +1,5 @@
 #include "MemoryMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "Utils.hpp"
 
@@ -29,7 +30,7 @@ bool parse_memory_mode(const std::string &value, MemoryMode &out)
     key.reserve(value.size());
     for (char c : value)
         if (c != ' ' && c != '-' && c != '_')
-            key.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+            key.push_back(char(Slic3r::ascii_tolower(static_cast<unsigned char>(c))));
     if (key == "auto")
         out = MemoryMode::Auto;
     else if (key == "normal")

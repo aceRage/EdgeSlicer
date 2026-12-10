@@ -1,4 +1,5 @@
 #include "TextureBakeDebug.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/TextureBake/TextureBakeIndex.hpp"
 
@@ -180,7 +181,7 @@ size_t dump_bake_stages(const std::vector<BakeStageSnapshot> &stages, const std:
         // handles without quoting.
         std::string safe;
         for (const char c : s.name)
-            safe += (std::isalnum(static_cast<unsigned char>(c)) != 0) ? c : '_';
+            safe += (Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)) != 0) ? c : '_';
 
         char path[1024];
         std::snprintf(path, sizeof(path), "%s/%02zu_%s.obj", dir.c_str(), i, safe.c_str());

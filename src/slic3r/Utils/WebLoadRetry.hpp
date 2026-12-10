@@ -2,6 +2,7 @@
 #define slic3r_WebLoadRetry_hpp_
 
 #include <cctype>
+#include "libslic3r/AsciiCtype.hpp"
 #include <string>
 
 // What the Device tab (PrinterWebView) does when a page fails to load, kept free of wx so it can
@@ -80,7 +81,7 @@ inline bool is_loopback_url(const std::string& url)
     const size_t sep = url.find("://");
     if (sep == std::string::npos) return false;
     std::string scheme = url.substr(0, sep);
-    for (char& c : scheme) c = (char) std::tolower((unsigned char) c);
+    for (char& c : scheme) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     if (scheme != "http" && scheme != "https") return false;
     const size_t start = sep + 3;
     size_t       end   = url.find_first_of("/?#", start);
@@ -96,7 +97,7 @@ inline bool is_loopback_url(const std::string& url)
     } else {
         host = authority.substr(0, authority.find(':'));
     }
-    for (char& c : host) c = (char) std::tolower((unsigned char) c);
+    for (char& c : host) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     return host == "127.0.0.1" || host == "localhost" || host == "::1";
 }
 

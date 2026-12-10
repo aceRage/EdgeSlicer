@@ -1,4 +1,5 @@
 #include "ModelBrowserRules.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "UntrustedInput.hpp"
 
@@ -17,7 +18,7 @@ namespace {
 
 std::string to_lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -26,7 +27,7 @@ bool starts_with_ci(const std::string &s, const std::string &prefix)
     if (s.size() < prefix.size())
         return false;
     for (size_t i = 0; i < prefix.size(); ++i)
-        if (std::tolower((unsigned char)s[i]) != std::tolower((unsigned char)prefix[i]))
+        if (Slic3r::ascii_tolower((unsigned char)s[i]) != Slic3r::ascii_tolower((unsigned char)prefix[i]))
             return false;
     return true;
 }
@@ -45,10 +46,10 @@ std::string scheme_of(const std::string &url)
     if (colon == std::string::npos || colon == 0)
         return std::string();
     const std::string s = to_lower(url.substr(0, colon));
-    if (!std::isalpha((unsigned char)s[0]))
+    if (!Slic3r::is_ascii_alpha((unsigned char)s[0]))
         return std::string();
     for (char c : s)
-        if (!(std::isalnum((unsigned char)c) || c == '+' || c == '-' || c == '.'))
+        if (!(Slic3r::is_ascii_alnum((unsigned char)c) || c == '+' || c == '-' || c == '.'))
             return std::string();
     return s;
 }
@@ -262,7 +263,7 @@ std::string percent_encode(const std::string &s)
     std::string       out;
     out.reserve(s.size() * 3);
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '.' || c == '_' || c == '~')
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~')
             out += char(c);
         else {
             out += '%';
@@ -479,7 +480,7 @@ std::string browser_user_agent(const std::string &default_user_agent, const std:
     }
     std::string v;
     for (char c : version)
-        if (std::isalnum((unsigned char)c) || c == '.' || c == '-' || c == '_' || c == '+')
+        if (Slic3r::is_ascii_alnum((unsigned char)c) || c == '.' || c == '-' || c == '_' || c == '+')
             v += c;
     if (v.empty())
         v = "0";
