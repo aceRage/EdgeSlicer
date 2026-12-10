@@ -1200,7 +1200,7 @@ def check_commands(copy, client, report, out, with_printer=False):
     benchy = copy.exe.parent / "resources" / "handy_models" / "3DBenchy.3mf"
     names = [tool["name"] for tool in client.tools()]
     wanted = ["project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list", "plate_select",
-              "plate_slice", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"]
+              "plate_slice", "job_cancel", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"]
     need("tools_listed", all(name in names for name in wanted))
     need("no_export_or_send_tool", not [n for n in names if re.search(r"export|send|print|upload|job_cancel", n)])
     need("benchy_there", benchy.is_file())
@@ -1320,6 +1320,34 @@ def check_commands(copy, client, report, out, with_printer=False):
     if spiral == "1":
         _job(client, "settings_set", {"values": {"spiral_mode": "0"}}, answers=("yes", "ok"), seen=met)
     client.call("app_wait", {"for": "idle", "timeout_s": 40})
+
+    # ---- a slice stopped by job_cancel ---------------------------------------------------------------
+    stopped = {}
+
+    def slice_to_stop():
+        try:
+            stopped["reply"] = client.call("plate_slice", {"plates": "current"})
+        except McpError as err:
+            stopped["error"] = str(err)[:300]
+
+    need("cancel_refuses_idle_job", refused("job_cancel", {"job": "j0"}, "not_running")[0])
+    worker = threading.Thread(target=slice_to_stop, daemon=True)
+    worker.start()
+    for _ in range(100):
+        if client.call("plate_list").get("slicing") or not worker.is_alive():
+            break
+        time.sleep(0.1)
+    stopped["was_slicing"] = worker.is_alive()
+    stopped["cancel"] = client.call("job_cancel")
+    worker.join(60)
+    stopped["call_ended"] = not worker.is_alive()
+    client.call("app_wait", {"for": "idle", "timeout_s": 40})
+    stopped["plate_after"] = client.call("plate_list")
+    result["steps"]["slice_stopped"] = stopped
+    reply = stopped.get("reply") if isinstance(stopped.get("reply"), dict) else {}
+    need("cancel_met_a_running_slice", stopped["was_slicing"] and stopped["cancel"].get("was_running") is True)
+    need("cancelled_call_ended", stopped["call_ended"] and (reply.get("cancelled") is True or "cancelled" in stopped.get("error", "")))
+    need("cancelled_slice_stopped", stopped["plate_after"].get("slicing") is False and stopped["plate_after"]["plates"][0].get("sliced") is False)
 
     # ---- slice, preview -----------------------------------------------------------------------------
     started = time.time()

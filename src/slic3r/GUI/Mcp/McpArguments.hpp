@@ -75,7 +75,7 @@ nlohmann::json with_silent(nlohmann::json schema, const std::vector<nlohmann::js
 std::string argument_error(const NativeCommand& command, nlohmann::json& args);
 
 // The refusal of a call whose arguments for the command `name` the schema check found wrong, `error` saying how:
-// "Invalid arguments for <name>: <error>", code invalid_argument, and a hint that tool_describe gives the command's
+// "Invalid arguments for <name>: <error>", code invalid_argument, and a hint that the tool's inputSchema in tools/list gives the command's
 // parameters. Every caller that checks a call's arguments against a schema refuses with it.
 ToolFailure argument_refusal(const std::string& name, const std::string& error);
 

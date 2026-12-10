@@ -5,7 +5,8 @@
 // of slice requests and background runs. Upstream's PlateOps layer is not ported: the few lines of it this needs are
 // here. plate_slice slices and stops: no command exports G-code, sends or prints.
 //
-// Not ported: plate_add / delete / rename / arrange / orient and the rest, the layer view commands, job_cancel.
+// Not ported: plate_add / delete / rename / arrange / orient and the rest, the layer view commands. job_cancel is
+// in AppTools.cpp.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -91,7 +92,7 @@ struct SliceCall
 void pause(ToolContext& ctx, std::chrono::milliseconds time)
 {
     if (ctx.cancelled())
-        fail("cancelled", "The call was stopped; a slice it started goes on");
+        fail("cancelled", "The call was stopped (job_cancel, or the app is closing)");
     std::this_thread::sleep_for(time);
 }
 
@@ -147,7 +148,7 @@ void register_plate_tools(CommandCatalog& catalog)
         "result; a slice that outlasts the reply comes back as a job id for `app_wait {job}`. Each plate asked for "
         "reports ok, error (with the message), cancelled, empty or skipped; `status` is done, or superseded when "
         "someone sliced again or changed the project while it ran. An ok plate carries time_s, filament_mm3 and "
-        "filament_g. Other changes are refused until it ends. It slices and stops: nothing is exported, sent or "
+        "filament_g. Other changes are refused until it ends; `job_cancel` stops it. It slices and stops: nothing is exported, sent or "
         "printed. If the app asks something before it slices (a filament arrangement to confirm, mixed "
         "temperatures), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. Refused "
         "with code `slicing` while another slice runs, and `plate_empty` for one plate with nothing to print.",
@@ -216,6 +217,9 @@ void register_plate_tools(CommandCatalog& catalog)
                 fail("cancelled", "The slice was cancelled before it started");
 
             const auto deadline = std::chrono::steady_clock::now() + timeout;
+            // job_cancel cancels the slice and asks this job to stop. The cancelled run is reported a moment later, so
+            // the wait goes on that long for the per-plate result before the call ends as stopped.
+            std::optional<std::chrono::steady_clock::time_point> stop_seen;
             for (;;) {
                 const json seen = ctx.observe_ui([call]() -> json {
                     Plater&               plater = ui_plater();
@@ -274,6 +278,14 @@ void register_plate_tools(CommandCatalog& catalog)
                     return ToolResult::ok(seen);
                 if (std::chrono::steady_clock::now() >= deadline)
                     fail("timeout", "The slice did not end within timeout_s; it goes on. app_wait {for: \"idle\"} waits for it.");
+                if (ctx.cancelled()) {
+                    if (!stop_seen)
+                        stop_seen = std::chrono::steady_clock::now();
+                    else if (std::chrono::steady_clock::now() - *stop_seen >= std::chrono::seconds(3))
+                        fail("cancelled", "The slice was stopped (job_cancel, or the app is closing)");
+                    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                    continue;
+                }
                 pause(ctx, std::chrono::milliseconds(250));
             }
         });

@@ -32,6 +32,8 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/libslic3r.h"
 
+#include <algorithm>
+
 #include <wx/gdicmn.h>
 #include <wx/string.h>
 #include <wx/timer.h>
@@ -227,6 +229,53 @@ void register_app_tools(CommandCatalog& catalog)
             }
         });
     catalog.add(wait);
+
+    // Upstream's job_cancel: the only way to stop a slice an MCP
+    // call started. The stop is also noted on the job (JobRegistry::request_stop), which is what ends the call that
+    // waits for the slice when the app reports no end of the run.
+    NativeCommand cancel = change_tool(
+        "job_cancel", L("Cancel a job"), "The app",
+        "Stop the running operation: a slice, as the slicing progress's cancel button does. Its job then reports "
+        "cancelled. With `job`, only that job is stopped, and the call is refused when that job is not the running "
+        "operation. Allowed while an operation holds the project and while a dialog is open. Reply: `was_running`, "
+        "and `job` when a job was stopped.",
+        object_schema({{"job", prop("string", "The operation's job to cancel, for example j12.")}}),
+        [](const json& args, ToolContext& ctx) {
+            AutomationRuntime&             runtime = ctx.runtime();
+            const std::vector<std::string> ops     = runtime.jobs().running_operations();
+            const std::string              wanted  = args.is_object() && args.contains("job") ? arg_string(args, "job") : std::string();
+            if (!ctx.caller_plugin().empty() && wanted.empty())
+                throw ToolFailure("A plugin cancels only the jobs of its own calls: give the job");
+            if (!wanted.empty()) {
+                require_own_job(ctx, runtime.jobs(), wanted, "cancels");
+                // No command of this build is stoppable without being an operation (upstream's recording_encode is).
+                if (std::find(ops.begin(), ops.end(), wanted) == ops.end())
+                    throw ToolFailure("Job " + wanted + " is not a running operation", {{"code", "not_running"}, {"running", ops}});
+            }
+            json out = ctx.run_ui([&]() -> json {
+                // Only a job an MCP call started: a person's (Text typing) is theirs to stop.
+                for (const std::string& op : ops)
+                    if ((wanted.empty() || op == wanted) && runtime.core().cancel_worker(op))
+                        return {{"was_running", true}, {"job", op}};
+                Plater& plater = ui_plater();
+                // A slice operation still waiting to request its slice counts: the cancel keeps it from starting.
+                const bool running = plater.is_slicing_any() || !ops.empty();
+                plater.cancel_slicing();
+                return json{{"was_running", running}};
+            });
+            for (const std::string& op : ops)
+                if (wanted.empty() || op == wanted) {
+                    runtime.jobs().request_stop(op);
+                    if (!out.contains("job"))
+                        out["job"] = op;
+                }
+            return ToolResult::ok(out);
+        });
+    cancel.allowed_during_operation = true;
+    // Recovery: it must get through a dialog the operation opened and another call's nested loop.
+    cancel.guard       = GuardClass::Recover;
+    cancel.inline_call = true;
+    catalog.add(cancel);
 
     // Edge's own: upstream closes the app through its File menu's command. A test copy needs a way to end that
     // does not depend on the platform's window messages, and that leaves nothing behind (mcp/server.json).

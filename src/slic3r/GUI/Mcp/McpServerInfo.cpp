@@ -33,7 +33,7 @@ const char* kInstructions =
     "- The project: `project_new`, `project_open {path}`, `project_import {path}`, `project_save {name}`. A path is "
     "only read, and only a local file (no network path, no address); a save goes to <datadir>/mcp/out/ under the "
     "name given. `object_list` / `object_select` and `plate_list` / `plate_select` read and pick; `plate_slice` "
-    "slices and waits; `view_set {tab}` shows Prepare or Preview. Nothing exports G-code, sends or prints.\n"
+    "slices and waits, and `job_cancel` stops a running slice; `view_set {tab}` shows Prepare or Preview. Nothing exports G-code, sends or prints.\n"
     "- Presets: `preset_list {type}` and `preset_select {type, name}`; `settings_get` / `settings_set {values}` read "
     "and edit the selected printer, process or filament preset (unsaved edits, never saved as a preset). Keys that "
     "say where a printer is, run a program or name a file are refused; the app's preferences cannot be reached.\n"

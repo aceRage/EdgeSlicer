@@ -594,7 +594,7 @@ TEST_CASE("a native dialog that the probe sees gets the native note", "[Mcp]")
     CHECK(h.jobs.wait(envelope.data["job"], 3000ms).has_value());
 }
 
-TEST_CASE("a native message box with buttons gets the dialog_answer note", "[Mcp]")
+TEST_CASE("a native message box with buttons gets the native note too: dialog_answer refuses native dialogs", "[Mcp]")
 {
     // As ModalTracker describes a message box whose buttons can be pressed (Windows, Linux).
     const json box = json::array({{{"title", "Plugin permission request"},
@@ -618,8 +618,9 @@ TEST_CASE("a native message box with buttons gets the dialog_answer note", "[Mcp
     REQUIRE(envelope.data["status"] == "blocked_by_dialog");
     CHECK(envelope.data["dialogs"] == box);
     const std::string note = envelope.data.value("note", "");
-    CHECK(note.find("dialog_answer") != std::string::npos);
-    CHECK(note.find("only a person") == std::string::npos);
+    CHECK(note.find("only a person") != std::string::npos);
+    CHECK(note.find("one of its buttons") == std::string::npos);
+    CHECK(note.find("dialog_auto_answer") == std::string::npos);
     CHECK(h.jobs.wait(envelope.data["job"], 3000ms).has_value());
 }
 
@@ -705,6 +706,54 @@ TEST_CASE("every mutate call is refused while a slice job runs, but job_cancel a
     CHECK_FALSE(h.call("job_cancel").is_error);
     CHECK(h.jobs.wait(running.data["job"], 3000ms).has_value());
     CHECK_FALSE(h.call("project_new").is_error);
+}
+
+TEST_CASE("job_cancel's stop request ends the operation that watches for it, and only that one", "[Mcp]")
+{
+    Harness h;
+    // As plate_slice waits: it holds the project and looks at ctx.cancelled() between looks at the app.
+    NativeCommand slice = tool("plate_slice", GuardClass::Mutate, [&](const json&, ToolContext& ctx) {
+        ctx.begin_operation();
+        for (int i = 0; i < 500 && !ctx.cancelled(); ++i)
+            std::this_thread::sleep_for(10ms);
+        if (!ctx.cancelled())
+            throw ToolFailure("never stopped");
+        return ToolResult::ok({{"cancelled", true}});
+    });
+    slice.budget_ms = 100;
+    h.registry.add(slice);
+    // As job_cancel is registered: a recovery tool allowed during an operation, which asks the operation's job to stop.
+    NativeCommand cancel = tool("job_cancel", GuardClass::Recover, [&](const json& args, ToolContext&) {
+        const std::vector<std::string> ops = h.jobs.running_operations();
+        const std::string wanted = args.value("job", std::string());
+        if (!wanted.empty() && std::find(ops.begin(), ops.end(), wanted) == ops.end())
+            throw ToolFailure("Job " + wanted + " is not a running operation");
+        for (const std::string& op : ops)
+            h.jobs.request_stop(op);
+        return ToolResult::ok({{"was_running", !ops.empty()}});
+    });
+    cancel.allowed_during_operation = true;
+    h.registry.add(cancel);
+    h.start();
+
+    CHECK(h.call("job_cancel").data["was_running"] == false); // nothing runs: nothing is marked
+    const ToolResult running = h.call("plate_slice");
+    REQUIRE(running.data["status"] == "running");
+    const std::string job = running.data["job"];
+    CHECK_FALSE(h.jobs.stop_requested(job));
+    CHECK(h.call("job_cancel", {{"job", "j999"}}).is_error);
+    CHECK_FALSE(h.jobs.stop_requested(job));
+    CHECK(h.call("job_cancel", {{"job", job}}).data["was_running"] == true);
+    CHECK(h.jobs.stop_requested(job));
+    const auto ended = h.jobs.wait(job, 3000ms);
+    REQUIRE(ended.has_value());
+    CHECK_FALSE(ended->is_error);
+    // The next slice is not stopped by the old request.
+    const ToolResult next = h.call("plate_slice");
+    REQUIRE(next.data["status"] == "running");
+    CHECK_FALSE(h.jobs.stop_requested(next.data["job"]));
+    CHECK(h.call("job_cancel").data["was_running"] == true);
+    CHECK(h.jobs.wait(next.data["job"], 3000ms).has_value());
 }
 
 TEST_CASE("a submitted call returns its job at once and runs on a job's thread", "[Mcp]")
@@ -1034,7 +1083,7 @@ TEST_CASE("every observer hears a call's job and origin, and a child call's pare
         }
 }
 
-TEST_CASE("a child call whose arguments its schema refuses carries the tool_describe hint", "[Mcp]")
+TEST_CASE("a child call whose arguments its schema refuses carries the hint to its schema", "[Mcp]")
 {
     Harness       h;
     NativeCommand echo = tool("echo", GuardClass::Inspect, [](const json& args, ToolContext&) { return ToolResult::ok(args); });
@@ -1052,7 +1101,7 @@ TEST_CASE("a child call whose arguments its schema refuses carries the tool_desc
     const ToolResult r = h.call("replay");
     REQUIRE(r.is_error);
     CHECK(r.message.rfind("Invalid arguments for echo: unknown argument txt", 0) == 0);
-    CHECK(r.data == json{{"code", "invalid_argument"}, {"hint", "tool_describe {tool: \"echo\"} gives its parameters"}});
+    CHECK(r.data == json{{"code", "invalid_argument"}, {"hint", "The inputSchema of echo in tools/list gives its parameters"}});
 }
 
 TEST_CASE("an observer that throws fails no call", "[Mcp]")

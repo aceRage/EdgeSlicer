@@ -200,7 +200,7 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
     CHECK(text.size() < 4096);
     for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list", "dialog_answer", "widget_click", "window_screenshot",
                                "project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list",
-                               "plate_select", "plate_slice", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"})
+                               "plate_select", "plate_slice", "job_cancel", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
     for (const char* absent : {"dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_save_screenshot", "recording_",
@@ -232,6 +232,39 @@ TEST_CASE("D15: no call site opens a browser or another program past the wrapper
     }
     INFO("use Slic3r::GUI::launch_default_browser / launch_default_application (slic3r/GUI/AgentLaunch.hpp)");
     CHECK(raw == std::vector<std::string>{});
+}
+
+// A reply that tells the agent to call a command must name one this build registers. Upstream's texts name commands
+// the port has not brought; the scan is of the code (comments cut off) of the MCP sources that are wired in.
+TEST_CASE("Edge: no agent-facing text names a command this build does not register", "[Mcp][Edge]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path root = fs::path(EDGE_SOURCE_DIR) / "src" / "slic3r" / "GUI" / "Mcp";
+    REQUIRE(fs::is_directory(root / "Tools"));
+    static const std::vector<std::string> absent{"dialog_auto_answer", "tool_describe", "tool_list", "widget_set_value", "keyboard_press",
+                                                 "mouse_gesture", "page_buttons", "script_run", "replay_export", "replay_run", "action_run",
+                                                 "recording_", "preferences_get", "preferences_set", "project_export", "window_open",
+                                                 "window_save_screenshot", "object_fix", "webview_run", "preset_save", "preset_delete"};
+    std::vector<std::string> named;
+    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        const fs::path&   file = it->path();
+        const std::string ext  = file.extension().string();
+        const std::string stem = file.stem().string();
+        if (!fs::is_regular_file(file) || (ext != ".cpp" && ext != ".hpp"))
+            continue;
+        // Upstream's replay and journal are compiled and tested but not wired to any command.
+        if (stem == "McpReplay" || stem == "McpJournal")
+            continue;
+        boost::nowide::ifstream in(file.string().c_str());
+        std::string             line;
+        for (int number = 1; std::getline(in, line); ++number) {
+            const std::string code = line.substr(0, line.find("//"));
+            for (const std::string& name : absent)
+                if (code.find(name) != std::string::npos)
+                    named.push_back(file.filename().string() + ":" + std::to_string(number) + " " + name);
+        }
+    }
+    CHECK(named == std::vector<std::string>{});
 }
 
 // MCP port phase 3: the automation acts inside the app (wx events, handlers called in-process). Nothing in the

@@ -186,7 +186,7 @@ TEST_CASE("tool failures and invalid arguments are isError results", "[Mcp]")
     // Its code says it is the call's arguments, as a command's own argument checks say, and its hint where the
     // command's parameters are.
     CHECK(text.rfind("Invalid arguments for echo: ", 0) == 0);
-    CHECK(details_of(bad) == json{{"code", "invalid_argument"}, {"hint", "tool_describe {tool: \"echo\"} gives its parameters"}});
+    CHECK(details_of(bad) == json{{"code", "invalid_argument"}, {"hint", "The inputSchema of echo in tools/list gives its parameters"}});
     const json missing = body(f.post({{"jsonrpc", "2.0"}, {"id", 5}, {"method", "tools/call"}, {"params", {{"name", "echo"}, {"arguments", json::object()}}}}))["result"];
     CHECK(missing["isError"] == true);
     CHECK(missing["content"][0]["text"].get<std::string>().find("text is required") != std::string::npos);
@@ -195,7 +195,7 @@ TEST_CASE("tool failures and invalid arguments are isError results", "[Mcp]")
     const json scalar = body(f.post({{"jsonrpc", "2.0"}, {"id", 5}, {"method", "tools/call"}, {"params", {{"name", "echo"}, {"arguments", json::array({1})}}}}))["result"];
     CHECK(scalar["isError"] == true);
     CHECK(scalar["content"][0]["text"].get<std::string>().rfind("Invalid arguments for echo: arguments must be an object", 0) == 0);
-    CHECK(details_of(scalar).at("hint") == "tool_describe {tool: \"echo\"} gives its parameters");
+    CHECK(details_of(scalar).at("hint") == "The inputSchema of echo in tools/list gives its parameters");
     // The tool's own failure is not about the arguments.
     CHECK(failed["content"][0]["text"].get<std::string>().find("invalid_argument") == std::string::npos);
 }
@@ -648,7 +648,7 @@ TEST_CASE("tool_call runs and is journaled as the tool it names", "[Mcp]")
     CHECK(invalid["isError"] == true);
     // The hint names the target, whose arguments failed, not tool_call.
     CHECK(invalid["content"][0]["text"].get<std::string>().rfind("Invalid arguments for echo: ", 0) == 0);
-    CHECK(details_of(invalid) == json{{"code", "invalid_argument"}, {"hint", "tool_describe {tool: \"echo\"} gives its parameters"}});
+    CHECK(details_of(invalid) == json{{"code", "invalid_argument"}, {"hint", "The inputSchema of echo in tools/list gives its parameters"}});
     // tool_call's own argument names nothing: that is its arguments too.
     const json unknown = body(f.post({{"jsonrpc", "2.0"}, {"id", 6}, {"method", "tools/call"},
                                       {"params", {{"name", "tool_call"}, {"arguments", {{"tool", "ech"}}}}}}))["result"];
