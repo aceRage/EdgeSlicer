@@ -2,6 +2,7 @@
 // OrcaSlicer #17819; tests/design_orca_mcp_port.md sections 4.2, 6 and 11).
 #include <catch2/catch.hpp>
 
+#include "libslic3r/AsciiCtype.hpp"
 #include "automation_test_utils.hpp"
 #include "common_func/McpLaunchGuard.hpp"
 #include "libslic3r/AgentTestMode.hpp"
@@ -130,7 +131,7 @@ TEST_CASE("--mcp: refused unless --datadir is a scratch folder outside every fol
 #ifdef _WIN32
         std::string upper = (appdata / "EdgeSlicer").generic_u8string();
         for (char& c : upper)
-            c = char(std::toupper(static_cast<unsigned char>(c)));
+            c = Slic3r::ascii_toupper(c);
         CHECK_FALSE(ask(std::filesystem::u8path(upper)).empty());
 #endif
     }
@@ -272,7 +273,7 @@ TEST_CASE("Edge: no agent-facing text names a command this build does not regist
 // The scan is of every source file, so an input command added later cannot bring such a call in unseen.
 namespace {
 
-bool scan_ident(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; }
+bool scan_ident(char c) { return Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)) || c == '_'; }
 
 // Whether a line of code (its comment cut off) drives the system's pointer or keyboard. `simulator` says the hit
 // is wxUIActionSimulator and nothing else, which one old file may hold.

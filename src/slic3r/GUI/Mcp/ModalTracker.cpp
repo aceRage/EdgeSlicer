@@ -1,3 +1,4 @@
+#include "libslic3r/AsciiCtype.hpp"
 #include "ModalTracker.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
@@ -109,7 +110,7 @@ namespace {
 std::string lower_ascii(std::string s)
 {
     for (char& c : s)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
+        c = Slic3r::ascii_tolower(c);
     return s;
 }
 
@@ -166,7 +167,7 @@ int standard_dialog_button(const std::string& button)
         return wxID_APPLY;
     if (name == "save")
         return wxID_SAVE;
-    if (!name.empty() && name.size() < 9 && std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+    if (!name.empty() && name.size() < 9 && std::all_of(name.begin(), name.end(), [](unsigned char c) { return Slic3r::is_ascii_digit(c); }))
         return std::atoi(name.c_str());
     return wxID_NONE;
 }

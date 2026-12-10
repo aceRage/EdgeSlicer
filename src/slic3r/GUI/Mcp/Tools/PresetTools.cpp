@@ -11,6 +11,7 @@
 // Not ported: preset_save / rename / delete / install, the filament slot commands, the Preferences commands
 // (preferences_get / preferences_set), object and plate settings.
 
+#include "libslic3r/AsciiCtype.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -146,7 +147,7 @@ void register_preset_tools(CommandCatalog& catalog)
         [](const json& args, ToolContext& ctx) {
             const std::string type  = arg_string(args, "type");
             std::string       query = arg_string(args, "query");
-            std::transform(query.begin(), query.end(), query.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+            std::transform(query.begin(), query.end(), query.begin(), [](char c) { return Slic3r::ascii_tolower(c); });
             const int limit = std::clamp(arg_int(args, "limit", 200), 1, 2000);
             return ToolResult::ok(ctx.run_ui([type, query, limit] {
                 const Preset::Type kind     = preset_type(type);
@@ -161,7 +162,7 @@ void register_preset_tools(CommandCatalog& catalog)
                         continue;
                     if (!query.empty()) {
                         std::string lower = preset.name;
-                        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                        std::transform(lower.begin(), lower.end(), lower.begin(), [](char c) { return Slic3r::ascii_tolower(c); });
                         if (lower.find(query) == std::string::npos)
                             continue;
                     }

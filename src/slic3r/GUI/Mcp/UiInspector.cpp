@@ -6,6 +6,7 @@
 // buttons, and the main frame has no menu_item_label(); the code for those is left out or reads what ours offer.
 // A field that holds a secret shows no value (holds_secret()), which upstream leaves to each dialog.
 
+#include "libslic3r/AsciiCtype.hpp"
 #include "UiInspector.hpp"
 
 #include "ModalTracker.hpp"
@@ -95,7 +96,7 @@ namespace {
 
 std::string inspector_lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](char c) { return Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -411,7 +412,7 @@ std::string option_key_of(wxWindow* w)
                 continue;
             const std::string key = into_u8(line.Mid(prefix.length()).Trim());
             const bool ok = !key.empty() && std::all_of(key.begin(), key.end(), [](unsigned char c) {
-                return std::isalnum(c) || c == '_' || c == '[' || c == ']';
+                return Slic3r::is_ascii_alnum(c) || c == '_' || c == '[' || c == ']';
             });
             return ok ? key : std::string();
         }

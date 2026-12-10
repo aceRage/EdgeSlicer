@@ -1,3 +1,4 @@
+#include "libslic3r/AsciiCtype.hpp"
 #include "McpFileRules.hpp"
 
 #include <algorithm>
@@ -11,7 +12,7 @@ bool is_sep(char c) { return c == '/' || c == '\\'; }
 
 std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](char c) { return Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -23,10 +24,10 @@ bool ends_with(const std::string& s, const std::string& tail)
 // "scheme:" at the start, with a scheme of two or more characters (one letter is a Windows drive).
 bool has_scheme(const std::string& path)
 {
-    if (path.empty() || !std::isalpha(static_cast<unsigned char>(path[0])))
+    if (path.empty() || !Slic3r::is_ascii_alpha(static_cast<unsigned char>(path[0])))
         return false;
     size_t i = 1;
-    while (i < path.size() && (std::isalnum(static_cast<unsigned char>(path[i])) || path[i] == '+' || path[i] == '-' || path[i] == '.'))
+    while (i < path.size() && (Slic3r::is_ascii_alnum(static_cast<unsigned char>(path[i])) || path[i] == '+' || path[i] == '-' || path[i] == '.'))
         ++i;
     return i >= 2 && i < path.size() && path[i] == ':';
 }
@@ -81,7 +82,7 @@ FileRefusal check_read_path(const std::string& path, FileUse use, bool windows)
         return refuse("url", "An address is not opened, only a local file: nothing is downloaded");
 
     if (windows) {
-        const bool drive = path.size() >= 3 && std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':' && is_sep(path[2]);
+        const bool drive = path.size() >= 3 && Slic3r::is_ascii_alpha(static_cast<unsigned char>(path[0])) && path[1] == ':' && is_sep(path[2]);
         if (!drive)
             return refuse("relative_path", "Give the full path, drive letter included");
         // A colon past the drive's names an alternate data stream.
@@ -129,7 +130,7 @@ FileRefusal check_save_name(const std::string& name, std::string& file_name)
     if (name.size() > 80)
         return refuse("invalid_name", "The name is longer than 80 characters");
     for (unsigned char c : name)
-        if (!(std::isalnum(c) && c < 0x80) && c != ' ' && c != '-' && c != '_' && c != '.')
+        if (!Slic3r::is_ascii_alnum(c) && c != ' ' && c != '-' && c != '_' && c != '.')
             return refuse("invalid_name", "A name holds letters, digits, spaces, '-', '_' and '.' only: it is a name, not a path");
     std::string stem = name;
     if (ends_with(lower(stem), ".3mf"))
