@@ -350,24 +350,37 @@ TEST_CASE("a capped reply budget replies with the running job once the cap is sp
         return ToolResult::ok({{"done", true}});
     };
     h.registry.add(tool("long", GuardClass::Mutate, held)); // the default 45 s budget
-    NativeCommand at_once = tool("at_once", GuardClass::Mutate, held);
-    at_once.budget_ms     = 0;
-    h.registry.add(at_once);
     h.start();
 
-    auto start = std::chrono::steady_clock::now();
+    const auto start = std::chrono::steady_clock::now();
     const ToolResult capped = h.call("long");
     CHECK(std::chrono::steady_clock::now() - start < 5s);
     CHECK(capped.data["status"] == "running");
     REQUIRE(capped.data.contains("job"));
     release = true;
     REQUIRE(h.jobs.wait(capped.data["job"], 3000ms).has_value());
+}
 
-    // A budget under the cap is the command's own.
-    release = false;
-    start   = std::chrono::steady_clock::now();
-    const ToolResult own = h.call("at_once");
-    CHECK(std::chrono::steady_clock::now() - start < 500ms);
+TEST_CASE("a reply budget under the cap is the command's own", "[Mcp]")
+{
+    std::atomic<bool> release{false};
+    Harness           h;
+    SetOnExit         release_on_exit{release};
+    // A cap far above the bound asked below, so a loaded machine cannot make one look like the other: a call that
+    // waited for the cap would take 30 s, one with its own budget of nothing returns as soon as it is started.
+    h.timing.reply_budget_cap = 30000ms;
+    NativeCommand at_once     = tool("at_once", GuardClass::Mutate, [&](const json&, ToolContext&) {
+        while (!release)
+            std::this_thread::sleep_for(5ms);
+        return ToolResult::ok({{"done", true}});
+    });
+    at_once.budget_ms = 0;
+    h.registry.add(at_once);
+    h.start();
+
+    const auto       start = std::chrono::steady_clock::now();
+    const ToolResult own   = h.call("at_once");
+    CHECK(std::chrono::steady_clock::now() - start < 10s);
     CHECK(own.data["status"] == "running");
     release = true;
     CHECK(h.jobs.wait(own.data["job"], 3000ms).has_value());
@@ -1166,7 +1179,9 @@ TEST_CASE("without a blocking slot a job call returns its envelope at once and a
     Harness h;
     h.timing.blocking_slots = 1;
     std::atomic<bool> release{false};
+    std::atomic<bool> holding{false};
     NativeCommand hold = tool("hold", GuardClass::Inspect, [&](const json&, ToolContext&) {
+        holding = true;
         while (!release)
             std::this_thread::sleep_for(10ms);
         return ToolResult::ok();
@@ -1180,13 +1195,17 @@ TEST_CASE("without a blocking slot a job call returns its envelope at once and a
     h.start();
 
     auto holder = std::async(std::launch::async, [&] { return h.core->call(*h.registry.find("hold"), json::object()); });
-    std::this_thread::sleep_for(100ms);
+    // Until the first call is inside its handler, which is when it has the slot: no fixed wait to outrun.
+    for (const auto until = std::chrono::steady_clock::now() + 10s; !holding && std::chrono::steady_clock::now() < until;)
+        std::this_thread::sleep_for(2ms);
+    REQUIRE(holding);
     const auto start = std::chrono::steady_clock::now();
     const ToolResult job = h.core->call(*h.registry.find("work"), json::object());
     CHECK(job.data["status"] == "running");
     const ToolResult pending = h.core->call(*h.registry.find("hold"), json::object());
     CHECK(pending.data["status"] == "pending");
-    CHECK(std::chrono::steady_clock::now() - start < 500ms);
+    // The statuses say neither call waited for a slot; the bound only has to be far under the 45 s reply budget.
+    CHECK(std::chrono::steady_clock::now() - start < 10s);
     release = true;
     (void) holder.get();
     CHECK(h.jobs.wait(job.data["job"], 3000ms).has_value());
