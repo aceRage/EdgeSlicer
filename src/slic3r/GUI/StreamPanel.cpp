@@ -36,6 +36,10 @@ StreamPanel::StreamPanel(wxWindow* parent)
     const std::string seed = wxGetApp().app_config->get("hd_camera_host");
     if (!seed.empty())
         path += "?seed=" + wxURI(wxString::FromUTF8(seed)).BuildURI().ToStdString(wxConvUTF8);
+    // Agent GUI checks (tools/mcp, gui-self-check) can picture a web page but not click in it: with
+    // this set the page opens its "+ Discovered" dialog by itself. Nothing is added without a click.
+    if (const char* v = std::getenv("EDGESLICER_TEST_OPEN_DISCOVERED"); v != nullptr && std::string(v) == "1")
+        path += std::string(path.find('?') == std::string::npos ? "?" : "&") + "open=discovered";
     wxString url = wxString::FromUTF8(wxGetApp().page_url(path));
 
     m_browser = WebView::CreateWebView(this, url);
@@ -120,10 +124,6 @@ void StreamPanel::OnPageLoaded(wxWebViewEvent& evt)
         SetPageActive(false);
     }
     SeedElegoo();
-    // Agent GUI checks (tools/mcp, gui-self-check) can picture a web page but not click in it: with
-    // this set the page opens its "+ Discovered" dialog by itself. Nothing is added without a click.
-    if (const char* v = std::getenv("EDGESLICER_TEST_OPEN_DISCOVERED"); v != nullptr && std::string(v) == "1")
-        WebView::RunScript(m_browser, "if (window.__openDiscovered) window.__openDiscovered();");
 }
 
 void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)

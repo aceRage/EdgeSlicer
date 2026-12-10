@@ -2580,6 +2580,8 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
     window.__openDiscovered = discoveredDialog;
     asButton(document.getElementById('discchip'));
     document.getElementById('discchip').onclick = discoveredDialog;
+    // ?open=discovered (the slicer adds it for agent GUI checks only): open the dialog once loaded.
+    try { if (!REMOTE && new URLSearchParams(location.search).get('open') === 'discovered') setTimeout(discoveredDialog, 1500); } catch (e) {}
     ['cols', 'rows'].forEach(function(id) {
         var sel = document.getElementById(id);
         for (var i = 1; i <= MAX_DIM; i++) {
