@@ -3473,6 +3473,16 @@ Testing::DeriveResult Testing::derive_camera(const std::string& printer_id, cons
         // This arm is the seam those PRs extend.
         return refuse(409, "no_camera", "This printer's camera cannot be played through the PC yet.");
     }
+    // The address the camera would play from can differ from the row's (a CC1's camera_hint ip):
+    // a Stream-tab camera on that address covers it too, and state_with_derived() would hide the
+    // derived one - so answer with the Stream-tab camera instead of an empty host.
+    if (c.ip != row_ip) {
+        const std::string covered = camera_for_printer(printer_id, c.ip, stream_tab_candidates(parse_state_or_empty(stream_tab_state)));
+        if (!covered.empty()) {
+            res.existing = covered;
+            return res;
+        }
+    }
     res.cam = c;
     return res;
 }
@@ -3541,16 +3551,43 @@ std::string Testing::phone_host_json(const std::string& host_json, const std::ve
     return p.dump();
 }
 
-std::vector<std::string> Testing::derived_to_drop(const std::map<std::string, DerivedCamera>& derived, const std::set<std::string>& configured_rows,
-                                                  const std::string& stream_tab_state, long long now_ms, long long ttl_ms)
+std::vector<std::string> Testing::derived_to_drop(std::map<std::string, DerivedCamera>& derived, const std::set<std::string>& configured_rows,
+                                                  const std::set<std::string>& in_use, const std::string& stream_tab_state, long long now_ms,
+                                                  long long ttl_ms, long long grace_ms)
 {
     std::vector<std::string> out;
     const std::vector<CameraCandidate> tab = stream_tab_candidates(parse_state_or_empty(stream_tab_state));
-    for (const auto& kv : derived) {
-        const DerivedCamera& c = kv.second;
-        if (now_ms - c.last_used >= ttl_ms || !configured_rows.count(kv.first) || derived_covered(c, tab)) out.push_back(kv.first);
+    for (auto& kv : derived) {
+        DerivedCamera& c = kv.second;
+        if (configured_rows.count(kv.first)) c.unconfigured_since = 0;
+        else if (c.unconfigured_since == 0) c.unconfigured_since = now_ms;
+        const bool idle    = !in_use.count(kv.first) && now_ms - c.last_used >= ttl_ms;
+        const bool missing = c.unconfigured_since != 0 && now_ms - c.unconfigured_since >= grace_ms;
+        if (idle || missing || derived_covered(c, tab)) out.push_back(kv.first);
     }
     return out;
+}
+
+std::set<std::string> Testing::DerivedViewers::in_use() const
+{
+    std::set<std::string> out;
+    for (const auto& kv : n)
+        if (kv.second > 0) out.insert(kv.first);
+    return out;
+}
+
+bool Testing::poll_until(const std::function<bool()>& probe, long long budget_ms, long long step_ms, const std::function<bool()>& stopping)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budget_ms);
+    bool       ok       = probe();
+    while (!ok && (!stopping || !stopping())) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) break;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::max<long long>(1, std::min<long long>(step_ms, left))));
+        ok = probe();
+    }
+    return ok;
 }
 
 std::string Testing::keep_derived(std::map<std::string, DerivedCamera>& derived, const DerivedCamera& cam, size_t cap)
@@ -4016,6 +4053,25 @@ private:
     std::string state_with_derived_locked() const { return Testing::state_with_derived(m_state, m_derived); }
     std::string state_with_derived() { std::lock_guard<std::mutex> lock(m_mutex); return state_with_derived_locked(); }
     void        touch_derived(const std::string& id); // a viewer or an ask: restart its idle clock
+    // While alive, `id` counts as being streamed (sweep_derived never expires it); touched at both ends.
+    struct DerivedViewGuard
+    {
+        HubServer&  hub;
+        std::string id;
+        DerivedViewGuard(HubServer& h, std::string i) : hub(h), id(std::move(i))
+        {
+            std::lock_guard<std::mutex> lock(hub.m_mutex);
+            hub.m_derived_viewers.enter(id);
+        }
+        ~DerivedViewGuard()
+        {
+            {
+                std::lock_guard<std::mutex> lock(hub.m_mutex);
+                hub.m_derived_viewers.leave(id);
+            }
+            hub.touch_derived(id); // its idle clock starts when its viewers leave
+        }
+    };
     std::pair<int, std::string> phone_derive_camera(const std::string& printer_id);
     void        sweep_derived();
     json        derived_json();
@@ -4100,6 +4156,8 @@ private:
     // or stops being configured, or when a Stream-tab camera covers the printer. Guarded by m_mutex.
     std::map<std::string, Testing::DerivedCamera> m_derived;
     Testing::DeriveRateLimit       m_derive_rate; // guarded by m_mutex
+    Testing::DerivedViewers        m_derived_viewers; // relays streaming a camera right now, by id; guarded by m_mutex
+    std::atomic<int>               m_mosaic_running { 0 }; // /relay/mosaic connections running (their cells are in use)
     // When somebody last looked at the printers (/summary, /state, a proxied /api/printers): the
     // background poll tells the instances watching=0 otherwise, so an Elegoo printer's CANVAS is only
     // read while a person can see it (ElegooSdcpMonitor).
@@ -6098,8 +6156,11 @@ void HubServer::sync_streams_once()
         pending.swap(failed);
     }
     if (!pending.empty() && !m_streams_dirty.load())
-        BOOST_LOG_TRIVIAL(warning) << "RemoteHub: go2rtc refused " << pending.size() << " camera stream(s) (" << pending.front().first
-                                   << (pending.size() > 1 ? ", ..." : "") << "); a quality variant falls back to the source stream";
+        BOOST_LOG_TRIVIAL(warning) << "RemoteHub: go2rtc refused " << pending.size() << " camera stream(s) ("
+                                   // a prefix only: a derived U1's name carries the printer's id (its serial)
+                                   << pending.front().first.substr(0, std::min<size_t>(pending.front().first.size(), 6))
+                                   << (pending.front().first.size() > 6 || pending.size() > 1 ? "..." : "")
+                                   << "); a quality variant falls back to the source stream";
 
     // End the hub's viewer tunnels (/api/ws) on the replaced and removed streams. That is what
     // makes go2rtc close the old producer - and the old connection to the camera - instead of
@@ -6318,9 +6379,11 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
     }
     const Testing::DeriveResult res = Testing::derive_camera(printer_id, row, tab_state, now);
     if (!res.code.empty()) {
-        // A printer that is gone or no longer set up loses a camera derived for it earlier.
+        // A printer the hub has no row for loses a camera derived for it earlier. One that is only
+        // missing from the configured list keeps it through the sweep's grace (sweep_derived), so a
+        // poll round that missed a window does not cut a viewer off.
         bool dropped = false;
-        if (res.code == "no_printer" || res.code == "not_configured") {
+        if (res.code == "no_printer") {
             std::lock_guard<std::mutex> lock(m_mutex);
             dropped = m_derived.erase(printer_id) > 0;
         }
@@ -6341,54 +6404,64 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
         return answer(res.existing, false, true);
     }
     const Testing::DerivedCamera& cam = res.cam;
-    bool        repeat = false;
-    std::string base, evicted;
+    std::string base;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        base           = go2rtc_base_locked();
-        const auto it  = m_derived.find(printer_id);
-        repeat         = it != m_derived.end() && it->second.kind == cam.kind && it->second.ip == cam.ip;
-        if (repeat) {
-            it->second.last_used = now;
-            it->second.alias     = cam.alias;
-        }
+        base = go2rtc_base_locked();
     }
     // The relay this camera plays through must be running, or the app would get a camera that
     // can never show a picture.
     if (cam.kind == "u1" && base.empty()) return refuse(503, "relay_down", "The PC's video relay is not running. Restart EdgeSlicer on the PC.");
     if (cam.kind == "elegoo" && BambuCamRelay::get().port() == 0)
         return refuse(503, "relay_down", "The PC's camera relay is not running. Restart EdgeSlicer on the PC.");
-    if (!repeat) {
+    // Repeat or new, decided under the same lock that takes the rate token and keeps the camera:
+    // two first asks for one printer arriving together take one token and derive it once.
+    bool        repeat = false;
+    std::string evicted;
+    {
         std::lock_guard<std::mutex> lock(m_mutex);
-        const long long wait = m_derive_rate.take(now, DERIVE_PER_MINUTE);
-        if (wait > 0) {
-            const long long s = (wait + 999) / 1000;
-            return std::make_pair(429, json{ { "error", "Too many camera requests; try again shortly." }, { "code", "rate_limited" }, { "retry_after", s } }.dump());
+        const auto it = m_derived.find(printer_id);
+        repeat        = it != m_derived.end() && it->second.kind == cam.kind && it->second.ip == cam.ip;
+        if (repeat) {
+            it->second.last_used = now;
+            it->second.alias     = cam.alias;
+        } else {
+            const long long wait = m_derive_rate.take(now, DERIVE_PER_MINUTE);
+            if (wait > 0) {
+                const long long s = (wait + 999) / 1000;
+                return std::make_pair(429, json{ { "error", "Too many camera requests; try again shortly." }, { "code", "rate_limited" }, { "retry_after", s } }.dump());
+            }
+            evicted = Testing::keep_derived(m_derived, cam, MAX_CACHED_PRINTERS);
         }
-        evicted = Testing::keep_derived(m_derived, cam, MAX_CACHED_PRINTERS);
     }
     if (!evicted.empty()) BOOST_LOG_TRIVIAL(info) << "RemoteHub: derived camera for printer " << log_id(evicted) << " dropped (limit)";
     BOOST_LOG_TRIVIAL(info) << "RemoteHub: camera for printer " << log_id(printer_id) << " (" << cam.kind << ") "
                             << (repeat ? "already derived" : "derived");
+    // A new U1 is a new go2rtc stream; an evicted camera (any kind may evict a U1) is one less.
+    // The sync worker PUTs / DELETEs; nothing connects to the printer.
+    bool synced = false;
+    if (!repeat && (cam.kind == "u1" || !evicted.empty())) {
+        register_streams();
+        synced = true;
+    }
     bool ready = true;
     if (cam.kind == "u1") {
-        if (!repeat) register_streams(); // the sync worker PUTs u1_<id> into go2rtc; nothing connects to the printer
         // Wait briefly for go2rtc to list the stream, so the app can play it as soon as this answers.
         const std::string name = u1_stream_name(printer_id);
         auto in_go2rtc = [&base, &name]() {
             bool yes = false;
             Http::get(base + "/api/streams?src=" + encode_component(name))
-                .timeout_connect(2).timeout_max(4)
+                .timeout_connect(1).timeout_max(1)
                 .on_complete([&yes](std::string, unsigned status) { yes = status == 200; })
                 .on_error([](std::string, std::string, unsigned) {})
                 .perform_sync();
             return yes;
         };
         ready = in_go2rtc();
-        for (int waited = 0; !ready && waited < 8000 && !m_life.stopping(); waited += 250) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
-            ready = in_go2rtc();
-        }
+        // A repeat ask that finds the stream missing (an earlier PUT go2rtc refused, or a go2rtc
+        // that restarted) asks the sync worker once more before waiting.
+        if (!ready && !synced) register_streams();
+        if (!ready) ready = Testing::poll_until(in_go2rtc, 8000, 250, [this]() { return m_life.stopping(); });
     }
     return answer(printer_id, true, ready);
 }
@@ -6405,10 +6478,21 @@ void HubServer::sweep_derived()
     for (const json& r : printers_json()) // takes m_mutex itself
         if (r.is_object() && r.contains("configured") && r["configured"].is_boolean() && r["configured"].get<bool>())
             configured.insert(r.value("id", std::string()));
+    // A camera a relay is streaming right now never idles out, however long it has been watched:
+    // the U1 relay (go2rtc pulls it while anybody watches), the CC1 tunnel, and the TV wall's
+    // mosaic while it runs (its CC1 cells read the Elegoo relay directly).
+    std::set<std::string> in_use;
+    if (m_mosaic_running.load() > 0) {
+        std::lock_guard<std::mutex> lock(m_mosaic_mutex);
+        for (const HubMosaic::Cell& c : m_mosaic_spec.cells)
+            if (!c.id.empty()) in_use.insert(c.id);
+    }
     std::vector<std::string> gone;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        gone = Testing::derived_to_drop(m_derived, configured, m_state, (long long) now_millis(), DERIVED_IDLE_MS);
+        for (const std::string& id : m_derived_viewers.in_use()) in_use.insert(id);
+        gone = Testing::derived_to_drop(m_derived, configured, in_use, m_state, (long long) now_millis(), DERIVED_IDLE_MS,
+                                        PRINTERS_PRUNE_GRACE_MS);
         for (const std::string& id : gone) m_derived.erase(id);
     }
     for (const std::string& id : gone) BOOST_LOG_TRIVIAL(info) << "RemoteHub: derived camera for printer " << log_id(id) << " dropped";
@@ -6727,6 +6811,13 @@ void HubServer::relay_mosaic(tcp::socket& client)
 {
     const std::string ff = ffmpeg_path();
     const unsigned    me = ++m_mosaic_owner; // one mosaic at a time: a newer connection ends this one
+    // While this runs, the page's cameras are in use (sweep_derived never expires them).
+    struct Running
+    {
+        std::atomic<int>& n;
+        explicit Running(std::atomic<int>& c) : n(c) { ++n; }
+        ~Running() { --n; }
+    } running(m_mosaic_running);
     set_read_timeout(client, 0);
     set_write_timeout(client, TUNNEL_WRITE_S);
     set_keepalive(client, 30);
@@ -8302,8 +8393,8 @@ void HubServer::serve(std::unique_ptr<tcp::socket> owner, bool admin)
             if (!(peer.is_loopback() && ct_equal(query_param(r.query, "lt"), secret))) { respond(client, 404, "text/plain", "not found"); return; }
             const std::string url = relay_h264_url(query_param(r.query, "id"));
             if (url.empty()) { respond(client, 404, "text/plain", "unknown camera"); return; }
+            DerivedViewGuard viewing(*this, query_param(r.query, "id")); // never expired while go2rtc pulls it
             relay_h264(client, url);
-            touch_derived(query_param(r.query, "id")); // the idle clock of a derived camera starts when its viewers leave
             return;
         }
         // go2rtc pulls the TV wall's camera mosaic through here (loopback + hub secret; see relay_mosaic).
@@ -8410,8 +8501,8 @@ void HubServer::serve(std::unique_ptr<tcp::socket> owner, bool admin)
             const std::string new_head = std::string("GET ") + (rest == "/elegoo" ? "/elegoo" : "/elegoo/status") + "?ip=" + percent_encode(ip) +
                                          (fps > 0 ? "&fps=" + std::to_string(fps) : "") + " HTTP/1.1\r\n" +
                                          r.head.substr(r.head.find("\r\n") + 2);
+            DerivedViewGuard viewing(*this, query_param(r.query, "id")); // a derived CC1 is never expired mid-view
             tunnel(client, relay, force_close(new_head), "");
-            touch_derived(query_param(r.query, "id")); // a derived CC1's idle clock starts when its viewer leaves
         } else if (rest == "/ff") {
             std::string ip, code;
             if (!lookup_host(query_param(r.query, "id"), ip, code) || ip.find_first_of("\"'\\<>") != std::string::npos) {

@@ -13,6 +13,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <map>
 #include <set>
 #include <string>
@@ -1557,6 +1559,7 @@ const char* const DC_CC1_ROW =
     R"("camera_hint":{"vendor":"elegoo","rkind":"elegoo","route":"/elegoo?id=","available":true,"max_streams":4,"ip":"192.0.2.150"}})";
 const long long DC_T0  = 1765000000000LL;
 const long long DC_12H = 12LL * 60 * 60 * 1000;
+const long long DC_GRACE = 5LL * 60 * 1000; // the hub's printer-row prune grace
 
 nlohmann::json dc_hosts(const std::string& state)
 {
@@ -1710,7 +1713,7 @@ TEST_CASE("derived cameras: a Stream-tab camera for the printer always wins", "[
         const nlohmann::json hosts = dc_hosts(state_with_derived(tab, derived));
         CHECK(hosts.size() == 1);
         CHECK(dc_find(hosts, "sm:U1-0042") == nullptr);
-        const auto gone = derived_to_drop(derived, { "sm:U1-0042" }, tab, DC_T0 + 1000, DC_12H);
+        const auto gone = derived_to_drop(derived, { "sm:U1-0042" }, {}, tab, DC_T0 + 1000, DC_12H, DC_GRACE);
         REQUIRE(gone.size() == 1);
         CHECK(gone[0] == "sm:U1-0042");
     }
@@ -1723,16 +1726,105 @@ TEST_CASE("derived cameras: expiry", "[RemoteHub][derived-camera]")
     keep_derived(derived, derive_camera("ph:cc1", DC_CC1_ROW, "", DC_T0).cam, 64);
     const std::set<std::string> rows = { "sm:U1-0042", "ph:cc1" };
 
-    CHECK(derived_to_drop(derived, rows, "", DC_T0 + DC_12H - 1, DC_12H).empty());
+    CHECK(derived_to_drop(derived, rows, {}, "", DC_T0 + DC_12H - 1, DC_12H, DC_GRACE).empty());
     // A viewer (or another ask) on the U1 restarts its clock; the CC1 nobody watched goes at 12 h.
     derived["sm:U1-0042"].last_used = DC_T0 + 60000;
-    auto gone = derived_to_drop(derived, rows, "", DC_T0 + DC_12H, DC_12H);
+    auto gone = derived_to_drop(derived, rows, {}, "", DC_T0 + DC_12H, DC_12H, DC_GRACE);
     REQUIRE(gone.size() == 1);
     CHECK(gone[0] == "ph:cc1");
-    // The printer's row went (Forget, the 5-minute prune) or stopped being set up.
-    gone = derived_to_drop(derived, { "ph:cc1" }, "", DC_T0 + 2000, DC_12H);
+}
+
+TEST_CASE("derived cameras: a camera a relay is streaming is never expired, however long it is watched", "[RemoteHub][derived-camera]")
+{
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0).cam, 64);
+    const std::set<std::string> rows = { "sm:U1-0042" };
+
+    DerivedViewers viewers;
+    viewers.enter("sm:U1-0042"); // go2rtc pulls /relay/h264 for a phone
+    viewers.enter("sm:U1-0042"); // and the TV wall
+    CHECK(derived_to_drop(derived, rows, viewers.in_use(), "", DC_T0 + 3 * DC_12H, DC_12H, DC_GRACE).empty());
+    viewers.leave("sm:U1-0042");
+    CHECK(viewers.in_use().count("sm:U1-0042") == 1); // one relay still runs
+    CHECK(derived_to_drop(derived, rows, viewers.in_use(), "", DC_T0 + 3 * DC_12H, DC_12H, DC_GRACE).empty());
+    viewers.leave("sm:U1-0042");
+    CHECK(viewers.in_use().empty());
+    viewers.leave("sm:U1-0042"); // an extra leave is harmless
+    CHECK(viewers.n.empty());
+    // The last viewer left: the idle clock runs again (the hub touches it when a relay ends).
+    const auto gone = derived_to_drop(derived, rows, viewers.in_use(), "", DC_T0 + 3 * DC_12H, DC_12H, DC_GRACE);
     REQUIRE(gone.size() == 1);
     CHECK(gone[0] == "sm:U1-0042");
+}
+
+TEST_CASE("derived cameras: a printer leaving the configured list keeps its camera for the row-prune grace", "[RemoteHub][derived-camera]")
+{
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0).cam, 64);
+
+    // One poll round that missed a window: kept, and the clock starts.
+    CHECK(derived_to_drop(derived, {}, {}, "", DC_T0 + 1000, DC_12H, DC_GRACE).empty());
+    CHECK(derived["sm:U1-0042"].unconfigured_since == DC_T0 + 1000);
+    CHECK(derived_to_drop(derived, {}, {}, "", DC_T0 + 1000 + DC_GRACE - 1, DC_12H, DC_GRACE).empty());
+    // Listed again: the clock resets.
+    CHECK(derived_to_drop(derived, { "sm:U1-0042" }, {}, "", DC_T0 + 2000 + DC_GRACE, DC_12H, DC_GRACE).empty());
+    CHECK(derived["sm:U1-0042"].unconfigured_since == 0);
+    // Gone for the whole grace (Forget, the 5-minute prune, removed in the slicer): dropped, even while watched.
+    CHECK(derived_to_drop(derived, {}, { "sm:U1-0042" }, "", DC_T0 + 10000, DC_12H, DC_GRACE).empty());
+    const auto gone = derived_to_drop(derived, {}, { "sm:U1-0042" }, "", DC_T0 + 10000 + DC_GRACE, DC_12H, DC_GRACE);
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0] == "sm:U1-0042");
+}
+
+TEST_CASE("derived cameras: a CC1 whose camera address differs from its row is covered by a Stream-tab tile on that address", "[RemoteHub][derived-camera]")
+{
+    // The row carries no ip (or another one); the camera_hint names where the camera is.
+    const std::string row =
+        R"({"id":"ph:cc1","kind":"printhost","name":"Carbon","configured":true,)"
+        R"("camera_hint":{"vendor":"elegoo","rkind":"elegoo","available":true,"ip":"192.0.2.150"}})";
+    const std::string tab = R"({"hosts":[{"id":"e1","alias":"CC1 tile","ip":"192.0.2.150","kind":"elegoo","rkind":"elegoo"}]})";
+    const DeriveResult r = derive_camera("ph:cc1", row, tab, DC_T0);
+    CHECK(r.code.empty());
+    CHECK(r.existing == "e1");
+    CHECK(r.cam.id.empty());
+    // Without the tile it is derived, on the hint's address.
+    const DeriveResult d2 = derive_camera("ph:cc1", row, "", DC_T0);
+    CHECK(d2.existing.empty());
+    CHECK(d2.cam.ip == "192.0.2.150");
+}
+
+TEST_CASE("derived cameras: the route's wait for go2rtc has a deadline", "[RemoteHub][derived-camera]")
+{
+    SECTION("stops asking once the probe says yes") {
+        int  calls = 0;
+        const bool ok = poll_until([&calls]() { return ++calls == 3; }, 5000, 1, nullptr);
+        CHECK(ok);
+        CHECK(calls == 3);
+    }
+    SECTION("gives up at the deadline, not after a number of tries") {
+        int        calls = 0;
+        const auto t0    = std::chrono::steady_clock::now();
+        const bool ok    = poll_until([&calls]() { ++calls; return false; }, 120, 10, nullptr);
+        const auto ms    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK_FALSE(ok);
+        CHECK(ms >= 120);
+        CHECK(ms < 2000);
+        CHECK(calls >= 2);
+    }
+    SECTION("a slow probe uses up the budget too") {
+        int        calls = 0;
+        const auto t0    = std::chrono::steady_clock::now();
+        poll_until([&calls]() { ++calls; std::this_thread::sleep_for(std::chrono::milliseconds(60)); return false; }, 100, 10, nullptr);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(calls <= 3);
+        CHECK(ms < 2000);
+    }
+    SECTION("the hub stopping ends the wait") {
+        int        calls = 0;
+        const bool ok    = poll_until([&calls]() { ++calls; return false; }, 60000, 1, []() { return true; });
+        CHECK_FALSE(ok);
+        CHECK(calls == 1);
+    }
 }
 
 TEST_CASE("derived cameras: the Stream tab's own list is never changed (GET /hub/state stays what it saved)", "[RemoteHub][derived-camera]")

@@ -479,6 +479,7 @@ struct DerivedCamera
     std::string ip;     // the printer's LAN host; hub-side only, never in a phone answer or a log line
     long long   derived_at { 0 }; // unix ms
     long long   last_used { 0 };  // unix ms of the last ask or viewer; expiry counts from here
+    long long   unconfigured_since { 0 }; // unix ms the printer was first missing from the configured rows (0: it is there)
 };
 
 // The refusal codes, also what the app words its message by. PR 2 (Bambu) adds lan_liveview_off,
@@ -497,7 +498,8 @@ struct DeriveResult
 //   - no row: 404 no_printer; `configured` not true: 409 not_configured (a leftover, or no window
 //     has said yet);
 //   - a Stream-tab camera that already watches the printer (camera_for_printer: by id, then by the
-//     row's address) wins: ok, `existing` set, nothing derived;
+//     row's address, then by the address the camera would be derived on - a CC1's camera_hint ip
+//     may differ from the row's) wins: ok, `existing` set, nothing derived;
 //   - a LAN Snapmaker (U1, kind snapmaker): the camera-streamer page, relayed into go2rtc as
 //     u1_<printer id>;
 //   - an Elegoo Centauri Carbon (a row with camera_hint vendor elegoo, and no cc2 block): the hub's
@@ -520,11 +522,32 @@ std::string state_with_derived(const std::string& stream_tab_state, const std::m
 // quality suffixes the hub has (quality_variants()).
 std::string phone_host_json(const std::string& host_json, const std::vector<std::string>& variants);
 
-// The derived cameras that must go now: idle for `ttl_ms` (12 h), the printer no longer in
-// `configured_rows` (its row gone, or no longer set up in the slicer), or a Stream-tab camera now
-// covering it.
-std::vector<std::string> derived_to_drop(const std::map<std::string, DerivedCamera>& derived, const std::set<std::string>& configured_rows,
-                                         const std::string& stream_tab_state, long long now_ms, long long ttl_ms);
+// The derived cameras that must go now (the caller erases them):
+//   - idle for `ttl_ms` (12 h) - unless its id is in `in_use` (a relay is streaming it right now:
+//     a camera watched for longer than the ttl is never cut off mid-view);
+//   - the printer missing from `configured_rows` (its row gone, or no longer set up in the slicer)
+//     for `grace_ms` - the same grace the hub gives its printer rows, so one poll round that misses
+//     a window does not drop a camera. Updates each camera's unconfigured_since;
+//   - a Stream-tab camera now covering it.
+std::vector<std::string> derived_to_drop(std::map<std::string, DerivedCamera>& derived, const std::set<std::string>& configured_rows,
+                                         const std::set<std::string>& in_use, const std::string& stream_tab_state, long long now_ms,
+                                         long long ttl_ms, long long grace_ms);
+
+// Which derived cameras a relay is streaming right now (/relay/h264 for a U1 - go2rtc pulls it
+// while anybody watches - and the /elegoo tunnel for a CC1). enter() when a relay starts, leave()
+// when it ends; in_use() is what derived_to_drop() never expires.
+struct DerivedViewers
+{
+    std::map<std::string, int> n;
+    void                  enter(const std::string& id) { ++n[id]; }
+    void                  leave(const std::string& id) { auto it = n.find(id); if (it != n.end() && --it->second <= 0) n.erase(it); }
+    std::set<std::string> in_use() const;
+};
+
+// Ask `probe` until it says yes or `budget_ms` has passed (a steady_clock deadline), waiting
+// `step_ms` between asks; gives up early when `stopping` says so. Answers the last probe. The
+// route's wait for go2rtc to list a new U1 stream.
+bool poll_until(const std::function<bool()>& probe, long long budget_ms, long long step_ms, const std::function<bool()>& stopping);
 
 // Keep `cam` in `derived` (replacing the same id). At `cap` entries the least recently used other
 // one is dropped first; its id is returned ("" when none was).
