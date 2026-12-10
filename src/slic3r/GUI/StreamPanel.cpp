@@ -20,6 +20,7 @@
 #include <wx/uri.h>
 #include <wx/weakref.h>
 
+#include <cstdlib>
 #include <thread>
 
 #include <nlohmann/json.hpp>
@@ -119,6 +120,10 @@ void StreamPanel::OnPageLoaded(wxWebViewEvent& evt)
         SetPageActive(false);
     }
     SeedElegoo();
+    // Agent GUI checks (tools/mcp, gui-self-check) can picture a web page but not click in it: with
+    // this set the page opens its "+ Discovered" dialog by itself. Nothing is added without a click.
+    if (const char* v = std::getenv("EDGESLICER_TEST_OPEN_DISCOVERED"); v != nullptr && std::string(v) == "1")
+        WebView::RunScript(m_browser, "if (window.__openDiscovered) window.__openDiscovered();");
 }
 
 void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)
@@ -171,6 +176,52 @@ void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)
                     if (!state.empty()) arg = nlohmann::json::parse(state).dump();
                 } catch (...) {}
                 WebView::RunScript(weak->m_browser, wxString::Format("if (window.__hubState) window.__hubState(%s);", wxString::FromUTF8(arg)));
+            });
+        }).detach();
+    } else if (msg == "cams_discover") {
+        // "+ Discovered": the printers the hub could add a camera for (no address, no code).
+        wxWeakRef<StreamPanel> weak(this);
+        std::thread([weak]() {
+            const auto res = RemoteHub::discover_cameras();
+            wxGetApp().CallAfter([weak, res]() {
+                if (weak == nullptr || weak->m_browser == nullptr)
+                    return;
+                std::string arg = "null";
+                try {
+                    if (res.first == 200) arg = nlohmann::json::parse(res.second).dump(); // re-dumped: never raw text into the script
+                } catch (...) {}
+                WebView::RunScript(weak->m_browser, wxString::Format("if (window.__camsDiscovered) window.__camsDiscovered(%d, %s);",
+                                                                     res.first, wxString::FromUTF8(arg)));
+            });
+        }).detach();
+    } else if (msg.StartsWith("cams_keep:")) {
+        // "+ Discovered" add: the hub puts each printer's camera on the Stream tab (as "+ Add" would)
+        // and this page then reads the hub's list again, so the new tiles appear here at once.
+        std::vector<std::string> ids;
+        try {
+            const nlohmann::json j = nlohmann::json::parse(msg.Mid(10).ToStdString(wxConvUTF8));
+            if (j.is_array())
+                for (const auto& v : j)
+                    if (v.is_string() && !v.get<std::string>().empty()) ids.push_back(v.get<std::string>());
+        } catch (...) {}
+        if (ids.empty())
+            return;
+        wxWeakRef<StreamPanel> weak(this);
+        std::thread([weak, ids]() {
+            const auto        res   = RemoteHub::keep_cameras(ids);
+            const std::string state = RemoteHub::saved_state();
+            wxGetApp().CallAfter([weak, res, state]() {
+                if (weak == nullptr || weak->m_browser == nullptr)
+                    return;
+                std::string st = "null", body = "null";
+                try {
+                    if (!state.empty()) st = nlohmann::json::parse(state).dump();
+                } catch (...) {}
+                try {
+                    body = nlohmann::json::parse(res.second).dump();
+                } catch (...) {}
+                WebView::RunScript(weak->m_browser, wxString::Format("if (window.__hubState) window.__hubState(%s); if (window.__camsKept) window.__camsKept(%d, %s);",
+                                                                     wxString::FromUTF8(st), res.first, wxString::FromUTF8(body)));
             });
         }).detach();
     } else if (msg.StartsWith("stream_state:")) {

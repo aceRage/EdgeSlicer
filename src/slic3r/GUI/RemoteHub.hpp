@@ -93,6 +93,13 @@ std::pair<int, std::string> register_own_camera(const std::string& kind, const s
 // posted, else <datadir>/hub/streams.json. Empty when there is none. Every window's Stream tab
 // opens with this rather than its own localStorage, which is per port and so per window.
 std::string saved_state();
+// The Stream tab's "+ Discovered" list (GET /hub/cameras/discover, Testing::discoverable_cameras_json):
+// {http status, body}; 503 with no hub running, 404 from a hub older than this build.
+std::pair<int, std::string> discover_cameras();
+// Put these printers' cameras on the Stream tab (POST /hub/cameras/keep, the hub page's "Keep in
+// Stream tab"): {http status, body {ok, results: [{id, ok, camera, added} | {id, ok: false, code, error}]}}.
+// Never with --no-hub / the marker (the camera list belongs to the hub owner's copy, as post_state).
+std::pair<int, std::string> keep_cameras(const std::vector<std::string>& printer_ids);
 // One printer event from this instance's watcher (RemoteEvents.hpp), handed to the hub's
 // POST /hub/event on the loopback control plane. Fire and forget: with no hub running it is a
 // failed connect and false, never an error anybody sees. The hub assigns the id and the time.
@@ -697,6 +704,51 @@ struct DeriveRateLimit
     std::vector<long long> at;
     long long take(long long now_ms, size_t per_minute);
 };
+
+// ---- derived cameras, PR 3: "Keep in Stream tab", and the Stream tab's "+ Discovered" ----
+// A derived camera as the Stream-tab host the "+ Add" dialog would have made for the same printer
+// (applyDialog's fields: id, ip, alias, kind, code, user, pass, profile, name), plus what the page's
+// remoteDescriptor() computes for the hub (rkind, rcam, and rname + rsrc or rurl), so the hub plays
+// it at once even with no Stream tab open. A U1 is kind "auto" (its camera-streamer page), a CC1
+// "elegoo", a Bambu port-6000 camera "p1" and a Bambu RTSPS camera "rtsps"; the Bambu two carry the
+// access code in `code` (and rsrc), exactly where a hand-added Bambu tile keeps it. "" when the
+// camera has no Stream-tab kind (a Bambu printer whose LAN liveview is plain RTSP).
+std::string stream_tab_host_json(const DerivedCamera& c, const std::string& new_id);
+
+// Put `c` on the Stream tab: `stream_tab_state` with stream_tab_host_json(c, new_id) appended to
+// hosts[] and its id to active[], as "+ Add" does. A Stream-tab camera that already covers the
+// printer (camera_for_printer on the camera's address) wins: ok, `camera` is its id, `added` false.
+// A camera with no Stream-tab kind: 409 cannot_keep. Pure.
+struct KeepResult
+{
+    int         status { 200 };
+    std::string code;    // "" when ok; else cannot_keep
+    std::string message; // one plain sentence when refused
+    std::string camera;  // ok: the Stream-tab camera's id (the new one, or the one already there)
+    bool        added { false };
+    std::string state;   // ok and added: the new Stream-tab state
+};
+KeepResult keep_in_stream_tab(const std::string& stream_tab_state, const DerivedCamera& c, const std::string& new_id);
+
+// The Stream tab's "+ Discovered" list (GET /hub/cameras/discover): every configured printer of a
+// kind the hub can derive a camera for (Snapmaker U1, Elegoo CC1, Bambu), with what the app's ask
+// would answer - derive_camera() on the hub's own rows, read-only: nothing is derived, cached,
+// counted or contacted - plus the cameras already derived. `rows_json` is a JSON array of rows as
+// printers_json gives them. One object per printer:
+//   {id, name, model, kind "u1"|"elegoo"|"bambu", kind_label, available, derived, in_stream_tab, why, reason}
+// `available` false comes with `why` (the refusal code, "in_stream_tab" or "cannot_keep") and
+// `reason` (the plain sentence the app would show). Printers of other kinds and rows that are not
+// configured are left out. Never an address or an access code: `saved_code` only decides whether a
+// code is saved.
+std::string discoverable_cameras_json(const std::string& rows_json, const std::string& stream_tab_state,
+                                      const std::map<std::string, DerivedCamera>& derived, long long now_ms,
+                                      const std::function<SavedAccessCode(const std::string& serial)>& saved_code,
+                                      const std::vector<Ipv4Subnet>& own_subnets);
+
+// The name for a derived camera's kind on the hub page and in the "+ Discovered" list: "U1", "CC1",
+// "Bambu RTSPS", "Bambu P1", "Bambu" (a Bambu camera whose protocol is not known), else `kind`.
+// `proto` is a Bambu camera's liveview ("rtsps" | "rtsp" | "local") or the hint's rkind ("go2rtc" | "p1").
+std::string derived_kind_label(const std::string& kind, const std::string& proto);
 
 } // namespace Testing
 

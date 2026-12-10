@@ -79,7 +79,18 @@ html, body { width: 100%; height: 100%; background: var(--bg); font-family: 'Seg
 .chip.over { outline: 2px solid #5fd08a; }
 .chip .icon { opacity: 0.7; font-size: 12px; padding: 0 2px; }
 .chip .icon:hover { opacity: 1; }
-#addchip { background: var(--ctl); border: 1px dashed var(--border3); }
+#addchip, #discchip { background: var(--ctl); border: 1px dashed var(--border3); }
+/* "+ Discovered": one row per printer, a real checkbox and its label. */
+#modal .disc-list { max-height: 55vh; overflow-y: auto; margin: 4px 0 6px; border-top: 1px solid var(--border); }
+#modal .disc-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--border); cursor: pointer; }
+#modal .disc-row input { width: auto; flex: none; margin: 2px 0 0; padding: 0; }
+#modal .disc-row .n { font-size: 13px; color: var(--fg); }
+#modal .disc-row .d { font-size: 12px; color: var(--mute); margin-top: 2px; }
+#modal .disc-row .why { font-size: 12px; color: var(--warn-fg); margin-top: 2px; }
+#modal .disc-row.off { cursor: default; }
+#modal .disc-row.off .n { color: var(--mute); }
+#modal .disc-empty { font-size: 13px; color: var(--fg4); padding: 10px 2px; }
+#modal .buttons .ok.off { opacity: 0.5; cursor: default; }
 #spacer { flex: 1; }
 select { background: var(--ctl); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 13px; }
 #layoutbox { display: inline-flex; align-items: center; gap: 4px; color: var(--mute); font-size: 12px; }
@@ -473,6 +484,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
     <span id="tabs" role="group" aria-label="Views"><span class="tab active" data-view="streams">Streams</span><span class="tab" data-view="prepare">Prepare</span><span class="tab" data-view="devices">Devices</span><span class="tab" data-view="reprints">Reprints</span></span>
     <span id="chips" role="group" aria-label="Cameras"></span>
     <span class="chip" id="addchip" aria-label="Add printer or camera">+ Add</span>
+    <span class="chip" id="discchip" aria-label="Add cameras of printers set up in EdgeSlicer" title="Add the cameras of printers set up in EdgeSlicer, without typing addresses or codes">+ Discovered</span>
     <span class="chip" id="phonechip" title="Open this camera wall on your phone"><span aria-hidden="true">&#128241;</span> Phone</span>
     <span id="spacer"></span>
     <span id="note" role="status" aria-live="polite"></span>
@@ -538,6 +550,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
         // the PC's layout stays byte-identical.
         document.body.classList.add('remote');
         document.getElementById('addchip').style.display = 'none';
+        document.getElementById('discchip').style.display = 'none';
         document.getElementById('phonechip').style.display = 'none';
     }
 
@@ -2414,6 +2427,159 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
             save(); render();
         });
     };
+    // "+ Discovered": printers set up in EdgeSlicer whose camera the PC's hub can add - the same
+    // printers the phone app's automatic ask would get a camera for, plus cameras the app already
+    // added. The hub makes each Stream-tab entry itself, exactly as "+ Add" would (same type, address
+    // and, for a Bambu printer, the access code saved in EdgeSlicer), so no address or code passes
+    // through this list. Adding reads the hub's list again, then shows the new tiles.
+    var discWait = null, discOpen = false, discNames = {};
+    window.__camsDiscovered = function(status, j) {
+        var cb = discWait;
+        discWait = null;
+        if (cb) cb(status, j);
+    };
+    window.__camsKept = function(status, j) {
+        var results = (j && Array.isArray(j.results)) ? j.results : [];
+        var changed = false, failed = [];
+        results.forEach(function(r) {
+            if (r && r.ok && r.camera && hostById(r.camera)) {
+                if (state.active.indexOf(r.camera) === -1) { state.active.push(r.camera); changed = true; }
+            } else if (r && !r.ok) {
+                failed.push((discNames[r.id] || r.id) + ': ' + (r.error || 'not added.'));
+            }
+        });
+        if (changed) { save(); render(); }
+        var msg = '';
+        if (status === 404) msg = 'The hub running on this PC is older than this window and cannot add discovered printers. Restart EdgeSlicer, then try again.';
+        else if (status !== 200) msg = (j && j.error) ? j.error : 'The PC’s hub did not answer. Try again in a moment.';
+        else if (failed.length) msg = failed.join(' ');
+        if (msg) showModal({ title: failed.length ? 'Some cameras were not added' : 'Cameras not added', message: msg }, function() {});
+    };
+    function discRows(list, onChange) {
+        var box = document.createElement('div');
+        box.className = 'disc-list';
+        box.setAttribute('role', 'group');
+        box.setAttribute('aria-label', 'Discovered printers');
+        list.forEach(function(p, i) {
+            var row = document.createElement('label');
+            row.className = 'disc-row' + (p.available ? '' : ' off');
+            var cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.id = 'disc' + i;
+            cb.value = p.id;
+            cb.disabled = !p.available;
+            cb.addEventListener('change', onChange);
+            row.appendChild(cb);
+            var text = document.createElement('div');
+            var n = document.createElement('div');
+            n.className = 'n';
+            n.textContent = p.name || p.id;
+            text.appendChild(n);
+            var d = document.createElement('div');
+            d.className = 'd';
+            var bits = [];
+            if (p.model) bits.push(p.model);
+            if (p.kind_label) bits.push(p.kind_label);
+            if (p.derived) bits.push('added from the app');
+            d.textContent = bits.join(' · ');
+            text.appendChild(d);
+            if (!p.available && p.reason) {
+                var w = document.createElement('div');
+                w.className = 'why';
+                w.textContent = p.reason;
+                text.appendChild(w);
+            }
+            row.appendChild(text);
+            box.appendChild(row);
+        });
+        return box;
+    }
+    function discoveredDialog() {
+        if (REMOTE || discOpen) return;
+        discOpen = true;
+        var bg = document.getElementById('modal-bg');
+        var modal = document.getElementById('modal');
+        modal.innerHTML = '';
+        var h = document.createElement('h3');
+        h.textContent = 'Add discovered printers';
+        modal.appendChild(h);
+        modal.setAttribute('aria-label', h.textContent);
+        var intro = document.createElement('div');
+        intro.style.cssText = 'font-size:13px;color:var(--fg4);margin-bottom:8px;';
+        intro.textContent = 'Printers set up in EdgeSlicer whose camera this PC can add. Pick one or more; their address and access code come from EdgeSlicer, so there is nothing to type.';
+        modal.appendChild(intro);
+        var body = document.createElement('div');
+        body.className = 'disc-empty';
+        body.setAttribute('role', 'status');
+        body.setAttribute('aria-live', 'polite');
+        body.textContent = 'Looking for printers…';
+        modal.appendChild(body);
+        var buttons = document.createElement('div');
+        buttons.className = 'buttons';
+        var cancel = document.createElement('span');
+        cancel.className = 'cancel';
+        cancel.textContent = 'Cancel';
+        asButton(cancel);
+        buttons.appendChild(cancel);
+        var ok = document.createElement('span');
+        ok.className = 'ok off';
+        ok.textContent = 'Add selected';
+        asButton(ok);
+        ok.setAttribute('aria-disabled', 'true');
+        buttons.appendChild(ok);
+        modal.appendChild(buttons);
+        var list = null;
+        function chosen() {
+            return list ? Array.prototype.slice.call(list.querySelectorAll('input:checked')).map(function(c) { return c.value; }) : [];
+        }
+        function refreshOk() {
+            var any = chosen().length > 0;
+            ok.className = 'ok' + (any ? '' : ' off');
+            ok.setAttribute('aria-disabled', any ? 'false' : 'true');
+            ok.textContent = any && chosen().length > 1 ? 'Add ' + chosen().length + ' selected' : 'Add selected';
+        }
+        function close() {
+            discOpen = false;
+            discWait = null;
+            list = null;
+            bg.style.display = 'none';
+            modal.innerHTML = '';
+        }
+        cancel.onclick = close;
+        ok.onclick = function() {
+            var ids = chosen();
+            if (!ids.length) return;
+            close(); // first: the hub's list that comes back is not applied while a dialog is open
+            postToSlicer('cams_keep:' + JSON.stringify(ids));
+        };
+        modal.onkeydown = function(e) {
+            if (e.key === 'Escape') close();
+        };
+        bg.style.display = 'flex';
+        cancel.focus();
+        discWait = function(status, j) {
+            if (!discOpen) return;
+            var printers = (j && Array.isArray(j.printers)) ? j.printers : null;
+            if (status === 404) { body.textContent = 'The hub running on this PC is older than this window and cannot list printers. Restart EdgeSlicer, then try again.'; return; }
+            if (status !== 200 || !printers) { body.textContent = 'The PC’s hub is not running, so it cannot list printers. Try again in a moment.'; return; }
+            if (!printers.length) {
+                body.textContent = 'No printers found whose camera this PC can add. Printers appear here once they are set up in EdgeSlicer: a Snapmaker U1, an Elegoo Centauri Carbon, or a Bambu Lab printer on this network.';
+                return;
+            }
+            // Printers that can be added first, then the rest with the reason they cannot.
+            printers.forEach(function(p) { discNames[p.id] = p.name || p.id; });
+            printers = printers.filter(function(p) { return p.available; }).concat(printers.filter(function(p) { return !p.available; }));
+            list = discRows(printers, refreshOk);
+            body.replaceWith(list);
+            var first = list.querySelector('input:not([disabled])');
+            if (first) first.focus();
+            refreshOk();
+        };
+        postToSlicer('cams_discover');
+    }
+    window.__openDiscovered = discoveredDialog;
+    asButton(document.getElementById('discchip'));
+    document.getElementById('discchip').onclick = discoveredDialog;
     ['cols', 'rows'].forEach(function(id) {
         var sel = document.getElementById(id);
         for (var i = 1; i <= MAX_DIM; i++) {
