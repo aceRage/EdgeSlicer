@@ -248,6 +248,21 @@ namespace Slic3r {
             return false;
         }
 
+    // Plain-English text for a failed Centauri Carbon 2 connection test.
+    wxString cc2_failure_message(ElegooCc2::ConnectFailure failure, const wxString& address)
+    {
+        switch (failure) {
+        case ElegooCc2::ConnectFailure::Unreachable:
+            return GUI::format_wxstr(_L("The Centauri Carbon 2 did not answer at %1%. Check that it is on, on the same network as this PC, and that LAN Only mode is on in its settings. If it is printing, try again when it is idle, or restart the printer."), address);
+        case ElegooCc2::ConnectFailure::HostNotFound:
+            return GUI::format_wxstr(_L("Could not find %1% on the network. Check the printer's IP address."), address);
+        case ElegooCc2::ConnectFailure::WrongCode:
+            return _L("The Centauri Carbon 2 refused the access code. Check the code on the printer's screen.");
+        default:
+            return _L("The Centauri Carbon 2 answered, but not as expected. Its firmware may be newer than this version of EdgeSlicer supports.");
+        }
+    }
+
     } //namespace
 
 
@@ -261,12 +276,14 @@ namespace Slic3r {
     bool ElegooLink::cc2_test(wxString& msg) const
     {
         std::string serial, error;
-        if (ElegooCc2::fetch_serial(m_host, ElegooCc2::token_or_default(m_apikey), serial, error)) {
+        ElegooCc2::ConnectFailure failure = ElegooCc2::ConnectFailure::None;
+        if (ElegooCc2::fetch_serial(m_host, ElegooCc2::token_or_default(m_apikey), serial, error, 5, &failure)) {
             msg.Clear();
             return true;
         }
+        // The technical text stays in the log; the user gets a message they can act on.
         BOOST_LOG_TRIVIAL(error) << get_name() << ": Centauri Carbon 2 test failed: " << error;
-        msg = wxString::FromUTF8(error);
+        msg = cc2_failure_message(failure, wxString::FromUTF8(ElegooCc2::host_of(m_host)));
         return false;
     }
 

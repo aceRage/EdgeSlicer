@@ -162,12 +162,17 @@ private:
 
 } // namespace
 
-bool fetch_serial(const std::string& address, const std::string& token, std::string& serial, std::string& error, int timeout_s)
+bool fetch_serial(const std::string& address, const std::string& token, std::string& serial, std::string& error, int timeout_s,
+                  ConnectFailure* failure)
 {
     serial.clear();
+    if (failure)
+        *failure = ConnectFailure::None;
     const std::string host = host_of(address);
     if (host.empty()) {
         error = "this printer has no address";
+        if (failure)
+            *failure = ConnectFailure::HostNotFound;
         return false;
     }
     bool ok = false;
@@ -175,14 +180,23 @@ bool fetch_serial(const std::string& address, const std::string& token, std::str
     http.timeout_connect(std::max(1, timeout_s)).timeout_max(std::max(2, 2 * timeout_s));
     http.header("X-Token", token);
     http.header("Accept", "application/json");
-    http.on_complete([&](std::string body, unsigned) { ok = parse_system_info(body, serial, error); })
+    http.on_complete([&](std::string body, unsigned) {
+            ok = parse_system_info(body, serial, error);
+            if (!ok && failure)
+                *failure = classify_connect_failure(std::string(), 200, system_info_error_code(body));
+        })
         .on_error([&](std::string body, std::string err, unsigned status) {
-            if (status == 401 || status == 403)
+            if (status == 401 || status == 403) {
                 error = "the printer refused the access code";
-            else if (!body.empty() && parse_system_info(body, serial, error))
+                if (failure)
+                    *failure = ConnectFailure::WrongCode;
+            } else if (!body.empty() && parse_system_info(body, serial, error)) {
                 ok = true;
-            else
+            } else {
                 error = err.empty() ? ("HTTP " + std::to_string(status)) : err;
+                if (failure)
+                    *failure = classify_connect_failure(err, status, system_info_error_code(body));
+            }
         })
         .perform_sync();
     return ok;
