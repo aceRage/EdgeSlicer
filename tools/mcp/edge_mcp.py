@@ -44,6 +44,7 @@ import argparse
 import base64
 import re
 import ctypes
+import hashlib
 import shutil
 import json
 import os
@@ -1574,6 +1575,79 @@ def check_commands(copy, client, report, out, with_printer=False):
     return ok
 
 
+# ---- the main window's size -------------------------------------------------------------------
+
+# A copy starts with the main window as large as its data folder's EdgeSlicer.conf says, 1200x800 when it says
+# nothing. That has no room for Slice plate, Print and the tab gear, which widget_click then refuses (not_shown), so
+# start and run set a size with room for them unless told to keep what is there.
+WINDOW_DEFAULT = "1700x900"
+
+
+def parse_window(text):
+    """--window: (width, height) for "WxH", None for "keep". Raises ValueError for anything else."""
+    if text == "keep":
+        return None
+    found = re.fullmatch(r"(\d{3,5})x(\d{3,5})", text)
+    if not found:
+        raise ValueError("--window takes WxH (for example %s) or keep" % WINDOW_DEFAULT)
+    width, height = int(found.group(1)), int(found.group(2))
+    if not (640 <= width <= 16000 and 480 <= height <= 16000):
+        raise ValueError("--window: a width from 640 to 16000 and a height from 480 to 16000")
+    return width, height
+
+
+def conf_checksum(body):
+    """The checksum line's digits for a conf body, as the app writes them: the MD5 of the text up to its last brace,
+    read as text (line ends as LF)."""
+    return hashlib.md5(body.replace(b"\r\n", b"\n")).hexdigest().upper().encode("ascii")
+
+
+def set_window(datadir, exe, size):
+    """Sets the main window's size in the scratch data folder's EdgeSlicer.conf before the copy starts: only the
+    `window_mainframe` value, every other byte kept (the checksum line follows the edit when it was right before).
+    A folder without a conf gets one that holds this key alone. `size` None (keep) changes nothing. Returns what it
+    did, for the log. Only a file under datadir, and never a folder with real profiles."""
+    datadir = check_datadir(datadir, exe)  # before the first write
+    if size is None:
+        return "kept"
+    value = ("40; 40; %d; %d; 0" % size).encode("ascii")  # x; y; width; height; maximized
+    conf = datadir / "EdgeSlicer.conf"
+    if not conf.is_file():
+        datadir.mkdir(parents=True, exist_ok=True)
+        conf.write_bytes(b'{\n    "app": {\n        "window_mainframe": "' + value + b'"\n    }\n}\n')
+        return "%dx%d (conf created)" % size
+    raw = conf.read_bytes()
+    end = raw.rfind(b"}") + 1
+    body, tail = raw[:end], raw[end:]
+    line_end = b"\r\n" if b"\r\n" in body else b"\n"
+    key = re.compile(rb'("window_mainframe"\s*:\s*")[^"]*(")')
+    app = re.search(rb'"app"\s*:\s*\{', body)
+    if key.search(body):
+        edited, did = key.sub(lambda m: m.group(1) + value + m.group(2), body, count=1), "size changed"
+    elif app:
+        empty = body[app.end():].lstrip().startswith(b"}")
+        added = line_end + b'        "window_mainframe": "' + value + b'"' + (line_end + b"    " if empty else b",")
+        edited, did = body[:app.end()] + added + body[app.end():], "size added"
+    else:
+        start = body.find(b"{") + 1
+        empty = body[start:].lstrip().startswith(b"}")
+        added = line_end + b'    "app": {"window_mainframe": "' + value + b'"}' + (line_end if empty else b",")
+        edited, did = body[:start] + added + body[start:], "size added"
+    try:
+        ok = json.loads(edited.decode("utf-8"))["app"]["window_mainframe"] == value.decode("ascii")
+    except (ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise ValueError("--window: %s is not a conf this can set the window size in; use --window keep" % conf)
+    if edited == body:
+        return "%dx%d (already set)" % size
+    stamp = re.search(rb"# MD5 checksum ([0-9A-Fa-f]{32})", tail)
+    if stamp and stamp.group(1).upper() == conf_checksum(body):
+        tail = tail[:stamp.start(1)] + conf_checksum(edited) + tail[stamp.end(1):]
+    conf.write_bytes(edited + tail)
+    return "%dx%d (%s)" % (size + (did,))
+
+
 def seed_send_preset(datadir, exe):
     """Writes a test printer preset into a scratch data folder that has been started once: a Snapmaker J1 (a printer
     that takes the plain print-host queue, not the U1's web page) whose host is SEND_HOST. Only files under datadir."""
@@ -1600,7 +1674,7 @@ def seed_send_preset(datadir, exe):
 
 # widget_click refuses a button the window has no room for.
 NARROW_WINDOW = ("the main window has no room for Slice plate / Print (widget_list marks them [off-screen]): start the copy "
-                 "with a wider window (window_mainframe in the scratch EdgeSlicer.conf, for example 1700 wide)")
+                 "with a wider window (--window, default %s)" % WINDOW_DEFAULT)
 
 
 def check_sendpath(copy, client, report):
@@ -1704,6 +1778,10 @@ def run(args):
     ok = True
     if getattr(args, "seed_send_preset", False):
         seed_send_preset(args.datadir, args.exe)
+    try:
+        log("window: %s" % set_window(args.datadir, args.exe, args.window))
+    except ValueError as err:
+        raise SystemExit(str(err))
     copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
     client = None
     try:
@@ -2032,6 +2110,11 @@ def command_start(args):
     if args.seed_send_preset:
         seed_send_preset(args.datadir, args.exe)
     try:
+        log("window: %s" % set_window(args.datadir, args.exe, args.window))
+    except ValueError as err:
+        log("FAILED: %s" % err)
+        return EXIT_USAGE
+    try:
         copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
     except RuntimeError as err:
         log("FAILED: %s" % err)
@@ -2089,6 +2172,10 @@ def main(argv=None):
                    help="before the start, write the test printer preset into the scratch data folder (it must have "
                         "been started once)")
     b.add_argument("--start-timeout", type=int, default=180)
+    b.add_argument("--window", type=parse_window, default=WINDOW_DEFAULT, metavar="WxH",
+                   help="the main window's size, set in the scratch data folder's EdgeSlicer.conf before the start "
+                        "(default %s: room for Slice plate, Print and the tab gear, which a click cannot reach in a "
+                        "narrower window); keep leaves the conf alone" % WINDOW_DEFAULT)
     b.add_argument("--stop-timeout", type=int, default=30)
     c = sub.add_parser("call", help="one tool call to a running copy; prints the reply as JSON. Exit 1 with the "
                                     "refusal's code when the tool refuses, 3 when no copy answers")
@@ -2115,6 +2202,10 @@ def main(argv=None):
     r.add_argument("--datadir", required=True, help="scratch data folder; never the default one")
     r.add_argument("--out", required=True, help="folder for report.json, run.log and pictures")
     r.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick")
+    r.add_argument("--window", type=parse_window, default=WINDOW_DEFAULT, metavar="WxH",
+                   help="the main window's size, set in the scratch data folder's EdgeSlicer.conf before the start "
+                        "(default %s: room for Slice plate, Print and the tab gear, which a click cannot reach in a "
+                        "narrower window); keep leaves the conf alone" % WINDOW_DEFAULT)
     r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
     r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "sendpath", "screenshot", "commands"])
     r.add_argument("--seed-send-preset", action="store_true",

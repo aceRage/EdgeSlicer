@@ -238,6 +238,117 @@ def command(argv):
     return code, out.getvalue()
 
 
+@unittest.skipIf(sys.platform == "darwin", "the protected root on macOS is under the home folder, not an environment variable")
+class WindowSize(unittest.TestCase):
+    VALUE = "40; 40; 1700; 900; 0"
+
+    @staticmethod
+    def conf_bytes(body):
+        """A conf as the app writes it on Windows: CRLF lines and the checksum line after the body."""
+        body = body.replace("\n", "\r\n").encode("utf-8")
+        return body + b"\r\n# MD5 checksum " + edge_mcp.conf_checksum(body) + b"\r\n"
+
+    def window_of(self, conf):
+        raw = conf.read_bytes()
+        return json.loads(raw[: raw.rfind(b"}") + 1].decode("utf-8"))["app"]["window_mainframe"]
+
+    def test_the_size_is_wxh_or_keep(self):
+        self.assertEqual(edge_mcp.parse_window("1700x900"), (1700, 900))
+        self.assertEqual(edge_mcp.parse_window(edge_mcp.WINDOW_DEFAULT), (1700, 900))
+        self.assertIsNone(edge_mcp.parse_window("keep"))
+        for bad in ("", "big", "1700", "1700x", "x900", "1700X900", "1700x900x1", "17000000x900", "100x100", "1700x-900", " 1700x900"):
+            with self.assertRaises(ValueError, msg=bad):
+                edge_mcp.parse_window(bad)
+
+    def test_a_new_folder_gets_a_conf_with_the_size_alone(self):
+        with FakeProfileRoot() as fake:
+            new = fake.scratch / "new"
+            self.assertIn("created", edge_mcp.set_window(str(new), str(fake.exe), (1700, 900)))
+            self.assertEqual(json.loads((new / "EdgeSlicer.conf").read_text(encoding="utf-8")), {"app": {"window_mainframe": self.VALUE}})
+            self.assertEqual(sorted(p.name for p in new.iterdir()), ["EdgeSlicer.conf"])
+
+    def test_a_conf_with_the_key_changes_in_that_value_only(self):
+        with FakeProfileRoot() as fake:
+            conf = fake.scratch / "EdgeSlicer.conf"
+            text = '{\n    "app": {\n        "version": "1",\n        "window_mainframe": "1960; 296; 1200; 800; 0",\n        "zoom": "1"\n    },\n    "models": []\n}'
+            conf.write_bytes(self.conf_bytes(text))
+            self.assertIn("changed", edge_mcp.set_window(str(fake.scratch), str(fake.exe), (1700, 900)))
+            # Byte for byte the conf the app would have written with that size: the value, and the checksum of it.
+            self.assertEqual(conf.read_bytes(), self.conf_bytes(text.replace("1960; 296; 1200; 800; 0", self.VALUE)))
+            # The same size again writes nothing.
+            before = conf.read_bytes()
+            self.assertIn("already", edge_mcp.set_window(str(fake.scratch), str(fake.exe), (1700, 900)))
+            self.assertEqual(conf.read_bytes(), before)
+
+    def test_a_checksum_that_was_not_right_is_left_as_it_is(self):
+        with FakeProfileRoot() as fake:
+            conf = fake.scratch / "EdgeSlicer.conf"
+            conf.write_bytes(b'{"app": {"window_mainframe": "0; 0; 1200; 800; 0"}}\n# MD5 checksum 0123\n# a note\n')
+            edge_mcp.set_window(str(fake.scratch), str(fake.exe), (1700, 900))
+            self.assertEqual(conf.read_bytes(), b'{"app": {"window_mainframe": "' + self.VALUE.encode() + b'"}}\n# MD5 checksum 0123\n# a note\n')
+
+    def test_a_conf_without_the_key_gets_it_and_keeps_the_rest(self):
+        with FakeProfileRoot() as fake:
+            conf = fake.scratch / "EdgeSlicer.conf"
+            text = '{\n    "app": {\n        "version": "1"\n    },\n    "models": []\n}'
+            conf.write_bytes(self.conf_bytes(text))
+            self.assertIn("added", edge_mcp.set_window(str(fake.scratch), str(fake.exe), (1700, 900)))
+            added = '\n        "window_mainframe": "%s",' % self.VALUE
+            self.assertEqual(conf.read_bytes(), self.conf_bytes(text.replace('"app": {', '"app": {' + added)))
+            # However little the conf holds, the result is a conf with the size and what was there.
+            for body, rest in (('{"app": {}}', {}), ('{"app": {"real": "1"}}', {}), ("{}", {}), ('{"models": [1]}', {"models": [1]}),
+                               ('{"app": {  }, "models": []}', {"models": []})):
+                conf.write_bytes(body.encode("utf-8") + b"\n")
+                edge_mcp.set_window(str(fake.scratch), str(fake.exe), (1700, 900))
+                data = json.loads(conf.read_text(encoding="utf-8"))
+                self.assertEqual(data["app"].pop("window_mainframe"), self.VALUE, msg=body)
+                self.assertEqual(data.pop("app"), json.loads(body).get("app", {}), msg=body)
+                self.assertEqual(data, rest, msg=body)
+
+    def test_keep_changes_nothing_and_creates_nothing(self):
+        with FakeProfileRoot() as fake:
+            conf = fake.scratch / "EdgeSlicer.conf"
+            conf.write_bytes(self.conf_bytes('{"app": {"window_mainframe": "0; 0; 1200; 800; 0"}}'))
+            before = conf.read_bytes()
+            self.assertEqual(edge_mcp.set_window(str(fake.scratch), str(fake.exe), None), "kept")
+            self.assertEqual(conf.read_bytes(), before)
+            edge_mcp.set_window(str(fake.scratch / "new"), str(fake.exe), None)
+            self.assertFalse((fake.scratch / "new").exists())
+
+    def test_a_conf_it_cannot_read_is_refused_and_left_alone(self):
+        with FakeProfileRoot() as fake:
+            conf = fake.scratch / "EdgeSlicer.conf"
+            for broken in (b"not a conf", b'{"app": [1]}', b'{"app": {"a": }}'):
+                conf.write_bytes(broken)
+                with self.assertRaises(ValueError, msg=broken):
+                    edge_mcp.set_window(str(fake.scratch), str(fake.exe), (1700, 900))
+                self.assertEqual(conf.read_bytes(), broken)
+
+    def test_a_folder_with_real_profiles_is_never_written(self):
+        with FakeProfileRoot() as fake:
+            before = fake.conf.read_bytes()
+            for size in ((1700, 900), None):
+                with self.assertRaises(ValueError):
+                    edge_mcp.set_window(str(fake.profile), str(fake.exe), size)
+            with self.assertRaises(ValueError):
+                edge_mcp.set_window("scratch", str(fake.exe), (1700, 900))
+            self.assertEqual(fake.conf.read_bytes(), before)
+
+    def test_a_bad_size_exits_with_2_before_anything_is_written(self):
+        with FakeProfileRoot() as fake:
+            conf = fake.scratch / "EdgeSlicer.conf"
+            conf.write_bytes(self.conf_bytes('{"app": {"window_mainframe": "0; 0; 1200; 800; 0"}}'))
+            before = conf.read_bytes()
+            out = fake.scratch / "out"
+            for name in ("start", "run"):
+                for bad in ("big", "100x100", "1700"):
+                    code, _ = command([name, "--exe", str(fake.exe), "--datadir", str(fake.scratch), "--out", str(out), "--window", bad])
+                    self.assertEqual(code, edge_mcp.EXIT_USAGE, msg=(name, bad))
+            self.assertEqual(conf.read_bytes(), before)
+            self.assertFalse(out.exists())
+            self.assertEqual(self.window_of(conf), "0; 0; 1200; 800; 0")
+
+
 class SessionArguments(unittest.TestCase):
     def test_arguments_come_as_json_or_from_a_file(self):
         self.assertEqual(edge_mcp.tool_arguments("", None), {})
