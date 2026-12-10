@@ -2,7 +2,9 @@
 
 #include "slic3r/Utils/HubPairing.hpp"
 
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <set>
 #include <vector>
 #include <string>
@@ -676,4 +678,37 @@ TEST_CASE("known-device: the route sits behind the normal token gate", "[HubPair
     // No path after the token: Ok with an empty rest (the server redirects to the slash).
     CHECK(phone_route_gate("/r/" + token, token, old, true, false, rest) == PhoneGate::Ok);
     CHECK(rest.empty());
+}
+
+TEST_CASE("the macOS app may announce the hub: its service type is in both Info.plist templates", "[HubPairing]")
+{
+    // macOS's Local Network privacy refuses a DNS-SD registration whose type the app's Info.plist
+    // does not list in NSBonjourServices (DNSServiceRegister: kDNSServiceErr_NoAuth, -65555), so
+    // without it the Mac hub is never on the LAN for the phone to find.
+    const std::string root = std::string(SLIC3R_TEST_RESOURCES_DIR) + "/..";
+    const std::string want = std::string("<string>") + SERVICE_TYPE + "</string>";
+    for (const char* rel : { "/cmake/modules/MacOSXBundleInfo.plist.in", "/src/dev-utils/platform/osx/Info.plist.in" }) {
+        INFO(rel);
+        std::ifstream f(root + rel);
+        REQUIRE(f.good());
+        std::stringstream ss;
+        ss << f.rdbuf();
+        const std::string plist = ss.str();
+        const size_t      key   = plist.find("<key>NSBonjourServices</key>");
+        REQUIRE(key != std::string::npos);
+        const size_t end = plist.find("</array>", key);
+        REQUIRE(end != std::string::npos);
+        CHECK(plist.find(want, key) < end);
+    }
+}
+
+TEST_CASE("a failed announcement is started again on the next tick", "[HubPairing]")
+{
+    // macOS refuses the registration until Local Network access is allowed; nothing else changes then.
+    CHECK(announce_due(true, false, false));       // same announcement, the last start failed: retry
+    CHECK(announce_due(true, true, true));         // changed: restart
+    CHECK(announce_due(true, true, false));
+    CHECK_FALSE(announce_due(true, false, true));  // unchanged and live: nothing to do
+    CHECK_FALSE(announce_due(false, true, false)); // not wanted: never started
+    CHECK_FALSE(announce_due(false, false, false));
 }

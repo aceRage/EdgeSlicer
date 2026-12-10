@@ -236,7 +236,8 @@ bool active() { return s_current != nullptr; }
 // --------------------------------------------------------------- macOS ----
 
 namespace {
-DNSServiceRef s_ref = nullptr;
+DNSServiceRef       s_ref      = nullptr;
+DNSServiceErrorType s_last_err = kDNSServiceErr_NoError; // the last failure logged (the hub retries every 30 s)
 }
 
 bool start(const Service& s)
@@ -250,9 +251,18 @@ bool start(const Service& s)
                                                        nullptr, nullptr);
     if (err != kDNSServiceErr_NoError) {
         s_ref = nullptr;
-        BOOST_LOG_TRIVIAL(warning) << "HubAnnounce: DNSServiceRegister failed, error " << err;
+        if (err == s_last_err) return false; // logged already: the hub retries every 30 s
+        s_last_err = err;
+        // kDNSServiceErr_NoAuth (-65555): macOS's Local Network privacy refused it. Either Local
+        // Network access is not allowed for EdgeSlicer yet (System Settings > Privacy & Security >
+        // Local Network; the hub retries, so allowing it is enough), or the service type is missing
+        // from the app's Info.plist NSBonjourServices (cmake/modules/MacOSXBundleInfo.plist.in).
+        BOOST_LOG_TRIVIAL(warning) << "HubAnnounce: DNSServiceRegister failed, error " << err
+                                   << (err == kDNSServiceErr_NoAuth ? " (not allowed: Local Network access for EdgeSlicer is off, or the type "
+                                                                      "is not in Info.plist NSBonjourServices)" : "");
         return false;
     }
+    s_last_err = kDNSServiceErr_NoError;
     BOOST_LOG_TRIVIAL(info) << "HubAnnounce: announced " << HubPairing::SERVICE_TYPE << " on port " << s.port;
     return true;
 }

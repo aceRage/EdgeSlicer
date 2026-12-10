@@ -8482,12 +8482,16 @@ void HubServer::discover_tick()
             want.txt          = HubPairing::txt_entries(info);
         }
     }
-    if (want == m_announced) return; // a failed start is retried only when something changes
+    const bool changed = !(want == m_announced);
     if (want.port == 0) {
+        if (!changed) return;
         if (m_announce_active) BOOST_LOG_TRIVIAL(info) << "RemoteHub: phone access is off, no longer announced on the LAN";
         announce_stop();
+        m_announced = want;
         return;
     }
+    // A failed start is retried on this 30 s tick too, not only when something changes.
+    if (!HubPairing::announce_due(true, changed, m_announce_active)) return;
     m_announce_active = HubAnnounce::start(want);
     m_announced       = want;
 }
