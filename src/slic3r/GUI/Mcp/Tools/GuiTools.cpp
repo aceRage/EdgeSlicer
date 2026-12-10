@@ -111,12 +111,20 @@ void register_gui_tools(CommandCatalog& catalog)
                         label = b["label"].get<std::string>();
                 if (button != nullptr && !button->IsEnabled())
                     throw ToolFailure("That button is disabled", {{"code", "button_disabled"}, {"title", title}, {"buttons", buttons}});
-                // Queued: the handler may open another modal dialog, whose loop would hold this call's reply.
-                wxWeakRef<wxDialog> weak(dialog);
-                wxGetApp().CallAfter([weak, id] {
-                    if (wxDialog* still = weak.get(); still != nullptr && still->IsModal())
-                        press_dialog_button(still, id);
-                });
+                if (box) {
+                    // Pressed here: the press is itself a message queued to the box's window, so nothing runs before the
+                    // reply, and wx does not count a system box as modal, which the queued press below asks about.
+                    if (press_dialog_button(dialog, id) != DialogPress::Pressed)
+                        throw ToolFailure("The message box is not on screen, so its button could not be pressed; read app_state again",
+                                          {{"code", "box_not_shown"}, {"title", title}, {"buttons", buttons}});
+                } else {
+                    // Queued: the handler may open another modal dialog, whose loop would hold this call's reply.
+                    wxWeakRef<wxDialog> weak(dialog);
+                    wxGetApp().CallAfter([weak, id] {
+                        if (wxDialog* still = weak.get(); still != nullptr && still->IsModal())
+                            press_dialog_button(still, id);
+                    });
+                }
                 return {{"queued", true},
                         {"dialog", serial},
                         {"title", title},

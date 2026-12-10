@@ -198,7 +198,9 @@ json message_box_buttons(wxDialog* dialog)
 {
     json out = json::array();
 #ifdef _WIN32
-    const auto* box = dynamic_cast<wxMessageDialogBase*>(dialog);
+    // wxMessageDialog only, the class is_native_dialog() names: a generic or rich message dialog derives from the same
+    // base but is a wx dialog with wx buttons, read and pressed as any other.
+    const wxMessageDialogBase* box = dynamic_cast<wxMessageDialog*>(dialog);
     if (box == nullptr)
         return out;
     auto add = [&out](int id, const wxString& label) {
@@ -273,8 +275,8 @@ bool press_message_box(wxDialog* dialog, int id)
     if (!has_box_button(dialog, id))
         return false;
 #ifdef _WIN32
-    const auto* box = dynamic_cast<const wxMessageDialogBase*>(dialog);
-    const HWND  hwnd = box != nullptr ? shown_box(*box) : nullptr;
+    const wxMessageDialogBase* box  = dynamic_cast<wxMessageDialog*>(dialog);
+    const HWND                 hwnd = box != nullptr ? shown_box(*box) : nullptr;
     if (hwnd == nullptr)
         return false;
     int win = id == wxID_YES ? IDYES : id == wxID_NO ? IDNO : id == wxID_CANCEL ? IDCANCEL : IDOK;
@@ -337,7 +339,7 @@ DialogPress press_dialog_button(wxDialog* dialog, int id)
 {
     if (dialog == nullptr)
         return DialogPress::Missing;
-    if (dynamic_cast<wxMessageDialogBase*>(dialog) != nullptr)
+    if (dynamic_cast<wxMessageDialog*>(dialog) != nullptr)
         return press_message_box(dialog, id) ? DialogPress::Pressed : DialogPress::Missing;
     if (wxWindow* button = find_dialog_button(dialog, id)) {
         if (!button->IsEnabled())
