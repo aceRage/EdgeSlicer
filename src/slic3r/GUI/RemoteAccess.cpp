@@ -2237,7 +2237,28 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
             // cloud-bound one usually does too once discovery or a previous LAN session has seen it.
             // This is what lets the hub join a Bambu printer to the camera streams.json added for
             // its address (RemoteHub::summary_json); never invented when the printer object has none.
-            if (!m->dev_ip.empty()) p["ip"] = m->dev_ip;
+            // Like the Device tab's live view (MediaPlayCtrl::SetMachineObject), a cloud-bound printer
+            // whose discovery never arrived falls back to the address it reports itself. The row also
+            // says which LAN liveview the printer reported (no secret): what the hub derives the app's
+            // camera from (RemoteHub::Testing::derive_camera, tests/design_app_add_camera.md).
+            {
+                std::string lv;
+                switch (m->liveview_local) {
+                case MachineObject::LVL_Rtsps: lv = "rtsps"; break;
+                case MachineObject::LVL_Rtsp: lv = "rtsp"; break;
+                case MachineObject::LVL_Local: lv = "local"; break;
+                case MachineObject::LVL_Disable: lv = "off"; break;
+                default:
+                    // LVL_None: "none" once the printer has reported to this window (it offers no LAN
+                    // stream), "" while nothing has arrived yet (the hub then keeps what it knew).
+                    if (m->m_push_count > 0) lv = "none";
+                    break;
+                }
+                const RemoteHub::Testing::BambuCameraRow cam =
+                    RemoteHub::Testing::bambu_camera_row(m->dev_ip, m->net_reported_ip, lv, m->has_ipcam);
+                if (!cam.ip.empty()) p["ip"] = cam.ip;
+                p["camera_hint"] = nlohmann::json::parse(cam.camera_hint);
+            }
             p["nozzles"]      = nlohmann::json::array();
             for (const Extder& e : m->m_extder_data.extders) {
                 nlohmann::json n;

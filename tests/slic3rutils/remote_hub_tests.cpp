@@ -1680,16 +1680,524 @@ TEST_CASE("derived cameras: refusals", "[RemoteHub][derived-camera]")
     }
 }
 
-TEST_CASE("derived cameras: a Bambu printer is refused in PR 1, LAN or cloud-bound, and nothing about it is derived", "[RemoteHub][derived-camera]")
+// ---- derived cameras, PR 2: Bambu printers ----------------------------------------------------
+// Fixture serials and codes only; the settings file is a string here, never the owner's. Printers
+// sit on a private fixture network the "PC" is on (192.168.50.0/24).
+namespace {
+const char* const BB_CODE = "SENTINEL0042CODE"; // alphanumeric, so it appears verbatim wherever it leaks
+const char* const BB_ODD  = "Zq@7:/%x";         // a code with URL-significant characters
+const std::vector<Ipv4Subnet> BB_LAN = { { "192.168.50.10", 24 } };
+// A slicer settings file as AppConfig::save writes it: JSON, then the MD5 line.
+std::string bb_appconfig()
 {
-    const DeriveResult lan = derive_camera("01P00A000000001",
-        R"({"id":"01P00A000000001","kind":"bambu","lan_mode":true,"access_code_set":true,"ip":"192.0.2.20","configured":true})", "", DC_T0);
-    CHECK(lan.status == 409);
-    CHECK(lan.code == "no_camera");
-    CHECK(lan.cam.id.empty());
-    const DeriveResult cloud = derive_camera("01P00A000000002",
-        R"({"id":"01P00A000000002","kind":"bambu","lan_mode":false,"ip":"192.0.2.21","configured":true})", "", DC_T0);
-    CHECK(cloud.code == "no_camera");
+    return std::string(R"({"app":{"language":"en"},)") +
+           R"("access_code":{"00M00A000000X1C":"SENTINEL0042CODE","01P00A000000P1S":"SENTINEL0042CODE","00M00A00000CLD1":"SENTINEL0042CODE",)" +
+           R"("00M00A000000ODD":"Zq@7:/%x","01P00A000000ODP":"Zq@7:/%x"},)" +
+           R"("user_access_code":{"00M00A000000OLD":"","00M00A0000USERX":"SENTINEL0042CODE"}})" + "\n# MD5 checksum 0123456789abcdef\n";
+}
+std::function<SavedAccessCode(const std::string&)> bb_reader(const std::string& text)
+{
+    return [text](const std::string& serial) { return saved_access_code(text, serial); };
+}
+// A row as a window reports it: the camera address and hint from bambu_camera_row, like RemoteAccess.
+std::string bb_row(const std::string& id, const std::string& name, bool lan_mode, const std::string& dev_ip,
+                   const std::string& reported_ip, const std::string& liveview, bool has_camera = true)
+{
+    const BambuCameraRow cam = bambu_camera_row(dev_ip, reported_ip, liveview, has_camera);
+    nlohmann::json r;
+    r["id"]          = id;
+    r["kind"]        = "bambu";
+    r["name"]        = name;
+    r["lan_mode"]    = lan_mode;
+    r["configured"]  = true;
+    if (!cam.ip.empty()) r["ip"] = cam.ip;
+    r["camera_hint"] = nlohmann::json::parse(cam.camera_hint);
+    return r.dump();
+}
+DeriveResult bb_derive(const std::string& id, const std::string& row, const std::string& tab = "",
+                       const std::string& conf = bb_appconfig())
+{
+    return derive_camera(id, row, tab, DC_T0, bb_reader(conf), BB_LAN);
+}
+} // namespace
+
+TEST_CASE("derived cameras: the saved access code is read from the slicer's settings file text", "[RemoteHub][derived-camera]")
+{
+    const std::string text = bb_appconfig();
+    SavedAccessCode a = saved_access_code(text, "00M00A000000X1C");
+    CHECK(a.readable);
+    CHECK(a.code == BB_CODE);
+    // The user-typed code wins over the one the printer gave; an empty user code does not.
+    CHECK(saved_access_code(text, "00M00A0000USERX").code == BB_CODE);
+    CHECK(saved_access_code(text, "00M00A000000OLD").code.empty());
+    // No code for this serial: readable, no code. An empty serial is never looked up.
+    CHECK(saved_access_code(text, "00M00A00000NONE").readable);
+    CHECK(saved_access_code(text, "00M00A00000NONE").code.empty());
+    CHECK(saved_access_code(text, "").code.empty());
+    // Not a settings file (missing, half-written): not readable.
+    CHECK_FALSE(saved_access_code("", "00M00A000000X1C").readable);
+    CHECK_FALSE(saved_access_code("{\"app\":{\"lang", "00M00A000000X1C").readable);
+    CHECK_FALSE(saved_access_code("[1,2]", "00M00A000000X1C").readable);
+}
+
+TEST_CASE("derived cameras: a Bambu row says which LAN liveview the printer reported, and where its camera is", "[RemoteHub][derived-camera]")
+{
+    // The discovered / saved address wins; the printer's own report fills in when there is none
+    // (a cloud-bound printer whose discovery never arrived) - BambuNetInfo::camera_address.
+    CHECK(bambu_camera_row("192.168.50.30", "192.168.50.99", "rtsps", true).ip == "192.168.50.30");
+    CHECK(bambu_camera_row("", "192.168.50.99", "rtsps", true).ip == "192.168.50.99");
+    CHECK(bambu_camera_row("", "", "rtsps", true).ip.empty());
+
+    const nlohmann::json x1 = nlohmann::json::parse(bambu_camera_row("192.168.50.30", "", "rtsps", true).camera_hint);
+    CHECK(x1.value("vendor", std::string()) == "bambu");
+    CHECK(x1.value("liveview", std::string()) == "rtsps");
+    CHECK(x1.value("rkind", std::string()) == "go2rtc");
+    CHECK(x1.value("available", false));
+    const nlohmann::json p1 = nlohmann::json::parse(bambu_camera_row("192.168.50.31", "", "local", true).camera_hint);
+    CHECK(p1.value("rkind", std::string()) == "p1");
+    const nlohmann::json off = nlohmann::json::parse(bambu_camera_row("192.168.50.32", "", "off", true).camera_hint);
+    CHECK(off.value("liveview", std::string()) == "off");
+    CHECK_FALSE(off.value("available", true));
+    CHECK(off.value("why", std::string()) == "lan_liveview_off");
+    CHECK_FALSE(off.contains("rkind"));
+    // Reported, and no LAN stream at all: distinct from "not reported yet".
+    const nlohmann::json none = nlohmann::json::parse(bambu_camera_row("192.168.50.32", "", "none", true).camera_hint);
+    CHECK(none.value("liveview", std::string()) == "none");
+    CHECK_FALSE(none.value("available", true));
+    CHECK(none.value("why", std::string()) == "no_camera");
+    // Not reported to this window: only the vendor, nothing guessed.
+    const nlohmann::json unknown = nlohmann::json::parse(bambu_camera_row("192.168.50.33", "", "", true).camera_hint);
+    CHECK(unknown.size() == 1);
+    CHECK(unknown.value("vendor", std::string()) == "bambu");
+}
+
+TEST_CASE("derived cameras: the access code is only offered to a private address on one of the PC's own networks", "[RemoteHub][derived-camera]")
+{
+    const std::vector<Ipv4Subnet> own = { { "192.168.50.10", 24 }, { "10.20.0.5", 16 }, { "169.254.7.7", 16 }, { "172.20.1.1", 12 } };
+    CHECK(lan_camera_address_ok("192.168.50.40", own));
+    CHECK(lan_camera_address_ok("10.20.99.1", own));
+    CHECK(lan_camera_address_ok("169.254.3.4", own));
+    CHECK(lan_camera_address_ok("172.31.0.9", own));
+    // Private, but on a network the PC is not on.
+    CHECK_FALSE(lan_camera_address_ok("192.168.51.40", own));
+    CHECK_FALSE(lan_camera_address_ok("10.21.0.1", own));
+    // Public, even if some adapter claims a huge network; host names; junk; the PC itself.
+    CHECK_FALSE(lan_camera_address_ok("8.8.8.8", { { "8.8.8.1", 8 } }));
+    CHECK_FALSE(lan_camera_address_ok("192.168.50.40", { { "192.168.50.10", 0 } }));
+    CHECK_FALSE(lan_camera_address_ok("printer.local", own));
+    CHECK_FALSE(lan_camera_address_ok("192.168.50.400", own));
+    CHECK_FALSE(lan_camera_address_ok("192.168.50", own));
+    CHECK_FALSE(lan_camera_address_ok("192.168.50.40:322", own));
+    CHECK_FALSE(lan_camera_address_ok("192.168.50.10", own));
+    CHECK_FALSE(lan_camera_address_ok("192.168.50.40", {}));
+
+    // In the derive: a row whose address is public or off the PC's networks is no_lan_address, and
+    // the settings file is not read for it.
+    int  asks     = 0;
+    auto counting = [&asks](const std::string& s) { ++asks; return saved_access_code(bb_appconfig(), s); };
+    CHECK(derive_camera("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "203.0.113.40", "", "rtsps"), "", DC_T0, counting, BB_LAN).code ==
+          "no_lan_address");
+    CHECK(derive_camera("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.77.40", "", "rtsps"), "", DC_T0, counting, BB_LAN).code ==
+          "no_lan_address");
+    CHECK(asks == 0);
+}
+
+TEST_CASE("derived cameras: an X1C derives as an RTSPS go2rtc stream named by its printer id", "[RemoteHub][derived-camera]")
+{
+    const std::string row = bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps");
+    const DeriveResult r  = bb_derive("00M00A000000X1C", row);
+    REQUIRE(r.code.empty());
+    CHECK(r.existing.empty());
+    CHECK_FALSE(r.needs_code);
+    CHECK(r.cam.kind == "bambu");
+    CHECK(r.cam.proto == "rtsps");
+    CHECK(r.cam.rkind == "go2rtc");
+    CHECK(r.cam.ip == "192.168.50.40");
+    CHECK(r.cam.code == BB_CODE);
+    CHECK(derived_stream_name(r.cam) == "d_00M00A000000X1C");
+
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, r.cam, 64);
+    const nlohmann::json hosts = dc_hosts(state_with_derived("", derived));
+    const nlohmann::json* h    = dc_find(hosts, "00M00A000000X1C");
+    REQUIRE(h != nullptr);
+    // Hub-side (desired_streams, the mosaic): the go2rtc source on port 322 with the code.
+    CHECK(h->value("rkind", std::string()) == "go2rtc");
+    CHECK(h->value("rname", std::string()) == "d_00M00A000000X1C");
+    CHECK(h->value("rsrc", std::string()) == "rtspx://bblp:" + std::string(BB_CODE) + "@192.168.50.40:322/streaming/live/1");
+    // The phone: the stream name and its variants, never the source, the address or the code.
+    const nlohmann::json p = nlohmann::json::parse(phone_host_json(h->dump(), { "low" }));
+    CHECK(p.value("rkind", std::string()) == "go2rtc");
+    CHECK(p.value("rname", std::string()) == "d_00M00A000000X1C");
+    CHECK(p["qnames"].value("low", std::string()) == "d_00M00A000000X1C_low");
+    CHECK(p.value("derived", false));
+    CHECK_FALSE(p.contains("rsrc"));
+    CHECK(p.dump().find(BB_CODE) == std::string::npos);
+    CHECK(p.dump().find("192.168.50.40") == std::string::npos);
+}
+
+TEST_CASE("derived cameras: a P1S derives as the port-6000 stream through the hub's /bambu relay", "[RemoteHub][derived-camera]")
+{
+    const std::string row = bb_row("01P00A000000P1S", "P1S", true, "192.168.50.41", "", "local");
+    const DeriveResult r  = bb_derive("01P00A000000P1S", row);
+    REQUIRE(r.code.empty());
+    CHECK(r.cam.kind == "bambu");
+    CHECK(r.cam.proto == "local");
+    CHECK(r.cam.rkind == "p1");
+    CHECK(derived_stream_name(r.cam).empty()); // not a go2rtc stream: the phone plays /bambu?id=
+
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, r.cam, 64);
+    const nlohmann::json hosts = dc_hosts(state_with_derived("", derived));
+    const nlohmann::json* h    = dc_find(hosts, "01P00A000000P1S");
+    REQUIRE(h != nullptr);
+    // lookup_host (the /bambu tunnel) reads ip and code from this host.
+    CHECK(h->value("ip", std::string()) == "192.168.50.41");
+    CHECK(h->value("code", std::string()) == BB_CODE);
+    CHECK_FALSE(h->contains("rsrc"));
+    const nlohmann::json p = nlohmann::json::parse(phone_host_json(h->dump(), { "low" }));
+    CHECK(p.value("rkind", std::string()) == "p1");
+    CHECK(p.value("rname", std::string()).empty());
+    CHECK(p.dump().find(BB_CODE) == std::string::npos);
+    CHECK(p.dump().find("192.168.50.41") == std::string::npos);
+}
+
+TEST_CASE("derived cameras: a cloud-bound Bambu printer on the LAN uses the address it reports itself", "[RemoteHub][derived-camera]")
+{
+    // No discovery (Windows Firewall on a Public network), so no dev_ip: the printer's own report.
+    const std::string row = bb_row("00M00A00000CLD1", "Cloud X1C", false, "", "192.168.50.42", "rtsps");
+    CHECK(nlohmann::json::parse(row).value("ip", std::string()) == "192.168.50.42");
+    const DeriveResult r = bb_derive("00M00A00000CLD1", row);
+    REQUIRE(r.code.empty());
+    CHECK(r.cam.ip == "192.168.50.42");
+    // Neither address: nothing to play on the LAN.
+    const DeriveResult none = bb_derive("00M00A00000CLD1", bb_row("00M00A00000CLD1", "Cloud X1C", false, "", "", "rtsps"));
+    CHECK(none.status == 409);
+    CHECK(none.code == "no_lan_address");
+}
+
+TEST_CASE("derived cameras: Bambu refusals", "[RemoteHub][derived-camera]")
+{
+    SECTION("LAN Only Liveview off on the printer") {
+        const DeriveResult r = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "off"));
+        CHECK(r.status == 409);
+        CHECK(r.code == "lan_liveview_off");
+        CHECK(r.message == "LAN Only Liveview is off on this printer. Turn it on in the printer's settings.");
+        CHECK(r.cam.id.empty());
+    }
+    SECTION("no saved access code for this serial") {
+        const DeriveResult r = bb_derive("00M00A00000NONE", bb_row("00M00A00000NONE", "X1C", false, "192.168.50.43", "", "rtsps"));
+        CHECK(r.status == 409);
+        CHECK(r.code == "no_access_code");
+        CHECK(r.message == "The PC has no access code saved for this printer. Connect to it once in EdgeSlicer on the PC.");
+        CHECK(r.cam.id.empty());
+    }
+    SECTION("needs the slicer: the liveview was never reported to a window") {
+        const DeriveResult r = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", ""));
+        CHECK(r.status == 409);
+        CHECK(r.code == "needs_slicer");
+        CHECK(r.message == "Open EdgeSlicer on the PC and select this printer once, so the PC can share its camera.");
+        // An older window's row, with no camera_hint at all, likewise.
+        CHECK(bb_derive("00M00A000000X1C", R"({"id":"00M00A000000X1C","kind":"bambu","ip":"192.168.50.40","configured":true})").code == "needs_slicer");
+    }
+    SECTION("the printer reported no LAN stream (liveview none): no_camera, not needs_slicer") {
+        const DeriveResult r = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "none"));
+        CHECK(r.status == 409);
+        CHECK(r.code == "no_camera");
+        CHECK(r.message == "This printer offers no camera stream on the local network.");
+    }
+    SECTION("the settings file cannot be read: its own sentence, 503, try again") {
+        const DeriveResult r = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps"), "", "");
+        CHECK(r.status == 503);
+        CHECK(r.code == "settings_unreadable");
+        CHECK(r.message == "The PC could not read EdgeSlicer's settings. Try again in a moment.");
+        CHECK(r.cam.code.empty());
+    }
+    SECTION("the printer says it has no camera") {
+        const DeriveResult r = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps", false));
+        CHECK(r.code == "no_camera");
+        CHECK(r.message == "This printer reports no camera.");
+    }
+    SECTION("the settings file is asked only once everything else passed") {
+        int  asks     = 0;
+        auto counting = [&asks](const std::string& s) { ++asks; return saved_access_code(bb_appconfig(), s); };
+        derive_camera("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "off"), "", DC_T0, counting, BB_LAN);
+        derive_camera("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "", "", "rtsps"), "", DC_T0, counting, BB_LAN);
+        const std::string tab = R"({"hosts":[{"id":"t1","alias":"X1C","ip":"192.168.50.40","code":"x","kind":"rtsps","rkind":"go2rtc","rname":"s1"}]})";
+        derive_camera("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps"), tab, DC_T0, counting, BB_LAN);
+        CHECK(asks == 0);
+    }
+}
+
+TEST_CASE("derived cameras: without a reader the route reads the code last (needs_code, then apply_saved_code)", "[RemoteHub][derived-camera]")
+{
+    const std::string row = bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps");
+    DeriveResult      r   = derive_camera("00M00A000000X1C", row, "", DC_T0, nullptr, BB_LAN);
+    REQUIRE(r.code.empty());
+    CHECK(r.needs_code);
+    CHECK(r.cam.code.empty());
+    CHECK(r.cam.rkind == "go2rtc");
+    // (The route checks the relay and takes a rate token here, before any read.)
+    DeriveResult ok = r;
+    apply_saved_code(ok, saved_access_code(bb_appconfig(), "00M00A000000X1C"));
+    CHECK(ok.code.empty());
+    CHECK_FALSE(ok.needs_code);
+    CHECK(ok.cam.code == BB_CODE);
+    DeriveResult missing = r;
+    apply_saved_code(missing, saved_access_code(bb_appconfig(), "00M00A00000NONE"));
+    CHECK(missing.code == "no_access_code");
+    CHECK(missing.cam.id.empty());
+    DeriveResult unreadable = r;
+    apply_saved_code(unreadable, SavedAccessCode{});
+    CHECK(unreadable.code == "settings_unreadable");
+    // A non-Bambu camera never needs one.
+    CHECK_FALSE(derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0).needs_code);
+}
+
+TEST_CASE("derived cameras: a Stream-tab Bambu tile covering the printer wins", "[RemoteHub][derived-camera]")
+{
+    // The Stream tab's own X1C tile, keyed by its own id and the printer's address.
+    const std::string tab =
+        R"({"hosts":[{"id":"h9","alias":"Garage X1C","ip":"192.168.50.40","code":"tabcode1","kind":"rtsps","rkind":"go2rtc","rname":"s5a5a5a","rsrc":"rtspx://bblp:tabcode1@192.168.50.40:322/streaming/live/1"}]})";
+    const std::string row = bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps");
+    const DeriveResult r  = bb_derive("00M00A000000X1C", row, tab);
+    CHECK(r.code.empty());
+    CHECK(r.existing == "h9");
+    CHECK(r.cam.id.empty());
+    // A derived one added before the tile is hidden at once and dropped at the next sweep.
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, bb_derive("00M00A000000X1C", row).cam, 64);
+    CHECK(dc_find(dc_hosts(state_with_derived(tab, derived)), "00M00A000000X1C") == nullptr);
+    CHECK(derived_to_drop(derived, { "00M00A000000X1C" }, {}, tab, DC_T0 + 1000, DC_12H, DC_GRACE).size() == 1);
+}
+
+TEST_CASE("derived cameras: the access code never reaches an answer, the hub page, the /summary join or a log line", "[RemoteHub][derived-camera]")
+{
+    std::map<std::string, DerivedCamera> derived;
+    const DeriveResult x1 = bb_derive("00M00A000000ODD", bb_row("00M00A000000ODD", "X1C", true, "192.168.50.40", "", "rtsps"));
+    const DeriveResult p1 = bb_derive("01P00A000000ODP", bb_row("01P00A000000ODP", "P1S", true, "192.168.50.41", "", "local"));
+    REQUIRE(x1.code.empty());
+    REQUIRE(p1.code.empty());
+    REQUIRE(x1.cam.code == BB_ODD);
+    keep_derived(derived, x1.cam, 64);
+    keep_derived(derived, p1.cam, 64);
+    // The code with `@ : / %` as it would appear in each form: raw, percent-encoded (the go2rtc
+    // source, the relay query), and its distinctive core.
+    const std::vector<std::string> forms = { BB_ODD, "Zq%407%3A%2F%25x", "Zq%407", "Zq@7" };
+    auto leaks = [&forms](const std::string& text) {
+        for (const std::string& f : forms)
+            if (text.find(f) != std::string::npos) return true;
+        return false;
+    };
+
+    // The hub-side state does carry it (the relays need it) - so the checks below are not vacuous.
+    const std::string internal = state_with_derived("", derived);
+    CHECK(leaks(internal));
+    const nlohmann::json* x1h = nullptr;
+    const nlohmann::json  hosts = dc_hosts(internal);
+    x1h = dc_find(hosts, "00M00A000000ODD");
+    REQUIRE(x1h != nullptr);
+    CHECK(x1h->value("rsrc", std::string()) == "rtspx://bblp:Zq%407%3A%2F%25x@192.168.50.40:322/streaming/live/1");
+
+    // /state hosts and the route's 200 `host`: phone_host_json of each.
+    std::string phone;
+    for (const auto& h : hosts) phone += phone_host_json(h.dump(), { "med", "low" });
+    CHECK_FALSE(leaks(phone));
+    CHECK(phone.find("bblp") == std::string::npos);
+
+    // The hub page's list (GET /hub/cameras).
+    const std::string page = derived_cameras_json(derived, DC_T0 + 1000, DC_12H);
+    CHECK(nlohmann::json::parse(page).size() == 2);
+    CHECK_FALSE(leaks(page));
+    CHECK(page.find("192.168.50.4") == std::string::npos);
+
+    // The /summary join: the candidates it matches printers against carry the address the camera
+    // sits on (from ip, or the host inside rsrc), never the code.
+    for (const CameraCandidate& c : camera_candidates(internal)) {
+        CHECK_FALSE(leaks(c.id + "|" + c.alias + "|" + c.ip + "|" + c.url_host));
+        if (c.id == "00M00A000000ODD") CHECK(c.url_host == "192.168.50.40");
+    }
+
+    // TV-wall cells: an RTSPS camera reads go2rtc's loopback RTSP by stream name (no code); a P1/A1
+    // cell's url is the loopback relay query, the only place the code goes; labels never.
+    {
+        Slic3r::HubMosaic::Cell c;
+        REQUIRE(mosaic_cell_for_host(x1h->dump(), 52540, 8554, 5, c));
+        CHECK(c.kind == Slic3r::HubMosaic::CellKind::Rtsp);
+        CHECK(c.url == "rtsp://127.0.0.1:8554/d_00M00A000000ODD");
+        CHECK_FALSE(leaks(c.url + c.label + c.note));
+    }
+    {
+        Slic3r::HubMosaic::Cell c;
+        REQUIRE(mosaic_cell_for_host(dc_find(hosts, "01P00A000000ODP")->dump(), 52540, 8554, 5, c));
+        CHECK(c.kind == Slic3r::HubMosaic::CellKind::Mjpeg);
+        CHECK(c.url.compare(0, 23, "http://127.0.0.1:52540/") == 0);
+        CHECK_FALSE(leaks(c.label + c.note));
+    }
+
+    // Refusal bodies: {error, code} only.
+    const DeriveResult refused = bb_derive("00M00A00000NONE", bb_row("00M00A00000NONE", "X1C", true, "192.168.50.43", "", "rtsps"));
+    REQUIRE(refused.code == "no_access_code");
+    const nlohmann::json body = nlohmann::json::parse(derive_refusal_json(refused));
+    CHECK(body.value("code", std::string()) == "no_access_code");
+    CHECK(body.size() == 2);
+
+    // hub.log: the derive line names a 6-character id prefix and the kind only.
+    for (const auto& kv : derived) {
+        const std::string line = derived_camera_log(kv.second, "derived");
+        CHECK_FALSE(leaks(line));
+        CHECK(line.find(kv.second.ip) == std::string::npos);
+        CHECK(line.find(kv.first) == std::string::npos); // never the whole serial
+        CHECK(line.find(kv.first.substr(0, 6)) != std::string::npos);
+    }
+    CHECK(derived_camera_log(x1.cam, "derived").find("bambu/rtsps") != std::string::npos);
+}
+
+TEST_CASE("derived cameras: only setting refusals are cached, for 30 s, bounded", "[RemoteHub][derived-camera]")
+{
+    DeriveFailureCache cache;
+    DeriveResult       out;
+    CHECK_FALSE(cache.get("00M00A00000NONE", DC_T0, out));
+    const DeriveResult refused = bb_derive("00M00A00000NONE", bb_row("00M00A00000NONE", "X1C", true, "192.168.50.43", "", "rtsps"));
+    cache.put("00M00A00000NONE", refused, DC_T0, 30000);
+    REQUIRE(cache.get("00M00A00000NONE", DC_T0 + 29999, out));
+    CHECK(out.status == 409);
+    CHECK(out.code == "no_access_code");
+    CHECK(out.message == refused.message);
+    CHECK(out.cam.code.empty());
+    CHECK_FALSE(cache.get("00M00A00000NONE", DC_T0 + 30000, out)); // expired, and gone
+    CHECK(cache.m.empty());
+
+    // Cached: the three settings. Never: an unreadable file, needs_slicer, no_lan_address, a
+    // success, a 429 / 503.
+    CHECK(DeriveFailureCache::cacheable("lan_liveview_off"));
+    CHECK(DeriveFailureCache::cacheable("no_access_code"));
+    CHECK(DeriveFailureCache::cacheable("no_camera"));
+    const DeriveResult unreadable = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps"), "", "");
+    REQUIRE(unreadable.code == "settings_unreadable");
+    cache.put("a", unreadable, DC_T0, 30000);
+    cache.put("b", bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "")), DC_T0, 30000);
+    cache.put("c", bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "", "", "rtsps")), DC_T0, 30000);
+    DeriveResult busy;
+    busy.status = 429;
+    busy.code   = "rate_limited";
+    cache.put("d", busy, DC_T0, 30000);
+    cache.put("e", DeriveResult(), DC_T0, 30000);
+    CHECK(cache.m.empty());
+
+    // Bounded: at the cap the entry closest to expiring goes.
+    for (int i = 0; i < 5; ++i) cache.put("p" + std::to_string(i), refused, DC_T0 + i, 30000, 3);
+    CHECK(cache.m.size() == 3);
+    CHECK(cache.m.count("p4") == 1);
+    CHECK(cache.m.count("p0") == 0);
+    // forget() (the printer's row changed its camera inputs) and clear() (a Stream-tab save).
+    cache.forget("p4");
+    CHECK(cache.m.count("p4") == 0);
+    cache.clear();
+    CHECK(cache.m.empty());
+}
+
+TEST_CASE("derived cameras: a row that changes its camera hint or address changes the camera inputs", "[RemoteHub][derived-camera]")
+{
+    const std::string off = bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "off");
+    const std::string on  = bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps");
+    const std::string mv  = bb_row("00M00A000000X1C", "X1C", true, "192.168.50.44", "", "off");
+    CHECK(camera_inputs_changed(off, on));
+    CHECK(camera_inputs_changed(off, mv));
+    CHECK(camera_inputs_changed("", off));
+    // Other fields moving (temperatures, progress) do not.
+    nlohmann::json warmer = nlohmann::json::parse(off);
+    warmer["bed_temp"]    = 60;
+    CHECK_FALSE(camera_inputs_changed(off, warmer.dump()));
+}
+
+TEST_CASE("derived cameras: one ask per printer in flight", "[RemoteHub][derived-camera]")
+{
+    DeriveInFlight f;
+    CHECK(f.begin("00M00A000000X1C"));
+    CHECK_FALSE(f.begin("00M00A000000X1C")); // a second ask for the same printer waits its turn
+    CHECK(f.begin("01P00A000000P1S"));       // another printer is not held up
+    f.end("00M00A000000X1C");
+    CHECK(f.begin("00M00A000000X1C"));
+}
+
+TEST_CASE("derived cameras: go2rtc's consumers keep a derived stream in use (a WebRTC view after its WebSocket closed)", "[RemoteHub][derived-camera]")
+{
+    std::map<std::string, Go2rtcLiveStream> live;
+    REQUIRE(parse_go2rtc_streams(
+        R"({"d_00M00A000000X1C":{"producers":[{"url":"rtspx://x"}],"consumers":[{"type":"WebRTC"}]},)"
+        R"("d_00M00A000000X2C_low":{"producers":[{"url":"ffmpeg:d_00M00A000000X2C#video=h264"}],"consumers":[{},{}]},)"
+        R"("d_00M00A000000X3C":{"producers":[{"url":"rtspx://y"}],"consumers":[]},)"
+        R"("d_00M00A000000X4CX":{"producers":[{"url":"rtspx://z"}],"consumers":[{}]}})",
+        live));
+    CHECK(live["d_00M00A000000X1C"].consumers == 1);
+    CHECK(live["d_00M00A000000X2C_low"].consumers == 2);
+    CHECK(live["d_00M00A000000X3C"].consumers == 0);
+
+    std::map<std::string, DerivedCamera> derived;
+    for (const char* id : { "00M00A000000X1C", "00M00A000000X2C", "00M00A000000X3C", "00M00A000000X4C" }) {
+        DerivedCamera c;
+        c.id    = id;
+        c.kind  = "bambu";
+        c.proto = "rtsps";
+        c.rkind = "go2rtc";
+        derived[id] = c;
+    }
+    DerivedCamera p1;
+    p1.id    = "01P00A000000P1S";
+    p1.kind  = "bambu";
+    p1.proto = "local";
+    p1.rkind = "p1";
+    derived[p1.id] = p1;
+    const std::set<std::string> watched = derived_watched_in_go2rtc(derived, live);
+    CHECK(watched.count("00M00A000000X1C") == 1); // its own stream has a viewer
+    CHECK(watched.count("00M00A000000X2C") == 1); // a quality variant of it does
+    CHECK(watched.count("00M00A000000X3C") == 0); // listed, nobody on it
+    CHECK(watched.count("00M00A000000X4C") == 0); // a longer name that only starts the same
+    CHECK(watched.count("01P00A000000P1S") == 0); // not a go2rtc stream
+    // And the sweep never expires one go2rtc says is watched, however long ago it was asked for.
+    std::set<std::string> rows;
+    for (const auto& kv : derived) rows.insert(kv.first);
+    const auto gone = derived_to_drop(derived, rows, watched, "", DC_T0 + 3 * DC_12H, DC_12H, DC_GRACE);
+    CHECK(std::find(gone.begin(), gone.end(), "00M00A000000X1C") == gone.end());
+    CHECK(std::find(gone.begin(), gone.end(), "00M00A000000X3C") != gone.end());
+}
+
+TEST_CASE("derived cameras: a Bambu printer's last known camera survives another window's row", "[RemoteHub][derived-camera]")
+{
+    // The window holding the printer's MQTT session reports the liveview and the address the
+    // printer gave; another window's row for it knows neither.
+    const std::string live  = bb_row("00M00A00000CLD1", "Cloud X1C", false, "", "192.168.50.42", "rtsps");
+    const std::string other = bb_row("00M00A00000CLD1", "Cloud X1C", false, "", "", "");
+    const MergedPrinterRow m = merge_printer_row(live, 100, false, other, 200);
+    REQUIRE_FALSE(m.keep_cached);
+    const nlohmann::json row = nlohmann::json::parse(m.row);
+    CHECK(row["camera_hint"].value("liveview", std::string()) == "rtsps");
+    CHECK(row.value("ip", std::string()) == "192.168.50.42");
+    CHECK(bb_derive("00M00A00000CLD1", m.row).code.empty());
+    // A row that reports the liveview itself (switched off since) replaces it.
+    const std::string now_off = bb_row("00M00A00000CLD1", "Cloud X1C", false, "", "192.168.50.42", "off");
+    const nlohmann::json r2 = nlohmann::json::parse(merge_printer_row(live, 100, false, now_off, 100).row);
+    CHECK(r2["camera_hint"].value("liveview", std::string()) == "off");
+}
+
+TEST_CASE("derived cameras: a changed saved code or protocol is a new camera", "[RemoteHub][derived-camera]")
+{
+    const std::string row = bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps");
+    const DeriveResult a  = bb_derive("00M00A000000X1C", row);
+    std::string        other_text = bb_appconfig();
+    other_text.replace(other_text.find(BB_CODE), std::string(BB_CODE).size(), "NEWCODE7");
+    const DeriveResult b = bb_derive("00M00A000000X1C", row, "", other_text);
+    REQUIRE(a.code.empty());
+    REQUIRE(b.code.empty());
+    CHECK(a.cam.code != b.cam.code);
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, a.cam, 64);
+    keep_derived(derived, b.cam, 64);
+    const nlohmann::json  hosts = dc_hosts(state_with_derived("", derived));
+    const nlohmann::json* h     = dc_find(hosts, "00M00A000000X1C");
+    REQUIRE(h != nullptr);
+    CHECK(h->value("rsrc", std::string()).find("NEWCODE7") != std::string::npos);
 }
 
 TEST_CASE("derived cameras: a Stream-tab camera for the printer always wins", "[RemoteHub][derived-camera]")
@@ -1878,8 +2386,9 @@ TEST_CASE("derived cameras: rate limit, six a minute", "[RemoteHub][derived-came
     CHECK(rl.take(DC_T0 + 60000, 6) == 0); // the first one left the window
 }
 
-TEST_CASE("derived cameras: /pair lists printer_camera", "[RemoteHub][derived-camera]")
+TEST_CASE("derived cameras: /pair lists printer_camera and printer_camera_bambu", "[RemoteHub][derived-camera]")
 {
     const auto f = pair_features();
     CHECK(std::find(f.begin(), f.end(), "printer_camera") != f.end());
+    CHECK(std::find(f.begin(), f.end(), "printer_camera_bambu") != f.end());
 }
