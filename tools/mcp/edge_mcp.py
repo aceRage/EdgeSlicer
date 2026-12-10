@@ -81,6 +81,26 @@ def check_datadir(datadir, exe):
     return datadir
 
 
+# ---- loopback only ----------------------------------------------------------------------------
+
+# Every request of this script goes to the copy on this machine. The default opener would send it, token included,
+# to a proxy from HTTP_PROXY or the system settings, so this one has none.
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def loopback_url(url):
+    """`url` if it is plain http to 127.0.0.1 with a port and nothing else in the address; raises ValueError
+    otherwise. A prefix test would pass "http://127.0.0.1:1@other.host/", whose host is other.host."""
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if parts.scheme != "http" or parts.hostname != "127.0.0.1" or not port or parts.username is not None or parts.password is not None:
+        raise ValueError("the copy's endpoints are plain http on 127.0.0.1 with a port: %r" % (url,))
+    return url
+
+
 # ---- MCP client -------------------------------------------------------------------------------
 
 class McpError(RuntimeError):
@@ -91,9 +111,7 @@ class McpClient:
     """JSON-RPC over HTTP POST to the endpoint of one test copy."""
 
     def __init__(self, url, token, timeout=70):
-        if not url.startswith("http://127.0.0.1:"):
-            raise ValueError("the MCP endpoint is on 127.0.0.1 only")
-        self.url, self.token, self.timeout = url, token, timeout
+        self.url, self.token, self.timeout = loopback_url(url), token, timeout
         self.version = None
         self._id = 0
         self._lock = threading.Lock()
@@ -113,7 +131,7 @@ class McpClient:
             headers["MCP-Protocol-Version"] = self.version
         request = urllib.request.Request(self.url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as reply:
+            with LOCAL.open(request, timeout=self.timeout) as reply:
                 text = reply.read().decode("utf-8")
         except urllib.error.HTTPError as err:
             raise McpError("HTTP %d: %s" % (err.code, err.read().decode("utf-8", "replace")[:500]))
@@ -722,11 +740,11 @@ def check_dialog(copy, client, post, report, args_answer=True):
     result = {}
 
     def send():
-        request = urllib.request.Request(base + route, data=form.encode("utf-8"), method="POST",
+        request = urllib.request.Request(loopback_url(base + route), data=form.encode("utf-8"), method="POST",
                                          headers={"Content-Type": "application/x-www-form-urlencoded"})
         started = time.monotonic()
         try:
-            with urllib.request.urlopen(request, timeout=120) as reply:
+            with LOCAL.open(request, timeout=120) as reply:
                 result.update(status=reply.status, body=reply.read().decode("utf-8", "replace")[:300])
         except urllib.error.HTTPError as err:
             result.update(status=err.code, body=err.read().decode("utf-8", "replace")[:300])
@@ -1400,9 +1418,10 @@ def check_commands(copy, client, report, out, with_printer=False):
     return ok
 
 
-def seed_send_preset(datadir):
+def seed_send_preset(datadir, exe):
     """Writes a test printer preset into a scratch data folder that has been started once: a Snapmaker J1 (a printer
     that takes the plain print-host queue, not the U1's web page) whose host is SEND_HOST. Only files under datadir."""
+    datadir = str(check_datadir(datadir, exe))  # before the first write: never a folder with real profiles
     conf = os.path.join(datadir, "EdgeSlicer.conf")
     if not os.path.isfile(conf):
         raise SystemExit("--seed-send-preset needs a scratch data folder the copy has started in once: no " + conf)
@@ -1435,8 +1454,8 @@ def check_sendpath(copy, client, report):
     report["sendpath"] = result
 
     def api(method, path):
-        request = urllib.request.Request(base + path, data=b"" if method == "POST" else None, method=method)
-        with urllib.request.urlopen(request, timeout=60) as reply:
+        request = urllib.request.Request(loopback_url(base + path), data=b"" if method == "POST" else None, method=method)
+        with LOCAL.open(request, timeout=60) as reply:
             return json.loads(reply.read().decode("utf-8"))
 
     def refusals():
@@ -1517,7 +1536,7 @@ def run(args):
     report = {"exe": str(args.exe), "datadir": str(args.datadir), "checks": {}}
     ok = True
     if getattr(args, "seed_send_preset", False):
-        seed_send_preset(args.datadir)
+        seed_send_preset(args.datadir, args.exe)
     copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
     client = None
     try:
@@ -1619,7 +1638,7 @@ def run(args):
     return 0 if ok else 1
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("run", help="start a test copy, run checks against its MCP endpoint, end it")
@@ -1645,7 +1664,7 @@ def main():
     s.add_argument("--file", required=True, help="the .png to write, on this side; the app writes no file")
     s.add_argument("--target", default="main", help="main, canvas, dialog, or a window's ref from window_list")
     s.add_argument("--max-dim", type=int, default=0, help="long edge in pixels, 256 to 2000; default 1280")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command == "screenshot":
         client = McpClient.from_datadir(args.datadir)
         client.initialize()
