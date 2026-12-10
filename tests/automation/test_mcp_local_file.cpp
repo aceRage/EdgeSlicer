@@ -176,14 +176,21 @@ struct FakeProbe
 
     RemoteProbe probe() const
     {
-        const fs::path dir   = remote_dir;
-        const auto     under = [dir](const fs::path& path) {
-            if (dir.empty())
+        // By name, as the real one answers: a link to the folder is not the folder until it has been read and
+        // walked. The folder is known as the test wrote it and as the system resolves it (the temp folder can sit
+        // behind a link).
+        boost::system::error_code ec;
+        const std::string         given = remote_dir.empty() ? std::string() : path_compare_key(remote_dir);
+        const fs::path            real  = remote_dir.empty() ? fs::path() : fs::canonical(remote_dir, ec);
+        const std::string         full  = ec || real.empty() ? given : path_compare_key(real);
+        const auto                under = [given, full](const fs::path& path) {
+            if (given.empty())
                 return false;
-            boost::system::error_code ec;
-            for (fs::path at = path; !at.empty() && at != at.root_path(); at = at.parent_path())
-                if (fs::equivalent(at, dir, ec) && !ec)
+            for (fs::path at = path; !at.empty() && at != at.root_path(); at = at.parent_path()) {
+                const std::string key = path_compare_key(at);
+                if (key == given || key == full)
                     return true;
+            }
             return false;
         };
         RemoteProbe out;

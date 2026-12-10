@@ -322,14 +322,10 @@ TEST_CASE("Mcp: a dialog asked to close gets its own close handler, which may re
     CHECK(close_dialog_as_its_close_box(&dialog));
     CHECK(asked == 2);
 
-    // A dialog without a close handler: wx's own handling ends it as its Cancel button would.
+    // A dialog without a close handler: wx's own handling ends it with Cancel as its answer.
     wxDialog plain(nullptr, wxID_ANY, "Plain");
-    int      cancelled = 0;
-    plain.Bind(wxEVT_BUTTON, [&](wxCommandEvent& event) {
-        if (event.GetId() == wxID_CANCEL)
-            ++cancelled;
-    });
-    close_dialog_as_its_close_box(&plain);
-    CHECK(cancelled == 1);
+    plain.SetReturnCode(wxID_OK);
+    CHECK(close_dialog_as_its_close_box(&plain));
+    CHECK(plain.GetReturnCode() == wxID_CANCEL);
     CHECK_FALSE(close_dialog_as_its_close_box(nullptr));
 }
