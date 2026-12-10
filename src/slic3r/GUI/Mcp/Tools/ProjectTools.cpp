@@ -5,7 +5,8 @@
 //
 //  - A caller's path is only read. project_open copies the file to <datadir>/mcp/in/ and opens the copy, so the
 //    project's own file, the one File > Save, the unsaved-changes dialog's Save and a quit would write, lies in the
-//    scratch data folder, never where the caller's file is.
+//    scratch data folder, never where the caller's file is. A copy is removed when project_new or project_open
+//    puts another project in its place and when the app exits, unless the app saved into it (McpInbox.hpp).
 //  - project_save takes a name and writes <datadir>/mcp/out/<name>.3mf. No command takes a place to write to.
 //  - A path on another machine, a device path and an address are refused before the file system is asked, and
 //    again on the path the file system resolves the given one to.
@@ -17,6 +18,7 @@
 // Not ported: project_export and every other export, project_info, undo and redo.
 
 #include "slic3r/GUI/Mcp/McpFileRules.hpp"
+#include "slic3r/GUI/Mcp/McpInbox.hpp"
 #include "slic3r/GUI/Mcp/McpLocalFile.hpp"
 #include "slic3r/GUI/Mcp/McpPaths.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
@@ -149,6 +151,8 @@ void register_project_tools(CommandCatalog& catalog)
                 refuse_while_busy(plater);
                 refuse_unsaved(plater, discard, "a new project");
                 plater.new_project(true);
+                // The copies project_open made are of projects no longer on screen.
+                inbox_copies().remove(path_from_utf8(Slic3r::data_dir()));
                 return project_json(ui_plater());
             }));
         });
@@ -162,7 +166,9 @@ void register_project_tools(CommandCatalog& catalog)
         "(\\\\server\\share, a mapped network drive, a link that leads to one), an address (nothing is downloaded), a "
         "sliced file (.gcode.3mf), a relative path. Refused with unsaved_changes while the project or the presets have "
         "unsaved changes, unless `discard` is true. If the file makes the app ask something (settings it carries, a "
-        "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job.",
+        "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. "
+        "The copy is removed when project_new or project_open replaces the project and when the app exits, unless "
+        "the app saved into it: use project_save for a file to keep.",
         object_schema({{"path", prop("string", "Full path of a local .3mf project file.")},
                        {"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")}},
                       {"path"}),
@@ -180,8 +186,13 @@ void register_project_tools(CommandCatalog& catalog)
             const fs::path            copy = new_inbox_folder() / source.filename();
             boost::system::error_code ec;
             fs::copy_file(source, copy, ec);
-            if (ec)
-                fail("copy_failed", "Could not copy the file into the data folder: " + ec.message());
+            if (ec) {
+                const std::string         why = ec.message();
+                boost::system::error_code ig;
+                fs::remove(copy.parent_path(), ig); // the folder just made for it, if it is empty
+                fail("copy_failed", "Could not copy the file into the data folder: " + why);
+            }
+            inbox_copies().add(copy);
             return ToolResult::ok(ctx.run_ui([discard, copy, source] {
                 Plater& plater = ui_plater();
                 refuse_while_busy(plater);
@@ -192,6 +203,8 @@ void register_project_tools(CommandCatalog& catalog)
                 const fs::path            current = path_from_utf8(project_file(now));
                 if (!loaded || current.empty() || !fs::equivalent(current, copy, ig) || ig)
                     fail("load_failed", "The project did not load");
+                // The copies of the projects this one replaced.
+                inbox_copies().remove(path_from_utf8(Slic3r::data_dir()), copy);
                 json out      = project_json(now);
                 out["source"] = path_to_utf8(source);
                 return out;

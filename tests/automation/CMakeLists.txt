@@ -18,6 +18,7 @@ add_executable(${_TEST_NAME}_tests
     test_mcp_core.cpp
     test_mcp_http.cpp
     test_mcp_file_rules.cpp
+    test_mcp_inbox.cpp
     test_mcp_local_file.cpp
     test_mcp_image.cpp
     test_mcp_paths.cpp
