@@ -131,5 +131,288 @@ class NoProxy(unittest.TestCase):
         self.assertGreaterEqual(source.count("LOCAL.open("), 3)
 
 
+class FakeCopy:
+    """A stand-in for a running copy: an MCP endpoint on 127.0.0.1 with three tools, and the mcp/server.json a
+    copy writes into its data folder. `app_quit` stops it, as the app's own does."""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"picture"
+
+    def __init__(self, quits=True, unsaved=False):
+        self.quits, self.unsaved, self.calls = quits, unsaved, []
+
+    def __enter__(self):
+        import base64
+        import http.server
+        import threading
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
+                if self.headers.get("Authorization") != "Bearer secret":
+                    self.send_error(401)
+                    return
+                method, params, stop = body["method"], body.get("params", {}), False
+                if method == "initialize":
+                    result = {"protocolVersion": params["protocolVersion"]}
+                elif method == "tools/list":
+                    result = {"tools": [
+                        {"name": "plate_slice", "description": "Slice.", "inputSchema": {"type": "object", "properties": {
+                            "plates": {"type": ["string", "integer"], "default": "current"}}}},
+                        {"name": "preset_select", "description": "Select.", "inputSchema": {"type": "object", "required": ["type", "name"], "properties": {
+                            "type": {"type": "string", "enum": ["printer", "process"]}, "name": {"type": "string"}, "slot": {"type": "integer"}}}}]}
+                elif method == "tools/call":
+                    name, arguments = params["name"], params.get("arguments", {})
+                    fake.calls.append((name, arguments))
+                    text, error, blocks = "", False, []
+                    if name == "plate_slice" and arguments.get("plates") == 99:
+                        text, error = 'plates is "all", "current" or the index of a plate\n{"code":"no_such_plate"}', True
+                    elif name == "app_quit" and fake.unsaved and not arguments.get("discard"):
+                        text, error = 'The project has unsaved changes\n{"code":"unsaved_changes"}', True
+                    elif name == "app_quit":
+                        text, stop = json.dumps({"quitting": True, "discarded_changes": bool(arguments.get("discard"))}), fake.quits
+                    elif name == "window_screenshot" and arguments.get("target") == "w9":
+                        text, error = 'That element is no window\n{"code":"unsupported"}', True
+                    elif name == "window_screenshot":
+                        text = json.dumps({"width": 2, "height": 1})
+                        blocks = [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(fake.PNG).decode("ascii")}]
+                    elif name == "app_wait":
+                        text = json.dumps({"satisfied": True})
+                    elif name == "app_state" and not arguments:
+                        text = json.dumps({"tool": name, "arguments": {}, "dialogs": [{"id": 1, "title": "Restore"}]})
+                    else:
+                        text = json.dumps({"tool": name, "arguments": arguments})
+                    result = {"content": [{"type": "text", "text": text}] + blocks, "isError": error}
+                else:
+                    result = {}
+                data = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                if stop:
+                    threading.Thread(target=fake.close, daemon=True).start()
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.datadir = Path(self.tmp.name) / "dd"
+        (self.datadir / "mcp").mkdir(parents=True)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        (self.datadir / "mcp" / "server.json").write_text(json.dumps(
+            {"url": "http://127.0.0.1:%d/mcp" % self.port, "token": "secret", "port": self.port, "pid": 1}), encoding="utf-8")
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.open = True
+        return self
+
+    def close(self):
+        if self.open:
+            self.open = False
+            self.server.shutdown()
+            self.server.server_close()
+            try:
+                (self.datadir / "mcp" / "server.json").unlink()
+            except OSError:
+                pass
+
+    def __exit__(self, *exc):
+        self.close()
+        self.thread.join(5)
+        self.tmp.cleanup()
+
+
+def command(argv):
+    """(exit code, what the command printed) of one launcher command line."""
+    import contextlib
+    import io
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = edge_mcp.main(argv)
+        except SystemExit as stop:
+            code = stop.code
+    return code, out.getvalue()
+
+
+class SessionArguments(unittest.TestCase):
+    def test_arguments_come_as_json_or_from_a_file(self):
+        self.assertEqual(edge_mcp.tool_arguments("", None), {})
+        self.assertEqual(edge_mcp.tool_arguments('{"plates": "all"}', None), {"plates": "all"})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.json"
+            path.write_text('﻿{"name": "0.20mm Standard", "slot": 1}', encoding="utf-8")  # a BOM, as PowerShell writes
+            self.assertEqual(edge_mcp.tool_arguments("", str(path)), {"name": "0.20mm Standard", "slot": 1})
+            for text, file in (('{"a": 1}', str(path)), ("{plates: all}", None), ("[1]", None), ('"all"', None), ("", str(Path(tmp) / "none.json"))):
+                with self.assertRaises(ValueError, msg=repr((text, file))):
+                    edge_mcp.tool_arguments(text, file)
+
+    def test_a_wrong_command_line_exits_with_2_and_asks_nothing(self):
+        with FakeCopy() as fake:
+            dd = str(fake.datadir)
+            for argv in (["call", "--datadir", dd], ["call", "plate_slice"], ["call", "--datadir", dd, "plate_slice", "{plates}"],
+                         ["call", "--datadir", dd, "plate_slice", "[1]"], ["tools"], ["stop"], ["stop", "--datadir", dd, "--force"],
+                         ["start", "--exe", "x.exe", "--datadir", dd], ["start", "--datadir", dd, "--out", dd]):
+                self.assertEqual(command(argv)[0], edge_mcp.EXIT_USAGE, msg=argv)
+            self.assertEqual(fake.calls, [])
+
+    def test_the_brief_line_of_a_tool(self):
+        self.assertEqual(edge_mcp.brief_schema({"name": "app_state"}), "app_state()")
+        self.assertEqual(edge_mcp.brief_schema({"name": "t", "inputSchema": {"required": ["a"], "properties": {
+            "a": {"type": "string", "enum": ["x", "y"]}, "b": {"type": ["string", "integer"], "default": "current"}, "c": {}}}}),
+            't(a: "x"|"y", b?: string|integer = "current", c?: any)')
+
+
+@unittest.skipIf(sys.platform == "darwin", "the protected root on macOS is under the home folder, not an environment variable")
+class StartGuard(unittest.TestCase):
+    def test_start_refuses_a_profile_folder_before_it_writes_or_starts_anything(self):
+        with FakeProfileRoot() as fake:
+            before = fake.conf.read_bytes()
+            portable = fake.exe.parent / "data_dir"
+            for datadir in (str(fake.profile), str(fake.appdata), str(portable), "scratch"):
+                out = fake.scratch / "out"
+                code, _ = command(["start", "--exe", str(fake.exe), "--datadir", datadir, "--out", str(out), "--seed-send-preset"])
+                self.assertEqual(code, edge_mcp.EXIT_USAGE, msg=datadir)
+                self.assertFalse(out.exists(), msg=datadir)
+            self.assertEqual(fake.conf.read_bytes(), before)
+            self.assertEqual(sorted(p.name for p in fake.profile.iterdir()), ["EdgeSlicer.conf"])
+            self.assertFalse(portable.exists())
+
+
+class SessionCalls(unittest.TestCase):
+    def test_a_call_prints_the_reply_and_exits_with_0(self):
+        with FakeCopy() as fake:
+            code, out = command(["call", "--datadir", str(fake.datadir), "plate_slice", '{"plates": "all"}'])
+            self.assertEqual((code, json.loads(out)), (0, {"tool": "plate_slice", "arguments": {"plates": "all"}}))
+            code, out = command(["call", "--datadir", str(fake.datadir), "app_state"])
+            self.assertEqual((code, json.loads(out)["arguments"]), (0, {}))
+            path = fake.datadir / "args.json"
+            path.write_text('{"type": "process", "name": "a \\"quoted\\" name"}', encoding="utf-8")
+            code, out = command(["call", "--datadir", str(fake.datadir), "preset_select", "--args-file", str(path)])
+            self.assertEqual((code, fake.calls[-1]), (0, ("preset_select", {"type": "process", "name": 'a "quoted" name'})))
+
+    def test_a_refusal_prints_its_code_and_exits_with_1(self):
+        with FakeCopy() as fake:
+            code, out = command(["call", "--datadir", str(fake.datadir), "plate_slice", '{"plates": 99}'])
+            reply = json.loads(out)
+            self.assertEqual((code, reply["refused"], reply["code"]), (edge_mcp.EXIT_REFUSED, True, "no_such_plate"))
+            self.assertIn("index of a plate", reply["error"])
+
+    def test_a_tool_the_copy_does_not_have_gets_a_code(self):
+        self.assertEqual(edge_mcp._refusal(edge_mcp.McpError('{"code": -32602, "message": "Unknown tool: nope"}'))["code"], "unknown_tool")
+        self.assertEqual(edge_mcp._refusal(edge_mcp.McpError("No modal dialog is open"))["code"], "")
+
+    def test_ready_waits_for_a_copy_and_gives_up_in_time(self):
+        with FakeCopy() as fake:
+            code, out = command(["ready", "--datadir", str(fake.datadir), "--timeout", "5"])
+            self.assertEqual((code, json.loads(out)), (0, {"ready": True, "pid": 1, "port": fake.port, "dialogs": ["Restore"]}))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = command(["ready", "--datadir", tmp, "--timeout", "1"])
+            self.assertEqual((code, json.loads(out)["ready"]), (edge_mcp.EXIT_NO_COPY, False))
+
+    def test_no_copy_exits_with_3_for_every_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for argv in (["call", "--datadir", tmp, "app_state"], ["tools", "--datadir", tmp], ["stop", "--datadir", tmp]):
+                code, out = command(argv)
+                self.assertEqual((code, json.loads(out)["code"]), (edge_mcp.EXIT_NO_COPY, "no_copy"), msg=argv)
+        with FakeCopy() as fake:
+            datadir = str(fake.datadir)
+            info = (fake.datadir / "mcp" / "server.json").read_text(encoding="utf-8")
+            fake.close()
+            (fake.datadir / "mcp" / "server.json").write_text(info, encoding="utf-8")  # left behind by a copy that was ended
+            code, out = command(["call", "--datadir", datadir, "app_state"])
+            self.assertEqual((code, json.loads(out)["code"]), (edge_mcp.EXIT_NO_COPY, "no_copy"))
+
+    def test_an_endpoint_that_is_not_loopback_is_never_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "mcp").mkdir()
+            (Path(tmp) / "mcp" / "server.json").write_text(json.dumps({"url": "http://192.0.2.1:80/mcp", "token": "t"}), encoding="utf-8")
+            code, out = command(["call", "--datadir", tmp, "app_state"])
+            self.assertEqual((code, json.loads(out)["code"]), (edge_mcp.EXIT_NO_COPY, "no_copy"))
+
+    def test_a_picture_goes_to_the_file(self):
+        with FakeCopy() as fake:
+            target = fake.datadir / "shots" / "a.png"
+            code, out = command(["call", "--datadir", str(fake.datadir), "window_screenshot", '{"target": "canvas"}', "--file", str(target)])
+            self.assertEqual((code, json.loads(out)), (0, {"width": 2, "height": 1, "file": str(target)}))
+            self.assertEqual(target.read_bytes(), FakeCopy.PNG)
+            code, out = command(["call", "--datadir", str(fake.datadir), "window_screenshot"])
+            self.assertEqual((code, json.loads(out)["images"]), (0, 1))
+            self.assertNotIn("cGljdHVyZQ", out)  # the picture's bytes are never printed
+
+    def test_screenshot_prints_a_refusal_as_call_does(self):
+        with FakeCopy() as fake:
+            target = fake.datadir / "p.png"
+            code, out = command(["screenshot", "--datadir", str(fake.datadir), "--file", str(target), "--target", "w9"])
+            reply = json.loads(out)
+            self.assertEqual((code, reply["refused"], reply["code"]), (edge_mcp.EXIT_REFUSED, True, "unsupported"))
+            self.assertFalse(target.exists())
+            code, out = command(["screenshot", "--datadir", str(fake.datadir), "--file", str(target)])
+            self.assertEqual((code, json.loads(out)["file"], target.read_bytes()), (0, str(target), FakeCopy.PNG))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = command(["screenshot", "--datadir", tmp, "--file", str(Path(tmp) / "p.png")])
+            self.assertEqual((code, json.loads(out)["code"]), (edge_mcp.EXIT_NO_COPY, "no_copy"))
+
+    def test_output_is_utf8_whatever_the_code_page(self):
+        import subprocess
+        script = ("import sys; sys.path.insert(0, %r); import edge_mcp; edge_mcp.utf8_output(); "
+                  "edge_mcp._emit('tree \\u2713 \\u4e2d \\U0001f512')" % os.path.dirname(os.path.abspath(edge_mcp.__file__)))
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        done = subprocess.run([sys.executable, "-B", "-c", script], capture_output=True, env=env)
+        self.assertEqual((done.returncode, done.stdout.decode("utf-8").strip()), (0, "tree ✓ 中 \U0001f512"))
+
+    def test_tools_lists_names_and_schemas(self):
+        with FakeCopy() as fake:
+            code, out = command(["tools", "--datadir", str(fake.datadir)])
+            listed = json.loads(out)
+            self.assertEqual((code, [t["name"] for t in listed]), (0, ["plate_slice", "preset_select"]))
+            self.assertEqual(listed[1]["inputSchema"]["required"], ["type", "name"])
+            code, out = command(["tools", "--datadir", str(fake.datadir), "--brief"])
+            self.assertEqual((code, out.splitlines()), (0, ['plate_slice(plates?: string|integer = "current")',
+                                                            'preset_select(type: "printer"|"process", name: string, slot?: integer)']))
+
+    def test_two_copies_are_told_apart_by_their_data_folder(self):
+        with FakeCopy() as one, FakeCopy() as two:
+            self.assertNotEqual(one.port, two.port)
+            command(["call", "--datadir", str(one.datadir), "app_state", '{"n": 1}'])
+            command(["call", "--datadir", str(two.datadir), "app_state", '{"n": 2}'])
+            self.assertEqual((one.calls, two.calls), ([("app_state", {"n": 1})], [("app_state", {"n": 2})]))
+
+
+class SessionStop(unittest.TestCase):
+    def test_stop_exits_with_0_when_the_copy_ended(self):
+        with FakeCopy() as fake:
+            code, out = command(["stop", "--datadir", str(fake.datadir), "--timeout", "10"])
+            reply = json.loads(out)
+            self.assertEqual((code, reply["ended"], reply["app_quit"]["discarded_changes"]), (0, True, False))
+            self.assertEqual(fake.calls, [("app_quit", {})])
+
+    def test_stop_does_not_drop_changes_unless_told_to(self):
+        with FakeCopy(unsaved=True) as fake:
+            code, out = command(["stop", "--datadir", str(fake.datadir), "--timeout", "10"])
+            reply = json.loads(out)
+            self.assertEqual((code, reply["ended"], reply["code"]), (edge_mcp.EXIT_REFUSED, False, "unsaved_changes"))
+            self.assertTrue(fake.open)
+            code, out = command(["stop", "--datadir", str(fake.datadir), "--discard", "--timeout", "10"])
+            self.assertEqual((code, json.loads(out)["ended"], fake.calls[-1]), (0, True, ("app_quit", {"discard": True})))
+
+    def test_stop_exits_with_1_when_the_copy_does_not_end(self):
+        with FakeCopy(quits=False) as fake:
+            code, out = command(["stop", "--datadir", str(fake.datadir), "--timeout", "1"])
+            self.assertEqual((code, json.loads(out)["ended"]), (edge_mcp.EXIT_REFUSED, False))
+
+    def test_stop_waits_for_the_holder_to_finish(self):
+        with FakeCopy() as fake:
+            note = edge_mcp.session_file(fake.datadir)
+            note.write_text("{}", encoding="utf-8")
+            import threading
+            threading.Timer(1.5, note.unlink).start()
+            code, out = command(["stop", "--datadir", str(fake.datadir), "--timeout", "10"])
+            self.assertEqual((code, json.loads(out)["holder_ended"]), (0, True))
+
+
 if __name__ == "__main__":
     unittest.main()
