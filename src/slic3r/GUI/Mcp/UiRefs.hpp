@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,6 +86,33 @@ int scroll_delta(int pos, int size, int client_size);
 // That distance in scroll units of `pixels_per_unit`, rounded away from 0 so the control is wholly inside; 0 for
 // an axis that does not scroll.
 int scroll_units(int delta, int pixels_per_unit);
+
+// ---- a value for a control (widget_set) ---------------------------------------------------------
+
+// What a value says for a checkbox or switch: true / false, on / off, yes / no, 1 / 0, checked / unchecked, in
+// any case; a JSON boolean, or the number 0 or 1. Nothing for anything else.
+std::optional<bool> wanted_checked(const nlohmann::json& value);
+// The text of a value for a text field: a string as it is, a number as JSON writes it (0.2, 3), a boolean as 1
+// or 0. Nothing for null, an array or an object.
+std::optional<std::string> wanted_text(const nlohmann::json& value);
+
+// Which row of a list of choices a value names.
+struct OptionPick
+{
+    int            index = -1; // the row, or -1 with `error` saying why not
+    std::string    error;
+    nlohmann::json details;    // for a failure: {options: [{index, label}...], omitted?}
+};
+// A whole number is the row's index, from 0. A string is the row's label: as shown, else without regard to case
+// and outer spaces. A label more than one row has is no pick: the error lists their indexes. `blocked` rows
+// (headings, separators, rows that open something else) cannot be picked.
+OptionPick pick_option(const std::vector<std::string>& options, const nlohmann::json& value, const std::vector<bool>& blocked = {});
+// The note of a combo's line in a snapshot: "options: A | B | C", and for a list longer than `cap`
+// "options: A | B (+7 more)". Rows are in order, so a row's place is its index from 0; a row without a label
+// shows as "-".
+std::string options_note(const std::vector<std::string>& options, std::size_t cap);
+// The rows as a failure lists them, at most `cap`: {options: [{index, label}], omitted?}.
+nlohmann::json options_listing(const std::vector<std::string>& options, std::size_t cap);
 
 // One item of a popup menu, from a walk that lists a submenu before its items.
 struct MenuEntry

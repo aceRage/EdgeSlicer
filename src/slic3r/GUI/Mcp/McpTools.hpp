@@ -27,7 +27,7 @@ const CommandCatalog& edge_commands();
 
 // ---- tool families (Tools/*.cpp) --------------------------------------------------------------
 void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wait, app_log, app_quit
-void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click
+void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click, widget_set
 void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot, view_set
 // Edge: the project, its objects and its plates.
 void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save
