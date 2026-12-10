@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include <wx/dataview.h>
+#include <wx/gdicmn.h>
 #include <wx/weakref.h>
 #include <wx/window.h>
 
@@ -30,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+class wxAuiToolBar;
 class wxMenu;
 class wxMenuItem;
 class wxTopLevelWindow;
@@ -42,9 +44,10 @@ class ModalTracker;
 // with the slices that list them.
 struct UiTarget
 {
-    enum class Kind { Window, MenuItem, Row };
+    enum class Kind { Window, MenuItem, Row, Tool };
     Kind                kind = Kind::Window;
-    wxWeakRef<wxWindow> window;       // Window: the window; MenuItem: the frame; Row: the list
+    wxWeakRef<wxWindow> window;       // Window: the window; MenuItem: the frame; Row: the list; Tool: the toolbar
+    int                 tool_id = -1; // Tool: the button's id in its toolbar
     int                 menu_id = -1; // MenuItem
     std::string         menu_path;    // "File>Export>Export G-code"
     std::string         name;         // Window: the text of the notebook page `page`
@@ -97,6 +100,9 @@ public:
     // [{title, kind, modal, ref, x, y, width, height, state, resizable}].
     nlohmann::json windows();
     nlohmann::json window_entry(wxTopLevelWindow& window, bool modal);
+    // A popup open from `owner` (a drop-down list, a popup panel), listed after it: {title, kind: "popup",
+    // modal: false, owner, ref, class, x, y, width, height}. A menu the system draws is no window and is not listed.
+    nlohmann::json popup_entry(wxWindow& popup, wxTopLevelWindow& owner);
 
     // Clicks what `ref` (from snapshot()) stands for, inside the app: the element's own event is handed
     // to its handler, queued to run right after the call returns. Supported: a menu item, a button (wxButton, our
@@ -132,6 +138,30 @@ bool skipped_by_walks(const wxWindow* w);
 std::string within_of(wxWindow* w);
 // The shown popup windows that opened from `top` or from a window in it, in the order the window tree holds them.
 std::vector<wxWindow*> popups_of(wxWindow* top);
+
+// Whether a person could see `w` in its window (Shown): every window above it, up to its top-level window or
+// popup, lets some of it through. A window or popup itself is Visible. Says nothing of IsShownOnScreen().
+Shown shown_of(wxWindow* w);
+// The same for a rectangle in screen coordinates that `parent` draws or holds.
+Shown shown_in(wxWindow* parent, const wxRect& on_screen);
+// Scrolls the panels above `w` that scroll so `w` lies inside them, by their own scrolling (no pointer, no key).
+// Whether any moved.
+bool scroll_into_view(wxWindow* w);
+
+// A button of a toolbar that draws its own items (the title bar's File, Account, Calibration...).
+struct ToolbarItem
+{
+    int         id = 0;
+    std::string label;          // as shown; "" for a button that is an icon only
+    std::string name;           // for a button without a label: "save", "undo", "close"..., else "tool<id>"
+    std::string tip;            // its tooltip
+    bool        enabled = true; // as the bar draws it
+    int         checked = -1;   // a check or radio button: 0/1
+    int         x = 0, y = 0, w = 0, h = 0; // in the bar's client coordinates; no size before the bar is laid out
+};
+// The bar's buttons in their order. Left out: separators, spacers, labels, controls (windows of their own) and
+// buttons a laid-out bar gives no room.
+std::vector<ToolbarItem> toolbar_items(wxAuiToolBar& bar);
 
 // What a window is to an agent: "button", "checkbox", "text", ... or "" for plain containers.
 std::string kind_of(wxWindow* w);

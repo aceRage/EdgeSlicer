@@ -38,6 +38,7 @@
 #include <wx/arrstr.h>
 #include <wx/aui/framemanager.h> // before floatpane.h, which names wxAuiManager without declaring it
 #include <wx/aui/floatpane.h>
+#include <wx/aui/auibar.h>
 #include <wx/bookctrl.h>
 #include <wx/button.h>
 #include <wx/checkbox.h>
@@ -61,6 +62,8 @@
 #include <wx/msgdlg.h>
 #include <wx/popupwin.h>
 #include <wx/radiobut.h>
+#include <wx/scrolwin.h>
+#include <wx/sizer.h>
 #include <wx/simplebook.h>
 #include <wx/slider.h>
 #include <wx/spinctrl.h>
@@ -174,6 +177,9 @@ std::string kind_of(wxWindow* w)
         return "list";
     if (dynamic_cast<wxBookCtrlBase*>(w) != nullptr)
         return "tabs";
+    // Edge: a toolbar's buttons are items it draws, not windows; the walk lists them under it (toolbar_items()).
+    if (dynamic_cast<wxAuiToolBar*>(w) != nullptr)
+        return "toolbar";
     if (dynamic_cast<::RadioGroup*>(w) != nullptr || dynamic_cast<::TabCtrl*>(w) != nullptr)
         return "selector";
     if (dynamic_cast<wxStaticText*>(w) != nullptr)
@@ -582,6 +588,123 @@ std::vector<wxWindow*> popups_of(wxWindow* top)
     return out;
 }
 
+// ---- what a person can see --------------------------------------------------------------------
+
+namespace {
+
+UiRect ui_rect(const wxRect& r) { return {r.x, r.y, r.width, r.height}; }
+
+// A top-level window or a popup: it is placed on the screen, not inside the window above it.
+bool ends_clipping(wxWindow* w) { return w->IsTopLevel() || dynamic_cast<wxPopupWindow*>(w) != nullptr; }
+
+// The window's scrolling, when it is the one whose content its scrolling moves.
+wxScrollHelperBase* scroller_of(wxWindow* w)
+{
+    auto* scroller = dynamic_cast<wxScrollHelperBase*>(w);
+    return scroller != nullptr && scroller->GetTargetWindow() == w ? scroller : nullptr;
+}
+
+} // namespace
+
+Shown shown_in(wxWindow* parent, const wxRect& on_screen)
+{
+    std::vector<ClipStep> above;
+    for (wxWindow* p = parent; p != nullptr; p = p->GetParent()) {
+        if (ends_clipping(p)) {
+            // A minimized window's placement says nothing about what it shows once it is back.
+            auto* tlw = dynamic_cast<wxTopLevelWindow*>(p);
+            if (tlw == nullptr || !tlw->IsIconized())
+                above.push_back({ui_rect(p->GetScreenRect()), false, false});
+            break;
+        }
+        ClipStep step;
+        step.client = ui_rect(wxRect(p->ClientToScreen(wxPoint(0, 0)), p->GetClientSize()));
+        if (wxScrollHelperBase* scroller = scroller_of(p)) {
+            int unit_x = 0, unit_y = 0;
+            scroller->GetScrollPixelsPerUnit(&unit_x, &unit_y);
+            step.scrolls_x = unit_x > 0;
+            step.scrolls_y = unit_y > 0;
+        }
+        above.push_back(step);
+    }
+    return shown_within(ui_rect(on_screen), above);
+}
+
+Shown shown_of(wxWindow* w)
+{
+    if (w == nullptr)
+        return Shown::OffScreen;
+    if (ends_clipping(w)) // a window or a popup: nothing above it clips it
+        return Shown::Visible;
+    return shown_in(w->GetParent(), w->GetScreenRect());
+}
+
+bool scroll_into_view(wxWindow* w)
+{
+    bool moved = false;
+    for (wxWindow* p = w != nullptr ? w->GetParent() : nullptr; p != nullptr && !ends_clipping(p); p = p->GetParent()) {
+        wxScrollHelperBase* scroller = scroller_of(p);
+        if (scroller == nullptr)
+            continue;
+        int unit_x = 0, unit_y = 0;
+        scroller->GetScrollPixelsPerUnit(&unit_x, &unit_y);
+        // Where the control is now: an inner panel scrolled a moment ago has moved it.
+        const wxPoint pos  = w->GetScreenPosition() - p->ClientToScreen(wxPoint(0, 0));
+        const wxSize  size = w->GetSize(), client = p->GetClientSize();
+        const int     dx   = scroll_units(scroll_delta(pos.x, size.x, client.x), unit_x);
+        const int     dy   = scroll_units(scroll_delta(pos.y, size.y, client.y), unit_y);
+        if (dx == 0 && dy == 0)
+            continue;
+        const wxPoint start = scroller->GetViewStart();
+        // The panel's own scrolling, as its scroll bar does it: -1 leaves an axis where it is.
+        scroller->Scroll(dx != 0 ? std::max(0, start.x + dx) : -1, dy != 0 ? std::max(0, start.y + dy) : -1);
+        moved = true;
+    }
+    return moved;
+}
+
+std::vector<ToolbarItem> toolbar_items(wxAuiToolBar& bar)
+{
+    // The buttons without a label that wx has an id for.
+    static const std::map<int, std::string> standard{{wxID_OPEN, "open"},
+                                                     {wxID_SAVE, "save"},
+                                                     {wxID_UNDO, "undo"},
+                                                     {wxID_REDO, "redo"},
+                                                     {wxID_ICONIZE_FRAME, "minimize"},
+                                                     {wxID_MAXIMIZE_FRAME, "maximize"},
+                                                     {wxID_CLOSE_FRAME, "close"}};
+    std::vector<ToolbarItem> out;
+    for (size_t i = 0; i < bar.GetToolCount(); ++i) {
+        wxAuiToolBarItem* item = bar.FindToolByIndex(int(i));
+        if (item == nullptr)
+            continue;
+        // Buttons only: a separator, a spacer and a label are nothing to press, and a control is a window of its own.
+        const int kind = item->GetKind();
+        if (kind != wxITEM_NORMAL && kind != wxITEM_CHECK && kind != wxITEM_RADIO)
+            continue;
+        ToolbarItem t;
+        // A bar that is laid out says where each button is; one it gives no room (hidden, or parked away) is not listed.
+        if (wxSizerItem* placed = item->GetSizerItem()) {
+            const wxRect r = placed->GetRect();
+            if (!placed->IsShown() || r.width <= 0 || r.height <= 0)
+                continue;
+            t.x = r.x, t.y = r.y, t.w = r.width, t.h = r.height;
+        }
+        t.id      = item->GetId();
+        t.label   = into_u8(item->GetLabel());
+        t.tip     = into_u8(item->GetShortHelp());
+        t.enabled = (item->GetState() & wxAUI_BUTTON_STATE_DISABLED) == 0;
+        if (kind != wxITEM_NORMAL)
+            t.checked = (item->GetState() & wxAUI_BUTTON_STATE_CHECKED) != 0 ? 1 : 0;
+        if (t.label.empty()) {
+            const auto known = standard.find(t.id);
+            t.name           = known != standard.end() ? known->second : "tool" + std::to_string(t.id);
+        }
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
 namespace {
 
 std::string joined(const std::vector<std::string>& parts, const char* separator)
@@ -925,6 +1048,14 @@ std::string UiInspector::add_ref(UiTarget target)
         };
         break;
     }
+    case UiTarget::Kind::Tool: {
+        kind  = 't';
+        alive = [weak = target.window, id = target.tool_id] {
+            auto* bar = dynamic_cast<wxAuiToolBar*>(weak.get());
+            return bar != nullptr && bar->FindTool(id) != nullptr;
+        };
+        break;
+    }
     case UiTarget::Kind::Row: {
         kind  = 'r';
         alive = [weak = target.window, path = target.row_path, twin = target.row_twin] {
@@ -1026,6 +1157,8 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
         const wxPoint pos  = top || popup ? w->GetScreenPosition() : client_pos_in_tlw(w);
         const wxSize  size = w->GetSize();
         node.x = pos.x, node.y = pos.y, node.w = size.x, node.h = size.y;
+        // Shown, yet nowhere a person could click it: scrolled out of its panel, or without room in its window.
+        node.shown = shown_mark(shown_of(w));
         UiTarget t;
         t.kind   = UiTarget::Kind::Window;
         t.window = w;
@@ -1062,6 +1195,31 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
                 nodes.push_back(m);
             }
             add_menus(menu, label_text, w, label_text.empty() ? child_depth : child_depth + 1, nodes, omitted, o);
+        }
+    }
+    // A toolbar's buttons (the title bar's File, Account, Calibration...): items the bar draws, so they are
+    // listed here, apart from the menus some of them open (the "menu" lines above).
+    if (auto* bar = dynamic_cast<wxAuiToolBar*>(w)) {
+        const wxPoint origin = client_pos_in_tlw(w);
+        for (const ToolbarItem& item : toolbar_items(*bar)) {
+            UiNode tool;
+            tool.kind    = "tool";
+            tool.label   = item.label;
+            tool.name    = item.name;
+            tool.enabled = item.enabled && w->IsEnabled();
+            tool.checked = item.checked;
+            tool.depth   = child_depth;
+            tool.x = origin.x + item.x, tool.y = origin.y + item.y, tool.w = item.w, tool.h = item.h;
+            if (item.w > 0 && item.h > 0)
+                tool.shown = shown_mark(shown_in(w, wxRect(w->ClientToScreen(wxPoint(item.x, item.y)), wxSize(item.w, item.h))));
+            UiTarget t;
+            t.kind    = UiTarget::Kind::Tool;
+            t.window  = w;
+            t.tool_id = item.id;
+            t.locator = {{"tool", item.label.empty() ? item.name : item.label}};
+            if (const std::string within = within_of(w); !within.empty())
+                t.locator["within"] = within;
+            push(std::move(tool), std::move(t), nodes, omitted, o);
         }
     }
     // A notebook's pages, so one can be picked by its tab.
@@ -1202,23 +1360,54 @@ json UiInspector::window_entry(wxTopLevelWindow& tlw, bool modal)
     return w;
 }
 
+json UiInspector::popup_entry(wxWindow& popup, wxTopLevelWindow& owner)
+{
+    const std::string title = label_of(&popup);
+    json p{{"title", title}, {"kind", "popup"}, {"modal", false}, {"owner", label_of(&owner)}, {"class", short_class(&popup)}};
+    // The locator widget_list gives the popup.
+    UiTarget t;
+    t.kind    = UiTarget::Kind::Window;
+    t.window  = &popup;
+    t.locator = {{"class", short_class(&popup)}};
+    if (!title.empty())
+        t.locator["label"] = title;
+    if (const std::string name = meaningful_name(&popup); !name.empty())
+        t.locator["name"] = name;
+    if (&owner != wxGetApp().mainframe)
+        t.locator["within"] = label_of(&owner);
+    p["ref"] = add_ref(std::move(t));
+    const wxPoint pos = popup.GetScreenPosition();
+    p["x"] = pos.x, p["y"] = pos.y;
+    const wxSize size = popup.GetSize();
+    p["width"] = size.x, p["height"] = size.y;
+    return p;
+}
+
 json UiInspector::windows()
 {
     const std::vector<wxDialog*> modals = m_modals.stack();
     json                         out    = json::array();
+    // A window, then the popups open from it: the ones widget_list lists for the target popup.
+    const auto add = [this, &out](wxTopLevelWindow& tlw, bool modal) {
+        out.push_back(window_entry(tlw, modal));
+        if (tlw.GetName() == kHiddenFromAutomation)
+            return;
+        for (wxWindow* popup : popups_of(&tlw))
+            out.push_back(popup_entry(*popup, tlw));
+    };
     if (wxGetApp().mainframe != nullptr && wxGetApp().mainframe->IsShown())
-        out.push_back(window_entry(*wxGetApp().mainframe, false));
+        add(*wxGetApp().mainframe, false);
     for (wxWindow* w : wxTopLevelWindows) {
         auto* tlw = dynamic_cast<wxTopLevelWindow*>(w);
         if (tlw == nullptr || !tlw->IsShown() || tlw == wxGetApp().mainframe || std::find(modals.begin(), modals.end(), tlw) != modals.end())
             continue;
         auto* dlg = dynamic_cast<wxDialog*>(tlw);
-        out.push_back(window_entry(*tlw, dlg != nullptr && dlg->IsModal()));
+        add(*tlw, dlg != nullptr && dlg->IsModal());
     }
     // A native dialog may not report itself shown while its box is up.
     for (wxDialog* d : modals)
         if (d->IsShown() || is_native_dialog(d))
-            out.push_back(window_entry(*d, true));
+            add(*d, true);
     return out;
 }
 
@@ -1335,8 +1524,34 @@ json UiInspector::click(const std::string& ref)
         });
         return {{"queued", true}, {"clicked", path}, {"kind", "menu_item"}};
     }
+    if (t->kind == UiTarget::Kind::Tool)
+        // A toolbar button acts on the bar's own pointer handling, and most open a menu that waits for a person.
+        throw ToolFailure(std::string("widget_click does not click a toolbar button yet (the menus the title bar's buttons open are "
+                                      "listed as menu items); it clicks ") +
+                              kSupported,
+                          {{"code", "unsupported"}});
     if (t->kind != UiTarget::Kind::Window)
         throw ToolFailure(std::string("widget_click does not click a list row yet; it clicks ") + kSupported, {{"code", "unsupported"}});
+
+    // A control a person cannot see is not clicked. One scrolled out of its panel is scrolled into view first, by
+    // the panel's own scrolling; one without room in its window (past its edge, or of no size) is refused. Called
+    // last, after every other refusal, so a refused click moves nothing.
+    const auto bring_into_view = [](wxWindow* x) {
+        Shown shown    = shown_of(x);
+        bool  scrolled = false;
+        if (shown == Shown::ScrolledOut) {
+            scrolled = scroll_into_view(x);
+            shown    = shown_of(x);
+        }
+        if (shown == Shown::ScrolledOut)
+            throw ToolFailure("That element is scrolled out of its panel and could not be scrolled into view",
+                              {{"code", "not_shown"}, {"shown", "scrolled_out"}});
+        if (shown != Shown::Visible)
+            throw ToolFailure("That element is not visible in its window: it has no room there or lies past the window's edge "
+                              "(widget_list marks it off-screen); a larger window may show it",
+                              {{"code", "not_shown"}, {"shown", "off_screen"}});
+        return scrolled;
+    };
 
     wxWindow* w = t->window.get();
     if (w == nullptr)
@@ -1353,25 +1568,33 @@ json UiInspector::click(const std::string& ref)
         auto* book = dynamic_cast<wxBookCtrlBase*>(w);
         if (book == nullptr || t->page >= int(book->GetPageCount()))
             throw ToolFailure("The tab is gone; call widget_list again", {{"code", "stale_ref"}});
-        const int page = t->page;
+        const int         page     = t->page;
+        const std::string title    = t->name;
+        const bool        scrolled = bring_into_view(w);
         wxGetApp().CallAfter([weak, page] {
             auto* still = dynamic_cast<wxBookCtrlBase*>(weak.get());
             if (still != nullptr && page < int(still->GetPageCount()) && still->IsEnabled())
                 still->SetSelection(size_t(page)); // sends the page-changing and page-changed events
         });
-        return {{"queued", true}, {"clicked", t->name}, {"kind", "tab"}};
+        json reply{{"queued", true}, {"clicked", title}, {"kind", "tab"}};
+        if (scrolled)
+            reply["scrolled"] = true;
+        return reply;
     }
     const std::function<void(wxWindow*)> action = click_action(w);
     if (!action)
         throw ToolFailure("widget_click does not click a " + (kind_of(w).empty() ? std::string("panel") : kind_of(w)) + " (" + short_class(w) +
                               ") yet; it clicks " + kSupported,
                           {{"code", "unsupported"}});
+    const bool scrolled = bring_into_view(w);
     json reply{{"queued", true}, {"clicked", label_of(w)}, {"kind", kind_of(w)}};
     if (const int checked = checked_of(w); checked >= 0)
         reply["checked_before"] = checked == 1;
+    if (scrolled)
+        reply["scrolled"] = true;
     wxGetApp().CallAfter([weak, action] {
         wxWindow* still = weak.get();
-        if (still != nullptr && still->IsShownOnScreen() && still->IsEnabled())
+        if (still != nullptr && still->IsShownOnScreen() && still->IsEnabled() && shown_of(still) == Shown::Visible)
             action(still);
     });
     return reply;

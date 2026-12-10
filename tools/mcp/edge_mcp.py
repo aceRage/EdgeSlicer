@@ -881,7 +881,15 @@ def check_inspect(copy, client, report):
               "visible_desktop_before": desk_before, "visible_desktop_after": desk_after,
               "has_preferences_menu_item": "Preferences" in menu_items.get("tree", ""),
               "has_canvas": "] canvas" in text, "fields_with_withheld_value": text.count("value withheld")}
+    # The title bar's buttons are listed apart from the menus, controls a person could not see are marked, and
+    # window_list holds the popups widget_list lists for the target popup (none open here: both empty).
+    popup_lines = [l for l in client.call("widget_list", {"target": "popup"}).get("tree", "").splitlines() if re.match(r"[[]\w+[]] popup", l)]
+    result.update(toolbar_buttons=[l.strip() for l in text.splitlines() if "] tool " in l],
+                  off_screen=text.count("[off-screen]"), scrolled_out=text.count("[scrolled out]"),
+                  popups_listed=len(popup_lines), popup_windows=len([w for w in windows if w.get("kind") == "popup"]))
+    result["has_file_toolbar_button"] = any('] tool "File"' in l for l in result["toolbar_buttons"])
     ok = (result["nodes"] and result["nodes"] > 20 and result["menu_items"] and result["menu_items"] > 20 and
+          result["has_file_toolbar_button"] and result["popups_listed"] == result["popup_windows"] and
           result["has_preferences_menu_item"] and result["buttons"] and windows and windows[0].get("kind") == "main" and
           not [key for key in changed if key not in volatile] and bad_target_refused and no_dialog_refused and
           not desk_before["foreground_is_copy"] and not desk_after["foreground_is_copy"])
@@ -936,6 +944,22 @@ def check_click(copy, client, report):
             refusals["text_field"] = False
         except McpError as err:
             refusals["text_field"] = "unsupported" in str(err)
+    # A title bar button is listed and not clicked yet: unsupported, never a click that did nothing.
+    tool, result["toolbar_button"] = _ref_of(client, "tool", '] tool "File"', "main")
+    if tool is not None:
+        try:
+            client.call("widget_click", {"ref": tool})
+            refusals["toolbar_button"] = False
+        except McpError as err:
+            refusals["toolbar_button"] = "unsupported" in str(err)
+    # A button the window has no room for is marked, and a click on it is refused.
+    hidden, result["off_screen_button"] = _ref_of(client, "button", "[off-screen]", "main")
+    if hidden is not None and "[disabled]" not in result["off_screen_button"]:
+        try:
+            client.call("widget_click", {"ref": hidden})
+            refusals["off_screen_button"] = False
+        except McpError as err:
+            refusals["off_screen_button"] = "not_shown" in str(err)
     result["refusals"] = refusals
     result["visible_desktop_before"] = desk_before
     result["visible_desktop_after"] = copy.visible_desktop()

@@ -45,7 +45,12 @@ void register_gui_tools(CommandCatalog& catalog)
         "A setting field carries its config option key. A list's rows follow it (at most 200 per list). A field that "
         "holds a secret shows no value. A 3D canvas and a web page are each one element here: what is inside them is not "
         "listed yet, and a dialog the system draws (a file or message box) cannot be read. `max_nodes` (default 400, max "
-        "2000) bounds the reply; `omitted` says how much was left out. `widget_click` takes a ref. The "
+        "2000) bounds the reply; `omitted` says how much was left out. `widget_click` takes a ref. An element a person "
+        "could not see where it is carries a mark: `[scrolled out]` (out of its scrolling panel: widget_click scrolls it "
+        "into view first) or `[off-screen]` (no room for it in the window, or past the window's edge: widget_click "
+        "refuses it). The buttons of the title bar (File, Account, Calibration, save, undo...) are listed under "
+        "`toolbar` as `tool` lines with their label, or `name=` for an icon, and `[disabled]` as drawn; they are "
+        "apart from the `menu` lines, which hold the menus' items, and are not clicked yet. The "
         "reply also carries `dialogs`, the open modal dialogs as app_state "
         "lists them.",
         object_schema({{"target", enum_prop({"all", "main", "dialog", "popup"}, "What to read; default all")},
@@ -173,9 +178,13 @@ void register_gui_tools(CommandCatalog& catalog)
         "pointer moves, no key is sent, and nothing on the screen outside the app is touched. It is queued and runs "
         "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
         "stale ref (call widget_list again), an element that is not shown, disabled or hidden from automation, any "
-        "other kind of element (fields, combos, list rows, the 3D canvas and web pages are not clicked yet), and, "
+        "other kind of element (fields, combos, list rows, toolbar buttons, the 3D canvas and web pages are not clicked "
+        "yet: `unsupported`), and, "
         "while a modal dialog is open, any element outside that dialog. With no dialog open a click is a change like "
         "any other: it is refused while a slice or another operation holds the project (app_wait first). It types nothing: no command enters text. "
+        "An element a person could not see is not clicked: one scrolled out of its panel is first scrolled into view by "
+        "the panel's own scrolling (the reply then has `scrolled: true`); one with no room in its window or past its "
+        "edge is refused with `not_shown` (widget_list marks it `[off-screen]`). "
         "What a click leads to is still under the test copy's cuts: sends to printers, printer control, cloud "
         "sign-in, downloads and browser launches are refused, and a file or folder picker is cancelled as it opens.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")}}, {"ref"}),

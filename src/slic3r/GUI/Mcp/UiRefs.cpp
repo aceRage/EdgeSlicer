@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdlib>
@@ -55,6 +56,54 @@ std::string imgui_window_label(const std::string& window)
     return clean_imgui_label(window.substr(0, window.find('/')));
 }
 
+UiRect intersection(const UiRect& a, const UiRect& b)
+{
+    const int left = std::max(a.x, b.x), top = std::max(a.y, b.y);
+    const int right = std::min(a.x + a.w, b.x + b.w), bottom = std::min(a.y + a.h, b.y + b.h);
+    return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+}
+
+Shown shown_within(const UiRect& control, const std::vector<ClipStep>& above)
+{
+    if (control.w <= 0 || control.h <= 0)
+        return Shown::OffScreen;
+    UiRect seen = control;
+    for (const ClipStep& step : above) {
+        const UiRect& c     = step.client;
+        const bool    out_x = seen.x + seen.w <= c.x || seen.x >= c.x + c.w;
+        const bool    out_y = seen.y + seen.h <= c.y || seen.y >= c.y + c.h;
+        if (out_x || out_y) {
+            // A window without a client area (collapsed) shows nothing, however it scrolls.
+            const bool reachable = c.w > 0 && c.h > 0 && (!out_x || step.scrolls_x) && (!out_y || step.scrolls_y);
+            return reachable ? Shown::ScrolledOut : Shown::OffScreen;
+        }
+        seen = intersection(seen, c);
+    }
+    return Shown::Visible;
+}
+
+std::string shown_mark(Shown shown)
+{
+    return shown == Shown::ScrolledOut ? "scrolled out" : shown == Shown::OffScreen ? "off-screen" : "";
+}
+
+int scroll_delta(int pos, int size, int client_size)
+{
+    if (pos < 0)
+        return pos;
+    if (pos + size > client_size)
+        return std::min(pos, pos + size - client_size);
+    return 0;
+}
+
+int scroll_units(int delta, int pixels_per_unit)
+{
+    if (pixels_per_unit <= 0 || delta == 0)
+        return 0;
+    const int units = (std::abs(delta) + pixels_per_unit - 1) / pixels_per_unit;
+    return delta < 0 ? -units : units;
+}
+
 std::string format_snapshot(const std::vector<UiNode>& nodes, std::size_t omitted)
 {
     std::string out;
@@ -87,6 +136,8 @@ std::string format_snapshot(const std::vector<UiNode>& nodes, std::size_t omitte
             out += " [focused]";
         if (!n.note.empty())
             out += " [" + n.note + "]";
+        if (!n.shown.empty())
+            out += " [" + n.shown + "]";
         if (n.w > 0 && n.h > 0)
             out += " @" + std::to_string(n.x) + "," + std::to_string(n.y) + " " + std::to_string(n.w) + "x" + std::to_string(n.h);
         out += "\n";
