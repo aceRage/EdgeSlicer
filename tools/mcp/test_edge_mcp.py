@@ -174,6 +174,8 @@ class FakeCopy:
                         text, error = 'The project has unsaved changes\n{"code":"unsaved_changes"}', True
                     elif name == "app_quit":
                         text, stop = json.dumps({"quitting": True, "discarded_changes": bool(arguments.get("discard"))}), fake.quits
+                    elif name == "window_screenshot" and arguments.get("target") == "w9":
+                        text, error = 'That element is no window\n{"code":"unsupported"}', True
                     elif name == "window_screenshot":
                         text = json.dumps({"width": 2, "height": 1})
                         blocks = [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(fake.PNG).decode("ascii")}]
@@ -340,6 +342,27 @@ class SessionCalls(unittest.TestCase):
             code, out = command(["call", "--datadir", str(fake.datadir), "window_screenshot"])
             self.assertEqual((code, json.loads(out)["images"]), (0, 1))
             self.assertNotIn("cGljdHVyZQ", out)  # the picture's bytes are never printed
+
+    def test_screenshot_prints_a_refusal_as_call_does(self):
+        with FakeCopy() as fake:
+            target = fake.datadir / "p.png"
+            code, out = command(["screenshot", "--datadir", str(fake.datadir), "--file", str(target), "--target", "w9"])
+            reply = json.loads(out)
+            self.assertEqual((code, reply["refused"], reply["code"]), (edge_mcp.EXIT_REFUSED, True, "unsupported"))
+            self.assertFalse(target.exists())
+            code, out = command(["screenshot", "--datadir", str(fake.datadir), "--file", str(target)])
+            self.assertEqual((code, json.loads(out)["file"], target.read_bytes()), (0, str(target), FakeCopy.PNG))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = command(["screenshot", "--datadir", tmp, "--file", str(Path(tmp) / "p.png")])
+            self.assertEqual((code, json.loads(out)["code"]), (edge_mcp.EXIT_NO_COPY, "no_copy"))
+
+    def test_output_is_utf8_whatever_the_code_page(self):
+        import subprocess
+        script = ("import sys; sys.path.insert(0, %r); import edge_mcp; edge_mcp.utf8_output(); "
+                  "edge_mcp._emit('tree \\u2713 \\u4e2d \\U0001f512')" % os.path.dirname(os.path.abspath(edge_mcp.__file__)))
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        done = subprocess.run([sys.executable, "-B", "-c", script], capture_output=True, env=env)
+        self.assertEqual((done.returncode, done.stdout.decode("utf-8").strip()), (0, "tree ✓ 中 \U0001f512"))
 
     def test_tools_lists_names_and_schemas(self):
         with FakeCopy() as fake:

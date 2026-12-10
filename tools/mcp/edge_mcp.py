@@ -1818,6 +1818,16 @@ def brief_schema(tool):
     return "%s(%s)" % (tool.get("name", "?"), ", ".join(parts))
 
 
+def utf8_output():
+    """What this script prints is UTF-8 whatever the console's code page is: a widget tree holds characters a
+    Windows code page cannot encode, and printing them must not fail."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass  # not a text stream of the interpreter's own (a test's buffer)
+
+
 def _emit(value):
     print(value if isinstance(value, str) else json.dumps(value), flush=True)
 
@@ -2068,6 +2078,7 @@ def main(argv=None):
     s.add_argument("--target", default="main", help="main, canvas, dialog, or a window's ref from window_list")
     s.add_argument("--max-dim", type=int, default=0, help="long edge in pixels, 256 to 2000; default 1280")
     args = parser.parse_args(argv)
+    utf8_output()
     if args.command == "call":
         try:
             return command_call(args)
@@ -2080,12 +2091,17 @@ def main(argv=None):
     if args.command == "ready":
         return command_ready(args)
     if args.command == "screenshot":
-        client = McpClient.from_datadir(args.datadir)
-        client.initialize()
-        info = client.screenshot(args.file, args.target, args.max_dim or None)
+        try:
+            info = connect(args.datadir).screenshot(args.file, args.target, args.max_dim or None)
+        except NoCopy as err:
+            _emit({"refused": False, "code": "no_copy", "error": str(err)})
+            return EXIT_NO_COPY
+        except McpError as err:
+            _emit(_refusal(err))
+            return EXIT_REFUSED
         info.pop("png")
-        print(json.dumps(info))
-        return 0
+        _emit(info)
+        return EXIT_OK
     try:
         check_datadir(args.datadir, args.exe)
     except ValueError as err:
