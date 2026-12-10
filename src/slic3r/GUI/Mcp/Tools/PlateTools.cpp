@@ -158,7 +158,11 @@ void register_plate_tools(CommandCatalog& catalog)
             const json which = args.is_object() && args.contains("plates") ? args["plates"] : json("current");
             if (which.is_string() && which != "all" && which != "current")
                 fail("invalid_argument", "plates is \"all\", \"current\" or a plate index");
-            // A negative index is refused here; one past the last plate is no_such_plate below, where the count is known.
+            // Anything else (a fraction, true, a list) is refused, not taken for the current plate.
+            if (!which.is_string() && !which.is_number_integer())
+                fail("invalid_argument", "plates is \"all\", \"current\" or a plate index");
+            // A negative index is refused here, and one too large to be a plate's (it would not fit the int below); one
+            // past the last plate is no_such_plate further down, where the count is known.
             if (which.is_number_integer() && (which.get<int64_t>() < 0 || which.get<int64_t>() > 100000))
                 fail("no_such_plate", "plates is \"all\", \"current\" or the index of a plate, from 0");
             const bool all     = which.is_string() && which.get<std::string>() == "all";

@@ -1226,6 +1226,9 @@ def check_commands(copy, client, report, out, with_printer=False):
             ("save_empty_project", "project_save", {"name": "empty"}, "empty_project"),
             ("slice_empty", "plate_slice", {}, "plate_empty"),
             ("slice_negative", "plate_slice", {"plates": -1}, "no_such_plate"),
+            ("slice_huge", "plate_slice", {"plates": 4000000000}, "no_such_plate"),
+            ("slice_fraction", "plate_slice", {"plates": 1.5}, "invalid_argument"),
+            ("slice_list", "plate_slice", {"plates": [0]}, "invalid_argument"),
             ("preview_unsliced", "view_set", {"tab": "preview"}, "not_sliced"),
             ("set_print_host", "settings_set", {"scope": "printer", "values": {"print_host": SEND_HOST}}, "refused_key"),
             ("set_host_type", "settings_set", {"scope": "printer", "values": {"host_type": "octoprint"}}, "refused_key"),
@@ -1248,6 +1251,7 @@ def check_commands(copy, client, report, out, with_printer=False):
     # ---- a real printer: a scratch data folder starts on "Default Printer", which cannot slice ----
     printers = client.call("preset_list", {"type": "printer"})
     result["steps"]["printers"] = {"names": [p["name"] for p in printers["presets"]][:20], "selection": printers["selection"]}
+    processes_before = [p["name"] for p in client.call("preset_list", {"type": "process", "limit": 2000})["presets"]]
     system = next((p["name"] for p in printers["presets"] if p["system"] and p["name"] == SEND_MODEL_PRESET), None)
     need("system_printer_listed", system is not None)
     if system:
@@ -1256,6 +1260,21 @@ def check_commands(copy, client, report, out, with_printer=False):
         need("system_printer_selected", picked.get("selection", {}).get("printer") == system)
         time.sleep(3.0)
         client.call("app_wait", {"for": "idle", "timeout_s": 40})
+        # A process the selector offered for the printer before and does not offer for this one is refused, as the
+        # selector would not let it be picked; one it does offer is selected.
+        processes_now = client.call("preset_list", {"type": "process", "limit": 2000})
+        offered = [p["name"] for p in processes_now["presets"]]
+        unfit = next((name for name in processes_before if name not in offered), None)
+        step = {"offered": len(offered), "unfit": unfit}
+        if unfit:
+            passed, detail = refused("preset_select", {"type": "process", "name": unfit, "unsaved": "discard"}, "incompatible")
+            step["refusal"] = dict(detail, passed=passed)
+            need("unfit_process_refused", passed)
+            need("unfit_process_not_selected", client.call("preset_list", {"type": "process", "limit": 1})["selection"].get("process") ==
+                 processes_now["selection"].get("process"))
+        else:
+            step["note"] = "every process offered before fits this printer too: nothing to refuse"
+        result["steps"]["process_incompatible"] = step
 
     # ---- import, list, select ---------------------------------------------------------------------
     imported = _job(client, "project_import", {"path": str(benchy)}, seen=met)
