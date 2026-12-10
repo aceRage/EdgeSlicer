@@ -7,19 +7,26 @@
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
-// <datadir>/mcp, created owner-only (0700) on POSIX.
+// <datadir>/mcp, created if missing and made private to the user this process runs as: mode 0700 on POSIX; on
+// Windows an access list with that user alone, inherited by what is inside and inheriting nothing from above. The
+// data folder is wherever --datadir points, so nothing above it can be relied on for that.
 boost::filesystem::path mcp_dir(const boost::filesystem::path& datadir);
+// Why <datadir>/mcp could not be made private, or "" when it is: a drive without access lists gives an error.
+std::string mcp_dir_private_error(const boost::filesystem::path& datadir);
+// Makes the folder `dir` private as mcp_dir() describes. False with `err` set when the system refuses.
+bool restrict_to_owner(const boost::filesystem::path& dir, std::string& err);
 
 // The install's bearer token from <datadir>/mcp/token, created on first use as 64 hex characters in
-// an owner-only file. Kept out of AppConfig, whose atomic writes and backups use default
+// an owner-only file (0600 on POSIX; on Windows through the folder's access list, see mcp_dir()). Kept out of AppConfig, whose atomic writes and backups use default
 // permissions. Empty with `err` set when the file cannot be read or created.
 std::string load_or_create_token(const boost::filesystem::path& datadir, std::string& err);
 
 // Replaces the token file with a fresh token and returns it.
 std::string regenerate_token(const boost::filesystem::path& datadir, std::string& err);
 
-// Writes `content` to `path` so that it is never readable by others, even briefly: a temporary
-// file created owner-only and exclusively, then renamed over the target.
+// Writes `content` to `path` through a temporary file renamed over the target. On POSIX the file is created
+// owner-only and exclusively, so it is never readable by others, even briefly. On Windows it has the access list
+// its folder gives it: private inside mcp_dir(), not elsewhere.
 bool write_private_file(const boost::filesystem::path& path, const std::string& content, std::string& err);
 
 // <datadir>/mcp/server.json: {url, port, pid, version, token} with the effective token, for the

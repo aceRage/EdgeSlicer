@@ -215,6 +215,45 @@ TEST_CASE("one edit distance serves every did-you-mean", "[Mcp]")
     CHECK(edit_distance("a", "a") == 0);
 }
 
+TEST_CASE("a body nested deeper than the limit is refused before it is parsed", "[Mcp]")
+{
+    using Slic3r::GUI::Mcp::json_nesting_exceeds;
+    using Slic3r::GUI::Mcp::kMaxJsonNesting;
+    CHECK_FALSE(json_nesting_exceeds("", 4));
+    CHECK_FALSE(json_nesting_exceeds("[[[[1]]]]", 4));
+    CHECK(json_nesting_exceeds("[[[[[1]]]]]", 4));
+    CHECK(json_nesting_exceeds("{\"a\":{\"b\":[{\"c\":[1]}]}}", 4));
+    // Brackets inside a string are text, and an escaped quote does not end the string.
+    CHECK_FALSE(json_nesting_exceeds("[\"[[[[[[[[\"]", 2));
+    CHECK_FALSE(json_nesting_exceeds("[\"a\\\"[[[[[[\"]", 2));
+    CHECK_FALSE(json_nesting_exceeds("[\"a\\\\\",[1]]", 2));
+    CHECK(json_nesting_exceeds("[\"a\\\\\",[[1]]]", 2));
+    // Siblings do not add up.
+    CHECK_FALSE(json_nesting_exceeds("[[1],[2],[3],[4],[5]]", 2));
+
+    Fixture f;
+    // An ordinary call is far inside the limit.
+    const json ordinary = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "ping"}, {"params", {{"a", {{"b", json::array({1, 2})}}}}}};
+    CHECK(f.post(ordinary).status == 200);
+
+    // A megabyte of brackets: refused as it is, never parsed, copied or written back.
+    const std::string deep = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\",\"arguments\":{\"x\":" +
+                             std::string(500000, '[') + std::string(500000, ']') + "}}}";
+    PostReply r = f.protocol.handle_post(PostRequest{deep, {}, {}, {}});
+    CHECK(r.status == 400);
+    CHECK(body(r)["error"]["code"] == -32600);
+    CHECK(body(r)["error"]["message"].get<std::string>().find("deep") != std::string::npos);
+
+    // At the limit it passes the check; one deeper does not.
+    auto nested = [](std::size_t levels) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{\"x\":" + std::string(levels - 2, '[') + std::string(levels - 2, ']') + "}}";
+    };
+    const PostReply at_limit = f.protocol.handle_post(PostRequest{nested(kMaxJsonNesting), {}, {}, {}});
+    CHECK(at_limit.status == 200);
+    CHECK(body(at_limit).contains("result"));
+    CHECK(f.protocol.handle_post(PostRequest{nested(kMaxJsonNesting + 1), {}, {}, {}}).status == 400);
+}
+
 TEST_CASE("malformed messages are rejected", "[Mcp]")
 {
     Fixture f;

@@ -5,6 +5,7 @@
 #include <wx/modalhook.h>
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,11 @@ public:
     bool          any_open() const { return !m_stack.empty(); }
     // [{id, title, class, shown, native, buttons}], outermost first.
     nlohmann::json snapshot() const;
+    // The last snapshot() taken as a dialog opened or closed, or as the guards read the stack. Any thread: it is what
+    // there is to report while a dialog the system draws holds the UI thread and no call can run there.
+    nlohmann::json published() const;
+    // Takes snapshot() for published(). UI thread only.
+    void publish();
     // How many dialogs opened since the tracker was made.
     std::uint64_t opened() const { return m_next - 1; }
     // How many file and folder pickers were cancelled as they opened.
@@ -61,6 +67,8 @@ private:
     std::vector<Entry> m_stack;
     std::uint64_t      m_next = 1;
     std::uint64_t      m_pickers_refused = 0;
+    mutable std::mutex m_published_mutex;
+    nlohmann::json     m_published = nlohmann::json::array();
 };
 
 // True for dialogs the system draws (wxMessageDialog, file, folder, colour and font pickers): they have no wx
@@ -70,7 +78,12 @@ bool is_native_dialog(wxDialog* dialog);
 bool is_picker(wxDialog* dialog);
 // The standard id a button name stands for (yes, no, ok, cancel, close, apply, save) or a numeric id, or wxID_NONE.
 int standard_dialog_button(const std::string& button);
-// The shown buttons of a wx dialog: [{id, label, enabled}]. Empty for a dialog the system draws. UI thread only.
+// The buttons of a message box the system draws (wxMessageBox, wxMessageDialog), from its style: [{id, label,
+// enabled}] with the ids wxID_YES, wxID_NO, wxID_OK, wxID_CANCEL. Empty for any other dialog, and on a platform
+// where no call can press them (macOS, where an open alert runs none of wx's events; Linux is not ported).
+nlohmann::json message_box_buttons(wxDialog* dialog);
+// The shown buttons of a wx dialog, or those of a system message box: [{id, label, enabled}]. Empty for any other
+// dialog the system draws. UI thread only.
 nlohmann::json dialog_buttons(wxDialog* dialog);
 // The id a button name, label (mnemonic and case aside) or numeric id stands for among the dialog's shown
 // buttons, or wxID_NONE. UI thread only.
@@ -86,6 +99,8 @@ enum class DialogPress
     Disabled, // the button is shown but disabled: nothing happened
     Missing,  // no shown button has the id: nothing happened
 };
+// A system message box is pressed by a message queued to its own window, which is this process's: that is how its
+// own buttons tell it of a click. Nothing is sent to the desktop.
 // Presses the button with `id` in `dialog` by handing its click event to its own handler, in this process: no
 // pointer moves and no key is sent. Without such a button, cancel and close end a modal dialog as its close box
 // does. A disabled button is not pressed: the dialog disabled it on purpose. UI thread only.

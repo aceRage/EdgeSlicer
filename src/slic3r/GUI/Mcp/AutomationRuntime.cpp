@@ -105,10 +105,13 @@ GuardState AutomationRuntime::guards_on_ui() const
         g.top_dialog        = m_modals->serial(top);
         // Edge: the refusal and the blocked_by_dialog reply name the open dialogs. This runs on the UI
         // thread, where the tracker may be read, so the description is taken here.
-        if (top != nullptr)
+        if (top != nullptr) {
             g.dialogs = m_modals->snapshot();
-        // EndModal() hides a wx dialog at once.
-        g.top_closing = top != nullptr && !top->IsShown();
+            m_modals->publish(); // a dialog's buttons are not there yet when it is entered
+        }
+        // EndModal() hides a wx dialog at once. A dialog the system draws is never "shown" as wx sees it (it has no
+        // wx window), so for one of those this says nothing: it is open for as long as it is on the stack.
+        g.top_closing = top != nullptr && !top->IsShown() && !is_native_dialog(top);
     }
     return g;
 }
@@ -123,8 +126,10 @@ bool AutomationRuntime::start(std::string& err)
         m_dispatcher = std::make_unique<GateDispatcher>();
         m_modals     = std::make_unique<ModalTracker>();
         m_inspector  = std::make_unique<UiInspector>(*m_modals, [this] { return m_generation.load(); });
-        // The dialogs are read on the UI thread only (ModalTracker), so the invoker gets no reader for other threads.
-        m_invoker    = std::make_unique<UiInvoker>(*m_dispatcher, [this] { return guards_on_ui(); }, [this] { return m_generation.load(); });
+        // The reader for other threads gives the tracker's published snapshot: what there is to report while a dialog
+        // the system draws holds the UI thread.
+        m_invoker    = std::make_unique<UiInvoker>(*m_dispatcher, [this] { return guards_on_ui(); }, [this] { return m_generation.load(); },
+                                                   [this] { return m_modals ? m_modals->published() : nlohmann::json::array(); });
         m_core       = std::make_unique<McpCore>(m_catalog, *m_invoker, m_jobs, nullptr, CoreTiming{}, ui_job_worker_hooks());
         // A command reaches the runtime through its call's context (ToolContext::runtime()).
         m_core->set_runtime(this);
