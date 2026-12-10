@@ -32,6 +32,7 @@
 // (GET /printer/gcode/help) lists every command the script uses (u1_filament_macros_available).
 
 #include <nlohmann/json.hpp>
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <cctype>
 #include <cstdio>
@@ -172,7 +173,7 @@ inline std::string tray_now_of(const std::string& ams_id, const std::string& slo
 inline bool is_flexible(const std::string& type)
 {
     std::string t;
-    for (char c : type) t += (char) std::toupper((unsigned char) c);
+    for (char c : type) t += (char) Slic3r::ascii_toupper((unsigned char) c);
     return t.find("TPU") != std::string::npos || t.find("TPE") != std::string::npos || t.find("FLEX") != std::string::npos;
 }
 
@@ -182,7 +183,7 @@ inline bool is_flexible(const std::string& type)
 inline int u1_unload_temp(const std::string& type)
 {
     std::string t;
-    for (char c : type) t += (char) std::toupper((unsigned char) c);
+    for (char c : type) t += (char) Slic3r::ascii_toupper((unsigned char) c);
     if (t.find("PETG") != std::string::npos) return 250;
     if (t.find("ABS") != std::string::npos || t.find("ASA") != std::string::npos) return 260;
     if (t.find("PC") != std::string::npos || t.find("PA") != std::string::npos) return 270;
@@ -223,7 +224,7 @@ inline bool u1_filament_macros_available(const nlohmann::json& help)
         bool found = false;
         for (auto it = r->begin(); it != r->end() && !found; ++it) {
             std::string k;
-            for (char c : it.key()) k += (char) std::toupper((unsigned char) c);
+            for (char c : it.key()) k += (char) Slic3r::ascii_toupper((unsigned char) c);
             found = k == name;
         }
         if (!found) return false;

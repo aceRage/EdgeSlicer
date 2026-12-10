@@ -61,15 +61,26 @@ unsigned int resolve_mixed_with_layer_heights(const MixedFilamentManager *mixed_
     // nominal tool change follows the passes. Only without a prime tower: with one, the tower's tool-change plan
     // and the G-code's nominal sequence must keep the ordinary resolve (as Subdivide does), or the planned and
     // the requested tool changes no longer match (seen on the X1C tower).
-    if (current_object != nullptr && !current_object->local_z_intervals().empty() &&
-        current_object->print() != nullptr && !current_object->print()->has_wipe_tower()) {
+    // With a tower, a layer whose Ratio passes all use ONE filament (a whole-layer pass) has no pass order to
+    // disagree with the tower's plan, so it is filed under that filament too; otherwise the cadence resolve below
+    // adds a second filament that prints nothing but the tower (one extra tool change on every layer).
+    if (current_object != nullptr && !current_object->local_z_intervals().empty() && current_object->print() != nullptr) {
         const int mixed_idx = mixed_mgr->mixed_index_from_filament_id(filament_id_1based, num_physical);
-        if (mixed_idx >= 0)
-            if (const unsigned int ratio_last = local_z_ratio_last_extruder(current_object->local_z_intervals(),
-                                                                            current_object->local_z_sublayer_plan(), size_t(mixed_idx),
-                                                                            double(layer_print_z));
-                ratio_last != 0)
-                return ratio_last;
+        if (mixed_idx >= 0) {
+            const bool         tower = current_object->print()->has_wipe_tower();
+            unsigned int ratio_tool =
+                tower ? local_z_ratio_single_extruder(current_object->local_z_intervals(), current_object->local_z_sublayer_plan(),
+                                                      size_t(mixed_idx), double(layer_print_z))
+                      : local_z_ratio_last_extruder(current_object->local_z_intervals(), current_object->local_z_sublayer_plan(),
+                                                    size_t(mixed_idx), double(layer_print_z));
+            // A multi-colour gradient's cadence fallback only knows its first two colours (component_a/b), which
+            // may print nothing on this layer (orange -> yellow higher up); file the layer under a filament it uses.
+            if (ratio_tool == 0 && mixed_row != nullptr && mixed_row->has_gradient_stops())
+                ratio_tool = local_z_ratio_last_extruder(current_object->local_z_intervals(), current_object->local_z_sublayer_plan(),
+                                                         size_t(mixed_idx), double(layer_print_z));
+            if (ratio_tool != 0)
+                return ratio_tool;
+        }
     }
 
     // Z gradient on whole layers (an object with no sub-layer plan): A's share ramps over the object's height.
@@ -3144,6 +3155,29 @@ unsigned int ToolOrdering::resolve_mixed(unsigned int filament_id_1based,
                                             m_mixed_layer_height_b,
                                             m_mixed_base_layer_height,
                                             current_object);
+}
+
+unsigned int resolve_mixed_for_print_object(const PrintObject &object, unsigned int filament_id_1based,
+                                            int layer_index, float print_z, float height)
+{
+    const Print *print = object.print();
+    if (print == nullptr)
+        return filament_id_1based;
+    // The same settings a ToolOrdering built from the whole print reads (update_mixed_layer_height_settings
+    // with m_print_full_config set and no m_print_object_ptr).
+    const DynamicPrintConfig &full = print->full_print_config();
+    float height_a = 0.f, height_b = 0.f;
+    if (full.has("mixed_color_layer_height_a") && full.has("mixed_color_layer_height_b")) {
+        height_a = float(full.opt_float("mixed_color_layer_height_a"));
+        height_b = float(full.opt_float("mixed_color_layer_height_b"));
+    } else {
+        height_a = print->config().mixed_color_layer_height_a.value;
+        height_b = print->config().mixed_color_layer_height_b.value;
+    }
+    const float base = std::max<float>(0.01f, full.has("layer_height") ? float(full.opt_float("layer_height")) : 0.2f);
+    return resolve_mixed_with_layer_heights(&print->mixed_filament_manager(), print->config().filament_diameter.size(),
+                                            filament_id_1based, layer_index, print_z, height, height_a, height_b, base,
+                                            &object);
 }
 
 bool ToolOrdering::is_last_extrusion_layer(coordf_t print_z, unsigned int extruder_id) const

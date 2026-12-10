@@ -1,4 +1,5 @@
 #include "PresetManagerModel.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -24,8 +25,8 @@ bool pm_less_name(const std::string &a, const std::string &b)
 {
     const size_t n = std::min(a.size(), b.size());
     for (size_t i = 0; i < n; ++i) {
-        const int ca = std::tolower(static_cast<unsigned char>(a[i]));
-        const int cb = std::tolower(static_cast<unsigned char>(b[i]));
+        const int ca = Slic3r::ascii_tolower(static_cast<unsigned char>(a[i]));
+        const int cb = Slic3r::ascii_tolower(static_cast<unsigned char>(b[i]));
         if (ca != cb)
             return ca < cb;
     }

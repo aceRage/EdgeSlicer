@@ -26,6 +26,8 @@ namespace Slic3r { namespace GUI {
 
 // Forward declarations (only pointers are stored)
 class MixedGradientSelector;
+class MixedGradientCurveEditor;
+class MixedGradientStopsEditor;
 class MixedColorMatchPanel;
 class MatchRangeSlider;
 
@@ -151,6 +153,22 @@ private:
 
     ScalableButton*         m_btn_swap_gradient_dir = nullptr;
     int                     m_gradient_direction   = 0;
+    MixedGradientCurveEditor* m_curve_editor        = nullptr;
+    wxCheckBox*             m_chk_gradient_per_part = nullptr;
+    // Gradient mode: colour stops (one per filament row, bottom to top), their holds and the
+    // transition curves. Two stops save as the legacy single curve, three or more as gradient_stops.
+    MixedGradientStopsEditor* m_stops_editor        = nullptr;
+    wxStaticText*           m_curve_title           = nullptr;
+    MixedGradientStops              m_grad_stops;
+    std::vector<MixedGradientCurve> m_grad_curves;
+    // Filament ids of the rows -> m_grad_stops (adding / dropping stops to match the row count).
+    void sync_gradient_stops_from_rows();
+    // Push m_grad_stops colours, names and the selected transition into the editors.
+    void refresh_gradient_editors();
+    // Load the selected transition's curve into the curve editor.
+    void load_selected_transition();
+    wxColour gradient_stop_colour(size_t stop) const;
+    wxColour gradient_colour_at(float t) const;
 
     double m_tri_wx{1.0/3.0}, m_tri_wy{1.0/3.0}, m_tri_wz{1.0/3.0};
     bool   m_tri_dragging{false};

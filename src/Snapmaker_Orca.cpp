@@ -22,6 +22,7 @@
 #endif /* WIN32 */
 
 #include <cstdio>
+#include "libslic3r/AsciiCtype.hpp"
 #include <string>
 #include <cstring>
 #include <iostream>
@@ -1680,7 +1681,7 @@ int CLI::run(int argc, char **argv)
         }
         const std::string dev_id = parts.size() > 0 ? parts[0] : std::string();
         std::string       code   = parts.size() > 1 ? parts[1] : std::string();
-        for (char& c : code) c = (char) ::toupper((unsigned char) c);
+        for (char& c : code) c = (char) Slic3r::ascii_toupper((unsigned char) c);
         const std::string lang = parts.size() > 2 && !parts[2].empty() ? parts[2] : std::string("en");
         Slic3r::GUI::HMSQuery q;
         wxString text;
