@@ -960,6 +960,27 @@ def check_click(copy, client, report):
             refusals["off_screen_button"] = False
         except McpError as err:
             refusals["off_screen_button"] = "not_shown" in str(err)
+    # A popup a click opens (the tab gear's, where the window has room for the gear) is in window_list, the same
+    # one widget_list lists for the target popup; it is listed, not pictured; a second click closes it.
+    gear, gear_line = _ref_of(client, "button", "Show or hide tabs", "main")
+    if gear is not None and "[off-screen]" not in gear_line:
+        popup = {"gear": gear_line, "click": client.call("widget_click", {"ref": gear})}
+        time.sleep(2)
+        listed = [w for w in client.call("window_list")["windows"] if w.get("kind") == "popup"]
+        lines = [l for l in client.call("widget_list", {"target": "popup"}).get("tree", "").splitlines() if re.match(r"[[]\w+[]] popup", l)]
+        popup.update(windows=listed, popup_lines=lines)
+        try:
+            client.call("window_screenshot", {"target": listed[0]["ref"] if listed else "w0"})
+            popup["screenshot_refused"] = False
+        except McpError as err:
+            popup["screenshot_refused"] = "unsupported" in str(err)
+        gear, _ = _ref_of(client, "button", "Show or hide tabs", "main")
+        client.call("widget_click", {"ref": gear})
+        time.sleep(2)
+        popup["left_open"] = len([w for w in client.call("window_list")["windows"] if w.get("kind") == "popup"])
+        result["popup"] = popup
+        refusals["popup_listed"] = (len(listed) >= 1 and len(listed) == len(lines) and bool(listed[0].get("ref")) and
+                                    listed[0].get("width", 0) > 0 and popup["screenshot_refused"] and popup["left_open"] == 0)
     result["refusals"] = refusals
     result["visible_desktop_before"] = desk_before
     result["visible_desktop_after"] = copy.visible_desktop()
@@ -1577,6 +1598,11 @@ def seed_send_preset(datadir, exe):
         out.write("sync_info = \nuser_id = \nsetting_id = \nbase_id = \nupdated_time = 0\n")
 
 
+# widget_click refuses a button the window has no room for.
+NARROW_WINDOW = ("the main window has no room for Slice plate / Print (widget_list marks them [off-screen]): start the copy "
+                 "with a wider window (window_mainframe in the scratch EdgeSlicer.conf, for example 1700 wide)")
+
+
 def check_sendpath(copy, client, report):
     """Drives a real send path through the UI and shows the block holds. Needs a model given with --arg and the
     preset of --seed-send-preset. Steps, all inside the app: select the test printer (instance API), click Slice
@@ -1603,6 +1629,9 @@ def check_sendpath(copy, client, report):
     if ref is None or "[disabled]" in line:
         result.update(ok=False, why="Slice plate is not clickable: give a model with --arg and use --seed-send-preset", line=line)
         return False
+    if "[off-screen]" in line:
+        result.update(ok=False, why=NARROW_WINDOW, line=line)
+        return False
     steps.append({"click": "Slice plate", "reply": client.call("widget_click", {"ref": ref})})
     deadline = time.monotonic() + 240
     sliced = False
@@ -1613,6 +1642,9 @@ def check_sendpath(copy, client, report):
     ref, line = _ref_of(client, "button", '"Print"')
     if not sliced or ref is None or "[disabled]" in line:
         result.update(ok=False, why="no clickable Print button after slicing", line=line)
+        return False
+    if "[off-screen]" in line:
+        result.update(ok=False, why=NARROW_WINDOW, line=line)
         return False
     refused_before = client.call("app_state")["agent_test_mode"]["refused"]
     steps.append({"click": "Print", "reply": client.call("widget_click", {"ref": ref})})
