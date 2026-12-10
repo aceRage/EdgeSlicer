@@ -1,4 +1,5 @@
 #include "LogExport.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "libslic3r/Zipper.hpp"
 #include "sentry_wrapper/SentryScrub.hpp"
@@ -34,11 +35,11 @@ bool ends_with(const std::string& s, const char* suffix)
 std::string lower(std::string s)
 {
     for (char& c : s)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
+        c = char(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s;
 }
 
-bool is_word_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+bool is_word_char(char c) { return Slic3r::is_ascii_alnum(static_cast<unsigned char>(c)) || c == '_'; }
 
 // Replaces `name` (case-insensitive) where it is not part of a longer word.
 std::string replace_word_ci(const std::string& line, const std::string& name, const std::string& repl)

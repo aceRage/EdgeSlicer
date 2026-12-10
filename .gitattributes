@@ -9,3 +9,4 @@ tests/showcase/*.sh text eol=lf
 *.json.z binary
 # Fixtures compared line by line, trailing spaces included
 tests/data/gcode_sync/*.txt -text
+*.drc binary

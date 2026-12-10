@@ -1,4 +1,5 @@
 #include "PrinterStorage.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "ElegooCanvas.hpp"    // canvas_capable_model: the Centauri Carbon 1
 #include "ElegooSdcpFiles.hpp" // the CC1 backend
@@ -20,7 +21,7 @@ namespace {
 
 std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -121,7 +122,7 @@ std::string url_encode_segment(const std::string& s)
     std::string        out;
     out.reserve(s.size() * 3);
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
             out += (char) c;
         } else {
             out += '%';
@@ -299,9 +300,9 @@ std::string encode_path(const std::string& path)
 std::string base_url_of(const std::string& address)
 {
     std::string a = address;
-    while (!a.empty() && std::isspace((unsigned char) a.back()))
+    while (!a.empty() && Slic3r::is_ascii_space((unsigned char) a.back()))
         a.pop_back();
-    while (!a.empty() && std::isspace((unsigned char) a.front()))
+    while (!a.empty() && Slic3r::is_ascii_space((unsigned char) a.front()))
         a.erase(a.begin());
     if (a.empty())
         return {};

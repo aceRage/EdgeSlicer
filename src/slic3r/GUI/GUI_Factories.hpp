@@ -189,6 +189,7 @@ private:
     wxMenuItem* append_menu_item_fix_through_netfabb(wxMenu* menu);
     //wxMenuItem* append_menu_item_simplify(wxMenu* menu);
     void        append_menu_item_export_stl(wxMenu* menu, bool is_mulity_menu = false);
+    void        append_menu_item_export_drc(wxMenu* menu, bool is_mulity_menu = false);
     // Ultra: "Export part as STL" for a single selected ModelVolume (part, modifier,
     // negative volume or support blocker/enforcer - they are all meshes).
     void        append_menu_item_export_stl_part(wxMenu* menu);

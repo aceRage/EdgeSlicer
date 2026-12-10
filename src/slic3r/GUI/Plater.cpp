@@ -96,6 +96,7 @@
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Format/STL.hpp"
+#include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/Format/DXF.hpp"
 #include "libslic3r/Format/STEP.hpp"
 #include "libslic3r/Format/STEPExport.hpp"
@@ -562,15 +563,37 @@ static bool model_object_is_on_plate(PartPlate* plate, size_t obj_idx, const Mod
     return false;
 }
 
+// Mixed filaments in "Filament for Features" (phase 1): a wall key may name a mixed row (an id above the physical
+// filaments); the plate then prints that row's physical components.
+static void insert_wall_filament_slots(int value, int num_filaments, std::set<int>& used_slots_0_based)
+{
+    if (value >= 1 && value <= num_filaments) {
+        used_slots_0_based.insert(value - 1);
+        return;
+    }
+    const PresetBundle* pb = wxGetApp().preset_bundle;
+    if (value <= num_filaments || pb == nullptr || num_filaments <= 0)
+        return;
+    std::vector<int> ids{ value };
+    pb->mixed_filaments.expand_virtual_extruder_ids(ids, size_t(num_filaments));
+    for (int id : ids)
+        if (id >= 1 && id <= num_filaments)
+            used_slots_0_based.insert(id - 1);
+}
+
 static void collect_filament_slots_from_config(
     const DynamicPrintConfig& config,
     int num_filaments, std::set<int>& used_slots_0_based)
 {
+    // Walls (a mixed row expands to its physical components; outer wall 0 = follow the walls).
+    for (const char* key : { "wall_filament", "outer_wall_filament" })
+        if (const ConfigOptionInt* option = config.option<ConfigOptionInt>(key); option != nullptr)
+            insert_wall_filament_slots(option->value, num_filaments, used_slots_0_based);
+
     // Support/feature filaments
     static const std::vector<const char*> feature_keys = {
         "support_filament",
         "support_interface_filament",
-        "wall_filament",
         "sparse_infill_filament",
         "solid_infill_filament",
         "top_surface_filament",
@@ -607,9 +630,13 @@ static void collect_filament_slots_from_model_config(
 
     collect_support_filament_slots_from_model_config(config, num_filaments, support_keys, used_slots_0_based);
 
+    // Walls (a mixed row expands to its physical components; outer wall 0 = follow the walls).
+    for (const char* key : { "wall_filament", "outer_wall_filament" })
+        if (config.has(key))
+            insert_wall_filament_slots(config.opt_int(key), num_filaments, used_slots_0_based);
+
     // Feature filaments (support_* keys go through collect_support_filament_slots_from_model_config)
     static const std::vector<const char*> feature_keys = {
-        "wall_filament",
         "sparse_infill_filament",
         "solid_infill_filament",
         "top_surface_filament",
@@ -760,7 +787,10 @@ static void collect_used_filament_slots_on_plate(
         }
 
         if (uses_default_extruder) {
-            static const std::vector<const char*> default_keys = {"wall_filament", "sparse_infill_filament", "solid_infill_filament",
+            for (const char* key : { "wall_filament", "outer_wall_filament" })
+                if (const ConfigOptionInt* option = full_cfg.option<ConfigOptionInt>(key); option != nullptr)
+                    insert_wall_filament_slots(option->value, num_filaments, used_slots_0_based);
+            static const std::vector<const char*> default_keys = {"sparse_infill_filament", "solid_infill_filament",
                                                                        "top_surface_filament", "bottom_surface_filament", "ironing_filament"};
             for (const char* key : default_keys) {
                 const int slot = filament_feature_slot_from_config(full_cfg, key, num_filaments);
@@ -1761,14 +1791,77 @@ std::vector<int> get_min_flush_volumes(const DynamicPrintConfig& full_config)
 
 // Sidebar / public
 
+// Mixed filaments in "Filament for Features" (phase 1): the process may name a mixed row (an id above the physical
+// filaments) on the walls. Plater::priv::config is only a working copy, so when filaments or mixed rows are deleted the
+// edited process preset follows the same remap as the objects: a surviving row keeps its new id, a row that is gone
+// falls back to filament 1 (Walls) or Default (Outer wall). Physical ids are left as they were. `id_remap` empty: the
+// naive one-step shift of a single deleted filament `deleted_0based`. Returns whether the preset changed (the caller
+// reloads the Process tab).
+static bool remap_print_preset_mixed_wall_filaments(DynamicPrintConfig &config, const std::vector<unsigned int> &id_remap,
+                                                    size_t old_num_physical, size_t total_after, size_t deleted_0based)
+{
+    bool changed = false;
+    for (const char *key : { "wall_filament", "outer_wall_filament" }) {
+        auto *opt = config.option<ConfigOptionInt>(key);
+        if (opt == nullptr || opt->value <= int(old_num_physical))
+            continue;
+        const int fallback = std::string(key) == "wall_filament" ? 1 : 0;
+        int       value    = opt->value;
+        if (!id_remap.empty()) {
+            const unsigned int mapped = remap_filament_config_id(opt->value, id_remap, total_after);
+            value                     = mapped != 0 ? int(mapped) : fallback;
+        } else if (opt->value == int(deleted_0based + 1)) {
+            value = fallback;
+        } else if (opt->value > int(deleted_0based)) {
+            value = opt->value - 1;
+        }
+        if (value != opt->value) {
+            opt->value = value;
+            changed    = true;
+        }
+    }
+    return changed;
+}
+
+static void reload_print_tab_after_wall_remap()
+{
+    if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+        tab->reload_config();
+        tab->update_dirty();
+    }
+}
+
+// The label of a mixed row in a "Filament for Features" list: "Mixed 5: F1 + F2 (50/50)",
+// "Gradient 5: F1 > F2", "Gradient 5: F1 > F2 > F3" (colour stops), "Pattern 5: F1 + F2".
+static wxString mixed_feature_filament_label(const MixedFilament &mf, unsigned int virtual_id)
+{
+    if (mf.has_gradient_stops()) {
+        wxString label = wxString::Format(_L("Gradient %u:"), virtual_id);
+        for (size_t i = 0; i < mf.gradient_stops.size(); ++i)
+            label << (i == 0 ? " F" : " > F") << mf.gradient_stops[i].filament;
+        return label;
+    }
+    if (mf.gradient_enabled && mf.component_a != mf.component_b)
+        return wxString::Format(_L("Gradient %u: F%u > F%u"), virtual_id, mf.component_a, mf.component_b);
+    if (!MixedFilamentManager::normalize_manual_pattern(mf.manual_pattern).empty())
+        return wxString::Format(_L("Pattern %u: F%u + F%u"), virtual_id, mf.component_a, mf.component_b);
+    const int b = std::clamp(mf.mix_b_percent, 0, 100);
+    return wxString::Format(_L("Mixed %u: F%u + F%u (%d/%d)"), virtual_id, mf.component_a, mf.component_b, 100 - b, b);
+}
+
 struct DynamicFilamentList : DynamicList
 {
     std::vector<std::pair<wxString, wxBitmap *>> items;
+    // The 1-based filament id of each entry of `items` (physical filaments, then mixed rows when with_mixed).
+    std::vector<int> values;
     // The label of entry 0 (value 0); nullptr: "Default". Untranslated, marked with L() where it is given.
     const char *default_label = nullptr;
+    // Mixed filaments in "Filament for Features" (phase 1: Walls / Outer wall): the list also offers the mixed
+    // rows that can print a feature on whole layers (mixed_row_is_wall_feature_filament), with their virtual ids.
+    bool with_mixed = false;
 
     DynamicFilamentList() = default;
-    explicit DynamicFilamentList(const char *default_label) : default_label(default_label) {}
+    explicit DynamicFilamentList(const char *default_label, bool with_mixed = false) : default_label(default_label), with_mixed(with_mixed) {}
 
     void apply_on(Choice *c) override
     {
@@ -1787,19 +1880,21 @@ struct DynamicFilamentList : DynamicList
     wxString get_value(int index) override
     {
         wxString str;
-        str << index;
+        str << (index >= 1 && size_t(index) <= values.size() ? values[index - 1] : index);
         return str;
     }
     int index_of(wxString value) override
     {
         long n = 0;
-        return (value.ToLong(&n) && n <= items.size()) ? int(n) : -1;
+        if (!value.ToLong(&n))
+            return -1;
+        if (n == 0)
+            return 0;
+        const auto it = std::find(values.begin(), values.end(), int(n));
+        return it != values.end() ? int(it - values.begin()) + 1 : -1;
     }
-    void update(bool force = false)
+    void fill_items()
     {
-        items.clear();
-        if (!force && m_choices.empty())
-            return;
         auto icons = get_extruder_color_icons(true);
         auto presets = wxGetApp().preset_bundle->filament_presets;
         for (int i = 0; i < presets.size(); ++i) {
@@ -1808,13 +1903,38 @@ struct DynamicFilamentList : DynamicList
             wxGetApp().preset_bundle->filaments.find_preset(presets[i])->get_filament_type(type);
             str << type;
             items.push_back({str, icons[i]});
+            values.push_back(i + 1);
         }
+        if (!with_mixed)
+            return;
+        const size_t                num_physical = presets.size();
+        const MixedFilamentManager &mgr          = wxGetApp().preset_bundle->mixed_filaments;
+        const auto                 &rows         = mgr.mixed_filaments();
+        for (size_t idx = 0; idx < rows.size(); ++idx) {
+            const unsigned int virtual_id = mgr.filament_id_from_mixed_index(idx, num_physical);
+            // The icons hold the physical filaments, then every enabled mixed row in id order.
+            if (virtual_id == 0 || virtual_id > icons.size() || !mixed_row_is_wall_feature_filament(rows[idx]))
+                continue;
+            items.push_back({mixed_feature_filament_label(rows[idx], virtual_id), icons[virtual_id - 1]});
+            values.push_back(int(virtual_id));
+        }
+    }
+    void update(bool force = false)
+    {
+        items.clear();
+        values.clear();
+        if (!force && m_choices.empty())
+            return;
+        fill_items();
         DynamicList::update();
     }
 };
 
 struct DynamicFilamentList1Based : DynamicFilamentList
 {
+    DynamicFilamentList1Based() = default;
+    explicit DynamicFilamentList1Based(bool with_mixed) : DynamicFilamentList(nullptr, with_mixed) {}
+
     void apply_on(Choice *c) override
     {
         if (items.empty())
@@ -1831,7 +1951,7 @@ struct DynamicFilamentList1Based : DynamicFilamentList
     wxString get_value(int index) override
     {
         wxString str;
-        str << index+1;
+        str << (index >= 0 && size_t(index) < values.size() ? values[index] : index + 1);
         return str;
     }
     int index_of(wxString value) override
@@ -1839,23 +1959,16 @@ struct DynamicFilamentList1Based : DynamicFilamentList
         long n = 0;
         if(!value.ToLong(&n))
             return -1;
-        --n;
-        return (n >= 0 && n <= items.size()) ? int(n) : -1;
+        const auto it = std::find(values.begin(), values.end(), int(n));
+        return it != values.end() ? int(it - values.begin()) : -1;
     }
     void update(bool force = false)
     {
         items.clear();
+        values.clear();
         if (!force && m_choices.empty())
             return;
-        auto icons = get_extruder_color_icons(true);
-        auto presets = wxGetApp().preset_bundle->filament_presets;
-        for (int i = 0; i < presets.size(); ++i) {
-            wxString str;
-            std::string type;
-            wxGetApp().preset_bundle->filaments.find_preset(presets[i])->get_filament_type(type);
-            str << type;
-            items.push_back({str, icons[i]});
-        }
+        fill_items();
         DynamicList::update();
     }
 
@@ -2388,6 +2501,9 @@ static DynamicFilamentList dynamic_filament_list;
 static DynamicFilamentList1Based dynamic_filament_list_1_based;
 static DynamicFilamentList dynamic_filament_list_same_as_walls(L("Same as walls"));
 static DynamicFilamentList dynamic_filament_list_same_as_ironed(L("Same as the ironed surface"));
+// Mixed filaments in "Filament for Features" (phase 1): the Walls and Outer wall lists also offer mixed rows.
+static DynamicFilamentList1Based dynamic_filament_list_walls(true);
+static DynamicFilamentList dynamic_filament_list_outer_wall(nullptr, true);
 
 static wxString nozzle_type_key_to_label(const std::string& key)
 {
@@ -2503,8 +2619,9 @@ Sidebar::Sidebar(Plater *parent)
     Slic3r::StartupPhase profile("Sidebar ctor");
     Choice::register_dynamic_list("support_filament", &dynamic_filament_list);
     Choice::register_dynamic_list("support_interface_filament", &dynamic_filament_list);
-    Choice::register_dynamic_list("wall_filament", &dynamic_filament_list_1_based);
-    Choice::register_dynamic_list("outer_wall_filament", &dynamic_filament_list);
+    // Mixed filaments in "Filament for Features" (phase 1): the walls may print with a mixed row.
+    Choice::register_dynamic_list("wall_filament", &dynamic_filament_list_walls);
+    Choice::register_dynamic_list("outer_wall_filament", &dynamic_filament_list_outer_wall);
     Choice::register_dynamic_list("sparse_infill_filament", &dynamic_filament_list_1_based);
     Choice::register_dynamic_list("solid_infill_filament", &dynamic_filament_list_1_based);
     // EdgeSlicer surface filaments: index 0 is "Same as walls" (value 0 = follow the outer wall).
@@ -8596,6 +8713,10 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
             mfs.back().gradient_enabled            = r.gradient_enabled;
             mfs.back().gradient_start              = r.gradient_start;
             mfs.back().gradient_end                = r.gradient_end;
+            mfs.back().gradient_curve              = r.gradient_curve;
+            mfs.back().gradient_per_part           = r.gradient_per_part;
+            mfs.back().gradient_stops              = r.gradient_stops;
+            mfs.back().gradient_stop_curves        = r.gradient_stop_curves;
             mfs.back().display_color             = r.display_color;
             mfs.back().ui_mode                       = r.ui_mode;
             mfs.back().sublayer_method               = r.sublayer_method;
@@ -8637,6 +8758,10 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
 
 void Sidebar::update_color_mix_panel()
 {
+    // The Walls / Outer wall lists of "Filament for Features" offer the mixed rows: follow every row edit.
+    dynamic_filament_list_walls.update();
+    dynamic_filament_list_outer_wall.update();
+
     if (!p->m_panel_color_mix_content) return;
 
     auto* co = wxGetApp().preset_bundle
@@ -8895,6 +9020,10 @@ void Sidebar::update_color_mix_panel()
             mfs2[i].gradient_enabled           = r.gradient_enabled;
             mfs2[i].gradient_start             = r.gradient_start;
             mfs2[i].gradient_end               = r.gradient_end;
+            mfs2[i].gradient_curve              = r.gradient_curve;
+            mfs2[i].gradient_per_part           = r.gradient_per_part;
+            mfs2[i].gradient_stops              = r.gradient_stops;
+            mfs2[i].gradient_stop_curves        = r.gradient_stop_curves;
             mfs2[i].display_color               = r.display_color;
             mfs2[i].ui_mode                       = r.ui_mode;
             mfs2[i].sublayer_method               = r.sublayer_method;
@@ -8946,6 +9075,10 @@ void Sidebar::update_color_mix_panel()
                 mfs2[i].gradient_enabled           = r.gradient_enabled;
                 mfs2[i].gradient_start             = r.gradient_start;
                 mfs2[i].gradient_end               = r.gradient_end;
+                mfs2[i].gradient_curve              = r.gradient_curve;
+                mfs2[i].gradient_per_part           = r.gradient_per_part;
+                mfs2[i].gradient_stops              = r.gradient_stops;
+                mfs2[i].gradient_stop_curves        = r.gradient_stop_curves;
                 mfs2[i].ui_mode                       = r.ui_mode;
                 mfs2[i].sublayer_method               = r.sublayer_method;
                 mfs2[i].sublayer_bs_order             = r.sublayer_bs_order;
@@ -11076,6 +11209,9 @@ void Sidebar::cleanup_unused_filaments_after_batch_match(const BatchMatchResult 
         // or alias a stale T2 mixed ID.
         if (DynamicPrintConfig *cfg = const_cast<DynamicPrintConfig *>(wxGetApp().plater()->config()))
             remap_dynamic_config_feature_filament_ids(*cfg, mixed_deletion_remap, t3_total);
+        if (remap_print_preset_mixed_wall_filaments(pb->prints.get_edited_preset().config, mixed_deletion_remap,
+                                                    pb->filament_presets.size(), t3_total, 0))
+            reload_print_tab_after_wall_remap();
         for (ModelObject *mo : wxGetApp().model().objects) {
             remap_model_config_filament_ids(mo->config, mixed_deletion_remap, t3_total);
             for (ModelVolume *mv : mo->volumes)
@@ -12050,6 +12186,8 @@ void Sidebar::update_dynamic_filament_list()
     dynamic_filament_list_1_based.update();
     dynamic_filament_list_same_as_walls.update();
     dynamic_filament_list_same_as_ironed.update();
+    dynamic_filament_list_walls.update();
+    dynamic_filament_list_outer_wall.update();
 }
 
 void Sidebar::sync_nozzle_flow_combos()
@@ -14862,6 +15000,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                                       boost::algorithm::iends_with(path.string(), ".obj") ||
                                                       boost::algorithm::iends_with(path.string(), ".glb") ||
                                                       boost::algorithm::iends_with(path.string(), ".gltf") ||
+                                                      boost::algorithm::iends_with(path.string(), ".drc") ||
                                                       boost::algorithm::iends_with(path.string(), ".fbx");
         hasRawGeometryImport = hasRawGeometryImport || shouldInitializeAssemblyPosition;
 
@@ -16277,7 +16416,7 @@ fs::path Plater::priv::get_export_file_path(GUI::FileType file_type)
     if (file_type == FT_3MF)
         // for 3mf take the path from the project filename, if any
         output_file = into_path(get_project_filename(".3mf"));
-    else if (file_type == FT_STL) {
+    else if (file_type == FT_STL || file_type == FT_DRC) {
         if (obj_idx > 0 && obj_idx < this->model.objects.size() && selection.is_single_full_object()) {
             output_file = this->model.objects[obj_idx]->get_export_filename();
         }
@@ -16318,6 +16457,7 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type)
     wxString wildcard;
     switch (file_type) {
         case FT_STL:
+        case FT_DRC:
         case FT_AMF:
         case FT_3MF:
         case FT_GCODE:
@@ -16337,6 +16477,12 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type)
         {
             output_file.replace_extension("stl");
             dlg_title = _L("Export STL file:");
+            break;
+        }
+        case FT_DRC:
+        {
+            output_file.replace_extension("drc");
+            dlg_title = _L("Export Draco file:");
             break;
         }
         case FT_AMF:
@@ -23364,7 +23510,7 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
     auto cur_plate = get_partplate_list().get_plate(0);
 
     // add "handle" cube
-    sidebar().obj_list()->load_generic_subobject("Cube", ModelVolumeType::INVALID);
+    sidebar().obj_list()->load_generic_subobject("Cube", ModelVolumeType::INVALID, false);
     auto *cube = model().objects[0];
 
     CalibPressureAdvancePattern pa_pattern(
@@ -25553,7 +25699,7 @@ static bool ask_import_project_mode(const std::string &label, custom_models::Pro
 
 bool Plater::load_files(const wxArrayString& filenames, bool from_url)
 {
-    const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|glb|gltf)", std::regex::icase);
+    const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|glb|gltf|drc)", std::regex::icase);
     const std::regex pattern_gcode_drop(".*[.](gcode|g)", std::regex::icase);
 
     std::vector<fs::path> normal_paths;
@@ -26953,9 +27099,23 @@ TriangleMesh Plater::combine_mesh_fff(const ModelObject& mo, int instance_id, st
 
 // BBS export with/without boolean, however, stil merge mesh
 #define EXPORT_WITH_BOOLEAN 0
-void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
+void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, FileType file_type)
 {
     if (p->model.objects.empty()) { return; }
+
+    const bool        draco     = file_type == FT_DRC;
+    const std::string extension = draco ? ".drc" : ".stl";
+    // Draco quantization bits from the configuration: 0 is lossless, 8 to 30 is lossy. Anything else is lossless.
+    int drc_bits = DRC_BITS_DEFAULT;
+    if (draco) {
+        try {
+            drc_bits = std::stoi(wxGetApp().app_config->get("drc_bits"));
+        } catch (const std::exception &) {
+            drc_bits = DRC_BITS_DEFAULT;
+        }
+        if (drc_bits < DRC_BITS_MIN || drc_bits > DRC_BITS_MAX)
+            drc_bits = DRC_BITS_DEFAULT;
+    }
 
     wxString path;
     if (multi_stls) {
@@ -26965,7 +27125,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
             path = dlg.GetPath() + "/";
         }
     } else {
-        path = p->get_export_file(FT_STL);
+        path = p->get_export_file(draco ? FT_DRC : FT_STL);
     }
     if (path.empty()) { return; }
     const std::string path_u8 = into_u8(path);
@@ -27120,17 +27280,17 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
     // A file that could not be written (a name the file system refuses, a full disk) used to be
     // reported as nothing at all; collect them and say so once.
     std::vector<std::string> failed_files;
-    auto store = [&failed_files](const std::string &file, TriangleMesh &mesh) {
-        if (!Slic3r::store_stl(file.c_str(), &mesh, true))
+    auto store = [&failed_files, draco, drc_bits](const std::string &file, TriangleMesh &mesh) {
+        if (!(draco ? Slic3r::store_drc(file.c_str(), &mesh, drc_bits) : Slic3r::store_stl(file.c_str(), &mesh, true)))
             failed_files.push_back(file);
     };
-    auto report_failed = [this, &failed_files]() {
+    auto report_failed = [this, &failed_files, draco]() {
         if (failed_files.empty())
             return;
         wxString files;
         for (const std::string &file : failed_files)
             files += "\n" + from_u8(file);
-        show_error(this, _L("The following STL files could not be written:") + files);
+        show_error(this, (draco ? _L("The following DRC files could not be written:") : _L("The following STL files could not be written:")) + files);
     };
 
     TriangleMesh mesh;
@@ -27162,7 +27322,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
                 auto mesh = mesh_to_export(*object, i.second);
                 mesh.translate(-object->origin_translation.cast<float>());
 
-                store(stl_export_file_path(path_u8, object->name), mesh);
+                store(stl_export_file_path(path_u8, object->name, extension), mesh);
             }
             report_failed();
             return;
@@ -27176,7 +27336,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls)
         for (const ModelObject* o : p->model.objects) {
             auto mesh = mesh_to_export(*o, -1);
             mesh.translate(-o->origin_translation.cast<float>());
-            store(stl_export_file_path(path_u8, o->name), mesh);
+            store(stl_export_file_path(path_u8, o->name, extension), mesh);
         }
         report_failed();
         return;
@@ -29200,6 +29360,8 @@ bool Plater::search_string_getter(int idx, const char** label, const char** tool
 
 void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int replace_filament_id)
 {
+    // The physical count before this deletion (Sidebar::on_filaments_delete, below, drops the combo).
+    const size_t old_num_physical = sidebar().combos_filament().size();
     // only update elements in plater
     update_filament_colors_in_full_config();
 
@@ -29285,6 +29447,12 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
             }
         }
     }
+    // A mixed row named on the walls by the process preset itself (not only the working copy above).
+    if (PresetBundle *pb = wxGetApp().preset_bundle;
+        pb != nullptr && remap_print_preset_mixed_wall_filaments(pb->prints.get_edited_preset().config,
+                                                                 should_remap_states ? id_remap : std::vector<unsigned int>(),
+                                                                 old_num_physical, num_filaments, filament_id))
+        reload_print_tab_after_wall_remap();
 
     // update object/volume/support(object and volume) filament id
     if (should_remap_states) {
@@ -30349,7 +30517,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             update_scheduled = true;
         }
         // Orca: update when *_filament changed
-        else if (opt_key == "support_interface_filament" || opt_key == "support_filament" || opt_key == "wall_filament" ||
+        else if (opt_key == "support_interface_filament" || opt_key == "support_filament" || opt_key == "wall_filament" || opt_key == "outer_wall_filament" ||
                  opt_key == "sparse_infill_filament" || opt_key == "solid_infill_filament" ||
                  opt_key == "top_surface_filament" || opt_key == "bottom_surface_filament" || opt_key == "ironing_filament" ||
                  opt_key == "brim_filament_id") {

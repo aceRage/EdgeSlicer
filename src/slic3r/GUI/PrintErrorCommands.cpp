@@ -1,4 +1,5 @@
 #include "PrintErrorCommands.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -306,7 +307,7 @@ std::string normalize_error_code(const std::string& code)
     out.reserve(code.size());
     for (char c : code) {
         if (c == ' ' || c == '-' || c == '_') continue;
-        out.push_back((char) std::toupper((unsigned char) c));
+        out.push_back((char) Slic3r::ascii_toupper((unsigned char) c));
     }
     return out;
 }
@@ -772,21 +773,21 @@ std::string strip_trailing_error_code(const std::string& text, const std::string
     auto normalise = [](const std::string& in) {
         std::string out;
         for (unsigned char ch : in)
-            if (ch != ' ') out.push_back(static_cast<char>(std::toupper(ch)));
+            if (ch != ' ') out.push_back(static_cast<char>(Slic3r::ascii_toupper(ch)));
         return out;
     };
     const std::string want = normalise(code);
     if (want.empty()) return text;
 
     size_t end = text.size();
-    while (end > 0 && std::isspace(static_cast<unsigned char>(text[end - 1]))) --end;
+    while (end > 0 && Slic3r::is_ascii_space(static_cast<unsigned char>(text[end - 1]))) --end;
     if (end == 0 || text[end - 1] != ')') return text;
     const size_t open = text.rfind('(', end - 1);
     if (open == std::string::npos) return text;
     if (normalise(text.substr(open + 1, end - open - 2)) != want) return text;
 
     size_t keep = open;
-    while (keep > 0 && std::isspace(static_cast<unsigned char>(text[keep - 1]))) --keep;
+    while (keep > 0 && Slic3r::is_ascii_space(static_cast<unsigned char>(text[keep - 1]))) --keep;
     return text.substr(0, keep);
 }
 

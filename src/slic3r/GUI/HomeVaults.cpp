@@ -1,4 +1,5 @@
 #include "HomeVaults.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -45,7 +46,7 @@ static constexpr size_t      CACHE_LIMIT       = 64u * 1024 * 1024;
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 

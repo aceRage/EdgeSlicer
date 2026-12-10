@@ -1,4 +1,5 @@
 #include "WinFirewall.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/filesystem.hpp>
@@ -68,8 +69,8 @@ std::string profiles_text(int profiles)
 static std::string trim(const std::string& s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b])) ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1])) --e;
+    while (b < e && Slic3r::is_ascii_space((unsigned char) s[b])) ++b;
+    while (e > b && Slic3r::is_ascii_space((unsigned char) s[e - 1])) --e;
     return s.substr(b, e - b);
 }
 

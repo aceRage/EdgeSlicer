@@ -108,11 +108,16 @@ MixedFilamentBadge::MixedFilamentBadge(wxWindow* parent, wxWindowID id, int virt
             if (fid == 0 || fid > display_context.physical_colors.size()) return wxColour("#26A69A");
             return parse_mixed_color(display_context.physical_colors[fid - 1]);
         };
-        const wxColour ca = get_color(mf.component_a);
-        const wxColour cb = get_color(mf.component_b);
-        const bool a_to_b = mf.gradient_start >= mf.gradient_end;
-        m_gradient_colors.push_back(a_to_b ? ca : cb);
-        m_gradient_colors.push_back(a_to_b ? cb : ca);
+        if (mf.has_gradient_stops()) {
+            for (const MixedGradientStop& s : mf.gradient_stops)
+                m_gradient_colors.push_back(get_color(s.filament));
+        } else {
+            const wxColour ca = get_color(mf.component_a);
+            const wxColour cb = get_color(mf.component_b);
+            const bool a_to_b = mf.gradient_start >= mf.gradient_end;
+            m_gradient_colors.push_back(a_to_b ? ca : cb);
+            m_gradient_colors.push_back(a_to_b ? cb : ca);
+        }
     }
 
     // Font color: for gradient use average luminance of the two endpoint colors
@@ -476,8 +481,13 @@ wxBitmap* create_mixed_filament_menu_bitmap(const MixedFilament&               m
         const bool a_to_b = mf.gradient_start >= mf.gradient_end;
 
         params.mode = ColorBlockParams::Gradient;
-        params.gradient_colors.push_back(a_to_b ? ca : cb);
-        params.gradient_colors.push_back(a_to_b ? cb : ca);
+        if (mf.has_gradient_stops()) {
+            for (const MixedGradientStop& s : mf.gradient_stops)
+                params.gradient_colors.push_back(get_c(s.filament));
+        } else {
+            params.gradient_colors.push_back(a_to_b ? ca : cb);
+            params.gradient_colors.push_back(a_to_b ? cb : ca);
+        }
     } else {
         params.mode = ColorBlockParams::Solid;
         params.solid_color = parse_mixed_color(mf.display_color.empty() ? "#808080" : mf.display_color);

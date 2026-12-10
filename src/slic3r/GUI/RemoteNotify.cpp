@@ -1,6 +1,7 @@
 // Relay notifications (see RemoteNotify.hpp). Hub process only; wx-free, like the rest of the
 // hub server: libcurl through the fork's Http wrapper, nlohmann::json, one worker thread.
 #include "RemoteNotify.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "RemoteEvents.hpp"
 #include "WebPush.hpp"
@@ -85,7 +86,7 @@ static std::string random_id()
 
 static std::string lower_ascii(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -139,7 +140,7 @@ static std::string form_encode(const std::string& s)
     static const char* hex = "0123456789ABCDEF";
     std::string out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char) c;
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char) c;
         else if (c == ' ') out += '+';
         else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
     }

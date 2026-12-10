@@ -582,7 +582,7 @@ TEST_CASE("Airbrush P2: bake job, single-step commit and undo/redo", "[Airbrush]
         commit_bake(vol, next);
         CHECK(airbrush_paint_in_sync(vol));
     }
-    SECTION("paint edited elsewhere stops the job until the user says re-bake")
+    SECTION("paint edited elsewhere is kept by the job; a legacy record stops it until the user says re-bake")
     {
         TriangleSelector sel(vol.mesh());
         sel.deserialize(vol.mmu_segmentation_facets.get_data(), true);
@@ -590,7 +590,18 @@ TEST_CASE("Airbrush P2: bake job, single-step commit and undo/redo", "[Airbrush]
         vol.mmu_segmentation_facets.set(sel);
         REQUIRE_FALSE(airbrush_paint_in_sync(vol));
         const auto edited = vol.mmu_segmentation_facets.get_data();
-        BakeJob j = job_for(vol, *vol.airbrush_field, bp);
+        {
+            const BakeJobResult kept = run_bake_job(job_for(vol, *vol.airbrush_field, bp));
+            REQUIRE(kept.status == BakeJobResult::Status::Ok);
+            TriangleSelector ks(vol.mesh());
+            ks.deserialize(kept.painting, true);
+            CHECK(ks.serialize().used_states[size_t(EnforcerBlockerType::Extruder3)]);
+        }
+        // A record written before touch-ups were tracked cannot tell the edit from the spray.
+        auto legacy = std::make_shared<AirbrushField>(*vol.airbrush_field);
+        legacy->record().baked_known = false;
+        legacy->record().baked       = {};
+        BakeJob j = job_for(vol, *legacy, bp);
         const BakeJobResult refused = run_bake_job(j);
         CHECK(refused.status == BakeJobResult::Status::ForeignEdit);
         commit_bake(vol, refused);   // a refused result commits nothing

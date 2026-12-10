@@ -1,4 +1,5 @@
 #include "HomePluginsLogic.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "HomeTabLogic.hpp"
 
@@ -112,7 +113,7 @@ std::string sanitize_run_message(std::string text)
             return false;
         if (path.front() == '/' || path.front() == '\\')
             return true;
-        return path.size() >= 3 && std::isalpha(static_cast<unsigned char>(path.front())) != 0 && path[1] == ':' &&
+        return path.size() >= 3 && Slic3r::is_ascii_alpha(static_cast<unsigned char>(path.front())) != 0 && path[1] == ':' &&
                (path[2] == '\\' || path[2] == '/');
     };
 

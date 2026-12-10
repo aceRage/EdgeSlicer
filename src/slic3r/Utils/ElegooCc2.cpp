@@ -2,6 +2,7 @@
 // transport. The sockets live in ElegooCc2Net.cpp.
 
 #include "ElegooCc2.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "ElegooStartPrint.hpp"
 
 #include <algorithm>
@@ -165,7 +166,7 @@ std::string describe_upload_failure(const std::string& body, const std::string& 
         return std::string();
     std::string out = error_text(code);
     std::string md5 = str_at(j, "md5");
-    std::transform(md5.begin(), md5.end(), md5.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(md5.begin(), md5.end(), md5.begin(), [](unsigned char c) { return static_cast<char>(Slic3r::ascii_tolower(c)); });
     auto it = j.find("offset");
     const bool has_offset = it != j.end() && (it->is_number_integer() || it->is_number_unsigned());
     if (has_offset || !md5.empty()) {
