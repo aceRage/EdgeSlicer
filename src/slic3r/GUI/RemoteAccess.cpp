@@ -2248,7 +2248,11 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
                 case MachineObject::LVL_Rtsp: lv = "rtsp"; break;
                 case MachineObject::LVL_Local: lv = "local"; break;
                 case MachineObject::LVL_Disable: lv = "off"; break;
-                default: break; // not reported to this window
+                default:
+                    // LVL_None: "none" once the printer has reported to this window (it offers no LAN
+                    // stream), "" while nothing has arrived yet (the hub then keeps what it knew).
+                    if (m->m_push_count > 0) lv = "none";
+                    break;
                 }
                 const RemoteHub::Testing::BambuCameraRow cam =
                     RemoteHub::Testing::bambu_camera_row(m->dev_ip, m->net_reported_ip, lv, m->has_ipcam);
