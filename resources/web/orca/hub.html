@@ -87,6 +87,7 @@ select { background: #222; color: #ddd; border: 1px solid #555; border-radius: 6
       <span class="btn dim" id="newhidden">Open Background Slicer</span>
     </div>
   </div>
+  <div class="card" id="appcams" style="display:none"><h2>Cameras added from the app</h2><div id="appcamsbody"></div></div>
   <div class="card" id="notify"><h2>Notifications</h2>
     <div class="tabs" id="notifytabs"></div>
     <div id="pushbody">Loading…</div>
@@ -932,12 +933,36 @@ select { background: #222; color: #ddd; border: 1px solid #555; border-radius: 6
             body.appendChild(d);
         });
     }
+    // Cameras the app asked the hub for (POST /r/<token>/printers/<id>/camera): memory only, not on
+    // the Stream tab, gone after 12 h without a viewer or when the hub stops. The card shows only
+    // while there are some.
+    function renderAppCams(list) {
+        var card = document.getElementById('appcams'), body = document.getElementById('appcamsbody');
+        card.style.display = list.length ? '' : 'none';
+        body.innerHTML = '';
+        list.forEach(function(c) {
+            var d = el('div', 'inst');
+            d.appendChild(el('div', 't', (c.alias || c.id) + ' (' + (c.kind === 'u1' ? 'Snapmaker U1' : c.kind === 'elegoo' ? 'Elegoo Centauri Carbon' : c.kind) + ')'));
+            d.appendChild(el('div', 'm', 'Goes in about ' + Math.max(1, Math.round((c.expires_in_s || 0) / 3600)) + ' h unless somebody watches it, and when the hub stops. Not on the Stream tab.'));
+            var b = el('span', 'btn dim', 'Remove');
+            b.onclick = function() {
+                fetch('/hub/cameras?id=' + encodeURIComponent(c.id), { method: 'DELETE', headers: hdrs() }).then(refreshAppCams).catch(function() {});
+            };
+            d.appendChild(b);
+            body.appendChild(d);
+        });
+    }
+    function refreshAppCams() {
+        return fetch('/hub/cameras', { headers: hdrs() }).then(function(r) { return r.json(); })
+            .then(function(j) { renderAppCams(j.cameras || []); }).catch(function() {});
+    }
     function refresh() {
         fetch('/hub/info', { headers: hdrs() }).then(function(r) { return r.json(); }).then(function(j) { info = j; renderPhone(); renderRemote(); document.getElementById('status').textContent = 'Hub pid ' + j.pid + ', port ' + j.port + ', version ' + j.version; }).catch(function() {});
         fetch('/hub/instances', { headers: hdrs() }).then(function(r) { return r.json(); }).then(function(j) { renderSlicers(j.instances || []); }).catch(function() {});
         if (!openForm) refreshNotify(); // never while a form is half typed
         refreshPush();
         refreshApp();
+        refreshAppCams();
     }
     document.getElementById('new').onclick = function() { post('/hub/new').then(function() { setTimeout(refresh, 3000); }); };
     document.getElementById('newhidden').onclick = function() { post('/hub/new?hidden=1').then(function() { setTimeout(refresh, 3000); }); };
