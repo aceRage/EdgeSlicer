@@ -1,4 +1,5 @@
 #include "NozzleSync.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -12,7 +13,7 @@ namespace NozzleSync {
 namespace {
 std::string trim(std::string s)
 {
-    const auto not_space = [](unsigned char c) { return !std::isspace(c); };
+    const auto not_space = [](unsigned char c) { return !Slic3r::is_ascii_space(c); };
     s.erase(s.begin(), std::find_if(s.begin(), s.end(), not_space));
     s.erase(std::find_if(s.rbegin(), s.rend(), not_space).base(), s.end());
     return s;

@@ -1,4 +1,5 @@
 #include "VendorConnector.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "HomeTabLogic.hpp"
 
@@ -22,7 +23,7 @@ using json = nlohmann::json;
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -51,7 +52,7 @@ static bool has_control(const std::string& s)
 static bool is_token(const std::string& s)
 {
     return !s.empty() && s.size() <= 64 &&
-           std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_' || c == '.'; });
+           std::all_of(s.begin(), s.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.'; });
 }
 
 static std::string text_of(const json& j, const char* key, size_t max_len = 400)
@@ -167,7 +168,7 @@ std::string url_encode(const std::string& s)
     static const char* hex = "0123456789ABCDEF";
     std::string        out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
             out += char(c);
         else {
             out += '%';
@@ -302,7 +303,7 @@ Spec spec_from_json(const json& j)
         throw std::runtime_error("A connector is a JSON object.");
     Spec s;
     s.id = text_of(j, "id", 64);
-    if (!s.id.empty() && !std::all_of(s.id.begin(), s.id.end(), [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-'; }))
+    if (!s.id.empty() && !std::all_of(s.id.begin(), s.id.end(), [](unsigned char c) { return Slic3r::is_ascii_lower(c) || std::isdigit(c) || c == '-'; }))
         throw std::runtime_error("\"id\" may only have a-z, 0-9 and -.");
     s.name = text_of(j, "name", 80);
     if (s.name.empty())
@@ -408,7 +409,7 @@ Spec spec_from_json(const json& j)
         if (!dl["method"].is_string())
             throw std::runtime_error("The download method must be GET or POST.");
         std::string method = trim(dl["method"].get<std::string>());
-        std::transform(method.begin(), method.end(), method.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+        std::transform(method.begin(), method.end(), method.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
         if (!method.empty() && method != "GET" && method != "POST")
             throw std::runtime_error("The download method must be GET or POST.");
         s.download_method = method.empty() ? std::string("GET") : method;
@@ -521,8 +522,8 @@ std::string make_id(const std::string& name, uint32_t random)
 {
     std::string id;
     for (unsigned char c : name) {
-        if (std::isalnum(c))
-            id += char(std::tolower(c));
+        if (Slic3r::is_ascii_alnum(c))
+            id += char(Slic3r::ascii_tolower(c));
         else if (!id.empty() && id.back() != '-')
             id += '-';
         if (id.size() >= 24)
@@ -1250,7 +1251,7 @@ EndpointResult call_download_endpoint(const Spec& spec, const Secrets& secrets, 
             else if (media.empty() || media == "text/plain") { // no say from the server: look at the first character
                 char first = 0;
                 for (size_t i = 0; i < size && first == 0; ++i)
-                    if (!std::isspace((unsigned char) data[i]))
+                    if (!Slic3r::is_ascii_space((unsigned char) data[i]))
                         first = data[i];
                 st.mode = first == '{' || first == '[' || first == 0 ? AsJson : first == '<' ? AsPage : AsFile;
             } else
@@ -1721,7 +1722,7 @@ bool is_importable_link(const std::string& url, std::string* error)
         host.pop_back();
     if (host.empty() || host.size() > 253)
         return fail("The link has no host name.");
-    if (!std::all_of(host.begin(), host.end(), [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '.'; }))
+    if (!std::all_of(host.begin(), host.end(), [](unsigned char c) { return Slic3r::is_ascii_alnum(c) || c == '-' || c == '.'; }))
         return fail("The host name has characters that are not allowed.");
     std::vector<std::string> labels;
     for (size_t b = 0;;) {

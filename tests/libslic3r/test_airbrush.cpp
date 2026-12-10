@@ -839,9 +839,9 @@ TEST_CASE("Airbrush bake: merges with existing paint and owns only its own", "[A
         sel.set_facet(0, EnforcerBlockerType::Extruder4);
         vol->mmu_segmentation_facets.set(sel);
         CHECK_FALSE(airbrush_paint_in_sync(*vol));
-        // ... and a re-bake waits for the user's answer unless told to overwrite. Overwrite keeps the
-        // edit outside the airbrush's own facets.
-        CHECK_FALSE(airbrush_bake_volume(*vol, bp));
+        // ... and Refuse waits for the user's answer (the default, Keep, bakes and keeps the edit -
+        // test_airbrush_touchups.cpp). Overwrite keeps the edit outside the airbrush's own facets.
+        CHECK_FALSE(airbrush_bake_volume(*vol, bp, {}, nullptr, OnForeignPaintEdit::Refuse));
         REQUIRE(airbrush_bake_volume(*vol, bp, {}, nullptr, OnForeignPaintEdit::Overwrite));
         CHECK(!painted(its, vol->mmu_segmentation_facets.get_data(), 4).its.indices.empty());
         CHECK(airbrush_paint_in_sync(*vol));

@@ -1,4 +1,5 @@
 #include "HomeTabLogic.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -21,7 +22,7 @@ std::string section_or_default(const std::string& section)
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -64,7 +65,7 @@ std::string clean_colour(const std::string& colour)
         const unsigned char c = (unsigned char) colour[i];
         if (!std::isxdigit(c))
             return std::string();
-        out += char(std::toupper(c));
+        out += char(Slic3r::ascii_toupper(c));
     }
     return out;
 }

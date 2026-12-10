@@ -1,4 +1,5 @@
 #include "CreatePresetsDialog.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include <boost/log/trivial.hpp>
 #include <vector>
 #include <set>
@@ -229,8 +230,8 @@ static int natural_compare_nocase(const std::string &a, const std::string &b)
             ib = jb;
             continue;
         }
-        const unsigned char la = (unsigned char) std::tolower(ca);
-        const unsigned char lb = (unsigned char) std::tolower(cb);
+        const unsigned char la = (unsigned char) Slic3r::ascii_tolower(ca);
+        const unsigned char lb = (unsigned char) Slic3r::ascii_tolower(cb);
         if (la != lb) return la < lb ? -1 : 1;
         ++ia;
         ++ib;

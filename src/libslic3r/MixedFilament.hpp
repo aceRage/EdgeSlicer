@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <utility>
 
@@ -16,6 +17,100 @@ namespace Slic3r {
 class PrintObject;
 
 std::vector<int> fill_continuous_layer_range(const std::vector<int> &sorted_layers);
+
+// ---------------------------------------------------------------------------
+// Custom Z-gradient curve (Bambu Studio style "Material Ratio vs Model Height").
+//
+// A curve is a list of control points (x, y), both in [0, 1]:
+//   x = normalized height inside the gradient run (0 = bottom, 1 = top)
+//   y = share of component A at that height (1 = pure A, 0 = pure B)
+// Points are kept sorted by x with x = 0 and x = 1 always present. An empty
+// curve means "linear from gradient_start to gradient_end" (legacy behavior).
+// Evaluation uses monotone cubic (Fritsch-Carlson) interpolation, so the curve
+// is smooth through every point but never overshoots between two of them.
+struct MixedGradientCurvePoint
+{
+    float x = 0.f;
+    float y = 0.f;
+    bool operator==(const MixedGradientCurvePoint &rhs) const { return x == rhs.x && y == rhs.y; }
+    bool operator!=(const MixedGradientCurvePoint &rhs) const { return !(*this == rhs); }
+};
+using MixedGradientCurve = std::vector<MixedGradientCurvePoint>;
+
+inline constexpr size_t kMixedGradientCurveMaxPoints = 16;
+// Two control points closer than this in x are merged into one.
+inline constexpr float  kMixedGradientCurveMinDx     = 0.01f;
+
+// Clamp every point into [0,1]x[0,1], sort by x, merge points closer than
+// kMixedGradientCurveMinDx, add flat end points at x = 0 / x = 1 when missing,
+// and cap the point count. Returns an empty curve for empty input.
+MixedGradientCurve normalize_mixed_gradient_curve(const MixedGradientCurve &curve);
+
+// Share of component A at normalized height t (clamped to [0,1]).
+// `curve` must be normalized; an empty curve returns 0.5.
+float evaluate_mixed_gradient_curve(const MixedGradientCurve &curve, float t);
+
+// True when the curve is just a straight line between its two end points
+// (so the legacy start/end pair represents it exactly).
+bool mixed_gradient_curve_is_linear(const MixedGradientCurve &curve);
+
+// Edge project format: "x:y_x:y_..." (4 decimals, no ',', ';' or '/' so it
+// fits inside a mixed_filament_definitions row token).
+std::string        encode_mixed_gradient_curve(const MixedGradientCurve &curve);
+MixedGradientCurve decode_mixed_gradient_curve(const std::string &encoded);
+
+// Bambu Studio 3MF format (filament_mixed_gradient_curve): "x,y|x,y|...".
+std::string        encode_bambu_gradient_curve(const MixedGradientCurve &curve);
+MixedGradientCurve decode_bambu_gradient_curve(const std::string &encoded);
+
+// ---------------------------------------------------------------------------
+// Multi-colour Z gradient ("colour stops").
+//
+// An ordered list of physical filaments along the gradient run. Stop i holds
+// its filament at 100 % over [hold_lo, hold_hi] (normalized height, 0..1);
+// between stop i's hold_hi and stop i+1's hold_lo the two blend along a
+// transition curve (y = share of stop i, x = position inside the transition;
+// empty = linear 1 -> 0). Each layer therefore mixes at most two filaments.
+// The first stop's hold starts at 0 and the last stop's ends at 1.
+//
+// A row with 3+ stops stores them in MixedFilament::gradient_stops. Two-colour
+// gradients keep the legacy component_a/component_b + gradient_curve form;
+// mixed_gradient_stops_to_curve() / mixed_gradient_curve_to_stops() convert.
+struct MixedGradientStop
+{
+    unsigned int filament = 0; // 1-based physical filament id
+    float        hold_lo  = 0.f;
+    float        hold_hi  = 0.f;
+    bool operator==(const MixedGradientStop &rhs) const
+    {
+        return filament == rhs.filament && hold_lo == rhs.hold_lo && hold_hi == rhs.hold_hi;
+    }
+    bool operator!=(const MixedGradientStop &rhs) const { return !(*this == rhs); }
+};
+using MixedGradientStops = std::vector<MixedGradientStop>;
+
+inline constexpr size_t kMixedGradientMaxStops = 8;
+
+// Clamp holds into [0,1], keep them ordered (lo <= hi <= next lo), pin the
+// first stop's hold_lo to 0 and the last stop's hold_hi to 1, drop stops with
+// filament 0 and cap the count. `curves` (one per transition) is resized to
+// stops - 1 and each curve normalized.
+void normalize_mixed_gradient_stops(MixedGradientStops &stops, std::vector<MixedGradientCurve> &curves);
+
+// Share of each stop's filament at normalized height t, as (filament, share)
+// pairs aligned with `stops` (shares sum to 1; at most two are non-zero).
+std::vector<std::pair<unsigned int, float>> evaluate_mixed_gradient_stops(const MixedGradientStops              &stops,
+                                                                          const std::vector<MixedGradientCurve> &curves,
+                                                                          float                                  t);
+
+// Two stops <-> the legacy single curve (share of the first stop over the whole run).
+MixedGradientCurve mixed_gradient_stops_to_curve(const MixedGradientStops &stops, const std::vector<MixedGradientCurve> &curves);
+void mixed_gradient_curve_to_stops(unsigned int a, unsigned int b, const MixedGradientCurve &curve,
+                                   MixedGradientStops &stops, std::vector<MixedGradientCurve> &curves);
+
+// Row token bodies: stops "f:lo:hi_f:lo:hi..." (token "rs"), transition curve "<i>~x:y_x:y" (token "rk").
+std::string        encode_mixed_gradient_stops(const MixedGradientStops &stops);
+MixedGradientStops decode_mixed_gradient_stops(const std::string &encoded);
 
 enum class MixedFilamentAutoGradientAction : uint8_t { Disable, Generate, Confirm };
 enum class MixedFilamentAutoGradientChoice : int8_t { Ask = -1, DoNotGenerate = 0, Generate = 1 };
@@ -196,6 +291,28 @@ struct MixedFilament
     bool  gradient_enabled = false;
     float gradient_start = k_default_gradient_dominant;
     float gradient_end   = k_default_gradient_minority;
+    // Optional custom curve (see MixedGradientCurve). Empty = linear
+    // gradient_start -> gradient_end. When set, gradient_start/gradient_end
+    // mirror the curve's end points (clamped to 0.01..0.99) so code that only
+    // reads the pair (badges, Bambu export range) still sees the direction.
+    // Serialized as "rc<x:y_x:y...>" only when non-linear.
+    MixedGradientCurve gradient_curve;
+    // Restart the gradient for each part (model volume) by that part's own
+    // height instead of running it once across the object. Serialized "rp1".
+    bool  gradient_per_part = false;
+    // Multi-colour gradient (see MixedGradientStop): 3+ stops, or empty for a
+    // two-colour row. When set, component_a/component_b mirror the first two
+    // distinct stop filaments (older builds print that pair), gradient_enabled
+    // is on and the row prints with the Ratio sub-layer method.
+    // Serialized as "rs<stops>" plus "rk<i>~<curve>" per non-linear transition.
+    MixedGradientStops              gradient_stops;
+    std::vector<MixedGradientCurve> gradient_stop_curves;
+
+    bool has_gradient_stops() const { return gradient_stops.size() >= 3; }
+
+    // Share of component A at normalized height t of the gradient run, from
+    // the curve when set, otherwise linear start -> end.
+    float gradient_ratio_a_at(float t) const;
 
     // Additional XY surface offsets, in mm, applied when this mixed row
     // resolves to component A or B for an entire layer. Positive values
@@ -245,6 +362,10 @@ struct MixedFilament
                gradient_enabled == rhs.gradient_enabled &&
                std::abs(gradient_start - rhs.gradient_start) <= k_gradient_epsilon &&
                std::abs(gradient_end   - rhs.gradient_end)   <= k_gradient_epsilon &&
+               gradient_curve == rhs.gradient_curve &&
+               gradient_per_part == rhs.gradient_per_part &&
+               gradient_stops == rhs.gradient_stops &&
+               gradient_stop_curves == rhs.gradient_stop_curves &&
                std::abs(component_a_surface_offset - rhs.component_a_surface_offset) <= k_surface_offset_epsilon &&
                std::abs(component_b_surface_offset - rhs.component_b_surface_offset) <= k_surface_offset_epsilon &&
                enabled      == rhs.enabled &&
@@ -444,7 +565,9 @@ public:
     // when the row is a two-component gradient (is_simple_gradient) and the object's Local-Z sub-layer plan, if it
     // has one, leaves this layer whole (a plan carries gradients itself; a Ratio plan never splits the first
     // layer). Component A's share ramps from gradient_start at the bottom of the
-    // object to gradient_end at its top (mixed_z_gradient_layer_picks). 0 when none of this applies, so the
+    // object to gradient_end at its top (mixed_z_gradient_layer_picks). A colour-stop row on a layer where no region
+    // prints both its walls and its solid infill on the row (walls / outer wall only, "Filament for Features") takes
+    // its stops' pick instead (mixed_z_gradient_stop_layer_picks), plan or not. 0 when none of this applies, so the
     // caller keeps its ordinary resolution.
     unsigned int resolve_z_gradient(unsigned int       filament_id,
                                     size_t             num_physical,
@@ -667,6 +790,9 @@ RedundantFilamentSet compute_redundant_filaments(
 // (2i + 1) / (2N) (the ramp of Snapmaker Orca and Bambu Studio). Each layer goes to the component furthest behind
 // its target height so far, so the share of every band follows the ramp.
 std::vector<uint8_t> mixed_z_gradient_layer_picks(double start_share_a, double end_share_a, const std::vector<double> &layer_heights);
+// The same with A's target share read from `share_a_at(t)`, t = (2i + 1) / (2N): a custom gradient curve
+// (MixedFilament::gradient_ratio_a_at). Shares are clamped to [0, 1].
+std::vector<uint8_t> mixed_z_gradient_layer_picks(const std::function<double(double)> &share_a_at, const std::vector<double> &layer_heights);
 
 // Returns true when the mixed filament represents a simple two-color gradient
 // that can be rendered as a vertical color ramp (no manual pattern, exactly 2 components).
@@ -696,6 +822,18 @@ inline bool is_simple_gradient(const MixedFilament& mf)
         && mf.component_a != mf.component_b
         && MixedFilamentManager::normalize_manual_pattern(mf.manual_pattern).empty()
         && count_ids(mf.gradient_component_ids) < 3;
+}
+
+// Mixed filaments in "Filament for Features" (phase 1: Walls / Outer wall). A row offered there prints one physical
+// filament per whole layer (ratio / cycle / pattern rows alternate as on a part, a two-colour Z gradient follows its
+// ramp by height, a colour-stop gradient follows its stops by height: MixedFilamentManager::resolve_z_gradient), so
+// it can print the walls of a region whose infill stays on another filament. Left out: rows that split a layer in
+// XY (pointillism, image rows; they need a painted mask) and deleted or disabled rows.
+inline bool mixed_row_is_wall_feature_filament(const MixedFilament &mf)
+{
+    return mf.enabled && !mf.deleted &&
+           mf.distribution_mode != int(MixedFilament::SameLayerPointillisme) &&
+           mf.distribution_mode != int(MixedFilament::ImageWeighted);
 }
 
 } // namespace Slic3r

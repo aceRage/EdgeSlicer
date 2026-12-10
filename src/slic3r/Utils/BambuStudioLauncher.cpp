@@ -1,5 +1,6 @@
 #include "BambuStudioLauncher.hpp"
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -44,7 +45,7 @@ namespace {
 std::string to_lower(const std::string &s)
 {
     std::string out = s;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(Slic3r::ascii_tolower(c)); });
     return out;
 }
 

@@ -1,5 +1,6 @@
 #include "HomeVendors.hpp"
 #include "slic3r/GUI/AgentLaunch.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
@@ -51,7 +52,7 @@ static constexpr size_t      FILE_LIMIT     = 1024u * 1024 * 1024; // a download
 
 static std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -720,7 +721,7 @@ void HomeVendors::import_from_link(const std::string& preset)
     std::string initial = preset;
     if (initial.empty()) {
         initial = clipboard_text();
-        while (!initial.empty() && std::isspace((unsigned char) initial.back()))
+        while (!initial.empty() && Slic3r::is_ascii_space((unsigned char) initial.back()))
             initial.pop_back();
         if (!Vendors::is_importable_link(initial))
             initial.clear();

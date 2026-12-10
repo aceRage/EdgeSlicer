@@ -1,4 +1,5 @@
 #include "ElegooLink.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <sstream>
@@ -647,7 +648,7 @@ namespace Slic3r {
             error_fn(_L("Failed to calculate the upload file checksum."));
             return false;
         }
-        std::transform(md5.begin(), md5.end(), md5.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::transform(md5.begin(), md5.end(), md5.begin(), [](unsigned char c) { return static_cast<char>(Slic3r::ascii_tolower(c)); });
 
         boost::nowide::ifstream file(source_path, std::ios::binary | std::ios::ate);
         if (!file.is_open()) {

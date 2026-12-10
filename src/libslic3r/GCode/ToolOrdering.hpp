@@ -449,6 +449,15 @@ std::vector<unsigned int> get_extruders_order(const std::vector<std::vector<floa
                                               std::vector<unsigned int>              all_extruders,
                                               std::optional<unsigned int>            start_extruder_id);
 
+// The physical filament (1-based) a print-wide ToolOrdering schedules when a layer of `object`
+// names `filament_id_1based` at (layer_index, print_z, height): ToolOrdering::resolve_mixed for a
+// ToolOrdering built from the whole print, usable before one exists. Physical ids pass through.
+// The support filament matching pass uses it to turn a mixed row's virtual id into the tool the
+// support will actually print with (a virtual id is no tool: GCode and the tower index per-filament
+// tables with it).
+unsigned int resolve_mixed_for_print_object(const PrintObject &object, unsigned int filament_id_1based,
+                                            int layer_index, float print_z, float height);
+
 // Reorder a layer's 0-based filaments for cyclic ordering: ascending by default, or following
 // cyclic_order when non-empty. Filaments absent from the sequence keep ascending order after
 // the listed ones. Exposed for unit testing.

@@ -1,6 +1,7 @@
 // Hub-driven Live Activity updates: the rules and the payloads (see LiveActivityPush.hpp).
 // Pure and wx-free; AppPush.cpp does the sending.
 #include "LiveActivityPush.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "RemoteEvents.hpp"
 
 #include <nlohmann/json.hpp>
@@ -25,18 +26,18 @@ namespace la_impl {
 static std::string lower_trim(const std::string& s)
 {
     size_t a = 0, b = s.size();
-    while (a < b && std::isspace((unsigned char) s[a])) ++a;
-    while (b > a && std::isspace((unsigned char) s[b - 1])) --b;
+    while (a < b && Slic3r::is_ascii_space((unsigned char) s[a])) ++a;
+    while (b > a && Slic3r::is_ascii_space((unsigned char) s[b - 1])) --b;
     std::string out = s.substr(a, b - a);
-    for (char& c : out) c = (char) std::tolower((unsigned char) c);
+    for (char& c : out) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     return out;
 }
 
 static std::string trim(const std::string& s)
 {
     size_t a = 0, b = s.size();
-    while (a < b && std::isspace((unsigned char) s[a])) ++a;
-    while (b > a && std::isspace((unsigned char) s[b - 1])) --b;
+    while (a < b && Slic3r::is_ascii_space((unsigned char) s[a])) ++a;
+    while (b > a && Slic3r::is_ascii_space((unsigned char) s[b - 1])) --b;
     return s.substr(a, b - a);
 }
 

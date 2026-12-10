@@ -1,4 +1,5 @@
 #include "MultiColourFilament.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "../Config.hpp"
 
@@ -263,9 +264,9 @@ std::string format_hex8(int r, int g, int b)
 bool parse_rgb8(const std::string &text, std::array<int, 3> &out)
 {
     std::string t = text;
-    while (!t.empty() && std::isspace((unsigned char) t.front()))
+    while (!t.empty() && Slic3r::is_ascii_space((unsigned char) t.front()))
         t.erase(t.begin());
-    while (!t.empty() && std::isspace((unsigned char) t.back()))
+    while (!t.empty() && Slic3r::is_ascii_space((unsigned char) t.back()))
         t.pop_back();
     if (!t.empty() && t.front() == '#')
         t.erase(t.begin());

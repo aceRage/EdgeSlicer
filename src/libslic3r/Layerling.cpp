@@ -1,4 +1,5 @@
 #include "Layerling.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "UntrustedInput.hpp"
 #include "miniz_extension.hpp"
@@ -34,7 +35,7 @@ namespace {
 
 std::string lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
@@ -48,9 +49,9 @@ bool starts_with(const std::string &s, const std::string &prefix) { return s.com
 std::string trim(const std::string &s)
 {
     size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char) s[b]))
+    while (b < e && Slic3r::is_ascii_space((unsigned char) s[b]))
         ++b;
-    while (e > b && std::isspace((unsigned char) s[e - 1]))
+    while (e > b && Slic3r::is_ascii_space((unsigned char) s[e - 1]))
         --e;
     return s.substr(b, e - b);
 }
@@ -103,12 +104,12 @@ bool is_safe_version(const std::string &version)
 {
     if (version.empty() || version.size() > 64 || version == "." || version == "..")
         return false;
-    if (!std::isalnum((unsigned char) version[0]))
+    if (!Slic3r::is_ascii_alnum((unsigned char) version[0]))
         return false;
     if (version.find("..") != std::string::npos)
         return false;
     for (char c : version)
-        if (!(std::isalnum((unsigned char) c) || c == '.' || c == '-' || c == '_'))
+        if (!(Slic3r::is_ascii_alnum((unsigned char) c) || c == '.' || c == '-' || c == '_'))
             return false;
     return true;
 }
@@ -625,7 +626,7 @@ bool plain_account_name(const std::string &s)
     if (s.empty() || s.size() > 100)
         return false;
     for (char c : s)
-        if (!(std::isalnum((unsigned char) c) || c == '-' || c == '_' || c == '.'))
+        if (!(Slic3r::is_ascii_alnum((unsigned char) c) || c == '-' || c == '_' || c == '.'))
             return false;
     return s.find("..") == std::string::npos;
 }
@@ -649,7 +650,7 @@ std::string strip_comment(const std::string &line)
                 quote = 0;
         } else if (c == '\'' || c == '"') {
             quote = c;
-        } else if (c == '#' && (i == 0 || std::isspace((unsigned char) line[i - 1]))) {
+        } else if (c == '#' && (i == 0 || Slic3r::is_ascii_space((unsigned char) line[i - 1]))) {
             return line.substr(0, i);
         }
     }
@@ -737,7 +738,7 @@ std::vector<FundingLink> parse_funding_yml(const std::string &text)
         pos              = eol == std::string::npos ? text.size() : eol + 1;
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
-        if (line.empty() || std::isspace((unsigned char) line[0]))
+        if (line.empty() || Slic3r::is_ascii_space((unsigned char) line[0]))
             continue; // only top-level keys
         line = strip_comment(line);
         const size_t colon = line.find(':');
@@ -805,7 +806,7 @@ std::string sanitize_export_name(const std::string &suggested)
         const std::string e = out.substr(dot);
         bool              plain = e.size() > 1;
         for (size_t i = 1; i < e.size(); ++i)
-            plain = plain && std::isalnum((unsigned char) e[i]);
+            plain = plain && Slic3r::is_ascii_alnum((unsigned char) e[i]);
         if (plain) {
             stem = out.substr(0, dot);
             ext  = e;
@@ -861,7 +862,7 @@ std::string normalize_colour(const char *c)
         if (!std::isxdigit((unsigned char) s[i]))
             return std::string();
     s = s.substr(0, 7);
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return char(Slic3r::ascii_toupper(ch)); });
     return s;
 }
 
@@ -1118,7 +1119,7 @@ CustomUrl normalize_custom_url(const std::string &input)
         return r;
     }
     for (unsigned char c : s)
-        if (c < 0x20 || c == 0x7F || std::isspace(c)) {
+        if (c < 0x20 || c == 0x7F || Slic3r::is_ascii_space(c)) {
             r.error = "the address contains spaces or control characters";
             return r;
         }
@@ -1216,7 +1217,7 @@ std::string percent_encode(const std::string &s)
     static const char *hex = "0123456789ABCDEF";
     std::string        out;
     for (unsigned char c : s) {
-        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+        if (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
             out += char(c);
         else {
             out += '%';
@@ -1253,7 +1254,7 @@ bool is_safe_project_id(const std::string &id)
     if (id.empty() || id.size() > 128 || id == "." || id == "..")
         return false;
     for (unsigned char c : id)
-        if (!(std::isalnum(c) || c == '_' || c == '-' || c == '.'))
+        if (!(Slic3r::is_ascii_alnum(c) || c == '_' || c == '-' || c == '.'))
             return false;
     return true;
 }
@@ -1398,7 +1399,7 @@ bool write_colour_3mf(const fs::path &file, const std::vector<ColouredMesh> &bod
          "  <basematerials id=\"1\">\n";
     for (const ColouredMesh &b : bodies) {
         std::string c = is_hex_colour(b.colour) ? b.colour : std::string("#808080");
-        std::transform(c.begin(), c.end(), c.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+        std::transform(c.begin(), c.end(), c.begin(), [](unsigned char ch) { return char(Slic3r::ascii_toupper(ch)); });
         m << "   <base name=\"" << xml_attr(b.name) << "\" displaycolor=\"" << c << "FF\"/>\n";
     }
     m << "  </basematerials>\n";

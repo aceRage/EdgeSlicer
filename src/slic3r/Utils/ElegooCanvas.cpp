@@ -4,6 +4,7 @@
 // itself sits in ElegooCanvasQuery.cpp.
 
 #include "ElegooCanvas.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "ElegooCc2.hpp"
 #include "ElegooSdcp.hpp" // read_frame / hub_state: what the Cmd 0 status says the printer is doing
 
@@ -29,7 +30,7 @@ std::string trim_and_upper(const std::string& input)
     std::string result = input;
     boost::trim(result);
     std::transform(result.begin(), result.end(), result.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+                   [](unsigned char c) { return static_cast<char>(Slic3r::ascii_toupper(c)); });
     return result;
 }
 
@@ -211,7 +212,7 @@ std::string canvas_normalize_color(const std::string& color)
     std::string normalized;
     for (char c : value) {
         if (std::isxdigit(static_cast<unsigned char>(c)))
-            normalized.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+            normalized.push_back(static_cast<char>(Slic3r::ascii_toupper(static_cast<unsigned char>(c))));
     }
 
     // RRGGBB is the common case; this tree stores colours with an alpha byte.
