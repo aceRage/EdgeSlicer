@@ -51,6 +51,10 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 add_subdirectory(libnest2d)
 add_subdirectory(libslic3r)
+# The automation core (OrcaSlicer #17819) is built only with the GUI: src/CMakeLists.txt adds it there.
+if (TARGET libslic3r_automation)
+    add_subdirectory(automation)
+endif ()
 add_subdirectory(slic3rutils)
 add_subdirectory(fff_print)
 add_subdirectory(slice_compare_cli)

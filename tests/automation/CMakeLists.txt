@@ -1,0 +1,37 @@
+get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
+
+# The automation core's suite (OrcaSlicer #17819). It links libslic3r_automation and nothing of libslic3r_gui, so
+# it builds without wxWidgets and the embedded Python, and a core unit that calls into the GUI library fails to
+# link here.
+# Edge: Catch2 v2 with our own main (catch_main.hpp, which carries the per-case watchdog). Upstream's
+# test_mcp_replay_summary.cpp and test_mcp_setup.cpp are not ported: their units are not (see
+# src/libslic3r_automation/CMakeLists.txt).
+add_executable(${_TEST_NAME}_tests
+    ${_TEST_NAME}_tests.cpp
+    automation_test_utils.hpp
+    test_command_catalog.cpp
+    test_edge_mcp.cpp
+    test_mcp_core.cpp
+    test_mcp_http.cpp
+    test_mcp_paths.cpp
+    test_mcp_protocol.cpp
+    test_mcp_replay.cpp
+    test_mcp_token.cpp
+    )
+
+target_link_libraries(${_TEST_NAME}_tests test_common libslic3r_automation libslic3r)
+target_include_directories(${_TEST_NAME}_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
+
+set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
+
+if (WIN32)
+    if ("${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
+    Snapmaker_Orca_copy_dlls(COPY_DLLS "Debug" "d" output_dlls_Debug)
+    elseif("${CMAKE_BUILD_TYPE}" STREQUAL "RelWithDebInfo")
+    Snapmaker_Orca_copy_dlls(COPY_DLLS "RelWithDebInfo" "" output_dlls_Release)
+    else()
+    Snapmaker_Orca_copy_dlls(COPY_DLLS "Release" "" output_dlls_Release)
+    endif()
+endif()
+
+add_test(${_TEST_NAME}_tests ${_TEST_NAME}_tests ${CATCH_EXTRA_ARGS})
