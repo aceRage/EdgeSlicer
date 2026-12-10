@@ -8106,6 +8106,9 @@ struct PlateHistoryState
     PlateHistory::Action       action { PlateHistory::Action::UploadedOnly };
 };
 PlateHistoryState g_plate_history;
+// The G-code archive stored (or already had) this dialog's file: reset when the dialog opens, read
+// when it closes (GcodeArchive::mode_on_preprint_close).
+bool g_send_archived = false;
 } // namespace
 
 static void record_plate_history_once(const std::string& mode)
@@ -8176,16 +8179,30 @@ static void record_plate_history_once(const std::string& mode)
 void SSWCP::plate_history_begin()
 {
     g_plate_history = PlateHistoryState();
+    // The same for the archive: the temporary G-code path repeats for every send of a plate, and
+    // only sw_FinishPreprint (which this page often never calls) cleared the last stored path, so a
+    // second send of the plate in one session was taken for the first and never stored.
+    m_archived_print_file.clear();
+    m_archived_record_id.clear();
+    m_archived_mode.clear();
+    g_send_archived = false;
 }
 
 // The pre-print dialog is closing. `finished` is the dialog's own success flag (the page's
 // sw_SetFilamentMappingComplete "success"), the one signal both Upload and Upload + Print give:
 // an upload-only send on the current page reaches no other hook. Records the send if no earlier
 // hook did (an Upload + Print was recorded when the print started), then closes the state.
+//
+// The G-code archive likewise: an Upload on the current page fetches the plate's file itself
+// (getActiveFile, no zip), uploads it over the LAN and closes with no start and no
+// sw_FinishPreprint, so none of archive_print_once()'s other hooks ran and the send was never
+// archived - which also left the hub with no picture once the print was started on the printer.
 void SSWCP::plate_history_finish(bool send_page, bool finished)
 {
     if (finished)
         record_plate_history_once(send_page ? "upload" : "print");
+    const std::string mode = GcodeArchive::mode_on_preprint_close(send_page, finished, g_send_archived);
+    if (!mode.empty()) archive_print_once(mode);
     g_plate_history = PlateHistoryState();
 }
 
@@ -8206,6 +8223,7 @@ void SSWCP::archive_print_once(const std::string& mode, const std::string& remot
                 BOOST_LOG_TRIVIAL(info) << "SSWCP: " << m_archived_record_id << " was started: now a print";
             }
         }
+        g_send_archived = true;
         return;
     }
     m_archived_print_file = file;
@@ -8258,6 +8276,7 @@ void SSWCP::archive_print_once(const std::string& mode, const std::string& remot
     } else {
         m_archived_record_id = rec.id;
         m_archived_mode      = mode;
+        g_send_archived      = true;
         BOOST_LOG_TRIVIAL(info) << "SSWCP: archived " << rec.id << " (" << mode << ") for " << am.printer_id;
     }
 }

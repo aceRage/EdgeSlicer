@@ -78,6 +78,12 @@ int max_records()
     return std::max(1, std::min(10000, n));
 }
 
+std::string mode_on_preprint_close(bool send_page, bool finished, bool archived_this_send)
+{
+    if (!finished || archived_this_send) return "";
+    return send_page ? "upload" : "print";
+}
+
 // ----------------------------------------------------------------- helpers ----
 
 // From a worker thread: run fn on the GUI thread and wait for it (bounded). Already there: just run.

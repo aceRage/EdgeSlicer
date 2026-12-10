@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -296,6 +297,21 @@ std::map<std::string, std::string> pick_job_thumbnails(const std::vector<Archive
 // The `?job=` value on a row's thumbnail URL: a short hash of the job name and the record behind
 // the picture, so a client caching by URL sees a new URL for every job.
 std::string thumbnail_version(const std::string& job, const std::string& record_id);
+// A row whose printer may be asked for its own picture of the job (HubMoonrakerThumb): a Snapmaker
+// LAN card ("sm:<id>") that is online, printing or paused, not stale, with a job name.
+bool wants_own_thumbnail(const std::string& kind, const std::string& id, bool online, bool printing, bool stale,
+                         const std::string& job);
+// The row's thumbnail: the archive record's picture when one matched the job (`own_ready` is then
+// never asked, so no fetch starts), else the printer's own once `own_ready()` says it is there.
+// `version` is the URL's ?job= ("" = no field); the printer's own picture hashes the job with
+// "printer:<id>", so it never shares a URL with an archive record's.
+struct RowThumbnail
+{
+    std::string version;
+    bool        own { false };
+};
+RowThumbnail pick_row_thumbnail(const std::string& printer, const std::string& job, const std::string& archive_record_id,
+                                const std::function<bool()>& own_ready);
 
 // ---- the Device tab's own live view (spike, opt-in "liveview_go2rtc") ----
 // The go2rtc stream a Bambu printer's camera plays through, for the desktop camera panel.
