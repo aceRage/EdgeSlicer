@@ -175,12 +175,12 @@ TEST_CASE("Mcp: the parts two rectangles share", "[Mcp][Edge]")
     CHECK((none.w == 0 && none.h == 0));
 }
 
-TEST_CASE("Mcp: how below a panel scrolls to bring a control inside it", "[Mcp][Edge]")
+TEST_CASE("Mcp: how far a panel scrolls to bring a control inside it", "[Mcp][Edge]")
 {
     // Inside already.
     CHECK(scroll_delta(10, 20, 200) == 0);
     CHECK(scroll_delta(0, 200, 200) == 0);
-    // Below: just below enough for its end to be inside.
+    // Below: just far enough for its end to be inside.
     CHECK(scroll_delta(500, 20, 200) == 320);
     CHECK(scroll_delta(190, 20, 200) == 10);
     // Above: back to its start.
