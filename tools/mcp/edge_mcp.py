@@ -12,8 +12,10 @@ What it does, and never more than this:
   the same on its side, before it reads anything);
 * reads the endpoint's port and token from ``<datadir>/mcp/server.json`` and calls tools over HTTP on 127.0.0.1;
 * pictures the copy's windows with PrintWindow, and closes a dialog by posting WM_CLOSE to a window of its own job;
-* at the end asks the main window to close and, if the copy has not ended in time, ends the job object: only
-  the process tree started here (decision D17).
+* at the end asks the copy to quit with its ``app_quit`` command, then by WM_CLOSE to its main window, and only if
+  it has not ended in time ends the job object: only the process tree started here (decision D17);
+* reads, and only reads, which window the visible desktop has in front and where its pointer is, to show that a
+  command of the copy changed neither (``--check inspect``).
 
 It never looks up a process by name and never touches a process it did not start.
 
@@ -198,6 +200,8 @@ if IS_WINDOWS:
     PrintWindow = _proto(user32, "PrintWindow", wintypes.BOOL, wintypes.HWND, HANDLE, wintypes.UINT)
     GetWindowDC = _proto(user32, "GetWindowDC", HANDLE, wintypes.HWND)
     ReleaseDC = _proto(user32, "ReleaseDC", ctypes.c_int, wintypes.HWND, HANDLE)
+    GetForegroundWindow = _proto(user32, "GetForegroundWindow", wintypes.HWND)
+    GetCursorPos = _proto(user32, "GetCursorPos", wintypes.BOOL, ctypes.POINTER(wintypes.POINT))
     PostMessageW = _proto(user32, "PostMessageW", wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
     CreateCompatibleDC = _proto(gdi32, "CreateCompatibleDC", HANDLE, HANDLE)
     CreateCompatibleBitmap = _proto(gdi32, "CreateCompatibleBitmap", HANDLE, HANDLE, ctypes.c_int, ctypes.c_int)
@@ -283,6 +287,7 @@ class TestCopy:
         self.desktop = self.job = self.process = None
         self.pid = 0
         self.ended_by_job = False
+        self.ended_by = ""
         self._tasks, self._wake, self._worker = [], threading.Condition(), None
         self._remote, self._images, self._sampling = {}, {}, False
 
@@ -519,11 +524,41 @@ class TestCopy:
 
     # -- end ----------------------------------------------------------------------------------
 
-    def stop(self, timeout=30):
-        """Asks the main window to close; ends the job object if the copy has not ended in `timeout` s (D17)."""
+    def visible_desktop(self):
+        """Read only: the visible desktop's foreground window, whether it is a window of the copy, and the pointer."""
+        hwnd = GetForegroundWindow()
+        pid = wintypes.DWORD(0)
+        if hwnd:
+            GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        point = wintypes.POINT()
+        GetCursorPos(ctypes.byref(point))
+        mine = {w["hwnd"] for w in self.windows(visible_only=False)}
+        return {"foreground": int(hwnd or 0), "foreground_is_copy": bool(pid.value == self.pid or (hwnd or 0) in mine),
+                "pointer": [point.x, point.y]}
+
+    def stop(self, timeout=30, client=None):
+        """Asks the copy to quit (app_quit, then WM_CLOSE to its main window); ends the job object if it has not
+        ended in `timeout` s (D17)."""
         self._sampling = False
         if self.process is None:
             return None
+        self.ended_by = "itself" if self.exited() else ""
+        if not self.exited() and client is not None:
+            try:
+                try:
+                    reply = client.call("app_quit")
+                except McpError as err:
+                    if "unsaved_changes" not in str(err) and "discard" not in str(err):
+                        raise
+                    self.log("app_quit: unsaved changes in the scratch copy, dropping them")
+                    reply = client.call("app_quit", {"discard": True})
+                self.log("app_quit: %s" % json.dumps(reply))
+                if WaitForSingleObject(self.process, 20000) == 0:
+                    self.ended_by = "app_quit"
+                else:
+                    self.log("still running 20 s after app_quit")
+            except Exception as err:
+                self.log("app_quit: %s" % str(err)[:300])
         if not self.exited():
             try:
                 for window in self.windows():
@@ -534,8 +569,11 @@ class TestCopy:
             if WaitForSingleObject(self.process, int(timeout * 1000)) != 0:
                 self.log("still running %d s after WM_CLOSE: ending the job object (only the tree started here)" % timeout)
                 self.ended_by_job = True
+                self.ended_by = "job object"
                 TerminateJobObject(self.job, 1)
                 WaitForSingleObject(self.process, 10000)
+            else:
+                self.ended_by = "WM_CLOSE"
         code = self.exit_code()
         TerminateJobObject(self.job, 1)  # helpers (WebView2) that outlived the main process
         with self._wake:
@@ -588,6 +626,22 @@ def check_dialog(copy, client, post, report):
     opened = client.call("app_wait", {"for": "dialog", "timeout_s": 30})
     during = client.call("app_state")
     in_flight = thread.is_alive()
+    # Phase 3: the dialog is readable (its text and buttons, or `native` for one the system draws), and app_quit
+    # refuses while it is open.
+    read = {}
+    try:
+        tree = client.call("widget_list", {"target": "dialog"})
+        listed = [w for w in client.call("window_list")["windows"] if w.get("modal")]
+        read = {"nodes": tree.get("nodes"), "tree": tree.get("tree", "")[:2000], "windows": listed}
+        try:
+            client.call("app_quit")
+            read["quit_refused"] = False
+        except McpError as err:
+            read["quit_refused"] = "dialog" in str(err).lower()
+            read["quit_error"] = str(err)[:200]
+    except Exception as err:
+        read = {"error": repr(err)[:300]}
+    read_ok = bool(read.get("nodes")) and bool(read.get("windows")) and read.get("quit_refused") is True
     closed = []
     titles = {d["title"] for d in during["dialogs"]}
     for window in copy.windows():
@@ -598,10 +652,52 @@ def check_dialog(copy, client, post, report):
     thread.join(60)
     after = client.call("app_state")["dialogs"]
     ok = (not before and opened.get("satisfied") and len(during["dialogs"]) >= 1 and in_flight and closed and
-          gone.get("satisfied") and not thread.is_alive() and not after)
-    report["dialog"] = {"ok": bool(ok), "request": route, "dialogs_before": before, "dialogs_during": during["dialogs"],
+          gone.get("satisfied") and not thread.is_alive() and not after and read_ok)
+    report["dialog"] = {"ok": bool(ok), "read_while_open": read, "request": route, "dialogs_before": before, "dialogs_during": during["dialogs"],
                         "request_in_flight_while_listed": in_flight, "closed_by_wm_close": closed,
                         "dialogs_after": after, "request_result": result}
+    return bool(ok)
+
+
+def check_inspect(copy, client, report):
+    """widget_list and window_list read the copy and change nothing: app_state is the same before and after, the
+    main menus are listed, and the visible desktop's foreground window is not the copy's."""
+    desk_before = copy.visible_desktop()
+    before = client.call("app_state")
+    tree = client.call("widget_list", {"target": "main", "max_nodes": 2000})
+    menu_items = client.call("widget_list", {"target": "main", "query": "menu_item", "max_nodes": 2000})
+    buttons = client.call("widget_list", {"target": "main", "query": "button", "menus": False})
+    windows = client.call("window_list")["windows"]
+    after = client.call("app_state")
+    desk_after = copy.visible_desktop()
+    try:
+        client.call("widget_list", {"target": "nonsense"})
+        bad_target_refused = False
+    except McpError:
+        bad_target_refused = True
+    try:
+        client.call("widget_list", {"target": "dialog"})
+        no_dialog_refused = False
+    except McpError:
+        no_dialog_refused = True
+    # Counters that tick on their own (refusals of background work) are not the inspector's doing.
+    volatile = {"agent_test_mode", "jobs"}
+    changed = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
+    text = tree.get("tree", "")
+    result = {"nodes": tree.get("nodes"), "omitted": tree.get("omitted", 0), "menu_items": menu_items.get("nodes"),
+              "buttons": buttons.get("nodes"), "windows": windows, "app_state_changed_keys": changed,
+              "bad_target_refused": bad_target_refused, "dialog_target_without_dialog_refused": no_dialog_refused,
+              "visible_desktop_before": desk_before, "visible_desktop_after": desk_after,
+              "has_preferences_menu_item": "Preferences" in menu_items.get("tree", ""),
+              "has_canvas": "] canvas" in text, "fields_with_withheld_value": text.count("value withheld")}
+    ok = (result["nodes"] and result["nodes"] > 20 and result["menu_items"] and result["menu_items"] > 20 and
+          result["has_preferences_menu_item"] and result["buttons"] and windows and windows[0].get("kind") == "main" and
+          not [key for key in changed if key not in volatile] and bad_target_refused and no_dialog_refused and
+          not desk_before["foreground_is_copy"] and not desk_after["foreground_is_copy"])
+    result["ok"] = bool(ok)
+    report["inspect"] = result
+    report["widget_tree"] = text
+    report["menu_tree"] = menu_items.get("tree", "")
     return bool(ok)
 
 
@@ -638,6 +734,13 @@ def run(args):
             ok = ok and passed
         if args.settle:
             time.sleep(args.settle)
+        if "inspect" in args.check:
+            passed = check_inspect(copy, client, report)
+            log("check inspect: %s (nodes %s, menu items %s, changed %s)" %
+                ("pass" if passed else "FAIL", report["inspect"]["nodes"], report["inspect"]["menu_items"],
+                 report["inspect"]["app_state_changed_keys"]))
+            report["checks"]["inspect"] = passed
+            ok = ok and passed
         if "dialog" in args.check:
             passed = check_dialog(copy, client, args.dialog_post, report)
             log("check dialog: %s" % ("pass" if passed else "FAIL"))
@@ -667,8 +770,9 @@ def run(args):
         log("FAILED: %r" % err)
     finally:
         try:
-            report["exit_code"] = copy.stop(args.stop_timeout)
+            report["exit_code"] = copy.stop(args.stop_timeout, None if args.no_quit_tool else client)
             report["ended_by_job_object"] = copy.ended_by_job
+            report["ended_by"] = copy.ended_by
             report["server_json_removed"] = not (Path(args.datadir) / "mcp" / "server.json").exists()
             # Nothing serves once the copy has ended: a request to the port it used is not answered.
             try:
@@ -678,6 +782,9 @@ def run(args):
                 report["served_after_exit"] = False
                 report["after_exit_error"] = repr(err)[:200]
             passed = not report["served_after_exit"] and report["server_json_removed"]
+            if not args.no_quit_tool:
+                # The graceful way out worked: app_quit ended the copy, with exit code 0.
+                passed = passed and copy.ended_by == "app_quit" and report["exit_code"] == 0
             log("check after exit: %s" % ("pass" if passed else "FAIL"))
             report["checks"]["after_exit"] = passed
             ok = ok and passed
@@ -698,7 +805,8 @@ def main():
     r.add_argument("--out", required=True, help="folder for report.json, run.log and pictures")
     r.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick")
     r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
-    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog"])
+    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect"])
+    r.add_argument("--no-quit-tool", action="store_true", help="end by WM_CLOSE as before app_quit existed")
     r.add_argument("--dialog-post", default="", help="'/api/route|form body': an instance-API request that opens a dialog")
     r.add_argument("--settle", type=float, default=0, help="seconds to keep the copy running before the checks")
     r.add_argument("--shot", action="store_true", help="picture the copy's windows with PrintWindow")

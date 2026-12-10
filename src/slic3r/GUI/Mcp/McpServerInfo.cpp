@@ -21,8 +21,11 @@ const char* kInstructions =
     "update checks and opening a browser or another program are refused, whatever asks for them.\n"
     "Workflow: `app_wait {for:\"ready\"}` once after start, then `app_state` (ready? which presets, plates, dialogs?) "
     "before and after acting, and `app_log` when something looks wrong.\n"
-    "- `app_state.dialogs` lists the open modal dialogs. This server has no command that answers a dialog yet; while "
-    "one is open, commands that change the app are refused.\n"
+    "- `widget_list` reads what is on screen as text (windows, fields, lists, menus) and `window_list` the open "
+    "windows; both only read. This build has no command that clicks, types or answers a dialog yet.\n"
+    "- `app_state.dialogs` lists the open modal dialogs; `widget_list {target:\"dialog\"}` reads the innermost one. "
+    "While one is open, commands that change the app are refused.\n"
+    "- `app_quit` ends the copy cleanly; it refuses rather than open a dialog.\n"
     "- A call that takes long returns `{status:\"running\", job}`. It keeps running: never retry it; "
     "`app_wait {for:\"job\", job}` waits for its result.\n"
     "- Paths are absolute.";

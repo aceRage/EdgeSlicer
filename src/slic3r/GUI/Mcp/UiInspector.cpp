@@ -1,0 +1,1256 @@
+// The UI inspector, read side. See UiInspector.hpp for what this slice of OrcaSlicer #17819 holds and leaves out.
+// Function names and their order follow upstream's UiInspector.cpp, so the later slices slot in.
+//
+// Edge: our widgets differ from upstream's. There is no LabeledCheckBox, MultiSwitchButton, CustomHitTargets or
+// labelled SwitchButton, a CheckBox has no readable half state, a TabCtrl gives its items' texts and not its
+// buttons, and the main frame has no menu_item_label(); the code for those is left out or reads what ours offer.
+// A field that holds a secret shows no value (holds_secret()), which upstream leaves to each dialog.
+
+#include "UiInspector.hpp"
+
+#include "ModalTracker.hpp"
+#include "UiRefs.hpp"
+#include "WindowNames.hpp"
+
+#include "slic3r/GUI/BBLTopbar.hpp"
+#include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/ExtraRenderers.hpp"
+#include "slic3r/GUI/GUI.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_ObjectList.hpp"
+#include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include "slic3r/GUI/Widgets/CheckBox.hpp"
+#include "slic3r/GUI/Widgets/ComboBox.hpp"
+#include "slic3r/GUI/Widgets/RadioGroup.hpp"
+#include "slic3r/GUI/Widgets/SideButton.hpp"
+#include "slic3r/GUI/Widgets/SpinInput.hpp"
+#include "slic3r/GUI/Widgets/SwitchButton.hpp"
+#include "slic3r/GUI/Widgets/TabCtrl.hpp"
+#include "slic3r/GUI/Widgets/TextInput.hpp"
+
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
+
+#include <wx/anybutton.h>
+#include <wx/arrstr.h>
+#include <wx/aui/framemanager.h> // before floatpane.h, which names wxAuiManager without declaring it
+#include <wx/aui/floatpane.h>
+#include <wx/bookctrl.h>
+#include <wx/button.h>
+#include <wx/checkbox.h>
+#include <wx/checklst.h>
+#include <wx/choice.h>
+#include <wx/colordlg.h>
+#include <wx/combobox.h>
+#include <wx/ctrlsub.h>
+#include <wx/dataview.h>
+#include <wx/dialog.h>
+#include <wx/dirdlg.h>
+#include <wx/filedlg.h>
+#include <wx/fontdlg.h>
+#include <wx/gdicmn.h>
+#include <wx/glcanvas.h>
+#include <wx/grid.h>
+#include <wx/html/htmlwin.h>
+#include <wx/listbox.h>
+#include <wx/listctrl.h>
+#include <wx/menu.h>
+#include <wx/msgdlg.h>
+#include <wx/popupwin.h>
+#include <wx/radiobut.h>
+#include <wx/simplebook.h>
+#include <wx/slider.h>
+#include <wx/spinctrl.h>
+#include <wx/stattext.h>
+#include <wx/textctrl.h>
+#include <wx/tglbtn.h>
+#include <wx/toplevel.h>
+#include <wx/utils.h>
+#include <wx/variant.h>
+#include <wx/webview.h>
+#include <wx/window.h>
+
+#include <algorithm>
+#include <cctype>
+#include <climits>
+#include <cstddef>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace Slic3r { namespace GUI { namespace Mcp {
+
+using nlohmann::json;
+
+namespace {
+
+std::string inspector_lower(std::string s)
+{
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return s;
+}
+
+std::string short_class(const wxWindow* w)
+{
+    std::string c = class_name(w);
+    if (const auto lt = c.find('<'); lt != std::string::npos)
+        c = c.substr(0, lt);
+    if (const auto colon = c.rfind("::"); colon != std::string::npos)
+        c = c.substr(colon + 2);
+    return c;
+}
+
+// A name wx gives every window of a class, or the window's class itself: it says nothing.
+bool is_default_name(const std::string& name, const wxWindow* w)
+{
+    // wx's *NameStr defaults (wxPanelNameStr, wxGaugeNameStr, wxStaticBoxNameStr...).
+    static const std::set<std::string> defaults{
+        "panel",        "frame",         "dialog",         "button",      "text",          "staticText",  "checkbox",     "check",
+        "radioButton",  "radioBox",      "comboBox",       "choice",      "listBox",       "GLCanvas",    "notebook",     "wxSpinCtrl",
+        "wxSpinCtrlDouble", "wxSpinButton", "slider",      "scrollBar",   "scrolledWindow", "bitmapButton", "toggle",     "staticBitmap",
+        "staticBox",    "groupBox",      "gauge",          "hyperlink",   "dataviewCtrl",  "listCtrl",    "treeCtrl",     "grid",
+        "htmlWindow",   "richText",      "searchCtrl",     "filepicker",  "dirpicker",     "colourpicker", "fontpicker",  "calendar",
+        "datectrl",     "timectrl",      "webView",        "wxWebView",   "staticLine",    "splitter",    "toolbar",      "statusBar",
+        "control",      "auiToolBar",    "simplebook",     "book",        "listbook",      "choicebook",  "treebook",     "toolbook",
+        "collapsiblePane", "animationctrl", "activityindicator", "wxHeaderCtrl", "mediaCtrl", ""};
+    return defaults.count(name) != 0 || name == short_class(w);
+}
+
+// A web address without what may identify the person: the query and the fragment.
+std::string without_query(std::string url)
+{
+    if (const auto cut = url.find_first_of("?#"); cut != std::string::npos)
+        url.erase(cut);
+    return url;
+}
+
+} // namespace
+
+std::string kind_of(wxWindow* w)
+{
+    if (dynamic_cast<wxPopupWindow*>(w) != nullptr)
+        return "popup";
+    if (dynamic_cast<wxDialog*>(w) != nullptr)
+        return "dialog";
+    if (dynamic_cast<wxTopLevelWindow*>(w) != nullptr)
+        return "window";
+    if (dynamic_cast<wxGLCanvas*>(w) != nullptr)
+        return "canvas";
+    if (dynamic_cast<wxWebView*>(w) != nullptr)
+        return "webview";
+    // Our SwitchButton and CheckBox are bitmap toggle buttons: tested before the buttons they derive from.
+    if (dynamic_cast<::SwitchButton*>(w) != nullptr)
+        return "switch";
+    if (dynamic_cast<wxCheckBox*>(w) != nullptr || dynamic_cast<::CheckBox*>(w) != nullptr)
+        return "checkbox";
+    if (dynamic_cast<wxBitmapToggleButton*>(w) != nullptr || dynamic_cast<wxToggleButton*>(w) != nullptr)
+        return "toggle";
+    if (dynamic_cast<::Button*>(w) != nullptr || dynamic_cast<wxButton*>(w) != nullptr || dynamic_cast<::SideButton*>(w) != nullptr)
+        return "button";
+    if (dynamic_cast<wxRadioButton*>(w) != nullptr)
+        return "radio";
+    if (dynamic_cast<::ComboBox*>(w) != nullptr || dynamic_cast<wxComboBox*>(w) != nullptr)
+        return "combo";
+    if (dynamic_cast<wxChoice*>(w) != nullptr)
+        return "choice";
+    if (dynamic_cast<::SpinInput*>(w) != nullptr || dynamic_cast<wxSpinCtrl*>(w) != nullptr || dynamic_cast<wxSpinCtrlDouble*>(w) != nullptr)
+        return "spin";
+    if (dynamic_cast<::TextInput*>(w) != nullptr || dynamic_cast<wxTextCtrl*>(w) != nullptr)
+        return "text";
+    if (dynamic_cast<wxSlider*>(w) != nullptr)
+        return "slider";
+    if (dynamic_cast<wxListBox*>(w) != nullptr || dynamic_cast<wxDataViewCtrl*>(w) != nullptr || dynamic_cast<wxGrid*>(w) != nullptr ||
+        dynamic_cast<wxListCtrl*>(w) != nullptr)
+        return "list";
+    if (dynamic_cast<wxBookCtrlBase*>(w) != nullptr)
+        return "tabs";
+    if (dynamic_cast<::RadioGroup*>(w) != nullptr || dynamic_cast<::TabCtrl*>(w) != nullptr)
+        return "selector";
+    if (dynamic_cast<wxStaticText*>(w) != nullptr)
+        return "label";
+    // Edge: the message of our message and error dialogs is a wxHtmlWindow; its text is its value.
+    if (dynamic_cast<wxHtmlWindow*>(w) != nullptr)
+        return "html";
+    // Custom-drawn controls (the StaticBox family and the like) show a label but have no class of their own
+    // here. Windows gives a window created without a label its name as its text, so a label that is the window's
+    // own default name (a bare panel's "panel") is none.
+    const wxString label = w->GetLabel();
+    if (w->GetChildren().empty() && !label.empty() && !(label == w->GetName() && is_default_name(into_u8(label), w)))
+        return "control";
+    return {};
+}
+
+namespace {
+
+wxTextEntry* text_entry(wxWindow* w)
+{
+    if (dynamic_cast<::ComboBox*>(w) != nullptr)
+        return nullptr; // a TextInput too, but its value is the selection
+    if (auto* ti = dynamic_cast<::TextInput*>(w))
+        return ti->GetTextCtrl();
+    return dynamic_cast<wxTextEntry*>(w);
+}
+
+// A wxBookCtrlBase whose pages a person picks by their titles; a wxSimplebook shows none.
+bool has_page_titles(const wxBookCtrlBase& book)
+{
+    if (dynamic_cast<const wxSimplebook*>(&book) != nullptr)
+        return false;
+    for (size_t i = 0; i < book.GetPageCount(); ++i)
+        if (!book.GetPageText(i).empty())
+            return true;
+    return false;
+}
+
+} // namespace
+
+namespace {
+std::string row_label(wxWindow* w);
+}
+
+std::optional<SelectorChoices> selector_choices(wxWindow* w)
+{
+    SelectorChoices out;
+    if (auto* group = dynamic_cast<::RadioGroup*>(w)) {
+        // Its options' labels are its buttons, in order, each beside its radio icon.
+        for (wxWindow* child : group->GetChildren())
+            if (dynamic_cast<::Button*>(child) != nullptr) {
+                wxString label = wxStripMenuCodes(child->GetLabel());
+                label.Replace("\n", " ");
+                out.options.push_back(into_u8(label));
+            }
+        out.selected = group->GetSelection();
+    } else if (auto* tabs = dynamic_cast<::TabCtrl*>(w)) {
+        for (unsigned int i = 0; i < tabs->GetCount(); ++i)
+            out.options.push_back(into_u8(tabs->GetItemText(i)));
+        out.selected = tabs->GetSelection();
+    } else if (auto* book = dynamic_cast<wxBookCtrlBase*>(w); book != nullptr && has_page_titles(*book)) {
+        for (size_t i = 0; i < book->GetPageCount(); ++i)
+            out.options.push_back(into_u8(book->GetPageText(i)));
+        out.selected = book->GetSelection();
+    } else
+        return std::nullopt;
+    return out;
+}
+
+bool secret_by_name(const std::string& label, const std::string& option)
+{
+    const std::string text = inspector_lower(label + " " + option);
+    for (const char* word : {"password", "passcode", "access code", "access_code", "api key", "apikey", "api_key", "token", "secret",
+                             "serial number"})
+        if (text.find(word) != std::string::npos)
+            return true;
+    return false;
+}
+
+bool holds_secret(wxWindow* w)
+{
+    if (w == nullptr)
+        return false;
+    // The style bit means a password only on a text control; other classes use the same bit for other things.
+    auto secret = [](wxWindow* x) {
+        return x->GetName() == kSecretField || (dynamic_cast<wxTextCtrl*>(x) != nullptr && x->HasFlag(wxTE_PASSWORD));
+    };
+    if (secret(w))
+        return true;
+    if (auto* ti = dynamic_cast<::TextInput*>(w); ti != nullptr && ti->GetTextCtrl() != nullptr && secret(ti->GetTextCtrl()))
+        return true;
+    // Edge: most of our fields for access codes, API keys and tokens are plain text inputs, so a text field is
+    // also judged by what it is called.
+    if (text_entry(w) == nullptr)
+        return false;
+    wxString tip = w->GetToolTipText().BeforeFirst(wxUniChar(10));
+    return secret_by_name(row_label(w) + " " + into_u8(w->GetLabel()) + " " + into_u8(tip), option_key_of(w));
+}
+
+std::string value_of(wxWindow* w)
+{
+    if (auto* web = dynamic_cast<wxWebView*>(w))
+        return without_query(into_u8(web->GetCurrentURL()));
+    if (auto* html = dynamic_cast<wxHtmlWindow*>(w)) {
+        // The shown text, without its markup; a long page is cut.
+        static constexpr std::size_t kMaxHtmlText = 4000;
+        wxString text = html->ToText();
+        std::string out = into_u8(text.Trim().Trim(false));
+        if (out.size() > kMaxHtmlText) {
+            std::size_t cut = kMaxHtmlText;
+            while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80)
+                --cut; // not inside a UTF-8 sequence
+            out.erase(cut);
+            out += " ...";
+        }
+        return out;
+    }
+    if (auto* spin = dynamic_cast<::SpinInput*>(w))
+        return std::to_string(spin->GetValue());
+    if (auto* spin = dynamic_cast<wxSpinCtrl*>(w))
+        return std::to_string(spin->GetValue());
+    if (auto* spin = dynamic_cast<wxSpinCtrlDouble*>(w))
+        return std::to_string(spin->GetValue());
+    if (auto* slider = dynamic_cast<wxSlider*>(w))
+        return std::to_string(slider->GetValue());
+    if (auto* items = dynamic_cast<wxItemContainer*>(w); items != nullptr && dynamic_cast<wxListBox*>(w) == nullptr) {
+        const int sel = items->GetSelection();
+        if (sel != wxNOT_FOUND)
+            return into_u8(items->GetString(unsigned(sel)));
+    }
+    if (const std::optional<SelectorChoices> choices = selector_choices(w);
+        choices && choices->selected >= 0 && choices->selected < int(choices->options.size()) && dynamic_cast<wxBookCtrlBase*>(w) == nullptr)
+        return choices->options[std::size_t(choices->selected)];
+    if (holds_secret(w))
+        return {};
+    if (wxTextEntry* te = text_entry(w))
+        return into_u8(te->GetValue());
+    return {};
+}
+
+int checked_of(wxWindow* w)
+{
+    if (auto* c = dynamic_cast<wxCheckBox*>(w)) {
+        if (c->Is3State() && c->Get3StateValue() == wxCHK_UNDETERMINED)
+            return 2;
+        return c->GetValue() ? 1 : 0;
+    }
+    if (auto* t = dynamic_cast<wxBitmapToggleButton*>(w)) // CheckBox and SwitchButton too
+        return t->GetValue() ? 1 : 0;
+    if (auto* t = dynamic_cast<wxToggleButton*>(w))
+        return t->GetValue() ? 1 : 0;
+    if (auto* r = dynamic_cast<wxRadioButton*>(w))
+        return r->GetValue() ? 1 : 0;
+    return -1;
+}
+
+namespace {
+
+// The text left of a control on its row: how the forms label their fields.
+std::string row_label(wxWindow* w)
+{
+    wxWindow* parent = w->GetParent();
+    if (parent == nullptr)
+        return {};
+    const wxRect r  = w->GetRect();
+    const int    cy = r.y + r.height / 2;
+    wxWindow*    best    = nullptr;
+    int          best_dx = INT_MAX;
+    for (wxWindow* sib : parent->GetChildren()) {
+        if (sib == w || !sib->IsShown() || sib->GetLabel().Trim().empty())
+            continue;
+        if (dynamic_cast<wxStaticText*>(sib) == nullptr && kind_of(sib) != "control")
+            continue;
+        const wxRect s = sib->GetRect();
+        if (s.GetRight() > r.x || cy < s.y || cy > s.GetBottom())
+            continue;
+        if (r.x - s.GetRight() < best_dx) {
+            best_dx = r.x - s.GetRight();
+            best    = sib;
+        }
+    }
+    if (best == nullptr)
+        return {};
+    wxString label = best->GetLabel();
+    label.Replace("\n", " ");
+    return into_u8(label.Trim().Trim(false));
+}
+
+} // namespace
+
+std::string option_label(const std::string& key)
+{
+    const ConfigOptionDef* def = print_config_def.get(key.substr(0, key.find('[')));
+    return def == nullptr || def->label.empty() ? std::string() : into_u8(_(def->label));
+}
+
+std::string label_of(wxWindow* w)
+{
+    // A popup has no title, and a drop-down list's tooltip is the hovered item's.
+    if (dynamic_cast<wxPopupWindow*>(w) != nullptr)
+        return {};
+    if (auto* tlw = dynamic_cast<wxTopLevelWindow*>(w))
+        return into_u8(tlw->GetTitle());
+    // Input fields are named by the setting they edit or the label on their row; their own label is a unit ("mm")
+    // or nothing.
+    const std::string kind = kind_of(w);
+    if (kind == "text" || kind == "spin" || kind == "combo" || kind == "choice" || kind == "slider" || kind == "toggle" || kind == "switch" ||
+        kind == "selector" || ((kind == "checkbox" || kind == "radio") && w->GetLabel().Trim().empty())) {
+        if (const std::string key = option_key_of(w); !key.empty())
+            if (std::string l = option_label(key); !l.empty())
+                return l;
+        if (std::string l = row_label(w); !l.empty())
+            return l;
+    }
+    wxString label = w->GetLabel();
+    if (label.Trim().Trim(false).empty() && dynamic_cast<wxStaticText*>(w) == nullptr) {
+        // Icon buttons say what they do in their tooltip.
+        label = w->GetToolTipText().BeforeFirst('\n');
+        if (label.StartsWith(_L("parameter name") + ": "))
+            label.clear();
+    }
+    label.Replace("\n", " ");
+    // Windows gives a window created without a label its name as its text: a bare panel's "panel" is no label.
+    if (label == w->GetName() && is_default_name(into_u8(label), w))
+        return {};
+    return into_u8(wxStripMenuCodes(label));
+}
+
+// The setting fields have a "parameter name: <option key>" line in their tooltip.
+std::string option_key_of(wxWindow* w)
+{
+    auto from_tooltip = [](wxWindow* x) -> std::string {
+        const wxString prefix = _L("parameter name") + ": ";
+        for (const wxString& line : wxSplit(x->GetToolTipText(), '\n', '\0')) {
+            if (!line.StartsWith(prefix))
+                continue;
+            const std::string key = into_u8(line.Mid(prefix.length()).Trim());
+            const bool ok = !key.empty() && std::all_of(key.begin(), key.end(), [](unsigned char c) {
+                return std::isalnum(c) || c == '_' || c == '[' || c == ']';
+            });
+            return ok ? key : std::string();
+        }
+        return {};
+    };
+    if (std::string key = from_tooltip(w); !key.empty())
+        return key;
+    // TextInput and SpinInput put the tooltip on their inner text control.
+    if (dynamic_cast<::TextInput*>(w) != nullptr || dynamic_cast<::SpinInput*>(w) != nullptr)
+        for (wxWindow* child : w->GetChildren())
+            if (std::string key = from_tooltip(child); !key.empty())
+                return key;
+    return {};
+}
+
+std::string meaningful_name(wxWindow* w)
+{
+    const std::string name = into_u8(w->GetName());
+    return is_default_name(name, w) ? std::string() : name;
+}
+
+namespace {
+
+wxPoint client_pos_in_tlw(wxWindow* w)
+{
+    wxWindow* tlw = wxGetTopLevelParent(w);
+    if (tlw == nullptr || tlw == w)
+        return {0, 0};
+    return w->ClientToScreen(wxPoint(0, 0)) - tlw->ClientToScreen(wxPoint(0, 0));
+}
+
+// Shown top-level windows: the main frame first, then the others (modal dialogs last, in the order they opened).
+std::vector<wxTopLevelWindow*> top_level_windows(ModalTracker& modals)
+{
+    std::vector<wxTopLevelWindow*> out;
+    if (wxGetApp().mainframe != nullptr && wxGetApp().mainframe->IsShown())
+        out.push_back(wxGetApp().mainframe);
+    const std::vector<wxDialog*> stack = modals.stack();
+    for (wxWindow* w : wxTopLevelWindows) {
+        auto* tlw = dynamic_cast<wxTopLevelWindow*>(w);
+        if (tlw == nullptr || !tlw->IsShown() || tlw == wxGetApp().mainframe || tlw->GetName() == kHiddenFromAutomation)
+            continue;
+        if (std::find(stack.begin(), stack.end(), tlw) != stack.end())
+            continue;
+        out.push_back(tlw);
+    }
+    for (wxDialog* d : stack)
+        if (d->IsShown())
+            out.push_back(d);
+    return out;
+}
+
+// A menu item's label as automation names it: without mnemonic and without the key shown after it, so a menu
+// path is the same on every platform.
+std::string menu_label(const wxMenuItem& item) { return into_u8(item.GetItemLabelText()); }
+
+// The menu `menu` is a submenu of, at any depth, or `menu` itself.
+wxMenu& menu_root(wxMenu& menu)
+{
+    wxMenu* root = &menu;
+    while (root->GetParent() != nullptr)
+        root = root->GetParent();
+    return *root;
+}
+
+// A menu path's next step: "File>Export"; an item of a menu without a name of its own is named alone.
+std::string menu_path(const std::string& prefix, const std::string& label) { return prefix.empty() ? label : prefix + ">" + label; }
+
+// The menus of the main window: its menu bar on macOS; elsewhere the title bar's File menu, its dropdown menu
+// and its Calibration menu. Edge: the dropdown holds items of its own beside its submenus (Preferences, Themes,
+// Costs), so it is listed whole under no name: "Edit>Undo", "Preferences".
+std::vector<std::pair<std::string, wxMenu*>> main_menus()
+{
+    std::vector<std::pair<std::string, wxMenu*>> out;
+    MainFrame* frame = wxGetApp().mainframe;
+    if (frame == nullptr)
+        return out;
+    if (wxMenuBar* bar = frame->GetMenuBar(); bar != nullptr) {
+        for (size_t i = 0; i < bar->GetMenuCount(); ++i)
+            out.emplace_back(into_u8(wxStripMenuCodes(bar->GetMenuLabel(i))), bar->GetMenu(i));
+        return out;
+    }
+    if (BBLTopbar* topbar = frame->topbar()) {
+        wxMenu* top  = topbar->GetTopMenu();
+        wxMenu* file = topbar->GetFileMenu();
+        if (file != nullptr && &menu_root(*file) != top)
+            out.emplace_back(into_u8(_L("File")), file);
+        if (top != nullptr)
+            out.emplace_back(std::string(), top);
+        if (wxMenu* calib = topbar->GetCalibMenu(); calib != nullptr && calib->GetMenuItemCount() > 0)
+            out.emplace_back(into_u8(_L("Calibration")), calib);
+    }
+    return out;
+}
+
+// Finds a menu item by id under the main menus, with its label path.
+wxMenuItem* find_menu_item(int id, std::string* path)
+{
+    std::function<wxMenuItem*(wxMenu*, const std::string&)> search = [&](wxMenu* menu, const std::string& prefix) -> wxMenuItem* {
+        for (wxMenuItem* item : menu->GetMenuItems()) {
+            if (item->IsSeparator())
+                continue;
+            const std::string here = menu_path(prefix, menu_label(*item));
+            if (item->GetId() == id && !item->IsSubMenu()) {
+                if (path)
+                    *path = here;
+                return item;
+            }
+            if (item->IsSubMenu())
+                if (wxMenuItem* found = search(item->GetSubMenu(), here))
+                    return found;
+        }
+        return nullptr;
+    };
+    for (const auto& [label, menu] : main_menus())
+        if (wxMenuItem* found = search(menu, label))
+            return found;
+    return nullptr;
+}
+
+// A dialog the system draws: wx has no windows inside it to walk.
+bool is_native_dialog(wxDialog* dialog)
+{
+    return dynamic_cast<wxMessageDialog*>(dialog) != nullptr || dynamic_cast<wxFileDialog*>(dialog) != nullptr ||
+           dynamic_cast<wxDirDialog*>(dialog) != nullptr || dynamic_cast<wxColourDialog*>(dialog) != nullptr ||
+           dynamic_cast<wxFontDialog*>(dialog) != nullptr;
+}
+
+} // namespace
+
+// ---- popups and rows of lists -----------------------------------------------------------------
+
+wxWindow* owning_window(wxWindow* w)
+{
+    wxWindow* top = w != nullptr ? wxGetTopLevelParent(w) : nullptr;
+    while (dynamic_cast<wxPopupWindow*>(top) != nullptr && top->GetParent() != nullptr)
+        top = wxGetTopLevelParent(top->GetParent());
+    return top;
+}
+
+bool skipped_by_walks(const wxWindow* w) { return w->GetName() == kHiddenFromAutomation; }
+
+bool hidden_from_automation(const wxWindow* w)
+{
+    for (const wxWindow* at = w; at != nullptr; at = at->GetParent()) {
+        if (at->GetName() == kHiddenFromAutomation)
+            return true;
+        // A popup belongs to the window that opened it; any other top-level window ends the chain.
+        if (at->IsTopLevel() && dynamic_cast<const wxPopupWindow*>(at) == nullptr)
+            return false;
+    }
+    return false;
+}
+
+std::string within_of(wxWindow* w)
+{
+    wxWindow* top = owning_window(w);
+    return top != nullptr && top != wxGetApp().mainframe ? label_of(top) : std::string();
+}
+
+std::vector<wxWindow*> popups_of(wxWindow* top)
+{
+    std::vector<wxWindow*> out;
+    std::function<void(wxWindow*)> visit = [&](wxWindow* w) {
+        for (wxWindow* child : w->GetChildren()) {
+            if (dynamic_cast<wxTopLevelWindow*>(child) != nullptr || !child->IsShown() || skipped_by_walks(child))
+                continue;
+            if (dynamic_cast<wxPopupWindow*>(child) != nullptr)
+                out.push_back(child);
+            visit(child);
+        }
+    };
+    if (top != nullptr)
+        visit(top);
+    return out;
+}
+
+namespace {
+
+std::string joined(const std::vector<std::string>& parts, const char* separator)
+{
+    std::string out;
+    for (std::size_t i = 0; i < parts.size(); ++i)
+        out += (i == 0 ? "" : separator) + parts[i];
+    return out;
+}
+
+// The object list's columns by model column (ColumnNumber): it shows no header, so they are named here.
+const char* const kObjectListColumns[] = {"Name", "Printable", "Visibility", "Filament", "Support", "Color", "Sinking", "Editing"};
+
+std::vector<wxDataViewColumn*> shown_columns(wxDataViewCtrl& ctrl)
+{
+    std::vector<wxDataViewColumn*> out;
+    for (unsigned i = 0; i < ctrl.GetColumnCount(); ++i)
+        if (wxDataViewColumn* c = ctrl.GetColumn(i); c != nullptr && !c->IsHidden())
+            out.push_back(c);
+    return out;
+}
+
+std::string column_name(wxDataViewCtrl& ctrl, const wxDataViewColumn& col, std::size_t pos)
+{
+    if (dynamic_cast<ObjectList*>(&ctrl) != nullptr && col.GetModelColumn() < std::size(kObjectListColumns))
+        return kObjectListColumns[col.GetModelColumn()];
+    wxString title = col.GetTitle();
+    const std::string name = into_u8(title.Trim().Trim(false));
+    return name.empty() ? "#" + std::to_string(pos + 1) : name;
+}
+
+// A cell's text as it shows: outside macOS some trees draw theirs from markup (<b>, <span color="...">), whose
+// tags and entities are not shown. Other text is kept as it is.
+std::string shown_text(const wxString& value)
+{
+    const std::string text = into_u8(value);
+    if (text.empty() || text.front() != '<')
+        return text;
+    static constexpr std::pair<std::string_view, char> entities[] = {{"&lt;", '<'}, {"&gt;", '>'}, {"&amp;", '&'}, {"&quot;", '"'}, {"&apos;", '\''}};
+    std::string out;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '<') {
+            if ((i = text.find('>', i)) == std::string::npos)
+                return text;
+            continue;
+        }
+        char c = text[i];
+        if (c == '&')
+            for (const auto& [entity, plain] : entities)
+                if (text.compare(i, entity.size(), entity) == 0) {
+                    c = plain;
+                    i += entity.size() - 1;
+                    break;
+                }
+        out += c;
+    }
+    return out;
+}
+
+// The text a data view cell shows, or for a checkbox cell nothing, its state going to `checked` (the row's
+// first). Icon cells show nothing.
+std::optional<std::string> cell_text(wxDataViewModel& model, const wxDataViewItem& item, unsigned col, int& checked)
+{
+    wxVariant v;
+    model.GetValue(v, item, col);
+    const wxString type = v.GetType();
+    if (type == "bool") {
+        if (checked < 0)
+            checked = v.GetBool() ? 1 : 0;
+        return std::nullopt;
+    }
+    if (type == "string")
+        return shown_text(v.GetString());
+    if (type == "wxDataViewIconText") {
+        wxDataViewIconText text;
+        text << v;
+        return shown_text(text.GetText());
+    }
+    if (type == "DataViewBitmapText") {
+        DataViewBitmapText text;
+        text << v;
+        return shown_text(text.GetText());
+    }
+    if (type == "long" || type == "double")
+        return into_u8(v.MakeString());
+    return std::nullopt;
+}
+
+void data_view_rows(wxDataViewCtrl& ctrl, std::vector<ListRow>& out, std::size_t limit)
+{
+    wxDataViewModel* model = ctrl.GetModel();
+    if (model == nullptr)
+        return;
+    const std::vector<wxDataViewColumn*> cols = shown_columns(ctrl);
+    // Expanded branches only: a row a person does not see is not listed. (Upstream lists collapsed ones too, for
+    // the actions that expand them; those come with the input slice.)
+    std::function<void(const wxDataViewItem&, const std::vector<std::string>&, int)> add =
+        [&](const wxDataViewItem& parent, const std::vector<std::string>& above, int depth) {
+            wxDataViewItemArray children;
+            model->GetChildren(parent, children);
+            for (const wxDataViewItem& item : children) {
+                if (out.size() >= limit)
+                    return;
+                ListRow row;
+                row.path = above;
+                bool labelled = false;
+                for (wxDataViewColumn* col : cols) {
+                    const std::optional<std::string> text = cell_text(*model, item, col->GetModelColumn(), row.checked);
+                    if (!text)
+                        continue;
+                    if (!labelled)
+                        row.path.push_back(*text);
+                    else if (!text->empty())
+                        row.value += (row.value.empty() ? "" : " | ") + *text;
+                    labelled = true;
+                }
+                if (!labelled)
+                    row.path.emplace_back();
+                row.selected = ctrl.IsSelected(item);
+                row.depth    = depth;
+                row.item     = item;
+                const std::vector<std::string> path = row.path;
+                out.push_back(std::move(row));
+                if (model->IsContainer(item) && ctrl.IsExpanded(item))
+                    add(item, path, depth + 1);
+            }
+        };
+    add(wxDataViewItem(nullptr), {}, 0);
+}
+
+void list_box_rows(wxListBox& box, std::vector<ListRow>& out, std::size_t limit)
+{
+    auto* checks = dynamic_cast<wxCheckListBox*>(&box);
+    for (unsigned i = 0; i < box.GetCount() && out.size() < limit; ++i) {
+        ListRow row;
+        row.path     = {into_u8(box.GetString(i))};
+        row.checked  = checks == nullptr ? -1 : checks->IsChecked(i) ? 1 : 0;
+        row.selected = box.IsSelected(int(i));
+        row.index    = int(i);
+        out.push_back(std::move(row));
+    }
+}
+
+// A table's column titles as its header shows them, without a sort indicator; empty for a hidden or untitled
+// column. A table that hides its column labels draws its titles as its first row, so they are read from there.
+std::vector<std::string> grid_titles(wxGrid& grid)
+{
+    const bool               header_row = grid.GetColLabelSize() == 0;
+    std::vector<std::string> out(std::size_t(std::max(grid.GetNumberCols(), 0)));
+    for (int c = 0; c < int(out.size()); ++c) {
+        if (!grid.IsColShown(c) || (header_row && grid.GetNumberRows() == 0))
+            continue;
+        wxString title = header_row ? grid.GetCellValue(0, c) : grid.GetColLabelValue(c);
+        title.Trim();
+        while (title.EndsWith(wxString::FromUTF8("\xE2\x86\x91")) || title.EndsWith(wxString::FromUTF8("\xE2\x86\x93")))
+            title.RemoveLast().Trim();
+        out[std::size_t(c)] = into_u8(title);
+    }
+    return out;
+}
+
+// A cell's text without the indent a table may draw parts with; a checkbox cell's state.
+std::string grid_cell(wxGrid& grid, int row, int col)
+{
+    wxGridTableBase* table = grid.GetTable();
+    if (table->GetTypeName(row, col) == wxGRID_VALUE_BOOL && table->CanGetValueAs(row, col, wxGRID_VALUE_BOOL))
+        return table->GetValueAsBool(row, col) ? "yes" : "no";
+    wxString text = grid.GetCellValue(row, col);
+    return into_u8(text.Trim().Trim(false));
+}
+
+// The column a table row is named by: its "Name" column, else its first titled one.
+int grid_name_column(const std::vector<std::string>& titles)
+{
+    const auto name = std::find(titles.begin(), titles.end(), "Name");
+    if (name != titles.end())
+        return int(name - titles.begin());
+    const auto titled = std::find_if(titles.begin(), titles.end(), [](const std::string& t) { return !t.empty(); });
+    return titled == titles.end() ? -1 : int(titled - titles.begin());
+}
+
+// A table's rows: named by their "Name" cell, else by their row label where the table shows one, else by their
+// first titled cell, with every titled cell as the value.
+void grid_rows(wxGrid& grid, std::vector<ListRow>& out, std::size_t limit)
+{
+    if (grid.GetTable() == nullptr)
+        return;
+    const std::vector<std::string> titles = grid_titles(grid);
+    const bool                     named  = std::find(titles.begin(), titles.end(), "Name") != titles.end();
+    const int                      name   = grid_name_column(titles);
+    for (int r = grid.GetColLabelSize() == 0 ? 1 : 0; r < grid.GetNumberRows() && out.size() < limit; ++r) {
+        if (!grid.IsRowShown(r))
+            continue;
+        ListRow                  row;
+        std::vector<std::string> cells;
+        for (int c = 0; c < int(titles.size()); ++c)
+            if (!titles[std::size_t(c)].empty())
+                cells.push_back(grid_cell(grid, r, c));
+        row.path     = {!named && grid.GetRowLabelSize() > 0 ? into_u8(grid.GetRowLabelValue(r)) : name >= 0 ? grid_cell(grid, r, name) : std::string()};
+        row.value    = joined(cells, " | ");
+        row.selected = grid.GetGridCursorRow() == r;
+        row.index    = r;
+        out.push_back(std::move(row));
+    }
+}
+
+// A report list's column titles, "#n" for an untitled one; nothing for the other list modes, whose items have
+// only their text.
+std::vector<std::string> list_ctrl_columns(wxListCtrl& list)
+{
+    std::vector<std::string> out;
+    if (!list.InReportView())
+        return out;
+    for (int c = 0; c < list.GetColumnCount(); ++c) {
+        wxListItem column;
+        column.SetMask(wxLIST_MASK_TEXT);
+        list.GetColumn(c, column);
+        wxString title = column.GetText();
+        title.Trim().Trim(false);
+        out.push_back(title.empty() ? "#" + std::to_string(c + 1) : into_u8(title));
+    }
+    return out;
+}
+
+// A list control's items: named by their first column, with the other columns as the value.
+void list_ctrl_rows(wxListCtrl& list, std::vector<ListRow>& out, std::size_t limit)
+{
+    const int columns = list.InReportView() ? list.GetColumnCount() : 1;
+    for (long i = 0; i < list.GetItemCount() && out.size() < limit; ++i) {
+        ListRow                  row;
+        std::vector<std::string> cells;
+        for (int c = 1; c < columns; ++c)
+            cells.push_back(into_u8(list.GetItemText(i, c)));
+        row.path     = {into_u8(list.GetItemText(i, 0))};
+        row.value    = joined(cells, " | ");
+        row.selected = list.GetItemState(i, wxLIST_STATE_SELECTED) != 0;
+        row.index    = int(i);
+        out.push_back(std::move(row));
+    }
+}
+
+std::optional<ListRow> find_row(wxWindow& list, const std::vector<std::string>& path, int twin)
+{
+    for (ListRow& row : list_rows(&list))
+        if (row.path == path && row.twin == twin)
+            return std::move(row);
+    return std::nullopt;
+}
+
+} // namespace
+
+std::vector<ListRow> list_rows(wxWindow* list, std::size_t limit)
+{
+    std::vector<ListRow> out;
+    if (auto* view = dynamic_cast<wxDataViewCtrl*>(list))
+        data_view_rows(*view, out, limit);
+    else if (auto* box = dynamic_cast<wxListBox*>(list))
+        list_box_rows(*box, out, limit);
+    else if (auto* grid = dynamic_cast<wxGrid*>(list))
+        grid_rows(*grid, out, limit);
+    else if (auto* items = dynamic_cast<wxListCtrl*>(list))
+        list_ctrl_rows(*items, out, limit);
+    // Rows with the same labels are told apart by their order.
+    std::map<std::vector<std::string>, int> seen;
+    for (ListRow& row : out)
+        row.twin = seen[row.path]++;
+    return out;
+}
+
+bool is_row_list(wxWindow* w)
+{
+    return dynamic_cast<wxDataViewCtrl*>(w) != nullptr || dynamic_cast<wxListBox*>(w) != nullptr || dynamic_cast<wxGrid*>(w) != nullptr ||
+           dynamic_cast<wxListCtrl*>(w) != nullptr;
+}
+
+std::vector<std::string> list_columns(wxWindow* list)
+{
+    std::vector<std::string> out;
+    if (auto* view = dynamic_cast<wxDataViewCtrl*>(list)) {
+        const std::vector<wxDataViewColumn*> cols = shown_columns(*view);
+        for (std::size_t i = 0; i < cols.size(); ++i)
+            out.push_back(column_name(*view, *cols[i], i));
+    } else if (auto* grid = dynamic_cast<wxGrid*>(list)) {
+        for (const std::string& title : grid_titles(*grid))
+            if (!title.empty())
+                out.push_back(title);
+    } else if (auto* items = dynamic_cast<wxListCtrl*>(list))
+        out = list_ctrl_columns(*items);
+    return out;
+}
+
+// ---- snapshot ---------------------------------------------------------------------------------
+
+// How many rows of one list a snapshot lists; the rest count as omitted.
+static constexpr std::size_t kMaxRowsPerList = 200;
+
+bool UiInspector::push(UiNode node, UiTarget target, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& o)
+{
+    if (!o.query.empty()) {
+        const std::string q = inspector_lower(o.query);
+        if (inspector_lower(node.label).find(q) == std::string::npos && inspector_lower(node.value).find(q) == std::string::npos &&
+            inspector_lower(node.name).find(q) == std::string::npos && inspector_lower(node.cls).find(q) == std::string::npos &&
+            inspector_lower(node.kind) != q && inspector_lower(node.option).find(q) == std::string::npos)
+            return false;
+    }
+    if (int(nodes.size()) >= o.max_nodes) {
+        ++omitted;
+        return false;
+    }
+    node.ref = add_ref(std::move(target));
+    nodes.push_back(std::move(node));
+    return true;
+}
+
+std::string UiInspector::add_ref(UiTarget target)
+{
+    const uint64_t generation = m_ui_generation();
+    std::function<bool()> alive;
+    char                  kind = 'w';
+    switch (target.kind) {
+    case UiTarget::Kind::Window: {
+        wxWeakRef<wxWindow> weak = target.window;
+        const int           page = target.page;
+        const std::string   text = target.name;
+        alive = [weak, page, text] {
+            wxWindow* w = weak.get();
+            if (w == nullptr || page < 0)
+                return w != nullptr;
+            auto* book = dynamic_cast<wxBookCtrlBase*>(w);
+            return book != nullptr && page < int(book->GetPageCount()) && into_u8(book->GetPageText(size_t(page))) == text;
+        };
+        break;
+    }
+    case UiTarget::Kind::MenuItem: {
+        kind = 'm';
+        const int id = target.menu_id;
+        const std::string path = target.menu_path;
+        alive = [id, path] {
+            std::string now;
+            return find_menu_item(id, &now) != nullptr && now == path;
+        };
+        break;
+    }
+    case UiTarget::Kind::Row: {
+        kind  = 'r';
+        alive = [weak = target.window, path = target.row_path, twin = target.row_twin] {
+            wxWindow* w = weak.get();
+            return w != nullptr && find_row(*w, path, twin).has_value();
+        };
+        break;
+    }
+    }
+    return m_refs.add(kind, generation, std::move(target), std::move(alive));
+}
+
+void UiInspector::add_menus(wxMenu* menu, const std::string& path, wxWindow* frame, int depth, std::vector<UiNode>& nodes,
+                            std::size_t& omitted, const SnapshotOptions& o)
+{
+    for (wxMenuItem* item : menu->GetMenuItems()) {
+        if (item->IsSeparator())
+            continue;
+        const std::string label = menu_label(*item);
+        const std::string here  = menu_path(path, label);
+        UiNode node;
+        node.kind    = item->IsSubMenu() ? "menu" : "menu_item";
+        node.label   = label;
+        node.enabled = menu_item_reachable(*item);
+        node.depth   = depth;
+        if (item->IsCheckable())
+            node.checked = item->IsChecked() ? 1 : 0;
+        if (item->IsSubMenu()) {
+            // Submenus are listed for structure; their items carry the refs.
+            if (o.query.empty() && int(nodes.size()) < o.max_nodes) {
+                node.ref = "-";
+                nodes.push_back(node);
+            }
+            add_menus(item->GetSubMenu(), here, frame, depth + 1, nodes, omitted, o);
+            continue;
+        }
+        UiTarget t;
+        t.kind      = UiTarget::Kind::MenuItem;
+        t.window    = frame;
+        t.menu_id   = item->GetId();
+        t.menu_path = here;
+        t.locator   = {{"menu", here}};
+        push(std::move(node), std::move(t), nodes, omitted, o);
+    }
+}
+
+void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& o)
+{
+    // A dialog the system draws has no wx windows inside and may not report itself shown while its box is up: it
+    // is one line that says so.
+    if (auto* dialog = dynamic_cast<wxDialog*>(w); dialog != nullptr && is_native_dialog(dialog)) {
+        UiNode node;
+        node.kind  = "dialog";
+        node.cls   = short_class(w);
+        node.label = label_of(w);
+        node.note  = "drawn by the system: its text and buttons cannot be read";
+        node.depth = depth;
+        UiTarget t;
+        t.kind    = UiTarget::Kind::Window;
+        t.window  = w;
+        t.locator = {{"class", node.cls}};
+        push(std::move(node), std::move(t), nodes, omitted, o);
+        return;
+    }
+    if (o.visible_only && !w->IsShownOnScreen())
+        return;
+    const std::string kind = kind_of(w);
+    const std::string name = meaningful_name(w);
+    std::string       label = label_of(w);
+    const bool        top   = dynamic_cast<wxTopLevelWindow*>(w) != nullptr;
+    const bool        popup = kind == "popup";
+    const bool interesting  = top || (!kind.empty() && (kind != "label" || !label.empty())) || !name.empty();
+    const bool        list  = is_row_list(w);
+    int        child_depth  = depth;
+    if (interesting) {
+        UiNode node;
+        node.kind    = kind.empty() ? "panel" : kind;
+        node.cls     = short_class(w);
+        node.value   = value_of(w);
+        node.label   = label == node.value ? std::string() : label;
+        node.name    = name;
+        node.option  = option_key_of(w);
+        node.enabled = w->IsEnabled();
+        node.focused = wxWindow::FindFocus() == w;
+        node.checked = checked_of(w);
+        node.depth   = depth;
+        if (list) {
+            if (const std::vector<std::string> columns = list_columns(w); columns.size() > 1)
+                node.note = "columns: " + joined(columns, " | ");
+        } else if (kind == "selector") {
+            if (const std::optional<SelectorChoices> choices = selector_choices(w))
+                node.note = "options: " + joined(choices->options, " | ");
+        } else if (holds_secret(w))
+            node.note = "value withheld";
+        else if (kind == "canvas")
+            node.note = "its toolbars, gizmos and panels are not listed yet";
+        else if (kind == "webview")
+            node.note = "the page's elements are not listed yet";
+        const wxPoint pos  = top || popup ? w->GetScreenPosition() : client_pos_in_tlw(w);
+        const wxSize  size = w->GetSize();
+        node.x = pos.x, node.y = pos.y, node.w = size.x, node.h = size.y;
+        UiTarget t;
+        t.kind   = UiTarget::Kind::Window;
+        t.window = w;
+        wxWindow* tlw = owning_window(w);
+        // A web view's class differs per platform (WebKit, WebView2), so its locator names the kind.
+        t.locator = {{"class", kind == "webview" ? kind : node.cls}};
+        if (!label.empty())
+            t.locator["label"] = label;
+        if (!name.empty())
+            t.locator["name"] = name;
+        if (!node.option.empty())
+            t.locator = {{"option", node.option}};
+        // The main window's title follows the project name, so its widgets are found without it.
+        if (tlw != nullptr && tlw != w && tlw != wxGetApp().mainframe)
+            t.locator["within"] = label_of(tlw);
+        push(std::move(node), std::move(t), nodes, omitted, o);
+        child_depth = depth + 1;
+    }
+    if (top && w == wxGetApp().mainframe && o.include_menus) {
+        const auto menus = main_menus();
+        // Each menu tree's handlers run once: Windows' top bar holds the menus after File in one menu.
+        std::set<wxMenu*> updated;
+        for (const auto& entry : menus)
+            if (updated.insert(&menu_root(*entry.second)).second)
+                update_menu_ui(*entry.second, *w);
+        for (const auto& [label_text, menu] : menus) {
+            // A menu without a name of its own has no line: its items and submenus are listed at its place.
+            if (!label_text.empty() && o.query.empty() && int(nodes.size()) < o.max_nodes) {
+                UiNode m;
+                m.ref   = "-";
+                m.kind  = "menu";
+                m.label = label_text;
+                m.depth = child_depth;
+                nodes.push_back(m);
+            }
+            add_menus(menu, label_text, w, label_text.empty() ? child_depth : child_depth + 1, nodes, omitted, o);
+        }
+    }
+    // A notebook's pages, so one can be picked by its tab.
+    if (auto* book = dynamic_cast<wxBookCtrlBase*>(w); book != nullptr && kind == "tabs" && has_page_titles(*book))
+        for (size_t i = 0; i < book->GetPageCount(); ++i) {
+            UiNode page;
+            page.kind    = "tab";
+            page.label   = into_u8(book->GetPageText(i));
+            page.checked = book->GetSelection() == int(i) ? 1 : 0;
+            page.depth   = child_depth;
+            UiTarget t;
+            t.kind    = UiTarget::Kind::Window;
+            t.window  = book;
+            t.page    = int(i);
+            t.name    = page.label;
+            t.locator = {{"tab", page.label}};
+            if (wxWindow* tlw = owning_window(book); tlw != nullptr && tlw != wxGetApp().mainframe)
+                t.locator["within"] = label_of(tlw);
+            push(std::move(page), std::move(t), nodes, omitted, o);
+        }
+    // A list's rows; row locators find them again by their labels.
+    if (list) {
+        std::vector<ListRow> rows = list_rows(w, kMaxRowsPerList + 1);
+        if (rows.size() > kMaxRowsPerList) {
+            rows.pop_back();
+            ++omitted;
+        }
+        for (ListRow& r : rows) {
+            UiNode row;
+            row.kind    = "row";
+            row.label   = r.path.back();
+            row.value   = r.value;
+            row.checked = r.checked;
+            row.enabled = r.enabled && w->IsEnabled();
+            row.note    = r.selected ? "selected" : "";
+            row.depth   = child_depth + r.depth;
+            UiTarget t;
+            t.kind     = UiTarget::Kind::Row;
+            t.window   = w;
+            t.locator  = {{"row", row_locator(r.path)}};
+            if (const std::string within = within_of(w); !within.empty())
+                t.locator["within"] = within;
+            t.row_path = std::move(r.path);
+            t.row_twin = r.twin;
+            push(std::move(row), std::move(t), nodes, omitted, o);
+        }
+    }
+    // Web views and canvases are listed by their own means; the composite inputs are one control to the agent,
+    // not their inner text field and buttons; a table's inner windows are its rows.
+    if (kind == "webview" || kind == "canvas" || kind == "html" || kind == "text" || kind == "spin" || kind == "combo" || kind == "checkbox" ||
+        kind == "selector" || dynamic_cast<wxGrid*>(w) != nullptr)
+        return;
+    // Popups are listed after the window they belong to (snapshot()).
+    for (wxWindow* child : w->GetChildren())
+        if (dynamic_cast<wxTopLevelWindow*>(child) == nullptr && dynamic_cast<wxPopupWindow*>(child) == nullptr && !skipped_by_walks(child))
+            walk(child, child_depth, nodes, omitted, o);
+}
+
+std::vector<wxWindow*> UiInspector::snapshot_roots(const SnapshotOptions& o)
+{
+    std::vector<wxWindow*> roots;
+    // A window, then the popups that opened from it, before any window above it.
+    auto with_popups = [&roots](wxWindow* top) {
+        roots.push_back(top);
+        for (wxWindow* popup : popups_of(top))
+            roots.push_back(popup);
+    };
+    if (o.root == "dialog") {
+        if (wxDialog* d = m_modals.top())
+            with_popups(d);
+        else
+            throw ToolFailure("No modal dialog is open");
+    } else if (o.root == "main") {
+        if (wxGetApp().mainframe == nullptr)
+            throw ToolFailure("The main window is not up yet");
+        with_popups(wxGetApp().mainframe);
+    } else if (o.root == "popup") {
+        for (wxTopLevelWindow* tlw : top_level_windows(m_modals))
+            for (wxWindow* popup : popups_of(tlw))
+                roots.push_back(popup);
+    } else if (o.root == "all" || o.root.empty()) {
+        for (wxTopLevelWindow* tlw : top_level_windows(m_modals))
+            with_popups(tlw);
+    } else {
+        // A window's ref as the root comes with resolve(), in the input slice.
+        throw ToolFailure("target must be all, main, dialog or popup");
+    }
+    return roots;
+}
+
+json UiInspector::snapshot(const SnapshotOptions& o)
+{
+    std::vector<UiNode> nodes;
+    std::size_t         omitted = 0;
+    for (wxWindow* root : snapshot_roots(o))
+        walk(root, 0, nodes, omitted, o);
+    json out{{"tree", format_snapshot(nodes, omitted)}, {"nodes", nodes.size()}};
+    if (omitted > 0)
+        out["omitted"] = omitted;
+    json dialogs = m_modals.snapshot();
+    if (!dialogs.empty())
+        out["dialogs"] = std::move(dialogs);
+    return out;
+}
+
+json UiInspector::window_entry(wxTopLevelWindow& tlw, bool modal)
+{
+    const bool        main  = &tlw == wxGetApp().mainframe;
+    auto*             dlg   = dynamic_cast<wxDialog*>(&tlw);
+    const std::string title = label_of(&tlw);
+    json w{{"title", title},
+           {"kind", main ? "main" : dynamic_cast<wxAuiFloatingFrame*>(&tlw) != nullptr ? "panel" : dlg != nullptr ? "dialog" : "window"},
+           {"modal", modal}};
+    if (tlw.GetName() == kHiddenFromAutomation) {
+        w["hidden"] = true;
+    } else if (dlg != nullptr && is_native_dialog(dlg)) {
+        // The system draws it: no tool reaches into it yet.
+        w["native"] = true;
+    } else {
+        // The locator widget_list gives the window, so a journal records the same.
+        UiTarget t;
+        t.kind    = UiTarget::Kind::Window;
+        t.window  = &tlw;
+        t.locator = {{"class", short_class(&tlw)}};
+        if (!title.empty())
+            t.locator["label"] = title;
+        if (const std::string name = meaningful_name(&tlw); !name.empty())
+            t.locator["name"] = name;
+        w["ref"] = add_ref(std::move(t));
+        const wxPoint pos = tlw.GetScreenPosition();
+        w["x"] = pos.x, w["y"] = pos.y;
+        const wxSize size = tlw.GetSize();
+        w["width"] = size.x, w["height"] = size.y;
+        w["state"] = tlw.IsIconized() ? "minimized" : tlw.IsFullScreen() ? "fullscreen" : tlw.IsMaximized() ? "maximized" : "normal";
+        // The main window's style leaves wxRESIZE_BORDER out on macOS, where a person resizes it all the same.
+        w["resizable"] = main || tlw.HasFlag(wxRESIZE_BORDER);
+    }
+    return w;
+}
+
+json UiInspector::windows()
+{
+    const std::vector<wxDialog*> modals = m_modals.stack();
+    json                         out    = json::array();
+    if (wxGetApp().mainframe != nullptr && wxGetApp().mainframe->IsShown())
+        out.push_back(window_entry(*wxGetApp().mainframe, false));
+    for (wxWindow* w : wxTopLevelWindows) {
+        auto* tlw = dynamic_cast<wxTopLevelWindow*>(w);
+        if (tlw == nullptr || !tlw->IsShown() || tlw == wxGetApp().mainframe || std::find(modals.begin(), modals.end(), tlw) != modals.end())
+            continue;
+        auto* dlg = dynamic_cast<wxDialog*>(tlw);
+        out.push_back(window_entry(*tlw, dlg != nullptr && dlg->IsModal()));
+    }
+    // A native dialog may not report itself shown while its box is up.
+    for (wxDialog* d : modals)
+        if (d->IsShown() || is_native_dialog(d))
+            out.push_back(window_entry(*d, true));
+    return out;
+}
+
+// ---- menus ------------------------------------------------------------------------------------
+
+void update_menu_ui(wxMenu& menu, wxWindow& frame)
+{
+    // A submenu opens from its parent, whose opening already ran the handlers of the whole tree.
+    menu_root(menu).UpdateUI(frame.GetEventHandler());
+}
+
+bool menu_item_reachable(const wxMenuItem& item)
+{
+    if (!item.IsEnabled())
+        return false;
+    const wxMenu* menu = item.GetMenu();
+    for (const wxMenu* parent = menu->GetParent(); parent != nullptr; menu = parent, parent = parent->GetParent())
+        for (const wxMenuItem* entry : parent->GetMenuItems())
+            if (entry->GetSubMenu() == menu && !entry->IsEnabled())
+                return false;
+    if (const wxMenuBar* bar = menu->GetMenuBar())
+        for (size_t i = 0; i < bar->GetMenuCount(); ++i)
+            if (bar->GetMenu(i) == menu)
+                return bar->IsEnabledTop(i);
+    return true;
+}
+
+}}} // namespace Slic3r::GUI::Mcp

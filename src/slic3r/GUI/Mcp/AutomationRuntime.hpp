@@ -20,6 +20,7 @@ class wxTimer;
 namespace Slic3r { namespace GUI { namespace Mcp {
 
 class ModalTracker;
+class UiInspector;
 
 // What runs commands for the MCP endpoint: the dispatch core, the UI invoker, the jobs and the modal-dialog
 // tracker. Created by GUI_App in agent test mode only (--mcp); started, suspended and stopped on the UI thread.
@@ -73,6 +74,8 @@ public:
     UiInvoker&            ui() { return *m_invoker; }
     McpCore&              core() { return *m_core; }
     ModalTracker&         modals() { return *m_modals; }
+    // UI thread only.
+    UiInspector&          inspector() { return *m_inspector; }
 
     bool stopping() const { return m_stopping; }
     // Queues `fn` on the UI thread; it is dropped once the main window is closing. Any thread.
@@ -90,6 +93,7 @@ private:
     JobRegistry                   m_jobs;
     // Before the invoker, so it outlives the invoker's callbacks, which read it.
     std::unique_ptr<ModalTracker> m_modals;
+    std::unique_ptr<UiInspector>  m_inspector; // after the tracker it reads
     std::unique_ptr<UiInvoker>    m_invoker;
     std::unique_ptr<McpCore>      m_core;
 

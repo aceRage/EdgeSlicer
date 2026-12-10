@@ -997,6 +997,56 @@ at the end of `post_init()`; `McpEndpoint::shut_down()` shuts the request gate f
 the endpoint for the paths where `OnExit` never runs. The gate is `McpRequestGate.hpp`, tested in
 `tests/automation`. No graceful quit tool yet (phase 3): the Mac has to end a copy with SIGTERM.
 
+### 11.4.2 Phase 3, first slice as built (branch `feat/mcp-inspector`, stacked on `feat/mcp-endpoint`)
+
+Phase 3 is split into three PRs, each small enough to review: **3a** the read-only inspector and a quit command
+(this one), **3b** dialog tracking and answering, **3c** in-app input. The canvas' own items (toolbars, gizmos,
+ImGui panels) and the elements of web pages are further slices; in 3a a canvas and a web view are one node each.
+
+**Commands added (three):**
+
+| Command | What it does | Changes the app? |
+|---|---|---|
+| `widget_list` | The wx window tree as text: windows, fields with their setting keys, list rows, notebook tabs, the main menus. `target`: all, main, dialog, popup. | No. One side effect a person causes too: the main menus' update handlers run so each item is listed enabled or disabled as it would show. `menus: false` skips it. |
+| `window_list` | The shown top-level windows; a dialog the system draws is `native: true`. | No |
+| `app_quit` | Ends the copy as closing the main window does: endpoint closed, `mcp/server.json` removed, exit code 0. | Ends it |
+
+**What 3a leaves out of upstream's inspector, absent and not stubbed:** `resolve()` and every action (click, set
+value, key, mouse gesture, reveal, scroll into view, popup-menu capture), a window's ref as `target`, collapsed tree
+rows, `DropDown` rows, canvas and ImGui items, web pages. Refs are issued and kept (the later slices resolve them)
+but no command takes one yet.
+
+**Rules this slice sets:**
+
+- **Secrets:** a text field shows no value (its node says `value withheld`) when it has the password style, is
+  named `kSecretField`, or is called a secret: its row label, tooltip or setting key holds password, passcode,
+  access code, API key, token, secret or serial number. Only two fields in the tree use the password style, so the
+  name rule carries most of it; it is a word list, not a guarantee. A web view's address is listed without its query and fragment.
+- **`app_quit` never opens a dialog.** It refuses, with a `code`, when a modal dialog is open (`dialog_open`), a
+  gizmo is mid-edit (`gizmo_editing`), a project switch is running (`project_switching`), or the window has unsaved
+  changes or more than one open project (`unsaved_changes`) unless the caller passes `discard: true`. Only then it
+  closes the main window with a close that cannot be vetoed, which by MainFrame's close handler shows no prompt;
+  it saves nothing and writes no project file. The reply is sent first; the close runs a quarter second later.
+- **No OS-level input, ever.** A source-scan test (tests/automation, "Phase 3: no call site drives the system
+  pointer or keyboard") fails the build's tests on `SendInput`, `mouse_event`, `keybd_event`, `SetCursorPos`,
+  `CGEvent*`, `XTest*`, pointer warps (`WarpPointer` in any form, GDK's) and `wxUIActionSimulator` anywhere under `src/`. One use predates the port and
+  is allowed by file name: `GUI_ObjectList.cpp` ends a cell edit with a simulated Return on GTK and macOS (not on
+  Windows). `ImGui::SetCursorPos` is ImGui's layout cursor and is not matched.
+
+**Still open after 3a, for 3b and 3c:**
+
+- The test that drives a real send path through a command that presses a button and shows the block holds lands
+  with 3b: `dialog_answer` is the first such command.
+- The rule for file dialogs and for anything that could write outside the scratch data folder or the paths the
+  caller named lands with 3b (dialog answering). In 3a nothing answers a dialog.
+- Dialogs the system draws (file, message, colour boxes) cannot be read: wx has no windows inside them.
+- The WebView2 helper's one outbound connection on Windows is unchanged and undecided. A cut exists and is not
+  applied: the environment variable `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (for example
+  `--disable-background-networking --disable-component-update --no-pings`), set by the launcher for the copy only.
+  It is not verified to remove the connection.
+- The branch is built and run on Windows only. Not compiled on macOS or Linux: `class_name()`'s demangling branch
+  and `main_menus()`'s menu-bar branch are unbuilt there.
+
 ### 11.5 Decisions added by phase 0
 
 | # | Decision | Recommended answer |

@@ -197,11 +197,11 @@ TEST_CASE("Edge: the server instructions name only what this build serves", "[Mc
 {
     const std::string text = GUI::Mcp::server_info().instructions;
     CHECK(text.size() < 4096);
-    for (const char* served : {"app_state", "app_wait", "app_log"})
+    for (const char* served : {"app_state", "app_wait", "app_log", "app_quit", "widget_list", "window_list"})
         CHECK(text.find(served) != std::string::npos);
     // Upstream's commands the port has not brought yet.
     for (const char* absent : {"dialog_answer", "dialog_auto_answer", "tool_call", "tool_list", "tool_describe", "window_screenshot",
-                               "widget_", "script_run", "replay_", "action_run", "object_list", "plate_slice", "settings_", "job_cancel"})
+                               "widget_click", "widget_set_value", "keyboard_press", "mouse_gesture", "page_buttons", "script_run", "replay_", "action_run", "object_list", "plate_slice", "settings_", "job_cancel"})
         CHECK(text.find(absent) == std::string::npos);
 }
 
@@ -229,5 +229,113 @@ TEST_CASE("D15: no call site opens a browser or another program past the wrapper
     }
     INFO("use Slic3r::GUI::launch_default_browser / launch_default_application (slic3r/GUI/AgentLaunch.hpp)");
     CHECK(raw == std::vector<std::string>{});
+}
+
+// MCP port phase 3: the automation acts inside the app (wx events, handlers called in-process). Nothing in the
+// source tree may drive the desktop's own pointer or keyboard, which would reach whatever the person has in front.
+// The scan is of every source file, so an input command added later cannot bring such a call in unseen.
+namespace {
+
+bool scan_ident(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; }
+
+// Whether a line of code (its comment cut off) drives the system's pointer or keyboard. `simulator` says the hit
+// is wxUIActionSimulator and nothing else, which one old file may hold.
+bool drives_system_input(const std::string& code, bool& simulator)
+{
+    // Calls: a name followed by "(", not part of a longer identifier and not a member or a namespace's own
+    // (ImGui::SetCursorPos is ImGui's layout cursor; `const wxMouseEvent& mouse_event)` is a parameter).
+    static const std::vector<std::string> calls{"SendInput", "mouse_event", "keybd_event", "SetCursorPos", "SetPhysicalCursorPos"};
+    // Any use at all.
+    static const std::vector<std::string> names{"CGEventPost", "CGEventCreateMouseEvent", "CGEventCreateKeyboardEvent",
+                                                "CGWarpMouseCursorPosition", "CGDisplayMoveCursorToPoint", "XTestFake",
+                                                "WarpPointer", "gdk_device_warp", "gdk_display_warp_pointer"};
+    simulator = false;
+    bool hit  = false;
+    for (const std::string& name : names)
+        hit = hit || code.find(name) != std::string::npos;
+    for (const std::string& name : calls)
+        for (std::size_t at = code.find(name + "("); at != std::string::npos; at = code.find(name + "(", at + 1)) {
+            if (at > 0 && scan_ident(code[at - 1]))
+                continue; // a longer name
+            std::size_t before = at;
+            while (before > 0 && code[before - 1] == ' ')
+                --before;
+            const bool colons = before >= 2 && code.compare(before - 2, 2, "::") == 0;
+            const bool global = colons && (before == 2 || !scan_ident(code[before - 3]));
+            const bool scoped = colons && !global;
+            const bool member = before >= 1 && (code[before - 1] == '.' || (before >= 2 && code.compare(before - 2, 2, "->") == 0));
+            // `Type name(` declares a parameter or a function of ours; a call follows no type name.
+            bool declared = before >= 1 && before < at && (code[before - 1] == '&' || code[before - 1] == '*' || code[before - 1] == '>');
+            if (before >= 1 && before < at && scan_ident(code[before - 1])) {
+                std::size_t word = before;
+                while (word > 0 && scan_ident(code[word - 1]))
+                    --word;
+                const std::string prior = code.substr(word, before - word);
+                declared = prior != "return" && prior != "else" && prior != "do" && prior != "co_return";
+            }
+            if (!scoped && !member && !declared)
+                hit = true;
+        }
+    if (!hit && code.find("wxUIActionSimulator") != std::string::npos) {
+        simulator = true;
+        return true;
+    }
+    return hit;
+}
+
+} // namespace
+
+TEST_CASE("Phase 3: the scan for system input calls finds them and leaves look-alikes", "[AgentTestMode][Mcp]")
+{
+    bool simulator = false;
+    for (const char* call : {"    ::SendInput(1, &in, sizeof(in));", "return SetCursorPos(x, y);", "win->WarpPointer(1, 2);",
+                             "    SendInput(2, inputs, sizeof(INPUT));", "if (ok) mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);",
+                             "keybd_event(VK_RETURN, 0, 0, 0);", "CGEventPost(kCGHIDEventTap, event);",
+                             "XTestFakeButtonEvent(display, 1, True, 0);", "else SetPhysicalCursorPos(1, 2);",
+                             "gdk_device_warp(device, screen, 1, 2);"}) {
+        INFO(call);
+        CHECK(drives_system_input(call, simulator));
+        CHECK_FALSE(simulator);
+    }
+    CHECK(drives_system_input("        wxUIActionSimulator sim;", simulator));
+    CHECK(simulator);
+    for (const char* other : {"ImGui::SetCursorPos(p);", "ImGui::SetCursorPosX(4.f);", "bool on_mouse(const wxMouseEvent& mouse_event)",
+                              "bool use_grabbers(const wxMouseEvent &mouse_event) {", "if (mouse_event.LeftDown()) {",
+                              "void post_mouse_event(int x);", "imgui.SetCursorPos(a);"}) {
+        INFO(other);
+        CHECK_FALSE(drives_system_input(other, simulator));
+    }
+}
+
+TEST_CASE("Phase 3: no call site drives the system pointer or keyboard", "[AgentTestMode][Mcp]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path root = fs::path(EDGE_SOURCE_DIR) / "src";
+    REQUIRE(fs::is_directory(root / "slic3r" / "GUI" / "Mcp"));
+    // One use predates the port: on GTK and macOS the object list ends a cell's edit by a simulated Return key
+    // (Windows takes another path). It is no automation path; anything else must not appear.
+    const std::string        allowed_file = "GUI_ObjectList.cpp";
+    std::vector<std::string> found;
+    int                      allowed_hits = 0;
+    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        const fs::path&   file = it->path();
+        const std::string ext  = file.extension().string();
+        if (!fs::is_regular_file(file) || (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".mm" && ext != ".m"))
+            continue;
+        boost::nowide::ifstream in(file.string().c_str());
+        std::string             line;
+        for (int number = 1; std::getline(in, line); ++number) {
+            bool simulator = false;
+            if (!drives_system_input(line.substr(0, line.find("//")), simulator))
+                continue;
+            if (simulator && file.filename() == allowed_file)
+                ++allowed_hits;
+            else
+                found.push_back(file.string() + ":" + std::to_string(number));
+        }
+    }
+    INFO("in-app input only: synthesize wx events or call the handler; never the system's pointer or keyboard");
+    CHECK(found == std::vector<std::string>{});
+    CHECK(allowed_hits <= 1);
 }
 #endif
