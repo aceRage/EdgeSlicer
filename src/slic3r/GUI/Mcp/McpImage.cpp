@@ -1,4 +1,4 @@
-// Edge, phase 4 of the MCP port: see McpImage.hpp.
+// Edge, the MCP port: see McpImage.hpp.
 
 #include "McpImage.hpp"
 

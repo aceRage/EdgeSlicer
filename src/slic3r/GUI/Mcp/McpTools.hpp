@@ -2,7 +2,7 @@
 
 // The commands EdgeSlicer's MCP server offers, and the helpers its tool files share.
 //
-// Edge, phase 2 of the MCP port: the part of OrcaSlicer's McpTools.hpp (#17819) that app_state, app_wait and
+// Edge, the MCP port: the part of OrcaSlicer's McpTools.hpp (#17819) that app_state, app_wait and
 // app_log need, under upstream's names. Upstream builds one process-wide catalog (NativeCommands::instance()) that
 // also feeds its Speed Dial; EdgeSlicer has neither, so edge_commands() builds the catalog here.
 
@@ -29,7 +29,7 @@ const CommandCatalog& edge_commands();
 void register_app_tools(CommandCatalog& catalog);  // The app: app_state, app_wait, app_log, app_quit
 void register_gui_tools(CommandCatalog& catalog);  // The GUI: widget_list, dialog_answer, widget_click
 void register_view_tools(CommandCatalog& catalog); // The view: window_list, window_screenshot, view_set
-// Edge, phase 5: the project, its objects and its plates.
+// Edge: the project, its objects and its plates.
 void register_project_tools(CommandCatalog& catalog); // Project: project_new, project_open, project_import, project_save
 void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, object_select
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice

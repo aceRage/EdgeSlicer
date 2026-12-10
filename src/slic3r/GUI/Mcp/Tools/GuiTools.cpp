@@ -1,6 +1,6 @@
-// The place The GUI: what is on screen, read as an agent names it.
-// Edge, phase 3 of the MCP port (OrcaSlicer #17819): widget_list (3a), dialog_answer (3b) and widget_click (3c,
-// clicks only, by ref), from upstream's Tools/GuiTools.cpp. Not ported: widget_set_value, keyboard_press,
+// The commands of the GUI: what is on screen, read as an agent names it, and a click on it.
+// Edge, the MCP port (OrcaSlicer #17819): widget_list, dialog_answer and widget_click (clicks only, by ref),
+// from upstream's Tools/GuiTools.cpp. Not ported: widget_set_value, keyboard_press,
 // mouse_gesture, dialog_auto_answer, page_buttons.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"

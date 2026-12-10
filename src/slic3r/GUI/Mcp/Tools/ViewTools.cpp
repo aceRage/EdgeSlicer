@@ -1,11 +1,11 @@
-// The place The view: the app's windows, and pictures of them.
-// Edge, phase 3 of the MCP port (OrcaSlicer #17819), first slice: window_list only, from upstream's
-// Tools/ViewTools.cpp. view_set and the window size and position commands are not ported.
-// Phase 4: window_screenshot, from upstream's Tools/RecordingTools.cpp. Cut from it: save_path, overwrite and the
+// The commands of the view: the app's windows, pictures of them, and the tab shown.
+// Edge, the MCP port (OrcaSlicer #17819): window_list, from upstream's Tools/ViewTools.cpp. The window size and
+// position commands are not ported.
+// window_screenshot, from upstream's Tools/RecordingTools.cpp. Cut from it: save_path, overwrite and the
 // file it always wrote (the app writes no picture anywhere; the caller's side saves what the reply carries),
 // include_image, widget and locator targets, and the recording tools. The capture is WindowCapture.hpp's, not
 // upstream's ScreenCapture.
-// Phase 5: view_set, for the Prepare and Preview tabs only. Upstream's takes every tab, the camera, the view mode and
+// view_set, for the Prepare and Preview tabs only. Upstream's takes every tab, the camera, the view mode and
 // the layer range. Showing the Preview of a plate that is not sliced would start a slice (the tab does that), so it
 // is refused: plate_slice is the one command that slices.
 

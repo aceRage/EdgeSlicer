@@ -5,7 +5,7 @@
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
-// Edge, phase 5 of the MCP port: which files the project commands may read and write. Not in OrcaSlicer (#17819),
+// Edge, the MCP port: which files the project commands may read and write. Not in OrcaSlicer (#17819),
 // whose project_open / project_save take any absolute path (McpPaths.hpp's resolve_input_path / resolve_output_path).
 //
 // Reading (project_open, project_import): a caller's path is read and never written. Only a plain local file is

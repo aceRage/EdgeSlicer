@@ -2,7 +2,7 @@
 
 // Pictures of the app's own windows, for window_screenshot.
 //
-// Edge, phase 4 of the MCP port (OrcaSlicer #17819). Upstream's ScreenCapture.cpp, ScreenCapture_win.cpp and
+// Edge, the MCP port (OrcaSlicer #17819). Upstream's ScreenCapture.cpp, ScreenCapture_win.cpp and
 // ScreenCapture_mac.mm (2,058 lines) are NOT ported. They read windows through Windows Graphics Capture,
 // ScreenCaptureKit and XGetImage, and read our popups from the screen (BitBlt from the screen's DC). Here:
 //

@@ -1076,7 +1076,7 @@ public:
     // ends with it). False when the background process was idle (nothing to stop at this moment).
     bool cancel_slicing();
 
-    // Edge, MCP port phase 5: what OrcaSlicer #17819 records of slice requests and background runs, so a command
+    // Edge, MCP port: what OrcaSlicer #17819 records of slice requests and background runs, so a command
     // can tell how the slice it asked for ended (Operations/RunStatus.hpp). UI thread. Export runs are not recorded.
     // What the Slice plate / Slice all button does.
     void request_slice(bool all_plates);

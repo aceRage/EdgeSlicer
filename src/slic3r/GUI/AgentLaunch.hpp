@@ -1,6 +1,6 @@
 #pragma once
 
-// The one way EdgeSlicer opens a web browser or hands a file to another program (MCP port, decision D15 of
+// The one way EdgeSlicer opens a web browser or hands a file to another program (MCP port,
 // tests/design_orca_mcp_port.md): in agent test mode (--mcp) both are refused and logged, so a test copy an agent
 // drives starts nothing outside itself. Everywhere else these are wxLaunchDefaultBrowser() and
 // wxLaunchDefaultApplication(). No call site names those two directly; tests/automation checks that.

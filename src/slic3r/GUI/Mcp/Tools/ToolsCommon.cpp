@@ -1,5 +1,5 @@
 // What the tool files share: the catalog, schema helpers and argument access.
-// Edge, phase 2 of the MCP port: the part of OrcaSlicer's Tools/ToolsCommon.cpp (#17819) the registered commands use.
+// Edge, the MCP port: the part of OrcaSlicer's Tools/ToolsCommon.cpp (#17819) the registered commands use.
 
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 

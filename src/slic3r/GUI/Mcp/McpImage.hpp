@@ -2,7 +2,7 @@
 
 // A picture as a tool's result: its size limits, the downscale, the PNG and the MCP image block.
 //
-// Edge, phase 4 of the MCP port (OrcaSlicer #17819). Upstream keeps this inside its wx capture code
+// Edge, the MCP port (OrcaSlicer #17819). Upstream keeps this inside its wx capture code
 // (ScreenCapture.cpp: fit_within(), and RecordingTools.cpp: encode_png(), base64()). Here it is a unit of the
 // automation core with no wxWidgets, so tests/automation checks the limits and the encoding without a window.
 // A capture hands over plain RGB rows; nothing here reads a window or writes a file.

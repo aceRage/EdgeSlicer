@@ -1,5 +1,5 @@
 // The plates: what is on them, which one is current, and slicing.
-// Edge, phase 5 of the MCP port (OrcaSlicer #17819): plate_list, plate_select and plate_slice, under upstream's
+// Edge, the MCP port (OrcaSlicer #17819): plate_list, plate_select and plate_slice, under upstream's
 // names. plate_slice follows upstream's: it asks for the slice as the Slice button does (Plater::request_slice) and
 // decides how it ended with upstream's run-status rules (Operations/RunStatus.hpp), from the counters Plater keeps
 // of slice requests and background runs. Upstream's PlateOps layer is not ported: the few lines of it this needs are

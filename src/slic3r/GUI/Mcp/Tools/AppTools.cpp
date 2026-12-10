@@ -1,8 +1,8 @@
-// The place The app: app_state, app_wait and app_log, what an agent reads before and after acting.
-// Edge, phase 2 of the MCP port: these three from OrcaSlicer's Tools/AppTools.cpp (#17819). app_state reports what
-// EdgeSlicer has behind it today; the fields upstream fills from parts not ported yet (the UI inspector, the
-// recorder, Python, the camera and view state, notifications, print host uploads) are left out, and `agent_test_mode`
-// is ours.
+// The commands of the app itself: app_state, app_wait and app_log, what an agent reads before and after acting,
+// job_cancel and app_quit.
+// Edge, the MCP port: the first four from OrcaSlicer's Tools/AppTools.cpp (#17819); app_quit is ours. app_state
+// reports what EdgeSlicer has behind it; the fields upstream fills from parts not ported (the recorder, Python, the
+// camera and view state, notifications, print host uploads) are left out, and `agent_test_mode` is ours.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/JobRegistry.hpp"

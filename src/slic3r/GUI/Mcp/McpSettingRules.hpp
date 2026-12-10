@@ -4,7 +4,7 @@
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
-// Edge, phase 5 of the MCP port: the preset settings settings_set will not write and settings_get will not read.
+// Edge, the MCP port: the preset settings settings_set will not write and settings_get will not read.
 // Not in OrcaSlicer (#17819), whose settings_set writes any key of a preset.
 //
 // settings_set changes the edited copy of the selected printer, process or filament preset, nothing else: it has

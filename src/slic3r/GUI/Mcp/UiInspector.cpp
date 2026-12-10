@@ -1,5 +1,5 @@
-// The UI inspector, read side. See UiInspector.hpp for what this slice of OrcaSlicer #17819 holds and leaves out.
-// Function names and their order follow upstream's UiInspector.cpp, so the later slices slot in.
+// The UI inspector. See UiInspector.hpp for what this part of OrcaSlicer #17819 holds and leaves out.
+// Function names and their order follow upstream's UiInspector.cpp, so more of it can be brought over in place.
 //
 // Edge: our widgets differ from upstream's. There is no LabeledCheckBox, MultiSwitchButton, CustomHitTargets or
 // labelled SwitchButton, a CheckBox has no readable half state, a TabCtrl gives its items' texts and not its
@@ -1239,7 +1239,7 @@ wxTopLevelWindow* UiInspector::top_level(const std::string& ref)
     return tlw;
 }
 
-// ---- click (phase 3c) -------------------------------------------------------------------------
+// ---- click ------------------------------------------------------------------------------------
 
 namespace {
 

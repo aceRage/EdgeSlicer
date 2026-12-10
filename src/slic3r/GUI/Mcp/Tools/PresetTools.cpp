@@ -1,5 +1,5 @@
 // Presets and their settings.
-// Edge, phase 5 of the MCP port (OrcaSlicer #17819): preset_list, preset_select, settings_get and settings_set,
+// Edge, the MCP port (OrcaSlicer #17819): preset_list, preset_select, settings_get and settings_set,
 // under upstream's names. Upstream's versions sit on its Operations layer (PresetOps); these do what the instance
 // API's handlers do on the GUI thread (RemoteAccess::api_select_preset, api_process_set): the tab's own select and
 // load, then Plater::on_config_change.

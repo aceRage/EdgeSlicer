@@ -4,9 +4,9 @@ project(libslic3r_automation)
 # The automation core: the command catalog's type, the dispatch core, the hand-off to the UI thread, the job
 # registry, the followed threads, the journal, the paths, argument checking, the protocol and HTTP transport,
 # what the server says of itself, the replay model and the token.
-# Edge: ported from OrcaSlicer #17819 as the first slice. Upstream's Action Replay summary (McpReplaySummary), the
-# setup text Preferences copies (McpSetup) and the stdio bridge (McpStdioBridge) are not ported. Nothing in the app
-# links this library yet: only tests/automation does.
+# Edge: ported from OrcaSlicer #17819. Upstream's Action Replay summary (McpReplaySummary), the setup text
+# Preferences copies (McpSetup) and the stdio bridge (McpStdioBridge) are not ported. libslic3r_gui and
+# tests/automation link this library.
 # It uses no wxWidgets and nothing of libslic3r_gui, which builds the automation runtime, the MCP
 # endpoint and the tool families on top of it.
 #

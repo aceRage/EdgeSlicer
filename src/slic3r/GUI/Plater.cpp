@@ -13223,7 +13223,7 @@ struct Plater::priv
     bool m_ignore_event{false};
     bool m_slice_all{false};
     bool m_is_slicing {false};
-    // Edge, MCP port phase 5 (OrcaSlicer #17819): counters and records from which a command tells how the slice it
+    // Edge, MCP port (OrcaSlicer #17819): counters and records from which a command tells how the slice it
     // asked for ended (Operations/RunStatus.hpp). Bookkeeping only: nothing here changes what slices or when.
     static constexpr size_t       kKeepSliceRuns = 1024;
     uint64_t                      project_revision {0};  // bumped by every change a slice result depends on
@@ -32192,7 +32192,7 @@ bool Plater::cancel_slicing()
     return true;
 }
 
-// Edge, MCP port phase 5: the slice bookkeeping of OrcaSlicer #17819 (Plater.hpp, struct SliceRun).
+// Edge, MCP port: the slice bookkeeping of OrcaSlicer #17819 (Plater.hpp, struct SliceRun).
 void Plater::request_slice(bool all_plates)
 {
     SimpleEvent evt(all_plates ? EVT_GLTOOLBAR_SLICE_ALL : EVT_GLTOOLBAR_SLICE_PLATE);

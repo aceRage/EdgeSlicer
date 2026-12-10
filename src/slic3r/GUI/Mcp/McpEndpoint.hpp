@@ -19,7 +19,7 @@ template<class T> class McpRequestGate;
 // reference; the runtime does not know it. GUI_App owns it, opens it once the runtime has started, closes it before
 // the runtime stops and destroys it first.
 //
-// Edge, phase 2 of the MCP port: OrcaSlicer's McpEndpoint (#17819) without the takeover of a port another window
+// Edge, the MCP port: OrcaSlicer's McpEndpoint (#17819) without the takeover of a port another window
 // holds. EdgeSlicer serves only with --mcp, on a scratch data folder of its own and on a port the system picks
 // (0) unless --mcp-port names one, so two copies never want the same port. The token comes from EDGE_MCP_TOKEN or
 // <datadir>/mcp/token, and the port in use is published in <datadir>/mcp/server.json.
