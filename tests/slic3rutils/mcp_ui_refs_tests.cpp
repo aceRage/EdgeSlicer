@@ -96,11 +96,11 @@ TEST_CASE("Mcp: a control marked scrolled out or off-screen says so on its line"
     UiNode gear = node("w16", "button", "Show or hide tabs", 1);
     gear.cls    = "Button";
     gear.shown  = shown_mark(Shown::OffScreen);
-    UiNode far  = node("w40", "checkbox", "Spiral vase", 1);
-    far.shown   = shown_mark(Shown::ScrolledOut);
-    far.checked = 0;
-    far.x = 10, far.y = 900, far.w = 80, far.h = 20;
-    CHECK(format_snapshot({gear, far, node("w2", "button", "OK", 1)}, 0) ==
+    UiNode below  = node("w40", "checkbox", "Spiral vase", 1);
+    below.shown   = shown_mark(Shown::ScrolledOut);
+    below.checked = 0;
+    below.x = 10, below.y = 900, below.w = 80, below.h = 20;
+    CHECK(format_snapshot({gear, below, node("w2", "button", "OK", 1)}, 0) ==
           "  [w16] button \"Show or hide tabs\" (Button) [off-screen]\n"
           "  [w40] checkbox \"Spiral vase\" [unchecked] [scrolled out] @10,900 80x20\n"
           "  [w2] button \"OK\"\n");
@@ -175,12 +175,12 @@ TEST_CASE("Mcp: the parts two rectangles share", "[Mcp][Edge]")
     CHECK((none.w == 0 && none.h == 0));
 }
 
-TEST_CASE("Mcp: how far a panel scrolls to bring a control inside it", "[Mcp][Edge]")
+TEST_CASE("Mcp: how below a panel scrolls to bring a control inside it", "[Mcp][Edge]")
 {
     // Inside already.
     CHECK(scroll_delta(10, 20, 200) == 0);
     CHECK(scroll_delta(0, 200, 200) == 0);
-    // Below: just far enough for its end to be inside.
+    // Below: just below enough for its end to be inside.
     CHECK(scroll_delta(500, 20, 200) == 320);
     CHECK(scroll_delta(190, 20, 200) == 10);
     // Above: back to its start.
