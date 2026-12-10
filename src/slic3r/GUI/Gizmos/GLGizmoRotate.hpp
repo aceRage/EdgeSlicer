@@ -87,6 +87,10 @@ public:
     Vec3d get_world_axis() const;
     const Vec3d &get_center() const { return m_center; }
 
+    // Edge: the ring's radius for a selection with this bounding sphere radius around `center`: the sphere plus
+    // Offset, kept within a range on screen (GizmoViewSize.hpp). The Text / SVG handles use it for their arrows.
+    static float view_ring_radius(double bounding_sphere_radius, const Vec3d& center);
+
     /// <summary>
     /// Postpone to Grabber for move
     /// Detect move of object by dragging

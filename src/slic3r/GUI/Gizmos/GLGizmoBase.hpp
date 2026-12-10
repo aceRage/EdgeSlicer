@@ -45,6 +45,12 @@ public:
 
     static float INV_ZOOM;
 
+    // Edge: `natural` (mm) clamped to between `min_px` pixels and `max_fraction` of the smaller side of the 3D
+    // view, measured at `world_center` with the current camera (ortho or perspective); see GizmoViewSize.hpp.
+    // The Rotate ring and the Move arrows use it. EDGE_GIZMO_VIEW_CAP=0 in the environment turns it off (for
+    // before / after pictures).
+    static double view_clamped_length(double natural, const Vec3d& world_center, double max_fraction, double min_px = 0.0);
+
     //BBS colors
     static ColorRGBA DEFAULT_BASE_COLOR;
     static ColorRGBA DEFAULT_DRAG_COLOR;

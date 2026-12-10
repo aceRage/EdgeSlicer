@@ -1,4 +1,5 @@
 #include "GLGizmoMove.hpp"
+#include "GizmoViewSize.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 //BBS: GUI refactor
@@ -117,7 +118,10 @@ void GLGizmoMove3D::on_start_dragging()
     m_displacement = Vec3d::Zero();
     const BoundingBoxf3& box = m_parent.get_selection().get_bounding_box();
     m_starting_drag_position = m_grabbers[m_hover_id].matrix * m_grabbers[m_hover_id].center;
-    m_starting_box_center = box.center();
+    // Edge: the arrow's own origin (the box centre in the current reference system), so the drag direction is the
+    // arrow's axis also when the arrow is short (capped to the view) and the world box centre differs from it
+    // (a rotated part in Object / Part coordinates).
+    m_starting_box_center = m_grabbers[m_hover_id].matrix.translation();
     m_starting_box_bottom_center = box.center();
     m_starting_box_bottom_center(2) = box.min(2);
 }
@@ -177,12 +181,17 @@ void GLGizmoMove3D::on_render()
 
     const Vec3d zero = Vec3d::Zero();
 
+    // Edge: an arrow reaches space_size beyond the box as before, but at most GizmoMoveMaxLengthFraction of the
+    // smaller side of the 3D view, so the arrows of a big part seen up close stay on screen.
+    auto arrow_length = [this, space_size](double half_size) {
+        return view_clamped_length(half_size + double(space_size), m_center, GizmoMoveMaxLengthFraction);
+    };
     // x axis
-    m_grabbers[0].center = {m_bounding_box.max.x() + space_size, 0, 0};
+    m_grabbers[0].center = {arrow_length(m_bounding_box.max.x()), 0, 0};
     // y axis
-    m_grabbers[1].center = {0, m_bounding_box.max.y() + space_size,0};
+    m_grabbers[1].center = {0, arrow_length(m_bounding_box.max.y()), 0};
     // z axis
-    m_grabbers[2].center = {0,0, m_bounding_box.max.z() + space_size};
+    m_grabbers[2].center = {0, 0, arrow_length(m_bounding_box.max.z())};
 
     for (int i = 0; i < 3; ++i) {
         m_grabbers[i].color       = AXES_COLOR[i];

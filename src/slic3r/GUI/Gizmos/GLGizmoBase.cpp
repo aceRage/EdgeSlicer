@@ -1,4 +1,5 @@
 #include "GLGizmoBase.hpp"
+#include "GizmoViewSize.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 
 #include <glad/gl.h>
@@ -14,6 +15,8 @@
 #include "imgui/imgui_internal.h"
 
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 // TODO: Display tooltips quicker on Linux
 
@@ -21,6 +24,24 @@ namespace Slic3r {
 namespace GUI {
 
 float GLGizmoBase::INV_ZOOM = 1.0f;
+
+double GLGizmoBase::view_clamped_length(double natural, const Vec3d& world_center, double max_fraction, double min_px)
+{
+    static const bool disabled = [] {
+        const char* v = std::getenv("EDGE_GIZMO_VIEW_CAP");
+        return v != nullptr && std::string(v) == "0";
+    }();
+    if (disabled)
+        return natural;
+    Camera&                    camera   = wxGetApp().plater()->get_camera();
+    const std::array<int, 4>& viewport = camera.get_viewport();
+    // Depth of the centre along the view direction; the zoom holds at the target, get_distance() away.
+    const double               depth           = (world_center - camera.get_position()).dot(camera.get_dir_forward());
+    const double               target_distance = camera.get_distance();
+    const double mm_per_pixel = gizmo_mm_per_pixel(camera.get_type() == Camera::EType::Perspective, camera.get_inv_zoom(),
+                                                   target_distance, depth);
+    return gizmo_clamp_to_view(natural, mm_per_pixel, double(viewport[2]), double(viewport[3]), max_fraction, min_px);
+}
 
 
 const float GLGizmoBase::Grabber::SizeFactor = 0.05f;
