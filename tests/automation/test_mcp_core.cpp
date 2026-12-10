@@ -1396,9 +1396,10 @@ TEST_CASE("operation admission is checked again when a mutate call reaches the U
 
 TEST_CASE("an input tool's click outside a dialog is refused while an operation holds the project", "[Mcp]")
 {
-    Harness h;
     std::atomic<bool> release{false};
     std::atomic<bool> in_dialog{false};
+    Harness           h;
+    SetOnExit         releaser{release};
     // As widget_click is registered: a recovery tool, which the core itself lets through during an operation.
     h.registry.add(tool("widget_click", GuardClass::Recover, [&](const json&, ToolContext& ctx) {
         return ToolResult::ok(ctx.run_ui([&] {
@@ -1434,7 +1435,9 @@ TEST_CASE("an input tool's click outside a dialog is refused while an operation 
 
 TEST_CASE("an input tool's click outside a dialog is refused while a dialog is open", "[Mcp]")
 {
-    Harness h;
+    std::atomic<bool> close{false}; // before the harness: its UI thread reads it until the harness is gone
+    Harness           h;
+    SetOnExit         closer{close};
     h.registry.add(tool("widget_click", GuardClass::Recover, [&](const json&, ToolContext& ctx) {
         return ToolResult::ok(ctx.run_ui([&] {
             h.core->guard_input_target(false);
@@ -1442,7 +1445,6 @@ TEST_CASE("an input tool's click outside a dialog is refused while a dialog is o
         }));
     }));
     h.start();
-    std::atomic<bool> close{false};
     h.ui.post([&] { h.modal_loop(close); });
     std::this_thread::sleep_for(100ms);
     const ToolResult refused = h.call("widget_click");
