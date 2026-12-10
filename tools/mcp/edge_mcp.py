@@ -1195,6 +1195,27 @@ def check_set(copy, client, report, datadir):
 
     result["after"] = settings()
     result["visible_desktop_before"] = desk_before
+    # 7. The printer list, last: a heading is no choice, and another printer's row switches the printer. A data
+    #    folder with one printer only has no such row, and the step is left out.
+    printer = client.call("app_state")["presets"]["printer"]
+    #    It is the first preset list of the sidebar. A system printer's row is its model ("Snapmaker J1") where
+    #    app_state gives the preset ("Snapmaker J1 (0.4 nozzle)"), so the row in use is read from the line.
+    ref, line = ref_of("PlaterPresetComboBox", "] combo")
+    shown = line.split('= "', 1)[1].split('"', 1)[0] if '= "' in line else ""
+    rows = [r.strip() for r in line.split("[options: ", 1)[1].split("]", 1)[0].split(" | ")] if "[options: " in line else []
+    other = next((r for r in rows if not r.startswith("---") and "more)" not in r and r != shown), None)
+    if ref and other:
+        step = {"line": line[:260], "printer_before": printer, "picked": other}
+        heading = next((i for i, r in enumerate(rows) if r.startswith("---")), None)
+        if heading is not None:
+            refused("a_heading_row", {"ref": ref, "value": heading}, "invalid_arguments")
+        step["reply"], step["seconds"] = timed({"ref": ref, "value": other})
+        state = _wait_for(lambda: client.call("app_state"), lambda s: s["presets"]["printer"] != printer or s["dialogs"])
+        step["dialogs"] = [d.get("title") for d in state["dialogs"]]
+        step["printer_after"] = state["presets"]["printer"]
+        step["ok"] = state["presets"]["printer"].startswith(other) and state["presets"]["printer"] != printer and not state["dialogs"]
+        steps["printer_combo_switches_printer"] = step
+
     result["visible_desktop_after"] = copy.visible_desktop()
     result["failed"] = [name for name, step in steps.items() if not step.get("ok")] + \
                        ["refusal " + name for name, good in refusals.items() if good is not True]

@@ -536,5 +536,164 @@ class SessionStop(unittest.TestCase):
             self.assertEqual((code, json.loads(out)["holder_ended"]), (0, True))
 
 
+class ScriptedApp:
+    """A stand-in for a copy's tools, enough for check_set: a sidebar with two setting fields, a checkbox, a combo
+    box, three preset lists and a Preferences dialog with one combo box. `deaf` names controls whose handlers do
+    not run: the control takes the value and nothing behind it changes, which is what the check must catch."""
+
+    PROCESSES = ["0.16 Optimal", "0.20 Standard"]
+
+    def __init__(self, datadir, deaf=(), modified=()):
+        self.datadir, self.deaf = Path(datadir), set(deaf)
+        self.values = {"layer_height": "0.16", "initial_layer_print_height": "0.2", "only_one_wall_top": "0", "seam_position": "aligned"}
+        self.modified = set(modified)
+        self.shown = {}  # what a deaf control shows, apart from what the app holds
+        self.presets = {"printer": "Test printer", "process": self.PROCESSES[0], "filaments": ["Generic PLA @System"]}
+        self.dialogs, self.page, self.sets = [], 0, []
+        (self.datadir / "EdgeSlicer.conf").write_text('{"app": {"default_page": "0"}}\n# MD5 checksum 0\n', encoding="utf-8")
+
+    def visible_desktop(self):
+        return {"foreground": 1, "foreground_is_copy": False, "pointer": [0, 0]}
+
+    def lines(self):
+        v = self.values
+        if self.dialogs and self.dialogs[-1]["title"] == "Preferences":
+            return ['[w30] combo "Default Page" = "%s" (ComboBox) [options: Home | Prepare]' % ("Home", "Prepare")[self.page]]
+        return ['[m1] menu_item "Preferences"',
+                '[w1] button "Slice plate" (Button)',
+                '[w2] combo "Bed type" = "Smooth Plate" (ComboBox) [disabled] [options: Smooth Plate | Textured Plate]',
+                '[w3] combo = "%s" (PlaterPresetComboBox) [options: ------ User presets ------ | Test printer | Other printer]' % self.presets["printer"],
+                '[w4] combo = "Generic PLA" (PlaterPresetComboBox) [options: Generic PETG | Generic PLA]',
+                '[w5] combo = "%s" (TabPresetComboBox) [options: ------ System presets ------ | %s]' % (self.presets["process"], " | ".join(self.PROCESSES)),
+                '[w6] text "Layer height" = "%s" (TextInput) option=layer_height' % self.shown.get("w6", v["layer_height"]),
+                '[w7] text "First layer height" = "%s" (TextInput) option=initial_layer_print_height' % v["initial_layer_print_height"],
+                '[w8] checkbox "Only one wall on top surfaces" (CheckBox) option=only_one_wall_top [%s]' % ("checked" if v["only_one_wall_top"] == "1" else "unchecked"),
+                '[w9] combo "Seam position" = "%s" (ComboBox) option=seam_position [options: Aligned | Back | Random]' % v["seam_position"].capitalize()]
+
+    def refuse(self, code, **more):
+        raise edge_mcp.McpError("refused\n" + json.dumps(dict(more, code=code)))
+
+    def call(self, name, arguments=None):
+        a = arguments or {}
+        if name == "widget_list":
+            query = a.get("query", "").lower()
+            return {"tree": "\n".join(l for l in self.lines() if query in l.lower())}
+        if name == "settings_get":
+            return {"values": {k: self.values[k] for k in a["keys"]}, "modified": sorted(self.modified)}
+        if name == "app_state":
+            return {"presets": json.loads(json.dumps(self.presets)), "dialogs": list(self.dialogs)}
+        if name == "preset_list":
+            return {"presets": [{"name": n} for n in self.PROCESSES]}
+        if name == "window_list":
+            return {"windows": [{"title": d["title"], "modal": True} for d in self.dialogs]}
+        if name == "widget_click":
+            self.dialogs.append({"title": "Preferences", "buttons": [{"label": "Close"}]})
+            return {"queued": True}
+        if name == "dialog_answer":
+            closed = self.dialogs.pop()
+            if closed["title"] == "Preferences":
+                (self.datadir / "EdgeSlicer.conf").write_text(json.dumps({"app": {"default_page": str(self.page)}}) + "\n# MD5 checksum 0\n", encoding="utf-8")
+            else:
+                self.values["layer_height"] = "0.28"  # Adjust
+            return {}
+        assert name == "widget_set", name
+        return self.widget_set(a["ref"], a["value"], a.get("commit", "focus"))
+
+    def widget_set(self, ref, value, commit):
+        self.sets.append((ref, value))
+        in_dialog = bool(self.dialogs)
+        if ref == "w99999999":
+            self.refuse("stale_ref")
+        if in_dialog and ref != "w30":
+            self.refuse("dialog_open")
+        if commit not in ("focus", "enter", "none"):
+            self.refuse("invalid_arguments", why="commit is focus, enter or none")
+        if ref in ("w1", "m1"):
+            self.refuse("unsupported", **{"class": "Button"})
+        if ref == "w2":
+            self.refuse("disabled")
+        if ref in self.deaf:
+            self.shown[ref] = value
+            return {"queued": True}
+        if ref in ("w6", "w7"):
+            key = "layer_height" if ref == "w6" else "initial_layer_print_height"
+            self.values[key] = str(value)
+            self.modified.add(key)
+            if str(value) == "5":
+                self.dialogs.append({"title": "EdgeSlicer info", "buttons": [{"label": "Adjust"}, {"label": "Ignore"}]})
+        elif ref == "w8":
+            if value not in (True, False):
+                self.refuse("invalid_arguments")
+            if (self.values["only_one_wall_top"] == "1") == value:
+                return {"queued": False, "changed": False}
+            self.values["only_one_wall_top"] = "1" if value else "0"
+        elif ref == "w9":
+            self.values["seam_position"] = value.lower()
+        elif ref == "w5":
+            if value == 0:
+                self.refuse("invalid_arguments", options=[])
+            self.presets["process"] = value
+        elif ref == "w4":
+            self.presets["filaments"][0] = value + " @System"
+        elif ref == "w3":
+            if value == 0:
+                self.refuse("invalid_arguments", options=[])
+            self.presets["printer"] = value + " (0.4 nozzle)"
+        elif ref == "w30":
+            if value not in ("Home", "Prepare"):
+                self.refuse("invalid_arguments", options=[{"index": 0, "label": "Home"}, {"index": 1, "label": "Prepare"}])
+            self.page = ("Home", "Prepare").index(value)
+        return {"queued": True}
+
+
+class SetCheck(unittest.TestCase):
+    def run_check(self, **app):
+        from unittest import mock
+        wait_for, wait_dialogs = edge_mcp._wait_for, edge_mcp._wait_dialogs
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(edge_mcp, "_wait_for", lambda read, good, timeout=10: wait_for(read, good, 0.4)), \
+                mock.patch.object(edge_mcp, "_wait_dialogs", lambda client, want, timeout=15: wait_dialogs(client, want, 0.4)), \
+                mock.patch.object(edge_mcp.time, "sleep", lambda seconds: None):
+            # A step that fails waits out its time; the stand-in answers at once, so the waits are cut short.
+            fake, report = ScriptedApp(tmp, **app), {}
+            passed = edge_mcp.check_set(fake, fake, report, tmp)
+            return passed, report["set"], fake
+
+    def test_wait_for_returns_at_once_or_gives_the_last_value_when_time_is_up(self):
+        reads = iter(range(100))
+        self.assertEqual(edge_mcp._wait_for(lambda: next(reads), lambda v: v >= 0), 0)
+        self.assertEqual(edge_mcp._wait_for(lambda: next(reads), lambda v: v == 3, timeout=5), 3)
+        self.assertEqual(edge_mcp._wait_for(lambda: "never", lambda v: False, timeout=0.4), "never")
+
+    def test_every_step_holds_when_each_set_reaches_what_is_behind_the_control(self):
+        passed, result, fake = self.run_check()
+        self.assertEqual(result["failed"], [])
+        self.assertTrue(passed)
+        self.assertEqual(set(result["steps"]), {
+            "text_field_marks_preset_modified", "checkbox_toggles", "setting_combo_picks_a_row", "preset_combo_switches_preset",
+            "filament_combo_switches_filament", "dialog_from_a_set_does_not_hold_the_call", "preferences_combo_is_stored",
+            "printer_combo_switches_printer"})
+        self.assertEqual(result["steps"]["text_field_marks_preset_modified"]["option"], "layer_height")
+        self.assertEqual(result["steps"]["printer_combo_switches_printer"]["printer_after"], "Other printer (0.4 nozzle)")
+        self.assertGreaterEqual(len(result["refusals"]), 9)
+        self.assertFalse(fake.dialogs)
+
+    def test_a_control_that_takes_the_value_while_nothing_behind_it_changes_fails_its_step(self):
+        # The field shows 0.24, and settings_get still says 0.16 with nothing modified.
+        passed, result, _ = self.run_check(deaf={"w6"})
+        self.assertFalse(passed)
+        self.assertIn("text_field_marks_preset_modified", result["failed"])
+        for ref, step in (("w5", "preset_combo_switches_preset"), ("w9", "setting_combo_picks_a_row"), ("w30", "preferences_combo_is_stored")):
+            passed, result, _ = self.run_check(deaf={ref})
+            self.assertFalse(passed, msg=step)
+            self.assertIn(step, result["failed"])
+
+    def test_the_text_step_takes_a_setting_the_preset_does_not_hold_modified_yet(self):
+        passed, result, fake = self.run_check(modified={"layer_height"})
+        self.assertTrue(passed, msg=result["failed"])
+        self.assertEqual(result["steps"]["text_field_marks_preset_modified"]["option"], "initial_layer_print_height")
+        self.assertEqual(fake.sets[0][0], "w7")
+
+
 if __name__ == "__main__":
     unittest.main()
