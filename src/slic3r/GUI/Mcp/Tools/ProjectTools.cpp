@@ -55,25 +55,14 @@ void refuse_file(const FileRefusal& refusal)
         fail(refusal.code, refusal.message);
 }
 
-// The caller's path as an existing local file: checked as text, then resolved (links followed) and checked again,
-// so a link, a mapped drive or a mounted share that leads to another machine is refused too. Any thread.
+// The caller's path as an existing local file, every link on the way judged before it is followed
+// (resolve_local_file), so a link, a mapped drive or a mounted share that leads to another machine is refused. Any
+// thread.
 fs::path local_file_to_read(const std::string& given, FileUse use)
 {
-    refuse_file(check_read_path(given, use));
-    const fs::path    asked = path_from_utf8(given);
-    const RemoteProbe probe = system_remote_probe();
-    if (probe.by_name(asked))
-        fail("network_path", "That drive or folder is on another machine: copy the file to a local folder first");
-    boost::system::error_code ec;
-    const fs::path resolved = fs::canonical(asked, ec);
-    if (ec)
-        fail("no_such_file", "No such file: " + given);
-    refuse_file(check_read_path(path_to_utf8(resolved), use));
-    if (probe.by_name(resolved) || probe.by_file(resolved))
-        fail("network_path", "That path leads to another machine: copy the file to a local folder first");
-    if (!fs::is_regular_file(resolved, ec) || ec)
-        fail("no_such_file", "Not a file: " + given);
-    return resolved;
+    LocalFile file = resolve_local_file(given, use, system_remote_probe());
+    refuse_file(file.refusal);
+    return std::move(file.path);
 }
 
 fs::path mcp_dir(const char* name) { return path_from_utf8(Slic3r::data_dir()) / "mcp" / name; }

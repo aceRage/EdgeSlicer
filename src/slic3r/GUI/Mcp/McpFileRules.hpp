@@ -11,8 +11,8 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 // Reading (project_open, project_import): a caller's path is read and never written. Only a plain local file is
 // taken: a path that names another machine or a device, or that is an address, is refused before the file system is
 // asked about it, since asking alone would make Windows contact the machine a UNC path names. The checks here are on
-// the text only; the tool repeats them on the path the file system resolves it to (a link or a mapped drive can
-// lead to another machine), which this file cannot test without one.
+// the text only; McpLocalFile.hpp walks the path and repeats them on what each link leads to and on the file the
+// path ends at (a link, a mapped drive or a mounted share can lead to another machine).
 //
 // Writing (project_save): the caller gives a name, never a place. The file goes to <datadir>/mcp/out/<name>.3mf.
 

@@ -2,7 +2,10 @@
 #include "McpLocalFile.hpp"
 #include "McpPaths.hpp"
 
+#include <boost/filesystem/operations.hpp>
+
 #include <algorithm>
+#include <deque>
 #include <memory>
 
 #if defined(_WIN32)
@@ -175,6 +178,99 @@ const MountEntry* mount_of(const std::vector<MountEntry>& mounts, const std::str
             best = &mount;
     }
     return best;
+}
+
+FileRefusal check_link_target(const std::string& target, bool windows)
+{
+    const auto sep = [](char c) { return c == '/' || c == '\\'; };
+    if (target.empty())
+        return FileRefusal{"unresolved_link", "A link on the way to that file leads nowhere"};
+    if (target.size() > 4096)
+        return FileRefusal{"unresolved_link", "A link on the way to that file has a target that is too long"};
+    for (unsigned char c : target)
+        if (c < 0x20 || c == 0x7f)
+            return FileRefusal{"unresolved_link", "A link on the way to that file has a control character in its target"};
+    if ((target.size() >= 2 && sep(target[0]) && sep(target[1])) || target.compare(0, 4, "\\??\\") == 0)
+        return FileRefusal{"network_path", "A link on the way to that file leads to another machine or a device: copy the file to a local folder first"};
+    if (windows && target.size() >= 2 && target[1] == ':' && (target.size() == 2 || !sep(target[2])))
+        return FileRefusal{"unresolved_link", "A link on the way to that file names a drive without a folder"};
+    return {};
+}
+
+LocalFile resolve_local_file(const std::string& given, FileUse use, const RemoteProbe& probe, bool windows)
+{
+    const auto refused = [](FileRefusal refusal) { return LocalFile{fs::path(), std::move(refusal)}; };
+    const auto remote  = [&refused] {
+        return refused(FileRefusal{"network_path", "That path is on another machine, or leads to one: copy the file to a local folder first"});
+    };
+    const auto missing = [&refused, &given](const char* what) { return refused(FileRefusal{"no_such_file", std::string(what) + given}); };
+
+    if (FileRefusal refusal = check_read_path(given, use, windows))
+        return refused(std::move(refusal));
+    const fs::path asked = path_from_utf8(given);
+
+    // The names still to walk, and the link-free path walked so far.
+    std::deque<fs::path> rest;
+    const auto           push_front = [&rest](const fs::path& relative) {
+        std::vector<fs::path> names;
+        for (const fs::path& name : relative)
+            if (!name.empty() && name != "." && name != "/" && name != "\\")
+                names.push_back(name);
+        rest.insert(rest.begin(), names.begin(), names.end());
+    };
+    fs::path walked = asked.root_path();
+    if (walked.empty() || !asked.has_root_directory())
+        return refused(FileRefusal{"relative_path", "Give the file's full path"});
+    push_front(asked.relative_path());
+    if (probe.by_name(walked))
+        return remote();
+
+    boost::system::error_code ec;
+    fs::file_status           last;
+    int                       links = 0;
+    while (!rest.empty()) {
+        const fs::path name = rest.front();
+        rest.pop_front();
+        if (name == "..") {
+            if (walked != walked.root_path())
+                walked = walked.parent_path();
+            continue;
+        }
+        const fs::path next = walked / name;
+        if (probe.by_name(next))
+            return remote();
+        last = fs::symlink_status(next, ec);
+        if (ec || last.type() == fs::file_not_found || last.type() == fs::status_error)
+            return missing("No such file: ");
+        if (last.type() != fs::symlink_file) {
+            walked = next;
+            continue;
+        }
+        if (++links > 40)
+            return refused(FileRefusal{"unresolved_link", "Too many links on the way to that file"});
+        const fs::path target = fs::read_symlink(next, ec);
+        if (ec)
+            return refused(FileRefusal{"unresolved_link", "A link on the way to that file could not be read, so it is not followed"});
+        if (FileRefusal refusal = check_link_target(path_to_utf8(target), windows))
+            return refused(std::move(refusal));
+        if (target.has_root_directory()) {
+            // "\folder" on Windows is on the drive the link is on.
+            walked = target.has_root_name() ? target.root_path() : walked.root_path();
+            if (probe.by_name(walked))
+                return remote();
+        }
+        push_front(target.relative_path());
+    }
+
+    if (FileRefusal refusal = check_read_path(path_to_utf8(walked), use, windows))
+        return refused(std::move(refusal));
+    if (probe.by_name(walked) || probe.by_file(walked))
+        return remote();
+    // A file kept by a sync client can be a reparse point that is not a link: it is read like any file.
+    last = fs::status(walked, ec);
+    if (ec || !(fs::is_regular_file(last) || last.type() == fs::reparse_file))
+        return missing("Not a file: ");
+    return LocalFile{walked, {}};
 }
 
 RemoteProbe system_remote_probe()

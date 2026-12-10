@@ -62,4 +62,28 @@ struct RemoteProbe
 // The probe of this system. It reads the mount table once, when made: make one for each call.
 RemoteProbe system_remote_probe();
 
+// What a link (a symbolic link, or a junction on Windows) says it leads to, judged as text before anything follows
+// it: a target on another machine or a device (\\server\share, //server/share, \??\...), one with a control
+// character, an empty one, and on Windows one that names a drive without a folder ("D:x") are refused. Codes:
+// network_path, unresolved_link.
+FileRefusal check_link_target(const std::string& target, bool windows = kWindowsPaths);
+
+struct LocalFile
+{
+    boost::filesystem::path path;    // the file with every link followed; empty when refused
+    FileRefusal             refusal; // why not
+};
+
+// The caller's path as an existing local file. The text is judged first (check_read_path). Then the path is walked
+// one name at a time from its root, and nothing follows a link before the link's target is judged: each name is
+// asked about with `probe.by_name`, then looked at without following it; a link is read, its target judged as text
+// (check_link_target) and walked in its place. So a link, a junction or a mapped drive that leads to another machine
+// is refused before that machine is contacted, and a path that cannot be resolved is refused, not opened. The file
+// the walk ends at is judged again as a path (its own name decides the type, not the link's) and asked about with
+// `probe.by_file`. Codes, besides check_read_path's: network_path, no_such_file, unresolved_link (a link that cannot
+// be read, more than 40 links, a target that is refused).
+// Not covered: a link changed between this walk and the read that follows it; whoever can do that has the user's
+// own files already.
+LocalFile resolve_local_file(const std::string& given, FileUse use, const RemoteProbe& probe, bool windows = kWindowsPaths);
+
 }}} // namespace Slic3r::GUI::Mcp
