@@ -95,16 +95,20 @@ wxWindow* find_dialog_button(wxDialog* dialog, int id);
 enum class DialogPress
 {
     Pressed,  // the button's own handler ran
-    Ended,    // no shown button has the id, and the dialog was ended with cancel or close
+    Ended,    // no shown button has the id, and the dialog was asked to close, as its close box asks it
     Disabled, // the button is shown but disabled: nothing happened
     Missing,  // no shown button has the id: nothing happened
 };
 // A system message box is pressed by a message queued to its own window, which is this process's: that is how its
 // own buttons tell it of a click. Nothing is sent to the desktop.
 // Presses the button with `id` in `dialog` by handing its click event to its own handler, in this process: no
-// pointer moves and no key is sent. Without such a button, cancel and close end a modal dialog as its close box
-// does. A disabled button is not pressed: the dialog disabled it on purpose. UI thread only.
+// pointer moves and no key is sent. Without such a button, cancel and close ask a modal dialog to close as its
+// close box does. A disabled button is not pressed: the dialog disabled it on purpose. UI thread only.
 DialogPress press_dialog_button(wxDialog* dialog, int id);
+
+// Asks `dialog` to close the way its close box does: the close event goes to the dialog's own close handler, which
+// may refuse; a dialog without one is ended as Cancel ends it. False when the dialog refused. UI thread only.
+bool close_dialog_as_its_close_box(wxDialog* dialog);
 
 // A window's C++ class as the compiler names it, without "class " / "struct "; "" for none.
 std::string class_name(const wxWindow* window);

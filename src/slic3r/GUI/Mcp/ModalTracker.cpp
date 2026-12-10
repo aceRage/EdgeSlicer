@@ -351,10 +351,18 @@ DialogPress press_dialog_button(wxDialog* dialog, int id)
         return DialogPress::Pressed;
     }
     if ((id == wxID_CANCEL || id == wxID_CLOSE) && dialog->IsModal() && !is_native_dialog(dialog)) {
-        dialog->EndModal(wxID_CANCEL);
+        close_dialog_as_its_close_box(dialog);
         return DialogPress::Ended;
     }
     return DialogPress::Missing;
+}
+
+bool close_dialog_as_its_close_box(wxDialog* dialog)
+{
+    // Close(), not EndModal(): the close event goes to the dialog's own handler first, which is where a dialog
+    // saves what it keeps (its size, its settings) or refuses to go. A dialog without one gets wx's own handling,
+    // which ends it as Cancel does.
+    return dialog != nullptr && dialog->Close(false);
 }
 
 std::string class_name(const wxWindow* window)

@@ -302,3 +302,34 @@ TEST_CASE("Mcp: a dialog's button is pressed through its own handler, and a disa
     // Not modal here, so cancel has no dialog loop to end.
     CHECK(press_dialog_button(&dialog, wxID_CANCEL) == DialogPress::Missing);
 }
+
+TEST_CASE("Mcp: a dialog asked to close gets its own close handler, which may refuse", "[Mcp][Edge]")
+{
+    McpLocaleGuard locale_guard;
+    ensure_wx_for_mcp_tests();
+    // Never shown: closing only hands the close event to the dialog.
+    wxDialog dialog(nullptr, wxID_ANY, "Keeps its size");
+    int      asked  = 0;
+    bool     refuse = true;
+    dialog.Bind(wxEVT_CLOSE_WINDOW, [&](wxCloseEvent& event) {
+        ++asked;
+        if (refuse && event.CanVeto())
+            event.Veto();
+    });
+    CHECK_FALSE(close_dialog_as_its_close_box(&dialog));
+    CHECK(asked == 1);
+    refuse = false;
+    CHECK(close_dialog_as_its_close_box(&dialog));
+    CHECK(asked == 2);
+
+    // A dialog without a close handler: wx's own handling ends it as its Cancel button would.
+    wxDialog plain(nullptr, wxID_ANY, "Plain");
+    int      cancelled = 0;
+    plain.Bind(wxEVT_BUTTON, [&](wxCommandEvent& event) {
+        if (event.GetId() == wxID_CANCEL)
+            ++cancelled;
+    });
+    close_dialog_as_its_close_box(&plain);
+    CHECK(cancelled == 1);
+    CHECK_FALSE(close_dialog_as_its_close_box(nullptr));
+}
