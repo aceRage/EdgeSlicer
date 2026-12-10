@@ -114,7 +114,12 @@ TEST_CASE("only project and model files are read", "[McpFileRules]")
     CHECK(read_code("C:\\m\\cube.gltf", FileUse::ImportModel) == "unsupported_type");
     for (const char* ok : {"cube.stl", "cube.STL", "cube.3mf", "cube.amf", "cube.step", "cube.stp"})
         CHECK(read_code(std::string("C:\\m\\") + ok, FileUse::ImportModel) == "");
-    CHECK(check_read_path("C:\\m\\cube.zip", FileUse::ImportModel).message.find(".stl") != std::string::npos);
+    // The platform is named, as in every case here: left out, it is the one the test runs on, where a drive path is
+    // not a full path unless that is Windows.
+    CHECK(check_read_path("C:\\m\\cube.zip", FileUse::ImportModel, true).message.find(".stl") != std::string::npos);
+    CHECK(check_read_path("/m/cube.zip", FileUse::ImportModel, false).message.find(".stl") != std::string::npos);
+    CHECK(read_code("/m/cube.zip", FileUse::ImportModel, false) == "unsupported_type");
+    CHECK(read_code("C:\\m\\cube.stl", FileUse::ImportModel, false) == "relative_path");
 }
 
 TEST_CASE("a project is saved under a name, never a place", "[McpFileRules]")
