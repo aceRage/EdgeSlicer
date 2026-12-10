@@ -942,13 +942,36 @@ select { background: #222; color: #ddd; border: 1px solid #555; border-radius: 6
         body.innerHTML = '';
         list.forEach(function(c) {
             var d = el('div', 'inst');
-            d.appendChild(el('div', 't', (c.alias || c.id) + ' (' + (c.kind === 'u1' ? 'Snapmaker U1' : c.kind === 'elegoo' ? 'Elegoo Centauri Carbon' : c.kind) + ')'));
+            d.appendChild(el('div', 't', (c.alias || c.id) + ' (' + (c.kind_label || (c.kind === 'u1' ? 'U1' : c.kind === 'elegoo' ? 'CC1' : c.kind)) + ')'));
             d.appendChild(el('div', 'm', 'Goes in about ' + Math.max(1, Math.round((c.expires_in_s || 0) / 3600)) + ' h unless somebody watches it, and when the hub stops. Not on the Stream tab.'));
+            // Keep: the hub adds it to the Stream tab exactly as "+ Add" would (same type, address and,
+            // for a Bambu printer, the saved access code) and drops this one. Open Stream tabs pick
+            // it up the next time their window comes to the front.
+            var msg = el('div', 'm err', '');
+            msg.style.display = 'none';
+            msg.setAttribute('role', 'status');
+            var k = el('span', 'btn', 'Keep in Stream tab');
+            k.title = 'Add this camera to the slicer’s Stream tab for good. It then stays after 12 h and after the hub stops.';
+            k.onclick = function() {
+                var h = hdrs();
+                h['Content-Type'] = 'application/json';
+                fetch('/hub/cameras/keep', { method: 'POST', headers: h, body: JSON.stringify({ ids: [c.id] }) })
+                    .then(function(r) { return r.json().then(function(j) { return { status: r.status, j: j }; }); })
+                    .then(function(res) {
+                        var one = res.j && res.j.results && res.j.results[0];
+                        if (res.status === 200 && one && one.ok) { refreshAppCams(); return; }
+                        msg.textContent = (one && one.error) || (res.j && res.j.error) || ('The hub refused that (' + res.status + ').');
+                        msg.style.display = '';
+                    })
+                    .catch(function() { msg.textContent = 'The hub did not answer. Try again in a moment.'; msg.style.display = ''; });
+            };
+            d.appendChild(k);
             var b = el('span', 'btn dim', 'Remove');
             b.onclick = function() {
                 fetch('/hub/cameras?id=' + encodeURIComponent(c.id), { method: 'DELETE', headers: hdrs() }).then(refreshAppCams).catch(function() {});
             };
             d.appendChild(b);
+            d.appendChild(msg);
             body.appendChild(d);
         });
     }

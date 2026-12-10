@@ -2392,3 +2392,363 @@ TEST_CASE("derived cameras: /pair lists printer_camera and printer_camera_bambu"
     CHECK(std::find(f.begin(), f.end(), "printer_camera") != f.end());
     CHECK(std::find(f.begin(), f.end(), "printer_camera_bambu") != f.end());
 }
+
+// ---- derived cameras, PR 3: "Keep in Stream tab" and the Stream tab's "+ Discovered" ----------
+namespace {
+// What the "+ Add" dialog's applyDialog() puts on every host, hidden fields included.
+void dc3_check_dialog_fields(const nlohmann::json& h, const std::string& id, const std::string& ip, const std::string& alias,
+                             const std::string& kind, const std::string& code)
+{
+    CHECK(h.value("id", std::string()) == id);
+    CHECK(h.value("ip", std::string()) == ip);
+    CHECK(h.value("alias", std::string()) == alias);
+    CHECK(h.value("kind", std::string()) == kind);
+    CHECK(h.value("code", std::string("?")) == code);
+    CHECK(h.value("user", std::string("?")).empty());
+    CHECK(h.value("pass", std::string("?")).empty());
+    CHECK(h.value("profile", std::string()) == "main");
+    CHECK(h.value("name", std::string("?")).empty());
+    CHECK_FALSE(h.contains("derived"));
+}
+const nlohmann::json* dc3_find_printer(const nlohmann::json& list, const std::string& id)
+{
+    for (const auto& p : list)
+        if (p.value("id", std::string()) == id) return &p;
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("derived cameras: kept in the Stream tab with the host shape \"+ Add\" makes, per kind", "[RemoteHub][derived-camera]")
+{
+    SECTION("U1: the Snapmaker / direct stream URL kind on its camera-streamer page") {
+        const DeriveResult r = derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0);
+        REQUIRE(r.code.empty());
+        const nlohmann::json h = nlohmann::json::parse(stream_tab_host_json(r.cam, "cnew1"));
+        dc3_check_dialog_fields(h, "cnew1", "192.0.2.108", "Left U1", "auto", "");
+        CHECK(h.value("rkind", std::string()) == "url");
+        CHECK(h.value("rurl", std::string()) == "http://192.0.2.108/webcam/webrtc");
+        CHECK(h.value("rcam", std::string()) == "url");
+        CHECK_FALSE(h.contains("rsrc"));
+    }
+    SECTION("CC1: the ElegooLink kind on the camera's address") {
+        const DeriveResult r = derive_camera("ph:cc1", DC_CC1_ROW, "", DC_T0);
+        REQUIRE(r.code.empty());
+        const nlohmann::json h = nlohmann::json::parse(stream_tab_host_json(r.cam, "cnew2"));
+        dc3_check_dialog_fields(h, "cnew2", "192.0.2.150", "Carbon", "elegoo", "");
+        CHECK(h.value("rkind", std::string()) == "elegoo");
+        CHECK(h.value("rcam", std::string()) == "elegoo");
+    }
+    SECTION("Bambu P1/A1: the p1 kind with the access code where a hand-added tile keeps it") {
+        const DeriveResult r = bb_derive("01P00A000000P1S", bb_row("01P00A000000P1S", "P1S", true, "192.168.50.41", "", "local"));
+        REQUIRE(r.code.empty());
+        const nlohmann::json h = nlohmann::json::parse(stream_tab_host_json(r.cam, "cnew3"));
+        dc3_check_dialog_fields(h, "cnew3", "192.168.50.41", "P1S", "p1", BB_CODE);
+        CHECK(h.value("rkind", std::string()) == "p1");
+        CHECK(h.value("rcam", std::string()) == "p1");
+        CHECK_FALSE(h.contains("rsrc"));
+        CHECK_FALSE(h.contains("rname"));
+    }
+    SECTION("Bambu X1/H2: the rtsps kind, the page's own go2rtc source and stream name") {
+        const DeriveResult r = bb_derive("00M00A000000ODD", bb_row("00M00A000000ODD", "X1C", true, "192.168.50.40", "", "rtsps"));
+        REQUIRE(r.code.empty());
+        REQUIRE(r.cam.code == BB_ODD);
+        const nlohmann::json h = nlohmann::json::parse(stream_tab_host_json(r.cam, "cnew4"));
+        dc3_check_dialog_fields(h, "cnew4", "192.168.50.40", "X1C", "rtsps", BB_ODD);
+        CHECK(h.value("rkind", std::string()) == "go2rtc");
+        CHECK(h.value("rcam", std::string()) == "rtsps");
+        // go2rtcSrc() and 's' + hashStr(src) as stream_center.html computes them (worked out in
+        // the page's own JS for this code and address), so the page's next save names it the same.
+        CHECK(h.value("rsrc", std::string()) == "rtspx://bblp:Zq%407%3A%2F%25x@192.168.50.40:322/streaming/live/1");
+        CHECK(h.value("rname", std::string()) == "s9c00d13a");
+        // Not the derived camera's printer-id stream: it is a Stream-tab tile now.
+        CHECK(h.value("rname", std::string()) != derived_stream_name(r.cam));
+    }
+    SECTION("a plain-RTSP Bambu camera has no Stream-tab kind") {
+        const DeriveResult r = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsp"));
+        REQUIRE(r.code.empty());
+        CHECK(stream_tab_host_json(r.cam, "cnew5").empty());
+        const KeepResult k = keep_in_stream_tab("", r.cam, "cnew5");
+        CHECK(k.status == 409);
+        CHECK(k.code == "cannot_keep");
+        CHECK_FALSE(k.message.empty());
+        CHECK_FALSE(k.added);
+        CHECK(k.state.empty());
+    }
+}
+
+TEST_CASE("derived cameras: keeping one adds it to the Stream tab and drops the derived camera as covered", "[RemoteHub][derived-camera]")
+{
+    const std::string tab = R"({"hosts":[{"id":"cam1","alias":"Desk","ip":"192.0.2.9","kind":"ipcam","rkind":"go2rtc","rname":"s1a2b","rsrc":"onvif://192.0.2.9:80"}],"active":["cam1"],"layout":"2x2","dismissed":["192.0.2.77"]})";
+    std::map<std::string, DerivedCamera> derived;
+    const DeriveResult u1 = derive_camera("sm:U1-0042", DC_U1_ROW, tab, DC_T0);
+    const DeriveResult x1 = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps"), tab);
+    REQUIRE(u1.code.empty());
+    REQUIRE(x1.code.empty());
+    keep_derived(derived, u1.cam, 64);
+    keep_derived(derived, x1.cam, 64);
+
+    // Keep the X1C: appended to hosts and active, everything else of the Stream tab kept as it was.
+    const KeepResult k = keep_in_stream_tab(tab, derived.at("00M00A000000X1C"), "ckept1");
+    REQUIRE(k.status == 200);
+    CHECK(k.code.empty());
+    CHECK(k.added);
+    CHECK(k.camera == "ckept1");
+    const nlohmann::json st = nlohmann::json::parse(k.state);
+    REQUIRE(st["hosts"].size() == 2);
+    CHECK(st["hosts"][0].value("id", std::string()) == "cam1");
+    CHECK(st["hosts"][1].value("id", std::string()) == "ckept1");
+    CHECK(st["active"] == nlohmann::json::array({ "cam1", "ckept1" }));
+    CHECK(st.value("layout", std::string()) == "2x2");
+    CHECK(st["dismissed"] == nlohmann::json::array({ "192.0.2.77" }));
+
+    // The Stream-tab tile now covers the printer: hidden from the merged state, dropped by the
+    // sweep, and a fresh ask answers the tile.
+    const nlohmann::json hosts = dc_hosts(state_with_derived(k.state, derived));
+    CHECK(dc_find(hosts, "00M00A000000X1C") == nullptr);
+    CHECK(dc_find(hosts, "ckept1") != nullptr);
+    CHECK(dc_find(hosts, "sm:U1-0042") != nullptr); // the other derived camera is untouched
+    std::map<std::string, DerivedCamera> copy = derived;
+    const std::vector<std::string> gone =
+        derived_to_drop(copy, { "sm:U1-0042", "00M00A000000X1C" }, {}, k.state, DC_T0 + 1000, DC_12H, DC_GRACE);
+    CHECK(gone == std::vector<std::string>{ "00M00A000000X1C" });
+    const DeriveResult again = bb_derive("00M00A000000X1C", bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps"), k.state);
+    CHECK(again.code.empty());
+    CHECK(again.existing == "ckept1");
+
+    // Keeping it again (two windows, a double click) adds nothing: the tile that covers it answers.
+    const KeepResult twice = keep_in_stream_tab(k.state, derived.at("00M00A000000X1C"), "ckept2");
+    CHECK(twice.status == 200);
+    CHECK_FALSE(twice.added);
+    CHECK(twice.camera == "ckept1");
+    CHECK(twice.state.empty());
+
+    // A U1 kept onto an empty Stream tab (nothing saved yet) starts the list.
+    const KeepResult first = keep_in_stream_tab("", derived.at("sm:U1-0042"), "ckept3");
+    REQUIRE(first.added);
+    const nlohmann::json fs = nlohmann::json::parse(first.state);
+    CHECK(fs["hosts"].size() == 1);
+    CHECK(fs["active"] == nlohmann::json::array({ "ckept3" }));
+    CHECK(derive_camera("sm:U1-0042", DC_U1_ROW, first.state, DC_T0).existing == "ckept3");
+}
+
+TEST_CASE("derived cameras: the \"+ Discovered\" list says what the app's ask would answer, read-only", "[RemoteHub][derived-camera]")
+{
+    const std::string tab = R"({"hosts":[{"id":"cam9","alias":"Right U1","ip":"192.0.2.109","kind":"auto"}],"active":["cam9"]})";
+    nlohmann::json rows = nlohmann::json::array();
+    rows.push_back(nlohmann::json::parse(DC_U1_ROW));
+    rows.push_back(nlohmann::json::parse(R"({"id":"sm:U1-0043","kind":"snapmaker","name":"Right U1","model":"Snapmaker U1","ip":"192.0.2.109","configured":true})"));
+    rows.push_back(nlohmann::json::parse(DC_CC1_ROW));
+    rows.push_back(nlohmann::json::parse(bb_row("00M00A000000X1C", "X1C", true, "192.168.50.40", "", "rtsps")));
+    rows.push_back(nlohmann::json::parse(bb_row("01P00A000000P1S", "P1S", true, "192.168.50.41", "", "local")));
+    rows.push_back(nlohmann::json::parse(bb_row("00M00A0000OFF01", "Off", true, "192.168.50.42", "", "off")));
+    rows.push_back(nlohmann::json::parse(bb_row("00M00A00000NONE", "No code", true, "192.168.50.43", "", "rtsps")));
+    rows.push_back(nlohmann::json::parse(bb_row("00M00A00000FAR1", "Far", true, "192.168.77.40", "", "rtsps")));
+    rows.push_back(nlohmann::json::parse(bb_row("00M00A0000NEW01", "New", true, "192.168.50.44", "", "")));
+    rows.push_back(nlohmann::json::parse(R"({"id":"ph:voron","kind":"printhost","host_type":"octoprint","ip":"192.0.2.7","configured":true})"));
+    rows.push_back(nlohmann::json::parse(R"({"id":"sm:old","kind":"snapmaker","name":"Gone","ip":"192.0.2.110","configured":false})"));
+    rows[3]["model"]      = "BL-P001";
+    rows[3]["model_name"] = "Bambu Lab X1 Carbon";
+
+    // A camera the app already added (the P1S), and one whose printer row has gone (grace).
+    std::map<std::string, DerivedCamera> derived;
+    keep_derived(derived, bb_derive("01P00A000000P1S", rows[4].dump()).cam, 64);
+    DerivedCamera orphan = derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0).cam;
+    orphan.id    = "sm:U1-GONE";
+    orphan.alias = "Old U1";
+    orphan.ip    = "192.0.2.120";
+    keep_derived(derived, orphan, 64);
+    const std::map<std::string, DerivedCamera> before = derived;
+
+    int reads = 0;
+    const std::string conf = bb_appconfig();
+    auto reader = [&reads, &conf](const std::string& serial) { ++reads; return saved_access_code(conf, serial); };
+    const nlohmann::json list = nlohmann::json::parse(discoverable_cameras_json(rows.dump(), tab, derived, DC_T0, reader, BB_LAN));
+
+    // Nothing kept, touched or derived by listing.
+    REQUIRE(derived.size() == before.size());
+    for (const auto& kv : before) {
+        CHECK(derived.at(kv.first).last_used == kv.second.last_used);
+        CHECK(derived.at(kv.first).code == kv.second.code);
+    }
+
+    // Other kinds and leftover rows are not listed.
+    CHECK(dc3_find_printer(list, "ph:voron") == nullptr);
+    CHECK(dc3_find_printer(list, "sm:old") == nullptr);
+    CHECK(list.size() == 10);
+
+    auto get = [&list](const std::string& id) {
+        const nlohmann::json* p = dc3_find_printer(list, id);
+        REQUIRE(p != nullptr);
+        return *p;
+    };
+    {
+        const nlohmann::json p = get("sm:U1-0042");
+        CHECK(p.value("available", false));
+        CHECK(p.value("name", std::string()) == "Left U1");
+        CHECK(p.value("model", std::string()) == "Snapmaker U1");
+        CHECK(p.value("kind", std::string()) == "u1");
+        CHECK(p.value("kind_label", std::string()) == "U1");
+        CHECK_FALSE(p.value("derived", true));
+        CHECK_FALSE(p.value("in_stream_tab", true));
+        CHECK(p.value("why", std::string("?")).empty());
+    }
+    {
+        const nlohmann::json p = get("sm:U1-0043"); // the Stream tab has a tile on its address
+        CHECK_FALSE(p.value("available", true));
+        CHECK(p.value("in_stream_tab", false));
+        CHECK(p.value("why", std::string()) == "in_stream_tab");
+        CHECK(p.value("reason", std::string()) == "Already in the Stream tab.");
+    }
+    CHECK(get("ph:cc1").value("kind_label", std::string()) == "CC1");
+    CHECK(get("ph:cc1").value("available", false));
+    {
+        const nlohmann::json p = get("00M00A000000X1C");
+        CHECK(p.value("available", false));
+        CHECK(p.value("kind_label", std::string()) == "Bambu RTSPS");
+        CHECK(p.value("model", std::string()) == "Bambu Lab X1 Carbon");
+    }
+    {
+        const nlohmann::json p = get("01P00A000000P1S");
+        CHECK(p.value("available", false));
+        CHECK(p.value("derived", false));
+        CHECK(p.value("kind_label", std::string()) == "Bambu P1");
+    }
+    {
+        const nlohmann::json p = get("00M00A0000OFF01");
+        CHECK_FALSE(p.value("available", true));
+        CHECK(p.value("why", std::string()) == "lan_liveview_off");
+        CHECK(p.value("reason", std::string()) == "LAN Only Liveview is off on this printer. Turn it on in the printer's settings.");
+        CHECK(p.value("kind_label", std::string()) == "Bambu");
+    }
+    {
+        const nlohmann::json p = get("00M00A00000NONE");
+        CHECK_FALSE(p.value("available", true));
+        CHECK(p.value("why", std::string()) == "no_access_code");
+        CHECK(p.value("reason", std::string()) ==
+              "The PC has no access code saved for this printer. Connect to it once in EdgeSlicer on the PC.");
+    }
+    {
+        const nlohmann::json p = get("00M00A00000FAR1");
+        CHECK_FALSE(p.value("available", true));
+        CHECK(p.value("why", std::string()) == "no_lan_address");
+        CHECK(p.value("reason", std::string()) == "The PC does not know this printer's address on the network.");
+    }
+    CHECK(get("00M00A0000NEW01").value("why", std::string()) == "needs_slicer");
+    {
+        const nlohmann::json p = get("sm:U1-GONE");
+        CHECK(p.value("available", false));
+        CHECK(p.value("derived", false));
+        CHECK(p.value("name", std::string()) == "Old U1");
+    }
+    // The settings file was only asked about the Bambu printers that passed every other check.
+    CHECK(reads == 2);
+    // No address in the list.
+    for (const char* ip : { "192.0.2.108", "192.0.2.150", "192.168.50.4", "192.168.77.40", "192.0.2.120" })
+        CHECK(list.dump().find(ip) == std::string::npos);
+}
+
+TEST_CASE("derived cameras: the access code is never in the \"+ Discovered\" list or a keep answer", "[RemoteHub][derived-camera]")
+{
+    // The code with `@ : / %`, raw, percent-encoded and in part, as in the PR 2 leak test.
+    const std::vector<std::string> forms = { BB_ODD, "Zq%407%3A%2F%25x", "Zq%407", "Zq@7" };
+    auto leaks = [&forms](const std::string& text) {
+        for (const std::string& f : forms)
+            if (text.find(f) != std::string::npos) return true;
+        return false;
+    };
+    nlohmann::json rows = nlohmann::json::array();
+    rows.push_back(nlohmann::json::parse(bb_row("00M00A000000ODD", "X1C", true, "192.168.50.40", "", "rtsps")));
+    rows.push_back(nlohmann::json::parse(bb_row("01P00A000000ODP", "P1S", true, "192.168.50.41", "", "local")));
+    std::map<std::string, DerivedCamera> derived;
+    const DeriveResult p1 = bb_derive("01P00A000000ODP", rows[1].dump());
+    REQUIRE(p1.cam.code == BB_ODD);
+    keep_derived(derived, p1.cam, 64);
+
+    // Kept, the code is where a hand-added Bambu tile has it (so the checks below are not vacuous).
+    const DeriveResult x1 = bb_derive("00M00A000000ODD", rows[0].dump());
+    REQUIRE(x1.cam.code == BB_ODD);
+    const KeepResult k = keep_in_stream_tab("", x1.cam, "ckeep");
+    REQUIRE(k.added);
+    CHECK(leaks(k.state));
+    const nlohmann::json kept = nlohmann::json::parse(k.state)["hosts"][0];
+    CHECK(kept.value("code", std::string()) == BB_ODD);
+    // ...and nowhere in what the keep route answers with (camera id, error) or logs.
+    CHECK_FALSE(leaks(k.camera + "|" + k.code + "|" + k.message));
+    CHECK_FALSE(leaks(derived_camera_log(x1.cam, "kept in the Stream tab")));
+    const KeepResult refused = keep_in_stream_tab("", bb_derive("00M00A000000ODD", bb_row("00M00A000000ODD", "X1C", true, "192.168.50.40", "", "rtsp")).cam, "cx");
+    CHECK_FALSE(leaks(refused.camera + "|" + refused.code + "|" + refused.message));
+
+    // The list: both printers available (the code was found), and no trace of it.
+    const std::string list = discoverable_cameras_json(rows.dump(), "", derived, DC_T0, bb_reader(bb_appconfig()), BB_LAN);
+    const nlohmann::json j = nlohmann::json::parse(list);
+    REQUIRE(j.size() == 2);
+    CHECK(j[0].value("available", false));
+    CHECK(j[1].value("available", false));
+    CHECK_FALSE(leaks(list));
+    CHECK(list.find("bblp") == std::string::npos);
+    CHECK(list.find("192.168.50.4") == std::string::npos);
+
+    // The hub page's list carries the kind's name now, still nothing else.
+    const std::string page = derived_cameras_json(derived, DC_T0 + 1000, DC_12H);
+    CHECK(nlohmann::json::parse(page)[0].value("kind_label", std::string()) == "Bambu P1");
+    CHECK_FALSE(leaks(page));
+}
+
+TEST_CASE("derived cameras: kind names", "[RemoteHub][derived-camera]")
+{
+    CHECK(derived_kind_label("u1", "") == "U1");
+    CHECK(derived_kind_label("elegoo", "elegoo") == "CC1");
+    CHECK(derived_kind_label("bambu", "rtsps") == "Bambu RTSPS");
+    CHECK(derived_kind_label("bambu", "go2rtc") == "Bambu RTSPS");
+    CHECK(derived_kind_label("bambu", "local") == "Bambu P1");
+    CHECK(derived_kind_label("bambu", "p1") == "Bambu P1");
+    CHECK(derived_kind_label("bambu", "rtsp") == "Bambu RTSP");
+    CHECK(derived_kind_label("bambu", "") == "Bambu");
+}
+
+TEST_CASE("derived cameras: a Stream-tab list that is not a JSON object is never rebuilt by a keep", "[RemoteHub][derived-camera]")
+{
+    const DeriveResult u1 = derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0);
+    REQUIRE(u1.code.empty());
+    for (const char* bad : { "[1,2]", "not json", "\"text\"", "42" }) {
+        const KeepResult k = keep_in_stream_tab(bad, u1.cam, "ckept1");
+        CHECK(k.status == 409);
+        CHECK(k.code == "state_unreadable");
+        CHECK_FALSE(k.added);
+        CHECK(k.state.empty());
+    }
+    // Nothing saved yet is still an empty list to add to.
+    const KeepResult fresh = keep_in_stream_tab("", u1.cam, "ckept1");
+    CHECK(fresh.status == 200);
+    CHECK(fresh.added);
+}
+
+TEST_CASE("Stream tab list revision: GET adds it, a stale POST is refused", "[RemoteHub][derived-camera]")
+{
+    using nlohmann::json;
+    CHECK(json::parse(state_with_rev("", 7)) == json{ { "rev", 7 } });
+    const json got = json::parse(state_with_rev(R"({"hosts":[{"id":"a"}],"active":["a"]})", 12));
+    CHECK(got["rev"] == 12);
+    CHECK(got["hosts"].size() == 1);
+    CHECK(state_with_rev("[1]", 3) == "[1]");
+
+    // The current revision: taken, without "rev" in what is kept.
+    const StatePost cur = state_post(R"({"hosts":[],"active":[],"rev":12})", 12);
+    CHECK(cur.ok);
+    CHECK_FALSE(json::parse(cur.state).contains("rev"));
+    // Another revision (a window that read the list before a keep or another window's save): refused.
+    const StatePost stale = state_post(R"({"hosts":[],"active":[],"rev":11})", 12);
+    CHECK_FALSE(stale.ok);
+    CHECK(stale.state.empty());
+    CHECK_FALSE(state_post(R"({"hosts":[],"rev":"12"})", 12).ok);
+    // An older page sends no revision: taken as it is.
+    const std::string old_page = R"({"hosts":[],"active":[]})";
+    const StatePost old = state_post(old_page, 12);
+    CHECK(old.ok);
+    CHECK(old.state == old_page);
+
+    // What a client keeps to replay to a hub started later carries no revision.
+    CHECK_FALSE(json::parse(state_without_rev(R"({"hosts":[],"rev":12})")).contains("rev"));
+    CHECK(state_without_rev(old_page) == old_page);
+    CHECK(state_without_rev("not json") == "not json");
+}
