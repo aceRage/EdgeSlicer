@@ -126,20 +126,27 @@ void register_gui_tools(CommandCatalog& catalog)
         "right after the reply, because a click may open a dialog: follow with app_state or widget_list. Refused: a "
         "stale ref (call widget_list again), an element that is not shown, disabled or hidden from automation, any "
         "other kind of element (fields, combos, list rows, the 3D canvas and web pages are not clicked yet), and, "
-        "while a modal dialog is open, any element outside that dialog. It types nothing: no command enters text. "
+        "while a modal dialog is open, any element outside that dialog. With no dialog open a click is a change like "
+        "any other: it is refused while a slice or another operation holds the project (app_wait first). It types nothing: no command enters text. "
         "What a click leads to is still under the test copy's cuts: sends to printers, printer control, cloud "
         "sign-in, downloads and browser launches are refused, and a file or folder picker is cancelled as it opens.",
         object_schema({{"ref", prop("string", "The element's ref from widget_list, for example w12 or m7")}}, {"ref"}),
         [](const json& args, ToolContext& ctx) {
             const std::string  ref     = arg_string(args, "ref");
             AutomationRuntime& runtime = ctx.runtime();
-            return ToolResult::ok(ctx.run_ui([&runtime, ref] { return runtime.inspector().click(ref); }));
+            return ToolResult::ok(ctx.run_ui([&runtime, ref] {
+                // With a dialog open the inspector keeps the click inside it; without one the target is in the
+                // main window, and a click there is a change like any other.
+                runtime.core().guard_input_target(runtime.modals().top() != nullptr);
+                return runtime.inspector().click(ref);
+            }));
         });
     click.group      = "The GUI";
     click.read_only  = false;
     click.idempotent = false;
     // Recover, not Mutate: a dialog's own checkbox or button must be clickable while the dialog is open. The
-    // inspector refuses every element outside the innermost dialog (UiInspector::click()).
+    // inspector refuses every element outside the innermost dialog (UiInspector::click()), and a click outside a
+    // dialog gets the mutate guard and the operation admission in the handler (McpCore::guard_input_target).
     click.guard   = GuardClass::Recover;
     click.journal = true; // an action, as upstream records it
     catalog.add(click);

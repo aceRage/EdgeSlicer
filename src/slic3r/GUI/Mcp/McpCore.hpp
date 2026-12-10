@@ -145,6 +145,10 @@ public:
     // worker runs a job `job` does not hold (a person's, such as Text typing). Mutate calls get it in
     // every UI closure; the GUI input tools apply it once their target is outside the topmost modal.
     void admit(const std::string& job) const;
+    // UI thread. The guard of an input tool (widget_click), which is registered as a recovery tool so that a
+    // dialog's own elements stay reachable: a target inside the topmost modal passes; any other target is a change
+    // to the app, refused while a dialog is open, while another call runs, and while an operation holds the project.
+    void guard_input_target(bool in_top_dialog) const;
     // UI thread. Whether the UI job worker has a job queued, running or left to finalize.
     bool worker_busy() const;
     // UI thread. Makes the busy worker's job `job`'s operation unless another call holds it or another

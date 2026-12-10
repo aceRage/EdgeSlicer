@@ -559,6 +559,14 @@ void McpCore::admit(const std::string& job) const
                       "running in EdgeSlicer; app_wait {for:\"idle\"} before changing the project");
 }
 
+void McpCore::guard_input_target(bool in_top_dialog) const
+{
+    if (in_top_dialog)
+        return;
+    m_ui.require_mutate();
+    admit({});
+}
+
 bool McpCore::worker_busy() const { return m_worker.busy && m_worker.busy(); }
 
 bool McpCore::claim_worker(const std::string& job)

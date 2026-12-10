@@ -1345,6 +1345,63 @@ TEST_CASE("operation admission is checked again when a mutate call reaches the U
     (void) s.get();
 }
 
+TEST_CASE("an input tool's click outside a dialog is refused while an operation holds the project", "[Mcp]")
+{
+    Harness h;
+    std::atomic<bool> release{false};
+    std::atomic<bool> in_dialog{false};
+    // As widget_click is registered: a recovery tool, which the core itself lets through during an operation.
+    h.registry.add(tool("widget_click", GuardClass::Recover, [&](const json&, ToolContext& ctx) {
+        return ToolResult::ok(ctx.run_ui([&] {
+            h.core->guard_input_target(in_dialog);
+            return json("clicked");
+        }));
+    }));
+    h.registry.add(tool("plate_slice", GuardClass::Mutate, [&](const json&, ToolContext& ctx) {
+        ctx.run_ui([&] {
+            ctx.begin_operation();
+            return json();
+        });
+        while (!release)
+            std::this_thread::sleep_for(10ms);
+        return ToolResult::ok();
+    }));
+    h.start();
+    CHECK_FALSE(h.call("widget_click").is_error); // nothing runs: a main-window click passes
+
+    auto s = std::async(std::launch::async, [&] { return h.call("plate_slice"); });
+    std::this_thread::sleep_for(150ms);
+    const ToolResult refused = h.call("widget_click");
+    CHECK(refused.is_error);
+    CHECK(refused.message.find("Busy: job") != std::string::npos);
+    // The dialog's own elements stay clickable while the operation runs.
+    in_dialog = true;
+    CHECK_FALSE(h.call("widget_click").is_error);
+    in_dialog = false;
+    release = true;
+    (void) s.get();
+    CHECK_FALSE(h.call("widget_click").is_error);
+}
+
+TEST_CASE("an input tool's click outside a dialog is refused while a dialog is open", "[Mcp]")
+{
+    Harness h;
+    h.registry.add(tool("widget_click", GuardClass::Recover, [&](const json&, ToolContext& ctx) {
+        return ToolResult::ok(ctx.run_ui([&] {
+            h.core->guard_input_target(false);
+            return json("clicked");
+        }));
+    }));
+    h.start();
+    std::atomic<bool> close{false};
+    h.ui.post([&] { h.modal_loop(close); });
+    std::this_thread::sleep_for(100ms);
+    const ToolResult refused = h.call("widget_click");
+    CHECK(refused.is_error);
+    CHECK(refused.message.find("modal dialog") != std::string::npos);
+    close = true;
+}
+
 TEST_CASE("only one operation runs at a time", "[Mcp]")
 {
     JobRegistry       jobs;
