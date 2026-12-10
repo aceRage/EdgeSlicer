@@ -14,6 +14,7 @@
 #include "Airbrush/AirbrushBake.hpp"
 
 #include "Format/AMF.hpp"
+#include "Format/DRC.hpp"
 #include "Format/GLTF.hpp"
 #include "Format/svg.hpp"
 // BBS
@@ -397,6 +398,8 @@ Model Model::read_from_file(const std::string&                                  
         delete_temp_file(temp_stl);
     }
 #endif
+    else if (boost::algorithm::iends_with(input_file, ".drc"))
+        result = load_drc(input_file.c_str(), &model);
     else if (boost::algorithm::iends_with(input_file, ".glb") || boost::algorithm::iends_with(input_file, ".gltf")) {
         GltfInfo gltf_info;
         result = load_gltf(input_file.c_str(), &model, gltf_info, message, nullptr, stlFn);
@@ -3688,9 +3691,11 @@ void ModelVolume::mirror(Axis axis)
 void ModelVolume::scale_geometry_after_creation(const Vec3f& versor)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	const_cast<TriangleMesh*>(m_mesh.get())->scale(versor);
     if (m_convex_hull->empty())
         //BBS: recompute the convex hull if it is null for previous too small
@@ -3701,16 +3706,18 @@ void ModelVolume::scale_geometry_after_creation(const Vec3f& versor)
     if (field) {
         Transform3d t = Transform3d::Identity();
         t.scale(versor.cast<double>());
-        Airbrush::airbrush_carry_field(*this, *field, mesh().its, {}, t, &under);
+        Airbrush::airbrush_carry_field(*this, *field, mesh().its, paint, t, &under);
     }
 }
 
 void ModelVolume::transform_this_mesh(const Transform3d &mesh_trafo, bool fix_left_handed)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, this->mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	TriangleMesh mesh = this->mesh();
 	mesh.transform(mesh_trafo, fix_left_handed);
 	this->set_mesh(std::move(mesh));
@@ -3721,15 +3728,17 @@ void ModelVolume::transform_this_mesh(const Transform3d &mesh_trafo, bool fix_le
     this->set_new_unique_id();
     // Airbrush P3 (A4): the field follows the mesh and is baked again.
     if (field)
-        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, {}, mesh_trafo, &under);
+        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, paint, mesh_trafo, &under);
 }
 
 void ModelVolume::transform_this_mesh(const Matrix3d &matrix, bool fix_left_handed)
 {
     const auto field = this->airbrush_field;
-    TriangleSelector::TriangleSplittingData under;
-    if (field)
+    TriangleSelector::TriangleSplittingData under, paint;
+    if (field) {
         under = Airbrush::airbrush_paint_under(*field, this->mesh().its.indices.size(), mmu_segmentation_facets.get_data());
+        paint = mmu_segmentation_facets.get_data();   // touch-ups made with other tools come along
+    }
 	TriangleMesh mesh = this->mesh();
 	mesh.transform(matrix, fix_left_handed);
 	this->set_mesh(std::move(mesh));
@@ -3741,7 +3750,7 @@ void ModelVolume::transform_this_mesh(const Matrix3d &matrix, bool fix_left_hand
     if (field) {
         Transform3d t = Transform3d::Identity();
         t.linear()    = matrix;
-        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, {}, t, &under);
+        Airbrush::airbrush_carry_field(*this, *field, this->mesh().its, paint, t, &under);
     }
 }
 

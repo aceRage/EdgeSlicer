@@ -1,4 +1,5 @@
 #include "AmsDrying.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "AmsDualLayout.hpp"
 
 #include <algorithm>
@@ -35,7 +36,7 @@ bool read_int(const json &j, const char *key, int &out)
 
 std::string upper(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(Slic3r::ascii_toupper(c)); });
     return s;
 }
 

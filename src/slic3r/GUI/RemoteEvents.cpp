@@ -1,4 +1,5 @@
 #include "RemoteEvents.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
@@ -183,13 +184,13 @@ static std::string job_key(const std::string& job)
         const size_t n = std::strlen(suffix);
         if (str.size() <= n) return false;
         for (size_t i = 0; i < n; ++i)
-            if (std::tolower((unsigned char) str[str.size() - n + i]) != std::tolower((unsigned char) suffix[i])) return false;
+            if (Slic3r::ascii_tolower((unsigned char) str[str.size() - n + i]) != Slic3r::ascii_tolower((unsigned char) suffix[i])) return false;
         return true;
     };
     static const char* const exts[] = { ".gcode.3mf", ".gcode.gz", ".3mf", ".gcode", ".gco", ".bgcode" };
     for (const char* e : exts)
         if (ends_with_ci(s, e)) { s.resize(s.size() - std::strlen(e)); break; }
-    for (char& c : s) c = (char) std::tolower((unsigned char) c);
+    for (char& c : s) c = (char) Slic3r::ascii_tolower((unsigned char) c);
     // Whatever the extension left behind.
     while (!s.empty() && (s.back() == ' ' || s.back() == '	' || s.back() == '.')) s.pop_back();
     return s;

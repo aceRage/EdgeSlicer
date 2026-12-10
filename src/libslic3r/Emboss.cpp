@@ -1,4 +1,5 @@
 #include <numeric>
+#include "libslic3r/AsciiCtype.hpp"
 #include "Emboss.hpp"
 #include <stdio.h>
 #include <numeric>
@@ -1544,7 +1545,7 @@ bool Emboss::is_italic(const FontFile &font, unsigned int font_index)
 
     // lower case
     std::transform(value_str.begin(), value_str.end(), value_str.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
+                   [](unsigned char c) { return Slic3r::ascii_tolower(c); });
 
     const std::vector<std::string> italics({"italic", "oblique"});
     for (const std::string &it : italics) { 

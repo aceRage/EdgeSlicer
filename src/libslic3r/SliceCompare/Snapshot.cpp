@@ -1,4 +1,5 @@
 #include "Snapshot.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include <cmath>
@@ -21,7 +22,7 @@ namespace {
 std::string to_lower_copy(std::string s)
 {
     std::transform(s.begin(), s.end(), s.begin(),
-                   [](unsigned char c) { return (char)std::tolower(c); });
+                   [](unsigned char c) { return (char)Slic3r::ascii_tolower(c); });
     return s;
 }
 
@@ -48,7 +49,7 @@ void trim(std::string& s)
 bool parse_kv_comment(const std::string& line, std::string& key, std::string& value)
 {
     size_t i = 0;
-    while (i < line.size() && std::isspace((unsigned char)line[i])) ++i;
+    while (i < line.size() && Slic3r::is_ascii_space((unsigned char)line[i])) ++i;
     if (i >= line.size() || line[i] != ';') return false;
     std::string rest = line.substr(i + 1);
     const size_t eq = rest.find('=');

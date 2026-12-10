@@ -2558,7 +2558,7 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
                     t = b[(i + 1) % n] - b[(i + n - 1) % n];
                 t.normalize();
             }
-            Vec3d       nS = ns[i].squaredNorm() > 1e-12 ? ns[i].normalized() : loop.pts.front().normal;
+            Vec3d       nS = ns[i].squaredNorm() > 1e-12 ? Vec3d(ns[i].normalized()) : loop.pts.front().normal;
             Vec3d       d0 = -(nS - nS.dot(t) * t);
             if (d0.squaredNorm() < 1e-12)
                 d0 = -nS;
@@ -2638,15 +2638,15 @@ PaintSplitClaim ps_shell_cutter(const indexed_triangle_set& mesh, const PaintSpl
             Vec3d d = cos_t * d0 + (out_dir ? sin_t : -sin_t) * m0;
             d.normalize();
             Vec3d m = t.cross(d);
-            m       = m.squaredNorm() > 1e-12 ? m.normalized() : m0;
+            m       = m.squaredNorm() > 1e-12 ? Vec3d(m.normalized()) : m0;
             if (m.dot(m0) < 0.)
                 m = -m;
-            Vec3d nO = nS + (nu[i].squaredNorm() > 1e-12 ? nu[i].normalized() : nS);
-            nO       = nO.squaredNorm() > 1e-12 ? nO.normalized() : nS;
+            Vec3d nO = nS + (nu[i].squaredNorm() > 1e-12 ? Vec3d(nu[i].normalized()) : nS);
+            nO       = nO.squaredNorm() > 1e-12 ? Vec3d(nO.normalized()) : nS;
             if (nO.dot(d0) > -0.2)
                 nO = -d0;
             Vec3d mo = t.cross(nO);
-            mo       = mo.squaredNorm() > 1e-12 ? mo.normalized() : m;
+            mo       = mo.squaredNorm() > 1e-12 ? Vec3d(mo.normalized()) : m;
             if (mo.dot(m0) < 0.)
                 mo = -mo;
             wl.d[i] = d, wl.m[i] = m, wl.m0[i] = m0, wl.mo[i] = mo;

@@ -1,4 +1,5 @@
 #include "RemoteTimelapse.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GUI_App.hpp"
@@ -662,7 +663,7 @@ fs::path cache_root()
 std::string safe_segment(const std::string& id)
 {
     std::string out;
-    for (unsigned char c : id) out += (std::isalnum(c) || c == '-' || c == '_') ? (char) c : '_';
+    for (unsigned char c : id) out += (Slic3r::is_ascii_alnum(c) || c == '-' || c == '_') ? (char) c : '_';
     return out.empty() ? std::string("printer") : out;
 }
 
