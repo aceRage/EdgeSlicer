@@ -240,7 +240,8 @@ void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)
         wxWeakRef<StreamPanel> weak(this);
         std::thread([weak, state]() {
             const auto  res = RemoteHub::post_state_answer(state);
-            std::string script;
+            // Every save is answered, so the page's one-save-in-flight queue never sticks.
+            std::string script = "if (window.__hubSaved) window.__hubSaved(null);";
             try {
                 if (res.first == 200) {
                     const nlohmann::json j = nlohmann::json::parse(res.second);
@@ -252,8 +253,6 @@ void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)
                         script = "if (window.__hubStale) window.__hubStale(" + nlohmann::json::parse(now).dump() + ");";
                 }
             } catch (...) {}
-            if (script.empty())
-                return;
             wxGetApp().CallAfter([weak, script]() {
                 if (weak == nullptr || weak->m_browser == nullptr)
                     return;

@@ -2746,4 +2746,9 @@ TEST_CASE("Stream tab list revision: GET adds it, a stale POST is refused", "[Re
     const StatePost old = state_post(old_page, 12);
     CHECK(old.ok);
     CHECK(old.state == old_page);
+
+    // What a client keeps to replay to a hub started later carries no revision.
+    CHECK_FALSE(json::parse(state_without_rev(R"({"hosts":[],"rev":12})")).contains("rev"));
+    CHECK(state_without_rev(old_page) == old_page);
+    CHECK(state_without_rev("not json") == "not json");
 }

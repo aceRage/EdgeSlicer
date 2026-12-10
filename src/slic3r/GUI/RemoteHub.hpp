@@ -713,6 +713,8 @@ struct DeriveRateLimit
 // GET /hub/state: the saved state with "rev" added ({"rev": n} when nothing is saved yet); a state
 // that is not a JSON object is answered as it is.
 std::string state_with_rev(const std::string& state, long long rev);
+// The state without "rev" (what a client keeps to replay to a hub started later); anything else as it is.
+std::string state_without_rev(const std::string& state);
 // POST /hub/state: a body with "rev" is taken only when it is the current revision (`state` is then
 // the body without "rev"); one without (an older page) or one that is not a JSON object is taken as
 // it is. ok false: stale, nothing changes.

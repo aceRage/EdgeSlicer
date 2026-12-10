@@ -4002,6 +4002,15 @@ std::string Testing::state_with_rev(const std::string& state, long long rev)
     return j.dump();
 }
 
+std::string Testing::state_without_rev(const std::string& state)
+{
+    json j;
+    try { j = json::parse(state); } catch (...) { return state; }
+    if (!j.is_object() || !j.contains("rev")) return state;
+    j.erase("rev");
+    return j.dump();
+}
+
 Testing::StatePost Testing::state_post(const std::string& body, long long current_rev)
 {
     StatePost out;
@@ -10780,7 +10789,7 @@ std::string saved_state()
             .timeout_connect(1).timeout_max(5)
             .on_complete([&](std::string b, unsigned status) { ok = status == 200; body = b; })
             .perform_sync();
-        if (ok) return body == "{}" ? std::string() : body;
+        if (ok) return body == "{}" ? std::string() : body; // {"rev": n} when nothing is saved yet
     }
     // No hub: what this process last handed over, else what the last hub saved.
     {
@@ -10795,8 +10804,10 @@ bool post_state(const std::string& state_json) { return post_state_answer(state_
 std::pair<int, std::string> post_state_answer(const std::string& state_json)
 {
     {
+        // Kept without its revision: a hub started later takes the replay unconditionally (its
+        // revisions are its own), and saved_state() never hands a page a dead revision.
         std::lock_guard<std::mutex> lock(s_state_mutex);
-        s_last_state = state_json;
+        s_last_state = Testing::state_without_rev(state_json);
     }
     if (s_no_hub) return { 0, std::string() }; // this copy's camera list never overwrites the hub owner's
     const HubFile hf = hub_file();

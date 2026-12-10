@@ -736,7 +736,23 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
     // or an older one - and saves go unconditionally), the hub's hosts as of that revision (what a
     // stale save's change is worked out against), and the hosts of the save in flight.
     var hubRev = null, hubBase = null, pushedHosts = null;
+    // One save in flight per page: a save asked for meanwhile goes out after the answer, with the
+    // revision that answer brings (two saves of one revision would refuse each other).
+    var saveInFlight = false, saveDirty = false, saveTimer = 0;
     function cloneHosts(list) { return JSON.parse(JSON.stringify(list || [])); }
+    // The hub's hosts as this page keeps them (without the descriptor fields pushState adds).
+    function hubHosts(s) {
+        return s.hosts.map(function(h) {
+            var out = {};
+            for (var k in h) if (k !== 'rkind' && k !== 'rname' && k !== 'rsrc' && k !== 'rurl') out[k] = h[k];
+            return out;
+        });
+    }
+    function saveDone() {
+        saveInFlight = false;
+        clearTimeout(saveTimer);
+        if (saveDirty) { saveDirty = false; pushState(); }
+    }
     function askHubState() {
         if (REMOTE || hubStateAsked) return;
         hubStateAsked = true;
@@ -765,11 +781,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
         // A dialog holds a camera from the current list; swapping the list under it would lose
         // the edit. The next focus reads the hub again.
         if (!first && modalOpen()) return;
-        var hosts = s.hosts.map(function(h) {
-            var out = {};
-            for (var k in h) if (k !== 'rkind' && k !== 'rname' && k !== 'rsrc' && k !== 'rurl') out[k] = h[k];
-            return out;
-        });
+        var hosts = hubHosts(s);
         var before = JSON.stringify(state.hosts);
         state.hosts = hosts;
         hubRev  = typeof s.rev === 'number' ? s.rev : null;
@@ -819,6 +831,7 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
     }
     function pushState() {
         if (!hubStateKnown) { askHubState(); return; } // never over a list this window has not read
+        if (saveInFlight) { saveDirty = true; return; }
         var hosts = state.hosts.map(function(h) {
             var d = remoteDescriptor(h), out = {};
             for (var k in h) out[k] = h[k];
@@ -828,32 +841,42 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
         var out = { hosts: hosts, active: state.active, dismissed: state.dismissed || [] };
         if (hubRev !== null) out.rev = hubRev;
         pushedHosts = cloneHosts(state.hosts);
+        saveInFlight = true;
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveDone, 15000); // an answer that never comes cannot hold saves back for good
         postToSlicer('stream_state:' + JSON.stringify(out));
     }
-    // The hub took the save: its new revision, and the hosts it now has.
+    // The save was answered: taken (the hub's new revision; it now has the hosts this save sent),
+    // or null (no hub, or another failure: nothing changed).
     window.__hubSaved = function(rev) {
-        if (REMOTE || typeof rev !== 'number') return;
-        hubRev = rev;
-        if (pushedHosts) hubBase = pushedHosts;
+        if (REMOTE) return;
+        if (typeof rev === 'number') {
+            hubRev = rev;
+            if (pushedHosts) hubBase = pushedHosts;
+        }
+        saveDone();
     };
     // The hub refused the save as stale: the list changed since this page read it (another window
     // saved, or a camera was kept from the hub page or "+ Discovered"). Take the hub's list and
     // re-apply this page's own change on top - the cameras it added, removed or edited since the
     // revision it read - then save again against the new revision.
     window.__hubStale = function(s) {
-        if (REMOTE || !s || !Array.isArray(s.hosts)) return;
-        var hub = s.hosts.map(function(h) {
-            var out = {};
-            for (var k in h) if (k !== 'rkind' && k !== 'rname' && k !== 'rsrc' && k !== 'rurl') out[k] = h[k];
-            return out;
-        });
+        if (REMOTE) return;
+        if (!s || typeof s !== 'object') { window.__hubSaved(null); return; }
+        var hub = hubHosts({ hosts: Array.isArray(s.hosts) ? s.hosts : [] }); // {"rev": n}: the hub has no list yet
         var base = {}, local = {};
         (hubBase || []).forEach(function(h) { base[h.id] = h; });
         state.hosts.forEach(function(h) { local[h.id] = h; });
+        // A camera this page has kept its own object (an open dialog may hold it): edited here, it
+        // stays as it is; otherwise it takes the hub's fields in place.
         var merged = hub.filter(function(h) { return !(base[h.id] && !local[h.id]); }) // removed here
             .map(function(h) {
                 var mine = local[h.id];
-                return mine && base[h.id] && JSON.stringify(mine) !== JSON.stringify(base[h.id]) ? mine : h; // edited here
+                if (!mine) return h;
+                if (base[h.id] && JSON.stringify(mine) !== JSON.stringify(base[h.id])) return mine; // edited here
+                for (var k in mine) delete mine[k];
+                for (var k2 in h) mine[k2] = h[k2];
+                return mine;
             });
         state.hosts.forEach(function(h) { // added here
             if (base[h.id]) return;
@@ -866,10 +889,15 @@ html[data-embed] #conn, html[data-embed] #via, html[data-embed] .pushbox { displ
         state.active = state.active.filter(function(id) { return ids[id]; });
         if (Array.isArray(s.dismissed))
             s.dismissed.forEach(function(d) { if ((state.dismissed || []).indexOf(d) === -1) (state.dismissed = state.dismissed || []).push(d); });
+        normalize();
         hubRev  = typeof s.rev === 'number' ? s.rev : null;
         hubBase = cloneHosts(hub);
         try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
-        render();
+        if (!modalOpen()) render(); // an open dialog's close renders
+        // The merged list already holds every change asked for meanwhile: one save, now.
+        saveInFlight = false;
+        saveDirty    = false;
+        clearTimeout(saveTimer);
         pushState();
     };
     // How video reaches this phone, kept per phone (not on the PC). This is the *default* for
