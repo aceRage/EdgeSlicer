@@ -1076,6 +1076,35 @@ instance-API route opens a send dialog (the send routes are refused before any d
 acts on a dialog that is already open. A system-drawn message box (`wxMessageBox`) cannot be answered; the launcher
 can still close one by WM_CLOSE to the copy's own window.
 
+### 11.4.4 Phase 3, third slice as built (branch `feat/mcp-input`, stacked on `feat/mcp-dialogs`)
+
+**Command added:** `widget_click {ref}` clicks one element by its ref from widget_list: a menu item, a button
+(wxButton, Button, SideButton), a checkbox, switch or toggle, or a notebook tab. The element's own click event is
+handed to its handler inside the app, queued to run right after the reply. Refused: a stale ref, an element that is
+not shown, disabled or hidden from automation, every other kind, and, behind a modal dialog, any element outside
+that dialog.
+
+**Left out on purpose:** typing (`widget_set_value`, `keyboard_press`), pointer gestures and clicks at a point,
+list rows, the 3D canvas, ImGui and web pages. No command enters text, so the 3b rule "nothing types into a dialog"
+still holds. Upstream's helper that builds pointer events is not ported.
+
+**The send-path test (the frame's point 3):** `edge_mcp.py run --seed-send-preset --check sendpath` seeds a test
+printer preset into the scratch data folder (a Snapmaker J1 whose host is 192.0.2.1, an address reserved for
+documentation that cannot route), then drives the real path by clicks: Slice plate, Print, the "Send G-code to
+printer host" dialog, Upload. It passes when the upload is refused by agent test mode, the main process made no
+outbound connection, no process of the copy tried the printer's address, and every dialog could be answered.
+A U1 preset takes another path (the web pre-print page), which no command here can click.
+
+**A hole this test found, and its cut:** the Device tab loads the printer preset's host into a web view. Phase 2
+vetoes that navigation, yet a WebView2 helper still opened a connection to the test address. What opens it was not
+established (an early connection by the engine, or a page's own script).
+In agent test mode `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` now ends with `--proxy-server=http://127.0.0.1:9`, a
+proxy address where nothing listens. Chromium never sends loopback requests to a proxy, so the bundled pages keep
+working. Seen: no connection to the test address in three runs after the cut. Windows only; macOS (WKWebView) and Linux (WebKitGTK) have no
+such cut yet and must get one before a test copy there is given a printer preset with a host.
+One helper connection to a Microsoft address still shows after the cut (seen once per start, port 443): it does not
+go through the proxy setting. It is the connection the owner has not decided on.
+
 ### 11.5 Decisions added by phase 0
 
 | # | Decision | Recommended answer |

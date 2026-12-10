@@ -24,6 +24,14 @@ namespace WebView2Args {
 inline constexpr const char *ENV_NAME = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 inline constexpr const char *FEATURE  = "HideCursorWhileTyping";
 inline constexpr const char *FLAG     = "--disable-features=HideCursorWhileTyping";
+// MCP port, agent test mode: every request of the WebView2 helper processes that is not to this computer goes to a
+// proxy address where nothing listens, so it fails. Chromium never sends loopback requests (localhost, 127.0.0.1,
+// ::1) to a proxy, so the bundled pages and the page server keep working. Why it is needed: the Device tab loads the
+// printer preset's host into a web view (MainFrame.cpp); the navigation is vetoed (WebView.cpp), yet a helper process
+// was still seen opening a connection to that host. What opens it was not established (an early connection by the
+// engine, or a page's own script); a navigation veto sees neither. Seen to stop that connection; one connection of
+// the engine to its vendor's servers is NOT stopped by it.
+inline constexpr const char *AGENT_TEST_PROXY_FLAG = "--proxy-server=http://127.0.0.1:9";
 
 inline bool feature_in_list(const std::string &list, const std::string &feature)
 {
@@ -100,6 +108,19 @@ inline DisableFeaturesSpan find_disable_features(const std::string &s, size_t fr
         }
         return { pos, vs, ve, true };
     }
+}
+
+// Agent test mode: `current` with AGENT_TEST_PROXY_FLAG as the last argument (the last --proxy-server wins).
+inline std::string with_agent_test_proxy(const char *current)
+{
+    std::string value(current == nullptr ? "" : current);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
+        value.pop_back();
+    const std::string flag(AGENT_TEST_PROXY_FLAG);
+    if (value.size() >= flag.size() && value.compare(value.size() - flag.size(), flag.size(), flag) == 0 &&
+        (value.size() == flag.size() || std::isspace(static_cast<unsigned char>(value[value.size() - flag.size() - 1]))))
+        return value;
+    return value.empty() ? flag : value + " " + flag;
 }
 
 // The value to write to WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. `current` is getenv (nullptr if unset).

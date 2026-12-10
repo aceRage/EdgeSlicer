@@ -1221,6 +1221,144 @@ json UiInspector::windows()
     return out;
 }
 
+// ---- click (phase 3c) -------------------------------------------------------------------------
+
+namespace {
+
+// Hands a command event to the window's own handler, as the control does when a person clicks it.
+void send_command(wxWindow* w, wxEventType type, int value = 0)
+{
+    wxCommandEvent event(type, w->GetId());
+    event.SetEventObject(w);
+    event.SetInt(value);
+    w->GetEventHandler()->ProcessEvent(event);
+}
+
+// What a click does to the window, by its class; empty for a class this slice does not click. Only what a real
+// click sends: a button's wxEVT_BUTTON (wxButton, Widgets/Button::sendButtonEvent(), Widgets/SideButton), and a
+// toggle's new value with its wxEVT_TOGGLEBUTTON or wxEVT_CHECKBOX.
+std::function<void(wxWindow*)> click_action(wxWindow* w)
+{
+    if (auto* check = dynamic_cast<wxCheckBox*>(w)) {
+        if (check->Is3State())
+            return {};
+        return [](wxWindow* x) {
+            auto* c = static_cast<wxCheckBox*>(x);
+            c->SetValue(!c->GetValue());
+            send_command(x, wxEVT_CHECKBOX, c->GetValue() ? 1 : 0);
+        };
+    }
+    if (dynamic_cast<wxBitmapToggleButton*>(w) != nullptr) // our CheckBox and SwitchButton too
+        return [](wxWindow* x) {
+            auto* t = static_cast<wxBitmapToggleButton*>(x);
+            t->SetValue(!t->GetValue());
+            send_command(x, wxEVT_TOGGLEBUTTON, t->GetValue() ? 1 : 0);
+        };
+    if (dynamic_cast<wxToggleButton*>(w) != nullptr)
+        return [](wxWindow* x) {
+            auto* t = static_cast<wxToggleButton*>(x);
+            t->SetValue(!t->GetValue());
+            send_command(x, wxEVT_TOGGLEBUTTON, t->GetValue() ? 1 : 0);
+        };
+    if (dynamic_cast<wxButton*>(w) != nullptr || dynamic_cast<::Button*>(w) != nullptr || dynamic_cast<::SideButton*>(w) != nullptr)
+        return [](wxWindow* x) { send_command(x, wxEVT_BUTTON); };
+    return {};
+}
+
+} // namespace
+
+json UiInspector::click(const std::string& ref)
+{
+    std::string     err;
+    const UiTarget* t = m_refs.resolve(ref, m_ui_generation(), err);
+    if (t == nullptr)
+        throw ToolFailure(err, {{"code", "stale_ref"}});
+    static const char* const kSupported = "a menu item, a button, a checkbox, switch or toggle, and a notebook tab";
+
+    // Behind a modal dialog only the dialog's own elements take a click, as for a person: no menu item, and no
+    // element of another window. Checked first, for every kind, and again when the queued click runs.
+    wxDialog* const modal = m_modals.top();
+    const auto      behind_modal = [this] {
+        return ToolFailure("A modal dialog is open; only its own elements can be clicked", {{"code", "dialog_open"}, {"dialogs", m_modals.snapshot()}});
+    };
+    if (modal != nullptr && (t->kind != UiTarget::Kind::Window || t->window.get() == nullptr || owning_window(t->window.get()) != modal))
+        throw behind_modal();
+
+    if (t->kind == UiTarget::Kind::MenuItem) {
+        std::string path;
+        wxMenuItem* item  = find_menu_item(t->menu_id, &path);
+        wxWindow*   frame = t->window.get();
+        if (item == nullptr || frame == nullptr || path != t->menu_path)
+            throw ToolFailure("The menu item is gone; call widget_list again", {{"code", "stale_ref"}});
+        update_menu_ui(*item->GetMenu(), *frame);
+        if (!menu_item_reachable(*item))
+            throw ToolFailure("The menu item " + path + " is disabled", {{"code", "disabled"}});
+        const int                 id = t->menu_id;
+        const wxWeakRef<wxWindow> weak(frame);
+        wxGetApp().CallAfter([this, id, path, weak] {
+            if (m_modals.top() != nullptr) // a dialog opened between the reply and this
+                return;
+            std::string now;
+            wxMenuItem* again = find_menu_item(id, &now);
+            wxWindow*   main  = weak.get();
+            if (again == nullptr || main == nullptr || now != path || !menu_item_reachable(*again))
+                return;
+            int checked = -1;
+            if (again->IsCheckable()) {
+                again->Check(!again->IsChecked());
+                checked = again->IsChecked() ? 1 : 0;
+            }
+            // The menu's own way of telling its handlers; a menu without one gets the event at the frame.
+            if (!again->GetMenu()->SendEvent(id, checked)) {
+                wxCommandEvent event(wxEVT_MENU, id);
+                event.SetInt(checked);
+                main->GetEventHandler()->ProcessEvent(event);
+            }
+        });
+        return {{"queued", true}, {"clicked", path}, {"kind", "menu_item"}};
+    }
+    if (t->kind != UiTarget::Kind::Window)
+        throw ToolFailure(std::string("widget_click does not click a list row yet; it clicks ") + kSupported, {{"code", "unsupported"}});
+
+    wxWindow* w = t->window.get();
+    if (w == nullptr)
+        throw ToolFailure("The element is gone; call widget_list again", {{"code", "stale_ref"}});
+    if (hidden_from_automation(w))
+        throw ToolFailure("That element is hidden from automation", {{"code", "hidden"}});
+    if (!w->IsShownOnScreen())
+        throw ToolFailure("That element is not shown", {{"code", "not_shown"}});
+    if (!w->IsEnabled())
+        throw ToolFailure("That element is disabled", {{"code", "disabled"}});
+
+    const wxWeakRef<wxWindow> weak(w);
+    if (t->page >= 0) {
+        auto* book = dynamic_cast<wxBookCtrlBase*>(w);
+        if (book == nullptr || t->page >= int(book->GetPageCount()))
+            throw ToolFailure("The tab is gone; call widget_list again", {{"code", "stale_ref"}});
+        const int page = t->page;
+        wxGetApp().CallAfter([weak, page] {
+            auto* still = dynamic_cast<wxBookCtrlBase*>(weak.get());
+            if (still != nullptr && page < int(still->GetPageCount()) && still->IsEnabled())
+                still->SetSelection(size_t(page)); // sends the page-changing and page-changed events
+        });
+        return {{"queued", true}, {"clicked", t->name}, {"kind", "tab"}};
+    }
+    const std::function<void(wxWindow*)> action = click_action(w);
+    if (!action)
+        throw ToolFailure("widget_click does not click a " + (kind_of(w).empty() ? std::string("panel") : kind_of(w)) + " (" + short_class(w) +
+                              ") yet; it clicks " + kSupported,
+                          {{"code", "unsupported"}});
+    json reply{{"queued", true}, {"clicked", label_of(w)}, {"kind", kind_of(w)}};
+    if (const int checked = checked_of(w); checked >= 0)
+        reply["checked_before"] = checked == 1;
+    wxGetApp().CallAfter([weak, action] {
+        wxWindow* still = weak.get();
+        if (still != nullptr && still->IsShownOnScreen() && still->IsEnabled())
+            action(still);
+    });
+    return reply;
+}
+
 // ---- menus ------------------------------------------------------------------------------------
 
 void update_menu_ui(wxMenu& menu, wxWindow& frame)

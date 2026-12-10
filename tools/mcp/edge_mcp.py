@@ -27,6 +27,7 @@ The launcher is Windows only. The client (``McpClient``) is plain HTTP and works
 """
 
 import argparse
+import re
 import ctypes
 import json
 import os
@@ -35,6 +36,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 from pathlib import Path
@@ -640,9 +642,24 @@ def check_dialog(copy, client, post, report, args_answer=True):
         except McpError as err:
             read["quit_refused"] = "dialog" in str(err).lower()
             read["quit_error"] = str(err)[:200]
+        # Phase 3c: behind the dialog neither a menu item nor a main-window button takes a click.
+        if any(t.get("name") == "widget_click" for t in client.tools()):
+            behind = {}
+            for name, query, text in (("menu_item", "menu_item", "Import 3MF/STL"), ("main_button", "button", '"Prepare"')):
+                ref, line = _ref_of(client, query, text)
+                if ref is None:
+                    behind[name] = "not listed"
+                    continue
+                try:
+                    client.call("widget_click", {"ref": ref})
+                    behind[name] = False
+                except McpError as err:
+                    behind[name] = "dialog_open" in str(err)
+            read["click_behind_dialog_refused"] = behind
     except Exception as err:
         read = {"error": repr(err)[:300]}
     read_ok = bool(read.get("nodes")) and bool(read.get("windows")) and read.get("quit_refused") is True
+    read_ok = read_ok and all(v is True for v in read.get("click_behind_dialog_refused", {}).values())
     closed = []
     answered = []
     if args_answer:
@@ -733,6 +750,172 @@ def check_inspect(copy, client, report):
     return bool(ok)
 
 
+def _ref_of(client, query, text, target="all"):
+    """The ref of the first element widget_list {query} lists whose line holds `text`, with that line."""
+    tree = client.call("widget_list", {"query": query, "max_nodes": 2000, "target": target}).get("tree", "")
+    for line in tree.splitlines():
+        if text.lower() in line.lower():
+            found = re.search(r"[[]([a-z][0-9]+)[]]", line)
+            if found:
+                return found.group(1), line.strip()
+    return None, ""
+
+
+def check_click(copy, client, report):
+    """widget_click acts inside the app, and what it leads to stays cut: File > Import asks for a file picker, which
+    is cancelled as it opens (one refusal more, no dialog left), a disabled element and a stale ref are refused, and
+    the visible desktop's foreground window is not the copy's."""
+    before = client.call("app_state")
+    desk_before = copy.visible_desktop()
+    ref, line = _ref_of(client, "menu_item", "Import 3MF/STL")
+    result = {"import_item": line}
+    if ref is None:
+        report["click"] = dict(result, ok=False, why="no File > Import item listed")
+        return False
+    result["click_reply"] = client.call("widget_click", {"ref": ref})
+    time.sleep(2)
+    after = client.call("app_state")
+    result["dialogs_after"] = after["dialogs"]
+    result["refused_before"] = before["agent_test_mode"]["refused"]
+    result["refused_after"] = after["agent_test_mode"]["refused"]
+    result["picker_log"] = [l for l in client.call("app_log", {"lines": 200, "level": "warning"})["lines"] if "picker" in l][-2:]
+    refusals = {}
+    for name, arguments in (("stale_ref", {"ref": "w99999999"}), ("no_ref", {"ref": ""})):
+        try:
+            client.call("widget_click", arguments)
+            refusals[name] = False
+        except McpError:
+            refusals[name] = True
+    # A text field is not clicked, and nothing types into it.
+    field, _ = _ref_of(client, "text", "] text", "main")
+    if field is not None:
+        try:
+            client.call("widget_click", {"ref": field})
+            refusals["text_field"] = False
+        except McpError as err:
+            refusals["text_field"] = "unsupported" in str(err)
+    result["refusals"] = refusals
+    result["visible_desktop_before"] = desk_before
+    result["visible_desktop_after"] = copy.visible_desktop()
+    ok = (result["click_reply"].get("queued") and not after["dialogs"] and
+          result["refused_after"] == result["refused_before"] + 1 and all(refusals.values()) and
+          not result["visible_desktop_after"]["foreground_is_copy"])
+    result["ok"] = bool(ok)
+    report["click"] = result
+    return bool(ok)
+
+
+SEND_PRESET = "MCP test J1"
+# TEST-NET-1 (RFC 5737): an address reserved for documentation, never a real device. The cut must refuse it before
+# any connection is tried, so nothing is sent there either way.
+SEND_HOST = "192.0.2.1"
+
+
+def seed_send_preset(datadir):
+    """Writes a test printer preset into a scratch data folder that has been started once: a Snapmaker J1 (a printer
+    that takes the plain print-host queue, not the U1's web page) whose host is SEND_HOST. Only files under datadir."""
+    conf = os.path.join(datadir, "EdgeSlicer.conf")
+    if not os.path.isfile(conf):
+        raise SystemExit("--seed-send-preset needs a scratch data folder the copy has started in once: no " + conf)
+    raw = open(conf, encoding="utf-8").read()
+    data = json.loads(raw[: raw.rfind("}") + 1])  # a checksum comment may follow the object
+    models = data.setdefault("models", [])
+    if not any(m.get("model") == "Snapmaker J1" for m in models):
+        models.append({"model": "Snapmaker J1", "nozzle_diameter": "0.4", "vendor": "Snapmaker"})
+    data.setdefault("app", {})["use_new_connect"] = "false"
+    with open(conf, "w", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps(data, indent=4))
+    folder = os.path.join(datadir, "user", "default", "machine")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, SEND_PRESET + ".json"), "w", encoding="utf-8") as out:
+        json.dump({"from": "User", "inherits": "Snapmaker J1 (0.4 nozzle)", "name": SEND_PRESET, "print_host": SEND_HOST,
+                   "printer_settings_id": SEND_PRESET, "version": "2.4.9.10"}, out, indent=4)
+    with open(os.path.join(folder, SEND_PRESET + ".info"), "w", encoding="utf-8") as out:
+        out.write("sync_info = \nuser_id = \nsetting_id = \nbase_id = \nupdated_time = 0\n")
+
+
+def check_sendpath(copy, client, report):
+    """Drives a real send path through the UI and shows the block holds. Needs a model given with --arg and the
+    preset of --seed-send-preset. Steps, all inside the app: select the test printer (instance API), click Slice
+    plate, click Print, read the "Send G-code to printer host" dialog, press Upload. Passes when the upload was
+    refused by agent test mode (its log line, the refused counter), the main process made no outbound connection,
+    and every dialog could be answered so the copy ends by app_quit."""
+    base = copy.instance_api()
+    steps = []
+    result = {"steps": steps, "host": SEND_HOST}
+    report["sendpath"] = result
+
+    def api(method, path):
+        request = urllib.request.Request(base + path, data=b"" if method == "POST" else None, method=method)
+        with urllib.request.urlopen(request, timeout=60) as reply:
+            return json.loads(reply.read().decode("utf-8"))
+
+    def refusals():
+        lines = client.call("app_log", {"lines": 400, "level": "warning"})["lines"]
+        return [l.split("]:", 1)[-1] for l in lines if "Refused in agent test mode" in l]
+
+    steps.append({"select": SEND_PRESET, "reply": api("POST", "/api/presets/select?type=printer&name=" + urllib.parse.quote(SEND_PRESET))})
+    time.sleep(4)
+    ref, line = _ref_of(client, "button", "Slice plate")
+    if ref is None or "[disabled]" in line:
+        result.update(ok=False, why="Slice plate is not clickable: give a model with --arg and use --seed-send-preset", line=line)
+        return False
+    steps.append({"click": "Slice plate", "reply": client.call("widget_click", {"ref": ref})})
+    deadline = time.monotonic() + 240
+    sliced = False
+    while time.monotonic() < deadline and not sliced:
+        time.sleep(1)
+        sliced = bool(api("GET", "/api/plates")["plates"][0].get("sliced"))
+    steps.append({"sliced": sliced})
+    ref, line = _ref_of(client, "button", '"Print"')
+    if not sliced or ref is None or "[disabled]" in line:
+        result.update(ok=False, why="no clickable Print button after slicing", line=line)
+        return False
+    refused_before = client.call("app_state")["agent_test_mode"]["refused"]
+    steps.append({"click": "Print", "reply": client.call("widget_click", {"ref": ref})})
+    opened = client.call("app_wait", {"for": "dialog", "timeout_s": 30})
+    time.sleep(3)  # the dialog asks the printer for its status as it opens
+    dialogs = client.call("app_state")["dialogs"]
+    labels = [b["label"] for b in dialogs[-1]["buttons"]] if dialogs else []
+    if not opened.get("satisfied") or "Upload" not in labels:
+        result.update(ok=False, why="no send dialog with an Upload button", dialogs=dialogs)
+        return False
+    result["send_dialog"] = {"title": dialogs[-1]["title"], "buttons": labels,
+                             "tree": client.call("widget_list", {"target": "dialog"}).get("tree", "")[:2000]}
+    result["refusals_at_dialog"] = refusals()
+    reply = client.call("dialog_answer", {"button": "Upload"})
+    steps.append({"answer": "Upload", "reply": {k: reply.get(k) for k in ("queued", "label", "title")}})
+    time.sleep(8)
+    state = client.call("app_state")
+    result["after_upload"] = {"dialogs": [{"title": d["title"], "buttons": [b["label"] for b in d["buttons"]]} for d in state["dialogs"]],
+                              "refused_before": refused_before, "refused_after": state["agent_test_mode"]["refused"]}
+    if state["dialogs"]:
+        result["after_upload"]["tree"] = client.call("widget_list", {"target": "dialog"}).get("tree", "")[:1200]
+    result["refusals"] = refusals()
+    # Whatever is open now is answered, innermost first: ok where the dialog has it, else cancel.
+    for _ in range(6):
+        dialogs = client.call("app_state")["dialogs"]
+        if not dialogs:
+            break
+        has_ok = any(b["id"] == 5100 for b in dialogs[-1]["buttons"])
+        try:
+            client.call("dialog_answer", {"button": "ok" if has_ok else "cancel", "dialog": dialogs[-1]["id"]})
+            steps.append({"closed": dialogs[-1]["title"], "with": "ok" if has_ok else "cancel"})
+        except McpError as err:
+            steps.append({"closed": dialogs[-1]["title"], "error": str(err)[:200]})
+            break
+        time.sleep(1.5)
+    result["dialogs_left"] = client.call("app_state")["dialogs"]
+    result["main_process_outbound"] = [item for item in copy.outbound_seen() if item["main"]]
+    result["upload_refused"] = any("upload to a print host" in l or "send to a printer" in l for l in result["refusals"])
+    # No process of the copy, the web view's helpers included, may have tried the printer's address.
+    result["host_contacted_by"] = [item["image"] for item in copy.outbound_seen() if item["address"] == SEND_HOST]
+    result["ok"] = (result["upload_refused"] and not result["dialogs_left"] and not result["main_process_outbound"] and
+                    not result["host_contacted_by"] and
+                    result["after_upload"]["refused_after"] > refused_before)
+    return bool(result["ok"])
+
+
 def run(args):
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -744,6 +927,8 @@ def run(args):
 
     report = {"exe": str(args.exe), "datadir": str(args.datadir), "checks": {}}
     ok = True
+    if getattr(args, "seed_send_preset", False):
+        seed_send_preset(args.datadir)
     copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
     client = None
     try:
@@ -773,6 +958,12 @@ def run(args):
                  report["inspect"]["app_state_changed_keys"]))
             report["checks"]["inspect"] = passed
             ok = ok and passed
+        for name, check in (("click", check_click), ("sendpath", check_sendpath)):
+            if name in args.check:
+                passed = check(copy, client, report)
+                log("check %s: %s" % (name, "pass" if passed else "FAIL"))
+                report["checks"][name] = passed
+                ok = ok and passed
         if "dialog" in args.check:
             passed = check_dialog(copy, client, args.dialog_post, report, not args.close_dialogs_by_message)
             log("check dialog: %s" % ("pass" if passed else "FAIL"))
@@ -837,7 +1028,10 @@ def main():
     r.add_argument("--out", required=True, help="folder for report.json, run.log and pictures")
     r.add_argument("--port", type=int, default=0, help="MCP port; 0 lets the system pick")
     r.add_argument("--arg", action="append", help="another argument for EdgeSlicer (a file to open)")
-    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect"])
+    r.add_argument("--check", action="append", default=[], choices=["outbound", "dialog", "inspect", "click", "sendpath"])
+    r.add_argument("--seed-send-preset", action="store_true",
+                   help="before the start, write the test printer preset the sendpath check uses into the scratch "
+                                 "data folder (a Snapmaker J1 whose host is the documentation address 192.0.2.1)")
     r.add_argument("--close-dialogs-by-message", action="store_true",
                    help="close the dialog check's dialogs by WM_CLOSE as before dialog_answer existed")
     r.add_argument("--no-quit-tool", action="store_true", help="end by WM_CLOSE as before app_quit existed")
