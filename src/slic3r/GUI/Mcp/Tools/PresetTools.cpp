@@ -185,6 +185,8 @@ void register_preset_tools(CommandCatalog& catalog)
         "the preset it leaves; this command never asks: `unsaved` is \"refuse\" (default: fail with code "
         "unsaved_changes), \"discard\" (edits of a preset that gets replaced are dropped; edits of one that stays, as a filament that still "
         "fits the new printer, stay) or \"keep\" (carry the edits over to the new preset, where they stay unsaved). "
+        "A process or filament preset that does not fit the selected printer is refused with code incompatible, as "
+        "the selector does not offer it. "
         "Selecting a printer can change the process and the filaments to ones that fit it, and the app carries the "
         "process settings over to the new printer's process, which then shows as modified: the reply's `selection` "
         "says what is selected and modified afterwards. A printer preset may name a printer's address; agent test mode refuses "
@@ -210,15 +212,21 @@ void register_preset_tools(CommandCatalog& catalog)
                 const Preset* found = presets.find_preset(name, false);
                 if (found == nullptr || !found->is_visible)
                     fail("no_such_preset", "No " + type + " preset named \"" + name + "\" is offered: see preset_list");
-                if (kind == Preset::TYPE_FILAMENT) {
-                    if (slot < 0 || slot >= int(bundle.filament_presets.size()))
-                        fail("no_such_slot", "No filament slot " + std::to_string(slot) + ": there are " + std::to_string(bundle.filament_presets.size()));
-                    if (!found->is_compatible)
-                        fail("incompatible", "That filament does not fit the selected printer");
-                }
+                if (kind == Preset::TYPE_FILAMENT && (slot < 0 || slot >= int(bundle.filament_presets.size())))
+                    fail("no_such_slot", "No filament slot " + std::to_string(slot) + ": there are " + std::to_string(bundle.filament_presets.size()));
                 const bool same = kind == Preset::TYPE_FILAMENT ? bundle.filament_presets[size_t(slot)] == name : presets.get_selected_preset_name() == name;
                 if (same)
                     return json{{"changed", false}, {"selection", selection_json(bundle)}};
+                // What the sidebar's selector offers (PlaterPresetComboBox::update): a preset that fits the selected
+                // printer, and for a filament one cut for the nozzle of its slot. The one selected is always offered,
+                // which is the case above.
+                if (!found->is_compatible)
+                    fail("incompatible", "That " + type + " preset does not fit the selected printer: preset_list gives the ones that do");
+                if (kind == Preset::TYPE_FILAMENT && !filament_preset_fits_slot(*found, bundle.printers, unsigned(slot + 1)))
+                    fail("incompatible", "That filament preset is not for the nozzle of slot " + std::to_string(slot));
+                // The Filament tab shows one preset; its unsaved edits are this slot's when the slot holds that preset.
+                const bool slot_holds_edited = kind == Preset::TYPE_FILAMENT &&
+                                               bundle.filament_presets[size_t(slot)] == bundle.filaments.get_selected_preset_name();
 
                 // A printer change can replace the process and the filaments too, and a process change the filament,
                 // so their edits count.
@@ -260,9 +268,16 @@ void register_preset_tools(CommandCatalog& catalog)
                     bundle.export_selections(*wxGetApp().app_config);
                     sidebar.update_dynamic_filament_list();
                     sidebar.update_color_mix_panel();
-                    if (sidebar.is_multifilament() && slot < int(combos.size()))
+                    if (sidebar.is_multifilament() && slot < int(combos.size())) {
                         combos[size_t(slot)]->update();
-                    else {
+                        // The app leaves the Filament tab on the preset it showed. When that was this slot's, its
+                        // edits would stay behind on a preset the slot no longer uses: the tab follows the slot, and
+                        // the edits are carried over or dropped as asked.
+                        if (slot_holds_edited && dirty) {
+                            preset_tab(kind).select_preset(name, false, "", true);
+                            put_back(Preset::TYPE_FILAMENT, filament_edits);
+                        }
+                    } else {
                         preset_tab(kind).select_preset(name, false, "", true);
                         put_back(Preset::TYPE_FILAMENT, filament_edits);
                     }

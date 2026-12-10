@@ -68,7 +68,8 @@ void register_gui_tools(CommandCatalog& catalog)
         "dialog_answer", L("Answer a dialog"),
         "Presses one button of the innermost open modal dialog, so the dialog's own handler runs. `button`: yes, no, ok, "
         "cancel, close, apply, save, the button's label, or its numeric id; app_state.dialogs and the reply's `buttons` "
-        "list what the dialog has. cancel or close on a dialog without such a button ends it as its close box does. "
+        "list what the dialog has. cancel or close on a dialog without such a button closes it as its close box does: "
+        "the dialog's own close handler runs, so what it saves on closing is saved, and it may stay open or ask. "
         "The press happens inside the app (the button's click event is handed to its handler): no pointer moves and no "
         "key is sent. It is queued and runs right after the reply, because a button may open another dialog: follow "
         "with `app_wait {for:\"no_dialog\"}` or app_state. Refused: a disabled button (the dialog disabled it on "
@@ -108,7 +109,8 @@ void register_gui_tools(CommandCatalog& catalog)
                                       {{"code", "native_dialog"}, {"title", title}});
                 int id = resolve_dialog_button(dialog, name);
                 if (id == wxID_NONE) {
-                    // cancel and close end a wx dialog that has no such button; nothing else stands in for a button.
+                    // cancel and close stand for the close box of a wx dialog that has no such button; nothing else
+                    // stands in for a button.
                     id = standard_dialog_button(name);
                     if (box || (id != wxID_CANCEL && id != wxID_CLOSE))
                         throw ToolFailure("The dialog shows no such button", {{"code", "no_such_button"}, {"title", title}, {"buttons", buttons}});

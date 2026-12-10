@@ -33,6 +33,10 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpHttpServer.hpp
     Mcp/McpFileRules.cpp
     Mcp/McpFileRules.hpp
+    Mcp/McpInbox.cpp
+    Mcp/McpInbox.hpp
+    Mcp/McpLocalFile.cpp
+    Mcp/McpLocalFile.hpp
     Mcp/McpImage.cpp
     Mcp/McpImage.hpp
     Mcp/McpJournal.cpp

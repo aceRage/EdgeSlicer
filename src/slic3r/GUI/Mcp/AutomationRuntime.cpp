@@ -3,6 +3,8 @@
 #include "AutomationRuntimePtr.hpp"
 #include "JobRegistry.hpp"
 #include "McpCore.hpp"
+#include "McpInbox.hpp"
+#include "McpPaths.hpp"
 #include "ModalTracker.hpp"
 #include "UiInspector.hpp"
 #include "UiInvoker.hpp"
@@ -12,6 +14,7 @@
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteAccess.hpp"
+#include "libslic3r/Utils.hpp"
 
 #include <boost/log/trivial.hpp>
 
@@ -90,8 +93,9 @@ void AutomationRuntimeDeleter::operator()(AutomationRuntime* runtime) const
 
 AutomationRuntime::AutomationRuntime(const CommandCatalog& catalog) : m_catalog(catalog) {}
 
-// Reached only through AutomationRuntimeDeleter, after drain() saw every thread leave.
-AutomationRuntime::~AutomationRuntime() = default;
+// Reached only through AutomationRuntimeDeleter, after drain() saw every thread leave: the app is exiting, and the
+// copies project_open made under <datadir>/mcp/in go with it (McpInbox.hpp).
+AutomationRuntime::~AutomationRuntime() { inbox_copies().remove(path_from_utf8(Slic3r::data_dir())); }
 
 GuardState AutomationRuntime::guards_on_ui() const
 {

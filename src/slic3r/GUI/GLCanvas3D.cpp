@@ -4185,7 +4185,18 @@ bool GLCanvas3D::render_and_capture(std::vector<unsigned char>& rgb, int& width,
     FrameCapture capture;
     capture.rgb     = &rgb;
     m_frame_capture = &capture;
-    Slic3r::ScopeGuard reset([this]() { m_frame_capture = nullptr; });
+    Slic3r::ScopeGuard reset([this, &capture]() {
+        m_frame_capture = nullptr;
+        // A frame that threw between _begin_frame_capture() and _end_frame_capture() left the capture's buffer
+        // bound: the frames after it would be drawn into it and never reach the window.
+        if (capture.fbo != 0) {
+            ::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            ::glDeleteRenderbuffers(1, &capture.color);
+            ::glDeleteRenderbuffers(1, &capture.depth);
+            ::glDeleteFramebuffers(1, &capture.fbo);
+            capture.fbo = capture.color = capture.depth = 0;
+        }
+    });
     render();
     if (!capture.done) {
         err = capture.error.empty() ? "The 3D view did not draw a frame" : capture.error;
@@ -4279,6 +4290,8 @@ void GLCanvas3D::_end_frame_capture()
         glsafe(::glDeleteRenderbuffers(1, &resolve_color));
         glsafe(::glDeleteFramebuffers(1, &resolve_fbo));
     } else {
+        // Read from the capture's buffer whatever the frame left bound for reading.
+        glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo));
         glsafe(::glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void*)pixels.data()));
         read = true;
     }

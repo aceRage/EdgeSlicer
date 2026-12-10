@@ -5,7 +5,8 @@
 //
 //  - A caller's path is only read. project_open copies the file to <datadir>/mcp/in/ and opens the copy, so the
 //    project's own file, the one File > Save, the unsaved-changes dialog's Save and a quit would write, lies in the
-//    scratch data folder, never where the caller's file is.
+//    scratch data folder, never where the caller's file is. A copy is removed when project_new or project_open
+//    puts another project in its place and when the app exits, unless the app saved into it (McpInbox.hpp).
 //  - project_save takes a name and writes <datadir>/mcp/out/<name>.3mf. No command takes a place to write to.
 //  - A path on another machine, a device path and an address are refused before the file system is asked, and
 //    again on the path the file system resolves the given one to.
@@ -17,6 +18,8 @@
 // Not ported: project_export and every other export, project_info, undo and redo.
 
 #include "slic3r/GUI/Mcp/McpFileRules.hpp"
+#include "slic3r/GUI/Mcp/McpInbox.hpp"
+#include "slic3r/GUI/Mcp/McpLocalFile.hpp"
 #include "slic3r/GUI/Mcp/McpPaths.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -41,10 +44,6 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 namespace Slic3r { namespace GUI { namespace Mcp {
 
 using nlohmann::json;
@@ -58,39 +57,14 @@ void refuse_file(const FileRefusal& refusal)
         fail(refusal.code, refusal.message);
 }
 
-// True when the drive `path` is on is another machine's (a mapped network drive). Windows only.
-bool on_remote_drive(const fs::path& path)
-{
-#ifdef _WIN32
-    const std::wstring root = path.root_path().wstring();
-    if (root.empty())
-        return true;
-    const UINT type = ::GetDriveTypeW(root.c_str());
-    return type == DRIVE_REMOTE || type == DRIVE_NO_ROOT_DIR || type == DRIVE_UNKNOWN;
-#else
-    (void) path;
-    return false;
-#endif
-}
-
-// The caller's path as an existing local file: checked as text, then resolved (links followed) and checked again,
-// so a link or a mapped drive that leads to another machine is refused too. Any thread.
+// The caller's path as an existing local file, every link on the way judged before it is followed
+// (resolve_local_file), so a link, a mapped drive or a mounted share that leads to another machine is refused. Any
+// thread.
 fs::path local_file_to_read(const std::string& given, FileUse use)
 {
-    refuse_file(check_read_path(given, use));
-    const fs::path asked = path_from_utf8(given);
-    if (on_remote_drive(asked))
-        fail("network_path", "That drive is on another machine: copy the file to a local folder first");
-    boost::system::error_code ec;
-    const fs::path resolved = fs::canonical(asked, ec);
-    if (ec)
-        fail("no_such_file", "No such file: " + given);
-    refuse_file(check_read_path(path_to_utf8(resolved), use));
-    if (on_remote_drive(resolved))
-        fail("network_path", "That path leads to another machine: copy the file to a local folder first");
-    if (!fs::is_regular_file(resolved, ec) || ec)
-        fail("no_such_file", "Not a file: " + given);
-    return resolved;
+    LocalFile file = resolve_local_file(given, use, system_remote_probe());
+    refuse_file(file.refusal);
+    return std::move(file.path);
 }
 
 fs::path mcp_dir(const char* name) { return path_from_utf8(Slic3r::data_dir()) / "mcp" / name; }
@@ -177,6 +151,8 @@ void register_project_tools(CommandCatalog& catalog)
                 refuse_while_busy(plater);
                 refuse_unsaved(plater, discard, "a new project");
                 plater.new_project(true);
+                // The copies project_open made are of projects no longer on screen.
+                inbox_copies().remove(path_from_utf8(Slic3r::data_dir()));
                 return project_json(ui_plater());
             }));
         });
@@ -190,7 +166,9 @@ void register_project_tools(CommandCatalog& catalog)
         "(\\\\server\\share, a mapped network drive, a link that leads to one), an address (nothing is downloaded), a "
         "sliced file (.gcode.3mf), a relative path. Refused with unsaved_changes while the project or the presets have "
         "unsaved changes, unless `discard` is true. If the file makes the app ask something (settings it carries, a "
-        "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job.",
+        "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. "
+        "The copy is removed when project_new or project_open replaces the project and when the app exits, unless "
+        "the app saved into it: use project_save for a file to keep.",
         object_schema({{"path", prop("string", "Full path of a local .3mf project file.")},
                        {"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")}},
                       {"path"}),
@@ -208,8 +186,13 @@ void register_project_tools(CommandCatalog& catalog)
             const fs::path            copy = new_inbox_folder() / source.filename();
             boost::system::error_code ec;
             fs::copy_file(source, copy, ec);
-            if (ec)
-                fail("copy_failed", "Could not copy the file into the data folder: " + ec.message());
+            if (ec) {
+                const std::string         why = ec.message();
+                boost::system::error_code ig;
+                fs::remove(copy.parent_path(), ig); // the folder just made for it, if it is empty
+                fail("copy_failed", "Could not copy the file into the data folder: " + why);
+            }
+            inbox_copies().add(copy);
             return ToolResult::ok(ctx.run_ui([discard, copy, source] {
                 Plater& plater = ui_plater();
                 refuse_while_busy(plater);
@@ -220,6 +203,8 @@ void register_project_tools(CommandCatalog& catalog)
                 const fs::path            current = path_from_utf8(project_file(now));
                 if (!loaded || current.empty() || !fs::equivalent(current, copy, ig) || ig)
                     fail("load_failed", "The project did not load");
+                // The copies of the projects this one replaced.
+                inbox_copies().remove(path_from_utf8(Slic3r::data_dir()), copy);
                 json out      = project_json(now);
                 out["source"] = path_to_utf8(source);
                 return out;
