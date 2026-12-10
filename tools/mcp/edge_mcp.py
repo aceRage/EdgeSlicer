@@ -1202,7 +1202,7 @@ def check_commands(copy, client, report, out, with_printer=False):
     wanted = ["project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list", "plate_select",
               "plate_slice", "job_cancel", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"]
     need("tools_listed", all(name in names for name in wanted))
-    need("no_export_or_send_tool", not [n for n in names if re.search(r"export|send|print|upload|job_cancel", n)])
+    need("no_export_or_send_tool", not [n for n in names if re.search(r"export|send|print|upload", n)])
     need("benchy_there", benchy.is_file())
 
     # ---- refusals that touch nothing --------------------------------------------------------------
@@ -1332,12 +1332,30 @@ def check_commands(copy, client, report, out, with_printer=False):
             stopped["error"] = str(err)[:300]
 
     need("cancel_refuses_idle_job", refused("job_cancel", {"job": "j0"}, "not_running")[0])
+    # A click on a main-window element is let through while nothing runs and refused while the slice holds the
+    # project. The element is the Prepare tab, which is the one shown: a click that got through would change nothing.
+    tab_ref, tab_line = _ref_of(client, "tab", "Prepare\"", "main")
+    click = {"element": tab_line}
+    if tab_ref:
+        try:
+            click["idle"] = client.call("widget_click", {"ref": tab_ref})
+        except McpError as err:
+            click["idle_error"] = str(err)[:300]
     worker = threading.Thread(target=slice_to_stop, daemon=True)
     worker.start()
     for _ in range(100):
         if client.call("plate_list").get("slicing") or not worker.is_alive():
             break
         time.sleep(0.1)
+    if tab_ref:
+        try:
+            click["during_slice"] = client.call("widget_click", {"ref": tab_ref})
+        except McpError as err:
+            click["during_slice_error"] = str(err)[:300]
+        click["still_slicing"] = worker.is_alive()
+    result["steps"]["click_during_slice"] = click
+    need("click_passes_when_idle", "idle" in click)
+    need("click_refused_during_slice", click.get("still_slicing") is True and "Busy" in click.get("during_slice_error", ""))
     stopped["was_slicing"] = worker.is_alive()
     stopped["cancel"] = client.call("job_cancel")
     worker.join(60)
