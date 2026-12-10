@@ -104,6 +104,11 @@ public:
     // a stale ref, an element that is hidden, disabled or hidden from automation, and any other kind.
     nlohmann::json click(const std::string& ref);
 
+    // Phase 4. The top-level window a ref from windows() or snapshot() stands for. Throws ToolFailure for a stale
+    // ref (stale_ref), a ref of anything but a top-level window (unsupported) and a window hidden from
+    // automation (hidden).
+    wxTopLevelWindow* top_level(const std::string& ref);
+
 private:
     void walk(wxWindow* window, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
     std::vector<wxWindow*> snapshot_roots(const SnapshotOptions& options);

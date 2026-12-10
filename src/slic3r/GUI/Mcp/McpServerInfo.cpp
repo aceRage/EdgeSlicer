@@ -24,6 +24,8 @@ const char* kInstructions =
     "- `widget_list` reads what is on screen as text (windows, fields, lists, menus) and `window_list` the open "
     "windows; both only read. `widget_click {ref}` clicks a menu item, button, toggle or tab inside the app; nothing "
     "types text yet.\n"
+    "- `window_screenshot {target}` returns a picture (main, canvas, dialog or a window's ref) made from the app's "
+    "own windows, never from the screen; the app saves no file.\n"
     "- `app_state.dialogs` lists the open modal dialogs with their buttons; `widget_list {target:\"dialog\"}` reads "
     "the innermost one and `dialog_answer {button}` presses one of its buttons, inside the app. While a dialog is "
     "open, commands that change the app are refused. A file or folder picker never opens here: it is cancelled as "

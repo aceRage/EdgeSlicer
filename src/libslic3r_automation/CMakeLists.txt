@@ -31,6 +31,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpCore.hpp
     Mcp/McpHttpServer.cpp
     Mcp/McpHttpServer.hpp
+    Mcp/McpImage.cpp
+    Mcp/McpImage.hpp
     Mcp/McpJournal.cpp
     Mcp/McpJournal.hpp
     Mcp/McpLogTail.cpp

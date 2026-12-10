@@ -631,6 +631,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/UiInspector.hpp
     GUI/Mcp/UiRefs.cpp
     GUI/Mcp/UiRefs.hpp
+    GUI/Mcp/WindowCapture.cpp
+    GUI/Mcp/WindowCapture.hpp
     GUI/Mcp/Tools/ToolsCommon.cpp
     GUI/RemoteAccess.hpp
     GUI/RemoteControl.cpp
@@ -1476,6 +1478,7 @@ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 slic3r_unity_build(libslic3r_gui SKIP
     GUI/Mcp/UiInspector.cpp                       # ::Button, ::CheckBox and many short file-local names
     GUI/Mcp/UiRefs.cpp                            # upstream's file as it is; its file-local names stay its own
+    GUI/Mcp/WindowCapture.cpp                     # includes windows.h for PrintWindow; short file-local names
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash
     GUI/BindDialog.cpp                            # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox
