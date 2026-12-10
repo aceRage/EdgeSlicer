@@ -10399,6 +10399,8 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
         	       on_page                                ? PresetSelectCompatibleType::Never  :
         	       show_incompatible_presets              ? PresetSelectCompatibleType::OnlyIfWasCompatible : PresetSelectCompatibleType::Always;
         };
+        // Owner report 2026-12-09: the filaments ahead of a printer switch, to say which ones only had the generic "@System" left.
+        const std::vector<std::string> filaments_before_switch = printer_tab ? m_preset_bundle->filament_presets : std::vector<std::string>();
         if (current_dirty || delete_current || print_tab || printer_tab)
             m_preset_bundle->update_compatible(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
@@ -10500,6 +10502,16 @@ bool Tab::select_preset(std::string preset_name, bool delete_current /*=false*/,
 
                 wxGetApp().plater()->sidebar().on_filaments_change(m_preset_bundle->filament_presets.size());
             }
+        }
+
+        // Owner report 2026-12-09: a filament the new printer has no profile of its own for falls back to the generic
+        // library "@System" one, which is usually less tuned. Say so instead of switching silently.
+        if (printer_tab && !filaments_before_switch.empty()) {
+            const std::vector<PresetBundle::FilamentGenericFallback> fallbacks = m_preset_bundle->filament_generic_fallbacks(filaments_before_switch);
+            const std::string printer_name = m_presets->get_edited_preset().name;
+            for (const PresetBundle::FilamentGenericFallback &fb : fallbacks)
+                m_carry_notes.emplace_back((boost::format(_u8L("Filament %1% now uses the generic \"%2%\": there is no profile of it for %3%.")) %
+                                            (fb.slot + 1) % fb.to % printer_name).str());
         }
 
         // Ultra: carry the previous process settings onto the process preset the new printer ended
@@ -11068,6 +11080,8 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         detach = detach || dlg.get_detach_value(m_type);
     }
 
+    // Edge: the system process the Save dialog re-parents the preset onto (empty: keep its parent).
+    std::string new_parent;
     if (name.empty()) {
         SavePresetDialog dlg(m_parent, m_type, m_mode, detach ? _u8L("Detached") : "");
         // Just-edit mode (filament editor from a filament's Edit button) saves a user preset under its own name
@@ -11082,6 +11096,8 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         project_printers = dlg.get_project_printers_selection(m_type);
         // Edge: the detach button asked for a detached copy already; the dialog only adds to that.
         detach           = detach || dlg.get_detach_value(m_type);
+        if (!detach)
+            new_parent = dlg.get_new_parent(m_type);
     }
 
 #ifdef EDGE_PYTHON_PLUGINS
@@ -11108,7 +11124,11 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     const bool tool_view = m_type == Preset::TYPE_PRINT && m_preset_bundle->nozzle_tool_view() >= 0;
     if (tool_view)
         m_preset_bundle->nozzle_tool_view_before_save();
-    m_presets->save_current_preset(name, detach, save_to_project, nullptr, _current_printer, project_printers);
+    // Edge: "Use for every printer" unticked on a user preset binds it to the selected printer's system base,
+    // the same one-printer list a new user filament gets above.
+    const std::string bind_printer = project_printers == ProjectPresetPrinters::ThisPrinter ?
+                                         wxGetApp().preset_bundle->printers.get_selected_preset_base().name : std::string();
+    m_presets->save_current_preset(name, detach, save_to_project, nullptr, _current_printer, project_printers, bind_printer, new_parent);
     if (tool_view)
         m_preset_bundle->nozzle_tool_view_after_save();
 
@@ -11155,7 +11175,7 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         static_cast<TabPrinter*>(this)->m_initial_extruders_count = static_cast<TabPrinter*>(this)->m_extruders_count;
 
     // Parent preset is "default" after detaching, so we should to update UI values, related on parent preset
-    if (detach)
+    if (detach || !new_parent.empty())
         update_ui_items_related_on_parent_preset(m_presets->get_selected_preset_parent());
 
     update_changed_ui();

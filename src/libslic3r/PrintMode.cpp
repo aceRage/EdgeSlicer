@@ -1,4 +1,5 @@
 #include "PrintMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -97,7 +98,7 @@ std::string print_mode_fan_repeat_line(const std::string &line, const std::strin
         return {};
     // M107 (part fan off; the slicer writes "M106 S0" on Klipper, a custom G-code may write M107). M106 P<n> drives
     // another fan (P2 auxiliary, P3 chamber) and is not repeated.
-    if (line.compare(i, 4, "M107") == 0 && (i + 4 == line.size() || std::isspace((unsigned char) line[i + 4]) || line[i + 4] == ';'))
+    if (line.compare(i, 4, "M107") == 0 && (i + 4 == line.size() || Slic3r::is_ascii_space((unsigned char) line[i + 4]) || line[i + 4] == ';'))
         return "SET_FAN_SPEED FAN=" + fan_name + " SPEED=0\n";
     if (line.compare(i, 6, "M106 S") != 0)
         return {};

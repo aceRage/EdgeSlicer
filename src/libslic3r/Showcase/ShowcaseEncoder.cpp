@@ -1,4 +1,5 @@
 #include "ShowcaseEncoder.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "ShowcaseScene.hpp"
 
 #include "../Utils.hpp"   // resources_dir
@@ -893,7 +894,7 @@ int run_video_selftest(const std::string &output, std::ostream &out)
     const std::string ext = [&output]() {
         std::string e = fs::path(output).extension().string();
         for (char &ch : e)
-            ch = char(std::tolower((unsigned char) ch));
+            ch = char(Slic3r::ascii_tolower((unsigned char) ch));
         return e;
     }();
     VideoSettings v;

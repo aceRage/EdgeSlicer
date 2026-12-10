@@ -470,6 +470,9 @@ enum class ProjectPresetPrinters {
     FollowParent,
     // Every printer: no list, no condition. It stays listed and selected across printer switches.
     EveryPrinter,
+    // Edge: only the current printer (the one-printer list a new user filament gets). For a user preset
+    // the Save dialog gives this when "Use for every printer" is unticked; it needs the printer's name.
+    ThisPrinter,
 };
 
 enum class PresetSelectCompatibleType {
@@ -695,14 +698,28 @@ public:
     // a new preset is stored into the list of presets.
     // All presets are marked as not modified and the new preset is activated.
     //BBS: add project embedded preset logic
+    // Edge: `bind_printer` is the printer ProjectPresetPrinters::ThisPrinter binds to (the selected printer's
+    // system base). `new_parent` (a system preset, not with detach) re-parents the saved preset: it keeps every
+    // value it holds now, so the file stores the difference to the new parent instead (see reparent_candidates).
     void            save_current_preset(const std::string &new_name, bool detach = false, bool save_to_project = false, Preset* _curr_preset = nullptr, const Preset* _current_printer = nullptr,
-                                        ProjectPresetPrinters project_printers = ProjectPresetPrinters::Keep);
+                                        ProjectPresetPrinters project_printers = ProjectPresetPrinters::Keep,
+                                        const std::string &bind_printer = std::string(), const std::string &new_parent = std::string());
+    // Edge: the system presets `preset` could take as its parent on `printer`, best first: the nearest layer
+    // height, then the same quality name as its parent ("0.12mm Fine"), then the printer's default process,
+    // then by name. Process presets only (empty otherwise).
+    std::vector<const Preset*> reparent_candidates(const Preset &preset, const PresetWithVendorProfile &printer) const;
+    // Edge: the preset's direct parent is a system preset that `printer` is not listed for, so the Save dialog
+    // offers re-parenting. False for a preset with no parent or a user parent (that parent decides its values).
+    bool            parent_misfits_printer(const Preset &preset, const PresetWithVendorProfile &printer) const;
     // Printer G-code sync: the shipped-text history save_current_preset() reads to record a printer's G-code bases
     // (nullptr: GcodeSync::History::app()). PresetBundle::load_user_presets() passes its own.
     const GcodeSync::History *gcode_history = nullptr;
     // Ultra: set the printers a project preset is listed for (see ProjectPresetPrinters). No-op for
     // printer presets and for presets that are not project presets.
     void            set_project_preset_printers(Preset &preset, ProjectPresetPrinters project_printers);
+    // Edge: the same for a user (library) preset: EveryPrinter clears the list and condition, ThisPrinter lists
+    // `bind_printer` alone (no-op when it is empty), FollowParent takes the parent's. No-op for printer presets.
+    void            set_user_preset_printers(Preset &preset, ProjectPresetPrinters printers, const std::string &bind_printer);
 
     // Delete the current preset, activate the first visible preset.
     // returns true if the preset was deleted successfully.

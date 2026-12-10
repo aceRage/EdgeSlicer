@@ -1,4 +1,5 @@
 #include "SL1.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "libslic3r/Time.hpp"
 
@@ -241,7 +242,7 @@ std::vector<ExPolygons> extract_slices_from_sla_archive(
     std::function<bool(int)> progr)
 {
     auto jobdir = arch.config.get<std::string>("jobDir");
-    for (auto &c : jobdir) c = std::tolower(c);
+    for (auto &c : jobdir) c = Slic3r::ascii_tolower(c);
 
     std::vector<ExPolygons> slices(arch.images.size());
 

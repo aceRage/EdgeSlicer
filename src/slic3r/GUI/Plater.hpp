@@ -684,7 +684,8 @@ public:
     // its bambu-connect:// URL scheme (Utils/BambuConnect.hpp). Connect does the printing.
     void send_to_bambu_connect(bool all_plates);
     static TriangleMesh combine_mesh_fff(const ModelObject& mo, int instance_id, std::function<void(const std::string&)> notify_func = {});
-    void export_stl(bool extended = false, bool selection_only = false, bool multi_stls = false);
+    // file_type: FT_STL, or FT_DRC for Draco files written the same way.
+    void export_stl(bool extended = false, bool selection_only = false, bool multi_stls = false, FileType file_type = FT_STL);
     // Export just the one selected part (ModelVolume) as a binary STL, in world coordinates.
     void export_stl_part();
     // Outline of the selected SVG / text part (the 2D shape it is embossed from) as DXF, in mm

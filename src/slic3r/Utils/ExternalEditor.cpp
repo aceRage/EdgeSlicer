@@ -1,5 +1,6 @@
 #include "ExternalEditor.hpp"
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -27,7 +28,7 @@ namespace ExternalEditor {
 
 std::string to_lower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(Slic3r::ascii_tolower(c)); });
     return s;
 }
 
