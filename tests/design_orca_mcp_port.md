@@ -342,8 +342,11 @@ Three ways out, to test in phase 0 (D1):
   - a body-size cap.
   - The doc adds path, method and content type, and says no CORS headers are sent (doc).
 - **Token:**
-  - 32 random bytes in `<datadir>/mcp/token`, owner-only, created 0600 on POSIX and with a per-user ACL on
-    Windows (doc; `McpToken.cpp` 82-161 writes it with `write_private_file`).
+  - 32 random bytes in `<datadir>/mcp/token`, owner-only, created 0600 on POSIX (`write_private_file`).
+    - On Windows upstream writes it with a plain stream and relies on the access list of %APPDATA%. A test copy's
+      data folder is never there, so EdgeSlicer gives `<datadir>/mcp` its own access list: the user the process
+      runs as and nobody else, inherited by `token`, `server.json`, `in` and `out` (`mcp_dir()`,
+      `restrict_to_owner()`). On a drive without access lists this fails; the endpoint logs it and starts.
   - `ORCA_MCP_TOKEN` overrides it for one run (`McpEndpoint.cpp:125`).
   - It is kept out of AppConfig.
 - **Discovery file:** `<datadir>/mcp/server.json` with URL, port, pid and token. It is removed on stop only by

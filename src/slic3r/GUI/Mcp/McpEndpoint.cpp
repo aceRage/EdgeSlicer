@@ -65,6 +65,10 @@ bool McpEndpoint::open(int port, std::string& err)
         token          = load_or_create_token(path_from_utf8(data_dir()), err);
         m_token_source = "file";
     }
+    // The token and the discovery file are in <datadir>/mcp. Where that folder cannot be made this user's alone
+    // (a drive without access lists), other users of this computer could read them: say so, and go on.
+    if (const std::string why = mcp_dir_private_error(path_from_utf8(data_dir())); !why.empty())
+        BOOST_LOG_TRIVIAL(warning) << "MCP server: " << why;
     if (token.empty()) {
         err = "MCP server: no token (" + err + ")";
         return false;

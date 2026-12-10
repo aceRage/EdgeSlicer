@@ -262,8 +262,37 @@ json McpProtocol::call_tool(const json& message, const std::string& client, bool
     }
 }
 
+bool json_nesting_exceeds(const std::string& text, std::size_t max_depth)
+{
+    std::size_t depth  = 0;
+    bool        string = false, escaped = false;
+    for (const char c : text) {
+        if (string) {
+            if (escaped)
+                escaped = false;
+            else if (c == '\\')
+                escaped = true;
+            else if (c == '"')
+                string = false;
+        } else if (c == '"') {
+            string = true;
+        } else if (c == '[' || c == '{') {
+            if (++depth > max_depth)
+                return true;
+        } else if ((c == ']' || c == '}') && depth > 0) {
+            --depth;
+        }
+    }
+    return false;
+}
+
 PostReply McpProtocol::handle_post(const PostRequest& request)
 {
+    // Before parsing: a value is copied and written out recursively later (the call's origin, the reply), so a body
+    // of nothing but brackets would run the thread out of stack. No command takes anything near this deep.
+    if (json_nesting_exceeds(request.body, kMaxJsonNesting))
+        return reply(400, error_body(nullptr, kInvalidRequest,
+                                     "The message nests arrays and objects more than " + std::to_string(kMaxJsonNesting) + " deep"));
     json msg = json::parse(request.body, nullptr, false);
     if (msg.is_discarded())
         return reply(400, error_body(nullptr, kParseError, "Parse error"));

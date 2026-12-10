@@ -14,8 +14,14 @@
 #include <sstream>
 #include <string>
 
+#include <map>
+#include <mutex>
+#include <set>
+
 #ifdef _WIN32
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -29,6 +35,19 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 namespace fs = boost::filesystem;
 
 namespace {
+
+// Folders mcp_dir() could not make private, with the reason, and the folders it has seen. Both under private_mutex().
+std::map<fs::path, std::string>& private_errors()
+{
+    static std::map<fs::path, std::string> errors;
+    return errors;
+}
+
+std::mutex& private_mutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
 
 bool is_token(const std::string& s)
 {
@@ -78,17 +97,83 @@ std::string random_token()
     return out;
 }
 
+bool restrict_to_owner(const fs::path& dir, std::string& err)
+{
+#ifdef _WIN32
+    // One entry, for the user this process runs as, inherited by everything inside; and "protected", so nothing is
+    // inherited from the folder above. The data folder of a test copy is wherever --datadir points, where the
+    // folder above may be readable by every user of the computer.
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        err = "cannot read this process's user";
+        return false;
+    }
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::string buffer(size, '\0');
+    LPWSTR      sid = nullptr;
+    const bool  got = size != 0 && GetTokenInformation(token, TokenUser, &buffer[0], size, &size) &&
+                     ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(&buffer[0])->User.Sid, &sid);
+    CloseHandle(token);
+    if (!got) {
+        err = "cannot read this process's user";
+        return false;
+    }
+    const std::wstring sddl = std::wstring(L"D:PAI(A;OICI;FA;;;") + sid + L")";
+    LocalFree(sid);
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) {
+        err = "cannot build the access list";
+        return false;
+    }
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl    = nullptr;
+    DWORD result = ERROR_INVALID_ACL;
+    if (GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted) && present && dacl != nullptr) {
+        std::wstring name = dir.wstring();
+        result = SetNamedSecurityInfoW(&name[0], SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
+                                       nullptr, dacl, nullptr);
+    }
+    LocalFree(descriptor);
+    if (result != ERROR_SUCCESS) {
+        // A drive without access lists (FAT, some network shares) ends here.
+        err = "cannot make " + path_to_utf8(dir) + " private to this user (error " + std::to_string(result) + ")";
+        return false;
+    }
+    return true;
+#else
+    if (::chmod(dir.string().c_str(), 0700) != 0) {
+        err = "cannot make " + path_to_utf8(dir) + " private to this user";
+        return false;
+    }
+    return true;
+#endif
+}
+
 fs::path mcp_dir(const fs::path& datadir)
 {
     const fs::path dir = datadir / "mcp";
     boost::system::error_code ec;
-    if (!fs::exists(dir, ec)) {
+    if (!fs::exists(dir, ec))
         fs::create_directories(dir, ec);
-#ifndef _WIN32
-        ::chmod(dir.string().c_str(), 0700);
-#endif
+    // Once per folder and process, also for a folder an earlier version made without it. A failure is left to
+    // mcp_dir_private_error(): the endpoint reports it and goes on, since the folder is still the caller's scratch one.
+    static std::set<fs::path>   done;
+    std::lock_guard<std::mutex> lock(private_mutex());
+    if (done.insert(dir).second) {
+        std::string err;
+        if (!restrict_to_owner(dir, err))
+            private_errors()[dir] = err;
     }
     return dir;
+}
+
+std::string mcp_dir_private_error(const fs::path& datadir)
+{
+    const fs::path dir = mcp_dir(datadir);
+    std::lock_guard<std::mutex> lock(private_mutex());
+    const auto                  it = private_errors().find(dir);
+    return it == private_errors().end() ? std::string() : it->second;
 }
 
 bool write_private_file(const fs::path& path, const std::string& content, std::string& err)
@@ -116,7 +201,8 @@ bool write_private_file(const fs::path& path, const std::string& content, std::s
     }
     ::close(fd);
 #else
-    // %APPDATA% is private to the user through its ACL; the file inherits it.
+    // The file inherits the folder's access list, which mcp_dir() makes this user's alone. A file written elsewhere
+    // gets whatever its folder gives it.
     {
         boost::nowide::ofstream out(path_to_utf8(tmp).c_str(), std::ios::binary | std::ios::trunc);
         if (!out) {

@@ -35,6 +35,13 @@ struct ServerInfo
 // What initialize and server/discover report: the server's name, version and instructions (McpServerInfo.cpp).
 ServerInfo server_info();
 
+// How deep a message may nest arrays and objects. The deepest thing a client sends is a tool's arguments, a few
+// levels; the limit is there because a parsed message is copied and written out recursively.
+inline constexpr std::size_t kMaxJsonNesting = 64;
+// Whether `text`, read as JSON, opens more than `max_depth` arrays and objects inside one another. It only counts
+// brackets outside strings, so it is safe on any input and says nothing about whether the text is valid JSON.
+bool json_nesting_exceeds(const std::string& text, std::size_t max_depth);
+
 // One POSTed message and the transport headers the protocol checks. Header values are empty when
 // the header was absent.
 struct PostRequest
