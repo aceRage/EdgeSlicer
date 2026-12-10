@@ -2001,7 +2001,8 @@ TEST_CASE("derived cameras: a changed saved code or protocol is a new camera", "
     std::map<std::string, DerivedCamera> derived;
     keep_derived(derived, a.cam, 64);
     keep_derived(derived, b.cam, 64);
-    const nlohmann::json* h = dc_find(dc_hosts(state_with_derived("", derived)), "00M00A000000X1C");
+    const nlohmann::json  hosts = dc_hosts(state_with_derived("", derived));
+    const nlohmann::json* h     = dc_find(hosts, "00M00A000000X1C");
     REQUIRE(h != nullptr);
     CHECK(h->value("rsrc", std::string()).find("NEWCODE7") != std::string::npos);
 }
