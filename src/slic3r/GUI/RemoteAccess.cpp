@@ -1,5 +1,6 @@
 #include "RemoteAccess.hpp"
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "DeviceManager.hpp"
 #include "GcodeArchive.hpp"
@@ -247,8 +248,8 @@ static std::string dialog_class_name(wxDialog* dlg)
     if (colons != std::string::npos) name = name.substr(colons + 2);
     for (const char* prefix : { "class ", "struct " })
         if (name.compare(0, std::strlen(prefix), prefix) == 0) name = name.substr(std::strlen(prefix));
-    while (!name.empty() && !(std::isalnum((unsigned char) name.back()) || name.back() == '_')) name.pop_back();
-    if (name.empty() || !(std::isalpha((unsigned char) name[0]) || name[0] == '_'))
+    while (!name.empty() && !(Slic3r::is_ascii_alnum((unsigned char) name.back()) || name.back() == '_')) name.pop_back();
+    if (name.empty() || !(Slic3r::is_ascii_alpha((unsigned char) name[0]) || name[0] == '_'))
         name = dlg->GetClassInfo() ? std::string(wxString(dlg->GetClassInfo()->GetClassName()).ToUTF8().data()) : std::string("wxDialog");
     return name;
 }
@@ -4258,7 +4259,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_debug(const std::string& what, const
         // language is not the one asked for.
         const std::string dev  = query_param(query, "dev");
         std::string       code = query_param(query, "code");
-        for (char& c : code) c = (char) ::toupper((unsigned char) c);
+        for (char& c : code) c = (char) Slic3r::ascii_toupper((unsigned char) c);
         std::string lang = query_param(query, "lang");
         if (lang.empty()) lang = HMSQuery::hms_language_code();
         const std::string   series = HMSQuery::get_dev_id_type(dev);
@@ -4394,7 +4395,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_project_open(const std::string& path
     if (path_in.empty() || !fs::is_regular_file(path, ec)) { r.status = 404; r.body = json_error("no such file"); return r; }
     if (path.parent_path().parent_path() != uploads) { r.status = 400; r.body = json_error("only files uploaded through the hub can be opened"); return r; }
     std::string ext = path.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
     const std::string mode = mode_in.empty() ? (ext == ".3mf" ? "load" : "import") : mode_in;
     if (mode != "load" && mode != "import") { r.status = 400; r.body = json_error("mode must be load or import"); return r; }
     if (mode == "load" && ext != ".3mf") { r.status = 400; r.body = json_error("only a .3mf can be loaded as a project; use mode=import"); return r; }
@@ -4835,7 +4836,7 @@ void RemoteAccess::serve(void* socket_ptr)
                 size_t nl = head.find("\r\n", pos);
                 std::string line = head.substr(pos, nl - pos);
                 std::string key  = line.substr(0, std::min<size_t>(15, line.size()));
-                std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+                std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return (char) Slic3r::ascii_tolower(c); });
                 if (key == "content-length:")
                     content_length = (size_t) std::max(0, std::atoi(line.c_str() + 15));
                 else if (key.compare(0, 6, "range:") == 0)

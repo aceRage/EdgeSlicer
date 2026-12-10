@@ -1,4 +1,5 @@
 #include "ZipWorkDir.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include "UntrustedInput.hpp"
 
@@ -36,7 +37,7 @@ std::string             path_utf8(const boost::filesystem::path& p) { return p.s
 std::string ascii_lower(std::string s)
 {
     for (char& c : s)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        c = static_cast<char>(Slic3r::ascii_tolower(static_cast<unsigned char>(c)));
     return s;
 }
 

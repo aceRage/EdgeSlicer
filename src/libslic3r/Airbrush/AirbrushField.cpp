@@ -604,7 +604,9 @@ namespace {
 static const char     BLOB_MAGIC[4]   = { 'E', 'A', 'B', 'F' };
 static const uint16_t BLOB_MAJOR      = 1;
 // Minor 1 (P3): an optional fill recipe string after the cells, written only when set.
-static const uint16_t BLOB_MINOR      = 1;
+// Minor 2 (keep touch-ups): the record's `baked` paint after the recipe. The recipe string is then
+// always written (empty when unset), so a minor-1 reader takes it as the recipe and ignores the rest.
+static const uint16_t BLOB_MINOR      = 2;
 
 struct Writer
 {
@@ -677,6 +679,63 @@ struct Reader
     size_t left() const { return in.size() - pos; }
 };
 
+// A painting (triangle map + bitstream), as the record's under-paint has been written since P1.
+void write_painting(Writer &w, const TriangleSelector::TriangleSplittingData &data)
+{
+    w.pod(uint32_t(data.triangles_to_split.size()));
+    for (const auto &m : data.triangles_to_split) {
+        w.pod(int32_t(m.triangle_idx));
+        w.pod(int32_t(m.bitstream_start_idx));
+    }
+    w.pod(uint32_t(data.bitstream.size()));
+    uint8_t byte = 0;
+    int     nb   = 0;
+    for (bool b : data.bitstream) {
+        byte |= uint8_t(b ? 1 : 0) << nb;
+        if (++nb == 8) {
+            w.out.push_back(char(byte));
+            byte = 0;
+            nb   = 0;
+        }
+    }
+    if (nb > 0)
+        w.out.push_back(char(byte));
+}
+
+// Reads what write_painting() wrote and validates the map against `facets`. False when damaged.
+bool read_painting(Reader &r, uint32_t facets, TriangleSelector::TriangleSplittingData &out)
+{
+    out = TriangleSelector::TriangleSplittingData();
+    const uint32_t ntts = r.pod<uint32_t>();
+    if (!r.ok || uint64_t(ntts) * 8 > r.left())
+        return false;
+    for (uint32_t i = 0; i < ntts; ++i) {
+        const int32_t tri   = r.pod<int32_t>();
+        const int32_t start = r.pod<int32_t>();
+        out.triangles_to_split.emplace_back(tri, start);
+    }
+    const uint32_t nbits = r.pod<uint32_t>();
+    if (!r.ok || (uint64_t(nbits) + 7) / 8 > r.left())
+        return false;
+    out.bitstream.reserve(nbits);
+    for (uint32_t i = 0; i < nbits; i += 8) {
+        const uint8_t byte = r.pod<uint8_t>();
+        for (uint32_t b = 0; b < 8 && i + b < nbits; ++b)
+            out.bitstream.push_back((byte >> b) & 1);
+    }
+    if (!r.ok)
+        return false;
+    int last_tri = -1;
+    for (const auto &m : out.triangles_to_split) {
+        if (m.triangle_idx <= last_tri || uint32_t(m.triangle_idx) >= facets || m.bitstream_start_idx < 0 ||
+            size_t(m.bitstream_start_idx) > out.bitstream.size())
+            return false;
+        last_tri = m.triangle_idx;
+    }
+    out.reset_used_states();
+    return out.triangles_to_split.empty() || out.update_used_states(0);
+}
+
 } // namespace
 
 std::string AirbrushField::to_blob(const BoundingBoxf3 *anchor_override) const
@@ -707,26 +766,7 @@ std::string AirbrushField::to_blob(const BoundingBoxf3 *anchor_override) const
         w.varint(uint64_t(t - prev));
         prev = t;
     }
-    w.pod(uint32_t(m_record.under.triangles_to_split.size()));
-    for (const auto &m : m_record.under.triangles_to_split) {
-        w.pod(int32_t(m.triangle_idx));
-        w.pod(int32_t(m.bitstream_start_idx));
-    }
-    w.pod(uint32_t(m_record.under.bitstream.size()));
-    {
-        uint8_t byte = 0;
-        int     nb   = 0;
-        for (bool b : m_record.under.bitstream) {
-            byte |= uint8_t(b ? 1 : 0) << nb;
-            if (++nb == 8) {
-                w.out.push_back(char(byte));
-                byte = 0;
-                nb   = 0;
-            }
-        }
-        if (nb > 0)
-            w.out.push_back(char(byte));
-    }
+    write_painting(w, m_record.under);
     // The cells, in key order (so the blob is deterministic), delta-coded.
     std::vector<uint64_t> keys;
     keys.reserve(m_cells.size());
@@ -742,7 +782,12 @@ std::string AirbrushField::to_blob(const BoundingBoxf3 *anchor_override) const
         for (size_t s = 0; s < m_slots.size(); ++s)
             w.out.push_back(char(c.w[s]));
     }
-    if (!m_fill_recipe.empty())
+    // Minor 2: the recipe (possibly empty) and then the record's baked paint.
+    if (m_record.valid() && m_record.baked_known) {
+        w.str(m_fill_recipe);
+        w.pod(uint8_t(1));
+        write_painting(w, m_record.baked);
+    } else if (!m_fill_recipe.empty())
         w.str(m_fill_recipe);
     return w.out;
 }
@@ -797,35 +842,9 @@ std::shared_ptr<AirbrushField> AirbrushField::from_blob(const std::string &blob)
         prev += int64_t(d);
         f->m_record.owned.push_back(int(prev));
     }
-    const uint32_t ntts = r.pod<uint32_t>();
-    if (!r.ok || uint64_t(ntts) * 8 > r.left())
+    // The under-paint, validated before anything trusts it.
+    if (!read_painting(r, f->m_record.facets, f->m_record.under))
         return nullptr;
-    for (uint32_t i = 0; i < ntts; ++i) {
-        const int32_t tri   = r.pod<int32_t>();
-        const int32_t start = r.pod<int32_t>();
-        f->m_record.under.triangles_to_split.emplace_back(tri, start);
-    }
-    const uint32_t nbits = r.pod<uint32_t>();
-    if (!r.ok || (uint64_t(nbits) + 7) / 8 > r.left())
-        return nullptr;
-    f->m_record.under.bitstream.reserve(nbits);
-    for (uint32_t i = 0; i < nbits; i += 8) {
-        const uint8_t byte = r.pod<uint8_t>();
-        for (uint32_t b = 0; b < 8 && i + b < nbits; ++b)
-            f->m_record.under.bitstream.push_back((byte >> b) & 1);
-    }
-    // Validate the under-paint's map before anything trusts it.
-    {
-        int last_tri = -1;
-        for (const auto &m : f->m_record.under.triangles_to_split) {
-            if (m.triangle_idx <= last_tri || uint32_t(m.triangle_idx) >= f->m_record.facets || m.bitstream_start_idx < 0 || size_t(m.bitstream_start_idx) > f->m_record.under.bitstream.size())
-                return nullptr;
-            last_tri = m.triangle_idx;
-        }
-        f->m_record.under.reset_used_states();
-        if (!f->m_record.under.triangles_to_split.empty() && !f->m_record.under.update_used_states(0))
-            return nullptr;
-    }
     const uint32_t ncells = r.pod<uint32_t>();
     if (!r.ok || uint64_t(ncells) * (1 + ns) > r.left())
         return nullptr;
@@ -853,6 +872,16 @@ std::shared_ptr<AirbrushField> AirbrushField::from_blob(const std::string &blob)
         else
             r.ok = true;   // a damaged trailer loses the recipe, never the field
     }
+    // Minor 2: the record's baked paint. A damaged one loses only the touch-up detection.
+    if (r.ok && r.left() >= 1 && f->m_record.valid()) {
+        const uint8_t tag = r.pod<uint8_t>();
+        TriangleSelector::TriangleSplittingData baked;
+        if (r.ok && tag == 1 && read_painting(r, f->m_record.facets, baked)) {
+            f->m_record.baked       = std::move(baked);
+            f->m_record.baked_known = true;
+        }
+        r.ok = true;
+    }
     return r.ok ? f : nullptr;
 }
 
@@ -864,7 +893,8 @@ bool AirbrushField::operator==(const AirbrushField &rhs) const
     if (m_anchor.defined != rhs.m_anchor.defined || (m_anchor.defined && (m_anchor.min != rhs.m_anchor.min || m_anchor.max != rhs.m_anchor.max)))
         return false;
     if (m_record.owned != rhs.m_record.owned || m_record.paint_hash != rhs.m_record.paint_hash || m_record.facets != rhs.m_record.facets ||
-        !(m_record.under == rhs.m_record.under))
+        !(m_record.under == rhs.m_record.under) || m_record.baked_known != rhs.m_record.baked_known ||
+        !(m_record.baked == rhs.m_record.baked))
         return false;
     if (m_cells.size() != rhs.m_cells.size())
         return false;

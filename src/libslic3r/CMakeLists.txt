@@ -37,6 +37,7 @@ set(lisbslic3r_sources
     AgentTestMode.hpp
     AppConfig.cpp
     AppConfig.hpp
+    AsciiCtype.hpp
     BambuConfigCompat.cpp
     BambuConfigCompat.hpp
     PresetQuarantine.cpp
@@ -369,6 +370,8 @@ set(lisbslic3r_sources
     Format/BambuKnownKeys.cpp
     Format/BambuUiKeys.cpp
     Format/BambuUiKeys.hpp
+    Format/DRC.cpp
+    Format/DRC.hpp
     Format/GLTF.cpp
     Format/GLTF.hpp
     format.hpp
@@ -1075,6 +1078,7 @@ target_link_libraries(libslic3r
         JPEG::JPEG
         libslic3r_cgal
         manifold::manifold
+        draco::draco
         mcut
         meshoptimizer
         noise::noise

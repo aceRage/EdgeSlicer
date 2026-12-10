@@ -69,6 +69,7 @@ add_executable(${_TEST_NAME}_tests
 	test_airbrush.cpp
 	test_airbrush_p2.cpp
 	test_airbrush_p3.cpp
+	test_airbrush_touchups.cpp
 	test_color_mix_solver.cpp
 	test_color_split.cpp
 	test_code_emboss.cpp
@@ -213,6 +214,7 @@ add_executable(${_TEST_NAME}_tests
 	test_preset_renamed_parent.cpp
 	test_preset_extra_extruders.cpp
 	test_preset_detached_children.cpp
+	test_preset_rebind_reparent.cpp
 	$<$<BOOL:${EDGE_PYTHON_PLUGINS}>:test_lifecycle_preset_saved.cpp>
 	test_u1_tag_filament_match.cpp
 	test_preset_user_load_prefetch.cpp
@@ -227,6 +229,7 @@ add_executable(${_TEST_NAME}_tests
 	test_process_preset_export.cpp
 	test_preset_import_order.cpp
 	test_generic_filament_dupes.cpp
+	test_filament_switch_variant.cpp
 	test_preset_manager_model.cpp
 	test_preset_rename.cpp
 	test_project_preset_switch.cpp
@@ -236,6 +239,7 @@ add_executable(${_TEST_NAME}_tests
 	test_mutable_polygon.cpp
 	test_mutable_priority_queue.cpp
 	test_minimum_spanning_tree.cpp
+	test_drc.cpp
 	test_gltf.cpp
 	test_obj_color_match.cpp
 	test_obj_decimal_comma.cpp

@@ -1,4 +1,5 @@
 #include <iostream>
+#include "libslic3r/AsciiCtype.hpp"
 #include <memory.h>
 #include <cstring>
 #include <cfloat>
@@ -296,7 +297,7 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
         this->opened_extrude_set_speed_block = false;
 
     // Parse the G-code line, store the result into the buf.
-    switch (toupper(*line ++)) {
+    switch (Slic3r::ascii_toupper(*line ++)) {
     case 'G': {
         int gcode = -1;
         try {
@@ -321,7 +322,7 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
             memcpy(new_pos, m_current_pos, sizeof(float)*5);
             bool  changed[5] = { false, false, false, false, false };
             while (!is_eol(*line)) {
-                const char axis = toupper(*line++);
+                const char axis = Slic3r::ascii_toupper(*line++);
                 int  i = -1;
                 switch (axis) {
                 case 'X':
@@ -396,7 +397,7 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
             // Set a logical coordinate position to a new value without actually moving the machine motors.
             // Which axes to set?
             while (!is_eol(*line)) {
-                const char axis = toupper(*line++);
+                const char axis = Slic3r::ascii_toupper(*line++);
                 switch (axis) {
                 case 'X':
                 case 'Y':
@@ -904,7 +905,7 @@ inline bool is_just_line_with_extrude_set_speed_tag(const std::string &line)
     const char       *p_line   = line.data() + 3;
     const char *const line_end = line.data() + line.length() - 1;
     while (!is_eol(*p_line)) {
-        if (toupper(*p_line++) == 'F')
+        if (Slic3r::ascii_toupper(*p_line++) == 'F')
             break;
         else
             return false;

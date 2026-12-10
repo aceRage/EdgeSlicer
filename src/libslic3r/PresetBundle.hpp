@@ -762,6 +762,19 @@ public:
     // a slot counts only a printer preset cut for its nozzle). Empty `filament_ids` = no slot narrowing.
     // Callers keep their selected preset whether it is in the set or not.
     std::set<std::string>       shadowed_generic_filaments(const std::vector<unsigned int> &filament_ids = {}) const;
+    // Owner report 2026-12-09: which preset carries a filament (by `alias`) over a printer switch. On a user
+    // copy of a system printer the library "<name> @System" and the printer's own "<name> @U1" are both
+    // compatible and share the alias; the first by name used to win. Ranks, best first:
+    //   FilamentAliasRank::PrinterSpecific  a system preset of that alias that is not a generic library filament,
+    //   FilamentAliasRank::UserDerived      a user (or custom) preset of that alias, or one whose parent has it,
+    //   FilamentAliasRank::Generic          the generic library "@System" preset,
+    //   FilamentAliasRank::None             another filament.
+    enum class FilamentAliasRank { None = 0, Generic = 1, UserDerived = 2, PrinterSpecific = 3 };
+    static FilamentAliasRank    filament_alias_rank(const PresetCollection &filaments, const Preset &candidate, const std::string &alias);
+    // Slots of `before` (the filament presets ahead of a printer switch) that the switch moved from a
+    // non-generic preset onto a generic library filament: { slot (0-based), old name, new name }.
+    struct FilamentGenericFallback { size_t slot; std::string from; std::string to; };
+    std::vector<FilamentGenericFallback> filament_generic_fallbacks(const std::vector<std::string> &before) const;
     // The variant to activate when a model that already had `previous` variants enabled is saved with
     // `enabled`: empty when nothing was added, otherwise default_printer_variant(enabled) (the first
     // newly added variant would be the smallest nozzle, "0.2", when only 0.4 was enabled before).

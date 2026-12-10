@@ -2896,6 +2896,21 @@ static void export_local_z_plan_debug(const PrintObject &print_object, coordf_t 
     }
 }
 
+// "Filament for Features" with a mixed row on the walls only (wall_filament on a mixed row, the solid infill on
+// another filament): the row prints the walls on whole layers (LayerTools::wall_filament resolves it per layer), and
+// the region is not a mixed region for the whole-object Local-Z plan, whose passes would take the region's infill
+// along. A region whose walls and solid infill share the row (a part or object on the row, or paint) is planned as
+// before, and so is a row the walls list never offers (pointillism, image rows). A colour-stop gradient's walls
+// follow its stops on whole layers (MixedFilamentManager::resolve_z_gradient).
+static bool region_walls_only_on_mixed_row(const PrintRegionConfig &config, const MixedFilamentManager &mixed_mgr, size_t num_physical)
+{
+    const int wall = config.wall_filament.value;
+    if (wall <= 0 || config.solid_infill_filament.value == wall)
+        return false;
+    const MixedFilament *mf = mixed_mgr.mixed_filament_from_id(unsigned(wall), num_physical);
+    return mf != nullptr && mixed_row_is_wall_feature_filament(*mf);
+}
+
 static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by_mixed_wall(const PrintObject &print_object)
 {
     std::vector<std::vector<ExPolygons>> segmentation;
@@ -2927,6 +2942,8 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
                 continue;
             if (filament_id >= segmentation[layer_id].size())
                 continue;
+            if (region_walls_only_on_mixed_row(layerm->region().config(), mixed_mgr, num_physical))
+                continue;
 
             ExPolygons state_masks = to_expolygons(layerm->slices.surfaces);
             if (state_masks.empty())
@@ -2957,6 +2974,33 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
                             << " physical_filaments=" << num_physical
                             << " total_filaments=" << num_total;
     return segmentation;
+}
+
+// True when a region of this object prints with a multi-colour (colour stops) gradient row. On a part such a
+// row prints through the Local-Z Ratio plan (the whole-layer pick of a walls-only region is not used there), so the
+// object gets the whole-object plan even with dithering_local_z_whole_objects off. Two-colour gradient rows are
+// left to the routing of #1371: whole-layer picks (MixedFilamentManager::resolve_z_gradient) with the mixed colour
+// sublayer off, ramped Ratio passes (whole_object_local_z_segmentation_for_ratio_gradients) with it on.
+static bool object_has_whole_object_gradient_row(const PrintObject &print_object)
+{
+    const Print *print = print_object.print();
+    const PrintObjectRegions *regions = print_object.shared_regions();
+    if (print == nullptr || regions == nullptr)
+        return false;
+    const size_t num_physical = print->config().filament_colour.size();
+    const MixedFilamentManager &mixed_mgr = print->mixed_filament_manager();
+    for (const std::unique_ptr<PrintRegion> &region : regions->all_regions) {
+        if (!region)
+            continue;
+        const unsigned int filament_id = unsigned(std::max(0, region->config().wall_filament.value));
+        const MixedFilament *mf = mixed_mgr.mixed_filament_from_id(filament_id, num_physical);
+        // A region with only its walls on the row ("Filament for Features") is not planned: its walls follow the
+        // stops on whole layers (MixedFilamentManager::resolve_z_gradient).
+        if (mf != nullptr && mf->gradient_enabled && mf->has_gradient_stops() &&
+            !region_walls_only_on_mixed_row(region->config(), mixed_mgr, num_physical))
+            return true;
+    }
+    return false;
 }
 
 static std::vector<std::vector<ExPolygons>> local_z_planner_segmentation_with_whole_object_mixed_wall(
@@ -3469,6 +3513,46 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
         }
     }
     
+    // Per-part gradient (MixedFilament::gradient_per_part): the gradient restarts inside each model part,
+    // running from the first to the last layer where this row is active within that part's Z extent.
+    // The Local-Z plan holds one A/B split per layer for the whole object, so where parts overlap in Z
+    // the part with the shortest run (the most specific one) decides that layer.
+    struct GradientPartRun { int first; int last; };
+    std::vector<std::vector<GradientPartRun>> per_row_part_runs(mixed_rows.size());
+    {
+        std::vector<std::pair<float, float>> part_z_extents; // slice-Z range of each model part
+        if (const PrintObjectRegions *regions = print_object.shared_regions()) {
+            std::vector<const PrintObjectRegions::BoundingBox *> seen;
+            for (const PrintObjectRegions::LayerRangeRegions &range : regions->layer_ranges)
+                for (const PrintObjectRegions::VolumeRegion &vr : range.volume_regions) {
+                    if (vr.model_volume == nullptr || !vr.model_volume->is_model_part() || vr.bbox == nullptr)
+                        continue;
+                    if (std::find(seen.begin(), seen.end(), vr.bbox) != seen.end())
+                        continue;
+                    seen.push_back(vr.bbox);
+                    part_z_extents.emplace_back(vr.bbox->min().z(), vr.bbox->max().z());
+                }
+        }
+        for (size_t row_idx = 0; row_idx < mixed_rows.size(); ++row_idx) {
+            const MixedFilament &mf = mixed_rows[row_idx];
+            if (!mf.gradient_enabled || !mf.gradient_per_part || mf.component_a == mf.component_b) continue;
+            const std::vector<int> &active = per_row_gradient_layers[row_idx]; // raw, before gap filling
+            if (active.empty()) continue;
+            for (const auto &[z_lo, z_hi] : part_z_extents) {
+                int first = -1, last = -1;
+                for (int li : active) {
+                    if (li < 0 || size_t(li) >= print_object.layer_count()) continue;
+                    const double z = print_object.get_layer(li)->slice_z;
+                    if (z < double(z_lo) - EPSILON || z > double(z_hi) + EPSILON) continue;
+                    if (first < 0 || li < first) first = li;
+                    if (li > last) last = li;
+                }
+                if (first >= 0)
+                    per_row_part_runs[row_idx].push_back({ first, last });
+            }
+        }
+    }
+
     for (size_t row_idx = 0; row_idx < mixed_rows.size(); ++row_idx) {
         const MixedFilament &mf = mixed_rows[row_idx];
         if (!mf.gradient_enabled || mf.component_a == mf.component_b) continue;
@@ -3478,25 +3562,45 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
         layers = fill_continuous_layer_range(layers);
     }
 
-    auto effective_gradient_heights_for_row = [&](size_t row_idx, size_t layer_id, double base_height,
-                                                  double &h_a_out, double &h_b_out) -> bool {
-        if (row_idx >= mixed_rows.size() || base_height <= EPSILON) return false;
+    // Normalized height t in [0, 1] of this layer inside a gradient row's run (or the part's run with per-part);
+    // false when the row has no gradient here. The Ratio method takes t and reads the shares from the row's curve
+    // or colour stops unclamped, so a pure 0 % / 100 % section prints one colour.
+    auto gradient_t_for_row = [&](size_t row_idx, size_t layer_id, double &t_out) -> bool {
+        if (row_idx >= mixed_rows.size()) return false;
         const MixedFilament &mf = mixed_rows[row_idx];
         if (!mf.gradient_enabled || mf.component_a == mf.component_b) return false;
         const auto &layers = per_row_gradient_layers[row_idx];
         if (layers.empty()) return false;
         const int li    = int(layer_id);
-        const int first = layers.front();
-        const int last  = layers.back();
+        int       first = layers.front();
+        int       last  = layers.back();
         if (li < first || li > last) return false;
+        if (mf.gradient_per_part) {
+            // Restart inside the part that owns this layer (shortest run containing it).
+            int best_len = std::numeric_limits<int>::max();
+            for (const GradientPartRun &run : per_row_part_runs[row_idx]) {
+                if (li < run.first || li > run.last) continue;
+                if (run.last - run.first < best_len) {
+                    best_len = run.last - run.first;
+                    first    = run.first;
+                    last     = run.last;
+                }
+            }
+        }
         const int idx = li - first;  // Index within the gradient run (0-based)
         const int N = last - first + 1;  // Total number of layers in the run
-        const double t = (N > 0) ? (2.0 * double(idx) + 1.0) / (2.0 * double(N)) : 0.5;
-        
-        // Linear interpolation: r1 = start + (end - start) * t
-        // gradient_start and gradient_end define the range for component A
-        // For gradient A→B: start=0.9, end=0.1 means A goes from 90% to 10%
-        double r_a = double(mf.gradient_start) + (double(mf.gradient_end) - double(mf.gradient_start)) * t;
+        t_out = (N > 0) ? (2.0 * double(idx) + 1.0) / (2.0 * double(N)) : 0.5;
+        return true;
+    };
+
+    // Pass heights for the A/B split methods, which need both passes present (1..99 %).
+    auto effective_gradient_heights_for_row = [&](size_t row_idx, size_t layer_id, double base_height,
+                                                  double &h_a_out, double &h_b_out) -> bool {
+        double t = 0.;
+        if (base_height <= EPSILON || !gradient_t_for_row(row_idx, layer_id, t)) return false;
+        // Share of component A at this height: the custom curve when set, otherwise linear
+        // gradient_start -> gradient_end (for A->B: start=0.8, end=0.2).
+        double r_a = double(mixed_rows[row_idx].gradient_ratio_a_at(float(t)));
         r_a = std::max(0.01, std::min(0.99, r_a));
         h_a_out = r_a * base_height;
         h_b_out = (1.0 - r_a) * base_height;
@@ -3710,7 +3814,7 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
         // isolated per-row path below, even alone on the layer.
         std::vector<std::vector<MixedRatioPass>> ratio_row_passes(mixed_rows.size());
         std::vector<uint8_t>                     ratio_row_ascending(mixed_rows.size(), uint8_t(0));
-        std::vector<double>                      ratio_row_gradient_a(mixed_rows.size(), -1.);
+        std::vector<double>                      ratio_row_gradient_t(mixed_rows.size(), -1.);
         bool layer_has_ratio_row = false;
         for (size_t row_idx = 0; row_idx < row_active_this_layer.size(); ++row_idx)
             if (row_active_this_layer[row_idx] != 0 && row_is_ratio(row_idx) && !row_state_masks[row_idx].empty())
@@ -3725,14 +3829,10 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
                     if (row_state_masks[row_idx].empty())
                         continue;
                     const MixedFilament &mf = mixed_rows[row_idx];
-                    double grad_h_a = 0.;
-                    double grad_h_b = 0.;
-                    const double gradient_ratio_a =
-                        effective_gradient_heights_for_row(row_idx, layer_id, interval.base_height, grad_h_a, grad_h_b) &&
-                                interval.base_height > EPSILON
-                            ? grad_h_a / interval.base_height
-                            : -1.;
-                    std::vector<MixedRatioComponent> components = mixed_ratio_components(mf, num_physical, gradient_ratio_a);
+                    double gradient_t = -1.;
+                    if (!gradient_t_for_row(row_idx, layer_id, gradient_t))
+                        gradient_t = -1.;
+                    std::vector<MixedRatioComponent> components = mixed_ratio_components(mf, num_physical, gradient_t);
                     for (MixedRatioComponent &c : components)
                         c.min_height = ratio_component_floor(c.extruder);
                     // D4: Bambu Studio's ascending order on request, and always where this region is a top surface,
@@ -3746,7 +3846,7 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
                         top_surface = std::abs(area(exposed)) > scale_(1.) * scale_(1.);
                     }
                     ratio_row_ascending[row_idx]  = mf.sublayer_bs_order || top_surface;
-                    ratio_row_gradient_a[row_idx] = gradient_ratio_a;
+                    ratio_row_gradient_t[row_idx] = gradient_t;
                     ratio_row_passes[row_idx] = plan_mixed_ratio_layer(components, interval.base_height,
                                                                        ratio_row_ascending[row_idx], row_ratio_state[row_idx]);
                     if (!ratio_row_passes[row_idx].empty()) {
@@ -3988,7 +4088,7 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
                             plan.ratio_pass       = true;
                             plan.ratio_last_pass  = last_pass;
                             plan.ratio_ascending  = ratio_row_ascending[row_idx] != 0;
-                            plan.ratio_gradient_a = ratio_row_gradient_a[row_idx];
+                            plan.ratio_gradient_t = ratio_row_gradient_t[row_idx];
                             plan.ratio_layer_height = interval.base_height;
                             plan.painted_masks_by_extruder.assign(num_physical, ExPolygons());
                             plan.fixed_painted_masks_by_extruder.assign(num_physical, ExPolygons());
@@ -4672,7 +4772,7 @@ MixedRatioMergeStats PrintObject::adapt_local_z_ratio_plan_to_merge_bands()
             masks = union_ex(masks);
             const LayerPatches &lp = row_patches[row].layers[layer_idx];
 
-            std::vector<MixedRatioComponent> components = mixed_ratio_components(rows[row], num_physical, tpl->ratio_gradient_a);
+            std::vector<MixedRatioComponent> components = mixed_ratio_components(rows[row], num_physical, tpl->ratio_gradient_t);
             for (MixedRatioComponent &c : components)
                 c.min_height = std::max<double>(adaptive_layer_height_range_for_filament(print_cfg, c.extruder).min_height, double(mixed_lower));
 
@@ -4722,7 +4822,7 @@ MixedRatioMergeStats PrintObject::adapt_local_z_ratio_plan_to_merge_bands()
                     plan.ratio_pass         = true;
                     plan.ratio_last_pass    = last_pass;
                     plan.ratio_ascending    = tpl->ratio_ascending;
-                    plan.ratio_gradient_a   = tpl->ratio_gradient_a;
+                    plan.ratio_gradient_t   = tpl->ratio_gradient_t;
                     plan.ratio_layer_height = band;
                     plan.painted_masks_by_extruder.assign(num_physical, ExPolygons());
                     plan.fixed_painted_masks_by_extruder.assign(num_physical, ExPolygons());
@@ -5883,6 +5983,8 @@ void PrintObject::slice_volumes()
     const bool   local_z_whole_objects_enabled =
         bool_from_full_config(print->full_print_config(), "dithering_local_z_whole_objects",
                               print->config().dithering_local_z_whole_objects.value);
+    // Set after slicing, once the regions exist (see object_has_whole_object_gradient_row).
+    bool         whole_object_gradient = false;
 
     // Clear old LayerRegions, allocate for new PrintRegions.
     for (Layer* layer : m_layers) {
@@ -5926,6 +6028,7 @@ void PrintObject::slice_volumes()
     }
 
     firstLayerObjSliceByVolume = objSliceByVolume;
+    whole_object_gradient = object_has_whole_object_gradient_row(*this);
 
     std::vector<std::vector<ExPolygons>> region_slices =
         slices_to_regions(print->config(), *this, this->model_object()->volumes, *m_shared_regions, slice_zs,
@@ -5997,7 +6100,7 @@ void PrintObject::slice_volumes()
         apply_mixed_surface_indentation(*this, mm_segmentation);
         apply_mixed_component_surface_offsets(*this, mm_segmentation);
         std::vector<std::vector<ExPolygons>> local_z_segmentation =
-            local_z_whole_objects_enabled
+            (local_z_whole_objects_enabled || whole_object_gradient)
                 ? local_z_planner_segmentation_with_whole_object_mixed_wall(*this, mm_segmentation)
                 : mm_segmentation;
         build_local_z_plan(*this, local_z_segmentation, [print]() { print->throw_if_canceled(); });
@@ -6006,7 +6109,7 @@ void PrintObject::slice_volumes()
 
     apply_mixed_region_surface_offsets(*this);
 
-    if (local_z_whole_objects_enabled && this->local_z_intervals().empty()) {
+    if ((local_z_whole_objects_enabled || whole_object_gradient) && this->local_z_intervals().empty()) {
         std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation =
             whole_object_local_z_segmentation_by_mixed_wall(*this);
         if (!whole_object_local_z_segmentation.empty())

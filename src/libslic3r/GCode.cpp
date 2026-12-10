@@ -1,4 +1,5 @@
 #include "BoundingBox.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "Config.hpp"
 #include "LifecycleFire.hpp"
 #include "GCode/WipePathHelpers.hpp"
@@ -574,7 +575,7 @@ static bool custom_gcode_changes_tool(const std::string& custom_gcode, const std
         const size_t number_pos = pos + tch_prefix.size();
         // only whitespace is allowed before the command
         while (--pos < custom_gcode.size() && custom_gcode[pos] != '\n') {
-            if (!std::isspace(custom_gcode[pos]))
+            if (!Slic3r::is_ascii_space(custom_gcode[pos]))
                 goto NEXT;
         }
         {
@@ -5562,7 +5563,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
             size_t e = b + 1;
             while (e < line.size() && std::isdigit(static_cast<unsigned char>(line[e])))
                 ++e;
-            if (e == b + 1 || (e < line.size() && !std::isspace(static_cast<unsigned char>(line[e])) && line[e] != ';'))
+            if (e == b + 1 || (e < line.size() && !Slic3r::is_ascii_space(static_cast<unsigned char>(line[e])) && line[e] != ';'))
                 continue;
             const int t = std::atoi(line.substr(b + 1, e - b - 1).c_str());
             if (t >= 0 && t < 255)

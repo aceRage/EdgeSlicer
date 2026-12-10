@@ -351,11 +351,23 @@ BakeJobResult run_bake_job(const BakeJob &job)
         }
         // The mesh changed under the record: its specks cannot be told from real paint any more.
         f->record().clear();
-    } else if (rec.valid() && rec.paint_hash != paint_hash(job.current) && !job.overwrite) {
-        r.status = BakeJobResult::Status::ForeignEdit;
-        return r;
     }
-    AirbrushBakeResult b = airbrush_bake(its, *f, job.current, job.params, job.ladder);
+    // Edits made with other tools since the last bake are kept (fix/airbrush-keep-touchups); only
+    // "Reset to spray" (overwrite) replaces them.
+    TriangleSelector::TriangleSplittingData before;
+    TouchUps                                touchups;
+    if (rec.valid() && !job.overwrite) {
+        bool ref = airbrush_previous_bake(*f, its.indices.size(), job.current, before);
+        if (!ref && job.committed)
+            ref = airbrush_touchup_reference(its, *job.committed, job.current, job.ladder, before);
+        if (!ref) {
+            // A legacy record whose edits cannot be told from the spray: ask first.
+            r.status = BakeJobResult::Status::ForeignEdit;
+            return r;
+        }
+        touchups = TouchUps{ &before, &job.current, job.new_strokes };
+    }
+    AirbrushBakeResult b = airbrush_bake(its, *f, job.current, job.params, job.ladder, touchups);
     if (!b.ok) {
         r.error = b.error;
         return r;
@@ -363,6 +375,10 @@ BakeJobResult run_bake_job(const BakeJob &job)
     f->record() = std::move(b.record);
     f->set_bake_params(job.params.to_string());
     f->set_anchor(its);
+    if (b.stats.triangles_touched_up > 0) {
+        TriangleSelector::TriangleSplittingData ref;
+        r.has_touchups = airbrush_previous_bake(*f, its.indices.size(), b.painting, ref) && airbrush_paintings_differ(ref, b.painting);
+    }
     r.field    = std::move(f);
     r.painting = std::move(b.painting);
     r.stats    = b.stats;

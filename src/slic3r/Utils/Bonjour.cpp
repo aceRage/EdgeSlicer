@@ -1,5 +1,6 @@
 #include "Bonjour.hpp"
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 
 #include <cstdint>
 #include <algorithm>
@@ -834,10 +835,10 @@ void ResolveSession::handle_receive(const error_code& error, size_t bytes)
 			// transform both strings to lower. Should we really do it?
 			std::string name_tolower = answer_name;
 			std::transform(name_tolower.begin(), name_tolower.end(), name_tolower.begin(),
-				[](unsigned char c) { return std::tolower(c); });
+				[](unsigned char c) { return Slic3r::ascii_tolower(c); });
 			std::string hostname_tolower = socket->get_hostname();
 			std::transform(hostname_tolower.begin(), hostname_tolower.end(), hostname_tolower.begin(),
-				[](unsigned char c) { return std::tolower(c); });
+				[](unsigned char c) { return Slic3r::ascii_tolower(c); });
 			if (name_tolower == hostname_tolower) {
 				BonjourReply reply(ip, 0, std::string(), answer_name, BonjourReply::TxtData());
 				replyfn(std::move(reply));

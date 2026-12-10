@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginSource.hpp"
+#include "libslic3r/AsciiCtype.hpp"
 #include "PluginStatus.hpp"
 
 #include "libslic3r/Semver.hpp"
@@ -116,8 +117,8 @@ namespace Slic3r::GUI
                 continue;
             }
 
-            const int lower_lhs = std::tolower(lc);
-            const int lower_rhs = std::tolower(rc);
+            const int lower_lhs = Slic3r::ascii_tolower(lc);
+            const int lower_rhs = Slic3r::ascii_tolower(rc);
             if (lower_lhs != lower_rhs)
                 return lower_lhs < lower_rhs ? -1 : 1;
 

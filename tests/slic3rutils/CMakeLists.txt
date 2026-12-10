@@ -67,6 +67,7 @@ add_executable(${_TEST_NAME}_tests
     hub_mosaic_tests.cpp
     hub_handover_tests.cpp
     hub_quit_tests.cpp
+    hub_pairing_tests.cpp
     web_load_retry_tests.cpp
     webview2_args_tests.cpp
     webview2_userdata_tests.cpp
@@ -82,6 +83,7 @@ add_executable(${_TEST_NAME}_tests
     account_providers_tests.cpp
     library_index_tests.cpp
     vendor_connector_tests.cpp
+    ascii_ctype_tests.cpp
     vault_provider_tests.cpp
     vendor_csv_split_tests.cpp
     step_mesh_tests.cpp
