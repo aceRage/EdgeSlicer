@@ -17,6 +17,7 @@
 // Not ported: project_export and every other export, project_info, undo and redo.
 
 #include "slic3r/GUI/Mcp/McpFileRules.hpp"
+#include "slic3r/GUI/Mcp/McpLocalFile.hpp"
 #include "slic3r/GUI/Mcp/McpPaths.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -41,10 +42,6 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 namespace Slic3r { namespace GUI { namespace Mcp {
 
 using nlohmann::json;
@@ -58,35 +55,21 @@ void refuse_file(const FileRefusal& refusal)
         fail(refusal.code, refusal.message);
 }
 
-// True when the drive `path` is on is another machine's (a mapped network drive). Windows only.
-bool on_remote_drive(const fs::path& path)
-{
-#ifdef _WIN32
-    const std::wstring root = path.root_path().wstring();
-    if (root.empty())
-        return true;
-    const UINT type = ::GetDriveTypeW(root.c_str());
-    return type == DRIVE_REMOTE || type == DRIVE_NO_ROOT_DIR || type == DRIVE_UNKNOWN;
-#else
-    (void) path;
-    return false;
-#endif
-}
-
 // The caller's path as an existing local file: checked as text, then resolved (links followed) and checked again,
-// so a link or a mapped drive that leads to another machine is refused too. Any thread.
+// so a link, a mapped drive or a mounted share that leads to another machine is refused too. Any thread.
 fs::path local_file_to_read(const std::string& given, FileUse use)
 {
     refuse_file(check_read_path(given, use));
-    const fs::path asked = path_from_utf8(given);
-    if (on_remote_drive(asked))
-        fail("network_path", "That drive is on another machine: copy the file to a local folder first");
+    const fs::path    asked = path_from_utf8(given);
+    const RemoteProbe probe = system_remote_probe();
+    if (probe.by_name(asked))
+        fail("network_path", "That drive or folder is on another machine: copy the file to a local folder first");
     boost::system::error_code ec;
     const fs::path resolved = fs::canonical(asked, ec);
     if (ec)
         fail("no_such_file", "No such file: " + given);
     refuse_file(check_read_path(path_to_utf8(resolved), use));
-    if (on_remote_drive(resolved))
+    if (probe.by_name(resolved) || probe.by_file(resolved))
         fail("network_path", "That path leads to another machine: copy the file to a local folder first");
     if (!fs::is_regular_file(resolved, ec) || ec)
         fail("no_such_file", "Not a file: " + given);
