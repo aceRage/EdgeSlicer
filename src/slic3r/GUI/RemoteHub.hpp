@@ -85,6 +85,10 @@ Info new_link();                                        // replace the phone lin
                                                         // saved links, QR codes and home-screen
                                                         // icons made from the old one stop working
 bool post_state(const std::string& json); // full Stream-tab state; remembered for a hub started later
+// post_state with the hub's answer: {200, {ok, rev}}, {409, {error, code: "stale", rev}} when the
+// state names a revision the hub's list has moved on from, other statuses as they come; {0, ""}
+// when nothing was posted (no hub, or a --no-hub copy).
+std::pair<int, std::string> post_state_answer(const std::string& json);
 // Spike (opt-in "liveview_go2rtc"): make sure the hub's go2rtc has a stream for this Bambu camera
 // (see Testing::own_camera_stream) without touching the Stream tab's camera list. Returns the HTTP
 // status and the hub's JSON answer ({"name","mode"} on 200, {"error"} otherwise).
@@ -705,6 +709,20 @@ struct DeriveRateLimit
     long long take(long long now_ms, size_t per_minute);
 };
 
+// ---- the Stream tab's list revision (GET / POST /hub/state) ----
+// GET /hub/state: the saved state with "rev" added ({"rev": n} when nothing is saved yet); a state
+// that is not a JSON object is answered as it is.
+std::string state_with_rev(const std::string& state, long long rev);
+// POST /hub/state: a body with "rev" is taken only when it is the current revision (`state` is then
+// the body without "rev"); one without (an older page) or one that is not a JSON object is taken as
+// it is. ok false: stale, nothing changes.
+struct StatePost
+{
+    bool        ok { true };
+    std::string state;
+};
+StatePost state_post(const std::string& body, long long current_rev);
+
 // ---- derived cameras, PR 3: "Keep in Stream tab", and the Stream tab's "+ Discovered" ----
 // A derived camera as the Stream-tab host the "+ Add" dialog would have made for the same printer
 // (applyDialog's fields: id, ip, alias, kind, code, user, pass, profile, name), plus what the page's
@@ -718,11 +736,12 @@ std::string stream_tab_host_json(const DerivedCamera& c, const std::string& new_
 // Put `c` on the Stream tab: `stream_tab_state` with stream_tab_host_json(c, new_id) appended to
 // hosts[] and its id to active[], as "+ Add" does. A Stream-tab camera that already covers the
 // printer (camera_for_printer on the camera's address) wins: ok, `camera` is its id, `added` false.
-// A camera with no Stream-tab kind: 409 cannot_keep. Pure.
+// A camera with no Stream-tab kind: 409 cannot_keep. A saved state that is not a JSON object: 409
+// state_unreadable (never rebuilt from nothing, which would drop its cameras). Pure.
 struct KeepResult
 {
     int         status { 200 };
-    std::string code;    // "" when ok; else cannot_keep
+    std::string code;    // "" when ok; else cannot_keep | state_unreadable
     std::string message; // one plain sentence when refused
     std::string camera;  // ok: the Stream-tab camera's id (the new one, or the one already there)
     bool        added { false };

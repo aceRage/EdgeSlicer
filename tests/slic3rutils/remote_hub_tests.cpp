@@ -2705,3 +2705,45 @@ TEST_CASE("derived cameras: kind names", "[RemoteHub][derived-camera]")
     CHECK(derived_kind_label("bambu", "rtsp") == "Bambu RTSP");
     CHECK(derived_kind_label("bambu", "") == "Bambu");
 }
+
+TEST_CASE("derived cameras: a Stream-tab list that is not a JSON object is never rebuilt by a keep", "[RemoteHub][derived-camera]")
+{
+    const DeriveResult u1 = derive_camera("sm:U1-0042", DC_U1_ROW, "", DC_T0);
+    REQUIRE(u1.code.empty());
+    for (const char* bad : { "[1,2]", "not json", "\"text\"", "42" }) {
+        const KeepResult k = keep_in_stream_tab(bad, u1.cam, "ckept1");
+        CHECK(k.status == 409);
+        CHECK(k.code == "state_unreadable");
+        CHECK_FALSE(k.added);
+        CHECK(k.state.empty());
+    }
+    // Nothing saved yet is still an empty list to add to.
+    const KeepResult fresh = keep_in_stream_tab("", u1.cam, "ckept1");
+    CHECK(fresh.status == 200);
+    CHECK(fresh.added);
+}
+
+TEST_CASE("Stream tab list revision: GET adds it, a stale POST is refused", "[RemoteHub][derived-camera]")
+{
+    using nlohmann::json;
+    CHECK(json::parse(state_with_rev("", 7)) == json{ { "rev", 7 } });
+    const json got = json::parse(state_with_rev(R"({"hosts":[{"id":"a"}],"active":["a"]})", 12));
+    CHECK(got["rev"] == 12);
+    CHECK(got["hosts"].size() == 1);
+    CHECK(state_with_rev("[1]", 3) == "[1]");
+
+    // The current revision: taken, without "rev" in what is kept.
+    const StatePost cur = state_post(R"({"hosts":[],"active":[],"rev":12})", 12);
+    CHECK(cur.ok);
+    CHECK_FALSE(json::parse(cur.state).contains("rev"));
+    // Another revision (a window that read the list before a keep or another window's save): refused.
+    const StatePost stale = state_post(R"({"hosts":[],"active":[],"rev":11})", 12);
+    CHECK_FALSE(stale.ok);
+    CHECK(stale.state.empty());
+    CHECK_FALSE(state_post(R"({"hosts":[],"rev":"12"})", 12).ok);
+    // An older page sends no revision: taken as it is.
+    const std::string old_page = R"({"hosts":[],"active":[]})";
+    const StatePost old = state_post(old_page, 12);
+    CHECK(old.ok);
+    CHECK(old.state == old_page);
+}

@@ -38,8 +38,10 @@ StreamPanel::StreamPanel(wxWindow* parent)
         path += "?seed=" + wxURI(wxString::FromUTF8(seed)).BuildURI().ToStdString(wxConvUTF8);
     // Agent GUI checks (tools/mcp, gui-self-check) can picture a web page but not click in it: with
     // this set the page opens its "+ Discovered" dialog by itself. Nothing is added without a click.
-    if (const char* v = std::getenv("EDGESLICER_TEST_OPEN_DISCOVERED"); v != nullptr && std::string(v) == "1")
+    if (const char* v = std::getenv("EDGESLICER_TEST_OPEN_DISCOVERED"); v != nullptr && std::string(v) == "1") {
+        BOOST_LOG_TRIVIAL(warning) << "EDGESLICER_TEST_OPEN_DISCOVERED is set: the Stream tab opens its \"+ Discovered\" dialog by itself (agent GUI checks only)";
         path += std::string(path.find('?') == std::string::npos ? "?" : "&") + "open=discovered";
+    }
     wxString url = wxString::FromUTF8(wxGetApp().page_url(path));
 
     m_browser = WebView::CreateWebView(this, url);
@@ -231,8 +233,33 @@ void StreamPanel::OnScriptMessage(wxWebViewEvent& evt)
     } else if (msg.StartsWith("stream_state:")) {
         // The page's full camera list (with credentials): the hub keeps it for the phone and
         // for streams that outlive this window. Remembered here if no hub runs yet.
-        const std::string state = msg.Mid(13).ToStdString(wxConvUTF8);
-        std::thread([state]() { RemoteHub::post_state(state); }).detach();
+        // The hub answers with the list's new revision, or 409 stale when another window saved (or
+        // a camera was kept from the hub page) since this page read the list: the page then reads
+        // the hub's list and re-applies its own change on top (window.__hubStale).
+        const std::string      state = msg.Mid(13).ToStdString(wxConvUTF8);
+        wxWeakRef<StreamPanel> weak(this);
+        std::thread([weak, state]() {
+            const auto  res = RemoteHub::post_state_answer(state);
+            std::string script;
+            try {
+                if (res.first == 200) {
+                    const nlohmann::json j = nlohmann::json::parse(res.second);
+                    if (j.contains("rev") && j["rev"].is_number_integer())
+                        script = "if (window.__hubSaved) window.__hubSaved(" + std::to_string(j["rev"].get<long long>()) + ");";
+                } else if (res.first == 409 && nlohmann::json::parse(res.second).value("code", std::string()) == "stale") {
+                    const std::string now = RemoteHub::saved_state();
+                    if (!now.empty())
+                        script = "if (window.__hubStale) window.__hubStale(" + nlohmann::json::parse(now).dump() + ");";
+                }
+            } catch (...) {}
+            if (script.empty())
+                return;
+            wxGetApp().CallAfter([weak, script]() {
+                if (weak == nullptr || weak->m_browser == nullptr)
+                    return;
+                WebView::RunScript(weak->m_browser, wxString::FromUTF8(script));
+            });
+        }).detach();
     } else if (msg == "remote_on" || msg == "remote_off" || msg == "remote_info" || msg == "remote_newlink") {
         // The toggle is remembered, and so is the link: the same one comes back after off/on and
         // after a restart, because it is in QR codes people scanned and icons they installed.

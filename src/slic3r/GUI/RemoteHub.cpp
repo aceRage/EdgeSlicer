@@ -226,7 +226,14 @@ static std::string read_file(const std::string& path)
 
 static bool write_file(const std::string& path, const std::string& data)
 {
-    const std::string tmp = path + ".tmp";
+    // A name of its own per write: two writers of one file never share (and truncate) a temp file.
+    static std::atomic<unsigned> s_seq { 0 };
+#ifdef _WIN32
+    const unsigned long pid = (unsigned long) ::GetCurrentProcessId();
+#else
+    const unsigned long pid = (unsigned long) ::getpid();
+#endif
+    const std::string tmp = path + ".tmp." + std::to_string(pid) + "." + std::to_string(++s_seq);
     {
         boost::nowide::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;
@@ -3983,6 +3990,36 @@ long long Testing::DeriveRateLimit::take(long long now_ms, size_t per_minute)
     return 0;
 }
 
+// ---- the Stream tab's list revision ----
+std::string Testing::state_with_rev(const std::string& state, long long rev)
+{
+    json j = json::object();
+    if (!state.empty()) {
+        try { j = json::parse(state); } catch (...) { return state; }
+        if (!j.is_object()) return state;
+    }
+    j["rev"] = rev;
+    return j.dump();
+}
+
+Testing::StatePost Testing::state_post(const std::string& body, long long current_rev)
+{
+    StatePost out;
+    out.state = body;
+    json j;
+    try { j = json::parse(body); } catch (...) { return out; }
+    if (!j.is_object() || !j.contains("rev")) return out;
+    const json& r = j["rev"];
+    if (!r.is_number_integer() || r.get<long long>() != current_rev) {
+        out.ok = false;
+        out.state.clear();
+        return out;
+    }
+    j.erase("rev");
+    out.state = j.dump();
+    return out;
+}
+
 // ---- derived cameras, PR 3 ----
 std::string Testing::derived_kind_label(const std::string& kind, const std::string& proto)
 {
@@ -4044,7 +4081,19 @@ std::string Testing::stream_tab_host_json(const DerivedCamera& c, const std::str
 Testing::KeepResult Testing::keep_in_stream_tab(const std::string& stream_tab_state, const DerivedCamera& c, const std::string& new_id)
 {
     KeepResult res;
-    json       j = parse_state_or_empty(stream_tab_state);
+    // A saved list that is there but not a JSON object is never rebuilt from nothing: that would
+    // drop every camera on it.
+    if (!stream_tab_state.empty()) {
+        bool object = false;
+        try { object = json::parse(stream_tab_state).is_object(); } catch (...) {}
+        if (!object) {
+            res.status  = 409;
+            res.code    = "state_unreadable";
+            res.message = "The Stream tab's saved camera list could not be read, so the camera was not added. Open the Stream tab once and try again.";
+            return res;
+        }
+    }
+    json j = parse_state_or_empty(stream_tab_state);
     const std::string have = camera_for_printer(c.id, c.ip, stream_tab_candidates(j));
     if (!have.empty()) {
         res.camera = have;
@@ -4619,6 +4668,7 @@ private:
     bool        remove_derived(const std::string& id);
     json        discover_cameras_json();                                // GET /hub/cameras/discover
     json        keep_camera(const std::string& printer_id);              // one id of POST /hub/cameras/keep
+    void        save_streams_file();                                    // streams.json from m_state, one writer at a time
     // The TV wall's camera mosaic (see the section "Camera mosaic").
     std::string mosaic_request(const std::string& query, int& status); // GET /r/<token>/mosaic
     void        relay_mosaic(tcp::socket& client);                      // GET /relay/mosaic: go2rtc's edge_mosaic source
@@ -4659,6 +4709,11 @@ private:
     // past the instance cap while the first process is still starting.
     std::vector<std::pair<long, long long>> m_recent_spawns;
     std::string                    m_state; // full Stream-tab state JSON (with credentials)
+    // The Stream-tab list's revision: GET /hub/state hands it out, a POST /hub/state naming another
+    // one is refused as stale (409), and every change (a save, a "Keep in Stream tab") moves it on.
+    // Starts at this run's start time, so a revision from an earlier hub run never matches.
+    long long                      m_state_rev { 0 };
+    std::mutex                     m_streams_file_mutex; // one writer of streams.json at a time (save_streams_file)
     std::string                    m_secret;      // per run; in hub.json and the hub page, required as X-Hub-Secret on /hub/*
     // This data dir's durable relay identity (design_hosted_relay.md section 2): an Ed25519 key
     // pair minted once and kept in settings.json, plus the hubid derived from the public half.
@@ -7208,14 +7263,24 @@ json HubServer::discover_cameras_json()
         tab_state = m_state;
         derived   = m_derived;
     }
-    bool        read_done = false, read_ok = false;
+    // Read once per list, tried twice as read_saved_access_code does (a read that lands while the
+    // slicer replaces the file is not a settings file).
+    bool        read_done = false;
     std::string conf;
     auto saved = [&](const std::string& serial) {
         if (!read_done) {
             read_done = true;
-            read_ok   = read_whole_file_shared((fs::path(data_dir()) / (SLIC3R_APP_KEY ".conf")).string(), conf);
+            const std::string path = (fs::path(data_dir()) / (SLIC3R_APP_KEY ".conf")).string();
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                if (attempt > 0) std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                std::string text;
+                if (read_whole_file_shared(path, text) && Testing::saved_access_code(text, serial).readable) {
+                    conf = std::move(text);
+                    break;
+                }
+            }
         }
-        return read_ok ? Testing::saved_access_code(conf, serial) : Testing::SavedAccessCode();
+        return Testing::saved_access_code(conf, serial); // readable false when both tries failed
     };
     json out = json::object();
     out["printers"] = json::parse(Testing::discoverable_cameras_json(rows, tab_state, derived, (long long) now_millis(), saved,
@@ -7277,9 +7342,17 @@ json HubServer::keep_camera(const std::string& printer_id)
             return res;
         }
         cam = d.cam;
+    } else if (cam.kind == "bambu") {
+        // A derived camera holds the code read when the app asked, maybe hours ago: the tile gets
+        // the one saved now (changed or removed in the slicer since), read the same way.
+        Testing::DeriveResult fresh;
+        fresh.cam        = cam;
+        fresh.needs_code = true;
+        Testing::apply_saved_code(fresh, read_saved_access_code(printer_id));
+        if (!fresh.code.empty()) return refuse(fresh.code, fresh.message);
+        cam = fresh.cam;
     }
     Testing::KeepResult k;
-    std::string         state;
     bool                dropped = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -7287,20 +7360,33 @@ json HubServer::keep_camera(const std::string& printer_id)
         if (k.status == 200) {
             if (k.added) {
                 m_state = k.state;
-                state   = m_state;
+                ++m_state_rev; // an open Stream tab's next save is refused as stale and re-applied
                 m_derive_failures.clear();
             }
             dropped = m_derived.erase(printer_id) > 0; // covered now: the Stream-tab camera plays it
         }
     }
     if (k.status != 200) return refuse(k.code, k.message);
-    if (k.added) write_file(streams_json_path(), state);
+    if (k.added) save_streams_file();
     if (k.added || dropped) register_streams();
     BOOST_LOG_TRIVIAL(info) << Testing::derived_camera_log(cam, k.added ? "kept in the Stream tab" : "already in the Stream tab");
     res["ok"]     = true;
     res["camera"] = k.camera;
     res["added"]  = k.added;
     return res;
+}
+
+// streams.json, one writer at a time, with the list as it is when this writer's turn comes - so
+// two saves racing (a Stream-tab save and a keep) can never leave the older list on disk.
+void HubServer::save_streams_file()
+{
+    std::lock_guard<std::mutex> file_lock(m_streams_file_mutex);
+    std::string                 state;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        state = m_state;
+    }
+    write_file(streams_json_path(), state);
 }
 
 // ---- Camera mosaic (the TV wall) --------------------------------------------------------------
@@ -8189,7 +8275,11 @@ void HubServer::handle_hub(tcp::socket& client, Request& r)
             for (const auto& v : j.value("ids", json::array()))
                 if (v.is_string() && !v.get<std::string>().empty() && v.get<std::string>().size() <= 200) ids.push_back(v.get<std::string>());
         } catch (...) { respond_json(client, 400, json_error("bad JSON")); return; }
-        if (ids.empty() || ids.size() > (size_t) MAX_CACHED_PRINTERS) { respond_json(client, 400, json_error("no printers named")); return; }
+        if (ids.size() > (size_t) MAX_CACHED_PRINTERS) {
+            respond_json(client, 400, json_error("Too many printers in one request (at most " + std::to_string(MAX_CACHED_PRINTERS) + ")."));
+            return;
+        }
+        if (ids.empty()) { respond_json(client, 400, json_error("no printers named")); return; }
         json results = json::array();
         bool any     = false;
         for (const std::string& id : ids) {
@@ -8202,23 +8292,39 @@ void HubServer::handle_hub(tcp::socket& client, Request& r)
         // on its own port (13618 or the next free one), so its localStorage is its own; the hub
         // is the one copy they all share.
         std::string state;
+        long long   rev = 0;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             state = m_state;
+            rev   = m_state_rev;
         }
-        respond_json(client, 200, state.empty() ? "{}" : state);
+        respond_json(client, 200, Testing::state_with_rev(state, rev));
     } else if (r.path == "/hub/state" && r.method == "POST") {
         if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
         std::string body;
         if (!read_small_body(client, r, body, 4 * 1024 * 1024)) { respond_json(client, 413, json_error("state too large")); return; }
+        // A save that names the revision it was made from is refused when the list has moved on
+        // since (another window saved, or a camera was kept from the hub page): the page reads the
+        // list again and re-applies its change. A save with no revision (an older page) is taken.
+        Testing::StatePost post;
+        long long          rev = 0;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_state = body;
-            m_derive_failures.clear(); // a Stream-tab camera added for a refused printer answers at once
+            post = Testing::state_post(body, m_state_rev);
+            if (post.ok) {
+                m_state = post.state;
+                ++m_state_rev;
+                m_derive_failures.clear(); // a Stream-tab camera added for a refused printer answers at once
+            }
+            rev = m_state_rev;
         }
-        write_file(streams_json_path(), body);
+        if (!post.ok) {
+            respond_json(client, 409, json{ { "error", "The camera list changed since this window read it." }, { "code", "stale" }, { "rev", rev } }.dump());
+            return;
+        }
+        save_streams_file();
         register_streams();
-        respond_json(client, 200, "{\"ok\":true}");
+        respond_json(client, 200, json{ { "ok", true }, { "rev", rev } }.dump());
     } else if (r.path == "/hub/event" && r.method == "POST") {
         // A slicer instance's watcher (RemoteEvents) handing over one printer event. Same shape as
         // /hub/state: loopback, the per-run secret, JSON. The hub assigns the id and the time.
@@ -9432,6 +9538,7 @@ bool HubServer::start()
     }
     m_secret = random_hex(16);
     m_state  = read_file(streams_json_path());
+    m_state_rev = (long long) now_millis();
     load_events(); // what the printers did before this hub was restarted, and where the ids got to
     load_printers(); // ... and what they were doing, so the app's first refresh is not blank
     // Web Push before the relay worker: RemoteNotify::deliver() asks it whether any phone is
@@ -10683,24 +10790,28 @@ std::string saved_state()
     return read_file(streams_json_path());
 }
 
-bool post_state(const std::string& state_json)
+bool post_state(const std::string& state_json) { return post_state_answer(state_json).first == 200; }
+
+std::pair<int, std::string> post_state_answer(const std::string& state_json)
 {
     {
         std::lock_guard<std::mutex> lock(s_state_mutex);
         s_last_state = state_json;
     }
-    if (s_no_hub) return false; // this copy's camera list never overwrites the hub owner's
+    if (s_no_hub) return { 0, std::string() }; // this copy's camera list never overwrites the hub owner's
     const HubFile hf = hub_file();
-    if (hf.admin_port == 0) return false;
-    bool ok = false;
+    if (hf.admin_port == 0) return { 0, std::string() };
+    int         status = 0;
+    std::string body;
     Http::post("http://127.0.0.1:" + std::to_string(hf.admin_port) + "/hub/state")
         .timeout_connect(1).timeout_max(5)
         .header("Content-Type", "application/json")
         .header("X-Hub-Secret", hf.secret)
         .set_post_body(state_json)
-        .on_complete([&ok](std::string, unsigned status) { ok = status == 200; })
+        .on_complete([&](std::string b, unsigned st) { status = (int) st; body = b; })
+        .on_error([&](std::string b, std::string, unsigned st) { status = (int) st; body = b; })
         .perform_sync();
-    return ok;
+    return { status, body };
 }
 
 std::pair<int, std::string> discover_cameras()
