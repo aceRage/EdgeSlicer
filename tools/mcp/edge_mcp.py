@@ -1842,7 +1842,10 @@ def command_ready(args):
             reply = client.call("app_wait", {"for": "ready", "timeout_s": left})
             if isinstance(reply, dict) and reply.get("satisfied"):
                 info = json.loads((Path(args.datadir) / "mcp" / "server.json").read_text(encoding="utf-8"))
-                _emit({"ready": True, "pid": info.get("pid"), "port": info.get("port")})
+                # A dialog can be open already (the offer to restore what a copy that was ended had not saved).
+                state = client.call("app_state")
+                dialogs = [d.get("title", "") for d in state.get("dialogs", [])] if isinstance(state, dict) else []
+                _emit({"ready": True, "pid": info.get("pid"), "port": info.get("port"), "dialogs": dialogs})
                 return EXIT_OK
             last = "the copy answers but has not finished starting"
         except (NoCopy, McpError, OSError, ValueError) as err:
@@ -1980,7 +1983,8 @@ def command_start(args):
         # The one line a caller waits for. No token: `call` reads it from server.json.
         log("READY " + json.dumps({"pid": copy.pid, "port": info.get("port"), "datadir": str(copy.datadir),
                                    "ready": bool(isinstance(ready, dict) and ready.get("satisfied")),
-                                   "tools": len(client.tools())}))
+                                   "tools": len(client.tools()),
+                                   "dialogs": [d.get("title", "") for d in client.call("app_state").get("dialogs", [])]}))
         while not copy.exited():
             time.sleep(0.5)
         log("the copy ended")

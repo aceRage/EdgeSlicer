@@ -178,7 +178,8 @@ class FakeCopy:
                         text = json.dumps({"width": 2, "height": 1})
                         blocks = [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(fake.PNG).decode("ascii")}]
                     else:
-                        text = json.dumps({"satisfied": True} if name == "app_wait" else {"tool": name, "arguments": arguments})
+                        text = json.dumps({"satisfied": True} if name == "app_wait" else
+                                          {"tool": name, "arguments": arguments, "dialogs": [{"id": 1, "title": "Restore"}]})
                     result = {"content": [{"type": "text", "text": text}] + blocks, "isError": error}
                 else:
                     result = {}
@@ -302,7 +303,7 @@ class SessionCalls(unittest.TestCase):
     def test_ready_waits_for_a_copy_and_gives_up_in_time(self):
         with FakeCopy() as fake:
             code, out = command(["ready", "--datadir", str(fake.datadir), "--timeout", "5"])
-            self.assertEqual((code, json.loads(out)), (0, {"ready": True, "pid": 1, "port": fake.port}))
+            self.assertEqual((code, json.loads(out)), (0, {"ready": True, "pid": 1, "port": fake.port, "dialogs": ["Restore"]}))
         with tempfile.TemporaryDirectory() as tmp:
             code, out = command(["ready", "--datadir", tmp, "--timeout", "1"])
             self.assertEqual((code, json.loads(out)["ready"]), (edge_mcp.EXIT_NO_COPY, False))
