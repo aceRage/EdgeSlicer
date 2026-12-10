@@ -32,6 +32,7 @@
 #include "slic3r/Utils/HubQuit.hpp"
 #include "slic3r/Utils/HubPairing.hpp"    // LAN discovery: the TXT record, pairing requests, known-phone reconnect
 #include "slic3r/Utils/HubAnnounce.hpp"   // LAN discovery: the OS mDNS registration
+#include "slic3r/Utils/HubMoonrakerThumb.hpp" // a printer's own job picture when the archive has none
 #include "slic3r/Utils/HubMosaic.hpp"     // the TV wall's camera mosaic (one H.264 stream per page)       // SIGTERM/SIGINT/SIGHUP -> the tray's Quit, and the shutdown safety net
 
 #include <boost/asio.hpp>
@@ -2561,6 +2562,27 @@ std::string Testing::thumbnail_version(const std::string& job, const std::string
     return std::string(buf, 12);
 }
 
+bool Testing::wants_own_thumbnail(const std::string& kind, const std::string& id, bool online, bool printing, bool stale,
+                                  const std::string& job)
+{
+    return kind == "snapmaker" && id.size() > 3 && id.compare(0, 3, "sm:") == 0 && online && printing && !stale && !job.empty();
+}
+
+Testing::RowThumbnail Testing::pick_row_thumbnail(const std::string& printer, const std::string& job,
+                                                  const std::string& archive_record_id, const std::function<bool()>& own_ready)
+{
+    RowThumbnail out;
+    if (!archive_record_id.empty()) {
+        out.version = thumbnail_version(job, archive_record_id);
+        return out;
+    }
+    if (!job.empty() && own_ready && own_ready()) {
+        out.version = thumbnail_version(job, "printer:" + printer);
+        out.own     = true;
+    }
+    return out;
+}
+
 Testing::MergedPrinterRow Testing::merge_printer_row(const std::string& cached_row_json, long cached_instance, bool cached_fresh,
                                                      const std::string& incoming_row_json, long incoming_instance)
 {
@@ -3719,6 +3741,10 @@ public:
     std::map<std::string, std::string> printer_thumbnail_paths(const std::map<std::string, std::string>& jobs);
     std::string printer_thumbnail_path(const std::string& printer_id); // one printer, same rules
     std::string printer_thumbnail(const std::string& printer_id);      // ... and its bytes
+    // No archive record for the running job: the picture the printer itself keeps with the file,
+    // for a Moonraker printer the hub can reach (a Snapmaker U1's LAN card). Never waits on the
+    // printer: "" until the one background fetch for this job has landed (HubMoonrakerThumb::Cache).
+    std::string printer_own_thumbnail(const json& row);
     // This hub's identity: a uuid minted once, when this data dir's hub settings are created, and
     // never again. A client that sees it change knows the event ids restarted - which it otherwise
     // has to infer from an id going backwards (the app's follow-up 6).
@@ -3914,6 +3940,10 @@ private:
     std::string                    m_archive_cache_sig;
     long long                      m_archive_cache_at { 0 };
     std::mutex                     m_archive_mutex; // the cache only; never held with m_mutex
+    // The printers' own job pictures (printer_own_thumbnail): in memory, size-capped, one fetch per
+    // job with a backoff. Its fetches run on detached threads that share its state, not `this`.
+    std::unique_ptr<HubMoonrakerThumb::Cache> m_own_thumbs;
+    std::once_flag                            m_own_thumbs_once;
     std::string                    m_hub_instance; // this data dir's hub uuid (settings.json)
     // How many phone links this data dir has ever had, 1 for the first. It has to be its own
     // counter rather than the number of remembered old tokens, because that list is capped at
@@ -4963,7 +4993,61 @@ std::string HubServer::printer_thumbnail_path(const std::string& printer_id)
 std::string HubServer::printer_thumbnail(const std::string& printer_id)
 {
     const std::string path = printer_thumbnail_path(printer_id);
-    return path.empty() ? std::string() : read_file(path);
+    if (!path.empty()) return read_file(path);
+    // No archive record of the job: the printer's own picture, when one has been fetched.
+    json row;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto it = m_printers.find(printer_id);
+        if (it == m_printers.end()) return "";
+        row = it->second.row;
+    }
+    return printer_own_thumbnail(row);
+}
+
+// The printer's own picture of the job it is running, for a row with no archive record of it. The
+// LAN card's address (SnapmakerLan's device list, which is the hub's own file), else the row's: the
+// same plain HTTP the hub's U1 status probes use - those routes take no credential.
+std::string HubServer::printer_own_thumbnail(const json& row)
+{
+    if (!row.is_object()) return "";
+    const std::string id  = row.value("id", std::string());
+    const std::string job = row_job(row);
+    if (!Testing::wants_own_thumbnail(row.value("kind", std::string()), id, row.value("online", false), row.value("printing", false),
+                                      row.value("stale", false), job))
+        return "";
+    std::string          base;
+    SnapmakerLan::Device d;
+    if (SnapmakerLan::find(id.substr(3), d) && SnapmakerLan::is_lan_host(d.ip)) {
+        base = SnapmakerLan::base_url(d);
+    } else {
+        d.ip = row.value("ip", std::string());
+        if (row.contains("port") && row["port"].is_number_integer()) d.port = row["port"].get<int>();
+        if (SnapmakerLan::is_lan_host(d.ip)) base = SnapmakerLan::base_url(d);
+    }
+    if (base.empty()) return "";
+    std::call_once(m_own_thumbs_once, [this]() {
+        auto get = [](const std::string& url, size_t max_bytes, std::string& body) {
+            bool ok = false;
+            Http::get(url)
+                .tls_policy(Http::TlsPolicy::PrintHost) // a printer: self-signed certificates stay accepted
+                .timeout_connect(4)
+                .timeout_max(15)
+                .size_limit(max_bytes)
+                .on_complete([&](std::string b, unsigned status) {
+                    if (status >= 200 && status < 300) {
+                        body = std::move(b);
+                        ok   = true;
+                    }
+                })
+                .on_error([&](std::string, std::string, unsigned) { ok = false; })
+                .perform_sync();
+            return ok;
+        };
+        auto spawn = [](std::function<void()> fn) { std::thread(std::move(fn)).detach(); };
+        m_own_thumbs.reset(new HubMoonrakerThumb::Cache(get, spawn));
+    });
+    return m_own_thumbs->get(id, base, job, now_millis());
 }
 
 // This hub's identity, minted when this data dir's hub settings are created and never again.
@@ -5108,9 +5192,14 @@ json HubServer::summary_json()
         // it without a probe that would 404 most of the time.
         // `?job=` changes with the job and the picture behind it, so a client caching by URL fetches
         // the new job's picture (the route itself ignores the query). No picture: no field.
-        if (const auto th = thumbs.find(id); th != thumbs.end())
-            p["thumbnail"] = "/r/" + token + "/printers/" + percent_encode(id) + "/thumbnail.png?job=" +
-                             Testing::thumbnail_version(p["job"].get<std::string>(), fs::path(th->second).stem().string());
+        // The archive's record of the job wins; without one, a U1's own picture of the file, which
+        // is fetched in the background - the field appears on a later /summary once it is there.
+        const auto              th  = thumbs.find(id);
+        const std::string       rec = th == thumbs.end() ? std::string() : fs::path(th->second).stem().string();
+        const Testing::RowThumbnail pick = Testing::pick_row_thumbnail(id, p["job"].get<std::string>(), rec,
+                                                                       [&]() { return !printer_own_thumbnail(row).empty(); });
+        if (!pick.version.empty())
+            p["thumbnail"] = "/r/" + token + "/printers/" + percent_encode(id) + "/thumbnail.png?job=" + pick.version;
         out["printers"].push_back(p);
     }
     return out;
