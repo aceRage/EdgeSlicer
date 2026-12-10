@@ -81,6 +81,37 @@ TEST_CASE("resolve_executable searches PATH without a shell", "[TailscaleCli]")
     REQUIRE(resolve_executable("echo;true", "/bin:/usr/bin").empty());
 }
 
+TEST_CASE("the macOS Tailscale binary is told to be the CLI, and only there", "[TailscaleCli]")
+{
+    // Started from the hub (a GUI app) without it, the app's binary opens its GUI and the status
+    // query reads as "not running".
+    REQUIRE(cli_environment(Platform::MacOS) == std::vector<std::string>{ "TAILSCALE_BE_CLI=1" });
+    REQUIRE(cli_environment(Platform::Windows).empty());
+    REQUIRE(cli_environment(Platform::Linux).empty());
+}
+
+TEST_CASE("merged_environment replaces a variable of the same name and appends the rest", "[TailscaleCli]")
+{
+    const char* base[] = { "PATH=/usr/bin:/bin", "TAILSCALE_BE_CLI=0", "HOME=/Users/x", "ODD", nullptr };
+    const auto  env    = merged_environment(base, { "TAILSCALE_BE_CLI=1", "NEW=yes" });
+    REQUIRE(env == std::vector<std::string>{ "PATH=/usr/bin:/bin", "HOME=/Users/x", "ODD", "TAILSCALE_BE_CLI=1", "NEW=yes" });
+    REQUIRE(merged_environment(nullptr, { "A=1" }) == std::vector<std::string>{ "A=1" });
+}
+
+TEST_CASE("run_capture_posix sets extra_env in the child and keeps the rest of the environment", "[TailscaleCli]")
+{
+    std::string out;
+    int         code = -1;
+    REQUIRE(run_capture_posix({ "/usr/bin/env" }, out, code, 10000, 1024 * 1024, nullptr, nullptr, { "TAILSCALE_BE_CLI=1" }));
+    REQUIRE(code == 0);
+    REQUIRE(out.find("TAILSCALE_BE_CLI=1\n") != std::string::npos);
+    if (std::getenv("PATH") != nullptr)
+        REQUIRE(out.find("PATH=") != std::string::npos); // inherited, not replaced wholesale
+    // Without extra_env the child's environment is this process's own.
+    REQUIRE(run_capture_posix({ "/usr/bin/env" }, out, code, 10000));
+    REQUIRE((std::getenv("TAILSCALE_BE_CLI") != nullptr || out.find("TAILSCALE_BE_CLI=") == std::string::npos));
+}
+
 TEST_CASE("run_capture_posix captures stdout and the exit status", "[TailscaleCli]")
 {
     std::string out;

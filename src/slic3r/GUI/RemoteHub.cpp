@@ -1243,7 +1243,10 @@ static bool run_capture(const std::vector<std::string>& args, std::string& out, 
     ::CloseHandle(rd);
     return w == WAIT_OBJECT_0;
 #else
-    return TailscaleCli::run_capture_posix(args, out, exit_code, timeout_ms, 1024 * 1024, timed_out, stop_early);
+    // cli_environment(): without it the macOS Tailscale app's binary starts its GUI instead of
+    // answering as the CLI (see there). Only Tailscale reads it, so every helper run can carry it.
+    return TailscaleCli::run_capture_posix(args, out, exit_code, timeout_ms, 1024 * 1024, timed_out, stop_early,
+                                           TailscaleCli::cli_environment(TailscaleCli::current_platform()));
 #endif
 }
 
