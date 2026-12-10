@@ -31,11 +31,12 @@ background); the copy ends with it, whatever way it ends. Several copies can run
 folder.
 
     python edge_mcp.py start --exe <exe> --datadir <scratch> --out <folder> [--arg FILE]... [--seed-send-preset] [--port N]
+    python edge_mcp.py ready --datadir <scratch> [--timeout S]
     python edge_mcp.py call  --datadir <scratch> TOOL ['{"json": "arguments"}'] [--args-file F] [--file shot.png]
     python edge_mcp.py tools --datadir <scratch> [--brief]
     python edge_mcp.py stop  --datadir <scratch> [--discard]
 
-``call``, ``tools`` and ``stop`` exit with 0, with 1 when the tool refused (the refusal's code is printed) or the
+``ready`` waits for the copy that ``start`` is starting. ``call``, ``tools``, ``ready`` and ``stop`` exit with 0, with 1 when the tool refused (the refusal's code is printed) or the
 copy did not end, with 2 for a wrong command line and with 3 when no copy answers for the data folder.
 """
 
@@ -1822,8 +1823,34 @@ def _emit(value):
 
 
 def _refusal(err):
-    """What a refused call prints: the refusal's code first, then its text."""
-    return {"refused": True, "code": _code(err), "error": str(err)}
+    """What a refused call prints: the refusal's code first, then its text. A tool the copy does not have is a
+    protocol error without a code of the app's: it gets one here."""
+    code = _code(err)
+    if not code and "Unknown tool" in str(err):
+        code = "unknown_tool"
+    return {"refused": True, "code": code, "error": str(err)}
+
+
+def command_ready(args):
+    """Waits until the copy of the data folder answers and has finished starting. 0: ready. 3: not in time."""
+    deadline = time.monotonic() + args.timeout
+    last = "no copy yet"
+    while True:
+        try:
+            client = connect(args.datadir, 60)
+            left = max(1, min(50, int(deadline - time.monotonic())))
+            reply = client.call("app_wait", {"for": "ready", "timeout_s": left})
+            if isinstance(reply, dict) and reply.get("satisfied"):
+                info = json.loads((Path(args.datadir) / "mcp" / "server.json").read_text(encoding="utf-8"))
+                _emit({"ready": True, "pid": info.get("pid"), "port": info.get("port")})
+                return EXIT_OK
+            last = "the copy answers but has not finished starting"
+        except (NoCopy, McpError, OSError, ValueError) as err:
+            last = str(err)[:300]
+        if time.monotonic() >= deadline:
+            _emit({"ready": False, "code": "no_copy", "error": last})
+            return EXIT_NO_COPY
+        time.sleep(1)
 
 
 def command_call(args):
@@ -2004,6 +2031,10 @@ def main(argv=None):
     t = sub.add_parser("tools", help="the running copy's tools with their argument schemas (tools/list)")
     t.add_argument("--datadir", required=True)
     t.add_argument("--brief", action="store_true", help="one line per tool: name(argument: type, optional?: type)")
+    w = sub.add_parser("ready", help="wait until the copy `start` is starting answers and is ready. Exit 0 when it "
+                                     "is, 3 when it is not in --timeout seconds")
+    w.add_argument("--datadir", required=True)
+    w.add_argument("--timeout", type=float, default=180, help="seconds to wait")
     e = sub.add_parser("stop", help="ask a running copy to quit (app_quit). Exit 0 when it ended, 1 when it refused "
                                     "or did not end, 3 when there was no copy")
     e.add_argument("--datadir", required=True)
@@ -2042,6 +2073,8 @@ def main(argv=None):
         return command_tools(args)
     if args.command == "stop":
         return command_stop(args)
+    if args.command == "ready":
+        return command_ready(args)
     if args.command == "screenshot":
         client = McpClient.from_datadir(args.datadir)
         client.initialize()
