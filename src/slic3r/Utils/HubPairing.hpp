@@ -49,6 +49,11 @@ std::string txt_record_wire(const std::vector<std::pair<std::string, std::string
 // The DNS-SD instance label: the display name, control characters dropped, clipped to 63 bytes on
 // a UTF-8 boundary. Never empty ("EdgeSlicer hub").
 std::string instance_label(const std::string& name);
+// Whether the hub's announcement tick (re)starts the OS registration: it wants one (`wanted`: phone
+// access and LAN pairing on, a port and an address) and either it changed since the last start or
+// the last start failed. The retry matters on macOS: the registration is refused (NoAuth) until the
+// person allows Local Network access, and nothing else changes when they do.
+bool announce_due(bool wanted, bool changed, bool active);
 
 // ---- who may use the pairing routes ----
 

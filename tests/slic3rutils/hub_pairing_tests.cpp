@@ -701,3 +701,14 @@ TEST_CASE("the macOS app may announce the hub: its service type is in both Info.
         CHECK(plist.find(want, key) < end);
     }
 }
+
+TEST_CASE("a failed announcement is started again on the next tick", "[HubPairing]")
+{
+    // macOS refuses the registration until Local Network access is allowed; nothing else changes then.
+    CHECK(announce_due(true, false, false));       // same announcement, the last start failed: retry
+    CHECK(announce_due(true, true, true));         // changed: restart
+    CHECK(announce_due(true, true, false));
+    CHECK_FALSE(announce_due(true, false, true));  // unchanged and live: nothing to do
+    CHECK_FALSE(announce_due(false, true, false)); // not wanted: never started
+    CHECK_FALSE(announce_due(false, false, false));
+}

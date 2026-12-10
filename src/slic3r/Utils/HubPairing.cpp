@@ -79,6 +79,11 @@ std::string clip_utf8(const std::string& s, size_t max_bytes)
 
 // ------------------------------------------------------ announcement ----
 
+bool announce_due(bool wanted, bool changed, bool active)
+{
+    return wanted && (changed || !active);
+}
+
 std::string instance_label(const std::string& name)
 {
     std::string clean;
