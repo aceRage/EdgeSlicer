@@ -1232,7 +1232,9 @@ std::string plugin_selection_value(const DynamicPrintConfig &cfg, const std::str
 static bool is_remote_file_reference(const std::string &v)
 {
     const std::string t = trim(v);
-    return t.size() >= 2 && ((t[0] == '\\' && t[1] == '\\') || (t[0] == '/' && t[1] == '/') || t.find("://") != std::string::npos);
+    // Windows takes either slash, mixed too ("\/server/share"), as the start of a share's path.
+    const auto slash = [](char c) { return c == '\\' || c == '/'; };
+    return t.size() >= 2 && ((slash(t[0]) && slash(t[1])) || t.find("://") != std::string::npos);
 }
 
 std::vector<UntrustedSetting> find_untrusted_settings(const DynamicPrintConfig &cfg, const std::string &source, const TrustedValues &trusted)
