@@ -40,6 +40,7 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpLogTail.cpp
     Mcp/McpLogTail.hpp
     Mcp/McpOptions.hpp
+    Mcp/PollUntil.hpp
     Mcp/McpPaths.cpp
     Mcp/McpPaths.hpp
     Mcp/McpProtocol.cpp
