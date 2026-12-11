@@ -1658,10 +1658,11 @@ TEST_CASE("derived cameras: refusals", "[RemoteHub][derived-camera]")
         const DeriveResult r = derive_camera("sm:U1-0042", R"({"id":"sm:U1-0042","kind":"snapmaker","ip":"192.0.2.108"})", "", DC_T0);
         CHECK(r.code == "not_configured");
     }
-    SECTION("unsupported kind: a Moonraker print host") {
-        const DeriveResult r = derive_camera("ph:voron", R"({"id":"ph:voron","kind":"printhost","host_type":"octoprint","ip":"192.0.2.7","configured":true})", "", DC_T0);
+    SECTION("unsupported kind: a print host that is neither Moonraker nor FlashForge") {
+        const DeriveResult r = derive_camera("ph:prusa", R"({"id":"ph:prusa","kind":"printhost","host_type":"prusalink","ip":"192.0.2.7","configured":true})", "", DC_T0);
         CHECK(r.status == 409);
         CHECK(r.code == "no_camera");
+        CHECK_FALSE(r.needs_probe);
     }
     SECTION("unsupported kind: an Elegoo Centauri Carbon 2") {
         const DeriveResult r = derive_camera("ph:cc2",
@@ -2751,4 +2752,333 @@ TEST_CASE("Stream tab list revision: GET adds it, a stale POST is refused", "[Re
     CHECK_FALSE(json::parse(state_without_rev(R"({"hosts":[],"rev":12})")).contains("rev"));
     CHECK(state_without_rev(old_page) == old_page);
     CHECK(state_without_rev("not json") == "not json");
+}
+
+// ---- derived cameras, PR 4: Moonraker print hosts and FlashForge ------------------------------
+// Fixture addresses only: the printers on TEST-NET-1 (192.0.2.x), a second camera board on a
+// fixture 10.20.30.0/24 network the "PC" is on. Nothing here opens a connection.
+namespace {
+const std::vector<Ipv4Subnet> PH_LAN = { { "10.20.30.10", 24 } };
+std::string mr_row(const std::string& url, const std::string& host_type = "octoprint")
+{
+    nlohmann::json r;
+    r["id"]         = "ph:voron";
+    r["kind"]       = "printhost";
+    r["name"]       = "Voron 2.4";
+    r["host_type"]  = host_type;
+    r["url"]        = url;
+    r["ip"]         = "192.0.2.7";
+    r["configured"] = true;
+    return r.dump();
+}
+std::string ff_row()
+{
+    return R"({"id":"ph:ad5m","kind":"printhost","name":"AD5M","host_type":"flashforge","url":"192.0.2.31","ip":"192.0.2.31","configured":true})";
+}
+std::string webcams(const std::string& list) { return R"({"result":{"webcams":)" + list + "}}"; }
+CameraPlan mr_plan(const std::string& list, const std::string& web_base = "http://192.0.2.7")
+{
+    return moonraker_webcam_plan(webcams(list), web_base, "192.0.2.7", PH_LAN);
+}
+} // namespace
+
+TEST_CASE("derived cameras PR 4: a print host's probe target from its saved address", "[RemoteHub][derived-camera]")
+{
+    SECTION("Moonraker on its API port: the web UI origin drops 7125") {
+        const CameraProbeTarget t = camera_probe_target(mr_row("192.0.2.7:7125"));
+        CHECK(t.family == "moonraker");
+        CHECK(t.host == "192.0.2.7");
+        CHECK(t.api_base == "http://192.0.2.7:7125");
+        CHECK(t.web_base == "http://192.0.2.7");
+    }
+    SECTION("a full URL with another port and a path keeps both for the API, the port for the web UI") {
+        const CameraProbeTarget t = camera_probe_target(mr_row("https://192.0.2.7:8443/printer/", "moonraker"));
+        CHECK(t.family == "moonraker");
+        CHECK(t.api_base == "https://192.0.2.7:8443/printer");
+        CHECK(t.web_base == "https://192.0.2.7:8443");
+    }
+    SECTION("FlashForge: the LAN detail API on 8898") {
+        const CameraProbeTarget t = camera_probe_target(ff_row());
+        CHECK(t.family == "flashforge");
+        CHECK(t.api_base == "http://192.0.2.31:8898");
+        CHECK(t.host == "192.0.2.31");
+    }
+    SECTION("rows that are not probed") {
+        CHECK(camera_probe_target(R"({"id":"host","kind":"printhost","host_type":"octoprint","url":"192.0.2.7"})").family.empty());
+        CHECK(camera_probe_target(R"({"id":"ph:x","kind":"printhost","host_type":"prusalink","url":"192.0.2.7"})").family.empty());
+        CHECK(camera_probe_target("not json").family.empty());
+    }
+    SECTION("an address the hub cannot use leaves the host empty") {
+        CHECK(camera_probe_target(mr_row("user:pw@192.0.2.7")).host.empty());
+        CHECK(camera_probe_target(mr_row("192.0.2.7:99999")).host.empty());
+        CHECK(camera_probe_target(mr_row("ftp://192.0.2.7")).host.empty());
+        // No url: the row's bare ip is used; neither: no host.
+        CHECK(camera_probe_target(mr_row("")).host == "192.0.2.7");
+        CHECK(camera_probe_target(R"({"id":"ph:voron","kind":"printhost","host_type":"octoprint","configured":true})").host.empty());
+    }
+}
+
+TEST_CASE("derived cameras PR 4: a Moonraker or FlashForge row needs the printer asked", "[RemoteHub][derived-camera]")
+{
+    const DeriveResult r = derive_camera("ph:voron", mr_row("192.0.2.7"), "", DC_T0);
+    REQUIRE(r.code.empty());
+    CHECK(r.needs_probe);
+    CHECK(r.cam.kind == "moonraker");
+    CHECK(r.cam.ip == "192.0.2.7");
+    CHECK(r.probe.api_base == "http://192.0.2.7");
+
+    const DeriveResult f = derive_camera("ph:ad5m", ff_row(), "", DC_T0);
+    REQUIRE(f.code.empty());
+    CHECK(f.needs_probe);
+    CHECK(f.cam.kind == "flashforge");
+
+    // No usable address: refused before anything is asked.
+    const DeriveResult bad = derive_camera("ph:voron", mr_row("user:pw@192.0.2.7"), "", DC_T0);
+    CHECK(bad.code == "no_lan_address");
+    CHECK_FALSE(bad.needs_probe);
+
+    // A Stream-tab camera on the printer's address wins: nothing to ask.
+    const std::string tab = R"({"hosts":[{"id":"cam1","alias":"Voron","ip":"192.0.2.7","kind":"auto","rkind":"url","rurl":"http://192.0.2.7/webcam/?action=stream"}]})";
+    const DeriveResult covered = derive_camera("ph:voron", mr_row("192.0.2.7"), tab, DC_T0);
+    CHECK(covered.existing == "cam1");
+    CHECK_FALSE(covered.needs_probe);
+}
+
+TEST_CASE("derived cameras PR 4: Moonraker webcam list to a camera, per service", "[RemoteHub][derived-camera]")
+{
+    SECTION("mjpegstreamer, relative URL resolved against the web UI origin") {
+        const CameraPlan p = mr_plan(R"([{"name":"cam","enabled":true,"service":"mjpegstreamer","stream_url":"/webcam/?action=stream","snapshot_url":"/webcam/?action=snapshot"}])");
+        REQUIRE(p.ok);
+        CHECK(p.proto == "mjpeg");
+        CHECK(p.url == "http://192.0.2.7/webcam/?action=stream");
+        CHECK(p.host == "192.0.2.7");
+    }
+    SECTION("mjpegstreamer-adaptive, relative URL with no leading slash, web UI on its own port") {
+        const CameraPlan p = mr_plan(R"([{"service":"mjpegstreamer-adaptive","stream_url":"webcam2/?action=stream"}])", "http://192.0.2.7:81");
+        REQUIRE(p.ok);
+        CHECK(p.url == "http://192.0.2.7:81/webcam2/?action=stream");
+    }
+    SECTION("an absolute URL on the printer, and one on a second board on the PC's network") {
+        CHECK(mr_plan(R"([{"service":"mjpegstreamer","stream_url":"http://192.0.2.7:8080/?action=stream"}])").url == "http://192.0.2.7:8080/?action=stream");
+        const CameraPlan other = mr_plan(R"([{"service":"mjpegstreamer","stream_url":"http://10.20.30.44:8080/?action=stream"}])");
+        REQUIRE(other.ok);
+        CHECK(other.host == "10.20.30.44");
+    }
+    SECTION("a protocol-relative URL takes the web UI's scheme") {
+        CHECK(mr_plan(R"([{"service":"mjpegstreamer","stream_url":"//192.0.2.7/webcam/?action=stream"}])", "https://192.0.2.7").url ==
+              "https://192.0.2.7/webcam/?action=stream");
+    }
+    SECTION("webrtc-camerastreamer at /webcam/webrtc: the U1 relay path") {
+        const CameraPlan p = mr_plan(R"([{"service":"webrtc-camerastreamer","stream_url":"/webcam/webrtc/"}])");
+        REQUIRE(p.ok);
+        CHECK(p.proto == "webrtc");
+        CHECK(p.url == "http://192.0.2.7/webcam/webrtc");
+    }
+    SECTION("webrtc-camerastreamer elsewhere is not playable") {
+        CHECK_FALSE(mr_plan(R"([{"service":"webrtc-camerastreamer","stream_url":"/webcam2/webrtc"}])").ok);
+        CHECK_FALSE(mr_plan(R"([{"service":"webrtc-camerastreamer","stream_url":"/webcam/webrtc"}])", "https://192.0.2.7").ok);
+    }
+    SECTION("hlsstream, iframe and unknown services are not playable") {
+        for (const char* svc : { "hlsstream", "iframe", "jmuxer-stream", "webrtc-go2rtc", "" }) {
+            const CameraPlan p = mr_plan(std::string(R"([{"service":")") + svc + R"(","stream_url":"/webcam/"}])");
+            CHECK_FALSE(p.ok);
+            CHECK(p.code == "no_camera");
+        }
+    }
+    SECTION("a snapshot-only webcam is not playable") {
+        const CameraPlan p = mr_plan(R"([{"service":"mjpegstreamer","stream_url":"","snapshot_url":"/webcam/?action=snapshot"}])");
+        CHECK_FALSE(p.ok);
+        CHECK(p.code == "no_camera");
+    }
+    SECTION("disabled webcams are skipped; the first enabled playable one wins") {
+        const CameraPlan p = mr_plan(R"([{"name":"a","enabled":false,"service":"mjpegstreamer","stream_url":"/a/?action=stream"},)"
+                                     R"({"name":"b","service":"iframe","stream_url":"/b/"},)"
+                                     R"({"name":"c","enabled":true,"service":"mjpegstreamer","stream_url":"/c/?action=stream"},)"
+                                     R"({"name":"d","enabled":true,"service":"mjpegstreamer","stream_url":"/d/?action=stream"}])");
+        REQUIRE(p.ok);
+        CHECK(p.url == "http://192.0.2.7/c/?action=stream");
+    }
+    SECTION("a webcam flagged default wins over the list order") {
+        const CameraPlan p = mr_plan(R"([{"service":"mjpegstreamer","stream_url":"/c/?action=stream"},)"
+                                     R"({"service":"mjpegstreamer","stream_url":"/d/?action=stream","default":true}])");
+        CHECK(p.url == "http://192.0.2.7/d/?action=stream");
+    }
+    SECTION("all disabled, empty, garbage") {
+        const CameraPlan off = mr_plan(R"([{"enabled":false,"service":"mjpegstreamer","stream_url":"/a/"}])");
+        CHECK(off.code == "no_camera");
+        CHECK_FALSE(off.message.empty());
+        CHECK(mr_plan("[]").code == "no_camera");
+        CHECK(moonraker_webcam_plan("<html>nginx</html>", "http://192.0.2.7", "192.0.2.7", PH_LAN).code == "no_camera");
+        CHECK(moonraker_webcam_plan(R"({"result":{"webcams":"x"}})", "http://192.0.2.7", "192.0.2.7", PH_LAN).code == "no_camera");
+        CHECK(moonraker_webcam_plan("", "http://192.0.2.7", "192.0.2.7", PH_LAN).code == "no_camera");
+        CHECK(mr_plan(R"([1, "x", null])").code == "no_camera");
+    }
+    SECTION("URLs that could smuggle anything into go2rtc's config are refused") {
+        for (const char* bad : { "exec:ffmpeg -i x", "ffmpeg:http://192.0.2.7/x", "echo:cmd", "http://192.0.2.7/a b", "http://192.0.2.7/x#video=h264",
+                                 "http://192.0.2.7/x\"y", "http://192.0.2.7/x\\\\y", "rtsp://192.0.2.7/live", "file:///etc/passwd",
+                                 "http://192.0.2.7:0/x", "http://192.0.2.7:70000/x", "http:///x" }) {
+            nlohmann::json list = nlohmann::json::array({ { { "service", "mjpegstreamer" }, { "stream_url", bad } } });
+            CHECK_FALSE(mr_plan(list.dump()).ok);
+        }
+    }
+    SECTION("a camera on another host is refused: loopback (the PC itself), public, or not on the PC's networks") {
+        for (const char* other : { "http://127.0.0.1:8080/?action=stream", "http://localhost/?action=stream", "http://203.0.113.5/?action=stream",
+                                   "http://10.99.0.5/?action=stream" })
+            CHECK_FALSE(mr_plan(std::string(R"([{"service":"mjpegstreamer","stream_url":")") + other + R"("}])").ok);
+    }
+}
+
+TEST_CASE("derived cameras PR 4: FlashForge detail to a camera", "[RemoteHub][derived-camera]")
+{
+    SECTION("an RTSP camera (Creator 5)") {
+        const CameraPlan p = flashforge_camera_plan(R"({"code":0,"message":"Success","detail":{"cameraStreamUrl":"rtsp://192.0.2.31:554/live"}})", "192.0.2.31", PH_LAN);
+        REQUIRE(p.ok);
+        CHECK(p.proto == "rtsp");
+        CHECK(p.url == "rtsp://192.0.2.31:554/live");
+    }
+    SECTION("an MJPEG camera (Adventurer 5M)") {
+        const CameraPlan p = flashforge_camera_plan(R"({"code":0,"detail":{"cameraStreamUrl":"http://192.0.2.31:8080/?action=stream"}})", "192.0.2.31", PH_LAN);
+        REQUIRE(p.ok);
+        CHECK(p.proto == "mjpeg");
+    }
+    SECTION("the URL at the top level, as the Stream tab also reads it") {
+        CHECK(flashforge_camera_plan(R"({"cameraStreamUrl":"rtsps://192.0.2.31/live"})", "192.0.2.31", PH_LAN).proto == "rtsp");
+    }
+    SECTION("refusals") {
+        CHECK(flashforge_camera_plan(R"({"code":1,"message":"check code error"})", "192.0.2.31", PH_LAN).code == "no_camera");
+        CHECK(flashforge_camera_plan(R"({"code":0,"detail":{"cameraStreamUrl":""}})", "192.0.2.31", PH_LAN).code == "no_camera");
+        CHECK(flashforge_camera_plan(R"({"code":0,"detail":{}})", "192.0.2.31", PH_LAN).code == "no_camera");
+        CHECK(flashforge_camera_plan("garbage", "192.0.2.31", PH_LAN).code == "no_camera");
+        CHECK(flashforge_camera_plan(R"({"detail":{"cameraStreamUrl":"exec:calc"}})", "192.0.2.31", PH_LAN).code == "no_camera");
+        CHECK(flashforge_camera_plan(R"({"detail":{"cameraStreamUrl":"rtsp://203.0.113.9/live"}})", "192.0.2.31", PH_LAN).code == "no_camera");
+        CHECK(flashforge_camera_plan(R"({"detail":{"cameraStreamUrl":"rtsp://192.0.2.31/live#backchannel=1"}})", "192.0.2.31", PH_LAN).code == "no_camera");
+    }
+}
+
+TEST_CASE("derived cameras PR 4: the printer's answer becomes a camera that plays through the hub", "[RemoteHub][derived-camera]")
+{
+    SECTION("Moonraker MJPEG: a go2rtc stream d_<id>, re-encoded by ffmpeg, nothing hub-side reaches the phone") {
+        DeriveResult r = derive_camera("ph:voron", mr_row("192.0.2.7:7125"), "", DC_T0);
+        REQUIRE(r.needs_probe);
+        apply_camera_plan(r, mr_plan(R"([{"service":"mjpegstreamer","stream_url":"/webcam/?action=stream"}])"), true);
+        REQUIRE(r.code.empty());
+        CHECK_FALSE(r.needs_probe);
+        CHECK(r.cam.rkind == "go2rtc");
+        CHECK(r.cam.proto == "mjpeg");
+        CHECK(r.cam.probed_from == "http://192.0.2.7:7125");
+        CHECK(derived_stream_name(r.cam) == "d_ph_voron");
+
+        std::map<std::string, DerivedCamera> derived;
+        keep_derived(derived, r.cam, 64);
+        const nlohmann::json hosts = dc_hosts(state_with_derived("", derived));
+        REQUIRE(hosts.size() == 1);
+        CHECK(hosts[0].value("rsrc", std::string()) == "ffmpeg:http://192.0.2.7/webcam/?action=stream#video=h264");
+        CHECK(hosts[0].value("rname", std::string()) == "d_ph_voron");
+        const nlohmann::json p = nlohmann::json::parse(phone_host_json(hosts[0].dump(), { "low" }));
+        CHECK(p.value("rkind", std::string()) == "go2rtc");
+        CHECK(p.value("rname", std::string()) == "d_ph_voron");
+        CHECK(p.value("rcam", std::string()) == "moonraker");
+        CHECK(p.dump().find("192.0.2.7") == std::string::npos);
+
+        // The TV wall: a go2rtc cell over the loopback RTSP.
+        Slic3r::HubMosaic::Cell cell;
+        REQUIRE(mosaic_cell_for_host(hosts[0].dump(), 0, 8554, 10, cell));
+        CHECK(cell.url == "rtsp://127.0.0.1:8554/d_ph_voron");
+
+        // The hub page and the log: no address, no URL.
+        CHECK(derived_cameras_json(derived, DC_T0, 1000).find("192.0.2.7") == std::string::npos);
+        CHECK(derived_camera_log(r.cam, "derived").find("192.0.2.7") == std::string::npos);
+        CHECK(derived_kind_label(r.cam.kind, r.cam.proto) == "Moonraker MJPEG");
+    }
+    SECTION("MJPEG with no ffmpeg on the PC: refused, it could not play") {
+        DeriveResult r = derive_camera("ph:voron", mr_row("192.0.2.7"), "", DC_T0);
+        apply_camera_plan(r, mr_plan(R"([{"service":"mjpegstreamer","stream_url":"/webcam/?action=stream"}])"), false);
+        CHECK(r.status == 409);
+        CHECK(r.code == "no_camera");
+        CHECK(r.cam.src.empty());
+    }
+    SECTION("Moonraker camera-streamer: relayed like a U1") {
+        DeriveResult r = derive_camera("ph:voron", mr_row("192.0.2.7"), "", DC_T0);
+        apply_camera_plan(r, mr_plan(R"([{"service":"webrtc-camerastreamer","stream_url":"/webcam/webrtc"}])"), false);
+        REQUIRE(r.code.empty());
+        CHECK(r.cam.rkind == "url");
+        CHECK(derived_stream_name(r.cam) == "u1_ph_voron");
+        std::map<std::string, DerivedCamera> derived;
+        keep_derived(derived, r.cam, 64);
+        const nlohmann::json hosts = dc_hosts(state_with_derived("", derived));
+        REQUIRE(hosts.size() == 1);
+        CHECK(hosts[0].value("rurl", std::string()) == "http://192.0.2.7/webcam/webrtc");
+        const nlohmann::json p = nlohmann::json::parse(phone_host_json(hosts[0].dump(), {}));
+        CHECK(p.value("rname", std::string()) == "u1_ph_voron");
+        CHECK(p.value("relay", false));
+        CHECK(p.value("rurl", std::string()).empty());
+    }
+    SECTION("FlashForge RTSP: a go2rtc stream of the URL itself") {
+        DeriveResult r = derive_camera("ph:ad5m", ff_row(), "", DC_T0);
+        apply_camera_plan(r, flashforge_camera_plan(R"({"code":0,"detail":{"cameraStreamUrl":"rtsp://192.0.2.31:554/live"}})", "192.0.2.31", PH_LAN), false);
+        REQUIRE(r.code.empty());
+        std::map<std::string, DerivedCamera> derived;
+        keep_derived(derived, r.cam, 64);
+        const nlohmann::json hosts = dc_hosts(state_with_derived("", derived));
+        CHECK(hosts[0].value("rsrc", std::string()) == "rtsp://192.0.2.31:554/live");
+        CHECK(hosts[0].value("rname", std::string()) == "d_ph_ad5m");
+        CHECK(derived_kind_label(r.cam.kind, r.cam.proto) == "FlashForge RTSP");
+    }
+    SECTION("a refusal, and the printer not answering (never cached, so a playing camera stays)") {
+        DeriveResult r = derive_camera("ph:voron", mr_row("192.0.2.7"), "", DC_T0);
+        apply_camera_plan(r, mr_plan("[]"), true);
+        CHECK(r.code == "no_camera");
+        CHECK(DeriveFailureCache::cacheable(r.code));
+
+        DeriveResult u = derive_camera("ph:voron", mr_row("192.0.2.7"), "", DC_T0);
+        CameraPlan unreachable;
+        unreachable.code    = "printer_unreachable";
+        unreachable.message = "x";
+        apply_camera_plan(u, unreachable, true);
+        CHECK(u.status == 503);
+        CHECK(u.code == "printer_unreachable");
+        CHECK_FALSE(DeriveFailureCache::cacheable(u.code));
+    }
+}
+
+TEST_CASE("derived cameras PR 4: Keep in Stream tab and \"+ Discovered\" for print-host cameras", "[RemoteHub][derived-camera]")
+{
+    auto derived_mr = [](const std::string& list) {
+        DeriveResult r = derive_camera("ph:voron", mr_row("192.0.2.7"), "", DC_T0);
+        apply_camera_plan(r, mr_plan(list), true);
+        return r.cam;
+    };
+    SECTION("camera-streamer keeps as a direct stream URL") {
+        const DerivedCamera c = derived_mr(R"([{"service":"webrtc-camerastreamer","stream_url":"/webcam/webrtc"}])");
+        const nlohmann::json h = nlohmann::json::parse(stream_tab_host_json(c, "c1"));
+        CHECK(h.value("kind", std::string()) == "auto");
+        CHECK(h.value("ip", std::string()) == "http://192.0.2.7/webcam/webrtc");
+        CHECK(h.value("rurl", std::string()) == "http://192.0.2.7/webcam/webrtc");
+    }
+    SECTION("an RTSP camera keeps as a pasted rtsp URL, named as the page names it") {
+        DeriveResult r = derive_camera("ph:ad5m", ff_row(), "", DC_T0);
+        apply_camera_plan(r, flashforge_camera_plan(R"({"detail":{"cameraStreamUrl":"rtsp://192.0.2.31/live"}})", "192.0.2.31", PH_LAN), true);
+        const nlohmann::json h = nlohmann::json::parse(stream_tab_host_json(r.cam, "c1"));
+        CHECK(h.value("rsrc", std::string()) == "rtsp://192.0.2.31/live");
+        CHECK(h.value("rname", std::string()) == "s" + js_hash_str("rtsp://192.0.2.31/live"));
+    }
+    SECTION("an MJPEG camera cannot be kept (the Stream tab would play it on the LAN only)") {
+        const DerivedCamera c = derived_mr(R"([{"service":"mjpegstreamer","stream_url":"/webcam/?action=stream"}])");
+        CHECK(stream_tab_host_json(c, "c1").empty());
+        CHECK(keep_in_stream_tab("{}", c, "c1").code == "cannot_keep");
+    }
+    SECTION("\"+ Discovered\" lists a derived one with its row's name, never an unasked one") {
+        const std::string rows = "[" + mr_row("192.0.2.7") + "," + ff_row() + "]";
+        std::map<std::string, DerivedCamera> derived;
+        keep_derived(derived, derived_mr(R"([{"service":"webrtc-camerastreamer","stream_url":"/webcam/webrtc"}])"), 64);
+        const nlohmann::json list = nlohmann::json::parse(discoverable_cameras_json(rows, "", derived, DC_T0, nullptr, PH_LAN));
+        REQUIRE(list.size() == 1);
+        CHECK(list[0].value("id", std::string()) == "ph:voron");
+        CHECK(list[0].value("name", std::string()) == "Voron 2.4");
+        CHECK(list[0].value("kind", std::string()) == "moonraker");
+        CHECK(list[0].value("kind_label", std::string()) == "Moonraker WebRTC");
+        CHECK(list[0].value("derived", false));
+        CHECK(list[0].value("available", false));
+        CHECK(list.dump().find("192.0.2.7") == std::string::npos);
+    }
 }

@@ -21,6 +21,7 @@
 #include "GcodeArchive.hpp" // normalize_printer: the Reprint list's printer names
 #include "SnapmakerLan.hpp" // the LAN cards a "connect" record may belong to
 #include "PrinterRowsBridge.hpp" // remove_files: the phone's Remove with no slicer window open
+#include "slic3r/Utils/PrintHostDevices.hpp" // derived cameras: a print host's type and saved API key / check code
 #include "slic3r/Utils/PrintersMonitor.hpp" // removal_plan: what removing a row means
 #include "slic3r/Utils/HubAddresses.hpp" // which of this PC's addresses a phone is told about
 #include "HMS.hpp"
@@ -3612,8 +3613,8 @@ bool Testing::camera_inputs_changed(const std::string& old_row_json, const std::
 
 std::string Testing::derived_stream_name(const DerivedCamera& c)
 {
-    if (c.kind == "u1") return u1_stream_name(c.id);
-    if (c.kind == "bambu" && c.rkind == "go2rtc") {
+    if (c.kind == "u1" || (c.kind == "moonraker" && c.rkind == "url")) return u1_stream_name(c.id);
+    if ((c.kind == "bambu" || c.kind == "moonraker" || c.kind == "flashforge") && c.rkind == "go2rtc") {
         std::string n = "d_";
         for (unsigned char ch : c.id) n += Slic3r::is_ascii_alnum(ch) ? (char) ch : '_';
         return n;
@@ -3712,6 +3713,232 @@ bool Testing::DeriveFailureCache::get(const std::string& id, long long now_ms, D
     return true;
 }
 
+// ---- derived cameras, PR 4: Moonraker print hosts and FlashForge (see RemoteHub.hpp) ----
+static std::string lower_ascii(std::string s)
+{
+    for (char& ch : s) ch = Slic3r::ascii_tolower(ch);
+    return s;
+}
+
+Testing::CameraProbeTarget Testing::camera_probe_target(const std::string& row_json)
+{
+    CameraProbeTarget t;
+    json row;
+    try { row = json::parse(row_json.empty() ? std::string("null") : row_json); } catch (...) { return t; }
+    if (!row.is_object()) return t;
+    const std::string id = row.value("id", std::string());
+    if (id.compare(0, 3, "ph:") != 0 || id.size() <= 3) return t;
+    const std::string host_type = row.value("host_type", std::string());
+    if (PrintHostDevices::speaks_moonraker(host_type)) t.family = "moonraker";
+    else if (host_type == "flashforge") t.family = "flashforge";
+    else return t;
+    std::string addr = row.value("url", std::string());
+    if (addr.empty()) addr = row.value("ip", std::string());
+    while (!addr.empty() && (addr.front() == ' ' || addr.front() == '\t')) addr.erase(addr.begin());
+    while (!addr.empty() && (addr.back() == ' ' || addr.back() == '\t')) addr.pop_back();
+    std::string scheme = "http", rest = addr;
+    const std::string low = lower_ascii(addr);
+    if (low.compare(0, 7, "http://") == 0) rest = addr.substr(7);
+    else if (low.compare(0, 8, "https://") == 0) { scheme = "https"; rest = addr.substr(8); }
+    else if (low.find("://") != std::string::npos) return t; // another scheme: no address the hub can use
+    const size_t cut = rest.find_first_of("/?#");
+    const std::string hostport = rest.substr(0, cut);
+    std::string       path     = cut == std::string::npos ? std::string() : rest.substr(cut);
+    const size_t      q        = path.find_first_of("?#");
+    if (q != std::string::npos) path = path.substr(0, q);
+    while (!path.empty() && path.back() == '/') path.pop_back();
+    if (hostport.empty() || hostport.find('@') != std::string::npos) return t;
+    std::string host = hostport, port;
+    const size_t colon = hostport.rfind(':');
+    if (colon != std::string::npos) {
+        host = hostport.substr(0, colon);
+        port = hostport.substr(colon + 1);
+        if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos || std::stoi(port) < 1 ||
+            std::stoi(port) > 65535)
+            return t;
+    }
+    if (!derived_host_ok(host)) return t;
+    if (path.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/._-~") != std::string::npos) path.clear();
+    t.host = host;
+    if (t.family == "moonraker") {
+        t.api_base = scheme + "://" + hostport + path;
+        t.web_base = scheme + "://" + host + (port.empty() || port == "7125" ? std::string() : ":" + port);
+    } else {
+        t.api_base = "http://" + host + ":8898";
+    }
+    return t;
+}
+
+bool Testing::camera_url_ok(const std::string& url, const std::vector<std::string>& schemes, std::string& host_out)
+{
+    host_out.clear();
+    if (url.empty() || url.size() > 1024) return false;
+    for (unsigned char ch : url)
+        if (ch <= 0x20 || ch >= 0x7f || std::strchr("#\"'\\<>`|{}^", (char) ch) != nullptr) return false;
+    const size_t sep = url.find("://");
+    if (sep == std::string::npos || sep == 0) return false;
+    const std::string scheme = lower_ascii(url.substr(0, sep));
+    if (std::find(schemes.begin(), schemes.end(), scheme) == schemes.end()) return false;
+    const std::string rest      = url.substr(sep + 3);
+    std::string       authority = rest.substr(0, rest.find_first_of("/?"));
+    const size_t      at        = authority.rfind('@');
+    if (at != std::string::npos) authority = authority.substr(at + 1);
+    std::string  host  = authority;
+    const size_t colon = authority.rfind(':');
+    if (colon != std::string::npos) {
+        host                   = authority.substr(0, colon);
+        const std::string port = authority.substr(colon + 1);
+        if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos) return false;
+        const int p = std::stoi(port);
+        if (p < 1 || p > 65535) return false;
+    }
+    if (!derived_host_ok(host)) return false;
+    host_out = host;
+    return true;
+}
+
+bool Testing::camera_host_allowed(const std::string& camera_host, const std::string& printer_host, const std::vector<Ipv4Subnet>& own)
+{
+    if (camera_host.empty()) return false;
+    if (!printer_host.empty() && lower_ascii(camera_host) == lower_ascii(printer_host)) return true;
+    return lan_camera_address_ok(camera_host, own);
+}
+
+static const char* const MSG_MR_NO_WEBCAM  = "This printer has no webcam set up in its web interface (Mainsail / Fluidd).";
+static const char* const MSG_MR_ALL_OFF    = "This printer's webcams are all switched off in its web interface.";
+static const char* const MSG_MR_UNPLAYABLE = "This printer's webcam type cannot be played through the PC; only MJPEG and camera-streamer WebRTC webcams can.";
+static const char* const MSG_FF_REFUSED    = "The FlashForge printer refused the PC's request for its camera. Check the serial number and check code saved for it in EdgeSlicer.";
+static const char* const MSG_FF_NO_STREAM  = "This FlashForge printer reports no camera stream.";
+
+// A webcam's stream_url as Mainsail / Fluidd resolve it: relative to the web interface's origin.
+static std::string resolve_webcam_url(const std::string& url, const std::string& web_base)
+{
+    if (url.find("://") != std::string::npos) return url;
+    // "scheme:..." (echo:, exec:, ffmpeg:...) is an absolute URL, not a path: camera_url_ok refuses it.
+    const size_t colon = url.find(':');
+    if (colon != std::string::npos && colon > 0 && Slic3r::is_ascii_alpha((unsigned char) url[0]) &&
+        url.find_first_of("/?") > colon)
+        return url;
+    if (url.compare(0, 2, "//") == 0) {
+        const size_t sep = web_base.find("://");
+        return (sep == std::string::npos ? std::string("http") : web_base.substr(0, sep)) + ":" + url;
+    }
+    if (web_base.empty()) return "";
+    return web_base + (url.compare(0, 1, "/") == 0 ? url : "/" + url);
+}
+
+Testing::CameraPlan Testing::moonraker_webcam_plan(const std::string& body, const std::string& web_base, const std::string& printer_host,
+                                                   const std::vector<Ipv4Subnet>& own)
+{
+    CameraPlan out;
+    auto no = [&out](const char* message) {
+        out         = CameraPlan();
+        out.code    = "no_camera";
+        out.message = message;
+        return out;
+    };
+    json j;
+    try { j = json::parse(body); } catch (...) { return no(MSG_MR_NO_WEBCAM); }
+    json cams;
+    if (j.is_object() && j.contains("result") && j["result"].is_object() && j["result"].contains("webcams")) cams = j["result"]["webcams"];
+    else if (j.is_object() && j.contains("webcams")) cams = j["webcams"];
+    if (!cams.is_array() || cams.empty()) return no(MSG_MR_NO_WEBCAM);
+    std::vector<const json*> order;
+    for (const json& w : cams) // the one flagged default first, then the list's own order
+        if (w.is_object() && w.contains("default") && w["default"].is_boolean() && w["default"].get<bool>()) order.push_back(&w);
+    for (const json& w : cams)
+        if (w.is_object() && std::find(order.begin(), order.end(), &w) == order.end()) order.push_back(&w);
+    bool any_enabled = false;
+    for (const json* wp : order) {
+        const json& w = *wp;
+        if (w.contains("enabled") && !(w["enabled"].is_boolean() && w["enabled"].get<bool>())) continue;
+        any_enabled = true;
+        const std::string service = lower_ascii(w.contains("service") && w["service"].is_string() ? w["service"].get<std::string>() : std::string());
+        const std::string stream  = w.contains("stream_url") && w["stream_url"].is_string() ? w["stream_url"].get<std::string>() : std::string();
+        if (stream.empty()) continue; // a snapshot-only webcam
+        std::string url = resolve_webcam_url(stream, web_base), host;
+        if (service == "mjpegstreamer" || service == "mjpegstreamer-adaptive") {
+            if (!camera_url_ok(url, { "http", "https" }, host) || !camera_host_allowed(host, printer_host, own)) continue;
+            out.proto = "mjpeg";
+        } else if (service == "webrtc-camerastreamer") {
+            // Only camera-streamer at /webcam/webrtc: the U1 relay reads /webcam/stream.h264 beside it.
+            while (!url.empty() && url.back() == '/') url.pop_back();
+            const std::string tail = "/webcam/webrtc";
+            if (lower_ascii(url).compare(0, 7, "http://") != 0 || url.size() <= 7 + tail.size() ||
+                url.compare(url.size() - tail.size(), tail.size(), tail) != 0)
+                continue;
+            const std::string hostport = url.substr(7, url.size() - 7 - tail.size());
+            if (hostport.find_first_of("/?@") != std::string::npos) continue;
+            url = "http://" + hostport + tail;
+            if (!camera_url_ok(url, { "http" }, host) || !camera_host_allowed(host, printer_host, own)) continue;
+            out.proto = "webrtc";
+        } else {
+            continue; // hlsstream, iframe, a service this hub does not know
+        }
+        out.ok      = true;
+        out.service = service;
+        out.url     = url;
+        out.host    = host;
+        return out;
+    }
+    return no(any_enabled ? MSG_MR_UNPLAYABLE : MSG_MR_ALL_OFF);
+}
+
+Testing::CameraPlan Testing::flashforge_camera_plan(const std::string& body, const std::string& printer_host, const std::vector<Ipv4Subnet>& own)
+{
+    CameraPlan out;
+    auto no = [&out](const char* message) {
+        out         = CameraPlan();
+        out.code    = "no_camera";
+        out.message = message;
+        return out;
+    };
+    json j;
+    try { j = json::parse(body); } catch (...) { return no(MSG_FF_NO_STREAM); }
+    if (!j.is_object()) return no(MSG_FF_NO_STREAM);
+    if (j.contains("code") && j["code"].is_number_integer() && j["code"].get<long long>() != 0) return no(MSG_FF_REFUSED);
+    std::string url;
+    if (j.contains("detail") && j["detail"].is_object() && j["detail"].contains("cameraStreamUrl") && j["detail"]["cameraStreamUrl"].is_string())
+        url = j["detail"]["cameraStreamUrl"].get<std::string>();
+    else if (j.contains("cameraStreamUrl") && j["cameraStreamUrl"].is_string())
+        url = j["cameraStreamUrl"].get<std::string>();
+    if (url.empty()) return no(MSG_FF_NO_STREAM);
+    std::string host;
+    if (camera_url_ok(url, { "rtsp", "rtsps" }, host)) out.proto = "rtsp";
+    else if (camera_url_ok(url, { "http", "https" }, host)) out.proto = "mjpeg";
+    else return no(MSG_FF_NO_STREAM);
+    if (!camera_host_allowed(host, printer_host, own)) return no(MSG_FF_NO_STREAM);
+    out.ok      = true;
+    out.service = "flashforge";
+    out.url     = url;
+    out.host    = host;
+    return out;
+}
+
+void Testing::apply_camera_plan(DeriveResult& res, const CameraPlan& plan, bool have_ffmpeg)
+{
+    res.needs_probe = false;
+    auto refuse = [&res](int status, const std::string& code, const std::string& message) {
+        res.status  = status;
+        res.code    = code;
+        res.message = message;
+        res.cam     = DerivedCamera();
+    };
+    if (!plan.ok) {
+        const std::string code = plan.code.empty() ? std::string("no_camera") : plan.code;
+        return refuse(code == "printer_unreachable" ? 503 : 409, code,
+                      plan.message.empty() ? std::string("This printer's camera cannot be played through the PC yet.") : plan.message);
+    }
+    if (plan.proto == "mjpeg" && !have_ffmpeg)
+        return refuse(409, "no_camera",
+                      "This printer's camera sends MJPEG, which the PC can only relay with EdgeSlicer's video converter (ffmpeg), and it is missing. Reinstall EdgeSlicer on the PC.");
+    res.cam.proto       = plan.proto;
+    res.cam.src         = plan.url;
+    res.cam.ip          = plan.host;
+    res.cam.rkind       = plan.proto == "webrtc" ? "url" : "go2rtc";
+    res.cam.probed_from = res.probe.api_base;
+}
+
 Testing::DeriveResult Testing::derive_camera(const std::string& printer_id, const std::string& row_json, const std::string& stream_tab_state,
                                              long long now_ms, const std::function<SavedAccessCode(const std::string& serial)>& saved_code,
                                              const std::vector<Ipv4Subnet>& own_subnets)
@@ -3787,9 +4014,19 @@ Testing::DeriveResult Testing::derive_camera(const std::string& printer_id, cons
         c.proto = lv;
         c.rkind = lv == "local" ? "p1" : "go2rtc";
         c.ip    = row_ip;
+    } else if (const CameraProbeTarget t = camera_probe_target(row_json); !t.family.empty()) {
+        // A Moonraker / Klipper print host or a FlashForge printer (PR 4): only the printer knows its
+        // camera (Moonraker's webcam list, FlashForge's LAN detail), so the caller asks it - after its
+        // own checks (rate) - and applies the answer (apply_camera_plan).
+        if (t.host.empty()) return refuse(409, "no_lan_address", MSG_NO_LAN_ADDRESS);
+        c.kind          = t.family;
+        c.ip            = t.host;
+        res.cam         = c;
+        res.needs_probe = true;
+        res.probe       = t;
+        return res;
     } else {
-        // The Centauri Carbon 2, Moonraker print hosts, FlashForge and the rest: not derived yet.
-        // This arm is the seam those PRs extend.
+        // The Centauri Carbon 2, Creality, Prusa and the rest: not derived yet.
         return refuse(409, "no_camera", "This printer's camera cannot be played through the PC yet.");
     }
     // The address the camera would play from can differ from the row's (a CC1's camera_hint ip):
@@ -3825,6 +4062,18 @@ static json derived_host(const Testing::DerivedCamera& c)
     // A U1's rurl is what u1_h264_url() recognises - the camera-streamer page - so the go2rtc
     // relay, the mosaic and /relay/h264 treat it exactly like a Stream-tab U1.
     if (c.kind == "u1") h["rurl"] = "http://" + c.ip + "/webcam/webrtc";
+    if (c.kind == "moonraker" || c.kind == "flashforge") {
+        // PR 4. Camera-streamer (WebRTC) as a U1: its page as rurl, which u1_h264_url() relays into
+        // go2rtc. MJPEG through go2rtc's ffmpeg source, re-encoded to H.264 (the phones' players take
+        // fMP4 over /api/ws, which MJPEG is not); RTSP as it is. phone_host_json drops rsrc / ip.
+        h["rcam"] = c.kind;
+        if (c.rkind == "url") {
+            h["rurl"] = c.src;
+        } else {
+            h["rname"] = Testing::derived_stream_name(c);
+            h["rsrc"]  = c.proto == "mjpeg" ? "ffmpeg:" + c.src + "#video=h264" : c.src;
+        }
+    }
     if (c.kind == "bambu") {
         // What a Stream-tab Bambu tile carries for the hub-side readers: the code for lookup_host
         // (/bambu) and the mosaic, and for RTSPS/RTSP the go2rtc stream under a printer-id name.
@@ -4040,6 +4289,16 @@ std::string Testing::derived_kind_label(const std::string& kind, const std::stri
         if (proto == "local" || proto == "p1") return "Bambu P1";
         return "Bambu";
     }
+    if (kind == "moonraker") {
+        if (proto == "mjpeg") return "Moonraker MJPEG";
+        if (proto == "webrtc") return "Moonraker WebRTC";
+        return "Moonraker";
+    }
+    if (kind == "flashforge") {
+        if (proto == "rtsp") return "FlashForge RTSP";
+        if (proto == "mjpeg") return "FlashForge MJPEG";
+        return "FlashForge";
+    }
     return kind;
 }
 
@@ -4080,8 +4339,24 @@ std::string Testing::stream_tab_host_json(const DerivedCamera& c, const std::str
         h["rname"] = "s" + js_hash_str(src);
         h["rsrc"]  = src;
         h["rcam"]  = "rtsps";
+    } else if ((c.kind == "moonraker" || c.kind == "flashforge") && c.proto == "webrtc" && !c.src.empty()) {
+        // Camera-streamer: the "direct stream URL" kind with its page, as typed into "+ Add".
+        h["ip"]    = c.src;
+        h["kind"]  = "auto";
+        h["rkind"] = "url";
+        h["rurl"]  = c.src;
+        h["rcam"]  = "url";
+    } else if ((c.kind == "moonraker" || c.kind == "flashforge") && c.proto == "rtsp" && !c.src.empty()) {
+        // A pasted rtsp:// URL: kindOf() makes it 'rtsp-url', go2rtcSrc() the URL itself.
+        h["ip"]    = c.src;
+        h["kind"]  = "auto";
+        h["rkind"] = "go2rtc";
+        h["rname"] = "s" + js_hash_str(c.src);
+        h["rsrc"]  = c.src;
+        h["rcam"]  = "rtsp-url";
     } else {
-        // A Bambu printer on plain RTSP: the Stream tab has no kind for it.
+        // A Bambu printer on plain RTSP, an MJPEG webcam (the Stream tab would play it on the LAN
+        // only, where the derived camera plays anywhere): no Stream-tab kind for it.
         return {};
     }
     return h.dump();
@@ -4169,6 +4444,8 @@ std::string Testing::discoverable_cameras_json(const std::string& rows_json, con
         else if (hint.value("vendor", std::string()) == "elegoo" && hint.value("rkind", std::string()) == "elegoo" && !row.contains("cc2"))
             family = "elegoo";
         else if (kind == "bambu") family = "bambu";
+        else if (derived.count(id) && (derived.at(id).kind == "moonraker" || derived.at(id).kind == "flashforge"))
+            family = derived.at(id).kind; // PR 4: listed once derived - finding out means asking the printer
         if (family.empty()) continue;
         std::string model = row.value("model_name", std::string());
         if (model.empty()) model = row.value("model", std::string());
@@ -4194,6 +4471,8 @@ std::string Testing::discoverable_cameras_json(const std::string& rows_json, con
             unavailable(e, "in_stream_tab", "Already in the Stream tab.");
         } else if (!r.code.empty()) {
             unavailable(e, r.code, r.message);
+        } else if (r.needs_probe) {
+            // Read-only: the printer is not asked here; "+ Add" asks it.
         } else {
             e["kind_label"] = derived_kind_label(r.cam.kind, r.cam.proto);
             if (stream_tab_host_json(r.cam, "probe").empty() && !(r.cam.kind == "bambu" && r.cam.code.empty() && r.needs_code))
@@ -7014,6 +7293,56 @@ static Testing::SavedAccessCode read_saved_access_code(const std::string& serial
     return res;
 }
 
+// Ask a Moonraker print host or a FlashForge printer for its camera (derived cameras, PR 4): one
+// short request to the address the slicer saved for the device, with the device's saved Moonraker
+// API key (X-Api-Key) or FlashForge serial + check code - read from <datadir>/hub/
+// print_host_devices.json here, hub-side, never put on a row, in an answer or in a log line. No
+// answer at all (or a server error): printer_unreachable (503, never cached, a derived camera stays).
+static Testing::CameraPlan probe_print_host_camera(const std::string& printer_id, const Testing::CameraProbeTarget& t,
+                                                   const std::vector<Testing::Ipv4Subnet>& own)
+{
+    Testing::CameraPlan plan;
+    PrintHostDevices::Device dev;
+    bool                     have_dev = false;
+    try {
+        for (const auto& kv : PrintHostDevices::all_devices())
+            for (const PrintHostDevices::Device& d : kv.second)
+                if (!have_dev && "ph:" + d.id == printer_id) { dev = d; have_dev = true; }
+    } catch (...) {}
+    std::string body;
+    unsigned    status   = 0;
+    bool        answered = false;
+    auto        done     = [&](std::string b, unsigned s) { body = std::move(b); status = s; answered = true; };
+    auto        failed   = [&](std::string, std::string, unsigned s) { status = s; answered = s != 0; };
+    if (t.family == "moonraker") {
+        auto http = Http::get(t.api_base + "/server/webcams/list");
+        http.tls_policy(Http::TlsPolicy::PrintHost).timeout_connect(3).timeout_max(5).size_limit(256 * 1024);
+        if (have_dev && dev.auth_type != "user" && !dev.apikey.empty()) http.header("X-Api-Key", dev.apikey);
+        http.on_complete(done).on_error(failed).perform_sync();
+    } else if (t.family == "flashforge") {
+        const std::string req = json{ { "serialNumber", have_dev ? dev.serial : std::string() },
+                                      { "checkCode", have_dev ? dev.apikey : std::string() } }.dump();
+        auto http = Http::post(t.api_base + "/detail");
+        http.timeout_connect(3).timeout_max(6).size_limit(256 * 1024).header("Content-Type", "application/json").set_post_body(req);
+        http.on_complete(done).on_error(failed).perform_sync();
+    }
+    if (answered && status >= 200 && status < 300)
+        return t.family == "moonraker" ? Testing::moonraker_webcam_plan(body, t.web_base, t.host, own)
+                                       : Testing::flashforge_camera_plan(body, t.host, own);
+    if (answered && status >= 400 && status < 500) {
+        plan.code    = "no_camera";
+        plan.message = t.family == "flashforge"
+                           ? "The FlashForge printer refused the PC's request for its camera. Check the serial number and check code saved for it in EdgeSlicer."
+                       : status == 401 || status == 403
+                           ? "The printer refused the PC's request for its webcam list. Check the API key saved for it in EdgeSlicer."
+                           : "This print host has no Moonraker webcam list (an OctoPrint server, or an older Moonraker).";
+        return plan;
+    }
+    plan.code    = "printer_unreachable";
+    plan.message = "The PC could not reach this printer to ask for its camera. Try again when the printer is on.";
+    return plan;
+}
+
 // POST /r/<token>/printers/<id>/camera (see handle_phone). {status, JSON body}:
 //   200 {ok, camera, derived, ready, host}  host is the /state host shape (Testing::phone_host_json);
 //       derived false: a Stream-tab camera already watches the printer, nothing was added;
@@ -7099,6 +7428,19 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
         BOOST_LOG_TRIVIAL(info) << "RemoteHub: camera for printer " << log_id(printer_id) << ": the Stream tab already has one";
         return answer(res.existing, false, true);
     }
+    // A print host asked again for the camera it already has (PR 4): that camera, without asking
+    // the printer again - so a repeat ask (free of the rate limit) never contacts the printer.
+    if (res.needs_probe) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_derived.find(printer_id);
+        if (it != m_derived.end() && it->second.kind == res.cam.kind && it->second.probed_from == res.probe.api_base) {
+            const std::string alias = res.cam.alias;
+            res.cam             = it->second;
+            res.cam.alias       = alias;
+            res.cam.last_used   = now;
+            res.needs_probe     = false;
+        }
+    }
     std::string base;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -7106,7 +7448,7 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
     }
     // The relay this camera plays through must be running, or the app would get a camera that
     // can never show a picture.
-    const std::string stream = Testing::derived_stream_name(res.cam); // "" for one not played through go2rtc
+    std::string stream = Testing::derived_stream_name(res.cam); // "" for one not played through go2rtc
     if (!stream.empty() && base.empty()) return refuse(503, "relay_down", "The PC's video relay is not running. Restart EdgeSlicer on the PC.");
     if ((res.cam.kind == "elegoo" || res.cam.rkind == "p1") && BambuCamRelay::get().port() == 0)
         return refuse(503, "relay_down", "The PC's camera relay is not running. Restart EdgeSlicer on the PC.");
@@ -7131,6 +7473,21 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
         Testing::apply_saved_code(res, read_saved_access_code(printer_id));
         if (!res.code.empty()) return refused(res);
     }
+    // A Moonraker / FlashForge print host (PR 4): ask the printer, after the in-flight and rate
+    // limits, so a retry loop cannot make the hub hammer it.
+    if (res.needs_probe) {
+        const std::vector<Testing::Ipv4Subnet> own = host_ipv4_subnets();
+        Testing::apply_camera_plan(res, probe_print_host_camera(printer_id, res.probe, own), !ffmpeg_path().empty());
+        if (!res.code.empty()) return refused(res);
+        // The camera's own address can differ from the printer's: a Stream-tab camera on it wins.
+        const std::string covered = Testing::camera_for_printer(printer_id, res.cam.ip, Testing::camera_candidates(tab_state));
+        if (!covered.empty()) {
+            BOOST_LOG_TRIVIAL(info) << "RemoteHub: camera for printer " << log_id(printer_id) << ": the Stream tab already has one";
+            return answer(covered, false, true);
+        }
+        stream = Testing::derived_stream_name(res.cam);
+        if (!stream.empty() && base.empty()) return refuse(503, "relay_down", "The PC's video relay is not running. Restart EdgeSlicer on the PC.");
+    }
     const Testing::DerivedCamera& cam = res.cam;
     // Repeat or new, decided under the lock that keeps the camera. A changed saved code is a new
     // camera (a stale code would fail for 12 h), but not a new rate token: it replaces its own entry.
@@ -7140,7 +7497,7 @@ std::pair<int, std::string> HubServer::phone_derive_camera(const std::string& pr
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto it = m_derived.find(printer_id);
         repeat        = known && it != m_derived.end() && it->second.kind == cam.kind && it->second.ip == cam.ip &&
-                 it->second.proto == cam.proto && it->second.code == cam.code;
+                 it->second.proto == cam.proto && it->second.code == cam.code && it->second.src == cam.src;
         if (repeat) {
             it->second.last_used = now;
             it->second.alias     = cam.alias;
@@ -7343,6 +7700,8 @@ json HubServer::keep_camera(const std::string& printer_id)
         }
         Testing::DeriveResult d = Testing::derive_camera(printer_id, row, tab_state, now, nullptr, host_ipv4_subnets());
         if (d.code.empty() && d.existing.empty() && d.needs_code) Testing::apply_saved_code(d, read_saved_access_code(printer_id));
+        if (d.code.empty() && d.existing.empty() && d.needs_probe)
+            Testing::apply_camera_plan(d, probe_print_host_camera(printer_id, d.probe, host_ipv4_subnets()), !ffmpeg_path().empty());
         if (!d.code.empty()) return refuse(d.code, d.message);
         if (!d.existing.empty()) {
             res["ok"]     = true;
