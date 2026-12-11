@@ -455,8 +455,8 @@ ToolResult McpCore::run(const NativeCommand& def, const nlohmann::json& args, co
     };
     const std::string running_note = "The call is still running and will finish on its own; do not retry it. "
                                      "Use `app_wait {for:\"job\", job:\"" + job + "\"}` for its result.";
-    // dialog_answer presses a system message box by the buttons ModalTracker lists for it, but not a colour or font
-    // box, nor a dialog while it holds the UI thread (macOS), so their note asks for a person. A note ends with how
+    // dialog_answer presses a system message box by the buttons ModalTracker lists for it (on macOS also while it
+    // holds the UI thread), but not a colour or font box, which has none, so its note asks for a person. A note ends with how
     // the next such call can run without asking, so that an agent learns it from the one that asked; a call that gave
     // silent and still asks is of a command whose description says the dialog always opens.
     const bool        takes_silent = def.input_schema.contains("properties") && def.input_schema["properties"].contains("silent");
@@ -467,7 +467,13 @@ ToolResult McpCore::run(const NativeCommand& def, const nlohmann::json& args, co
     auto blocked = [&](nlohmann::json dialogs, bool ui_held) {
         std::string note;
         const bool  native    = topmost_dialog_is_native(dialogs);
-        const bool  pressable = native && !ui_held && !dialogs.back().value("buttons", nlohmann::json::array()).empty();
+#ifdef __APPLE__
+        // macOS: dialog_answer presses an open system message box from its own thread (press_open_message_box).
+        const bool box_held_pressable = true;
+#else
+        const bool box_held_pressable = false;
+#endif
+        const bool  pressable = native && (!ui_held || box_held_pressable) && !dialogs.back().value("buttons", nlohmann::json::array()).empty();
         if (pressable) {
             note = "The call is waiting on a system message box and continues after it closes; do not retry it. Answer it "
                    "with `dialog_answer` and one of its buttons, then `app_wait {for:\"job\", job:\"" + job + "\"}`.";

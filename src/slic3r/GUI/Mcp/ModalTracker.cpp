@@ -22,6 +22,9 @@
 #include <commctrl.h>
 #include <cwchar>
 #endif
+#ifdef __APPLE__
+#include "slic3r/GUI/Mcp/MacAgentApp.hpp"
+#endif
 
 #include <cctype>
 #include <functional>
@@ -91,6 +94,11 @@ int ModalTracker::Enter(wxDialog* dialog)
     m_stack.push_back({dialog, m_next++});
     // Before the dialog's loop starts: a system message box holds the UI thread from here on some platforms.
     publish();
+#ifdef __APPLE__
+    // Never visible on the owner's screen (a message box the system draws is hidden as it is ordered in).
+    if (!is_native_dialog(dialog))
+        mac_agent_hide_window(*dialog);
+#endif
     return wxID_NONE;
 }
 
@@ -197,7 +205,7 @@ int standard_dialog_button(const std::string& button)
 json message_box_buttons(wxDialog* dialog)
 {
     json out = json::array();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     // wxMessageDialog only, the class is_native_dialog() names: a generic or rich message dialog derives from the same
     // base but is a wx dialog with wx buttons, read and pressed as any other.
     const wxMessageDialogBase* box = dynamic_cast<wxMessageDialog*>(dialog);
@@ -289,11 +297,46 @@ bool press_message_box(wxDialog* dialog, int id)
         win = IDCANCEL;
     return PostMessageW(hwnd, TDM_CLICK_BUTTON, WPARAM(win), 0) != 0;
 #else
+    // macOS: an open alert runs none of wx's events, so no press reaches it on the UI thread; see
+    // press_open_message_box(), which presses it from the caller's thread.
     return false;
 #endif
 }
 
 } // namespace
+
+#ifdef __APPLE__
+std::optional<json> press_open_message_box(const json& published, const std::string& button, int wanted)
+{
+    if (!published.is_array() || published.empty() || !published.back().is_object())
+        return std::nullopt;
+    const json& top = published.back();
+    if (!top.value("native", false) || top.value("class", std::string()) != "wxMessageDialog")
+        return std::nullopt;
+    const std::uint64_t serial = top.value("id", std::uint64_t(0));
+    const std::string   title  = top.value("title", std::string());
+    const json          buttons = top.value("buttons", json::array());
+    if (wanted != 0 && std::uint64_t(wanted) != serial)
+        return json{{"error", "That dialog is not the innermost open one"}, {"code", "not_innermost"}, {"dialogs", published}};
+    const int         standard = standard_dialog_button(button);
+    const std::string name     = lower_ascii(button);
+    const json*       pick     = nullptr;
+    for (const json& b : buttons)
+        if (b.value("id", 0) == standard || (!name.empty() && lower_ascii(b.value("label", std::string())) == name))
+            pick = &b;
+    if (pick == nullptr)
+        return json{{"error", "The dialog shows no such button"}, {"code", "no_such_button"}, {"title", title}, {"buttons", buttons}};
+    // The box is on the stack from the moment it is asked for, a little before its window is up: up to 1 s.
+    bool pressed = false;
+    for (int tries = 0; tries < 10 && !pressed; ++tries)
+        pressed = mac_agent_press_alert_button(pick->value("label", std::string()), 100);
+    if (!pressed)
+        return json{{"error", "The message box did not come up within 1 s, so its button could not be pressed; read app_state again"},
+                    {"code", "box_not_shown"}, {"title", title}, {"buttons", buttons}};
+    return json{{"queued", true}, {"dialog", serial}, {"title", title}, {"button", pick->value("id", 0)},
+                {"label", pick->value("label", std::string())}, {"native", true}, {"ends_without_button", false}, {"buttons", buttons}};
+}
+#endif
 
 json dialog_buttons(wxDialog* dialog)
 {

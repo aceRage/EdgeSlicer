@@ -20,7 +20,14 @@ What it does, and never more than this:
 
 It never looks up a process by name and never touches a process it did not start.
 
-The launcher is Windows only. The client (``McpClient``) is plain HTTP and works anywhere.
+On macOS (``MacCopy``), which has no private desktop, the copy keeps itself out of sight in agent test mode: it is
+never the active app, has no Dock tile, and its windows are see-through and let clicks through. The launcher starts
+``<app>/Contents/MacOS/EdgeSlicer`` (``--exe`` may name the ``.app``) as the leader of a process group of its own,
+which ends with this script as the job object does on Windows, and reads (``lsappinfo``, the window server's list
+of windows, ``lsof``) that the copy never comes to the front, shows no window and reaches no other computer.
+Pictures come from the app (``window_screenshot``); nothing posts to a window there.
+
+Other systems have no launcher. The client (``McpClient``) is plain HTTP and works anywhere.
 
     python edge_mcp.py run --exe C:/Dev/EdgeSlicerTest/<name>/EdgeSlicer.exe --datadir C:/Dev/EdgeSlicerTest/<name>_dd \\
         --out <folder> [--check outbound] [--check dialog --dialog-post "/api/...|form body"] [--shot]
@@ -749,6 +756,425 @@ class TestCopy:
         self.stop()
 
 
+# ---- macOS ------------------------------------------------------------------------------------
+
+# macOS has no private desktop and no job object. A copy there shares the owner's desktop and keeps out of it by
+# itself: under --mcp it is never the active app, has no Dock tile, and every window it shows is see-through and
+# lets clicks through (src/slic3r/GUI/Mcp/MacAgentApp.mm). The launcher's part: start the app's executable directly
+# (not `open`, which gives no pid and may bring the app forward) as the leader of a process group of its own, which
+# stands in for the job object, and end that group, and nothing else, when it is done.
+
+SIGNALS_ENDING_THE_HOLDER = ("SIGTERM", "SIGHUP")
+
+
+def app_executable(path):
+    """The executable to start for --exe: a macOS .app bundle's Contents/MacOS/EdgeSlicer, else `path` as it is."""
+    path = Path(path)
+    if path.suffix == ".app":
+        return path / "Contents" / "MacOS" / "EdgeSlicer"
+    return path
+
+
+def resources_dir(exe):
+    """The copy's resources folder: Contents/Resources in a macOS bundle, `resources` next to the exe elsewhere."""
+    exe = Path(exe)
+    if exe.parent.name == "MacOS" and exe.parent.parent.name == "Contents":
+        return exe.parent.parent / "Resources"
+    return exe.parent / "resources"
+
+
+def parse_lsappinfo_front(text):
+    """The ASN `lsappinfo front` prints ("ASN:0x0-0x1b31b3:"), or ""."""
+    found = re.search(r"ASN:0x[0-9a-fA-F]+-0x[0-9a-fA-F]+:", text or "")
+    return found.group(0) if found else ""
+
+
+def parse_lsappinfo_info(text):
+    """{pid, type} from `lsappinfo info` (type: Foreground has a Dock tile and can be the active app; UIElement and
+    BackgroundOnly have no tile). A value lsappinfo does not know is None."""
+    pid = re.search(r"\bpid\s*=\s*(\d+)", text or "")
+    kind = re.search(r'\btype="([^"]*)"', text or "")
+    return {"pid": int(pid.group(1)) if pid else None, "type": kind.group(1) if kind else None}
+
+
+def parse_lsof_tcp(text):
+    """{(pid, remote address, remote port)} from `lsof -nP -a -iTCP -p <pids>`: the connections to another computer;
+    listeners and loopback are left out."""
+    found = set()
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) < 9 or parts[0] == "COMMAND" or not parts[1].isdigit():
+            continue
+        name = " ".join(parts[8:])
+        connection = re.match(r"(\S+)->(\S+?)(?:\s+\((\w+)\))?$", name)
+        if not connection or connection.group(3) in ("LISTEN", "CLOSED"):
+            continue
+        remote = connection.group(2)
+        address, _, port = remote.rpartition(":")
+        address = address.strip("[]")
+        if not port.isdigit() or loopback(address):
+            continue
+        found.add((int(parts[1]), address, int(port)))
+    return found
+
+
+def _run_text(argv, timeout=5):
+    """stdout of a read-only system command, or "" when it is missing or fails."""
+    import subprocess
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+class _CoreGraphics:
+    """CGWindowListCopyWindowInfo through ctypes: each window's owner pid, layer, alpha, on-screen flag and bounds.
+    These keys need no permission (a window's name would need Screen Recording, which is never asked for); no
+    pixel is read."""
+
+    def __init__(self):
+        vp = ctypes.c_void_p
+        self.cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        self.cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+
+        class Rect(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double), ("w", ctypes.c_double), ("h", ctypes.c_double)]
+        self.Rect = Rect
+        for dll, name, restype, argtypes in (
+                (self.cg, "CGWindowListCopyWindowInfo", vp, [ctypes.c_uint32, ctypes.c_uint32]),
+                (self.cg, "CGRectMakeWithDictionaryRepresentation", ctypes.c_bool, [vp, ctypes.POINTER(Rect)]),
+                (self.cf, "CFArrayGetCount", ctypes.c_long, [vp]),
+                (self.cf, "CFArrayGetValueAtIndex", vp, [vp, ctypes.c_long]),
+                (self.cf, "CFDictionaryGetValue", vp, [vp, vp]),
+                (self.cf, "CFNumberGetValue", ctypes.c_bool, [vp, ctypes.c_int, vp]),
+                (self.cf, "CFBooleanGetValue", ctypes.c_bool, [vp]),
+                (self.cf, "CFRelease", None, [vp])):
+            fn = getattr(dll, name)
+            fn.restype, fn.argtypes = restype, argtypes
+        self.keys = {name: vp.in_dll(self.cg, "kCGWindow" + name).value
+                     for name in ("OwnerPID", "Layer", "Alpha", "IsOnscreen", "Bounds", "Number")}
+
+    def _number(self, entry, key):
+        value, out = self.cf.CFDictionaryGetValue(entry, self.keys[key]), ctypes.c_double(0)
+        return out.value if value and self.cf.CFNumberGetValue(value, 13, ctypes.byref(out)) else None  # kCFNumberDoubleType
+
+    def windows(self, pids):
+        """The windows of the processes `pids`: [{number, pid, layer, alpha, onscreen, rect: [x0, y0, x1, y1]}]."""
+        listing = self.cg.CGWindowListCopyWindowInfo(0, 0)  # kCGWindowListOptionAll, every window of every Space
+        if not listing:
+            return []
+        found = []
+        try:
+            for i in range(self.cf.CFArrayGetCount(listing)):
+                entry = self.cf.CFArrayGetValueAtIndex(listing, i)
+                pid = int(self._number(entry, "OwnerPID") or 0)
+                if pid not in pids:
+                    continue
+                onscreen = self.cf.CFDictionaryGetValue(entry, self.keys["IsOnscreen"])
+                rect, bounds = self.Rect(), self.cf.CFDictionaryGetValue(entry, self.keys["Bounds"])
+                if bounds:
+                    self.cg.CGRectMakeWithDictionaryRepresentation(bounds, ctypes.byref(rect))
+                alpha = self._number(entry, "Alpha")
+                found.append({"number": int(self._number(entry, "Number") or 0), "pid": pid,
+                              "layer": int(self._number(entry, "Layer") or 0), "alpha": 1.0 if alpha is None else round(alpha, 3),
+                              "onscreen": bool(onscreen and self.cf.CFBooleanGetValue(onscreen)),
+                              "rect": [int(rect.x), int(rect.y), int(rect.x + rect.w), int(rect.y + rect.h)]})
+        finally:
+            self.cf.CFRelease(listing)
+        return found
+
+
+def shown_windows(windows):
+    """The windows of a copy a person could see: on screen, not see-through, and larger than a sliver."""
+    return [w for w in windows if w["onscreen"] and w["alpha"] > 0.01 and
+            w["rect"][2] - w["rect"][0] > 2 and w["rect"][3] - w["rect"][1] > 2]
+
+
+class CopyInterrupted(KeyboardInterrupt):
+    """The holder was asked to end (SIGTERM, SIGHUP): it unwinds as an interrupt does, and its copy is ended."""
+
+
+class MacCopy:
+    """One EdgeSlicer test copy on macOS, the leader of a process group of its own that ends with this script.
+
+    Started as `<app>/Contents/MacOS/EdgeSlicer --mcp ...`, a direct child in a new session (start_new_session), so
+    its pid is known and its process group holds the copy and whatever it starts. Ended by app_quit, then SIGTERM to
+    the group, then SIGKILL; SIGTERM and SIGHUP to this script and its exit (atexit) end it the same way. Only that
+    group is ever signalled: its id is the child's own pid. The process handling is POSIX; `prefix` starts a
+    stand-in in place of the app (the launcher's tests)."""
+
+    def __init__(self, exe, datadir, args=(), port=0, log=print, copy_log=None, prefix=None, interval=0.5):
+        self.exe = Path(app_executable(exe)).absolute()
+        self.datadir = check_datadir(datadir, self.exe)
+        self.args, self.port, self.log, self.copy_log = list(args), port, log, copy_log
+        self.prefix = list(prefix) if prefix else [str(self.exe)]
+        self.interval = interval
+        self.process = None
+        self.pid = self.pgid = 0
+        self.ended_by_job = False  # ended by force (SIGKILL), as the job object ends a copy on Windows
+        self.ended_by = ""
+        self.client = None
+        self._code = None
+        self._sampling = False
+        self._remote, self._images = {}, {}
+        self._seen = {"samples": 0, "front_was_copy": [], "windows_shown": [], "types": set()}
+        self._graphics = None
+        self._old_handlers = {}
+        self._atexit = None
+
+    # -- start --------------------------------------------------------------------------------
+
+    def start(self):
+        import atexit
+        import signal
+        import subprocess
+        self.datadir.mkdir(parents=True, exist_ok=True)
+        stale = self.datadir / "mcp" / "server.json"
+        if stale.exists():
+            stale.unlink()
+            self.log("removed a server.json left by a copy that was ended")
+        command = self.prefix + ["--mcp", "--datadir", str(self.datadir), "--no-hub"]
+        if self.port:
+            command += ["--mcp-port", str(self.port)]
+        command += self.args
+        env = dict(os.environ, EDGESLICER_NO_HUB="1")
+        output = open(self.copy_log, "ab") if self.copy_log else subprocess.DEVNULL
+        try:
+            self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                                            env=env, cwd=str(self.datadir), start_new_session=True, close_fds=True)
+        finally:
+            if output is not subprocess.DEVNULL:
+                output.close()
+        self.pid = self.process.pid
+        self.pgid = self.pid  # start_new_session: the child leads a new session and a process group of its own id
+        # Ended with this script, whatever way it ends short of SIGKILL.
+        self._atexit = lambda: self.stop(10, self.client) if self.process is not None else None
+        atexit.register(self._atexit)
+        if threading.current_thread() is threading.main_thread():
+            for name in SIGNALS_ENDING_THE_HOLDER:
+                if hasattr(signal, name):
+                    self._old_handlers[name] = signal.signal(getattr(signal, name), self._on_signal)
+        self.log("started pid %d, the leader of process group %d (a session of its own); in agent test mode it is never "
+                 "the active app and its windows are see-through" % (self.pid, self.pgid))
+        return self
+
+    def _on_signal(self, number, frame):
+        raise CopyInterrupted("signal %d" % number)
+
+    def exited(self):
+        return self.process is None or self.process.poll() is not None
+
+    def exit_code(self):
+        return self._code if self.process is None else self.process.poll()
+
+    def wait_server(self, timeout=180):
+        """The endpoint's client once <datadir>/mcp/server.json names this copy's pid and answers initialize."""
+        self.client = TestCopy.wait_server(self, timeout)  # the same wait as on Windows: it reads only the data folder
+        return self.client
+
+    def instance_api(self, timeout=60):
+        return TestCopy.instance_api(self, timeout)
+
+    def pids(self):
+        """The processes of the copy's group now, the copy first (just the copy where `ps` gives nothing)."""
+        if not self.pid:
+            return []
+        found = set()
+        for line in _run_text(["ps", "-A", "-o", "pid=,pgid="]).splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0].isdigit() and parts[1] == str(self.pgid):
+                found.add(int(parts[0]))
+        if not found:
+            return [] if self.exited() else [self.pid]
+        return ([self.pid] if self.pid in found else []) + sorted(found - {self.pid})
+
+    # -- what the owner can see, read only ------------------------------------------------------
+
+    def windows(self, visible_only=True, pids=None):
+        """The group's windows from the window server (no names, no pixels): [{number, pid, layer, alpha, onscreen,
+        rect}]. visible_only keeps those a person could see."""
+        try:
+            if self._graphics is None:
+                self._graphics = _CoreGraphics()
+            found = self._graphics.windows(set(self.pids() if pids is None else pids))
+        except (OSError, AttributeError, ValueError):
+            return []
+        return shown_windows(found) if visible_only else found
+
+    def app_type(self):
+        """lsappinfo's type of the copy: Foreground (a Dock tile, can be the active app), UIElement, BackgroundOnly,
+        or None while it has not checked in."""
+        return parse_lsappinfo_info(_run_text(["lsappinfo", "info", "-only", "pid,ApplicationType", str(self.pid)])).get("type")
+
+    def visible_desktop(self):
+        """Read only: the app in front (lsappinfo), whether it is the copy, and the copy's windows a person could
+        see. The pointer is not read on macOS."""
+        front = parse_lsappinfo_front(_run_text(["lsappinfo", "front"]))
+        info = parse_lsappinfo_info(_run_text(["lsappinfo", "info", "-only", "pid", front])) if front else {"pid": None}
+        pids = self.pids()
+        return {"foreground": front, "foreground_pid": info["pid"], "foreground_is_copy": info["pid"] in pids,
+                "pointer": None, "copy_windows_shown": self.windows(True, pids)}
+
+    def screenshot(self, hwnd, path):
+        raise RuntimeError("not possible on macOS from outside the app: use window_screenshot (--check screenshot)")
+
+    def close_window(self, hwnd):
+        raise RuntimeError("not possible on macOS without sending events: use dialog_answer")
+
+    # -- sampling: outbound connections and what the owner could see, all run long ---------------
+
+    def tcp_remote(self):
+        pids = self.pids()
+        if not pids:
+            return set()
+        return parse_lsof_tcp(_run_text(["lsof", "-nP", "-a", "-iTCP", "-p", ",".join(str(p) for p in pids)]))
+
+    def sample_outbound(self, interval=1.0):
+        """Samples the group's TCP connections (lsof, every `interval` s) and what the owner could see (lsappinfo
+        and the window server, every self.interval s) on threads until stop()."""
+        self._sampling = True
+
+        def outbound():
+            while self._sampling and not self.exited():
+                for item in self.tcp_remote():
+                    self._remote.setdefault(item, time.strftime("%H:%M:%S"))
+                time.sleep(interval)
+
+        def seen():
+            while self._sampling and not self.exited():
+                desk = self.visible_desktop()
+                self._seen["samples"] += 1
+                if desk["foreground_is_copy"]:
+                    self._seen["front_was_copy"].append(time.strftime("%H:%M:%S"))
+                    self.log("WARNING: the copy is the app in front (%s)" % desk["foreground"])
+                if desk["copy_windows_shown"]:
+                    self._seen["windows_shown"].append({"at": time.strftime("%H:%M:%S"), "windows": desk["copy_windows_shown"]})
+                if self._seen["samples"] % 4 == 1:
+                    kind = self.app_type()
+                    if kind:
+                        self._seen["types"].add(kind)
+                time.sleep(self.interval)
+        for fn in (outbound, seen):
+            threading.Thread(target=fn, daemon=True).start()
+
+    def outbound_seen(self):
+        return [{"pid": pid, "main": pid == self.pid, "image": "", "address": address, "port": port, "first_seen": at}
+                for (pid, address, port), at in sorted(self._remote.items())]
+
+    def visibility_seen(self):
+        """What the samples saw: how many, when the copy was in front, its windows a person could have seen, and
+        the types lsappinfo gave it. `hidden` is True when none was in front or shown."""
+        seen = dict(self._seen, types=sorted(self._seen["types"]))
+        seen["windows_shown"] = seen["windows_shown"][:20]
+        seen["hidden"] = not self._seen["front_was_copy"] and not self._seen["windows_shown"] and \
+            "Foreground" not in self._seen["types"]
+        return seen
+
+    # -- end ----------------------------------------------------------------------------------
+
+    def _group_alive(self):
+        """Whether a process of the copy's group is still there. While one is, the group's id cannot be reused, so a
+        signal to the group reaches only processes started here."""
+        if not self.pgid or not hasattr(os, "killpg"):
+            return False
+        listed = _run_text(["ps", "-A", "-o", "pgid="])
+        return str(self.pgid) in listed.split()
+
+    def _signal_group(self, name):
+        import signal
+        if hasattr(os, "killpg") and self.pgid:
+            try:
+                os.killpg(self.pgid, getattr(signal, name))
+            except (ProcessLookupError, PermissionError):
+                pass
+        elif self.process is not None and self.process.poll() is None:
+            (self.process.terminate if name == "SIGTERM" else self.process.kill)()
+
+    def _wait(self, seconds):
+        import subprocess
+        try:
+            self.process.wait(seconds)
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+
+    def stop(self, timeout=30, client=None):
+        """Asks the copy to quit (app_quit); if it has not ended in `timeout` s, SIGTERM to its process group, then
+        SIGKILL after 10 s. Then any process left in the group (one the copy started) gets the same."""
+        import signal
+        self._sampling = False
+        if self.process is None:
+            return None
+        # A second SIGTERM while the copy is being ended must not cut the ending short.
+        for name in self._old_handlers:
+            signal.signal(getattr(signal, name), lambda number, frame: None)
+        self.ended_by = "itself" if self.exited() else ""
+        if not self.exited() and client is not None:
+            try:
+                try:
+                    reply = client.call("app_quit")
+                except McpError as err:
+                    if "unsaved_changes" not in str(err) and "discard" not in str(err):
+                        raise
+                    self.log("app_quit: unsaved changes in the scratch copy, dropping them")
+                    reply = client.call("app_quit", {"discard": True})
+                self.log("app_quit: %s" % json.dumps(reply))
+                if self._wait(timeout):
+                    self.ended_by = "app_quit"
+                else:
+                    self.log("still running %d s after app_quit" % timeout)
+            except Exception as err:
+                self.log("app_quit: %s" % str(err)[:300])
+        if not self.exited():
+            self.log("SIGTERM to process group %d (only the copy started here)" % self.pgid)
+            self._signal_group("SIGTERM")
+            if self._wait(10):
+                self.ended_by = "SIGTERM"
+            else:
+                self.log("still running 10 s after SIGTERM: SIGKILL to process group %d" % self.pgid)
+                self._signal_group("SIGKILL")
+                self._wait(10)
+                self.ended_by, self.ended_by_job = "SIGKILL", True
+        code = self.process.poll()
+        if self._group_alive():  # what the copy started and left behind
+            self.log("processes left in group %d: SIGTERM" % self.pgid)
+            self._signal_group("SIGTERM")
+            for _ in range(20):
+                if not self._group_alive():
+                    break
+                time.sleep(0.25)
+            else:
+                self.log("SIGKILL to what is left of group %d" % self.pgid)
+                self._signal_group("SIGKILL")
+        self._code, self.process = code, None
+        for name, handler in self._old_handlers.items():
+            signal.signal(getattr(signal, name), handler)
+        self._old_handlers = {}
+        if self._atexit is not None:
+            import atexit
+            atexit.unregister(self._atexit)
+            self._atexit = None
+        self.log("ended, exit code %s%s" % (code, " (by SIGKILL)" if self.ended_by_job else ""))
+        return code
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *exc):
+        self.stop(10, self.client)
+
+
+def make_copy(exe, datadir, args=(), port=0, log=print, out=None):
+    """The test copy for this system, behind one interface (start, exited, wait_server, instance_api, windows,
+    visible_desktop, sample_outbound, outbound_seen, screenshot, close_window, stop): TestCopy on Windows (a
+    private desktop and a job object), MacCopy on macOS (a process group; the app keeps itself out of sight)."""
+    if IS_WINDOWS:
+        return TestCopy(exe, datadir, args, port, log)
+    if sys.platform == "darwin":
+        return MacCopy(exe, datadir, args, port, log, copy_log=str(Path(out) / "copy.log") if out else None)
+    raise RuntimeError("the launcher runs on Windows and macOS; on other systems start the copy yourself and use McpClient")
+
+
 # ---- checks -----------------------------------------------------------------------------------
 
 def check_dialog(copy, client, post, report, args_answer=True):
@@ -897,8 +1323,11 @@ def check_inspect(copy, client, report):
                   off_screen=text.count("[off-screen]"), scrolled_out=text.count("[scrolled out]"),
                   popups_listed=len(popup_lines), popup_windows=len([w for w in windows if w.get("kind") == "popup"]))
     result["has_file_toolbar_button"] = any('] tool "File"' in l for l in result["toolbar_buttons"])
+    # macOS has the system's menu bar and no title bar of the app's own, so no File button there.
+    result["file_button_expected"] = sys.platform != "darwin"
     ok = (result["nodes"] and result["nodes"] > 20 and result["menu_items"] and result["menu_items"] > 20 and
-          result["has_file_toolbar_button"] and result["popups_listed"] == result["popup_windows"] and
+          (result["has_file_toolbar_button"] or not result["file_button_expected"]) and
+          result["popups_listed"] == result["popup_windows"] and
           result["has_preferences_menu_item"] and result["buttons"] and windows and windows[0].get("kind") == "main" and
           not [key for key in changed if key not in volatile] and bad_target_refused and no_dialog_refused and
           not desk_before["foreground_is_copy"] and not desk_after["foreground_is_copy"])
@@ -1095,13 +1524,23 @@ def check_set(copy, client, report, datadir):
             step["ok"] = state["presets"]["process"] == other and step["heading_refused"]
     steps["preset_combo_switches_preset"] = step
 
-    # 4b. A filament list of the sidebar: the first filament becomes another preset.
-    ref, line = ref_of("PlaterPresetComboBox", '= "Generic PLA"')
+    # 4b. A filament list of the sidebar: the first filament becomes another preset (Generic PETG, or the printer's
+    # own first PETG where its list has no generic one, as a system printer's has not).
+    first = (client.call("app_state")["presets"].get("filaments") or [""])[0]
+    ref, line = None, ""
+    for shown in dict.fromkeys(("Generic PLA", first, first.split(" @")[0])):  # the list shows a name without "@..."
+        if shown and ref is None:
+            ref, line = ref_of("PlaterPresetComboBox", '= "%s"' % shown)
     step = {"line": line[:160]}
     if ref:
         step["filaments_before"] = client.call("app_state")["presets"]["filaments"]
+        options = re.search(r"\[options: ([^]]*)\]", line)
+        options = [o.strip() for o in options.group(1).split(" | ")] if options else []
+        petg = "Generic PETG" if "Generic PETG" in options or not options else \
+            next((o for o in options if "PETG" in o and not o.startswith("-")), "Generic PETG")
+        step["picked"] = petg
         try:
-            step["reply"], step["seconds"] = timed({"ref": ref, "value": "Generic PETG"})
+            step["reply"], step["seconds"] = timed({"ref": ref, "value": petg})
         except McpError as err:
             step["error"] = str(err)[:300]
         state = _wait_for(lambda: client.call("app_state"),
@@ -1235,6 +1674,10 @@ def _wait_dialogs(client, want, timeout=15):
     return dialogs
 
 
+# How the app pictures one of its windows: PrintWindow on Windows, the window drawing itself on macOS.
+WINDOW_SOURCE = "cache_display" if sys.platform == "darwin" else "print_window"
+
+
 def check_screenshot(copy, client, report, out):
     """window_screenshot gives pictures of the copy's own windows, made inside the app, and saves nothing itself:
 
@@ -1292,7 +1735,7 @@ def check_screenshot(copy, client, report, out):
     main_entry = next((w for w in windows if w.get("kind") == "main"), {})
     main, png_main = shoot("main", "main", max_dim=2000)
     result["main_window"] = {key: main_entry.get(key) for key in ("width", "height", "state")}
-    need("main_source", main.get("source") == "print_window")
+    need("main_source", main.get("source") == WINDOW_SOURCE)
     need("main_size", main["width"] >= 600 and abs(main["width"] - (main_entry.get("width") or 0)) <= 40)
     need("main_drawn", main["stats"]["colours"] >= 60)
     need("main_canvas_filled", not main.get("approximate"))
@@ -1332,7 +1775,7 @@ def check_screenshot(copy, client, report, out):
         need("preferences_open", bool(dialogs))
         if dialogs:
             dialog, _ = shoot("dialog_preferences", "dialog", max_dim=2000)
-            need("dialog_source", dialog.get("source") == "print_window")
+            need("dialog_source", dialog.get("source") == WINDOW_SOURCE)
             need("dialog_drawn", dialog["stats"]["colours"] >= 15 and dialog["width"] >= 200 and dialog["height"] >= 150)
             listed = [w for w in client.call("window_list")["windows"] if w.get("modal") and w.get("ref")]
             result["dialog_window"] = listed[-1] if listed else None
@@ -1488,7 +1931,7 @@ def check_commands(copy, client, report, out, with_printer=False):
             return _code(err) == code, {"error": str(err)[:300]}
 
     datadir = Path(copy.datadir).resolve()
-    benchy = copy.exe.parent / "resources" / "handy_models" / "3DBenchy.3mf"
+    benchy = resources_dir(copy.exe) / "handy_models" / "3DBenchy.3mf"
     names = [tool["name"] for tool in client.tools()]
     wanted = ["project_new", "project_open", "project_import", "project_save", "object_list", "object_select", "plate_list", "plate_select",
               "plate_slice", "job_cancel", "view_set", "preset_list", "preset_select", "settings_get", "settings_set"]
@@ -1904,6 +2347,53 @@ def seed_send_preset(datadir, exe):
         out.write("sync_info = \nuser_id = \nsetting_id = \nbase_id = \nupdated_time = 0\n")
 
 
+def seed_test_printer(datadir, exe):
+    """Selects the Snapmaker J1 system printer in a scratch data folder before the start: its model goes into the
+    conf's models (so the system preset is installed) and the preset becomes the selected printer. A real printer
+    has limits, so `check set` sees the app refuse a layer height over the nozzle's (step 5); the scratch "Default
+    Printer" has none. No print host is set. Only the conf under datadir; a folder without a conf gets one."""
+    datadir = check_datadir(datadir, exe)  # before the first write: never a folder with real profiles
+    conf = datadir / "EdgeSlicer.conf"
+    data = {}
+    if conf.is_file():
+        raw = conf.read_text(encoding="utf-8")
+        try:
+            data = json.loads(raw[: raw.rfind("}") + 1])  # a checksum comment may follow the object
+        except ValueError:
+            raise ValueError("--seed-printer: %s is not a conf this can select a printer in" % conf)
+    models = data.setdefault("models", [])
+    if not any(m.get("model") == "Snapmaker J1" for m in models):
+        models.append({"model": "Snapmaker J1", "nozzle_diameter": "0.4", "vendor": "Snapmaker"})
+    data.setdefault("presets", {})["machine"] = SEND_MODEL_PRESET
+    datadir.mkdir(parents=True, exist_ok=True)
+    with open(conf, "w", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps(data, indent=4))
+    return SEND_MODEL_PRESET
+
+
+# macOS: the web view has no proxy cut yet (tests/design_orca_mcp_port.md, the send-path test), so a copy there gets
+# no printer preset with a host.
+NO_SEND_PRESET_ON_MAC = ("--seed-send-preset is not for macOS yet: its web view has no proxy cut, and a printer preset "
+                         "with a host must wait for one (tests/design_orca_mcp_port.md); --seed-printer selects a printer "
+                         "with no host")
+
+
+def window_warning(client, size):
+    """A warning when the main window is not the size --window asked for: the system fits a window to the display,
+    and a smaller one may have no room for Slice plate, Print and the tab gear. None when it is, or for keep."""
+    if size is None:
+        return None
+    try:
+        main = next((w for w in client.call("window_list")["windows"] if w.get("kind") == "main"), {})
+    except (McpError, OSError, ValueError, KeyError):
+        return None
+    width, height = main.get("width"), main.get("height")
+    if not width or not height or (abs(width - size[0]) <= 40 and abs(height - size[1]) <= 40):
+        return None
+    return ("WARNING: --window asked for %dx%d, the main window is %dx%d (the display is smaller): what has no room is "
+            "marked [off-screen] and a click on it is refused" % (size[0], size[1], width, height))
+
+
 # widget_click refuses a button the window has no room for.
 NARROW_WINDOW = ("the main window has no room for Slice plate / Print (widget_list marks them [off-screen]): start the copy "
                  "with a wider window (--window, default %s)" % WINDOW_DEFAULT)
@@ -2012,10 +2502,12 @@ def run(args):
         seed_send_preset(args.datadir, args.exe)
     try:
         log("window: %s" % set_window(args.datadir, args.exe, args.window))
+        if getattr(args, "seed_printer", False):
+            log("printer: %s" % seed_test_printer(args.datadir, args.exe))
     except ValueError as err:
         log("FAILED: %s" % err)
         return EXIT_USAGE
-    copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
+    copy = make_copy(args.exe, args.datadir, args.arg or [], args.port, log, out)
     client = None
     try:
         copy.start()
@@ -2026,6 +2518,10 @@ def run(args):
         state = client.call("app_state")
         report["ready"], report["app_state"] = ready, state
         log("ready: %s, tools: %s" % (ready, ", ".join(report["tools"])))
+        warning = window_warning(client, args.window)
+        if warning:
+            report["window_warning"] = warning
+            log(warning)
         report["discovery_file"] = str(copy.datadir / "mcp" / "server.json")
         if args.port:
             # --mcp-port is honoured: the discovery file and app_state both name the port that was asked for.
@@ -2072,7 +2568,9 @@ def run(args):
             log("check set: %s (%s)" % ("pass" if passed else "FAIL", ", ".join(report["set"]["failed"]) or "all steps hold"))
             report["checks"]["set"] = passed
             ok = ok and passed
-        if args.shot:
+        if args.shot and not isinstance(copy, TestCopy):
+            log("--shot: not on macOS, where nothing outside the app pictures its windows; --check screenshot does")
+        elif args.shot:
             for index, window in enumerate(w for w in copy.windows() if w["rect"][2] - w["rect"][0] > 50):
                 size = copy.screenshot(window["hwnd"], str(out / ("window%d.png" % index)))
                 log("window %d: '%s' %s %dx%d" % (index, window["title"], window["class"], size[0], size[1]))
@@ -2096,6 +2594,15 @@ def run(args):
         log("FAILED: %r" % err)
     finally:
         try:
+            if hasattr(copy, "visibility_seen"):
+                # macOS: the copy was never the app in front, showed no window a person could see, and had no Dock tile.
+                report["visibility"] = seen = copy.visibility_seen()
+                report["app_type"] = sorted(seen["types"])
+                log("check hidden: %s (%d samples, in front %d times, windows shown %d times, types %s)" %
+                    ("pass" if seen["hidden"] else "FAIL", seen["samples"], len(seen["front_was_copy"]),
+                     len(seen["windows_shown"]), ", ".join(seen["types"]) or "-"))
+                report["checks"]["hidden"] = seen["hidden"]
+                ok = ok and seen["hidden"]
             report["exit_code"] = copy.stop(args.stop_timeout, None if args.no_quit_tool else client)
             report["ended_by_job_object"] = copy.ended_by_job
             report["ended_by"] = copy.ended_by
@@ -2350,11 +2857,13 @@ def command_start(args):
         seed_send_preset(args.datadir, args.exe)
     try:
         log("window: %s" % set_window(args.datadir, args.exe, args.window))
+        if getattr(args, "seed_printer", False):
+            log("printer: %s" % seed_test_printer(args.datadir, args.exe))
     except ValueError as err:
         log("FAILED: %s" % err)
         return EXIT_USAGE
     try:
-        copy = TestCopy(args.exe, args.datadir, args.arg or [], args.port, log)
+        copy = make_copy(args.exe, args.datadir, args.arg or [], args.port, log, out)
     except RuntimeError as err:
         log("FAILED: %s" % err)
         return EXIT_USAGE
@@ -2363,11 +2872,17 @@ def command_start(args):
     try:
         copy.start()
         note.parent.mkdir(parents=True, exist_ok=True)
-        note.write_text(json.dumps({"holder_pid": os.getpid(), "pid": copy.pid, "out": str(out)}), encoding="utf-8")
+        held = {"holder_pid": os.getpid(), "pid": copy.pid, "out": str(out)}
+        if getattr(copy, "pgid", 0):
+            held["pgid"] = copy.pgid  # macOS: the process group that holds the copy and what it starts
+        note.write_text(json.dumps(held), encoding="utf-8")
         copy.sample_outbound()
         client = copy.wait_server(args.start_timeout)
         ready = client.call("app_wait", {"for": "ready", "timeout_s": 50})
         info = json.loads((copy.datadir / "mcp" / "server.json").read_text(encoding="utf-8"))
+        warning = window_warning(client, args.window)
+        if warning:
+            log(warning)
         # The one line a caller waits for. No token: `call` reads it from server.json.
         log("READY " + json.dumps({"pid": copy.pid, "port": info.get("port"), "datadir": str(copy.datadir),
                                    "ready": bool(isinstance(ready, dict) and ready.get("satisfied")),
@@ -2385,6 +2900,11 @@ def command_start(args):
         try:
             main_process = [item for item in copy.outbound_seen() if item["main"]]
             log("outbound connections seen from the copy's main process: %d" % len(main_process))
+            if hasattr(copy, "visibility_seen"):
+                seen = copy.visibility_seen()
+                log("seen by the owner: %s (%d samples, in front %d times, windows shown %d times, types %s)" %
+                    ("nothing" if seen["hidden"] else "SOMETHING", seen["samples"], len(seen["front_was_copy"]),
+                     len(seen["windows_shown"]), ", ".join(seen["types"]) or "-"))
             if copy.process is not None:
                 code = copy.stop(args.stop_timeout, client)
                 log("ended by %s" % (copy.ended_by or "?"))
@@ -2410,6 +2930,9 @@ def main(argv=None):
     b.add_argument("--seed-send-preset", action="store_true",
                    help="before the start, write the test printer preset into the scratch data folder (it must have "
                         "been started once)")
+    b.add_argument("--seed-printer", action="store_true",
+                   help="before the start, select the Snapmaker J1 system printer in the scratch data folder (a printer "
+                        "with limits, no host)")
     b.add_argument("--start-timeout", type=int, default=180)
     b.add_argument("--window", type=parse_window, default=WINDOW_DEFAULT, metavar="WxH",
                    help="the main window's size, set in the scratch data folder's EdgeSlicer.conf before the start "
@@ -2450,6 +2973,9 @@ def main(argv=None):
     r.add_argument("--seed-send-preset", action="store_true",
                    help="before the start, write the test printer preset the sendpath check uses into the scratch "
                                  "data folder (a Snapmaker J1 whose host is the documentation address 192.0.2.1)")
+    r.add_argument("--seed-printer", action="store_true",
+                   help="before the start, select the Snapmaker J1 system printer in the scratch data folder: a printer "
+                        "with limits, so check set's refused value raises the app's dialog; no host is set")
     r.add_argument("--close-dialogs-by-message", action="store_true",
                    help="close the dialog check's dialogs by WM_CLOSE as before dialog_answer existed")
     r.add_argument("--no-quit-tool", action="store_true", help="end by WM_CLOSE as before app_quit existed")
@@ -2488,10 +3014,15 @@ def main(argv=None):
         info.pop("png")
         _emit(info)
         return EXIT_OK
+    args.exe = str(app_executable(args.exe))  # macOS: the .app's executable
     try:
         check_datadir(args.datadir, args.exe)
     except ValueError as err:
         parser.error(str(err))
+    if sys.platform == "darwin" and args.seed_send_preset:
+        parser.error(NO_SEND_PRESET_ON_MAC)
+    if sys.platform == "darwin" and getattr(args, "close_dialogs_by_message", False):
+        parser.error("--close-dialogs-by-message is Windows only: on macOS nothing posts to a window, dialog_answer closes it")
     if args.command == "start":
         return command_start(args)
     return run(args)

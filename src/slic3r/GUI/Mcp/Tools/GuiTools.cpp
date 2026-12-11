@@ -84,7 +84,7 @@ void register_gui_tools(CommandCatalog& catalog)
         "with `app_wait {for:\"no_dialog\"}` or app_state. Refused: a disabled button (the dialog disabled it on "
         "purpose), a button the dialog does not show, and a colour or font box the system draws, which has no "
         "buttons to press. A message box the system draws is answered too, by yes, no, ok or cancel as its buttons "
-        "are (Windows only); one that was just asked for is waited for up to 1 s, until its window is there. `dialog` (an id from app_state.dialogs) makes the call fail unless that dialog is still the "
+        "are (Windows and macOS); one that was just asked for is waited for up to 1 s, until its window is there. `dialog` (an id from app_state.dialogs) makes the call fail unless that dialog is still the "
         "innermost one. Rule for files: a file or folder picker never opens in a test copy. It is cancelled as it "
         "opens and counted as a refusal, and no command hands a path to a dialog; a button that saves writes where "
         "the app already points, which is the scratch data folder or a file the caller opened.",
@@ -95,6 +95,18 @@ void register_gui_tools(CommandCatalog& catalog)
             const std::string  name   = arg_string(args, "button");
             const int          wanted = arg_int(args, "dialog", 0);
             AutomationRuntime& runtime = ctx.runtime();
+#ifdef __APPLE__
+            // macOS: an open system message box runs none of wx's events, so no UI call reaches it. Its button is
+            // pressed from this thread instead, in this process (ModalTracker.hpp, press_open_message_box).
+            if (std::optional<json> box = press_open_message_box(runtime.modals().published(), name, wanted)) {
+                if (box->contains("code")) {
+                    const std::string why = box->value("error", std::string());
+                    box->erase("error");
+                    throw ToolFailure(why, std::move(*box));
+                }
+                return ToolResult::ok(std::move(*box));
+            }
+#endif
             // One try at the press, on the UI thread. A system message box is on the modal stack from the moment
             // it is asked for, a little before its window exists: such a box comes back as {box_not_shown} and is
             // tried again below, from this thread, so the UI thread is never held waiting for it.

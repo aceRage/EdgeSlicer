@@ -27,7 +27,8 @@ class FakeProfileRoot:
         self.exe = root / "install" / "EdgeSlicer.exe"
         self.exe.parent.mkdir()
         self.exe.write_bytes(b"")
-        self.appdata = root / "appdata"
+        # macOS: the profile root is ~/Library/Application Support, so the home folder is pointed here instead.
+        self.appdata = root / "home" / "Library" / "Application Support" if sys.platform == "darwin" else root / "appdata"
         self.profile = self.appdata / "EdgeSlicer"
         self.profile.mkdir(parents=True)
         self.conf = self.profile / "EdgeSlicer.conf"
@@ -37,6 +38,8 @@ class FakeProfileRoot:
         self.saved = {name: os.environ.get(name) for name in ("APPDATA", "XDG_CONFIG_HOME", "HOME")}
         os.environ["APPDATA"] = str(self.appdata)
         os.environ["XDG_CONFIG_HOME"] = str(self.appdata)
+        if sys.platform == "darwin":
+            os.environ["HOME"] = str(root / "home")
         return self
 
     def __exit__(self, *exc):
@@ -48,7 +51,6 @@ class FakeProfileRoot:
         self.tmp.cleanup()
 
 
-@unittest.skipIf(sys.platform == "darwin", "the protected root on macOS is under the home folder, not an environment variable")
 class SeedGuard(unittest.TestCase):
     def test_seed_refuses_a_profile_folder_before_writing(self):
         with FakeProfileRoot() as fake:
@@ -238,7 +240,6 @@ def command(argv):
     return code, out.getvalue()
 
 
-@unittest.skipIf(sys.platform == "darwin", "the protected root on macOS is under the home folder, not an environment variable")
 class WindowSize(unittest.TestCase):
     VALUE = "40; 40; 1700; 900; 0"
 
@@ -388,7 +389,6 @@ class SessionArguments(unittest.TestCase):
             't(a: "x"|"y", b?: string|integer = "current", c?: any)')
 
 
-@unittest.skipIf(sys.platform == "darwin", "the protected root on macOS is under the home folder, not an environment variable")
 class StartGuard(unittest.TestCase):
     def test_start_refuses_a_profile_folder_before_it_writes_or_starts_anything(self):
         with FakeProfileRoot() as fake:

@@ -226,14 +226,14 @@ bool capture_window(wxTopLevelWindow& window, WindowCapture& out, std::string& e
     return true;
 }
 
-#else // !_WIN32
+#elif !defined(__APPLE__) // macOS: WindowCapture_mac.mm
 
 bool window_capture_supported() { return false; }
 
 bool capture_window(wxTopLevelWindow&, WindowCapture& out, std::string& err, std::string& code)
 {
     out  = WindowCapture();
-    err  = "Window pictures are made on Windows only in this build; target \"canvas\" gives the 3D view everywhere";
+    err  = "Window pictures are made on Windows and macOS only in this build; target \"canvas\" gives the 3D view everywhere";
     code = "unsupported";
     return false;
 }

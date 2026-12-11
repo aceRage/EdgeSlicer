@@ -4391,7 +4391,8 @@ bool GUI_App::on_init_inner()
     profiler.mark("update_mode");
 
 #ifdef __APPLE__
-   other_instance_message_handler()->bring_instance_forward();
+   if (!Slic3r::AgentTestMode::enabled()) // a test copy (--mcp) never comes to the front: the owner may be at the Mac
+       other_instance_message_handler()->bring_instance_forward();
 #endif //__APPLE__
 
     Bind(EVT_HTTP_ERROR, &GUI_App::on_http_error, this);

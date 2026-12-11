@@ -69,9 +69,9 @@ void register_view_tools(CommandCatalog& catalog)
         "something covers it. Not in a window's picture: open menus, drop-down lists and tooltips, and other windows "
         "of the app lying over it. Refused: a minimized or hidden window, a window hidden from automation, a dialog "
         "the system draws (a message or colour box), and the Showcase view. Window pictures are made on Windows "
-        "only; elsewhere only canvas works and the others answer `unsupported`. The app writes no file: save the "
+        "and macOS; elsewhere only canvas works and the others answer `unsupported`. The app writes no file: save the "
         "image on your side. The reply's text gives `width` and `height` of the capture, `image_width` and "
-        "`image_height` of the picture sent, `source` (framebuffer or print_window) and, when a part may differ "
+        "`image_height` of the picture sent, `source` (framebuffer, print_window on Windows or cache_display on macOS) and, when a part may differ "
         "from the window, `approximate` with a `note`. A picture shows field values as the window does, including "
         "ones widget_list leaves out.",
         object_schema({{"target", prop("string", "main (default), canvas, dialog, or a window's ref from window_list")},
