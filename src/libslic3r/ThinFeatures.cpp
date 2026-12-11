@@ -1,5 +1,7 @@
 #include "ThinFeatures.hpp"
 
+#include "BoundingBox.hpp"
+
 #include "ClipperUtils.hpp"
 #include "I18N.hpp"
 #include "LocalesUtils.hpp"
