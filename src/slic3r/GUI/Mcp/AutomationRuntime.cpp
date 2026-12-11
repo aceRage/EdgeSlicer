@@ -15,6 +15,10 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/RemoteAccess.hpp"
 #include "libslic3r/Utils.hpp"
+#ifdef __APPLE__
+#include "libslic3r/AgentTestMode.hpp"
+#include "slic3r/GUI/Mcp/MacAgentApp.hpp"
+#endif
 
 #include <boost/log/trivial.hpp>
 
@@ -53,6 +57,11 @@ public:
         // events from a message hook when the loop takes a message off the thread's queue, so give it one rather
         // than wait for an unrelated message.
         wxWakeUpMainThread();
+#elif defined(__APPLE__)
+        // A system message box's modal loop runs none of wx's events: in agent test mode, run them from the main
+        // queue, which that loop serves (Mcp/MacAgentApp.mm).
+        if (AgentTestMode::enabled())
+            mac_agent_run_pending_in_alert();
 #endif
     }
 };

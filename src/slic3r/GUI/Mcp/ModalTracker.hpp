@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -79,8 +80,8 @@ bool is_picker(wxDialog* dialog);
 // The standard id a button name stands for (yes, no, ok, cancel, close, apply, save) or a numeric id, or wxID_NONE.
 int standard_dialog_button(const std::string& button);
 // The buttons of a message box the system draws (wxMessageBox, wxMessageDialog), from its style: [{id, label,
-// enabled}] with the ids wxID_YES, wxID_NO, wxID_OK, wxID_CANCEL. Empty for any other dialog, and on a platform
-// where no call can press them (macOS, where an open alert runs none of wx's events; Linux is not ported).
+// enabled}] with the ids wxID_YES, wxID_NO, wxID_OK, wxID_CANCEL. Empty for any other dialog, and on Linux (not
+// ported). On macOS an open alert runs none of wx's events: press_open_message_box() presses it.
 nlohmann::json message_box_buttons(wxDialog* dialog);
 // The shown buttons of a wx dialog, or those of a system message box: [{id, label, enabled}]. Empty for any other
 // dialog the system draws. UI thread only.
@@ -105,6 +106,15 @@ enum class DialogPress
 // pointer moves and no key is sent. Without such a button, cancel and close ask a modal dialog to close as its
 // close box does. A disabled button is not pressed: the dialog disabled it on purpose. UI thread only.
 DialogPress press_dialog_button(wxDialog* dialog, int id);
+
+#ifdef __APPLE__
+// macOS: an open system message box (NSAlert) runs none of wx's events, so no UI call can press it. This presses
+// the button `button` (a name or label, as dialog_answer takes it) of the box on top of `published`
+// (ModalTracker::published()) from the calling thread: the box's own button is clicked in this process
+// (Mcp/MacAgentApp.mm), no pointer moves and no key is sent. nullopt when the innermost dialog is no system message
+// box; otherwise dialog_answer's reply, or {error, code} when nothing was pressed. Any thread.
+std::optional<nlohmann::json> press_open_message_box(const nlohmann::json& published, const std::string& button, int wanted);
+#endif
 
 // Asks `dialog` to close the way its close box does: the close event goes to the dialog's own close handler, which
 // may refuse; a dialog without one is ended as Cancel ends it. False when the dialog refused. UI thread only.

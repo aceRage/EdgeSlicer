@@ -511,6 +511,22 @@ wxMenu& menu_root(wxMenu& menu)
     return *root;
 }
 
+// Whether automation lists a menu item. macOS: not the application menu's own system items (Services, Hide, Hide
+// Others, Show All: they act on other programs too, which nothing here may do), its Quit (app_quit ends a copy), nor
+// wx's placeholders for About and Preferences, which it hides because the app adds its own items for them.
+bool listed_menu_item(const wxMenuItem& item)
+{
+#ifdef __WXOSX__
+    const int id = item.GetId();
+    if ((id >= wxID_OSX_MENU_FIRST && id <= wxID_OSX_MENU_LAST) || id == wxApp::s_macExitMenuItemId ||
+        id == wxApp::s_macAboutMenuItemId || id == wxApp::s_macPreferencesMenuItemId)
+        return false;
+#else
+    (void) item;
+#endif
+    return true;
+}
+
 // A menu path's next step: "File>Export"; an item of a menu without a name of its own is named alone.
 std::string menu_path(const std::string& prefix, const std::string& label) { return prefix.empty() ? label : prefix + ">" + label; }
 
@@ -524,6 +540,11 @@ std::vector<std::pair<std::string, wxMenu*>> main_menus()
     if (frame == nullptr)
         return out;
     if (wxMenuBar* bar = frame->GetMenuBar(); bar != nullptr) {
+#ifdef __WXOSX__
+        // The application menu (About, Preferences, Themes...), which macOS draws apart from the menu bar's own.
+        if (wxMenu* apple = bar->OSXGetAppleMenu(); apple != nullptr)
+            out.emplace_back(into_u8(wxTheApp->GetAppDisplayName()), apple);
+#endif
         for (size_t i = 0; i < bar->GetMenuCount(); ++i)
             out.emplace_back(into_u8(wxStripMenuCodes(bar->GetMenuLabel(i))), bar->GetMenu(i));
         return out;
@@ -546,7 +567,7 @@ wxMenuItem* find_menu_item(int id, std::string* path)
 {
     std::function<wxMenuItem*(wxMenu*, const std::string&)> search = [&](wxMenu* menu, const std::string& prefix) -> wxMenuItem* {
         for (wxMenuItem* item : menu->GetMenuItems()) {
-            if (item->IsSeparator())
+            if (item->IsSeparator() || !listed_menu_item(*item))
                 continue;
             const std::string here = menu_path(prefix, menu_label(*item));
             if (item->GetId() == id && !item->IsSubMenu()) {
@@ -1099,7 +1120,7 @@ void UiInspector::add_menus(wxMenu* menu, const std::string& path, wxWindow* fra
                             std::size_t& omitted, const SnapshotOptions& o)
 {
     for (wxMenuItem* item : menu->GetMenuItems()) {
-        if (item->IsSeparator())
+        if (item->IsSeparator() || !listed_menu_item(*item))
             continue;
         const std::string label = menu_label(*item);
         const std::string here  = menu_path(path, label);

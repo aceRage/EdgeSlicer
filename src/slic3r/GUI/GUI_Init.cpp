@@ -8,6 +8,9 @@
 #include "slic3r/GUI/RemoteHub.hpp"
 #include "libslic3r/AgentTestMode.hpp"
 #include "slic3r/Utils/WebView2Args.hpp"
+#ifdef __APPLE__
+#include "slic3r/GUI/Mcp/MacAgentApp.hpp"
+#endif
 #include <boost/nowide/cstdlib.hpp>
 #include "common_func/common_func.hpp"
 #include <boost/log/trivial.hpp>
@@ -72,6 +75,10 @@ int GUI_Run(GUI_InitParams &params)
             }
             Slic3r::AgentTestMode::enable();
             GUI::RemoteHub::disable_spawn();
+#ifdef __APPLE__
+            // macOS has no private desktop: never the active app, no Dock tile, every window see-through (Mcp/MacAgentApp.mm).
+            GUI::Mcp::mac_agent_app_start();
+#endif
 #ifdef _WIN32
             // Before the first web view: its helper processes reach this computer only (WebView2Args.hpp).
             {

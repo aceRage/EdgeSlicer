@@ -1129,9 +1129,13 @@ screen's DC. Here a picture is made from the app's own windows only:
   its framebuffer capture at the place it sits. The picture is the window's visible frame, title bar included.
 - **Windows Graphics Capture is left out.** It can draw a border and is built to capture what a screen shows;
   `PrintWindow` gave every picture the check asks for.
-- **macOS and Linux:** the window targets answer `unsupported`. No ScreenCaptureKit, no screen-recording
-  permission, no fall-back to the screen. `canvas` uses no platform code and is expected to work there; it is not
-  built or run there in this phase.
+- **macOS (`Mcp/WindowCapture_mac.mm`, source `cache_display`):** the window's frame view draws itself into a
+  bitmap of the process (`-[NSView cacheDisplayInRect:toBitmapImageRep:]`), at the bitmap's own pixel size (twice
+  the points on a Retina display), and the 3D canvas is pasted in from its framebuffer capture as on Windows. No
+  ScreenCaptureKit, no screen-recording permission, nothing read from the screen; it works with the test copy's
+  windows see-through.
+- **Linux:** the window targets answer `unsupported`. `canvas` uses no platform code and is expected to work
+  there; it is not built or run there.
 
 **Not in a window's picture:** open menus, drop-down lists and tooltips, and other windows of the app lying over
 it (a main-window picture taken behind Preferences shows the main window alone). A dialog the system draws
@@ -1279,6 +1283,32 @@ asserts and 28 refusals hold, outbound check clean (main process 0 connections),
 - Not ported: upstream's Operations layer but `RunStatus`, preset save / rename / delete, filament slot
   commands, Preferences commands, object and plate settings, export, send.
 - Mac and Linux: not built here (the Mac session builds the stack).
+
+### 11.4.7 The Mac launcher (branch `feat/mcp-mac-launcher`)
+
+macOS has no private desktop, so a test copy there shares the owner's desktop and keeps out of it by itself. All of
+it is behind `--mcp` (agent test mode); a normal start runs only the `if` that tests for it.
+
+- **Never the active app, no Dock tile:** the activation policy "prohibited", set at
+  NSApplicationWillFinishLaunching (`Mcp/MacAgentApp.mm`, called from `GUI_Run`). The copy no longer brings itself
+  forward at start (`GUI_App.cpp`). For about 0.1 s before it finishes launching it is still a regular app with no
+  window, as every app is before it reaches that point.
+- **No window to see:** every window is fully transparent, click-through and without shadow: a wx window as it is
+  shown (a wxEVT_SHOW filter, installed before the splash), any window, a system message box included, as it is
+  ordered on screen (`orderWindow:relativeTo:`), with its appearance animation off (an NSAlert's fade-in sets its
+  alpha back otherwise). Alpha, not ordering out: a modal session orders its windows back on screen.
+- **Pictures:** `window_screenshot` draws the window in-process (11.4.5); no Screen Recording.
+- **Menus:** the application menu (About, Preferences, Themes) is listed and clickable; its system items (Services,
+  Hide, Hide Others, Show All) and Quit are not.
+- **System message boxes:** an open NSAlert runs none of wx's events, so while one is open the UI dispatcher also
+  runs wx's queued events from the main queue, which the alert's modal loop serves (the counterpart of the message
+  hook on Windows), and `dialog_answer` clicks the alert's own button in-process (`performClick:`). No event is sent.
+- **Launcher (`tools/mcp/edge_mcp.py`, `MacCopy` behind `make_copy`):** the app's executable started directly as
+  the leader of a process group of its own; ended by `app_quit`, then SIGTERM, then SIGKILL to that group only
+  (also on SIGTERM/SIGHUP to the holder and at exit); read-only checks with `lsappinfo` and the window server's
+  window list that the copy was never in front, showed no window and had no Dock tile (`check hidden`).
+  `--seed-printer` selects the Snapmaker J1 system printer with no host; `--seed-send-preset` is refused on macOS
+  (no proxy cut for WKWebView, see the send-path test above), so `--check sendpath` is Windows only.
 
 ### 11.5 Decisions added by phase 0
 

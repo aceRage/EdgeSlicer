@@ -1309,6 +1309,9 @@ if (APPLE)
             GUI/wxMediaCtrl2.mm
             GUI/wxMediaCtrl2.h
             GUI/Showcase/ShowcaseVideoMac.mm
+            GUI/Mcp/MacAgentApp.hpp
+            GUI/Mcp/MacAgentApp.mm
+            GUI/Mcp/WindowCapture_mac.mm
         )
     FIND_LIBRARY(DISKARBITRATION_LIBRARY DiskArbitration)
 else ()
