@@ -7823,7 +7823,7 @@ HubMosaic::Encoder HubServer::mosaic_encoder_locked(const std::string& ff)
                                 << " ms)";
         if (ok) m_mosaic_encoders.push_back(e);
     }
-    return m_mosaic_encoders.empty() ? HubMosaic::Encoder::None : m_mosaic_encoders.front();
+    return m_mosaic_encoders.empty() ? HubMosaic::Encoder::NoEncoder : m_mosaic_encoders.front();
 }
 
 // The cells for `ids`, in order, each with what to play or what to say.
@@ -7948,7 +7948,7 @@ std::string HubServer::mosaic_request(const std::string& query, int& status)
         std::lock_guard<std::mutex> lock(m_mosaic_mutex);
         spec.encoder = mosaic_encoder_locked(ff);
     }
-    if (spec.encoder == HubMosaic::Encoder::None) {
+    if (spec.encoder == HubMosaic::Encoder::NoEncoder) {
         status        = 503;
         out["reason"] = "no_encoder";
         return out.dump();
@@ -8044,7 +8044,7 @@ void HubServer::relay_mosaic(tcp::socket& client)
         std::shared_ptr<MosaicPipeline> pipe;
         {
             std::lock_guard<std::mutex> lock(m_mosaic_mutex);
-            if (!m_mosaic_set || ff.empty() || m_mosaic_spec.encoder == HubMosaic::Encoder::None) {
+            if (!m_mosaic_set || ff.empty() || m_mosaic_spec.encoder == HubMosaic::Encoder::NoEncoder) {
                 if (!headed) respond(client, 404, "text/plain", "no mosaic requested");
                 return;
             }
@@ -8104,7 +8104,7 @@ void HubServer::relay_mosaic(tcp::socket& client)
         }
         std::string tail = pipe->encoder_errors();
         if (tail.size() > 300) tail = tail.substr(tail.size() - 300);
-        HubMosaic::Encoder failed = HubMosaic::Encoder::None;
+        HubMosaic::Encoder failed = HubMosaic::Encoder::NoEncoder;
         {
             std::lock_guard<std::mutex> lock(m_mosaic_mutex);
             failed = m_mosaic_spec.encoder;
@@ -8121,7 +8121,7 @@ void HubServer::relay_mosaic(tcp::socket& client)
             BOOST_LOG_TRIVIAL(warning) << "RemoteHub: mosaic falls back to " << HubMosaic::encoder_name(m_mosaic_spec.encoder);
             if (m_mosaic_pipe == pipe) m_mosaic_pipe.reset();
             quick = 0;
-            if (m_mosaic_spec.encoder == HubMosaic::Encoder::None) break;
+            if (m_mosaic_spec.encoder == HubMosaic::Encoder::NoEncoder) break;
         } else if (!sleep_unless_stopping(1000)) {
             break;
         }
