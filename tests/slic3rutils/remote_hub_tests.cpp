@@ -2812,7 +2812,9 @@ TEST_CASE("derived cameras PR 4: a print host's probe target from its saved addr
         CHECK(camera_probe_target(mr_row("user:pw@192.0.2.7")).host.empty());
         CHECK(camera_probe_target(mr_row("192.0.2.7:99999")).host.empty());
         CHECK(camera_probe_target(mr_row("ftp://192.0.2.7")).host.empty());
-        CHECK(camera_probe_target(mr_row("")).host.empty());
+        // No url: the row's bare ip is used; neither: no host.
+        CHECK(camera_probe_target(mr_row("")).host == "192.0.2.7");
+        CHECK(camera_probe_target(R"({"id":"ph:voron","kind":"printhost","host_type":"octoprint","configured":true})").host.empty());
     }
 }
 
