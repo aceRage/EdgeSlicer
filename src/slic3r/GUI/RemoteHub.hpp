@@ -487,11 +487,17 @@ struct DerivedCamera
 {
     std::string id;     // the printer id, which is also the camera id (the app's cameraFor joins on it)
     std::string alias;  // the printer's name
-    std::string kind;   // which derivation made it: "u1" | "elegoo" | "bambu" (hub page, log)
-    std::string rkind;  // the Stream-tab descriptor it plays as: "url" (relayed U1) | "elegoo" |
-                        // "go2rtc" (Bambu RTSPS/RTSP, d_<id>) | "p1" (Bambu port 6000 via /bambu)
-    std::string proto;  // Bambu only: the printer's LAN liveview, "rtsps" | "rtsp" | "local"
-    std::string ip;     // the printer's LAN host; hub-side only, never in a phone answer or a log line
+    std::string kind;   // which derivation made it: "u1" | "elegoo" | "bambu" | "moonraker" | "flashforge" (hub page, log)
+    std::string rkind;  // the Stream-tab descriptor it plays as: "url" (relayed U1 / camera-streamer) | "elegoo" |
+                        // "go2rtc" (Bambu RTSPS/RTSP, Moonraker / FlashForge, d_<id>) | "p1" (Bambu port 6000 via /bambu)
+    std::string proto;  // Bambu: the printer's LAN liveview, "rtsps" | "rtsp" | "local"; Moonraker /
+                        // FlashForge: what the printer said its camera is, "mjpeg" | "webrtc" | "rtsp"
+    std::string ip;     // the camera's LAN host; hub-side only, never in a phone answer or a log line
+    // Moonraker / FlashForge only (PR 4): the camera's own URL as the printer gave it (resolved) - the
+    // go2rtc source of an MJPEG / RTSP camera, the camera-streamer page of a WebRTC one. Hub-side only,
+    // like `ip`: never in a phone answer, a log line or the hub page's list.
+    std::string src;
+    std::string probed_from; // Moonraker / FlashForge: the address the printer was asked at (CameraProbeTarget::api_base)
     // Bambu only: the LAN access code, read from the slicer's saved settings (D3). Hub memory only:
     // never in a phone answer, a log line, streams.json or GET /hub/state. It goes where a Stream-tab
     // code already goes - the loopback relay query and the go2rtc source.
@@ -500,6 +506,69 @@ struct DerivedCamera
     long long   last_used { 0 };  // unix ms of the last ask or viewer; expiry counts from here
     long long   unconfigured_since { 0 }; // unix ms the printer was first missing from the configured rows (0: it is there)
 };
+
+// ---- derived cameras, PR 4: Moonraker print hosts and FlashForge ----
+// Where a print-host row's camera is asked for (`family` "moonraker" | "flashforge"; "" when the row
+// is neither). Built from the row's saved address alone:
+//   api_base - Moonraker: the address as the slicer's Moonraker / OctoPrint host uses it (scheme
+//              added, no trailing slash), so /server/webcams/list goes where uploads go;
+//              FlashForge: http://<host>:8898, the LAN detail API;
+//   web_base - Moonraker only: scheme://host[:port] that a webcam's relative stream_url is resolved
+//              against - the web UI's origin, so Moonraker's own API port 7125 is dropped (the
+//              webcam is served by the web front end's nginx, not by Moonraker);
+//   host     - the bare printer host (derived_host_ok), "" when the address has none.
+struct Ipv4Subnet;
+struct CameraProbeTarget
+{
+    std::string family;
+    std::string api_base;
+    std::string web_base;
+    std::string host;
+};
+CameraProbeTarget camera_probe_target(const std::string& row_json);
+
+// What a printer's answer says its camera is (moonraker_webcam_plan / flashforge_camera_plan). ok:
+// `proto` "mjpeg" | "webrtc" | "rtsp", `url` the camera's own URL (resolved, checked), `host` its
+// bare host. Not ok: `code` (no_camera) and `message`, the sentence the app shows.
+struct CameraPlan
+{
+    bool        ok { false };
+    std::string code;
+    std::string message;
+    std::string service; // Moonraker: the webcam's service; FlashForge: "flashforge"
+    std::string proto;
+    std::string url;
+    std::string host;
+};
+
+// Whether a camera URL a printer handed over may go into go2rtc's config or a relay: one of
+// `schemes` (lower case, compared case-insensitively), a host that derived_host_ok accepts, an
+// optional numeric port, and nothing that could smuggle a second source or option into go2rtc
+// (whitespace, control characters, '#', quotes, backslashes, '<' '>' '`' '|' '{' '}' '^'), at most
+// 1024 characters. The host is checked further by the plans (camera_host_allowed). `host_out`: the bare host.
+bool camera_url_ok(const std::string& url, const std::vector<std::string>& schemes, std::string& host_out);
+
+// A camera may be fetched from the printer's own host, or from a private / link-local IPv4 address
+// on one of the PC's own networks (lan_camera_address_ok) - a webcam on a second board beside the
+// printer. Never another host (a loopback address the printer names would be the PC itself).
+bool camera_host_allowed(const std::string& camera_host, const std::string& printer_host, const std::vector<Ipv4Subnet>& own);
+
+// GET /server/webcams/list's answer ({"result":{"webcams":[...]}}) to the camera to play. Only
+// enabled webcams (no "enabled" counts as enabled) with a playable service count; one flagged
+// "default": true wins, else the first in the list:
+//   mjpegstreamer, mjpegstreamer-adaptive - the stream_url (relative ones resolved against
+//       `web_base`) as an MJPEG source (proto mjpeg; go2rtc re-encodes it to H.264);
+//   webrtc-camerastreamer - camera-streamer's page; playable only at http://<host>[:port]/webcam/webrtc
+//       (the U1 relay, which reads /webcam/stream.h264 beside it) - proto webrtc;
+//   hlsstream, iframe, anything else, a snapshot-only webcam (no stream_url) - not playable.
+// No playable webcam (an empty list, all disabled, only unplayable ones, unparsable text): no_camera.
+CameraPlan moonraker_webcam_plan(const std::string& webcams_list_body, const std::string& web_base, const std::string& printer_host,
+                                 const std::vector<Ipv4Subnet>& own);
+
+// POST :8898/detail's answer ({"code":0,"detail":{"cameraStreamUrl":...}}) to the camera to play:
+// an rtsp:// / rtsps:// URL as an RTSP source (proto rtsp), an http:// one as MJPEG (proto mjpeg).
+// A refusal (code not 0), no URL, another scheme or unparsable text: no_camera.
+CameraPlan flashforge_camera_plan(const std::string& detail_body, const std::string& printer_host, const std::vector<Ipv4Subnet>& own);
 
 // The refusal codes, also what the app words its message by.
 struct DeriveResult
@@ -513,7 +582,17 @@ struct DeriveResult
     // ok, a Bambu camera, and derive_camera was given no saved-code reader: everything but the access
     // code has passed; the caller does its own checks (relay, rate) and then apply_saved_code().
     bool          needs_code { false };
+    // ok, a Moonraker / FlashForge print host (PR 4): the camera is only known once the printer is
+    // asked (`probe`); the caller does its own checks (rate), asks, then apply_camera_plan().
+    bool              needs_probe { false };
+    CameraProbeTarget probe;
 };
+
+// The last step of a Moonraker / FlashForge derive (`res` ok with needs_probe): the printer's answer
+// goes into res.cam (kind, rkind, proto, src, ip), or `res` becomes a refusal (409 no_camera with the
+// plan's sentence). An MJPEG camera needs the PC's ffmpeg (`have_ffmpeg`) - go2rtc re-encodes it to
+// H.264 for the phones' players - and is refused as no_camera without one.
+void apply_camera_plan(DeriveResult& res, const CameraPlan& plan, bool have_ffmpeg);
 
 // A Bambu printer's saved LAN access code, as the slicer keeps it in its settings file
 // (<datadir>/EdgeSlicer.conf, JSON followed by a "# MD5 checksum" line): the user-typed code
@@ -566,7 +645,8 @@ BambuCameraRow bambu_camera_row(const std::string& dev_ip, const std::string& ne
 // failure cache forgets the printer then, so a fixed setting is not refused from memory.
 bool camera_inputs_changed(const std::string& old_row_json, const std::string& new_row_json);
 
-// A derived camera's go2rtc stream name: u1_<id> for a U1, d_<id> for a Bambu RTSPS/RTSP camera
+// A derived camera's go2rtc stream name: u1_<id> for a U1 or a Moonraker camera-streamer (both through
+// /relay/h264), d_<id> for a Bambu RTSPS/RTSP camera and a Moonraker / FlashForge MJPEG or RTSP one
 // (printer-id based - nothing derived from the access code reaches the phone, D4); "" for one that
 // is not a go2rtc stream (a CC1, a Bambu P1/A1 played through /bambu).
 std::string derived_stream_name(const DerivedCamera& c);
@@ -643,6 +723,9 @@ struct DeriveFailureCache
 //     no_lan_address (none, or not a private address on one of `own_subnets`). Then the access code:
 //     with `saved_code`, it is asked and apply_saved_code() applied; without one, `needs_code` is set
 //     and the caller applies it after its own checks;
+//   - a print-host row (ph:<id>) whose host type speaks Moonraker, or a FlashForge one: ok with
+//     `needs_probe` (PR 4) - the camera is only known once the printer is asked; the caller asks
+//     (camera_probe_target) and applies the answer (apply_camera_plan);
 //   - anything else, and a CC1 whose camera_hint says it has none: 409 no_camera.
 //   - a supported printer with no usable LAN address: 409 no_lan_address.
 DeriveResult derive_camera(const std::string& printer_id, const std::string& row_json, const std::string& stream_tab_state,
