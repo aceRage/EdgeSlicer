@@ -69,6 +69,11 @@ PresetBundle &u1_bundle(const std::vector<double> &sizes)
     b.project_config.option<ConfigOptionStrings>("nozzle_process_edits", true)->values.clear();
     b.project_config.option<ConfigOptionInts>("filament_nozzle_assignment", true)->values.clear();
     b.set_nozzle_diameter_override(sizes);
+    // Start from the saved process, whatever an earlier case (or the filament count change above, which
+    // rewrites mixed_filament_definitions in the edited copy) left in the edited one: a case must not
+    // depend on the order the cases run in.
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @Snapmaker U1 (0.4 nozzle)", true));
+    REQUIRE_FALSE(b.prints.current_is_dirty());
     return b;
 }
 
