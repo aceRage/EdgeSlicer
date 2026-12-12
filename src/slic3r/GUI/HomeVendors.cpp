@@ -18,9 +18,11 @@
 #include <boost/nowide/fstream.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <random>
 #include <sstream>
 #include <thread>
@@ -1014,7 +1016,7 @@ void HomeVendors::export_csv(const json& keys, size_t max_rows, Vendors::CsvRows
 
 // ------------------------------------------------------------------------------ network ----
 
-void HomeVendors::sync(const std::string& id, bool full)
+void HomeVendors::sync(const std::string& id, bool full, bool quiet)
 {
     Connector* c = find(id);
     if (c->syncing)
@@ -1028,7 +1030,7 @@ void HomeVendors::sync(const std::string& id, bool full)
     const std::string      dir     = cache_dir(id);
     std::weak_ptr<bool>    alive   = m_alive;
     auto                   cancel  = m_cancel;
-    std::thread([this, alive, cancel, spec, secrets, cache, dir, full]() {
+    std::thread([this, alive, cancel, spec, secrets, cache, dir, full, quiet]() {
         Vendors::SyncOptions options;
         options.full = full;
         Vendors::SyncResult r = Vendors::sync(spec, secrets, cache, [](const Vendors::Request& q) { return http_call(q, LIST_LIMIT); },
@@ -1039,7 +1041,7 @@ void HomeVendors::sync(const std::string& id, bool full)
             write_atomic(fs::path(dir) / "items.json", Vendors::cache_to_json(r.cache).dump(-1, ' ', false, json::error_handler_t::replace));
         BOOST_LOG_TRIVIAL(info) << "HomeVendors: synced " << spec.id << ": " << r.cache.items.size() << " items, " << r.requests
                                 << " requests" << (r.error.empty() ? std::string() : ", stopped: " + r.error);
-        wxGetApp().CallAfter([this, alive, id = spec.id, r = std::move(r)]() mutable {
+        wxGetApp().CallAfter([this, alive, quiet, id = spec.id, r = std::move(r)]() mutable {
             if (alive.expired())
                 return;
             Connector* c = find(id);
@@ -1049,7 +1051,7 @@ void HomeVendors::sync(const std::string& id, bool full)
             c->cache   = std::move(r.cache);
             m_thumbs_asked.clear();
             send_state();
-            if (!r.error.empty())
+            if (!r.error.empty() && !quiet) // a sync the user did not start only logs (above)
                 notice(c->spec.name + ": " + r.error, !r.partial);
         });
     }).detach();
@@ -1126,6 +1128,10 @@ void HomeVendors::send_thumbnails(const std::vector<std::string>& keys)
             });
             images = json::object();
         };
+        // What did not come, by connector: gone for good (a stale URL) or worth asking again later.
+        std::map<std::string, int> gone;
+        std::map<std::string, int> failed_by_status; // "<connector> <status>" -> count, for the log
+        std::vector<std::string>   retry_later;
         for (const Job& job : jobs) {
             if (*cancel)
                 return;
@@ -1133,10 +1139,22 @@ void HomeVendors::send_thumbnails(const std::vector<std::string>& keys)
             std::string    bytes = read_file(file, THUMB_LIMIT);
             if (bytes.empty()) {
                 // Credentials only to the API's own site; a CDN gets a bare request, redirects included.
-                const Vendors::Response r = Vendors::fetch(job.spec, job.secrets, thumb_http, job.url, true);
+                Vendors::Response r = Vendors::fetch(job.spec, job.secrets, thumb_http, job.url, true);
+                // (Not when the address or a redirect was refused: that answer would not change.)
+                const bool refused = r.error.find("allowed") != std::string::npos || r.error.find("redirects") != std::string::npos;
+                if (Vendors::thumbnail_retry(r.status) && !refused && !*cancel) {
+                    std::this_thread::sleep_for(std::chrono::seconds(2)); // a dropped connection or a busy server: once more
+                    r = Vendors::fetch(job.spec, job.secrets, thumb_http, job.url, true);
+                }
                 if (r.status >= 200 && r.status < 300 && !image_data_uri(r.body).empty()) {
                     bytes = r.body;
                     write_atomic(file, bytes);
+                } else {
+                    ++failed_by_status[job.spec.id + " " + std::to_string(r.status)];
+                    if (Vendors::thumbnail_gone(r.status))
+                        ++gone[job.spec.id];
+                    else
+                        retry_later.push_back(job.key);
                 }
             }
             const std::string uri = image_data_uri(bytes);
@@ -1146,6 +1164,31 @@ void HomeVendors::send_thumbnails(const std::vector<std::string>& keys)
                 flush(); // show them as they come
         }
         flush();
+        if (failed_by_status.empty())
+            return;
+        // Counts and statuses only: a thumbnail URL may carry a token.
+        for (const auto& [what, n] : failed_by_status)
+            BOOST_LOG_TRIVIAL(warning) << "HomeVendors: thumbnails not shown (connector, HTTP status): " << what << " x" << n;
+        wxGetApp().CallAfter([this, alive, gone, retry_later]() {
+            if (alive.expired())
+                return;
+            // Not a stale URL: the page may ask for these again (the next time their cards are drawn).
+            for (const std::string& key : retry_later)
+                m_thumbs_asked.erase(key);
+            // Stale URLs: an incremental sync never reads an unchanged model again, so read the list in
+            // full once (at most once per session, and once per GONE_THUMBS_REFRESH_GAP across sessions).
+            // That sync clears m_thumbs_asked and the page asks again with the new URLs.
+            for (const auto& [id, n] : gone) {
+                Connector* c = find(id);
+                if (c == nullptr || c->syncing || m_gone_refreshed.count(id) ||
+                    !Vendors::refresh_for_gone_thumbnails(c->cache, int64_t(std::time(nullptr))))
+                    continue;
+                m_gone_refreshed.insert(id);
+                BOOST_LOG_TRIVIAL(info) << "HomeVendors: " << id << ": " << n
+                                        << " thumbnail address(es) are gone; reading the list in full for new ones";
+                sync(id, true, true);
+            }
+        });
     }).detach();
 }
 
