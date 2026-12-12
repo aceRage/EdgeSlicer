@@ -10542,14 +10542,15 @@ void Print::warn_mixed_layering()
                                                 "(brim %6%), at %7%, %8%") %
                                       estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
                                       m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index);
-    // Shared tool pass S1 (mixed_layering_shared_pass on): the groups planned, for gate logs. Not applied to the G-code.
+    // Shared tool pass (mixed_layering_shared_pass on): the groups planned and whether the G-code prints them (S2), for
+    // gate logs.
     if (const MixedLayeringSharedPlan &plan = data.tool_ordering.shared_pass(); plan.requested)
-        BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights, shared tool pass (planned, not printed): %1% printed layers -> %2% "
-                                                    "groups, %3% of more than one layer (%4% layers, widest %5% mm); tool changes %6% -> %7% "
-                                                    "by the model%8%") %
-                                          plan.layers % plan.groups % plan.shared_groups % plan.shared_layers % plan.widest %
-                                          plan.model.without % plan.model.with %
-                                          (plan.refused.empty() ? std::string() : "; refused: " + plan.refused);
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights, shared tool pass (%1%): %2% printed layers -> %3% "
+                                                    "groups, %4% of more than one layer (%5% layers, widest %6% mm); tool changes %7% -> %8% "
+                                                    "by the model, %9% -> %10% built%11%") %
+                                          (plan.applied ? "printed" : "not printed") % plan.layers % plan.groups % plan.shared_groups %
+                                          plan.shared_layers % plan.widest % plan.model.without % plan.model.with % plan.without %
+                                          plan.with % (plan.refused.empty() ? std::string() : "; refused: " + plan.refused);
     if (const size_t extra = this->mixed_layering_extra_tool_changes(); extra > 0) {
         size_t       all     = 0;
         unsigned int current = (unsigned int) -1;

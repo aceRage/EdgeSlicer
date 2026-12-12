@@ -13,12 +13,14 @@
 #include <random>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/GCode/MixedLayeringTower.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
@@ -2456,16 +2458,16 @@ TEST_CASE("Shared tool pass: which printers may group", "[WipeTower][MixedLayerH
     CHECK_FALSE(mixed_layering_shared_printer_ok(2, false, false));
 }
 
-TEST_CASE("Shared tool pass: the key on plans groups and changes neither the ordering nor the G-code", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+TEST_CASE("Shared tool pass: with the key on the plate prints the grouped ordering", "[WipeTower][MixedLayerHeights][SharedToolPass]")
 {
-    // S1: the export ignores the groups. The plate's ordering with the key on is the ordering with it off, and the G-code
-    // is the same but for the key's own line in the config block.
+    // S2: the plate's ordering (the tower's and the export's) is the grouped one when it saves tool changes; with the
+    // key off it is today's.
     const char *tower_type = GENERATE("type1", "type2");
     CAPTURE(tower_type);
     Print       off, on;
     Model       off_model, on_model;
-    const std::string off_gcode = slice_plate(off, off_model, shared_config(tower_type, false), tower_type, shared_pair(20.));
-    const std::string on_gcode  = slice_plate(on, on_model, shared_config(tower_type, true), tower_type, shared_pair(20.));
+    slice_plate(off, off_model, shared_config(tower_type, false), tower_type, shared_pair(20.));
+    slice_plate(on, on_model, shared_config(tower_type, true), tower_type, shared_pair(20.));
     REQUIRE(on.wipe_tower_mixed_layering());
     CHECK_FALSE(off.wipe_tower_data().tool_ordering.shared_pass().requested);
     const MixedLayeringSharedPlan &plan = on.wipe_tower_data().tool_ordering.shared_pass();
@@ -2474,20 +2476,11 @@ TEST_CASE("Shared tool pass: the key on plans groups and changes neither the ord
     CHECK(plan.refused.empty());
     CHECK(plan.shared_groups > 0);
     CHECK(plan.model.saves());
-    CHECK_FALSE(plan.applied);
-    CHECK(layer_differences(off.wipe_tower_data().tool_ordering.layer_tools(), on.wipe_tower_data().tool_ordering.layer_tools()) == 0);
-    const std::string on_text = without_shared_key(on_gcode), off_text = without_shared_key(off_gcode);
-    std::istringstream on_lines(on_text), off_lines(off_text);
-    std::string        on_line, off_line, first;
-    size_t             line_no = 0, differ = 0;
-    while (std::getline(on_lines, on_line) && std::getline(off_lines, off_line)) {
-        ++line_no;
-        if (on_line != off_line && differ++ == 0)
-            first = std::to_string(line_no) + ": [" + on_line + "] vs [" + off_line + "]";
-    }
-    INFO("first difference at line " << first);
-    CHECK(differ == 0);
-    CHECK(on_text.size() == off_text.size());
+    CHECK(plan.applied);
+    CHECK(on.wipe_tower_data().tool_ordering.layer_tools().size() == plan.groups);
+    CHECK(off.wipe_tower_data().tool_ordering.layer_tools().size() == plan.layers);
+    ToolOrdering today(off, (unsigned int) -1, is_type2(off), false);
+    CHECK(layer_differences(off.wipe_tower_data().tool_ordering.layer_tools(), today.layer_tools()) == 0);
 }
 
 TEST_CASE("Shared tool pass: the grouped ordering has fewer tool changes and finds every member's layer", "[WipeTower][MixedLayerHeights][SharedToolPass]")
@@ -2738,7 +2731,8 @@ TEST_CASE("Shared tool pass: groups and tool changes on the X1C, U1 and Voron pl
     REQUIRE(print.wipe_tower_mixed_layering());
     const MixedLayeringSharedPlan &planned = print.wipe_tower_data().tool_ordering.shared_pass();
     CHECK(planned.requested);
-    CHECK_FALSE(planned.applied);
+    // S2: the plate prints the groups.
+    CHECK(planned.applied);
     ToolOrdering             grouped(print, (unsigned int) -1, is_type2(print), true);
     const MixedLayeringSharedPlan &plan = grouped.shared_pass();
     // The all-finest plate.
@@ -2755,4 +2749,385 @@ TEST_CASE("Shared tool pass: groups and tool changes on the X1C, U1 and Voron pl
     CHECK(plan.with < plan.without);
     CHECK(plan.with <= reference_changes + 2);
     CHECK(plan.widest < m.layer_heights.front());
+}
+
+// Shared tool pass S2 (tests/spike_shared_tool_pass.md section 4, tests 7-12): the G-code prints the groups.
+namespace {
+
+// The S2 plates: the shared tool pass on, object labels (comments and exclude-object blocks) on.
+DynamicPrintConfig shared_gcode_config(const char *tower_type, bool on = true)
+{
+    DynamicPrintConfig config = shared_config(tower_type, on);
+    config.set_deserialize_strict({{"gcode_label_objects", "1"}, {"exclude_object", "1"}});
+    return config;
+}
+
+// Three 20 mm cubes in a row, `gap` mm apart: the outer two at `fine`, the middle one at `coarse` (the
+// mlh_x1c_3obj_between fixture).
+std::vector<PlateObject> shared_three(double gap, double fine = 0.12, double coarse = 0.20)
+{
+    PlateObject a{6., fine}, b{6., coarse}, c{6., fine};
+    a.placed = b.placed = c.placed = true;
+    a.at = Vec2d(-20. - gap, 0.);
+    b.at = Vec2d(0., 0.);
+    c.at = Vec2d(20. + gap, 0.);
+    return {a, b, c};
+}
+
+bool starts_with(const std::string_view s, const char *prefix) { return s.rfind(prefix, 0) == 0; }
+
+// The label block a G-code line opens ("" if none): Bambu Lab ("; start printing object, unique label id: N") or Klipper
+// (EXCLUDE_OBJECT_START NAME=...).
+std::string block_start(const std::string_view raw)
+{
+    static const char *bbl = "; start printing object, unique label id: ";
+    static const char *klipper = "EXCLUDE_OBJECT_START NAME=";
+    if (starts_with(raw, bbl))
+        return std::string(raw.substr(strlen(bbl)));
+    if (starts_with(raw, klipper))
+        return std::string(raw.substr(strlen(klipper)));
+    return {};
+}
+
+bool block_end(const std::string_view raw)
+{
+    return starts_with(raw, "; stop printing object, unique label id: ") || starts_with(raw, "EXCLUDE_OBJECT_END");
+}
+
+bool layer_change_line(const std::string_view raw) { return raw == "; CHANGE_LAYER" || raw == ";LAYER_CHANGE"; }
+
+// The Z a layer reports (";Z:" / "; Z_HEIGHT:"), or -1.
+double reported_layer_z(const std::string_view raw)
+{
+    if (starts_with(raw, ";Z:"))
+        return std::atof(std::string(raw.substr(3)).c_str());
+    if (starts_with(raw, "; Z_HEIGHT:"))
+        return std::atof(std::string(raw.substr(11)).c_str());
+    return -1.;
+}
+
+struct LowTravelScan
+{
+    size_t objects    = 0;
+    size_t checked    = 0;
+    size_t violations = 0;
+    std::string first;
+};
+
+// The low travel scan of scripts/gcode_low_travel_scan.py (spike section 4, test 9), on boxes: no XY move below the top
+// an object has been printed to, within `margin` of the box of its extrusions (one box per label block id).
+LowTravelScan low_travel_scan(const std::string &gcode, double margin = 0.5)
+{
+    struct Move { double x0, y0, x1, y1, z; bool extrudes; std::string block; };
+    std::vector<Move> moves;
+    std::string       block;
+    GCodeReader       parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (std::string start = block_start(raw); ! start.empty()) {
+            block = start;
+            return;
+        }
+        if (block_end(raw)) {
+            block.clear();
+            return;
+        }
+        if (! (line.cmd_is("G0") || line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3")) || ! (line.has_x() || line.has_y()))
+            return;
+        moves.push_back({self.x(), self.y(), line.new_X(self), line.new_Y(self), std::min<double>(self.z(), line.new_Z(self)),
+                         line.extruding(self), block});
+    });
+    std::map<std::string, BoundingBoxf> boxes;
+    for (const Move &m : moves)
+        if (m.extrudes && ! m.block.empty()) {
+            boxes[m.block].merge(Vec2d(m.x0, m.y0));
+            boxes[m.block].merge(Vec2d(m.x1, m.y1));
+        }
+    LowTravelScan out;
+    out.objects = boxes.size();
+    std::map<std::string, double> top;
+    for (const Move &m : moves) {
+        for (const auto &[id, box] : boxes) {
+            auto it = top.find(id);
+            if (it == top.end() || it->second <= m.z + 0.002)
+                continue;
+            // Sample the segment every 0.1 mm against the grown box.
+            const double len = std::hypot(m.x1 - m.x0, m.y1 - m.y0);
+            const int    n   = std::max(1, int(len / 0.1));
+            bool         hit = false;
+            for (int k = 0; k <= n && ! hit; ++k) {
+                const double t = double(k) / n, x = m.x0 + (m.x1 - m.x0) * t, y = m.y0 + (m.y1 - m.y0) * t;
+                hit = x > box.min.x() - margin && x < box.max.x() + margin && y > box.min.y() - margin && y < box.max.y() + margin;
+            }
+            ++out.checked;
+            if (hit && out.violations++ == 0)
+                out.first = (m.extrudes ? "extrusion" : "travel") + std::string(" at Z ") + std::to_string(m.z) + " over object " + id +
+                            " printed to Z " + std::to_string(it->second) + " (move in block '" + m.block + "')";
+        }
+        if (m.extrudes && ! m.block.empty())
+            top[m.block] = std::max(top[m.block], m.z);
+    }
+    return out;
+}
+
+// Object extrusions at a Z that is not one of their own object's layers (tower extrusions apart), by the comment labels
+// ("; printing object <name> id:<id> copy <n>").
+size_t object_extrusions_off_own_layers(const Print &print, const std::string &gcode)
+{
+    std::map<std::string, std::vector<double>> zs;
+    for (const PrintObject *object : print.objects())
+        for (const Layer *layer : object->layers())
+            zs[std::to_string(object->get_id())].push_back(layer->print_z);
+    size_t      off = 0;
+    std::string object;
+    bool        tower = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (starts_with(raw, "; printing object ")) {
+            const size_t id = raw.rfind(" id:"), copy = raw.rfind(" copy ");
+            object = std::string(raw.substr(id + 4, copy - id - 4));
+        } else if (starts_with(raw, "; stop printing object "))
+            object.clear();
+        else if (starts_with(raw, ";TYPE:") || starts_with(raw, "; FEATURE: "))
+            tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (! object.empty() && ! tower && line.extruding(self) && (line.has_x() || line.has_y())) {
+            const std::vector<double> &own = zs[object];
+            const double               z   = self.z();
+            if (std::none_of(own.begin(), own.end(), [z](double lz) { return std::abs(lz - z) < 0.002; })) {
+                UNSCOPED_INFO("object " << object << " extrudes at Z " << z);
+                ++off;
+            }
+        }
+    });
+    return off;
+}
+
+struct SharedLayers
+{
+    size_t              changes = 0;
+    std::vector<double> zs;
+};
+
+SharedLayers shared_layer_changes(const std::string &gcode)
+{
+    SharedLayers   out;
+    std::istringstream in(gcode);
+    for (std::string line; std::getline(in, line);) {
+        if (! line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (layer_change_line(line))
+            ++out.changes;
+        else if (const double z = reported_layer_z(line); z >= 0.)
+            out.zs.push_back(z);
+    }
+    return out;
+}
+
+// Test 11: in a grouped layer, each visit is one label block that holds its own Z moves: before its first XY move the
+// block goes up to the group top (a Z-only move to at least the reported layer Z). Returns the visits that do not.
+// `visits` counts the blocks whose extrusions are below the layer's reported Z (the members under the top).
+size_t visits_without_their_z_moves(const std::string &gcode, size_t &visits)
+{
+    size_t      broken = 0;
+    double      layer_z = -1.;
+    bool        in_block = false, went_up = false, moved = false, below = false;
+    GCodeReader parser;
+    auto close = [&]() {
+        if (in_block && below) {
+            ++visits;
+            broken += ! went_up;
+        }
+        in_block = went_up = moved = below = false;
+    };
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (const double z = reported_layer_z(raw); z >= 0.) {
+            layer_z = z;
+            return;
+        }
+        if (! block_start(raw).empty()) {
+            close();
+            in_block = true;
+            return;
+        }
+        if (block_end(raw)) {
+            close();
+            return;
+        }
+        if (! in_block || ! (line.cmd_is("G0") || line.cmd_is("G1")))
+            return;
+        if (line.has_z() && ! line.has_x() && ! line.has_y() && ! moved && line.new_Z(self) >= layer_z - 0.002)
+            went_up = true;
+        if (line.has_x() || line.has_y())
+            moved = true;
+        if (line.extruding(self) && self.z() < layer_z - 0.002)
+            below = true;
+    });
+    close();
+    return broken;
+}
+
+} // namespace
+
+TEST_CASE("Shared tool pass S2: the G-code makes the planned tool changes, as few as the all-fine plate", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 7 of the spike.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print print, off, fine;
+    Model model, off_model, fine_model;
+    const std::string gcode     = slice_plate(print, model, shared_gcode_config(tower_type), tower_type, shared_pair(20.));
+    const std::string off_gcode = slice_plate(off, off_model, shared_gcode_config(tower_type, false), tower_type, shared_pair(20.));
+    const std::string fine_gcode = slice_plate(fine, fine_model, shared_gcode_config(tower_type, false), tower_type, shared_pair(20., 0.12, 0.12));
+    const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    CHECK_FALSE(plan.rebuilt);
+    CHECK(gcode_tool_changes(gcode) == plan.with);
+    CHECK(planned_tool_changes(print) == plan.with);
+    CHECK(gcode_tool_changes(off_gcode) == plan.without);
+    CHECK(gcode_tool_changes(gcode) < gcode_tool_changes(off_gcode));
+    WARN(tower_type << ": tool changes key off " << gcode_tool_changes(off_gcode) << ", key on " << gcode_tool_changes(gcode)
+                    << ", all-fine plate " << gcode_tool_changes(fine_gcode));
+    CHECK(gcode_tool_changes(gcode) <= gcode_tool_changes(fine_gcode) + 2);
+}
+
+TEST_CASE("Shared tool pass S2: every extrusion at its own layer Z, the tower at its layers", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 8 of the spike.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print print;
+    Model model;
+    const std::string gcode = slice_plate(print, model, shared_gcode_config(tower_type), tower_type, shared_three(5.));
+    REQUIRE(print.wipe_tower_data().tool_ordering.shared_pass().applied);
+    CHECK(object_extrusions_off_own_layers(print, gcode) == 0);
+    std::vector<double> tower_zs;
+    for (const LayerTools &lt : layer_tools(print))
+        if (lt.has_wipe_tower)
+            tower_zs.push_back(lt.wipe_tower_print_z > 0. ? lt.wipe_tower_print_z : lt.print_z);
+    size_t off_tower = 0;
+    for (const double z : tower_extrusion_z(gcode))
+        if (std::none_of(tower_zs.begin(), tower_zs.end(), [z](double tz) { return std::abs(tz - z) < 0.002; })) {
+            UNSCOPED_INFO("tower extrusion at Z " << z);
+            ++off_tower;
+        }
+    CHECK(off_tower == 0);
+}
+
+TEST_CASE("Shared tool pass S2: no travel below a printed top over another object", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 9 of the spike: two fine objects either side of a coarse one 5 mm apart, and two objects 5 mm and 2.5 mm apart.
+    const char *tower_type = GENERATE("type1", "type2");
+    const int   plate      = GENERATE(0, 1, 2);
+    CAPTURE(tower_type, plate);
+    Print print;
+    Model model;
+    const std::string gcode = slice_plate(print, model, shared_gcode_config(tower_type), tower_type,
+                                          plate == 0 ? shared_three(5.) : shared_pair(plate == 1 ? 5. : 2.5));
+    const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    const LowTravelScan scan = low_travel_scan(gcode);
+    INFO("first: " << scan.first);
+    CHECK(scan.objects == print.objects().size());
+    CHECK(scan.checked > 0);
+    CHECK(scan.violations == 0);
+}
+
+TEST_CASE("Shared tool pass S2: one layer change per group, rising", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 10 of the spike.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print print;
+    Model model;
+    const std::string gcode = slice_plate(print, model, shared_gcode_config(tower_type), tower_type, shared_pair(20.));
+    const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+    REQUIRE(plan.applied);
+    const SharedLayers layers = shared_layer_changes(gcode);
+    CHECK(layers.changes == plan.groups);
+    CHECK(layers.zs.size() == plan.groups);
+    CHECK(layer_tools(print).size() == plan.groups);
+    size_t not_rising = 0;
+    for (size_t i = 1; i < layers.zs.size(); ++i)
+        not_rising += ! (layers.zs[i] > layers.zs[i - 1] + 1e-4);
+    CHECK(not_rising == 0);
+    // Each reported Z is its group's top.
+    size_t wrong = 0;
+    for (size_t i = 0; i < layers.zs.size() && i < layer_tools(print).size(); ++i)
+        wrong += std::abs(layers.zs[i] - layer_tools(print)[i].top_z()) > 1e-4;
+    CHECK(wrong == 0);
+}
+
+TEST_CASE("Shared tool pass S2: each visit is one label block holding its own Z moves", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 11 of the spike.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print print;
+    Model model;
+    const std::string gcode = slice_plate(print, model, shared_gcode_config(tower_type), tower_type, shared_three(5.));
+    REQUIRE(print.wipe_tower_data().tool_ordering.shared_pass().applied);
+    size_t visits = 0;
+    CHECK(visits_without_their_z_moves(gcode, visits) == 0);
+    CHECK(visits > 0);
+}
+
+namespace {
+
+// The G-code lines that differ between two slices, but for the key's own line (see without_shared_key()).
+size_t gcode_differences(const std::string &a, const std::string &b, std::string &first)
+{
+    const std::string  a_text = without_shared_key(a), b_text = without_shared_key(b);
+    std::istringstream a_lines(a_text), b_lines(b_text);
+    std::string        a_line, b_line;
+    size_t             line_no = 0, differ = 0;
+    while (std::getline(a_lines, a_line) && std::getline(b_lines, b_line)) {
+        ++line_no;
+        if (a_line != b_line && differ++ == 0)
+            first = std::to_string(line_no) + ": [" + a_line + "] vs [" + b_line + "]";
+    }
+    return differ + (a_text.size() != b_text.size() ? 1 : 0);
+}
+
+} // namespace
+
+TEST_CASE("Shared tool pass S2: a plate the grouping saves no tool change on prints as with the key off", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Owner D5 on a slice (refused by the model or by the built ordering), and test 12 of the spike where the key is on
+    // but nothing groups. Fine object and coarse object share one filament; at least one of these makes the grouping
+    // save nothing. Each refused plate prints the key-off G-code but for the key's own line.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    // (fine wall, fine infill, coarse wall, coarse infill)
+    static const int filaments[][4] = {{2, 1, 2, 2}, {1, 1, 1, 2}, {2, 1, 1, 1}, {1, 2, 2, 2}};
+    size_t           refused        = 0;
+    for (const auto &f : filaments) {
+        std::vector<PlateObject> objects = shared_pair(20.);
+        objects[0].wall = f[0]; objects[0].infill = f[1];
+        objects[1].wall = f[2]; objects[1].infill = f[3];
+        Print on, off;
+        Model on_model, off_model;
+        const std::string on_gcode  = slice_plate(on, on_model, shared_gcode_config(tower_type, true), tower_type, objects);
+        const MixedLayeringSharedPlan &plan = on.wipe_tower_data().tool_ordering.shared_pass();
+        WARN(tower_type << " fine " << f[0] << "/" << f[1] << ", coarse " << f[2] << "/" << f[3] << ": "
+                        << (plan.applied ? "applied" : plan.refused) << ", model " << plan.model.without << " -> " << plan.model.with
+                        << ", built " << plan.without << " -> " << plan.with);
+        CHECK(plan.requested);
+        if (plan.applied) {
+            CHECK(plan.with < plan.without);
+            continue;
+        }
+        if (plan.refused.find("saves no tool change") != std::string::npos)
+            ++refused;
+        const std::string off_gcode = slice_plate(off, off_model, shared_gcode_config(tower_type, false), tower_type, objects);
+        CHECK(layer_differences(off.wipe_tower_data().tool_ordering.layer_tools(), on.wipe_tower_data().tool_ordering.layer_tools()) == 0);
+        std::string  first;
+        const size_t differ = gcode_differences(on_gcode, off_gcode, first);
+        INFO("first difference at line " << first);
+        CHECK(differ == 0);
+    }
+    CHECK(refused > 0);
 }
