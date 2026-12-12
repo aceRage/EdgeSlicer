@@ -1,3 +1,5 @@
+#include <glad/gl.h>
+
 #include "SurfaceCollisionView.hpp"
 
 #include "3DScene.hpp"
