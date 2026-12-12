@@ -244,6 +244,7 @@ public:
         SlicingMixedLayeringToolChanges,
         SlicingMixedLayeringTowerLarge,
         // PR 3: the tower made overlaps an object, or came out larger than the pre-slice box (warn_mixed_layering_tower_placement()).
+        // Raised in psSkirtBrim; own id.
         SlicingMixedLayeringTowerPlacement
     };
 

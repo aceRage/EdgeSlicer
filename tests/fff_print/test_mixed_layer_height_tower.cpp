@@ -826,9 +826,11 @@ void check_estimate_bounds_made(const EstimatedAndMade &r)
 std::vector<std::string> warnings_of(const Print &print, PrintStateBase::SlicingNotificationType id)
 {
     std::vector<std::string> out;
-    for (const PrintStateBase::Warning &w : print.step_state_with_warnings(psWipeTower).warnings)
-        if (w.message_id == int(id))
-            out.push_back(w.message);
+    // The tower notes are raised in psWipeTower, the placement check in psSkirtBrim.
+    for (PrintStep step : {psWipeTower, psSkirtBrim})
+        for (const PrintStateBase::Warning &w : print.step_state_with_warnings(step).warnings)
+            if (w.message_id == int(id))
+                out.push_back(w.message);
     return out;
 }
 
@@ -1717,12 +1719,24 @@ TEST_CASE("A tower that overlaps an object after slicing a variable layer height
     DynamicPrintConfig moved = config;
     moved.option<ConfigOptionFloats>("wipe_tower_x")->values = {over_object.x()};
     moved.option<ConfigOptionFloats>("wipe_tower_y")->values = {over_object.y()};
+    // The tower dragged onto the object after slicing: only psSkirtBrim runs again, and it checks.
+    clear.apply(clear_model, moved);
+    REQUIRE_NOTHROW(gcode(clear));
+    REQUIRE(clear.wipe_tower_mixed_layering());
+    REQUIRE(tower_overlaps_an_object(clear));
+    std::vector<std::string> warnings = warnings_of(clear, PrintStateBase::SlicingMixedLayeringTowerPlacement);
+    REQUIRE(warnings.size() == 1);
+    CHECK_THAT(warnings.front(), Catch::Contains("overlaps"));
+    // Sliced there from the start: the same.
     Print print;
     Model model;
     slice_plate(print, model, moved, "type2", objects);
-    REQUIRE(print.wipe_tower_mixed_layering());
     REQUIRE(tower_overlaps_an_object(print));
-    const std::vector<std::string> warnings = warnings_of(print, PrintStateBase::SlicingMixedLayeringTowerPlacement);
+    warnings = warnings_of(print, PrintStateBase::SlicingMixedLayeringTowerPlacement);
     REQUIRE(warnings.size() == 1);
     CHECK_THAT(warnings.front(), Catch::Contains("overlaps"));
+    // Dragged back: the warning goes with the re-run step.
+    clear.apply(clear_model, config);
+    REQUIRE_NOTHROW(gcode(clear));
+    CHECK(warnings_of(clear, PrintStateBase::SlicingMixedLayeringTowerPlacement).empty());
 }

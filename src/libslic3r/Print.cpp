@@ -8052,6 +8052,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
         this->finalize_first_layer_convex_hull();
         this->check_brim_fin_neighbours();
+        // Mixed layer heights (PR 3): the tower made against the objects where they stand now. Here and not in psWipeTower:
+        // moving the tower or an object re-runs this step only.
+        if (this->has_wipe_tower() && m_wipe_tower_data.tool_ordering.mixed_layering())
+            this->warn_mixed_layering_tower_placement(this->estimate_plate_wipe_tower_footprint());
         this->set_done(psSkirtBrim);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psSkirtBrim, nullptr);
 
@@ -10441,7 +10445,7 @@ size_t Print::mixed_layering_extra_tool_changes() const
 // variable layer height profile the conflict checker is off, so nothing else compares the tower made with the objects.
 // The generated tower (brim included, at its position) against every object instance's outline: a NON_CRITICAL warning
 // (SlicingMixedLayeringTowerPlacement) when it overlaps one, or else when it came out larger than the box shown before
-// slicing. Warnings only: the G-code is the same.
+// slicing. Warnings only: the G-code is the same. Run in psSkirtBrim, which moving the tower or an object re-runs.
 void Print::warn_mixed_layering_tower_placement(const WipeTowerFootprint &estimate)
 {
     const WipeTowerData &data = m_wipe_tower_data;
@@ -10500,7 +10504,6 @@ void Print::warn_mixed_layering()
                                                 "(brim %6%), at %7%, %8%") %
                                       estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
                                       m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index);
-    this->warn_mixed_layering_tower_placement(estimate);
     if (const size_t extra = this->mixed_layering_extra_tool_changes(); extra > 0) {
         size_t       all     = 0;
         unsigned int current = (unsigned int) -1;

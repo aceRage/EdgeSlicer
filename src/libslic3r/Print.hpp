@@ -2026,7 +2026,8 @@ public:
     // flush warning above did not say so, a NON_CRITICAL warning (SlicingMixedLayeringTowerLarge). On psWipeTower, right
     // after warn_if_tower_flush_large(); nothing on a plate whose objects share one layer height.
     void warn_mixed_layering();
-    // PR 3: the tower made against the objects and the pre-slice box `estimate` (SlicingMixedLayeringTowerPlacement).
+    // PR 3: the tower made against the objects and the pre-slice box `estimate` (SlicingMixedLayeringTowerPlacement), on
+    // psSkirtBrim (moving the tower or an object re-runs that step, not psWipeTower).
     void warn_mixed_layering_tower_placement(const WipeTowerFootprint &estimate);
 
     // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
