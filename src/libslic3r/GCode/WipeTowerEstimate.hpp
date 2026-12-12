@@ -60,6 +60,15 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase               
                                                  double                           max_object_height,
                                                  bool                             plate_tower = true);
 
+// Mixed layer heights with a prime tower (design_mixed_layer_heights_tower.md), PR 1 guard: how many distinct layer
+// heights the plate's objects have (0 and 1 = one height). The estimate above counts one set of tool changes per layer,
+// but on such a plate the tower layers also take the changes of the coarser objects' in-between layers: the sliced tower
+// is about 1.4 times as deep for two heights and 3 times for three. Until PR 2 sizes it properly, the estimate is scaled
+// conservatively: the depth times the number of heights (a squared rib tower: its side by the square root). Unchanged
+// for one height.
+size_t distinct_layer_heights(const std::vector<double> &layer_heights);
+void   scale_wipe_tower_footprint_for_layer_heights(WipeTowerFootprint &footprint, size_t distinct_heights);
+
 // The tower's first-layer footprint, brim included, at plate position `pos` (its front left corner,
 // wipe_tower_x / wipe_tower_y), rotated by wipe_tower_rotation_angle: the polygon Print::validate()
 // tests against the bed exclusion area.
