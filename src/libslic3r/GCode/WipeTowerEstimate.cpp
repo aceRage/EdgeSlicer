@@ -522,38 +522,19 @@ struct MixedLayeringReplay
 };
 
 // ToolOrdering::fill_wipe_tower_partitions()'s join rule (mixed_layering_tower_joins()) over `layers`, with the tool
-// changes each layer can make. `local`: the threshold of each layer (PR 3); empty: `finest` everywhere.
-MixedLayeringReplay replay_mixed_layering(const ConfigBase &config, const std::vector<MixedLayer> &layers, double finest, double coarsest,
-                                          const MixedLayeringLocalHeight &local)
+// changes each layer can make. `params` from mixed_layering_tower_params(), the builder ToolOrdering uses: floor and cap
+// from the printer config, T plate-wide or (PR 3) local.
+MixedLayeringReplay replay_mixed_layering(const std::vector<MixedLayer> &layers, const MixedLayeringTowerParams &params)
 {
-    const auto *nozzles   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "nozzle_diameter"));
-    const auto *min_opt   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "min_layer_height"));
-    const auto *max_opt   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "max_layer_height"));
-    // calc_min_layer_height() / calc_max_layer_height() of ToolOrdering.cpp.
-    double min_layer_height = 0.;
-    double max_layer_height = std::numeric_limits<double>::max();
-    if (nozzles != nullptr && !nozzles->values.empty()) {
-        min_layer_height = std::numeric_limits<double>::max();
-        for (size_t i = 0; i < nozzles->values.size(); ++i) {
-            min_layer_height = std::min(min_layer_height, min_opt != nullptr && !min_opt->values.empty() ? min_opt->get_at(i) : 0.07);
-            double mlh = max_opt != nullptr && !max_opt->values.empty() ? max_opt->get_at(i) : 0.;
-            if (mlh == 0.)
-                mlh = 0.75 * nozzles->values[i];
-            max_layer_height = std::min(max_layer_height, mlh);
-        }
-    }
-    max_layer_height              = std::max(max_layer_height, coarsest);
-    const double min_tower_height = std::max(min_layer_height, 1e-3);
-
     // Every layer that prints gets a tower layer here (the plate's objects all change filament somewhere).
     std::vector<const MixedLayer *>      printing;
     std::vector<MixedLayeringTowerLayer> tower_layers;
     for (const MixedLayer &layer : layers)
         if (!layer.filaments.empty()) {
             printing.push_back(&layer);
-            tower_layers.push_back({layer.z, true, local.empty() ? finest : local.at(layer.z)});
+            tower_layers.push_back({layer.z, true});
         }
-    const std::vector<char> joins = mixed_layering_tower_joins(tower_layers, min_tower_height, max_layer_height);
+    const std::vector<char> joins = mixed_layering_tower_joins(tower_layers, params);
 
     MixedLayeringReplay              out;
     const std::vector<unsigned int> *previous      = nullptr;
@@ -615,7 +596,8 @@ MixedLayeringLocalHeight mixed_layering_local_height(const ConfigBase &config, c
 
 MixedLayeringReplay replay_mixed_plate(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects, double finest, double coarsest)
 {
-    return replay_mixed_layering(config, mixed_layering_layers(config, objects, 0.), finest, coarsest, mixed_layering_local_height(config, objects));
+    return replay_mixed_layering(mixed_layering_layers(config, objects, 0.),
+                                 mixed_layering_tower_params(config, finest, coarsest, mixed_layering_local_height(config, objects)));
 }
 
 } // namespace
@@ -630,8 +612,8 @@ double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<M
     const MixedLayeringReplay mixed     = replay_mixed_plate(config, objects, finest, coarsest);
     // The plate estimate_wipe_tower_footprint() sizes: every object at the finest layer_height (the layer height it is
     // passed). A variable profile's thinner layers then count in the ratio.
-    const MixedLayeringReplay reference = replay_mixed_layering(config, mixed_layering_layers(config, objects, finest), finest, coarsest,
-                                                                MixedLayeringLocalHeight());
+    const MixedLayeringReplay reference = replay_mixed_layering(mixed_layering_layers(config, objects, finest),
+                                                                mixed_layering_tower_params(config, finest, coarsest));
     if (reference.worst_load <= EPSILON || mixed.worst_load <= reference.worst_load)
         return 1.;
     return mixed.worst_load / reference.worst_load;

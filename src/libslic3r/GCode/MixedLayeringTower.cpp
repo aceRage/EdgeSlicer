@@ -1,14 +1,88 @@
 #include "MixedLayeringTower.hpp"
 
+#include "../Config.hpp"
 #include "../libslic3r.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace Slic3r {
 
-std::vector<char> mixed_layering_tower_joins(const std::vector<MixedLayeringTowerLayer> &layers, double min_tower_height,
-                                             double max_layer_height)
+namespace {
+
+// A config's option, or its definition's default when the config does not hold it (a partial DynamicPrintConfig).
+const ConfigOptionFloats *floats_of(const ConfigBase &config, const char *key)
 {
+    const ConfigOption *opt = config.option(key);
+    if (opt == nullptr)
+        if (const ConfigDef *def = config.def(); def != nullptr)
+            if (const ConfigOptionDef *opt_def = def->get(key); opt_def != nullptr)
+                opt = opt_def->default_value.get();
+    return dynamic_cast<const ConfigOptionFloats *>(opt);
+}
+
+const std::vector<double> &nozzle_diameters(const ConfigBase &config)
+{
+    static const std::vector<double> none;
+    const ConfigOptionFloats        *nozzles = floats_of(config, "nozzle_diameter");
+    return nozzles != nullptr ? nozzles->values : none;
+}
+
+// A nozzle's max_layer_height; 0 there means 0.75 x the nozzle diameter.
+double nozzle_max_layer_height(const ConfigOptionFloats *max_opt, const std::vector<double> &nozzles, size_t i)
+{
+    double mlh = max_opt != nullptr && !max_opt->values.empty() ? max_opt->get_at(i) : 0.;
+    if (mlh == 0.)
+        mlh = 0.75 * nozzles[i];
+    return mlh;
+}
+
+double nozzle_min_layer_height(const ConfigOptionFloats *min_opt, size_t i)
+{
+    return min_opt != nullptr && !min_opt->values.empty() ? min_opt->get_at(i) : 0.07;
+}
+
+} // namespace
+
+double tower_min_layer_height(const ConfigBase &config)
+{
+    const std::vector<double> &nozzles = nozzle_diameters(config);
+    if (nozzles.empty())
+        return 0.;
+    const ConfigOptionFloats *min_opt          = floats_of(config, "min_layer_height");
+    double                    min_layer_height = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < nozzles.size(); ++i)
+        min_layer_height = std::min(min_layer_height, nozzle_min_layer_height(min_opt, i));
+    return min_layer_height;
+}
+
+double tower_max_layer_height(const ConfigBase &config, double coarsest_layer_height)
+{
+    const std::vector<double> &nozzles          = nozzle_diameters(config);
+    const ConfigOptionFloats  *max_opt          = floats_of(config, "max_layer_height");
+    double                     max_layer_height = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < nozzles.size(); ++i)
+        max_layer_height = std::min(max_layer_height, nozzle_max_layer_height(max_opt, nozzles, i));
+    // The Prusa3D Fast (0.35mm layer height) print profile sets a higher layer height than what is normally allowed
+    // by the nozzle. This is a hack and it works by increasing extrusion width. See GH #3919.
+    return std::max(max_layer_height, coarsest_layer_height);
+}
+
+MixedLayeringTowerParams mixed_layering_tower_params(const ConfigBase &config, double finest, double coarsest, MixedLayeringLocalHeight local)
+{
+    MixedLayeringTowerParams params;
+    params.min_tower_height = std::max(tower_min_layer_height(config), 1e-3);
+    params.max_layer_height = tower_max_layer_height(config, coarsest);
+    params.finest           = finest;
+    params.local            = std::move(local);
+    return params;
+}
+
+std::vector<char> mixed_layering_tower_joins(const std::vector<MixedLayeringTowerLayer> &layers, const MixedLayeringTowerParams &params)
+{
+    const double      min_tower_height = params.min_tower_height;
+    const double      max_layer_height = params.max_layer_height;
     std::vector<char> joins(layers.size(), 0);
     double            tower_z   = 0.;
     bool              has_tower = false;
@@ -17,7 +91,7 @@ std::vector<char> mixed_layering_tower_joins(const std::vector<MixedLayeringTowe
         bool                           join  = false;
         if (has_tower && layer.prints) {
             const double gap = layer.z - tower_z;
-            join             = gap + EPSILON < std::max(min_tower_height, layer.join_below);
+            join             = gap + EPSILON < std::max(min_tower_height, params.join_below(layer.z));
             if (join && !(gap + EPSILON < min_tower_height)) {
                 // The cap: the next layer that could start a tower layer, measured from the tower layer this one would join.
                 for (size_t j = i + 1; j < layers.size(); ++j)
@@ -58,6 +132,61 @@ double MixedLayeringLocalHeight::at(double z) const
             thinnest = height;
     }
     return thinnest;
+}
+
+std::vector<std::pair<double, double>> mixed_layering_whole_multiples(std::vector<double> heights, double min_layer_height,
+                                                                      double max_layer_height)
+{
+    std::vector<std::pair<double, double>> out;
+    heights.erase(std::remove_if(heights.begin(), heights.end(), [](double h) { return !(h > EPSILON); }), heights.end());
+    if (heights.size() < 2)
+        return out;
+    std::sort(heights.begin(), heights.end());
+    heights.erase(std::unique(heights.begin(), heights.end(), [](double a, double b) { return std::abs(a - b) < EPSILON; }), heights.end());
+    const double finest = heights.front();
+    for (size_t i = 1; i < heights.size(); ++i) {
+        const double height = heights[i];
+        const double k      = std::round(height / finest);
+        if (k >= 1. && std::abs(height - k * finest) < EPSILON)
+            continue; // already shares every change
+        // The two multiples around it; the nearest within the limits, a tie to the thicker.
+        const double lower = std::max(1., std::floor(height / finest)) * finest;
+        const double upper = lower + finest;
+        auto         fits  = [&](double h) { return h + EPSILON >= min_layer_height && h <= max_layer_height + EPSILON; };
+        double       best  = 0.;
+        if (fits(upper) && (!fits(lower) || upper - height <= height - lower + EPSILON))
+            best = upper;
+        else if (fits(lower))
+            best = lower;
+        else {
+            // Neither neighbour fits (a cap under the lower one): the thickest multiple under the cap, if any.
+            for (double m = lower - finest; m > EPSILON; m -= finest)
+                if (fits(m)) {
+                    best = m;
+                    break;
+                }
+        }
+        if (best <= 0.)
+            return {};
+        // Rounded to 1 um, so 3 x 0.08 reads 0.24.
+        out.emplace_back(height, std::round(best * 1000.) / 1000.);
+    }
+    return out;
+}
+
+std::pair<double, double> nozzle_layer_height_limits(const ConfigBase &config)
+{
+    const std::vector<double> &nozzles = nozzle_diameters(config);
+    if (nozzles.empty())
+        return {0., 0.};
+    const ConfigOptionFloats *min_opt = floats_of(config, "min_layer_height");
+    const ConfigOptionFloats *max_opt = floats_of(config, "max_layer_height");
+    double                    lo = 0., hi = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < nozzles.size(); ++i) {
+        lo = std::max(lo, nozzle_min_layer_height(min_opt, i));
+        hi = std::min(hi, nozzle_max_layer_height(max_opt, nozzles, i));
+    }
+    return {lo, hi};
 }
 
 } // namespace Slic3r
