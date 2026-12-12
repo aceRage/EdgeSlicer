@@ -2340,7 +2340,7 @@ TEST_CASE("Shared tool pass: the grouping rule holds on generated plates", "[Wip
     std::uniform_real_distribution<double> unit(0., 1.);
     static const double                    heights[] = {0.08, 0.10, 0.12, 0.15, 0.16, 0.20, 0.24, 0.28};
     const int                              n         = 2 + int(rng() % 3);
-    std::vector<std::vector<double>>       objects(size_t(n));
+    std::vector<std::vector<double>>       objects(static_cast<size_t>(n));
     MixedLayeringLocalHeight               local;
     std::vector<SharedZ>                   zs;
     for (int o = 0; o < n; ++o) {
@@ -2485,8 +2485,8 @@ TEST_CASE("Shared tool pass: the grouped ordering has fewer tool changes and fin
     Print print;
     Model model;
     slice_plate(print, model, shared_config(tower_type), tower_type, shared_pair(20.));
-    const ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
-    const ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
     const MixedLayeringSharedPlan &plan = grouped.shared_pass();
     INFO("refused: " << plan.refused);
     REQUIRE(plan.built);
@@ -2540,8 +2540,8 @@ TEST_CASE("Shared tool pass: objects too close, or with no filament in common, k
     Model model;
     slice_plate(print, model, shared_config(tower_type), tower_type, objects);
     REQUIRE(print.wipe_tower_mixed_layering());
-    const ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
-    const ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
     const MixedLayeringSharedPlan &plan = grouped.shared_pass();
     CHECK(plan.requested);
     CHECK_FALSE(plan.refused.empty());
@@ -2566,8 +2566,8 @@ TEST_CASE("Shared tool pass: plates of one layer height or one filament keep the
     apply_plate(print, model, config, tower_type, objects);
     print.set_status_silent();
     print.process();
-    const ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
-    const ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
     const MixedLayeringSharedPlan &plan = grouped.shared_pass();
     CHECK(plan.requested);
     INFO("refused: " << plan.refused);
@@ -2580,7 +2580,7 @@ TEST_CASE("Shared tool pass: plates of one layer height or one filament keep the
     apply_plate(off, off_model, shared_config(tower_type, false), tower_type, objects);
     off.set_status_silent();
     off.process();
-    const ToolOrdering off_ordering(off, (unsigned int) -1, is_type2(off), true);
+    ToolOrdering off_ordering(off, (unsigned int) -1, is_type2(off), true);
     CHECK_FALSE(off_ordering.shared_pass().requested);
     CHECK(layer_differences(today.layer_tools(), off_ordering.layer_tools()) == 0);
 }
@@ -2603,7 +2603,7 @@ TEST_CASE("Shared tool pass: a pause at a member's Z goes to its group", "[WipeT
     REQUIRE(grouped.shared_pass().applied);
     today.assign_custom_gcodes(print);
     grouped.assign_custom_gcodes(print);
-    auto paused = [](const ToolOrdering &ordering) {
+    auto paused = [](ToolOrdering &ordering) {
         std::vector<const LayerTools *> out;
         for (const LayerTools &lt : ordering.layer_tools())
             if (lt.custom_gcode != nullptr)
@@ -2634,7 +2634,7 @@ TEST_CASE("Shared tool pass: over variable layer heights a group spans less than
     slice_plate(print, model, shared_config(tower_type), tower_type, objects);
     REQUIRE(print.wipe_tower_mixed_layering_local());
     const MixedLayeringLocalHeight local = sliced_local_heights(print);
-    const ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
     const MixedLayeringSharedPlan &plan = grouped.shared_pass();
     INFO("refused: " << plan.refused);
     CHECK(plan.shared_groups > 0);
@@ -2643,7 +2643,7 @@ TEST_CASE("Shared tool pass: over variable layer heights a group spans less than
         broken += ! (group.back() - group.front() + EPSILON < local.at(group.front()));
     CHECK(broken == 0);
     // The same plan again: deterministic.
-    const ToolOrdering again(print, (unsigned int) -1, is_type2(print), true);
+    ToolOrdering again(print, (unsigned int) -1, is_type2(print), true);
     CHECK(again.shared_pass().members == plan.members);
     CHECK(layer_differences(again.layer_tools(), grouped.layer_tools()) == 0);
 }
@@ -2704,7 +2704,7 @@ TEST_CASE("Shared tool pass: groups and tool changes on the X1C, U1 and Voron pl
     const MixedLayeringSharedPlan &planned = print.wipe_tower_data().tool_ordering.shared_pass();
     CHECK(planned.requested);
     CHECK_FALSE(planned.applied);
-    const ToolOrdering             grouped(print, (unsigned int) -1, is_type2(print), true);
+    ToolOrdering             grouped(print, (unsigned int) -1, is_type2(print), true);
     const MixedLayeringSharedPlan &plan = grouped.shared_pass();
     // The all-finest plate.
     Print reference;
