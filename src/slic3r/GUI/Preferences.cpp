@@ -2143,7 +2143,9 @@ void PreferencesDialog::finish_row(PrefSection *sec, wxSizer *content, bool inde
     auto *outer = new wxBoxSizer(wxVERTICAL);
     outer->Add(line, 1, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(3));
     panel->SetSizer(outer);
-    panel->SetMinSize(wxSize(-1, FromDIP(36)));
+    // At least 36 DIP, but never less than the content: a row with two lines (selection highlight)
+    // needs both, and a fixed minimum height hides everything below the first line.
+    panel->SetMinSize(wxSize(-1, std::max(FromDIP(36), outer->CalcMin().y)));
 
     pref_paint_row(panel, panel->GetBackgroundColour());
 
