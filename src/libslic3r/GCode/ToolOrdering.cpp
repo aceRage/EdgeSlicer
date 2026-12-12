@@ -1474,15 +1474,24 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // the floor and cap of mixed_layering_tower_params(): the same values as min_tower_layer_height and max_layer_height
     // here, from the same functions.
     const bool   mixed_layering          = m_mixed_layering.on();
-    std::vector<char> mixed_joins;
+    MixedLayeringTowerLadder mixed_ladder;
     if (mixed_layering) {
         assert(m_mixed_layering.min_tower_height == min_tower_layer_height);
         assert(m_mixed_layering.max_layer_height == max_layer_height);
+        // The layers with a tower layer, with the tool changes each makes (from the filament loaded before it).
         std::vector<MixedLayeringTowerLayer> tower_layers;
-        for (const LayerTools &lt : m_layer_tools)
+        unsigned int                         loaded = (unsigned int) -1;
+        for (const LayerTools &lt : m_layer_tools) {
+            std::vector<MixedLayeringToolChange> tool_changes;
+            for (const unsigned int extruder : lt.extruders) {
+                if (loaded != (unsigned int) -1 && extruder != loaded)
+                    tool_changes.push_back({loaded, extruder});
+                loaded = extruder;
+            }
             if (lt.has_wipe_tower)
-                tower_layers.push_back({lt.print_z, ! lt.extruders.empty()});
-        mixed_joins = mixed_layering_tower_joins(tower_layers, m_mixed_layering);
+                tower_layers.push_back({lt.print_z, ! lt.extruders.empty(), tool_changes.size(), std::move(tool_changes)});
+        }
+        mixed_ladder = mixed_layering_tower_ladder(tower_layers, m_mixed_layering);
     }
     size_t       mixed_idx               = 0;
     coordf_t     wipe_tower_print_z_last = 0.;
@@ -1501,12 +1510,15 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         if (! lt.has_wipe_tower)
             continue;
         // Only a layer that prints joins, so the tower layer is always finished by a printing layer.
+        // Mixed layering: the joins, tower Zs and heights are the ladder's (the same arithmetic as below).
+        const size_t mixed_i = mixed_layering ? mixed_idx++ : 0;
         const bool join = mixed_layering ?
-            mixed_joins[mixed_idx++] != 0 :
+            mixed_ladder.joins[mixed_i] != 0 :
             tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height;
         if (join) {
             lt.wipe_tower_print_z      = tower_layer_end->wipe_tower_print_z;
             lt.wipe_tower_layer_height = tower_layer_end->wipe_tower_layer_height;
+            assert(! mixed_layering || lt.wipe_tower_print_z == mixed_ladder.tower_z[mixed_i]);
             // The finish rides on the last tool change of the joined layers, as it does on its own
             // layer: one that takes over after the last result is gone has nothing left to print.
             if (changes || ! tower_layer_changes) {
@@ -1516,8 +1528,8 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
                 lt.wipe_tower_layer_ends = false;
             tower_layer_changes |= changes;
         } else {
-            lt.wipe_tower_print_z      = lt.print_z;
-            lt.wipe_tower_layer_height = lt.print_z - wipe_tower_print_z_last;
+            lt.wipe_tower_print_z      = mixed_layering ? mixed_ladder.tower_z[mixed_i] : lt.print_z;
+            lt.wipe_tower_layer_height = mixed_layering ? mixed_ladder.tower_height[mixed_i] : lt.print_z - wipe_tower_print_z_last;
             wipe_tower_print_z_last    = lt.print_z;
             tower_layer_end            = &lt;
             tower_layer_changes        = changes;

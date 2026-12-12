@@ -15,9 +15,10 @@ class ConfigBase;
 // One implementation for both users, so they cannot drift apart:
 // - ToolOrdering::fill_wipe_tower_partitions() on the sliced layers of a plate Print::wipe_tower_mixed_layering() accepted;
 // - the pre-slice replay of WipeTowerEstimate.cpp (mixed_layering_purge_factor()) on the layers the objects will print.
-// Both take their limits from mixed_layering_tower_params() and their answer from mixed_layering_tower_joins(). A smarter
-// tower layer choice (the ladder search, a shared tool pass) replaces mixed_layering_tower_joins() and adds what it needs
-// to MixedLayeringTowerParams / MixedLayeringTowerLayer; neither caller changes its rule.
+// Both take their limits from mixed_layering_tower_params(), their tower layers (joins, tower Z and height) from
+// mixed_layering_tower_ladder(), and the estimate its depth from mixed_layering_depth_measure(). A smarter tower layer
+// choice (the ladder search, a shared tool pass) replaces mixed_layering_tower_ladder() and adds what it needs to
+// MixedLayeringTowerParams / MixedLayeringTowerLayer; neither caller changes its rule.
 
 // Local T (PR 3): the thinnest layer, at a Z, of the objects that print a layer spanning it. On a plate with a variable
 // layer height profile the threshold follows it: where a fine object's layers get thicker or it ends, the tower follows
@@ -50,6 +51,12 @@ struct MixedLayeringTowerParams
     double                   max_layer_height = 0.; // the cap: no join makes the next tower layer thicker than this
     double                   finest           = 0.; // plate-wide T: the finest object layer height; 0 = mixed layering off
     MixedLayeringLocalHeight local;                 // PR 3: T per Z over variable layer heights; empty = `finest` everywhere
+    // For the depth measure (mixed_layering_depth_measure()); the ladder search (L3) fills them from the flush matrix or the
+    // prime volume and the tower's material blocks. Empty: every tool change weighs 1 and all share one block, so the
+    // measure is the worst tool changes per mm of tower layer height (PR 2's measure).
+    size_t                   filaments = 0;         // n: purge_volume is n x n, category has n entries
+    std::vector<double>      purge_volume;          // [from * n + to]: nominal volume a change purges (mm3)
+    std::vector<int>         category;              // per filament: the tower block its purges go to (the new filament's)
 
     bool   on() const { return finest > 0.; }
     // T at z: a printing layer less than max(min_tower_height, this) above the tower layer below joins it (cap aside).
@@ -58,25 +65,57 @@ struct MixedLayeringTowerParams
 
 // The one params builder: floor and cap from the printer config (tower_min_layer_height() floored at 1 um,
 // tower_max_layer_height()), T from the plate's finest object layer height, and the local T when objects print their
-// own layers.
+// own layers. Volumes and categories stay empty until the ladder search needs them.
 MixedLayeringTowerParams mixed_layering_tower_params(const ConfigBase &config, double finest, double coarsest,
                                                      MixedLayeringLocalHeight local = MixedLayeringLocalHeight());
+
+// One tool change: the filament unloaded and the one loaded (0-based). The shared tool pass (S1) adds the object that
+// makes it here.
+struct MixedLayeringToolChange
+{
+    unsigned int from = 0;
+    unsigned int to   = 0;
+};
 
 // A layer that gets a tower layer (LayerTools::has_wipe_tower), in Z order.
 struct MixedLayeringTowerLayer
 {
-    double z      = 0.;   // print_z
-    bool   prints = true; // it prints something: only such a layer joins, and only such a layer bounds the cap
+    double                               z       = 0.;   // print_z
+    bool                                 prints  = true; // it prints: only such a layer joins, and only such a layer bounds the cap
+    size_t                               changes = 0;    // tool changes made on it
+    std::vector<MixedLayeringToolChange> tool_changes;   // which ones, when known (the slice); empty: only the count (the estimate)
 };
 
-// For each layer, whether it joins the tower layer below (1) or starts its own (0). The first layer never joins.
+// The tower layers chosen for the layers, per input layer: whether it joins the tower layer below, and the Z and height
+// of the tower layer it purges on (its own when it starts one; the height of a tower layer is its Z less the previous
+// tower layer's, the first one's its Z). Plus the tool changes made on joined layers.
+struct MixedLayeringTowerLadder
+{
+    std::vector<char>   joins;
+    std::vector<double> tower_z;
+    std::vector<double> tower_height;
+    size_t              joined_changes = 0;
+};
+
+// The join rule. A layer joins the tower layer below (its tool changes purge there) or starts its own; the first layer
+// never joins.
 // - Floor: a printing layer less than min_tower_height above the tower layer below always joins.
 // - Threshold: a printing layer less than max(min_tower_height, join_below(z)) above it joins, unless
 // - Cap: the next printing layer would then be more than max_layer_height above that tower layer. The floor wins over the
 //   cap, so the worst overshoot is under min_tower_height.
 // A gap is measured from the tower layer below (the Z the joined purges print at), within EPSILON.
 // Pure and deterministic: fill_wipe_tower_partitions() runs several times per slice and must get one answer.
+MixedLayeringTowerLadder mixed_layering_tower_ladder(const std::vector<MixedLayeringTowerLayer> &layers, const MixedLayeringTowerParams &params);
+// Only the joins of mixed_layering_tower_ladder().
 std::vector<char> mixed_layering_tower_joins(const std::vector<MixedLayeringTowerLayer> &layers, const MixedLayeringTowerParams &params);
+
+// The depth measure of a ladder (design 3.1): per tower block (category), the worst tower layer's purge volume over its
+// height, summed over the blocks. Both tower generators make each block as deep as its deepest layer, so this is the
+// tower depth up to row rounding and walls. A layer's purges count with their volumes and blocks when tool_changes is
+// filled, else as `changes` of volume 1 in block 0. Tower layers of no height (within EPSILON) are left out. With
+// params' volumes and categories empty this is PR 2's worst tool changes per mm of tower layer height.
+double mixed_layering_depth_measure(const std::vector<MixedLayeringTowerLayer> &layers, const MixedLayeringTowerLadder &ladder,
+                                    const MixedLayeringTowerParams &params);
 
 // Ladder L2 (D10): the layer heights that would share every tool change. Objects whose layer heights are whole multiples
 // of the finest one print on the finest object's grid, so nothing joins and no tool change is extra.

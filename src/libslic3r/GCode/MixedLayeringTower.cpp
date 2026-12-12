@@ -4,6 +4,7 @@
 #include "../libslic3r.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 
@@ -79,13 +80,17 @@ MixedLayeringTowerParams mixed_layering_tower_params(const ConfigBase &config, d
     return params;
 }
 
-std::vector<char> mixed_layering_tower_joins(const std::vector<MixedLayeringTowerLayer> &layers, const MixedLayeringTowerParams &params)
+MixedLayeringTowerLadder mixed_layering_tower_ladder(const std::vector<MixedLayeringTowerLayer> &layers, const MixedLayeringTowerParams &params)
 {
-    const double      min_tower_height = params.min_tower_height;
-    const double      max_layer_height = params.max_layer_height;
-    std::vector<char> joins(layers.size(), 0);
-    double            tower_z   = 0.;
-    bool              has_tower = false;
+    const double             min_tower_height = params.min_tower_height;
+    const double             max_layer_height = params.max_layer_height;
+    MixedLayeringTowerLadder ladder;
+    ladder.joins.assign(layers.size(), 0);
+    ladder.tower_z.assign(layers.size(), 0.);
+    ladder.tower_height.assign(layers.size(), 0.);
+    double tower_z      = 0.;
+    double tower_height = 0.;
+    bool   has_tower    = false;
     for (size_t i = 0; i < layers.size(); ++i) {
         const MixedLayeringTowerLayer &layer = layers[i];
         bool                           join  = false;
@@ -102,14 +107,74 @@ std::vector<char> mixed_layering_tower_joins(const std::vector<MixedLayeringTowe
                     }
             }
         }
-        if (join)
-            joins[i] = 1;
-        else {
-            tower_z   = layer.z;
-            has_tower = true;
+        if (join) {
+            ladder.joins[i] = 1;
+            ladder.joined_changes += layer.changes;
+        } else {
+            // The same arithmetic as ToolOrdering's wipe_tower_layer_height: this Z less the tower layer below's.
+            tower_height = layer.z - tower_z;
+            tower_z      = layer.z;
+            has_tower    = true;
         }
+        ladder.tower_z[i]      = tower_z;
+        ladder.tower_height[i] = tower_height;
     }
-    return joins;
+    return ladder;
+}
+
+std::vector<char> mixed_layering_tower_joins(const std::vector<MixedLayeringTowerLayer> &layers, const MixedLayeringTowerParams &params)
+{
+    return mixed_layering_tower_ladder(layers, params).joins;
+}
+
+double mixed_layering_depth_measure(const std::vector<MixedLayeringTowerLayer> &layers, const MixedLayeringTowerLadder &ladder,
+                                    const MixedLayeringTowerParams &params)
+{
+    assert(ladder.joins.size() == layers.size());
+    const size_t n      = params.filaments;
+    auto         volume = [&](const MixedLayeringToolChange &change) {
+        return n > 0 && params.purge_volume.size() == n * n && change.from < n && change.to < n ? params.purge_volume[change.from * n + change.to] : 1.;
+    };
+    auto block = [&](const MixedLayeringToolChange &change) {
+        return change.to < params.category.size() ? size_t(std::max(0, params.category[change.to])) : size_t(0);
+    };
+    std::vector<double> worst; // per block: the worst tower layer's volume per mm
+    std::vector<double> load;  // per block: the current tower layer's volume
+    double              height = 0.;
+    auto                finish = [&]() {
+        if (height > EPSILON)
+            for (size_t c = 0; c < load.size(); ++c)
+                if (load[c] > 0.) {
+                    if (worst.size() <= c)
+                        worst.resize(c + 1, 0.);
+                    worst[c] = std::max(worst[c], load[c] / height);
+                }
+        std::fill(load.begin(), load.end(), 0.);
+    };
+    auto add = [&](size_t c, double v) {
+        if (load.size() <= c)
+            load.resize(c + 1, 0.);
+        load[c] += v;
+    };
+    for (size_t i = 0; i < layers.size() && i < ladder.joins.size(); ++i) {
+        if (!ladder.joins[i]) {
+            if (i > 0)
+                finish();
+            height = ladder.tower_height[i];
+        }
+        const MixedLayeringTowerLayer &layer = layers[i];
+        if (layer.tool_changes.empty())
+            add(0, double(layer.changes));
+        else
+            for (const MixedLayeringToolChange &change : layer.tool_changes)
+                add(block(change), volume(change));
+    }
+    if (!layers.empty())
+        finish();
+    double measure = 0.;
+    for (double w : worst)
+        measure += w;
+    return measure;
 }
 
 void MixedLayeringLocalHeight::add_object(double bottom, std::vector<double> print_zs)

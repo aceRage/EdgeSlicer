@@ -515,57 +515,38 @@ std::vector<MixedLayer> mixed_layering_layers(const ConfigBase &config, const st
 
 struct MixedLayeringReplay
 {
-    // Tool changes per mm of tower layer height in the worst tower layer.
+    // The depth measure of the tower layers (mixed_layering_depth_measure()): with the params' volumes and categories
+    // empty, tool changes per mm of tower layer height in the worst tower layer.
     double worst_load     = 0.;
     // Tool changes on layers that join the tower layer below.
     size_t joined_changes = 0;
 };
 
-// ToolOrdering::fill_wipe_tower_partitions()'s join rule (mixed_layering_tower_joins()) over `layers`, with the tool
-// changes each layer can make. `params` from mixed_layering_tower_params(), the builder ToolOrdering uses: floor and cap
-// from the printer config, T plate-wide or (PR 3) local.
+// ToolOrdering::fill_wipe_tower_partitions()'s tower layers (mixed_layering_tower_ladder()) over `layers`, with the tool
+// changes each layer can make, and their depth measure. `params` from mixed_layering_tower_params(), the builder
+// ToolOrdering uses: floor and cap from the printer config, T plate-wide or (PR 3) local.
 MixedLayeringReplay replay_mixed_layering(const std::vector<MixedLayer> &layers, const MixedLayeringTowerParams &params)
 {
     // Every layer that prints gets a tower layer here (the plate's objects all change filament somewhere).
-    std::vector<const MixedLayer *>      printing;
     std::vector<MixedLayeringTowerLayer> tower_layers;
-    for (const MixedLayer &layer : layers)
-        if (!layer.filaments.empty()) {
-            printing.push_back(&layer);
-            tower_layers.push_back({layer.z, true});
-        }
-    const std::vector<char> joins = mixed_layering_tower_joins(tower_layers, params);
-
-    MixedLayeringReplay              out;
-    const std::vector<unsigned int> *previous      = nullptr;
-    double                           tower_z       = 0.;
-    double                           tower_height  = 0.;
-    double                           tower_changes = 0.;
-    bool                             has_tower     = false;
-    for (size_t i = 0; i < printing.size(); ++i) {
-        const MixedLayer &layer = *printing[i];
+    const std::vector<unsigned int>     *previous = nullptr;
+    for (const MixedLayer &layer : layers) {
+        if (layer.filaments.empty())
+            continue;
         // One change per filament of the layer; one less when the layer before ends on one of them for certain (all of
-        // its filaments are among this layer's), as the tool ordering starts a layer with the filament loaded.
+        // its filaments are among this layer's), as the tool ordering starts a layer with the filament loaded. Which
+        // changes they are is not known before slicing: the count only.
         const size_t filaments = layer.filaments.size();
         size_t       changes   = filaments;
         if (previous == nullptr || std::includes(layer.filaments.begin(), layer.filaments.end(), previous->begin(), previous->end()))
             changes = filaments - 1;
         previous = &layer.filaments;
-
-        if (joins[i]) {
-            tower_changes += double(changes);
-            out.joined_changes += changes;
-        } else {
-            if (has_tower && tower_height > EPSILON)
-                out.worst_load = std::max(out.worst_load, tower_changes / tower_height);
-            tower_changes = double(changes);
-            tower_height  = layer.z - tower_z;
-            tower_z       = layer.z;
-            has_tower     = true;
-        }
+        tower_layers.push_back({layer.z, true, changes, {}});
     }
-    if (has_tower && tower_height > EPSILON)
-        out.worst_load = std::max(out.worst_load, tower_changes / tower_height);
+    const MixedLayeringTowerLadder ladder = mixed_layering_tower_ladder(tower_layers, params);
+    MixedLayeringReplay            out;
+    out.worst_load     = mixed_layering_depth_measure(tower_layers, ladder, params);
+    out.joined_changes = ladder.joined_changes;
     return out;
 }
 
