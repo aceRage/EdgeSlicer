@@ -11180,11 +11180,20 @@ LayerResult GCode::process_layer(const Print& print,
             instances_to_print = sort_print_object_instances(objects_by_extruder_it->second, layers, ordering, single_object_instance_idx);
         }
         // Shared tool pass (S2): a grouped layer visits its members from the lowest up.
-        if (shared_layer)
-            std::stable_sort(instances_to_print.begin(), instances_to_print.end(),
-                             [&layers](const InstanceToPrint& a, const InstanceToPrint& b) {
-                                 return layers[a.layer_id].print_z() < layers[b.layer_id].print_z() - EPSILON;
-                             });
+        // (InstanceToPrint holds references, so it is ordered by index and rebuilt, not sorted in place.)
+        if (shared_layer) {
+            std::vector<size_t> order(instances_to_print.size());
+            for (size_t i = 0; i < order.size(); ++i)
+                order[i] = i;
+            std::stable_sort(order.begin(), order.end(), [&layers, &instances_to_print](size_t a, size_t b) {
+                return layers[instances_to_print[a].layer_id].print_z() < layers[instances_to_print[b].layer_id].print_z() - EPSILON;
+            });
+            std::vector<InstanceToPrint> sorted;
+            sorted.reserve(order.size());
+            for (const size_t i : order)
+                sorted.push_back(instances_to_print[i]);
+            instances_to_print.swap(sorted);
+        }
         // Orca #17655: chosen brims of this filament on instances the pass will not visit.
         gcode += emit_chosen_filament_brims(&instances_to_print);
 
