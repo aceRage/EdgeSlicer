@@ -1,6 +1,7 @@
 #include "Preferences.hpp"
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
+#include "SelectionHighlightStyle.hpp"
 #include "CostsDialog.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
@@ -1268,7 +1269,8 @@ wxBoxSizer *PreferencesDialog::create_item_gizmo_panel_opacity(wxWindow *parent,
 }
 
 // Selected-object highlight. "selection_highlight_style": "glow" (default: white/yellow edge with
-// a soft halo that stays off neighbouring parts) or "thin" (a crisp 1-2 px outline, no halo).
+// a soft halo that stays off neighbouring parts), "thin" (a crisp 1-2 px outline, no halo) or
+// "none" (no outline and no halo; only the faint fill over the selection). Unknown = glow.
 // "selection_glow_strength": 0-200 % of the default halo. Both are read by GLCanvas3D every
 // highlighted frame, so redrawing the 3D views is all a change needs.
 wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
@@ -1299,21 +1301,22 @@ wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
         return title;
     };
 
-    const bool thin = app_config->get(style_param) == "thin";
-    const wxString style_tooltip = _L("How selected objects and parts are outlined in the 3D view.\nGlow: a white edge (yellow in the assembly view) with a soft halo over the background; the halo never covers neighbouring parts.\nThin outline: a crisp thin line around the selection, no halo - best for assemblies with touching parts.");
+    const SelectionHighlightKind kind = parse_selection_highlight_kind(app_config->get(style_param));
+    const wxString style_tooltip = _L("How selected objects and parts are outlined in the 3D view.\nGlow: a white edge (yellow in the assembly view) with a soft halo over the background; the halo never covers neighbouring parts.\nThin outline: a crisp thin line around the selection, no halo - best for assemblies with touching parts.\nNo outline: no line and no halo at all, only a faint grey tint over the selection - best for colour views where an outline would cover touching parts.");
     wxBoxSizer *style_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto style_combo = new ::ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, DESIGN_LARGE_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     style_combo->SetFont(::Label::Body_13);
     style_combo->GetDropDown().SetFont(::Label::Body_13);
     style_combo->Append(_L("Glow"));
     style_combo->Append(_L("Thin outline"));
-    style_combo->SetSelection(thin ? 1 : 0);
+    style_combo->Append(_L("No outline"));
+    style_combo->SetSelection(kind == SelectionHighlightKind::None ? 2 : (kind == SelectionHighlightKind::Thin ? 1 : 0));
     style_combo->SetToolTip(style_tooltip);
     style_sizer->Add(0, 0, 0, wxEXPAND | wxLEFT, 23);
     style_sizer->Add(make_title(_L("Selection highlight"), style_tooltip), 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     style_sizer->Add(style_combo, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
 
-    const wxString strength_tooltip = _L("Strength of the Glow halo around the selection, in percent of the default. 0 % leaves only the edge line. Only used by the Glow style.");
+    const wxString strength_tooltip = _L("Strength of the Glow halo around the selection, in percent of the default. 0 % leaves only the edge line. Only used by the Glow style (the box stays editable for the other styles; the value is kept).");
     float strength = 100.0f;
     try {
         strength = std::clamp(std::stof(app_config->get(strength_param)), 0.0f, 200.0f);
@@ -1356,8 +1359,10 @@ wxBoxSizer *PreferencesDialog::create_item_selection_highlight(wxWindow *parent)
 
     // Bound on the combo itself: it re-sends both a drop-down pick and an arrow-key change there.
     style_combo->Bind(wxEVT_COMBOBOX, [this, style_param, style_combo, redraw_3d_views](wxCommandEvent &e) {
-        const bool thin_selected = style_combo->GetSelection() == 1;
-        app_config->set(style_param, thin_selected ? "thin" : "glow");
+        const int  selected = style_combo->GetSelection();
+        const auto picked   = selected == 2 ? SelectionHighlightKind::None :
+                              (selected == 1 ? SelectionHighlightKind::Thin : SelectionHighlightKind::Glow);
+        app_config->set(style_param, selection_highlight_kind_value(picked));
         app_config->save();
         redraw_3d_views();
         e.Skip();
@@ -2138,7 +2143,9 @@ void PreferencesDialog::finish_row(PrefSection *sec, wxSizer *content, bool inde
     auto *outer = new wxBoxSizer(wxVERTICAL);
     outer->Add(line, 1, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(3));
     panel->SetSizer(outer);
-    panel->SetMinSize(wxSize(-1, FromDIP(36)));
+    // At least 36 DIP, but never less than the content: a row with two lines (selection highlight)
+    // needs both, and a fixed minimum height hides everything below the first line.
+    panel->SetMinSize(wxSize(-1, std::max(FromDIP(36), outer->CalcMin().y)));
 
     pref_paint_row(panel, panel->GetBackgroundColour());
 

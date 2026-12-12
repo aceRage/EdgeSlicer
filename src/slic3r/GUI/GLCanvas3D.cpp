@@ -1,6 +1,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Airbrush/AirbrushBake.hpp"
 #include "GLCanvas3D.hpp"
+#include "SelectionHighlightStyle.hpp"
 #include "RightUpSelect.hpp"
 #include "SequentialPrintClearance.hpp"
 #include "slic3r/Utils/ToolbarScaleLogic.hpp"
@@ -143,6 +144,8 @@ constexpr float SELECTION_GLOW_STRENGTH_MAX_PERCENT = 200.0f;
 // Darkening fill over the selected silhouette (mix toward 40 % grey).
 constexpr float SELECTION_FILL_ALPHA_GLOW = 0.4f;
 constexpr float SELECTION_FILL_ALPHA_THIN = 0.25f;
+// "No outline": only this faint fill marks the selection, light enough not to hide colour views.
+constexpr float SELECTION_FILL_ALPHA_NONE = 0.2f;
 // Thin style: outline and dark rim widths in logical pixels (multiplied by the DPI scale).
 constexpr float SELECTION_THIN_OUTLINE_WIDTH = 1.5f;
 constexpr float SELECTION_THIN_RIM_WIDTH = 1.0f;
@@ -2111,7 +2114,9 @@ GLCanvas3D::SelectionHighlightStyle GLCanvas3D::ReadSelectionHighlightStyle() co
     if (config == nullptr)
         return style;
 
-    style.thin = config->get("selection_highlight_style") == "thin";
+    const SelectionHighlightKind kind = parse_selection_highlight_kind(config->get("selection_highlight_style"));
+    style.thin = kind == SelectionHighlightKind::Thin;
+    style.none = kind == SelectionHighlightKind::None;
     float strengthPercent = 100.0f;
     const std::string strength = config->get("selection_glow_strength");
     if (!strength.empty())
@@ -2128,7 +2133,7 @@ GLCanvas3D::SelectionHighlightStyle GLCanvas3D::ReadSelectionHighlightStyle() co
     if (!std::isfinite(strengthPercent))
         strengthPercent = 100.0f;
     strengthPercent = std::clamp(strengthPercent, 0.0f, SELECTION_GLOW_STRENGTH_MAX_PERCENT);
-    style.glowIntensity = style.thin ? 0.0f : SELECTION_GLOW_INTENSITY * strengthPercent / 100.0f;
+    style.glowIntensity = (style.thin || style.none) ? 0.0f : SELECTION_GLOW_INTENSITY * strengthPercent / 100.0f;
     return style;
 }
 
@@ -2152,7 +2157,8 @@ GLCanvas3D::ESelectionHighlightMode GLCanvas3D::ResolveSelectionHighlightMode()
         return ESelectionHighlightMode::UnifiedFramebuffer;
     }
 
-    if (maskShader != nullptr && m_stencilFallbackAvailable)
+    // The stencil fallback only draws an outline, so "No outline" has nothing to draw there.
+    if (maskShader != nullptr && m_stencilFallbackAvailable && !m_selectionHighlightStyle.none)
         return ESelectionHighlightMode::StencilFallback;
 
     return ESelectionHighlightMode::Disabled;
@@ -2293,7 +2299,7 @@ bool GLCanvas3D::RenderSelectionHighlightMask()
     // Neighbour coverage (red channel): every visible unselected object or part, so the Glow can
     // be kept off them - adjacent parts of an assembly stay readable, the halo only lights the
     // background. Only needed while a Glow is drawn.
-    if (!m_selectionHighlightStyle.thin && m_selectionHighlightStyle.glowIntensity > 0.0f)
+    if (!m_selectionHighlightStyle.thin && !m_selectionHighlightStyle.none && m_selectionHighlightStyle.glowIntensity > 0.0f)
     {
         glsafe(::glColorMask(GL_TRUE, GL_FALSE, GL_FALSE, GL_FALSE));
         for (unsigned int volumeIdx = 0; volumeIdx < static_cast<unsigned int>(m_volumes.volumes.size()); ++volumeIdx)
@@ -2642,9 +2648,10 @@ void GLCanvas3D::CompositeSelectionHighlight()
         RestoreCompositeRenderState(previousState);
     });
 
-    // Thin draws its outline straight from the full-resolution mask: no Edge or Glow passes.
+    // Thin draws its outline straight from the full-resolution mask: no Edge or Glow passes. None
+    // draws no outline or halo at all (edge and glow strength are 0 below), only the grey fill.
     const SelectionHighlightStyle& style = m_selectionHighlightStyle;
-    if (!style.thin && !RenderSelectionOutlineTextures())
+    if (!style.thin && !style.none && !RenderSelectionOutlineTextures())
         return;
 
     glsafe(::glDisable(GL_DEPTH_TEST));
@@ -2660,9 +2667,10 @@ void GLCanvas3D::CompositeSelectionHighlight()
     const ColorRGB outlineColor = m_canvas_type == ECanvasType::CanvasAssembleView ?
                                       ASSEMBLE_VIEW_SELECTION_OUTLINE_COLOR : SELECTION_OUTLINE_COLOR;
     shader->set_uniform("outline_color", outlineColor);
-    shader->set_uniform("fill_alpha", style.thin ? SELECTION_FILL_ALPHA_THIN : SELECTION_FILL_ALPHA_GLOW);
-    shader->set_uniform("edge_strength", SELECTION_EDGE_STRENGTH);
-    shader->set_uniform("glow_strength", style.thin ? 0.0f : style.glowIntensity);
+    shader->set_uniform("fill_alpha", style.none ? SELECTION_FILL_ALPHA_NONE :
+                                      (style.thin ? SELECTION_FILL_ALPHA_THIN : SELECTION_FILL_ALPHA_GLOW));
+    shader->set_uniform("edge_strength", style.none ? 0.0f : SELECTION_EDGE_STRENGTH);
+    shader->set_uniform("glow_strength", (style.thin || style.none) ? 0.0f : style.glowIntensity);
     shader->set_uniform("thin_outline_width", style.thin ? SELECTION_THIN_OUTLINE_WIDTH * style.pixelScale : 0.0f);
     shader->set_uniform("thin_rim_width", SELECTION_THIN_RIM_WIDTH * style.pixelScale);
     shader->set_uniform("thin_rim_alpha", SELECTION_THIN_RIM_ALPHA);

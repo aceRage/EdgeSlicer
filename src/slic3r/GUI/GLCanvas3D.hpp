@@ -622,11 +622,12 @@ private:
 
     /**
      * @brief Look of the selected-object highlight, from Preferences
-     *        ("selection_highlight_style" = glow | thin, "selection_glow_strength" = 0..200 %).
+     *        ("selection_highlight_style" = glow | thin | none, unknown = glow, "selection_glow_strength" = 0..200 %).
      */
     struct SelectionHighlightStyle
     {
         bool thin{ false };
+        bool none{ false };           // no outline and no halo, only the faint fill
         float glowIntensity{ 1.0f };  // additive Glow multiplier; 0 skips the Glow passes
         float pixelScale{ 1.0f };     // framebuffer pixels per logical pixel (DPI scaling)
     };
