@@ -100,7 +100,7 @@ TEST_CASE("Support overlap check reports support printed inside the part", "[Tre
     Print print;
     Model model;
     overlap_slice(print, model, overlap_config("tree(auto)", "organic"));
-    PrintObject &po = *print.objects().front();
+    PrintObject &po = *print.get_object(0);
     REQUIRE(support_overlap::check(po).empty());
 
     // The support layer at an object layer's height in the pillar, about 3 mm up.
