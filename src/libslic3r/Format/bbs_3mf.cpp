@@ -7675,7 +7675,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 boost::filesystem::remove(filename + ".tmp", ec);
                 return false;
             }
-            if (!(store_params.strategy & SaveStrategy::Silence)) {
+            if (!(store_params.strategy & (SaveStrategy::Silence | SaveStrategy::AsCopy))) {
                 try {
                     save_string_file(store_params.model->get_backup_path() + "/origin.txt", filename);
                 } catch (const std::exception &e) {

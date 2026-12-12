@@ -151,6 +151,9 @@ enum class SaveStrategy
     SkipAuxiliary       = 1 << 9,
     UseLoadedId         = 1 << 10,
     ShareMesh           = 1 << 11,
+    // A copy written next to the project ("Copy project to..."): nothing of the open project adopts the new file (its name,
+    // its backup folder's origin.txt). Unlike Silence it still asks the SVG privacy question, as a Save does.
+    AsCopy              = 1 << 13,
 
     SplitModel = 0x1000 | ProductionExt,
     Encrypted  = SecureContentExt | SplitModel,
