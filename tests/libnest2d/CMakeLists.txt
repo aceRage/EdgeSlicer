@@ -1,6 +1,7 @@
 get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
-add_executable(${_TEST_NAME}_tests ${_TEST_NAME}_tests_main.cpp printer_parts.cpp printer_parts.hpp)
-target_link_libraries(${_TEST_NAME}_tests test_common libnest2d OpenSSL::Crypto)
+add_executable(${_TEST_NAME}_tests ${_TEST_NAME}_tests_main.cpp printer_parts.cpp printer_parts.hpp nanosvg_impl.cpp)
+# libnest2d links libslic3r, which needs nanosvg's implementation from the executable (nanosvg_impl.cpp).
+target_link_libraries(${_TEST_NAME}_tests test_common libnest2d nanosvg OpenSSL::Crypto)
 if (WIN32)
     target_link_libraries(${_TEST_NAME}_tests bcrypt.lib)
 endif()
