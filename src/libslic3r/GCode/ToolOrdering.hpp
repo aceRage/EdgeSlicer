@@ -419,6 +419,10 @@ private:
     Print*                     m_print = nullptr;
     // Orca #12781: Print::wipe_tower_type() == Type1 (always so on Bambu Lab printers).
     bool                       m_wipe_tower_type1 = false;
+    // Mixed layer heights with a prime tower (Print::wipe_tower_mixed_layering()): the finest object layer height, which
+    // the tower layers follow; another object's layer closer than this to the tower layer below joins it. 0 = off (the
+    // per-object ordering, and every plate whose objects share one layer height): only the minimum layer height joins.
+    double                     m_mixed_layering_height = 0.;
     // Mixed filament support: pointer to manager (owned by Print) and
     // number of physical extruders.
     const MixedFilamentManager* m_mixed_mgr    = nullptr;
