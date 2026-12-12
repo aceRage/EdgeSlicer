@@ -1424,10 +1424,10 @@ TEST_CASE("The tower join rule keeps its floor, threshold and cap on generated p
 TEST_CASE("The tower join rule gives one answer and is fast on a tall plate", "[WipeTower][MixedLayerHeights]")
 {
     // Ladder L1, test 7: fill_wipe_tower_partitions() runs several times per slice and must get the same answer, and a
-    // 250 mm plate of 0.08, 0.12 and 0.28 mm objects (over 5000 tower layers) must cost nothing noticeable.
+    // 300 mm plate of 0.08, 0.12 and 0.28 mm objects (over 5000 tower layers) must cost nothing noticeable.
     std::vector<double> zs;
     for (const double h : {0.08, 0.12, 0.28})
-        for (size_t k = 0; 0.2 + double(k) * h < 250.; ++k)
+        for (size_t k = 0; 0.2 + double(k) * h < 300.; ++k)
             zs.push_back(0.2 + double(k) * h);
     std::sort(zs.begin(), zs.end());
     zs.erase(std::unique(zs.begin(), zs.end(), [](double a, double b) { return std::abs(a - b) < EPSILON; }), zs.end());
