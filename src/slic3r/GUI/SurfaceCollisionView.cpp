@@ -73,7 +73,7 @@ void add_quad(GLModel::Geometry &g, const Vec3d &p0, const Vec3d &p1, const Vec3
 
 // One line as a continuous strip in eye space, HalfWidthPx each side on screen, mitered joins.
 // view: world to eye; p11, vh: projection(1,1) and viewport height; perspective or orthographic.
-void add_strip(GLModel::Geometry &touch, GLModel::Geometry &cross, const SurfaceCollision::Line3 &line, const Transform3d &view, double p11,
+void add_strip(GLModel::Geometry &touch, GLModel::Geometry &cross, const SurfaceCollision::SeamLine &line, const Transform3d &view, double p11,
                double vh, bool perspective)
 {
     const size_t n = line.points.size();
@@ -244,7 +244,7 @@ void SurfaceCollisionView::build_lines(const Camera &camera)
     const bool        perspective = std::abs(proj(3, 3)) < 0.5;
     GLModel::Geometry touch       = new_geometry(TOUCH_COLOR);
     GLModel::Geometry cross       = new_geometry(CROSS_COLOR);
-    for (const SurfaceCollision::Line3 &line : m_result->lines)
+    for (const SurfaceCollision::SeamLine &line : m_result->lines)
         add_strip(touch, cross, line, view, proj(1, 1), double(vp[3]), perspective);
     if (touch.vertices_count() > 0)
         m_touch.init_from(std::move(touch));

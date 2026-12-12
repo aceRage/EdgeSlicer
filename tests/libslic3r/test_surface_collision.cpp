@@ -199,7 +199,7 @@ std::shared_ptr<const MeshIndex> mesh_index(TriangleMesh mesh)
 double total_line_length(const Result &r)
 {
     double len = 0.;
-    for (const Line3 &l : r.lines)
+    for (const SeamLine &l : r.lines)
         len += l.length();
     return len;
 }
@@ -235,7 +235,7 @@ TEST_CASE("Surface collision lines: a cylinder pushed into a box is one closed r
     INFO("segments " << r.segments.size() << ", lines " << r.lines.size());
     REQUIRE(r.segments.size() >= 180);
     REQUIRE(r.lines.size() == 1);
-    const Line3 &loop = r.lines.front();
+    const SeamLine &loop = r.lines.front();
     REQUIRE(loop.closed);
     REQUIRE(loop.points.size() <= r.segments.size());
     REQUIRE_THAT(loop.length(false), WithinAbs(0., 1e-9));
@@ -330,7 +330,7 @@ TEST_CASE("Surface collision lines: shuffled, flipped and doubled pieces of a ci
     for (size_t i = 0; i < segs.size(); ++i)
         std::swap(segs[i], segs[(i * 37 + 11) % segs.size()]);
 
-    const std::vector<Line3> lines = chain_segments(segs);
+    const std::vector<SeamLine> lines = chain_segments(segs);
     REQUIRE(lines.size() == 1);
     REQUIRE(lines.front().closed);
     REQUIRE_THAT(lines.front().length(false), WithinAbs(0., 1e-9));

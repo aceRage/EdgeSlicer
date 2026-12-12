@@ -89,7 +89,7 @@ struct Params
 };
 
 // The per-triangle segments of one pair of bodies chained into a line, for drawing.
-struct Line3
+struct SeamLine
 {
     std::vector<Vec3d> points;
     // One flag per edge: edge i runs from points[i] to points[i + 1] (to points[0] for the last
@@ -108,7 +108,7 @@ struct Result
     std::vector<Segment> segments;
     std::vector<Patch>   patches;
     // segments chained per pair of bodies (filled by detect()).
-    std::vector<Line3>   lines;
+    std::vector<SeamLine>   lines;
     size_t               pairs_tested   = 0;
     size_t               triangle_tests = 0;
     bool                 cancelled      = false;
@@ -127,7 +127,7 @@ bool test_triangles(const Vec3d a[3], const Vec3d b[3], const Params &params, st
 
 // Chains segments (of any pairs) into lines: ends welded, duplicates and zero-length pieces
 // dropped, runs smoothed (min_run) and points simplified (simplify). Exposed for the tests.
-std::vector<Line3> chain_segments(const std::vector<Segment> &segments, const Params &params = Params());
+std::vector<SeamLine> chain_segments(const std::vector<Segment> &segments, const Params &params = Params());
 
 // Run smoothing on its own: flips the shortest run shorter than min_run to its neighbours' kind
 // until none is left (or one run remains). lengths[i] is the length of edge i.

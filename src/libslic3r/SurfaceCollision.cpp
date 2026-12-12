@@ -304,7 +304,7 @@ Result detect(const std::vector<Body> &bodies, const Params &params, const std::
     return res;
 }
 
-double Line3::length() const
+double SeamLine::length() const
 {
     double len = 0.;
     for (size_t i = 0; i < edge_count(); ++i)
@@ -312,7 +312,7 @@ double Line3::length() const
     return len;
 }
 
-double Line3::length(bool want_crossing) const
+double SeamLine::length(bool want_crossing) const
 {
     double len = 0.;
     for (size_t i = 0; i < edge_count(); ++i)
@@ -393,9 +393,9 @@ void simplify_range(const std::vector<Vec3d> &pts, size_t first, size_t last, do
 
 } // namespace surface_collision_detail
 
-std::vector<Line3> chain_segments(const std::vector<Segment> &segments, const Params &params)
+std::vector<SeamLine> chain_segments(const std::vector<Segment> &segments, const Params &params)
 {
-    std::vector<Line3> out;
+    std::vector<SeamLine> out;
     const double       weld = std::max(params.weld, 1e-9);
 
     // Per pair of bodies.
@@ -462,7 +462,7 @@ std::vector<Line3> chain_segments(const std::vector<Segment> &segments, const Pa
 
         // Walk from a vertex along unused edges, at a fork taking the straightest way on.
         const auto walk = [&](int start, size_t first_edge) {
-            Line3 line;
+            SeamLine line;
             line.body_a = body_a;
             line.body_b = body_b;
             line.points.push_back(verts[start]);
@@ -497,7 +497,7 @@ std::vector<Line3> chain_segments(const std::vector<Segment> &segments, const Pa
             return line;
         };
 
-        std::vector<Line3> lines;
+        std::vector<SeamLine> lines;
         // Open lines first: from ends and forks.
         for (int v = 0; v < int(verts.size()); ++v)
             if (adjacent[v].size() != 2)
@@ -509,7 +509,7 @@ std::vector<Line3> chain_segments(const std::vector<Segment> &segments, const Pa
             if (!used[e])
                 lines.push_back(walk(edges[e].u, e));
 
-        for (Line3 &line : lines) {
+        for (SeamLine &line : lines) {
             const size_t       m = line.edge_count();
             std::vector<double> lengths(m);
             for (size_t i = 0; i < m; ++i)
@@ -553,7 +553,7 @@ std::vector<Line3> chain_segments(const std::vector<Segment> &segments, const Pa
                     if (k[i])
                         keep[(i0 + i) % n] = 1;
             }
-            Line3 slim;
+            SeamLine slim;
             slim.closed = line.closed;
             slim.body_a = line.body_a;
             slim.body_b = line.body_b;
