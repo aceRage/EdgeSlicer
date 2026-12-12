@@ -29,6 +29,7 @@
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
+#include "GCode/MixedLayeringTower.hpp"
 #include "MixedFilamentCliGates.hpp"
 #include "Geometry.hpp"
 #include "Utils.hpp"
@@ -3253,53 +3254,33 @@ static std::string extruder_reach_error(const Print &print, const ModelObject **
 
 static std::vector<unsigned int> used_mixed_filament_ids(const Print &print);
 
-// Mixed layer heights with a prime tower: whether some object's layer_height differs from the first object's, the
-// comparison validate_wipe_tower_layering() has always refused on.
-static bool objects_layer_heights_differ(const Print &print)
+// Mixed layer heights with a prime tower: each object's layer_height, and when an object has a variable layer height
+// profile or height range modifiers every object's profile (as its slicing uses it), the inputs of mixed_layering_differs().
+static void objects_layering(const Print &print, std::vector<double> &layer_heights, std::vector<std::vector<double>> &profiles)
 {
     const auto objects = print.objects();
-    if (objects.size() < 2)
-        return false;
-    const double first = objects.front()->slicing_parameters().layer_height;
-    return std::any_of(objects.begin() + 1, objects.end(), [first](const PrintObject *object) {
-        return std::abs(object->slicing_parameters().layer_height - first) > EPSILON;
-    });
-}
-
-// The variable layer height comparison validate_wipe_tower_layering() has always refused on (Orca / Bambu): when an
-// object has a variable layer height profile or height range modifiers, every object's profile must equal the tallest
-// object's, element by element. True when they do not (PR 3 lets that go, as PR 1 let layer_height go).
-static bool custom_layering_profiles_differ(const Print &print)
-{
-    const auto objects = print.objects();
+    layer_heights.clear();
+    profiles.clear();
+    for (const PrintObject *object : objects)
+        layer_heights.emplace_back(object->slicing_parameters().layer_height);
     if (objects.size() < 2 ||
         std::none_of(objects.begin(), objects.end(), [](const PrintObject *object) { return object->model_object()->has_custom_layering(); }))
-        return false;
-    std::vector<std::vector<coordf_t>> profiles(objects.size());
+        return;
+    profiles.resize(objects.size());
     for (size_t i = 0; i < objects.size(); ++i)
         PrintObject::update_layer_height_profile(*objects[i]->model_object(), objects[i]->slicing_parameters(), profiles[i], objects[i]);
-    size_t tallest = 0;
-    for (size_t i = 1; i < objects.size(); ++i)
-        if (*(profiles[i].end() - 2) > *(profiles[tallest].end() - 2))
-            tallest = i;
-    // Layers closer than EPSILON are merged later: a bit more sensitive, so two different layers are never taken as one.
-    const coordf_t eps = 0.5 * EPSILON;
-    for (size_t i = 0; i < objects.size(); ++i) {
-        if (i == tallest)
-            continue;
-        for (size_t k = 0; k < profiles[i].size() && k < profiles[tallest].size(); ++k)
-            if (std::abs(profiles[i][k] - profiles[tallest][k]) > eps)
-                return true;
-    }
-    return false;
 }
 
 // Mixed layer heights with a prime tower: whether the objects' layering differs in what the plate tower can follow
-// (PR 1: layer_height; PR 3: variable layer height profiles and height range modifiers). False on every plate whose
-// objects share their layers, so those keep the old check line for line.
+// (PR 1: layer_height; PR 3: variable layer height profiles and height range modifiers): mixed_layering_differs(), the
+// comparisons validate_wipe_tower_layering() has always refused on, and the test the pre-slice estimate makes too. False
+// on every plate whose objects share their layers, so those keep the old check line for line.
 static bool objects_layering_differs(const Print &print)
 {
-    return objects_layer_heights_differ(print) || custom_layering_profiles_differ(print);
+    std::vector<double>              layer_heights;
+    std::vector<std::vector<double>> profiles;
+    objects_layering(print, layer_heights, profiles);
+    return mixed_layering_differs(layer_heights, profiles);
 }
 
 // Whether the printer holds nozzles of more than one size: its extruders' sizes
@@ -3420,7 +3401,7 @@ StringObjectException Print::validate_wipe_tower_layering() const
         // Per-nozzle process P2 / Orca #17000: objects printed through nozzles of different sizes carry their
         // own nozzles' min / max layer height limits, which only clamp a variable layer height profile; the
         // layers the tower shares are compared by layer_height above and, for variable profiles, by
-        // custom_layering_profiles_differ(). equal_layering() itself no longer compares the limits.
+        // objects_layering_differs(). equal_layering() itself no longer compares the limits.
         if (!equal_layering(slicing_params, slicing_params0))
             return  { L("The prime tower requires that all objects are sliced with the same layer heights."), object };
     }
@@ -3428,7 +3409,7 @@ StringObjectException Print::validate_wipe_tower_layering() const
     // BBS: remove obsolete logics and _L()
     // The variable layer height comparison (all profiles equal to the tallest object's) used to follow here with the
     // error "The prime tower is only supported if all objects have the same variable layer height.". It is
-    // custom_layering_profiles_differ() now: a plate it finds different is a mixed layering plate (PR 3), checked by
+    // objects_layering_differs() now: a plate it finds different is a mixed layering plate (PR 3), checked by
     // the exclusions above; any other plate passes it, as it did here.
     return {};
 }
@@ -9308,19 +9289,53 @@ static std::vector<double> layer_zs_from_profile(const SlicingParameters &slicin
     return zs;
 }
 
-std::vector<double> planned_object_layer_zs(const DynamicPrintConfig &full_config, const ModelObject &object, double object_height)
+Vec3d planned_shrinkage_compensation(const DynamicPrintConfig &full_config, const std::vector<unsigned int> &filaments)
 {
-    if (! object.has_custom_layering() || object_height < EPSILON)
-        return {};
-    const SlicingParameters slicing_params = PrintObject::slicing_parameters(full_config, object, float(object_height), Vec3d::Ones());
+    const auto *xy = full_config.option<ConfigOptionPercents>("filament_shrink");
+    const auto *z  = full_config.option<ConfigOptionPercents>("filament_shrinkage_compensation_z");
+    if (xy == nullptr || z == nullptr || xy->values.empty() || z->values.empty())
+        return Vec3d::Ones();
+    std::vector<unsigned int> ids = filaments;
+    if (ids.empty())
+        for (unsigned int i = 0; i < unsigned(xy->values.size()); ++i)
+            ids.push_back(i);
+    // Print::update_shrinkage_compensation(): the compensation of the filaments printed when they all agree.
+    const unsigned int first = ids.front();
+    for (unsigned int id : ids)
+        if (xy->get_at(id) != xy->get_at(first) || z->get_at(id) != z->get_at(first))
+            return Vec3d::Ones();
+    const double xy_compensation = 100.0 / xy->get_at(first);
+    const double z_compensation  = 100.0 / z->get_at(first);
+    return { xy_compensation, xy_compensation, z_compensation };
+}
+
+PlannedObjectLayering planned_object_layering(const DynamicPrintConfig &full_config, const ModelObject &object,
+                                              const std::vector<unsigned int> &filaments, bool with_profile)
+{
+    PlannedObjectLayering out;
+    const bool custom = object.has_custom_layering();
+    if ((!custom && !with_profile) || object.instances.empty())
+        return out;
+    // PrintObject::update_slicing_parameters(): the object's top as ModelObject::max_z() gives it (the first instance; a
+    // sunk object's part above the bed), and the plate's shrinkage compensation.
+    const double object_max_z = object.max_z();
+    if (object_max_z < EPSILON)
+        return out;
+    const SlicingParameters slicing_params = PrintObject::slicing_parameters(full_config, object, float(object_max_z),
+                                                                             planned_shrinkage_compensation(full_config, filaments));
     std::vector<coordf_t>   profile;
     PrintObject::update_layer_height_profile(object, slicing_params, profile);
-    bool precise_z_height = false;
-    if (const ConfigOption *opt = object.config.option("precise_z_height"); opt != nullptr)
-        precise_z_height = opt->getBool();
-    else if (full_config.has("precise_z_height"))
-        precise_z_height = full_config.opt_bool("precise_z_height");
-    return layer_zs_from_profile(slicing_params, profile, precise_z_height);
+    if (custom) {
+        bool precise_z_height = false;
+        if (const ConfigOption *opt = object.config.option("precise_z_height"); opt != nullptr)
+            precise_z_height = opt->getBool();
+        else if (full_config.has("precise_z_height"))
+            precise_z_height = full_config.opt_bool("precise_z_height");
+        out.layer_zs = layer_zs_from_profile(slicing_params, profile, precise_z_height);
+    }
+    if (with_profile)
+        out.profile = std::move(profile);
+    return out;
 }
 
 std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
@@ -9329,13 +9344,19 @@ std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
     // its height and its filaments from the model, read by append_object_plate_filament_ids() off the full config.
     // PR 3: an object with a variable layer height profile or height range modifiers also gives the layers it will print,
     // from the profile its slicing uses (the same calls as PrintObject::slice()).
+    // Every object's profile once one has custom layering: mixed_layering_heights_differ() then makes the test
+    // wipe_tower_mixed_layering() makes (objects_layering_differs()).
+    const bool any_custom = std::any_of(m_objects.begin(), m_objects.end(),
+                                        [](const PrintObject *object) { return object->model_object()->has_custom_layering(); });
     std::vector<MixedLayeringObject> objects;
     for (const PrintObject *object : m_objects) {
-        objects.push_back({object->config().layer_height.value, unscale_(double(object->size().z())), {}, {}});
-        if (object->model_object()->has_custom_layering()) {
+        objects.push_back({object->config().layer_height.value, unscale_(double(object->size().z())), {}, {}, {}});
+        if (any_custom) {
             std::vector<coordf_t> profile;
             PrintObject::update_layer_height_profile(*object->model_object(), object->slicing_parameters(), profile, object);
-            objects.back().layer_zs = layer_zs_from_profile(object->slicing_parameters(), profile, object->config().precise_z_height.value);
+            if (object->model_object()->has_custom_layering())
+                objects.back().layer_zs = layer_zs_from_profile(object->slicing_parameters(), profile, object->config().precise_z_height.value);
+            objects.back().profile = std::move(profile);
         }
     }
     if (! mixed_layering_heights_differ(objects))
@@ -10416,19 +10437,70 @@ size_t Print::mixed_layering_extra_tool_changes() const
     return changes;
 }
 
+// Mixed layer heights (PR 3 review (c)): the plater placed the tower by the pre-slice estimate, and on a plate with a
+// variable layer height profile the conflict checker is off, so nothing else compares the tower made with the objects.
+// The generated tower (brim included, at its position) against every object instance's outline: a NON_CRITICAL warning
+// (SlicingMixedLayeringTowerPlacement) when it overlaps one, or else when it came out larger than the box shown before
+// slicing. Warnings only: the G-code is the same.
+void Print::warn_mixed_layering_tower_placement(const WipeTowerFootprint &estimate)
+{
+    const WipeTowerData &data = m_wipe_tower_data;
+    if (data.width <= 0.f || data.depth <= 0.f)
+        return;
+    WipeTowerFootprint made;
+    made.width       = double(data.width);
+    made.depth       = double(data.depth);
+    made.height      = double(data.height);
+    made.brim_width  = double(data.brim_width);
+    const Vec3d origin = this->get_plate_origin();
+    const Polygon tower = placed_wipe_tower_footprint(m_config, made, Vec2d(m_config.wipe_tower_x.get_at(m_plate_index) + origin.x(),
+                                                                            m_config.wipe_tower_y.get_at(m_plate_index) + origin.y()));
+    if (tower.empty())
+        return;
+    std::string overlapping;
+    for (const PrintObject *object : m_objects) {
+        for (const PrintInstance &instance : object->instances()) {
+            const Polygon hull = object->model_object()->convex_hull_2d(instance.model_instance->get_matrix());
+            if (!hull.empty() && !intersection(Polygons{ tower }, Polygons{ hull }).empty()) {
+                overlapping = object->model_object()->name;
+                break;
+            }
+        }
+        if (!overlapping.empty())
+            break;
+    }
+    // Larger than the box by more than this in width or depth (the estimate rounds to whole loops).
+    const double tolerance = 0.5;
+    const bool   larger    = made.width > estimate.width + tolerance || made.depth > estimate.depth + tolerance;
+    std::string  text;
+    if (!overlapping.empty())
+        // TRN %1%: an object's name.
+        text = (boost::format(L("The prime tower as sliced overlaps \"%1%\". Move the prime tower or the object "
+                                "before printing.")) %
+                overlapping)
+                   .str();
+    else if (larger)
+        // TRN %1% x %2%: the tower's size; %3% x %4%: the size shown before slicing (mm).
+        text = (boost::format(L("The prime tower came out larger than shown before slicing (%1% x %2% mm instead of %3% x %4% mm). "
+                                "Check that it stays clear of the objects.")) %
+                int(std::ceil(made.width)) % int(std::ceil(made.depth)) % int(std::ceil(estimate.width)) % int(std::ceil(estimate.depth)))
+                   .str();
+    if (!text.empty())
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingMixedLayeringTowerPlacement);
+}
+
 void Print::warn_mixed_layering()
 {
     const WipeTowerData &data = m_wipe_tower_data;
     if (! data.tool_ordering.mixed_layering())
         return;
-    {
-        // The pre-slice box against the tower made (the estimate's accuracy, for gate logs).
-        const WipeTowerFootprint estimate = this->estimate_plate_wipe_tower_footprint();
-        BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights: prime tower estimated %1% x %2% mm (brim %3%), generated %4% x %5% mm "
-                                                    "(brim %6%), at %7%, %8%") %
-                                          estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
-                                          m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index);
-    }
+    // The pre-slice box against the tower made (the estimate's accuracy, for gate logs).
+    const WipeTowerFootprint estimate = this->estimate_plate_wipe_tower_footprint();
+    BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights: prime tower estimated %1% x %2% mm (brim %3%), generated %4% x %5% mm "
+                                                "(brim %6%), at %7%, %8%") %
+                                      estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
+                                      m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index);
+    this->warn_mixed_layering_tower_placement(estimate);
     if (const size_t extra = this->mixed_layering_extra_tool_changes(); extra > 0) {
         size_t       all     = 0;
         unsigned int current = (unsigned int) -1;

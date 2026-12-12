@@ -12,7 +12,18 @@ namespace Slic3r {
 // One implementation for both users, so they cannot drift apart:
 // - ToolOrdering::fill_wipe_tower_partitions() on the sliced layers of a plate Print::wipe_tower_mixed_layering() accepted;
 // - the pre-slice replay of WipeTowerEstimate.cpp (mixed_layering_purge_factor()) on the layers the objects will print.
-// A smarter tower layer choice replaces mixed_layering_tower_joins() and nothing else.
+// A smarter tower layer choice starts at mixed_layering_tower_joins(); the floor and cap and the per-layer threshold are
+// still derived by each user (a later shared-parameters step).
+
+// Whether a plate's objects differ in layering: the one test of Print (wipe_tower_mixed_layering(), the tower checks) and
+// of the pre-slice estimate (mixed_layering_heights_differ()), so both always agree on which plates are mixed.
+// - layer_heights: each object's layer_height. Two differ by more than EPSILON (PR 1, the old refusal), or
+// - profiles: each object's layer height profile (PrintObject::update_layer_height_profile()), given for every object
+//   when one of them has a variable layer height profile or height range modifiers, else empty (PR 3). They differ when
+//   an object's profile differs from the tallest object's, element by element over the shorter of the two (within
+//   0.5 * EPSILON): the comparison of the old "same variable layer height" refusal, so a short object whose profile is a
+//   prefix of a tall one's is the same.
+bool mixed_layering_differs(const std::vector<double> &layer_heights, const std::vector<std::vector<double>> &profiles);
 
 // A layer that gets a tower layer (LayerTools::has_wipe_tower), in Z order.
 struct MixedLayeringTowerLayer

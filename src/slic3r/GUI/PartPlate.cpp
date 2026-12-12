@@ -1929,6 +1929,16 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     // Mixed layer heights with a prime tower: each object as Print::mixed_layering_objects() sees it.
     std::vector<MixedLayeringObject> mixed_objects;
     std::vector<const ModelObject *> mixed_model_objects;
+    std::vector<unsigned int> filament_ids;
+    for (int id : plate_extruders)
+        if (id > 0)
+            filament_ids.push_back(static_cast<unsigned int>(id - 1));
+    // PR 3: once an object of the plate has custom layering, every object's profile, so mixed_layering_heights_differ()
+    // makes Print's test (mixed_layering_differs()).
+    bool any_custom_layering = false;
+    for (int obj_idx = 0; obj_idx < int(m_model->objects.size()); ++obj_idx)
+        if ((use_global_objects || contain_any_instance_totally(obj_idx)) && m_model->objects[obj_idx]->has_custom_layering())
+            any_custom_layering = true;
     for (int obj_idx = 0; obj_idx < int(m_model->objects.size()); ++obj_idx) {
         const ModelObject *object = m_model->objects[obj_idx];
         if (!use_global_objects && !contain_any_instance_totally(obj_idx))
@@ -1947,16 +1957,13 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         const double        object_layer        = object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height;
         layer_height = std::min(layer_height, object_layer);
         // PR 3: a variable layer height profile or height range modifiers: the layers it will print, as Print reads them.
-        mixed_objects.push_back({object_layer, object_height, {}, planned_object_layer_zs(config, *object, object_height)});
+        PlannedObjectLayering planned = planned_object_layering(config, *object, filament_ids, any_custom_layering);
+        mixed_objects.push_back({object_layer, object_height, {}, std::move(planned.layer_zs), std::move(planned.profile)});
         mixed_model_objects.push_back(object);
     }
     if (layer_height == std::numeric_limits<double>::max())
         layer_height = global_layer_height;
 
-    std::vector<unsigned int> filament_ids;
-    for (int id : plate_extruders)
-        if (id > 0)
-            filament_ids.push_back(static_cast<unsigned int>(id - 1));
     // Mixed layer heights with a prime tower (PR 2): the tool changes its tower layers hold, from each object's filaments
     // (read off the passed config, as Print reads them off its full config). 1 when the objects share one layer height.
     double purge_factor = 1.;

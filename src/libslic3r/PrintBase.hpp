@@ -242,7 +242,9 @@ public:
         // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md, D3): the extra tool changes
         // the plate makes, and a tower over tower_flush_large_share() of the bed. Raised in psWipeTower; appended, own ids.
         SlicingMixedLayeringToolChanges,
-        SlicingMixedLayeringTowerLarge
+        SlicingMixedLayeringTowerLarge,
+        // PR 3: the tower made overlaps an object, or came out larger than the pre-slice box (warn_mixed_layering_tower_placement()).
+        SlicingMixedLayeringTowerPlacement
     };
 
     typedef size_t TimeStamp;
