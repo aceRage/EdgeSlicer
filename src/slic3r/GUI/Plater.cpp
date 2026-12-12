@@ -23003,6 +23003,16 @@ int Plater::copy_project()
 
 bool Plater::copy_project_to(const boost::filesystem::path &path)
 {
+    // The dialog suggests the project's own name, so a copy onto the project's own file is possible: refuse it (a Save does that).
+    {
+        boost::system::error_code ec;
+        const boost::filesystem::path current = into_path(get_project_filename(".3mf"));
+        if (!current.empty() && boost::filesystem::exists(current, ec) && boost::filesystem::equivalent(current, path, ec)) {
+            MessageDialog(this, _L("That is this project's own file. Choose another name or folder, or use Save to write the project itself."),
+                          _L("Copy project"), wxOK | wxICON_INFORMATION).ShowModal();
+            return false;
+        }
+    }
     if (export_3mf(path, SaveStrategy::SplitModel | SaveStrategy::ShareMesh | SaveStrategy::FullPathSources | SaveStrategy::AsCopy) < 0) {
         wxString save_failed = _L("Failed to save the project.
 Please check whether the folder exists online or if other programs open the project file.");
@@ -28081,7 +28091,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": exporting " << path_u8 << " failed: " << store_params.error;
 
     if (store_result) {
-        if (!(store_params.strategy & (SaveStrategy::Silence | SaveStrategy::AsCopy))) {
+        if (!(store_params.strategy & SaveStrategy::Silence) && !(store_params.strategy & SaveStrategy::AsCopy)) {
             // Success
             p->set_project_filename(path);
             BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << path;
