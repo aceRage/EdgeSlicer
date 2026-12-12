@@ -8,6 +8,7 @@
 #include "../ExtrusionEntityCollection.hpp" // IronedSurface
 #include "../ParameterUtils.hpp" // LayerPrintSequence, used by make_cyclic_custom_seq
 #include "../MultiNozzleUtils.hpp" // Ultra (dual-nozzle): grouping result types
+#include "MixedLayeringTower.hpp"  // mixed layer heights with a prime tower: the tower join rule
 
 #include <utility>
 #include <set>
@@ -425,6 +426,10 @@ private:
     // the tower layers follow; another object's layer closer than this to the tower layer below joins it. 0 = off (the
     // per-object ordering, and every plate whose objects share one layer height): only the minimum layer height joins.
     double                     m_mixed_layering_height = 0.;
+    // Mixed layer heights over a variable layer height profile (PR 3, Print::wipe_tower_mixed_layering_local()): the
+    // objects' sliced layers, from which the threshold above is taken locally (the finest layer still printing at each
+    // Z). Empty on a plate of fixed layer heights, which keeps the plate-wide threshold.
+    MixedLayeringLocalHeight   m_mixed_layering_local;
     // Mixed filament support: pointer to manager (owned by Print) and
     // number of physical extruders.
     const MixedFilamentManager* m_mixed_mgr    = nullptr;

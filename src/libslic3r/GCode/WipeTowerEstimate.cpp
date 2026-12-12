@@ -3,6 +3,7 @@
 #include "WipeTower.hpp"
 #include "WipeTower2.hpp"
 #include "WipeTowerInterface.hpp"
+#include "MixedLayeringTower.hpp"
 #include "../BoundingBox.hpp"
 #include "../ClipperUtils.hpp"
 #include "../Config.hpp"
@@ -420,15 +421,66 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     return footprint;
 }
 
+namespace {
+
+// The print_z of the layers an object prints: its own layer_zs when it has them (and common_height is 0), else the plate's
+// first layer and then its layer height (or common_height) up to its top, as generate_object_layers() makes them.
+std::vector<double> mixed_layering_object_zs(double first_layer, const MixedLayeringObject &object, double common_height)
+{
+    if (common_height <= 0. && !object.layer_zs.empty())
+        return object.layer_zs;
+    std::vector<double> zs;
+    const double        height = common_height > 0. ? common_height : object.layer_height;
+    const double        top    = object.height;
+    if (height < EPSILON || top < EPSILON)
+        return zs;
+    // A bound on the layers replayed, far above any real object (300 mm at 0.01 mm).
+    const size_t max_layers = 30000;
+    // The first layer is the plate's when it is set (mixed plates require it: Print's v1 exclusions), else the object's
+    // own height (SlicingParameters).
+    const double first = first_layer > EPSILON ? first_layer : height;
+    zs.emplace_back(first);
+    // generate_object_layers(): another layer while its middle stays under the top.
+    for (size_t k = 1; k < max_layers && first + (double(k) - 0.5) * height < top; ++k)
+        zs.emplace_back(first + double(k) * height);
+    return zs;
+}
+
+double plate_first_layer(const ConfigBase &config)
+{
+    const ConfigOption *first_opt = option_of(config, "initial_layer_print_height");
+    return first_opt != nullptr ? first_opt->getFloat() : 0.;
+}
+
+bool any_object_layer_zs(const std::vector<MixedLayeringObject> &objects)
+{
+    return std::any_of(objects.begin(), objects.end(), [](const MixedLayeringObject &object) { return !object.layer_zs.empty(); });
+}
+
+} // namespace
+
 bool mixed_layering_heights_differ(const std::vector<MixedLayeringObject> &objects)
 {
     // Two objects whose layer heights differ (validate_wipe_tower_layering()'s comparison).
     if (objects.size() < 2)
         return false;
     const double first = objects.front().layer_height;
-    return std::any_of(objects.begin() + 1, objects.end(), [first](const MixedLayeringObject &object) {
-        return std::abs(object.layer_height - first) > EPSILON;
-    });
+    if (std::any_of(objects.begin() + 1, objects.end(), [first](const MixedLayeringObject &object) {
+            return std::abs(object.layer_height - first) > EPSILON;
+        }))
+        return true;
+    // PR 3: a variable layer height profile; its layers against every other object's over the height they share. The
+    // first layer does not matter here: every object starts with the same one.
+    if (!any_object_layer_zs(objects))
+        return false;
+    const std::vector<double> zs0 = mixed_layering_object_zs(0., objects.front(), 0.);
+    for (size_t i = 1; i < objects.size(); ++i) {
+        const std::vector<double> zs = mixed_layering_object_zs(0., objects[i], 0.);
+        for (size_t k = 0; k < zs.size() && k < zs0.size(); ++k)
+            if (std::abs(zs[k] - zs0[k]) > 0.5 * EPSILON)
+                return true;
+    }
+    return false;
 }
 
 namespace {
@@ -440,28 +492,15 @@ struct MixedLayer
     std::vector<unsigned int> filaments;
 };
 
-// The plate's layers, every object at its own layer height (common_height 0) or all at common_height, merged within
+// The plate's layers, every object at its own layers (common_height 0) or all at common_height, merged within
 // EPSILON as ToolOrdering::initialize_layers() merges them.
 std::vector<MixedLayer> mixed_layering_layers(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects, double common_height)
 {
-    const ConfigOption *first_opt   = option_of(config, "initial_layer_print_height");
-    const double        first_layer = first_opt != nullptr ? first_opt->getFloat() : 0.;
-    // A bound on the layers replayed, far above any real object (300 mm at 0.01 mm).
-    const size_t        max_layers  = 30000;
+    const double first_layer = plate_first_layer(config);
     std::vector<std::pair<double, size_t>> zs;
-    for (size_t i = 0; i < objects.size(); ++i) {
-        const double height = common_height > 0. ? common_height : objects[i].layer_height;
-        const double top    = objects[i].height;
-        if (height < EPSILON || top < EPSILON)
-            continue;
-        // The first layer is the plate's when it is set (mixed plates require it: Print's v1 exclusions), else the
-        // object's own height (SlicingParameters).
-        const double first = first_layer > EPSILON ? first_layer : height;
-        zs.emplace_back(first, i);
-        // generate_object_layers(): another layer while its middle stays under the top.
-        for (size_t k = 1; k < max_layers && first + (double(k) - 0.5) * height < top; ++k)
-            zs.emplace_back(first + double(k) * height, i);
-    }
+    for (size_t i = 0; i < objects.size(); ++i)
+        for (double z : mixed_layering_object_zs(first_layer, objects[i], common_height))
+            zs.emplace_back(z, i);
     std::sort(zs.begin(), zs.end());
     std::vector<MixedLayer> layers;
     for (const auto &[z, i] : zs) {
@@ -482,8 +521,10 @@ struct MixedLayeringReplay
     size_t joined_changes = 0;
 };
 
-// ToolOrdering::fill_wipe_tower_partitions()'s join rule over `layers`, with the tool changes each layer can make.
-MixedLayeringReplay replay_mixed_layering(const ConfigBase &config, const std::vector<MixedLayer> &layers, double finest, double coarsest)
+// ToolOrdering::fill_wipe_tower_partitions()'s join rule (mixed_layering_tower_joins()) over `layers`, with the tool
+// changes each layer can make. `local`: the threshold of each layer (PR 3); empty: `finest` everywhere.
+MixedLayeringReplay replay_mixed_layering(const ConfigBase &config, const std::vector<MixedLayer> &layers, double finest, double coarsest,
+                                          const MixedLayeringLocalHeight &local)
 {
     const auto *nozzles   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "nozzle_diameter"));
     const auto *min_opt   = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "min_layer_height"));
@@ -503,18 +544,25 @@ MixedLayeringReplay replay_mixed_layering(const ConfigBase &config, const std::v
     }
     max_layer_height              = std::max(max_layer_height, coarsest);
     const double min_tower_height = std::max(min_layer_height, 1e-3);
-    const double join_below       = std::max(min_tower_height, finest);
 
-    MixedLayeringReplay        out;
-    const std::vector<unsigned int> *previous = nullptr;
-    double                     tower_z        = 0.;
-    double                     tower_height   = 0.;
-    double                     tower_changes  = 0.;
-    bool                       has_tower      = false;
-    for (size_t i = 0; i < layers.size(); ++i) {
-        const MixedLayer &layer = layers[i];
-        if (layer.filaments.empty())
-            continue;
+    // Every layer that prints gets a tower layer here (the plate's objects all change filament somewhere).
+    std::vector<const MixedLayer *>      printing;
+    std::vector<MixedLayeringTowerLayer> tower_layers;
+    for (const MixedLayer &layer : layers)
+        if (!layer.filaments.empty()) {
+            printing.push_back(&layer);
+            tower_layers.push_back({layer.z, true, local.empty() ? finest : local.at(layer.z)});
+        }
+    const std::vector<char> joins = mixed_layering_tower_joins(tower_layers, min_tower_height, max_layer_height);
+
+    MixedLayeringReplay              out;
+    const std::vector<unsigned int> *previous      = nullptr;
+    double                           tower_z       = 0.;
+    double                           tower_height  = 0.;
+    double                           tower_changes = 0.;
+    bool                             has_tower     = false;
+    for (size_t i = 0; i < printing.size(); ++i) {
+        const MixedLayer &layer = *printing[i];
         // One change per filament of the layer; one less when the layer before ends on one of them for certain (all of
         // its filaments are among this layer's), as the tool ordering starts a layer with the filament loaded.
         const size_t filaments = layer.filaments.size();
@@ -523,23 +571,14 @@ MixedLayeringReplay replay_mixed_layering(const ConfigBase &config, const std::v
             changes = filaments - 1;
         previous = &layer.filaments;
 
-        const double gap  = layer.z - tower_z;
-        bool         join = has_tower && gap + EPSILON < join_below;
-        if (join && !(gap + EPSILON < min_tower_height))
-            for (size_t j = i + 1; j < layers.size(); ++j)
-                if (!layers[j].filaments.empty()) {
-                    if (layers[j].z - tower_z > max_layer_height + EPSILON)
-                        join = false;
-                    break;
-                }
-        if (join) {
+        if (joins[i]) {
             tower_changes += double(changes);
             out.joined_changes += changes;
         } else {
             if (has_tower && tower_height > EPSILON)
                 out.worst_load = std::max(out.worst_load, tower_changes / tower_height);
             tower_changes = double(changes);
-            tower_height  = gap;
+            tower_height  = layer.z - tower_z;
             tower_z       = layer.z;
             has_tower     = true;
         }
@@ -561,6 +600,24 @@ std::pair<double, double> mixed_layering_heights(const std::vector<MixedLayering
     return {finest, coarsest};
 }
 
+// PR 3: on a plate where an object prints its own layers (a variable layer height profile), the threshold of each layer
+// is local, as ToolOrdering takes it from the sliced layers (Print::wipe_tower_mixed_layering_local()). Empty otherwise.
+MixedLayeringLocalHeight mixed_layering_local_height(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects)
+{
+    MixedLayeringLocalHeight local;
+    if (!any_object_layer_zs(objects))
+        return local;
+    const double first_layer = plate_first_layer(config);
+    for (const MixedLayeringObject &object : objects)
+        local.add_object(0., mixed_layering_object_zs(first_layer, object, 0.));
+    return local;
+}
+
+MixedLayeringReplay replay_mixed_plate(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects, double finest, double coarsest)
+{
+    return replay_mixed_layering(config, mixed_layering_layers(config, objects, 0.), finest, coarsest, mixed_layering_local_height(config, objects));
+}
+
 } // namespace
 
 double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects)
@@ -570,8 +627,11 @@ double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<M
     const auto [finest, coarsest] = mixed_layering_heights(objects);
     if (finest <= EPSILON)
         return 1.;
-    const MixedLayeringReplay mixed     = replay_mixed_layering(config, mixed_layering_layers(config, objects, 0.), finest, coarsest);
-    const MixedLayeringReplay reference = replay_mixed_layering(config, mixed_layering_layers(config, objects, finest), finest, coarsest);
+    const MixedLayeringReplay mixed     = replay_mixed_plate(config, objects, finest, coarsest);
+    // The plate estimate_wipe_tower_footprint() sizes: every object at the finest layer_height (the layer height it is
+    // passed). A variable profile's thinner layers then count in the ratio.
+    const MixedLayeringReplay reference = replay_mixed_layering(config, mixed_layering_layers(config, objects, finest), finest, coarsest,
+                                                                MixedLayeringLocalHeight());
     if (reference.worst_load <= EPSILON || mixed.worst_load <= reference.worst_load)
         return 1.;
     return mixed.worst_load / reference.worst_load;
@@ -584,7 +644,7 @@ size_t mixed_layering_joined_changes(const ConfigBase &config, const std::vector
     const auto [finest, coarsest] = mixed_layering_heights(objects);
     if (finest <= EPSILON)
         return 0;
-    return replay_mixed_layering(config, mixed_layering_layers(config, objects, 0.), finest, coarsest).joined_changes;
+    return replay_mixed_plate(config, objects, finest, coarsest).joined_changes;
 }
 
 Polygon placed_wipe_tower_footprint(const ConfigBase &config, const WipeTowerFootprint &footprint, const Vec2d &pos)

@@ -1901,13 +1901,20 @@ public:
     // Orca: the layering a prime tower needs, all objects sharing their layers. Empty if they do.
     StringObjectException       validate_wipe_tower_layering() const;
     // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md): true when the plate prints a
-    // plate tower, its objects differ in layer_height (the one rule validate_wipe_tower_layering() lets go) and none of
-    // the v1 exclusions applies (they are part of the layering check: mixed nozzle sizes, rack nozzles included, first
-    // layer, raft, variable layer height, no sparse layers, combined sparse layers, smooth timelapse, Local-Z, by object). Only config and model state: validate() and ToolOrdering read the same answer
-    // before and after slicing. False on every plate the layering check passed before, so those keep their G-code.
+    // plate tower, its objects' layering differs in what validate_wipe_tower_layering() lets go (layer_height, PR 1, or
+    // the variable layer height profiles / height range modifiers, PR 3) and none of the v1 exclusions applies (they are
+    // part of the layering check: mixed nozzle sizes, rack nozzles included, first layer, raft, no sparse layers,
+    // combined sparse layers, smooth timelapse, Local-Z, by object). Only config and model state: validate() and
+    // ToolOrdering read the same answer before and after slicing. False on every plate the layering check passed before,
+    // so those keep their G-code.
     bool                        wipe_tower_mixed_layering() const;
-    // The finest object layer height on the plate; the tower layers follow it when wipe_tower_mixed_layering().
+    // The finest object layer_height on the plate; the tower layers follow it when wipe_tower_mixed_layering() (on a
+    // variable layer height plate the local threshold below takes over).
     double                      wipe_tower_mixed_layering_height() const;
+    // PR 3: a mixed layering plate where an object has a variable layer height profile or height range modifiers. Its
+    // tower threshold is local: the thinnest layer of the objects printing at each Z (ToolOrdering). Plates of fixed
+    // layer heights keep the plate-wide threshold of PR 1.
+    bool                        wipe_tower_mixed_layering_local() const;
     // Orca #15146: the error validate() reports, last, for a prime tower whose estimated body leaves the
     // bed shape (a delta or custom bed's missing corner); empty when it fits or there is no tower.
     std::string                 prime_tower_off_bed_error() const;
@@ -1916,7 +1923,8 @@ public:
     // inputs the GUI's and the CLI's placement estimate (PartPlate::estimate_wipe_tower_footprint()) takes. Mixed layer
     // heights (PR 2) size it for the tool changes its tower layers hold (mixed_layering_purge_factor()).
     WipeTowerFootprint          estimate_plate_wipe_tower_footprint() const;
-    // Each object's layer_height and height, and on a plate whose layer heights differ also its filaments (model).
+    // Each object's layer_height and height; for an object with a variable layer height profile or height range modifiers
+    // also the layers it will print (planned_object_layer_zs()); and on a plate whose layering differs its filaments.
     std::vector<MixedLayeringObject> mixed_layering_objects() const;
     // Mixed layer heights: the tool changes of the sliced plate made on layers that purge on the tower layer below (the
     // slicing note's count; 0 before the tower step and on plates whose objects share one layer height).
@@ -2345,6 +2353,13 @@ struct CompactedTowerZone
 // falls short of the printed tower in the same two ways, and padding them by different amounts is
 // exactly how the preview and the validation behind it would end up disagreeing.
 double compacted_tower_footprint_padding(const PrintConfig &config, double brim_width);
+
+// Mixed layer heights with a prime tower (PR 3): the print_z of each layer a model object with a variable layer height
+// profile or height range modifiers will print, from the profile and the layer generation the slicer uses
+// (PrintObject::update_layer_height_profile(), generate_object_layers()). object_height: its top above the bed (the
+// instance's height). Empty when the object has neither (its layers are then the first layer and layer_height up to its
+// top). For the GUI's and the CLI's pre-slice estimate (PartPlate); Print reads its own objects' profiles.
+std::vector<double> planned_object_layer_zs(const DynamicPrintConfig &full_config, const ModelObject &object, double object_height);
 
 // Grow a bare tower footprint (bed frame, scaled) into its keep-out zone.
 CompactedTowerZone compacted_wipe_tower_zone(const PrintConfig &config, const Polygon &tower_footprint);

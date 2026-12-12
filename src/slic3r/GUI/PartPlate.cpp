@@ -1946,7 +1946,8 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         const ConfigOption *object_layer_height = object->config.option("layer_height");
         const double        object_layer        = object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height;
         layer_height = std::min(layer_height, object_layer);
-        mixed_objects.push_back({object_layer, object_height, {}});
+        // PR 3: a variable layer height profile or height range modifiers: the layers it will print, as Print reads them.
+        mixed_objects.push_back({object_layer, object_height, {}, planned_object_layer_zs(config, *object, object_height)});
         mixed_model_objects.push_back(object);
     }
     if (layer_height == std::numeric_limits<double>::max())

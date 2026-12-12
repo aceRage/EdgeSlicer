@@ -70,10 +70,14 @@ struct MixedLayeringObject
     double                    layer_height = 0.; // the object's layer_height
     double                    height       = 0.; // its top (mm above the bed)
     std::vector<unsigned int> filaments;         // 0-based filaments it prints with, support included
+    // PR 3: the print_z of the layers it prints, ascending, when it has a variable layer height profile or height range
+    // modifiers (planned_object_layer_zs()). Empty: the first layer, then layer_height up to its top.
+    std::vector<double>       layer_zs;
 };
 
-// Whether two of the objects differ in layer_height (by more than EPSILON), the comparison
-// Print::validate_wipe_tower_layering() refused on before mixed layer heights.
+// Whether the objects' layering differs: two of them differ in layer_height (by more than EPSILON), the comparison
+// Print::validate_wipe_tower_layering() refused on before mixed layer heights, or (PR 3) an object has its own layer Zs
+// (layer_zs) and two objects' layers differ over the height they share.
 bool mixed_layering_heights_differ(const std::vector<MixedLayeringObject> &objects);
 
 // Mixed layer heights with a prime tower: on a plate whose objects have different layer heights the tower follows the
@@ -83,7 +87,9 @@ bool mixed_layering_heights_differ(const std::vector<MixedLayeringObject> &objec
 // own height up to its top, as generate_object_layers() makes them), merged as the tool ordering merges them; the tool
 // changes each layer can make (one per filament of its objects, less one when the layer before it certainly ends on one
 // of them); and the tower layers they purge on (finest height, floored at the printer's minimum layer height, capped at
-// the nozzle maximum).
+// the nozzle maximum). The rule is mixed_layering_tower_joins() (MixedLayeringTower.hpp), the one ToolOrdering uses.
+// PR 3: objects with layer_zs print those layers, and when any object has them the threshold is local
+// (MixedLayeringLocalHeight), as ToolOrdering takes it on such a plate.
 // Returns the worst tower layer's tool changes per mm of tower layer height, over the same for the plate with every
 // object at the finest height, which is the plate estimate_wipe_tower_footprint() sizes. At least 1; exactly 1 when the
 // objects share one layer height (or there are fewer than two). Not replayed: Precise Z, supports on their own layers,
