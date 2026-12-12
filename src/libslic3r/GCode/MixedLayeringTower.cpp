@@ -1,5 +1,6 @@
 #include "MixedLayeringTower.hpp"
 
+#include "../ClipperUtils.hpp"
 #include "../Config.hpp"
 #include "../libslic3r.h"
 
@@ -279,6 +280,110 @@ std::pair<double, double> nozzle_layer_height_limits(const ConfigBase &config)
         hi = std::min(hi, nozzle_max_layer_height(max_opt, nozzles, i));
     }
     return {lo, hi};
+}
+
+std::vector<size_t> mixed_layering_shared_groups(const std::vector<MixedLayeringSharedLayer> &layers,
+                                                 const std::function<bool(int, int)>          &may_share)
+{
+    std::vector<size_t> anchors(layers.size());
+    for (size_t i = 0; i < layers.size();) {
+        anchors[i]                             = i;
+        const MixedLayeringSharedLayer &anchor = layers[i];
+        size_t                          j      = i + 1;
+        if (anchor.groupable && anchor.span_below > EPSILON) {
+            std::vector<int> members = anchor.objects;
+            for (; j < layers.size(); ++j) {
+                const MixedLayeringSharedLayer &layer = layers[j];
+                if (! layer.groupable || ! (layer.z - anchor.z + EPSILON < anchor.span_below))
+                    break;
+                bool ok = true;
+                for (const int object : layer.objects) {
+                    for (const int member : members)
+                        if (object == member || ! may_share(object, member)) {
+                            ok = false;
+                            break;
+                        }
+                    if (! ok)
+                        break;
+                }
+                if (! ok)
+                    break;
+                members.insert(members.end(), layer.objects.begin(), layer.objects.end());
+                anchors[j] = i;
+            }
+        }
+        i = j;
+    }
+    return anchors;
+}
+
+namespace {
+
+// Tool changes of one pass over `filaments` (sorted, unique) from `loaded`, starting with the loaded one when it is
+// among them; updates `loaded`.
+size_t pass_tool_changes(std::vector<unsigned int> filaments, unsigned int &loaded, bool &has_loaded)
+{
+    std::sort(filaments.begin(), filaments.end());
+    filaments.erase(std::unique(filaments.begin(), filaments.end()), filaments.end());
+    if (filaments.empty())
+        return 0;
+    if (has_loaded)
+        if (auto it = std::find(filaments.begin(), filaments.end(), loaded); it != filaments.end())
+            std::rotate(filaments.begin(), it, filaments.end());
+    size_t changes = 0;
+    for (const unsigned int filament : filaments) {
+        if (has_loaded && filament != loaded)
+            ++changes;
+        loaded     = filament;
+        has_loaded = true;
+    }
+    return changes;
+}
+
+} // namespace
+
+MixedLayeringSharedCount mixed_layering_shared_tool_changes(const std::vector<std::vector<unsigned int>> &layer_filaments,
+                                                           const std::vector<size_t>                     &anchors)
+{
+    assert(anchors.size() == layer_filaments.size());
+    MixedLayeringSharedCount count;
+    {
+        unsigned int loaded     = 0;
+        bool         has_loaded = false;
+        for (const std::vector<unsigned int> &filaments : layer_filaments)
+            count.without += pass_tool_changes(filaments, loaded, has_loaded);
+    }
+    unsigned int loaded     = 0;
+    bool         has_loaded = false;
+    for (size_t i = 0; i < layer_filaments.size();) {
+        std::vector<unsigned int> group = layer_filaments[i];
+        size_t                    j     = i + 1;
+        for (; j < layer_filaments.size() && j < anchors.size() && anchors[j] == i; ++j)
+            group.insert(group.end(), layer_filaments[j].begin(), layer_filaments[j].end());
+        count.with += pass_tool_changes(std::move(group), loaded, has_loaded);
+        i = j;
+    }
+    return count;
+}
+
+double mixed_layering_shared_clearance(double nozzle_diameter)
+{
+    return std::max(2., 3. * nozzle_diameter);
+}
+
+bool mixed_layering_hulls_clear(const Polygons &a, const Polygons &b, double clearance)
+{
+    if (a.empty() || b.empty())
+        return true;
+    // Each hull grown by the clearance (round joins: the Minkowski sum of a convex hull and a disc) must not reach the
+    // other's hulls. Just under the clearance, so hulls exactly that far apart are clear.
+    const Polygons grown = offset(a, float(scale_(clearance) - SCALED_EPSILON), ClipperLib::jtRound, scale_(0.01));
+    return intersection(grown, b).empty();
+}
+
+bool mixed_layering_shared_printer_ok(size_t nozzles, bool bambu, bool tool_changer)
+{
+    return nozzles <= 1 || bambu || tool_changer;
 }
 
 } // namespace Slic3r

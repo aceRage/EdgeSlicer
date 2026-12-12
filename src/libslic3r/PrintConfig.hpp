@@ -3211,6 +3211,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_material_blocks))
     // Edge: flush into the Type 1 prime tower instead of the purge chute (tests/design_tower_only_flush.md).
     ((ConfigOptionBool,               flush_into_prime_tower))
+    // Edge: the shared tool pass for objects of different layer heights (tests/spike_shared_tool_pass.md).
+    ((ConfigOptionBool,               mixed_layering_shared_pass))
     // Tower interface options (GCode/WipeTowerInterface.hpp), each off by default.
     ((ConfigOptionBool,               wipe_tower_interface_temp))
     ((ConfigOptionBool,               wipe_tower_interface_run_in))

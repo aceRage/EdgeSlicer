@@ -11,6 +11,7 @@
 #include "../ToolSlots.hpp"
 #include "../FilamentGroupUtils.hpp"
 #include "../ImageRowWalls.hpp"
+#include "../Geometry/ConvexHull.hpp"
 #include "ToolOrderUtils.hpp"
 
 // #define SLIC3R_DEBUG
@@ -29,6 +30,7 @@
 #include <sstream>
 #include <string>
 #include <exception>
+#include <iterator>
 
 #include <boost/log/trivial.hpp>
 
@@ -560,7 +562,173 @@ bool ToolOrdering::insert_wipe_tower_extruder()
 
 // For the use case when all objects are printed at once.
 // (print->config().print_sequence == PrintSequence::ByObject is false).
-ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool prime_multi_material)
+ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool prime_multi_material, bool apply_shared_pass)
+{
+    this->build(print, first_extruder, prime_multi_material, {});
+    // Shared tool pass (S1): plan the groups on the layers just built. Nothing of the ordering changes unless asked to.
+    if (! print.config().mixed_layering_shared_pass.value)
+        return;
+    m_shared_pass = this->plan_shared_pass(print);
+    if (! apply_shared_pass || ! m_shared_pass.saves())
+        return;
+    // Build the grouped ordering in full and keep it only when it really has fewer tool changes (the plan decides by a
+    // model). It is built after this one, so what the ordering stores on the Print (the nozzle grouping of a grouping
+    // machine) is the grouped ordering's even when this one is kept: S2 must settle that before Print applies groups.
+    auto changes = [](const std::vector<LayerTools> &layers) {
+        size_t       n       = 0;
+        unsigned int current = (unsigned int) -1;
+        for (const LayerTools &lt : layers)
+            for (const unsigned int extruder : lt.extruders) {
+                if (current != (unsigned int) -1 && extruder != current)
+                    ++n;
+                current = extruder;
+            }
+        return n;
+    };
+    ToolOrdering grouped;
+    grouped.build(print, first_extruder, prime_multi_material, m_shared_pass.members);
+    MixedLayeringSharedPlan plan = m_shared_pass;
+    plan.built                   = true;
+    plan.without                 = changes(m_layer_tools);
+    plan.with                    = changes(grouped.m_layer_tools);
+    plan.applied                 = plan.with < plan.without;
+    if (plan.applied)
+        *this = std::move(grouped);
+    else
+        plan.refused = "the grouped ordering saves no tool change";
+    m_shared_pass = std::move(plan);
+}
+
+MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
+{
+    MixedLayeringSharedPlan plan;
+    plan.requested = true;
+    plan.layers    = m_layer_tools.size();
+    plan.groups    = m_layer_tools.size();
+    const PrintConfig &config = print.config();
+    // S1 covers plates with a prime tower whose objects differ in layer height (Print::wipe_tower_mixed_layering(); the
+    // limits of spike 1). Plates without a tower that still change filament follow in S3 under the same key.
+    if (! m_mixed_layering.on()) {
+        plan.refused = "not a prime tower plate of different layer heights";
+        return plan;
+    }
+    if (m_all_printing_extruders.size() < 2) {
+        plan.refused = "one filament";
+        return plan;
+    }
+    // Decision 9: a second nozzle that may stay at print height.
+    const size_t nozzles      = config.single_extruder_multi_material.value ? size_t(1) : config.nozzle_diameter.values.size();
+    const bool   tool_changer = is_identical_multi_extruder_printer(config) || is_XL_printer(config);
+    if (! mixed_layering_shared_printer_ok(nozzles, print.is_BBL_printer(), tool_changer)) {
+        plan.refused = "a printer whose second nozzle may stay at print height";
+        return plan;
+    }
+    // Decision 14: a skirt over more than the first layer, or a draft shield, runs between the objects.
+    if (config.skirt_loops.value > 0 && (config.skirt_height.value > 1 || config.draft_shield.value == dsEnabled)) {
+        plan.refused = "a skirt taller than one layer or a draft shield";
+        return plan;
+    }
+
+    // The objects at each layer, and whether one prints an object layer there.
+    const auto                         objects = print.objects();
+    std::vector<MixedLayeringSharedLayer> layers(m_layer_tools.size());
+    auto index_of = [this](coordf_t z) { return size_t(&this->tools_for_layer(z) - m_layer_tools.data()); };
+    for (size_t i = 0; i < layers.size(); ++i) {
+        layers[i].z          = m_layer_tools[i].print_z;
+        layers[i].groupable  = false;
+        layers[i].span_below = m_mixed_layering.join_below(m_layer_tools[i].print_z);
+    }
+    for (size_t o = 0; o < objects.size(); ++o) {
+        for (const Layer *layer : objects[o]->layers()) {
+            MixedLayeringSharedLayer &l = layers[index_of(layer->print_z)];
+            l.objects.emplace_back(int(o));
+            l.groupable = true;
+        }
+        for (const SupportLayer *layer : objects[o]->support_layers())
+            layers[index_of(layer->print_z)].objects.emplace_back(int(o));
+    }
+    for (MixedLayeringSharedLayer &l : layers)
+        sort_remove_duplicates(l.objects);
+    // Rule 5: never the first layer.
+    if (! layers.empty())
+        layers.front().groupable = false;
+
+    // Rule 4: per object, its instances' footprints over the whole height (supports included), and its filaments.
+    const std::vector<double> &nozzle_diameters = config.nozzle_diameter.values;
+    const double clearance = mixed_layering_shared_clearance(nozzle_diameters.empty() ? 0. : *std::max_element(nozzle_diameters.begin(), nozzle_diameters.end()));
+    std::vector<Polygons>                  hulls(objects.size());
+    std::vector<std::vector<unsigned int>> filaments(objects.size());
+    for (size_t o = 0; o < objects.size(); ++o) {
+        const PrintObject &object = *objects[o];
+        Points             points;
+        for (const Layer *layer : object.layers())
+            for (const ExPolygon &island : layer->lslices)
+                append(points, island.contour.points);
+        for (const SupportLayer *layer : object.support_layers()) {
+            for (const ExPolygon &island : layer->support_islands)
+                append(points, island.contour.points);
+            layer->support_fills.collect_points(points);
+            for (const auto &kv : layer->interface_by_extruder)
+                kv.second.collect_points(points);
+        }
+        const Polygon hull = Geometry::convex_hull(std::move(points));
+        if (! hull.empty())
+            for (const PrintInstance &instance : object.instances()) {
+                Polygon moved = hull;
+                moved.translate(instance.shift);
+                hulls[o].emplace_back(std::move(moved));
+            }
+        filaments[o] = object.object_extruders();
+        if (object.has_support_material()) {
+            if (const int f = object.config().support_filament.value; f > 0)
+                filaments[o].emplace_back(unsigned(f - 1));
+            if (const int f = object.config().support_interface_filament.value; f > 0)
+                filaments[o].emplace_back(unsigned(f - 1));
+        }
+        sort_remove_duplicates(filaments[o]);
+    }
+    std::vector<std::vector<char>> share(objects.size(), std::vector<char>(objects.size(), 0));
+    for (size_t a = 0; a < objects.size(); ++a)
+        for (size_t b = a + 1; b < objects.size(); ++b) {
+            // Decision 8: a common filament, else there is nothing to share.
+            std::vector<unsigned int> common;
+            std::set_intersection(filaments[a].begin(), filaments[a].end(), filaments[b].begin(), filaments[b].end(), std::back_inserter(common));
+            share[a][b] = share[b][a] = ! common.empty() && mixed_layering_hulls_clear(hulls[a], hulls[b], clearance);
+        }
+    const std::vector<size_t> anchors = mixed_layering_shared_groups(layers, [&share](int a, int b) { return share[size_t(a)][size_t(b)] != 0; });
+
+    // Owner D5 (2026-12-12): group only when it saves a tool change.
+    std::vector<std::vector<unsigned int>> layer_filaments;
+    layer_filaments.reserve(m_layer_tools.size());
+    for (const LayerTools &lt : m_layer_tools)
+        layer_filaments.emplace_back(lt.extruders);
+    plan.model  = mixed_layering_shared_tool_changes(layer_filaments, anchors);
+    plan.groups = 0;
+    for (size_t i = 0; i < anchors.size(); ++i) {
+        if (anchors[i] == i) {
+            ++plan.groups;
+            continue;
+        }
+        if (anchors[i] == i - 1) {
+            // A group is a run of consecutive Zs: its second member follows the anchor and opens its entry.
+            plan.members.push_back({layers[anchors[i]].z});
+            ++plan.shared_groups;
+            ++plan.shared_layers;
+        }
+        plan.members.back().emplace_back(layers[i].z);
+        ++plan.shared_layers;
+        plan.widest = std::max(plan.widest, layers[i].z - layers[anchors[i]].z);
+    }
+    if (plan.members.empty())
+        plan.refused = "no layers to group (clearance, filaments or heights)";
+    else if (! plan.model.saves())
+        plan.refused = "grouping saves no tool change";
+    if (! plan.refused.empty())
+        plan.members.clear();
+    return plan;
+}
+
+void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool prime_multi_material, const std::vector<std::vector<coordf_t>> &groups)
 {
     m_wipe_tower_type1 = print.wipe_tower_type() == WipeTowerType::Type1;
     m_print_full_config = &print.full_print_config();
@@ -615,7 +783,10 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
 
             max_layer_height = std::max(max_layer_height, object->config().layer_height.value);
         }
-        this->initialize_layers(zs);
+        if (groups.empty())
+            this->initialize_layers(zs);
+        else
+            this->initialize_layers(zs, groups);
     }
     max_layer_height = calc_max_layer_height(print.config(), max_layer_height);
 
@@ -853,6 +1024,44 @@ void ToolOrdering::initialize_layers(std::vector<coordf_t> &zs)
         m_layer_tools.emplace_back(LayerTools(0.5 * (zs[i] + zs[j-1])));
         i = j;
     }
+}
+
+void ToolOrdering::initialize_layers(std::vector<coordf_t> &zs, const std::vector<std::vector<coordf_t>> &groups)
+{
+    this->initialize_layers(zs);
+    // The groups were planned on an ordering built from the same Zs, so each member is one of these layers (within
+    // EPSILON). Mark each member with the index of its anchor's layer.
+    std::vector<size_t> anchor_of(m_layer_tools.size(), size_t(-1));
+    auto index_of = [this](coordf_t z) {
+        auto it = std::lower_bound(m_layer_tools.begin(), m_layer_tools.end(), LayerTools(z - EPSILON));
+        return it != m_layer_tools.end() && std::abs(it->print_z - z) < EPSILON ? size_t(it - m_layer_tools.begin()) : size_t(-1);
+    };
+    for (const std::vector<coordf_t> &group : groups) {
+        if (group.size() < 2)
+            continue;
+        const size_t anchor = index_of(group.front());
+        if (anchor == size_t(-1))
+            continue;
+        for (const coordf_t z : group)
+            if (const size_t i = index_of(z); i != size_t(-1) && anchor_of[i] == size_t(-1))
+                anchor_of[i] = anchor;
+    }
+    std::vector<LayerTools> layers;
+    layers.reserve(m_layer_tools.size());
+    m_shared_member_z.clear();
+    for (size_t i = 0; i < m_layer_tools.size(); ++i) {
+        if (anchor_of[i] == size_t(-1) || anchor_of[i] == i) {
+            layers.emplace_back(m_layer_tools[i]);
+            if (anchor_of[i] == i)
+                layers.back().member_zs.emplace_back(m_layer_tools[i].print_z);
+        } else {
+            // A member above its anchor: printed in the anchor's layer.
+            assert(! layers.empty() && ! layers.back().member_zs.empty());
+            layers.back().member_zs.emplace_back(m_layer_tools[i].print_z);
+            m_shared_member_z.emplace_back(m_layer_tools[i].print_z, layers.back().print_z);
+        }
+    }
+    m_layer_tools = std::move(layers);
 }
 
 // Collect extruders reuqired to print layers.
@@ -1682,9 +1891,10 @@ void ToolOrdering::collect_extruder_statistics(bool prime_multi_material)
     // Orca #15849 (bcbb8746): record the print_z of each extruder's last LayerTools entry.
     // m_layer_tools is sorted by print_z, so the last assignment wins.
     m_last_layer_per_extruder.clear();
+    // A shared tool pass layer prints up to its top member (top_z(); print_z on every other layer).
     for (const LayerTools &lt : m_layer_tools) {
         for (unsigned int ext : lt.extruders) {
-            m_last_layer_per_extruder[ext] = lt.print_z;
+            m_last_layer_per_extruder[ext] = lt.top_z();
         }
     }
 
@@ -2727,6 +2937,9 @@ void ToolOrdering::assign_custom_gcodes(const Print &print)
 	bool 						tool_changes_as_color_changes = mode == CustomGCode::SingleExtruder && model_mode == CustomGCode::MultiAsSingle;
 
 	// From the last layer to the first one:
+	// Shared tool pass: a layer spans its members, from print_z (the anchor) to top_z(). A custom G-code goes to the layer
+	// whose span it is nearest, so one set at a member's Z lands on that member's group. Every other layer has
+	// top_z() == print_z, which is the rule as it always was.
     coordf_t print_z_above = std::numeric_limits<coordf_t>::lowest();
 	for (auto it_lt = m_layer_tools.rbegin(); it_lt != m_layer_tools.rend(); ++ it_lt) {
 		LayerTools &lt = *it_lt;
@@ -2735,7 +2948,7 @@ void ToolOrdering::assign_custom_gcodes(const Print &print)
 			extruder_printing_above[i] = true;
 		// Skip all custom G-codes above this layer and skip all extruder switches.
 		for (; custom_gcode_it != custom_gcode_per_print_z.gcodes.rend() && (
-            (print_z_above > lt.print_z && custom_gcode_it->print_z > 0.5 * (lt.print_z + print_z_above))
+            (print_z_above > lt.print_z && custom_gcode_it->print_z > 0.5 * (lt.top_z() + print_z_above))
             || custom_gcode_it->type == CustomGCode::ToolChange); ++ custom_gcode_it);
         print_z_above = lt.print_z;
 		if (custom_gcode_it == custom_gcode_per_print_z.gcodes.rend())
@@ -2743,10 +2956,10 @@ void ToolOrdering::assign_custom_gcodes(const Print &print)
 			break;
 		// Some custom G-code is configured for this layer or a layer below.
 		const CustomGCode::Item &custom_gcode = *custom_gcode_it;
-		// print_z of the layer below the current layer.
+		// print_z of the layer below the current layer (its top member's on a shared tool pass layer).
 		coordf_t print_z_below = 0.;
 		if (auto it_lt_below = it_lt; ++ it_lt_below != m_layer_tools.rend())
-			print_z_below = it_lt_below->print_z;
+			print_z_below = it_lt_below->top_z();
         if (custom_gcode.print_z > 0.5 * (print_z_below + lt.print_z)) {
 			// The custom G-code applies to the current layer.
 			bool color_change = custom_gcode.type == CustomGCode::ColorChange;
@@ -2769,6 +2982,12 @@ void ToolOrdering::assign_custom_gcodes(const Print &print)
 
 const LayerTools& ToolOrdering::tools_for_layer(coordf_t print_z) const
 {
+    // Shared tool pass: a member above its group's anchor prints in the anchor's layer.
+    if (! m_shared_member_z.empty()) {
+        auto it = std::lower_bound(m_shared_member_z.begin(), m_shared_member_z.end(), std::make_pair(print_z - EPSILON, coordf_t(0.)));
+        if (it != m_shared_member_z.end() && std::abs(it->first - print_z) < EPSILON)
+            print_z = it->second;
+    }
     auto it_layer_tools = std::lower_bound(m_layer_tools.begin(), m_layer_tools.end(), LayerTools(print_z - EPSILON));
     assert(it_layer_tools != m_layer_tools.end());
     coordf_t dist_min = std::abs(it_layer_tools->print_z - print_z);

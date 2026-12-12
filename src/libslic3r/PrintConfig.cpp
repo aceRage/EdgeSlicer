@@ -11669,6 +11669,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // Edge (tests/spike_shared_tool_pass.md, decision 4): the shared tool pass for objects of different layer heights.
+    // S1 plans the groups only (ToolOrdering::shared_pass()); the G-code does not change until S2. Developer mode only until
+    // S3 turns it on by default.
+    def = this->add("mixed_layering_shared_pass", coBool);
+    def->label = L("Share tool changes between objects");
+    def->tooltip = L("On a plate whose objects have different layer heights, prints layers of different objects that lie less "
+                     "than the finest layer height apart in one pass per filament, so they share their tool changes. Only "
+                     "objects at least 2 mm (or 3 nozzle diameters) apart that share a filament, and only when it saves tool "
+                     "changes. Development option: it does not change the G-code yet.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("wipe_tower_extra_flow", coPercent);
     def->label = L("Extra flow for purging");
     def->tooltip = L("Extra flow used for the purging lines on the wipe tower. This makes the purging lines thicker or narrower "

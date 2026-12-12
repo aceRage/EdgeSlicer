@@ -1,5 +1,9 @@
 #pragma once
 
+#include "../Polygon.hpp"
+
+#include <cstddef>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -141,5 +145,50 @@ std::vector<std::pair<double, double>> mixed_layering_whole_multiples(std::vecto
 // (0 there means 0.75 x the nozzle diameter), the strictest across the nozzles; not raised to the objects' heights as the
 // tower's cap is. {0, 0} without nozzles.
 std::pair<double, double> nozzle_layer_height_limits(const ConfigBase &config);
+
+// Shared tool pass, S1 (tests/spike_shared_tool_pass.md 2): layers of different objects less than the finest height apart
+// print in one pass per filament and share its tool change. S1 only decides the groups (ToolOrdering); the export does
+// not follow them yet (S2), so a sliced plate's G-code does not change.
+
+// One printed Z of the plate-wide ordering, ascending.
+struct MixedLayeringSharedLayer
+{
+    double           z          = 0.;
+    std::vector<int> objects;           // the objects with an object or a support layer at z (a support layer counts as its object)
+    bool             groupable  = true; // an object layer above the first layer; false: a support-only or raft Z, or the first layer
+    double           span_below = 0.;   // T at z: a group this Z anchors spans less than this (the finest / local height); 0: no group
+};
+
+// The grouping rule (spike 2.2). Walk the Zs upwards; the lowest Z not in a group opens one and anchors it. The next Z
+// joins while (1) it is less than the anchor's span_below above the anchor (within EPSILON), (2) none of its objects is
+// in the group already, (3) it is groupable, (4) each of its objects may share with each member's (may_share(a, b),
+// called with a != b only), and (the first layer is never groupable) (5); the first Z that fails closes the group. A
+// group is a run of consecutive Zs. A Z that is not groupable is always alone.
+// Returns, per Z, the index of the Z anchoring its group (itself when alone). Pure and deterministic.
+std::vector<size_t> mixed_layering_shared_groups(const std::vector<MixedLayeringSharedLayer> &layers,
+                                                 const std::function<bool(int, int)>          &may_share);
+
+// The tool changes of a plate printed layer by layer, each layer starting with the filament loaded (when it prints it)
+// and the others in ascending order: once per Z, and once per group of `anchors` (the union of its members' filaments).
+// The model the "group only when it saves a tool change" rule decides with (owner D5, 2026-12-12); exact for two
+// filaments, an estimate for more (the flush-volume reorder may pick another order).
+struct MixedLayeringSharedCount
+{
+    size_t without = 0; // one pass per Z
+    size_t with    = 0; // one pass per group
+    bool   saves() const { return with < without; }
+};
+MixedLayeringSharedCount mixed_layering_shared_tool_changes(const std::vector<std::vector<unsigned int>> &layer_filaments,
+                                                           const std::vector<size_t>                     &anchors);
+
+// The clearance two objects need between their footprints to share passes (decision 3): max(2 mm, 3 x nozzle diameter).
+double mixed_layering_shared_clearance(double nozzle_diameter);
+// Whether every hull of `a` is at least `clearance` (mm) from every hull of `b` (convex hulls, scaled coordinates, one per
+// object instance). A hull inside another's (a pin in a ring) or touching it is not clear.
+bool mixed_layering_hulls_clear(const Polygons &a, const Polygons &b, double clearance);
+// Decision 9: whether a printer may print shared passes. One nozzle (single-extruder multi-material counts as one), a
+// Bambu Lab printer (its second nozzle lifts) or a tool changer; refused on other multi-nozzle printers (IDEX: the idle
+// nozzle may stay at print height) until looked at.
+bool mixed_layering_shared_printer_ok(size_t nozzles, bool bambu, bool tool_changer);
 
 } // namespace Slic3r
