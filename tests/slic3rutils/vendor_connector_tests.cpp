@@ -1313,6 +1313,87 @@ TEST_CASE("vendors: a sync after a settings change reads every model again", "[V
     CHECK_FALSE(cache_from_json(json::parse(R"({"items":[],"needs_full":"yes"})")).needs_full);
 }
 
+TEST_CASE("vendors: thumbnails moved on the vendor's side come back with a full read", "[Vendors]")
+{
+    const Spec        s = spec_from_json(cpl3d_spec_json());
+    FakeVendor        vendor(5);
+    std::atomic<bool> cancel { false };
+    HttpFn            http = [&vendor](const Request& r) { return vendor(r); };
+
+    SyncResult first = sync(s, cpl3d_secrets(), Cache(), http, cancel, 1000);
+    REQUIRE(first.ok);
+    CHECK(first.cache.full_at == 1000); // a complete read with no `since`
+    REQUIRE(first.cache.items.size() == 5);
+    for (const Item& i : first.cache.items)
+        CHECK(i.thumbnail.find("/thumbs/") != std::string::npos);
+
+    // The vendor moves its images; the models' files did not change, so files_updated_at stays.
+    for (json& m : vendor.models)
+        m["thumbnail"] = "/images/wm/" + std::to_string(m["id"].get<int>()) + ".webp";
+
+    // Fetch Changes asks only for what changed since: the old (now dead) addresses stay.
+    SyncResult incremental = sync(s, cpl3d_secrets(), first.cache, http, cancel, 2000);
+    REQUIRE(incremental.ok);
+    CHECK(incremental.cache.full_at == 1000); // not a full read
+    for (const Item& i : incremental.cache.items)
+        CHECK(i.thumbnail.find("/thumbs/") != std::string::npos);
+
+    // A full read picks the new addresses up and records when it happened.
+    SyncOptions full;
+    full.full = true;
+    SyncResult again = sync(s, cpl3d_secrets(), incremental.cache, http, cancel, 3000);
+    CHECK(again.cache.full_at == 1000); // without full: still incremental
+    SyncResult fresh = sync(s, cpl3d_secrets(), incremental.cache, http, cancel, 4000, full);
+    REQUIRE(fresh.ok);
+    CHECK(fresh.cache.full_at == 4000);
+    for (const Item& i : fresh.cache.items)
+        CHECK(i.thumbnail.find("/images/wm/") != std::string::npos);
+
+    // A failed full read records nothing.
+    FakeVendor down(5);
+    down.fail_status = 503;
+    HttpFn     broken = [&down](const Request& r) { return down(r); };
+    SyncResult failed = sync(s, cpl3d_secrets(), incremental.cache, broken, cancel, 5000, full);
+    CHECK_FALSE(failed.ok);
+    CHECK(failed.cache.full_at == 1000);
+
+    // full_at survives the cache file; files written before it existed read as 0 (not recorded).
+    CHECK(cache_from_json(json::parse(cache_to_json(fresh.cache).dump())).full_at == 4000);
+    CHECK(cache_from_json(json::parse(R"({"items":[]})")).full_at == 0);
+    CHECK(cache_from_json(json::parse(R"({"items":[],"full_at":"soon"})")).full_at == 0);
+}
+
+TEST_CASE("vendors: which thumbnail answers mean a dead address, and when that starts a full read", "[Vendors]")
+{
+    // Gone for good: CPL3D's old storage answers 400 "Bucket not found"; 403, 404 and 410 are the usual ones.
+    for (int status : {400, 401, 403, 404, 410, 451})
+        CHECK(thumbnail_gone(status));
+    // Not gone: success, redirects, no answer, slow down, server trouble.
+    for (int status : {0, 200, 204, 301, 302, 408, 425, 429, 500, 502, 503, 504})
+        CHECK_FALSE(thumbnail_gone(status));
+
+    // Worth one more try at once: no answer, a timeout, a server error. Never a 429 or a 4xx.
+    for (int status : {0, 408, 500, 502, 503, 504})
+        CHECK(thumbnail_retry(status));
+    for (int status : {200, 400, 404, 410, 429})
+        CHECK_FALSE(thumbnail_retry(status));
+
+    Cache c;
+    const int64_t now = 10'000'000;
+    CHECK_FALSE(refresh_for_gone_thumbnails(c, now)); // nothing listed: nothing to refresh
+    c.items.push_back(Item {});
+    c.items.back().id = "1";
+    CHECK(refresh_for_gone_thumbnails(c, now)); // no full read recorded (a cache from before full_at)
+    c.full_at = now - 60;
+    CHECK_FALSE(refresh_for_gone_thumbnails(c, now)); // just read in full: the vendor still lists the dead URL
+    c.full_at = now - GONE_THUMBS_REFRESH_GAP + 1;
+    CHECK_FALSE(refresh_for_gone_thumbnails(c, now));
+    c.full_at = now - GONE_THUMBS_REFRESH_GAP;
+    CHECK(refresh_for_gone_thumbnails(c, now)); // a week on: once more
+    c.full_at = now + 3600;
+    CHECK(refresh_for_gone_thumbnails(c, now)); // the clock went back: not trusted
+}
+
 TEST_CASE("vendors: the default name of a downloaded file never has a doubled extension", "[Vendors]")
 {
     // label, extension from the address ("" = indirect download), expected
