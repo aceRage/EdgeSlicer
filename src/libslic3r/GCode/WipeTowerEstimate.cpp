@@ -169,8 +169,14 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // tool change's rows on their own and rounds them up, which one larger purge does not, so the depth also gets one row
     // per extra tool change (mixed_rows below). Untouched at 1: the plates whose objects share one layer height.
     const bool mixed_layering = purge_factor > 1. + 1e-9;
-    if (mixed_layering)
+    if (mixed_layering) {
+        // The single-extruder multi-material flush estimate charges 0.6 of a flush to each of n filaments, 1.2 flushes per
+        // change at two filaments but less than the n - 1 changes a layer makes beyond. A mixed plate counts its changes,
+        // so it keeps the 1.2 per change for every filament count (the generator lays each flush in whole rows).
+        if (semm_flush && filaments_cnt > 2)
+            volume *= 2. * double(filaments_cnt - 1) / double(filaments_cnt);
         volume *= purge_factor;
+    }
 
     // The Type1 planner wipes each filament's own prime volume after changing to it, in a block
     // per adhesiveness category. On a two-nozzle printer the leaving filament is also rammed at

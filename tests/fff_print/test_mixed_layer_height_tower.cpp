@@ -1040,9 +1040,10 @@ TEST_CASE("A mixed layer height tower over a fifth of the bed gets a warning", "
     const bool  small_bed  = GENERATE(true, false);
     CAPTURE(tower_type, small_bed);
     DynamicPrintConfig config = mixed_tower_config(tower_type);
-    config.set_deserialize_strict({{"wipe_tower_x", "2"}, {"wipe_tower_y", "2"}});
+    // At 5 mm from the corner the tower and its brim stay on a 100 mm bed, where it covers more than a fifth.
+    config.set_deserialize_strict({{"wipe_tower_x", "5"}, {"wipe_tower_y", "5"}});
     if (small_bed)
-        config.set_deserialize_strict({{"printable_area", "0x0,60x0,60x60,0x60"}});
+        config.set_deserialize_strict({{"printable_area", "0x0,100x0,100x100,0x100"}});
     Print print;
     Model model;
     PlateObject fine{4., 0.12}, medium{4., 0.15}, coarse{4., 0.28};
@@ -1051,7 +1052,7 @@ TEST_CASE("A mixed layer height tower over a fifth of the bed gets a warning", "
     REQUIRE(print.wipe_tower_mixed_layering());
     const WipeTowerData &data   = print.wipe_tower_data();
     const double         area   = (double(data.width) + 2. * double(data.brim_width)) * (double(data.depth) + 2. * double(data.brim_width));
-    const double         bed    = small_bed ? 3600. : 0.;
+    const double         bed    = small_bed ? 10000. : 0.;
     const auto           large  = warnings_of(print, PrintStateBase::SlicingMixedLayeringTowerLarge);
     INFO("tower " << data.width << " x " << data.depth << " brim " << data.brim_width << ", area " << area);
     if (small_bed) {
