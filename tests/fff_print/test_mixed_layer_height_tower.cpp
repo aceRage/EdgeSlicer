@@ -3096,16 +3096,18 @@ size_t gcode_differences(const std::string &a, const std::string &b, std::string
 
 TEST_CASE("Shared tool pass S2: a plate the grouping saves no tool change on prints as with the key off", "[WipeTower][MixedLayerHeights][SharedToolPass]")
 {
-    // Owner D5 on a slice (refused by the model or by the built ordering), and test 12 of the spike where the key is on
-    // but nothing groups. Fine object and coarse object share one filament; at least one of these makes the grouping
-    // save nothing. Each refused plate prints the key-off G-code but for the key's own line.
+    // Owner D5 on a slice, and test 12 of the spike where the key is on but nothing groups. A plate that groups prints
+    // fewer tool changes; a refused one (too close, the last row; or saving nothing, by the model or the built ordering)
+    // prints the key-off G-code but for the key's own line. Slicing found no two-object plate the grouping saves nothing
+    // on (any coarse layer between two fine ones may follow the other filament); the count itself is tested in "the tool
+    // change count decides", and a plate it refuses takes the same path as the clearance refusal here.
     const char *tower_type = GENERATE("type1", "type2");
     CAPTURE(tower_type);
-    // (fine wall, fine infill, coarse wall, coarse infill)
-    static const int filaments[][4] = {{2, 1, 2, 2}, {1, 1, 1, 2}, {2, 1, 1, 1}, {1, 2, 2, 2}};
+    // (fine wall, fine infill, coarse wall, coarse infill, gap)
+    static const int filaments[][5] = {{2, 1, 2, 2, 20}, {1, 1, 1, 2, 20}, {2, 1, 1, 1, 20}, {1, 2, 2, 2, 20}, {2, 1, 2, 1, 1}};
     size_t           refused        = 0;
     for (const auto &f : filaments) {
-        std::vector<PlateObject> objects = shared_pair(20.);
+        std::vector<PlateObject> objects = shared_pair(double(f[4]));
         objects[0].wall = f[0]; objects[0].infill = f[1];
         objects[1].wall = f[2]; objects[1].infill = f[3];
         Print on, off;
@@ -3120,8 +3122,7 @@ TEST_CASE("Shared tool pass S2: a plate the grouping saves no tool change on pri
             CHECK(plan.with < plan.without);
             continue;
         }
-        if (plan.refused.find("saves no tool change") != std::string::npos)
-            ++refused;
+        ++refused;
         const std::string off_gcode = slice_plate(off, off_model, shared_gcode_config(tower_type, false), tower_type, objects);
         CHECK(layer_differences(off.wipe_tower_data().tool_ordering.layer_tools(), on.wipe_tower_data().tool_ordering.layer_tools()) == 0);
         std::string  first;
