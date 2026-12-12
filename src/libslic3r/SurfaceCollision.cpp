@@ -529,11 +529,11 @@ std::vector<SeamLine> chain_segments(const std::vector<Segment> &segments, const
                 keep[0] = 1;
             if (line.closed) {
                 // A loop of one kind: also keep the point farthest from the start.
-                size_t far = 0;
+                size_t farthest = 0;
                 for (size_t i = 1; i < n; ++i)
-                    if ((line.points[i] - line.points[0]).squaredNorm() > (line.points[far] - line.points[0]).squaredNorm())
-                        far = i;
-                keep[far] = 1;
+                    if ((line.points[i] - line.points[0]).squaredNorm() > (line.points[farthest] - line.points[0]).squaredNorm())
+                        farthest = i;
+                keep[farthest] = 1;
             }
             // Ranges between kept points (wrapping for a loop), simplified with an index map.
             std::vector<size_t> anchors;
