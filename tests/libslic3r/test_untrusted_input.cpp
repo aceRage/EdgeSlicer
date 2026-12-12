@@ -1060,10 +1060,13 @@ TEST_CASE("A slicing pipeline plugin or plugin settings from a file are flagged 
 
 namespace {
 
+// temporary_dir() is restored at the end too: a later case in the same process (another file, when the suite runs in
+// shards, e.g. test_spread_paint's 3MF round trip) would otherwise write into the removed folder (as in #1428).
 struct Scratch
 {
-    fs::path root;
-    Scratch()
+    fs::path    root;
+    std::string previous_temporary_dir;
+    Scratch() : previous_temporary_dir(temporary_dir())
     {
         root = fs::temp_directory_path() / ("snorca_untrusted_" + std::to_string(get_current_pid()));
         fs::create_directories(root);
@@ -1071,6 +1074,7 @@ struct Scratch
     }
     ~Scratch()
     {
+        set_temporary_dir(previous_temporary_dir);
         boost::system::error_code ec;
         fs::remove_all(root, ec);
     }
