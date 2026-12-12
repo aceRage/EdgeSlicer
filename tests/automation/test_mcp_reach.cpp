@@ -1,7 +1,8 @@
 #include <catch2/catch.hpp>
 
 // Edge, MCP settings reach (2026-12-12): the wx-free rules of settings_get / settings_set targets,
-// project_set_settings, settings_page_select and view_set's layer fields (McpReach.hpp).
+// project_set_settings, settings_page_select and view_set's layer fields (McpReach.hpp). Which keys a target takes
+// (override_target_takes) reads the print config and is tested in slic3rutils_tests (mcp_reach_tools_tests.cpp).
 
 #include "slic3r/GUI/Mcp/McpReach.hpp"
 
@@ -31,35 +32,6 @@ TEST_CASE("settings targets are read by their names", "[McpReach]")
         CHECK(parse_override_target(override_target_name(each), back));
         CHECK(back == each);
     }
-}
-
-TEST_CASE("an object, a part and a height range take the keys their rows offer", "[McpReach]")
-{
-    // Region settings: all three.
-    for (const char* key : {"wall_loops", "sparse_infill_density", "top_shell_layers", "extruder"}) {
-        INFO(key);
-        CHECK(override_target_takes(OverrideTarget::Object, key));
-        CHECK(override_target_takes(OverrideTarget::Part, key));
-        CHECK(override_target_takes(OverrideTarget::HeightRange, key));
-    }
-    // Object settings: the object only (layer_height also a height range).
-    for (const char* key : {"enable_support", "support_type", "brim_type", "brim_fins", "raft_layers"}) {
-        INFO(key);
-        CHECK(override_target_takes(OverrideTarget::Object, key));
-        CHECK_FALSE(override_target_takes(OverrideTarget::HeightRange, key));
-    }
-    CHECK_FALSE(override_target_takes(OverrideTarget::Part, "enable_support"));
-    CHECK(override_target_takes(OverrideTarget::Object, "layer_height"));
-    CHECK(override_target_takes(OverrideTarget::HeightRange, "layer_height"));
-    CHECK_FALSE(override_target_takes(OverrideTarget::Part, "layer_height"));
-    // Printer, filament and project keys: none of them, and Global takes nothing by this rule.
-    for (const char* key : {"nozzle_diameter", "nozzle_temperature", "wipe_tower_x", "print_host", "no_such_key", ""}) {
-        INFO(key);
-        CHECK_FALSE(override_target_takes(OverrideTarget::Object, key));
-        CHECK_FALSE(override_target_takes(OverrideTarget::Part, key));
-        CHECK_FALSE(override_target_takes(OverrideTarget::HeightRange, key));
-    }
-    CHECK_FALSE(override_target_takes(OverrideTarget::Global, "wall_loops"));
 }
 
 TEST_CASE("a height range keeps its layer height", "[McpReach]")

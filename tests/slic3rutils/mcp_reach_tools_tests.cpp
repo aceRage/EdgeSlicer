@@ -150,3 +150,32 @@ TEST_CASE("an object takes the keys its settings tab shows", "[Mcp][McpReach]")
         CHECK(refused_write_class(key).empty());
     }
 }
+
+TEST_CASE("an object, a part and a height range take the keys their rows offer", "[Mcp][McpReach]")
+{
+    // Region settings: all three.
+    for (const char* key : {"wall_loops", "sparse_infill_density", "top_shell_layers", "extruder"}) {
+        INFO(key);
+        CHECK(override_target_takes(OverrideTarget::Object, key));
+        CHECK(override_target_takes(OverrideTarget::Part, key));
+        CHECK(override_target_takes(OverrideTarget::HeightRange, key));
+    }
+    // Object settings: the object only (layer_height also a height range).
+    for (const char* key : {"enable_support", "support_type", "brim_type", "brim_fins", "raft_layers"}) {
+        INFO(key);
+        CHECK(override_target_takes(OverrideTarget::Object, key));
+        CHECK_FALSE(override_target_takes(OverrideTarget::HeightRange, key));
+    }
+    CHECK_FALSE(override_target_takes(OverrideTarget::Part, "enable_support"));
+    CHECK(override_target_takes(OverrideTarget::Object, "layer_height"));
+    CHECK(override_target_takes(OverrideTarget::HeightRange, "layer_height"));
+    CHECK_FALSE(override_target_takes(OverrideTarget::Part, "layer_height"));
+    // Printer, filament and project keys: none of them, and Global takes nothing by this rule.
+    for (const char* key : {"nozzle_diameter", "nozzle_temperature", "wipe_tower_x", "print_host", "no_such_key", ""}) {
+        INFO(key);
+        CHECK_FALSE(override_target_takes(OverrideTarget::Object, key));
+        CHECK_FALSE(override_target_takes(OverrideTarget::Part, key));
+        CHECK_FALSE(override_target_takes(OverrideTarget::HeightRange, key));
+    }
+    CHECK_FALSE(override_target_takes(OverrideTarget::Global, "wall_loops"));
+}

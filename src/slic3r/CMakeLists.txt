@@ -634,6 +634,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PresetTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
     GUI/Mcp/Tools/ReachTools.cpp
+    GUI/Mcp/McpReachKeys.cpp
     GUI/Mcp/Tools/ViewTools.cpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp

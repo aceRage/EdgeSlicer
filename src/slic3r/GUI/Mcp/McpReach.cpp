@@ -1,16 +1,15 @@
-// The wx-free rules of the "settings reach" commands (McpReach.hpp). A unit of libslic3r_automation: no wx header.
+// The wx-free rules of the "settings reach" commands (McpReach.hpp). A unit of libslic3r_automation: no wx header,
+// and nothing of libslic3r's print config (override_target_takes is in McpReachKeys.cpp, part of libslic3r_gui).
 
 #include "McpReach.hpp"
 
 #include "libslic3r/AsciiCtype.hpp"
-#include "libslic3r/PrintConfig.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -19,43 +18,6 @@ namespace Slic3r { namespace GUI { namespace Mcp {
 using nlohmann::json;
 
 namespace {
-
-const std::set<std::string>& object_keys()
-{
-    static const std::set<std::string> keys = [] {
-        std::set<std::string> out;
-        for (const std::string& key : PrintObjectConfig().keys())
-            out.insert(key);
-        for (const std::string& key : PrintRegionConfig().keys())
-            out.insert(key);
-        return out;
-    }();
-    return keys;
-}
-
-const std::set<std::string>& part_keys()
-{
-    static const std::set<std::string> keys = [] {
-        std::set<std::string> out;
-        for (const std::string& key : PrintRegionConfig().keys())
-            out.insert(key);
-        for (const std::string& key : Slic3r::part_support_keys())
-            out.insert(key);
-        return out;
-    }();
-    return keys;
-}
-
-const std::set<std::string>& range_keys()
-{
-    static const std::set<std::string> keys = [] {
-        std::set<std::string> out{"layer_height"};
-        for (const std::string& key : PrintRegionConfig().keys())
-            out.insert(key);
-        return out;
-    }();
-    return keys;
-}
 
 std::string page_key(const std::string& text)
 {
@@ -115,20 +77,6 @@ const char* override_target_name(OverrideTarget target)
     case OverrideTarget::Part: return "part";
     case OverrideTarget::HeightRange: return "height_range";
     default: return "global";
-    }
-}
-
-bool override_target_takes(OverrideTarget target, const std::string& key)
-{
-    if (target == OverrideTarget::Global)
-        return false;
-    if (key == "extruder")
-        return true;
-    switch (target) {
-    case OverrideTarget::Object: return object_keys().count(key) != 0;
-    case OverrideTarget::Part: return part_keys().count(key) != 0;
-    case OverrideTarget::HeightRange: return range_keys().count(key) != 0;
-    default: return false;
     }
 }
 
