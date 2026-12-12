@@ -29,6 +29,7 @@
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
+#include "MixedFilamentCliGates.hpp"
 #include "Geometry.hpp"
 #include "Utils.hpp"
 #include "PrintConfig.hpp"
@@ -7755,6 +7756,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         if (this->has_wipe_tower()) {
             this->_make_wipe_tower(m_wipe_tower_data, nullptr, this->plate_wipe_tower_position());
             this->warn_if_tower_flush_large();
+            this->warn_mixed_layering();
         } else if (this->config().print_sequence != PrintSequence::ByObject) {
         	// Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and filament switches.
         	m_tool_ordering = ToolOrdering(*this, -1, false);
@@ -9282,20 +9284,9 @@ const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const
     if (is_step_done(psWipeTower) || filaments_cnt == 0)
         return m_wipe_tower_data;
 
-    double max_height   = 0.;
-    double layer_height = std::numeric_limits<double>::max();
-    std::vector<double> layer_heights;
-    for (const PrintObject *object : m_objects) {
-        max_height   = std::max(max_height, unscale_(double(object->size().z())));
-        layer_height = std::min(layer_height, object->config().layer_height.value);
-        layer_heights.emplace_back(object->config().layer_height.value);
-    }
-    if (max_height < EPSILON)
+    const WipeTowerFootprint footprint = this->estimate_plate_wipe_tower_footprint();
+    if (footprint.height < EPSILON)
         return m_wipe_tower_data;
-
-    WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), this->extruders(true), layer_height, max_height);
-    // Mixed layer heights with a prime tower: a conservative box until PR 2 (the plater's estimate does the same).
-    scale_wipe_tower_footprint_for_layer_heights(footprint, distinct_layer_heights(layer_heights));
     WipeTowerData &data = const_cast<Print *>(this)->m_wipe_tower_data;
     data.depth      = float(footprint.depth);
     data.width      = float(footprint.width);
@@ -9303,19 +9294,56 @@ const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const
     return m_wipe_tower_data;
 }
 
+std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
+{
+    // The plater's estimate (PartPlate::estimate_wipe_tower_footprint()) takes the same inputs: each object's layer_height,
+    // its height and its filaments from the model, read by append_object_plate_filament_ids() off the full config.
+    std::vector<MixedLayeringObject> objects;
+    for (const PrintObject *object : m_objects)
+        objects.push_back({object->config().layer_height.value, unscale_(double(object->size().z())), {}});
+    if (! mixed_layering_heights_differ(objects))
+        return objects;
+    for (size_t i = 0; i < m_objects.size(); ++i) {
+        std::vector<int> ids;
+        append_object_plate_filament_ids(*m_objects[i]->model_object(), m_full_print_config, ids);
+        for (int id : ids)
+            if (id > 0)
+                objects[i].filaments.push_back(unsigned(id - 1));
+        sort_remove_duplicates(objects[i].filaments);
+    }
+    return objects;
+}
+
+WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint() const
+{
+    double max_height   = 0.;
+    double layer_height = std::numeric_limits<double>::max();
+    for (const PrintObject *object : m_objects) {
+        max_height   = std::max(max_height, unscale_(double(object->size().z())));
+        layer_height = std::min(layer_height, object->config().layer_height.value);
+    }
+    if (max_height < EPSILON)
+        return {};
+    // Mixed layer heights with a prime tower (PR 2): the tower layers hold the tool changes of several object layers;
+    // 1 on a plate whose objects share one layer height, which keeps the estimate as it was.
+    const double purge_factor = mixed_layering_purge_factor(m_config, this->mixed_layering_objects());
+    return estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), this->extruders(true), layer_height, max_height, true,
+                                         purge_factor);
+}
+
 bool Print::enable_timelapse_print() const
 {
     return m_config.timelapse_type.value == TimelapseType::tlSmooth;
 }
 
-// print_z of the tower's own last active layer, which is usually below the object's top layer.
-// Mixed layer heights (tower_z): the Z of the tower layer it prints on, which a layer that joined the tower layer below
-// is above by up to the finest object layer height.
-static coordf_t last_active_wipe_tower_layer_z(ToolOrdering &tool_ordering, bool tower_z = false)
+// The Z of the tower layer the tower's own last active layer prints on, which is usually below the object's top layer.
+// A layer that joined the tower layer below (a Precise Z sliver, or mixed layer heights) is above it by less than the
+// minimum layer height or the finest object layer height; any other layer prints on its own print_z.
+static coordf_t last_active_wipe_tower_layer_z(ToolOrdering &tool_ordering)
 {
     for (auto it = tool_ordering.layer_tools().rbegin(); it != tool_ordering.layer_tools().rend(); ++it)
         if (it->has_wipe_tower && it->wipe_tower_partitions > 0)
-            return tower_z && it->wipe_tower_print_z > EPSILON ? it->wipe_tower_print_z : it->print_z;
+            return it->wipe_tower_print_z > EPSILON ? it->wipe_tower_print_z : it->print_z;
     return tool_ordering.back().print_z;
 }
 
@@ -10158,7 +10186,10 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             const bool mixed_layering = data.tool_ordering.mixed_layering();
             if (layer_height <= EPSILON)
                 layer_height = mixed_layering ? this->wipe_tower_mixed_layering_height() : tower_object->config().layer_height.value;
-            const coordf_t last_z = last_active_wipe_tower_layer_z(data.tool_ordering, mixed_layering);
+            // The Z of the tower layer the last active layer prints on, on every plate (review (h)): a Precise Z sliver
+            // that joined the tower layer below is above it by less than the minimum layer height, and the purge layer
+            // goes on the real tower top. The same Z as before wherever the last active layer starts its own tower layer.
+            const coordf_t last_z = last_active_wipe_tower_layer_z(data.tool_ordering);
             data.final_purge_last_z        = last_z;
             data.final_purge_layer_height  = layer_height;
             if (wipe_tower.layer_finished())
@@ -10327,6 +10358,79 @@ void Print::warn_if_tower_flush_large()
                               int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
                                  .str();
     this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingTowerFlushLarge);
+}
+
+size_t Print::mixed_layering_extra_tool_changes() const
+{
+    // The tool changes made on layers that join the tower layer below: with one layer height they would have fallen on a
+    // tower layer of their own, shared with the other objects' changes (design 3.2: 66 of 229 on the X1C 0.12 + 0.20
+    // plate, whose all-0.12 version makes 163).
+    const ToolOrdering &ordering = m_wipe_tower_data.tool_ordering;
+    if (! ordering.mixed_layering())
+        return 0;
+    size_t       changes = 0;
+    unsigned int current = (unsigned int) -1;
+    for (const LayerTools &lt : ordering)
+        for (const unsigned int extruder : lt.extruders) {
+            if (current != (unsigned int) -1 && extruder != current && lt.joins_wipe_tower_layer_below())
+                ++changes;
+            current = extruder;
+        }
+    return changes;
+}
+
+void Print::warn_mixed_layering()
+{
+    const WipeTowerData &data = m_wipe_tower_data;
+    if (! data.tool_ordering.mixed_layering())
+        return;
+    {
+        // The pre-slice box against the tower made (the estimate's accuracy, for gate logs).
+        const WipeTowerFootprint estimate = this->estimate_plate_wipe_tower_footprint();
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights: prime tower estimated %1% x %2% mm (brim %3%), generated %4% x %5% mm "
+                                                    "(brim %6%), at %7%, %8%") %
+                                          estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
+                                          m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index);
+    }
+    if (const size_t extra = this->mixed_layering_extra_tool_changes(); extra > 0) {
+        size_t       all     = 0;
+        unsigned int current = (unsigned int) -1;
+        for (const LayerTools &lt : data.tool_ordering)
+            for (const unsigned int extruder : lt.extruders) {
+                if (current != (unsigned int) -1 && extruder != current)
+                    ++all;
+                current = extruder;
+            }
+        // TRN %1% and %2%: numbers of tool changes.
+        const std::string text = (boost::format(L("The objects have different layer heights, so they cannot share their tool changes. "
+                                                  "This plate needs %1% extra tool changes (%2% in all), which add purging and make the "
+                                                  "prime tower larger.")) %
+                                  extra % all)
+                                     .str();
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingMixedLayeringToolChanges);
+    }
+    if (data.width <= 0.f || data.depth <= 0.f)
+        return;
+    // The tower-only flush warning's measure (warn_if_tower_flush_large()), which already speaks for a tower holding the
+    // flush.
+    const double tower_w  = double(data.width) + 2. * double(data.brim_width);
+    const double tower_d  = double(data.depth) + 2. * double(data.brim_width);
+    const auto  &bed      = m_config.printable_area.values;
+    double       bed_area = 0.;
+    for (size_t i = 0; i < bed.size(); ++i) {
+        const Vec2d &a = bed[i];
+        const Vec2d &b = bed[(i + 1) % bed.size()];
+        bed_area += a.x() * b.y() - b.x() * a.y();
+    }
+    bed_area = std::abs(bed_area) * 0.5;
+    if (data.flush_into_tower || ! tower_flush_tower_too_large(tower_w * tower_d, bed_area))
+        return;
+    const std::string text = (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm) because the objects have different "
+                                              "layer heights and do not share their tool changes. Give the objects the same layer "
+                                              "height, or use fewer colours per layer.")) %
+                              int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
+                                 .str();
+    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingMixedLayeringTowerLarge);
 }
 
 bool Print::set_gcode_filament_prices(bool include)

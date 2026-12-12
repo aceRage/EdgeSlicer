@@ -53,21 +53,46 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
 // A raft is deliberately not a reason: normalize_fdm_2 clears enable_prime_tower for a plate
 // purging one filament unless smooth timelapse or wrapping detection is on.
 // plate_tower:   false for a per-object (copy's) tower, which never takes the flush (flush_into_prime_tower, D7).
+// purge_factor:  mixed layer heights (mixed_layering_purge_factor() below): how many times as much the worst tower layer
+//                purges as the estimate's one set of tool changes per layer. 1 leaves the estimate exactly as it was.
 WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase                &config,
                                                  WipeTowerType                    tower_type,
                                                  const std::vector<unsigned int> &filament_ids,
                                                  double                           layer_height,
                                                  double                           max_object_height,
-                                                 bool                             plate_tower = true);
+                                                 bool                             plate_tower  = true,
+                                                 double                           purge_factor = 1.);
 
-// Mixed layer heights with a prime tower (design_mixed_layer_heights_tower.md), PR 1 guard: how many distinct layer
-// heights the plate's objects have (0 and 1 = one height). The estimate above counts one set of tool changes per layer,
-// but on such a plate the tower layers also take the changes of the coarser objects' in-between layers: the sliced tower
-// is about 1.4 times as deep for two heights and 3 times for three. Until PR 2 sizes it properly, the estimate is scaled
-// conservatively: the depth times the number of heights (a squared rib tower: its side by the square root). Unchanged
-// for one height.
-size_t distinct_layer_heights(const std::vector<double> &layer_heights);
-void   scale_wipe_tower_footprint_for_layer_heights(WipeTowerFootprint &footprint, size_t distinct_heights);
+// Mixed layer heights with a prime tower (design_mixed_layer_heights_tower.md, PR 2): one object of the plate as the
+// pre-slice estimate sees it.
+struct MixedLayeringObject
+{
+    double                    layer_height = 0.; // the object's layer_height
+    double                    height       = 0.; // its top (mm above the bed)
+    std::vector<unsigned int> filaments;         // 0-based filaments it prints with, support included
+};
+
+// Whether two of the objects differ in layer_height (by more than EPSILON), the comparison
+// Print::validate_wipe_tower_layering() refused on before mixed layer heights.
+bool mixed_layering_heights_differ(const std::vector<MixedLayeringObject> &objects);
+
+// Mixed layer heights with a prime tower: on a plate whose objects have different layer heights the tower follows the
+// finest object's layers, and another object's layer between two tower layers purges its tool changes on the tower layer
+// below (ToolOrdering::fill_wipe_tower_partitions()), so a tower layer can hold several layers' tool changes. This
+// replays that rule before slicing on the objects' layer grids: the layers each object prints (the first layer, then its
+// own height up to its top, as generate_object_layers() makes them), merged as the tool ordering merges them; the tool
+// changes each layer can make (one per filament of its objects, less one when the layer before it certainly ends on one
+// of them); and the tower layers they purge on (finest height, floored at the printer's minimum layer height, capped at
+// the nozzle maximum).
+// Returns the worst tower layer's tool changes per mm of tower layer height, over the same for the plate with every
+// object at the finest height, which is the plate estimate_wipe_tower_footprint() sizes. At least 1; exactly 1 when the
+// objects share one layer height (or there are fewer than two). Not replayed: Precise Z, supports on their own layers,
+// custom G-code tool changes.
+double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects);
+
+// From the same replay: the tool changes made on layers that purge on the tower layer below (0 when the objects share
+// one layer height). The slicing note counts the real ones after slicing; this is for tests.
+size_t mixed_layering_joined_changes(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects);
 
 // The tower's first-layer footprint, brim included, at plate position `pos` (its front left corner,
 // wipe_tower_x / wipe_tower_y), rotated by wipe_tower_rotation_angle: the polygon Print::validate()

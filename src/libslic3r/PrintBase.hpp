@@ -235,7 +235,11 @@ public:
         SlicingBrimFinsNeighbour,
         // Chamber temperature control asked for by a filament (activate_chamber_temp_control) on a printer without it
         // (support_chamber_temp_control off): no chamber command is written. Raised during export_gcode; appended, own id.
-        SlicingChamberNoControl
+        SlicingChamberNoControl,
+        // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md, D3): the extra tool changes
+        // the plate makes, and a tower over tower_flush_large_share() of the bed. Raised in psWipeTower; appended, own ids.
+        SlicingMixedLayeringToolChanges,
+        SlicingMixedLayeringTowerLarge
     };
 
     typedef size_t TimeStamp;
