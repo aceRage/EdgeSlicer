@@ -2540,13 +2540,14 @@ TEST_CASE("Shared tool pass: objects too close, or with no filament in common, k
 {
     // Test 4 of the spike, on a slice: the grouped ordering asked for is today's.
     const char *tower_type = GENERATE("type1", "type2");
-    const int   variant    = GENERATE(0, 1);
+    const int   variant    = GENERATE(0, 1, 2);
     CAPTURE(tower_type, variant);
     std::vector<PlateObject> objects = shared_pair(variant == 0 ? 1. : 20.);
-    if (variant == 1) {
-        // Filament 1 only, and filament 2 only.
-        objects[0].wall = objects[0].infill = 1;
-        objects[1].wall = objects[1].infill = 2;
+    if (variant > 0) {
+        // Filament 1 only and filament 2 only, both ways round (the per-object filaments must not depend on the order
+        // the objects are collected in).
+        objects[0].wall = objects[0].infill = variant == 1 ? 1 : 2;
+        objects[1].wall = objects[1].infill = variant == 1 ? 2 : 1;
     }
     Print print;
     Model model;
@@ -2558,6 +2559,28 @@ TEST_CASE("Shared tool pass: objects too close, or with no filament in common, k
     CHECK(plan.requested);
     CHECK_FALSE(plan.refused.empty());
     CHECK(plan.shared_groups == 0);
+    CHECK_FALSE(plan.applied);
+    CHECK(layer_differences(today.layer_tools(), grouped.layer_tools()) == 0);
+}
+
+TEST_CASE("Shared tool pass: a printer whose second nozzle may stay at print height keeps its layers", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Decision 9: two nozzles, not a Bambu Lab printer, not a known tool changer.
+    DynamicPrintConfig config = shared_config("type2");
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    config.set_key_value("printer_model", new ConfigOptionString("Generic IDEX"));
+    Print print;
+    Model model;
+    apply_plate(print, model, config, "type2", shared_pair(20.));
+    print.set_status_silent();
+    print.process();
+    REQUIRE(print.config().nozzle_diameter.values.size() == 2);
+    REQUIRE(print.wipe_tower_mixed_layering());
+    ToolOrdering today(print, (unsigned int) -1, false, false);
+    ToolOrdering grouped(print, (unsigned int) -1, false, true);
+    const MixedLayeringSharedPlan &plan = grouped.shared_pass();
+    CHECK(plan.requested);
+    CHECK(plan.refused.find("second nozzle") != std::string::npos);
     CHECK_FALSE(plan.applied);
     CHECK(layer_differences(today.layer_tools(), grouped.layer_tools()) == 0);
 }

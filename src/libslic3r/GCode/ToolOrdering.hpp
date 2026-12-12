@@ -481,6 +481,8 @@ private:
     std::vector<std::pair<coordf_t, coordf_t>> m_shared_member_z;
     // Shared tool pass: per object, the filaments collect_extruders() really put on its layers (0-based).
     std::vector<std::vector<unsigned int>>     m_object_filaments;
+    // While collect_extruders() runs for one object of build(): where its filaments go (not owned).
+    std::vector<unsigned int>                 *m_collect_object_filaments = nullptr;
     // Mixed filament support: pointer to manager (owned by Print) and
     // number of physical extruders.
     const MixedFilamentManager* m_mixed_mgr    = nullptr;

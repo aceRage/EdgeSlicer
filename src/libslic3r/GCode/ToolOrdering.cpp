@@ -12,6 +12,7 @@
 #include "../FilamentGroupUtils.hpp"
 #include "../ImageRowWalls.hpp"
 #include "../Geometry/ConvexHull.hpp"
+#include "../PlateBedTypes.hpp"
 #include "ToolOrderUtils.hpp"
 
 // #define SLIC3R_DEBUG
@@ -618,7 +619,9 @@ MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
     }
     // Decision 9: a second nozzle that may stay at print height.
     const size_t nozzles      = config.single_extruder_multi_material.value ? size_t(1) : config.nozzle_diameter.values.size();
-    const bool   tool_changer = is_identical_multi_extruder_printer(config) || is_XL_printer(config);
+    // Tool changers known to park the idle tools: the Snapmaker U1 family and the Prusa XL. Other multi-nozzle printers
+    // (IDEX such as the Snapmaker J1, fixed dual heads) are refused until looked at.
+    const bool   tool_changer = PlateBedTypes::is_snapmaker_u1_model(config.printer_model.value) || is_XL_printer(config);
     if (! mixed_layering_shared_printer_ok(nozzles, print.is_BBL_printer(), tool_changer)) {
         plan.refused = "a printer whose second nozzle may stay at print height";
         return plan;
@@ -805,16 +808,10 @@ void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool p
     // The shared tool pass plans by what each object really prints: the filaments its collect_extruders() call adds.
     m_object_filaments.assign(print.objects().size(), {});
     for (size_t o = 0; o < print.objects().size(); ++o) {
-        std::vector<size_t> before(m_layer_tools.size());
-        for (size_t i = 0; i < m_layer_tools.size(); ++i)
-            before[i] = m_layer_tools[i].extruders.size();
+        m_collect_object_filaments = &m_object_filaments[o];
         this->collect_extruders(*print.objects()[o], per_layer_extruder_switches);
-        std::vector<unsigned int> &filaments = m_object_filaments[o];
-        for (size_t i = 0; i < m_layer_tools.size(); ++i)
-            for (size_t k = before[i]; k < m_layer_tools[i].extruders.size(); ++k)
-                if (const unsigned int e = m_layer_tools[i].extruders[k]; e > 0)
-                    filaments.emplace_back(e - 1);
-        sort_remove_duplicates(filaments);
+        m_collect_object_filaments = nullptr;
+        sort_remove_duplicates(m_object_filaments[o]);
     }
 
     // Reorder the extruders to minimize tool switches.
@@ -1083,6 +1080,14 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         // Set per-object context for the duration of this collect_extruders call.
         // Reset after the loops below so unrelated callers see nullptr.
         layer_tools.current_object           = &object;
+    }
+    // Shared tool pass: what this object adds is what is appended from here to the dedupe at the end (which would merge
+    // it with the filaments of the objects collected before).
+    std::vector<size_t> shared_pass_sizes;
+    if (m_collect_object_filaments != nullptr) {
+        shared_pass_sizes.reserve(m_layer_tools.size());
+        for (const LayerTools &layer_tools : m_layer_tools)
+            shared_pass_sizes.emplace_back(layer_tools.extruders.size());
     }
 
     // Collect the support extruders. Stamp layer_index only at this object's
@@ -1412,6 +1417,11 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         object.has_brim() && !object.layers().empty())
         this->tools_for_layer(object.layers().front()->print_z).extruders.push_back(unsigned(brim_filament));
 
+    if (m_collect_object_filaments != nullptr)
+        for (size_t i = 0; i < m_layer_tools.size() && i < shared_pass_sizes.size(); ++i)
+            for (size_t k = shared_pass_sizes[i]; k < m_layer_tools[i].extruders.size(); ++k)
+                if (const unsigned int e = m_layer_tools[i].extruders[k]; e > 0)
+                    m_collect_object_filaments->emplace_back(e - 1);
     for (auto& layer : m_layer_tools) {
         if (layer.preserve_extruder_order)
             remove_duplicates_preserve_order(layer.extruders);
