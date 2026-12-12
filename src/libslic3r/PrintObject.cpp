@@ -18,6 +18,7 @@
 #include "PrintConfig.hpp"
 #include "NozzleProcess.hpp"
 #include "Support/SupportMaterial.hpp"
+#include "Support/SupportOverlapCheck.hpp"
 #include "Support/SupportSpotsGenerator.hpp"
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
@@ -1172,6 +1173,20 @@ void PrintObject::generate_support_material()
 
             this->_generate_support_material();
             m_print->throw_if_canceled();
+
+            // EdgeSlicer (#1431): support the generators printed inside the part itself. Checked on what the
+            // generators made, before fins, fin walls, stabilizers and anchors, which may meet the part on purpose.
+            // A warning only; the support is left as it is.
+            if (! m_shared_object) {
+                const auto t0 = std::chrono::steady_clock::now();
+                const support_overlap::Report overlap = support_overlap::check(*this);
+                BOOST_LOG_TRIVIAL(info) << "Support overlap check: " << overlap.layers << " layer(s), took "
+                    << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() << " ms";
+                if (! overlap.empty())
+                    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+                        support_overlap::warning_text(overlap, this->model_object()->name),
+                        PrintStateBase::SlicingSupportOverlapsModel);
+            }
         }
         // Orca: the tree support collision/avoidance caches and support nodes are only used while this step runs
         // (detect_overhangs() rebuilds them from scratch), so don't keep them resident until the next slice.
