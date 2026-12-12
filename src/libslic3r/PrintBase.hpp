@@ -238,7 +238,11 @@ public:
         SlicingChamberNoControl,
         // Support extrusions inside the object's own slices (Support/SupportOverlapCheck.hpp, PR #1431). Raised in
         // posSupportMaterial, one per object; appended, own id.
-        SlicingSupportOverlapsModel
+        SlicingSupportOverlapsModel,
+        // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md, D3): the extra tool changes
+        // the plate makes, and a tower over tower_flush_large_share() of the bed. Raised in psWipeTower; appended, own ids.
+        SlicingMixedLayeringToolChanges,
+        SlicingMixedLayeringTowerLarge
     };
 
     typedef size_t TimeStamp;

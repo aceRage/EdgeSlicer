@@ -1926,7 +1926,9 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     const double        global_layer_height = layer_height_opt != nullptr ? layer_height_opt->getFloat() : 0.08;
     double              max_height          = 0.;
     double              layer_height        = std::numeric_limits<double>::max();
-    std::vector<double> layer_heights;
+    // Mixed layer heights with a prime tower: each object as Print::mixed_layering_objects() sees it.
+    std::vector<MixedLayeringObject> mixed_objects;
+    std::vector<const ModelObject *> mixed_model_objects;
     for (int obj_idx = 0; obj_idx < int(m_model->objects.size()); ++obj_idx) {
         const ModelObject *object = m_model->objects[obj_idx];
         if (!use_global_objects && !contain_any_instance_totally(obj_idx))
@@ -1934,14 +1936,18 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         // Per instance, to match PrintObject::size(); the union over instances differs once
         // they are rotated apart. The cached convex hull has the mesh's z extent and is cheap
         // enough for every scene reload.
+        double object_height = 0.;
         for (int inst_idx = 0; inst_idx < int(object->instances.size()); ++inst_idx) {
             if (!use_global_objects && !contain_instance_totally(obj_idx, inst_idx))
                 continue;
-            max_height = std::max(max_height, object->instance_convex_hull_bounding_box(inst_idx, true).size().z());
+            object_height = std::max(object_height, object->instance_convex_hull_bounding_box(inst_idx, true).size().z());
         }
+        max_height = std::max(max_height, object_height);
         const ConfigOption *object_layer_height = object->config.option("layer_height");
-        layer_heights.emplace_back(object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height);
-        layer_height = std::min(layer_height, layer_heights.back());
+        const double        object_layer        = object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height;
+        layer_height = std::min(layer_height, object_layer);
+        mixed_objects.push_back({object_layer, object_height, {}});
+        mixed_model_objects.push_back(object);
     }
     if (layer_height == std::numeric_limits<double>::max())
         layer_height = global_layer_height;
@@ -1950,10 +1956,22 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     for (int id : plate_extruders)
         if (id > 0)
             filament_ids.push_back(static_cast<unsigned int>(id - 1));
-    WipeTowerFootprint footprint = Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height);
-    // Mixed layer heights with a prime tower: the same conservative box as Print::wipe_tower_data() until PR 2.
-    scale_wipe_tower_footprint_for_layer_heights(footprint, distinct_layer_heights(layer_heights));
-    return footprint;
+    // Mixed layer heights with a prime tower (PR 2): the tool changes its tower layers hold, from each object's filaments
+    // (read off the passed config, as Print reads them off its full config). 1 when the objects share one layer height.
+    double purge_factor = 1.;
+    if (mixed_layering_heights_differ(mixed_objects)) {
+        for (size_t i = 0; i < mixed_objects.size(); ++i) {
+            std::vector<int> ids;
+            append_object_plate_filament_ids(*mixed_model_objects[i], config, ids);
+            for (int id : ids)
+                if (id > 0)
+                    mixed_objects[i].filaments.push_back(unsigned(id - 1));
+            sort_remove_duplicates(mixed_objects[i].filaments);
+        }
+        purge_factor = mixed_layering_purge_factor(config, mixed_objects);
+    }
+    return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height, true,
+                                                 purge_factor);
 }
 
 arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, int plate_extruder_size, bool use_global_objects) const

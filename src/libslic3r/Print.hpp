@@ -17,6 +17,7 @@
 #include "MultiNozzleUtils.hpp" // Ultra (dual-nozzle): NozzleGroupResult held on Print
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
+#include "GCode/WipeTowerEstimate.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "MultiMaterialSegmentation.hpp"
@@ -1911,6 +1912,15 @@ public:
     // bed shape (a delta or custom bed's missing corner); empty when it fits or there is no tower.
     std::string                 prime_tower_off_bed_error() const;
     const WipeTowerData&        wipe_tower_data(size_t filaments_cnt = 0) const;
+    // The plate tower as estimated before slicing (what wipe_tower_data() reports until the tower step is done), from the
+    // inputs the GUI's and the CLI's placement estimate (PartPlate::estimate_wipe_tower_footprint()) takes. Mixed layer
+    // heights (PR 2) size it for the tool changes its tower layers hold (mixed_layering_purge_factor()).
+    WipeTowerFootprint          estimate_plate_wipe_tower_footprint() const;
+    // Each object's layer_height and height, and on a plate whose layer heights differ also its filaments (model).
+    std::vector<MixedLayeringObject> mixed_layering_objects() const;
+    // Mixed layer heights: the tool changes of the sliced plate made on layers that purge on the tower layer below (the
+    // slicing note's count; 0 before the tower step and on plates whose objects share one layer height).
+    size_t                      mixed_layering_extra_tool_changes() const;
 
     // Per-object prime towers (see ObjectTowerPlan).
     // The plate asks for them: printed by object, more than one printed copy, prime_tower_per_object on and the prime
@@ -2003,6 +2013,11 @@ public:
     // D8: the plate tower holding the flush covers more than tower_flush_large_share() of the bed: a NON_CRITICAL warning
     // (SlicingTowerFlushLarge) on psWipeTower. Called right after the plate tower is made.
     void warn_if_tower_flush_large();
+    // Mixed layer heights with a prime tower (D3, PR 2): a NON_CRITICAL note with the extra tool changes the plate makes
+    // (SlicingMixedLayeringToolChanges) and, when the tower covers more than tower_flush_large_share() of the bed and the
+    // flush warning above did not say so, a NON_CRITICAL warning (SlicingMixedLayeringTowerLarge). On psWipeTower, right
+    // after warn_if_tower_flush_large(); nothing on a plate whose objects share one layer height.
+    void warn_mixed_layering();
 
     // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
     // "post_process_after_slicing" (default on), applied by BackgroundSlicingProcess, or the CLI switch; a Print built
