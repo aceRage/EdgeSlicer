@@ -301,7 +301,6 @@ add_executable(${_TEST_NAME}_tests
     test_showcase_realism.cpp
     test_showcase_blender.cpp
     test_align_math.cpp
-    # test_png_io.cpp
     test_indexed_triangle_set.cpp
     test_connected_bodies.cpp
     test_texture_displacement.cpp
