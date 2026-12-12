@@ -113,6 +113,7 @@ add_executable(${_TEST_NAME}_tests
 	test_post_process_after_slicing.cpp
 	test_tree_support.cpp
 	test_organic_foot_gap.cpp
+	test_support_overlap_check.cpp
 	test_support_interface.cpp
 	test_support_patterns.cpp
 	test_stabilizers.cpp
