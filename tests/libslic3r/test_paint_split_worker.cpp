@@ -234,7 +234,7 @@ TEST_CASE("Paint split worker: Apply and Show cut through the worker give the bu
     WARN("built-in " << tc << " s, worker " << tw << " s (" << progress << " heartbeats), " << w.loose.size() << " rest piece(s)");
 }
 
-TEST_CASE("Paint split worker: a crash, a hang, a kill and a broken result fall back to the built-in engine", "[PaintSplitWorker]")
+TEST_CASE("Paint split worker: a crash, a hang, a kill and a broken result fall back to the built-in engine", "[PaintSplitWorker][slow]")
 {
     if (!psw_available()) {
         SUCCEED("worker not built");
@@ -313,7 +313,7 @@ TEST_CASE("Paint split worker: a crash, a hang, a kill and a broken result fall 
     }
 }
 
-TEST_CASE("Paint split worker: missing, mismatched and unsupported fall back; cancel stops the worker", "[PaintSplitWorker]")
+TEST_CASE("Paint split worker: missing, mismatched and unsupported fall back; cancel stops the worker", "[PaintSplitWorker][slow]")
 {
     const PswFixture f = psw_fixture();
     REQUIRE(f.region.error == PaintSplitError::None);

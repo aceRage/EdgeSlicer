@@ -1308,7 +1308,7 @@ TEST_CASE("a closure queued before a UI rebuild does not run after it", "[Mcp]")
     CHECK_FALSE(ran);
 }
 
-TEST_CASE("a call says it was not run only until a step of it has run", "[Mcp]")
+TEST_CASE("a call says it was not run only until a step of it has run", "[Mcp][slow]")
 {
     std::atomic<bool> release{false};
     Harness           h;

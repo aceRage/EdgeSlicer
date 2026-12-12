@@ -601,7 +601,7 @@ TEST_CASE("Curved tops: a gentle cap is printed as conformal layers", "[CurvedTo
 // diagonal that climbed from the rim through the dome's freshly printed lines (0.45 mm below the
 // surface 7.8 mm into a 37.5 mm travel). Every travel in the curved block must run level at the
 // safe Z, clear of everything printed, for every z-hop type and with wipe on or off.
-TEST_CASE("Curved tops: travels in the curved block clear the printed surface", "[CurvedTops]")
+TEST_CASE("Curved tops: travels in the curved block clear the printed surface", "[CurvedTops][slow]")
 {
     const std::string hop  = GENERATE(std::string("Normal Lift"), std::string("Slope Lift"), std::string("Spiral Lift"), std::string("Auto Lift"));
     const std::string wipe = GENERATE(std::string("0"), std::string("1"));
@@ -1017,7 +1017,7 @@ bool top_block(const Print &print)
 // Review finding a: most guard inputs do not invalidate posContouring by themselves. A guard input
 // changed after a curved slice must refuse on the re-slice (warning, output = feature-off output, no
 // cut-down top), and undoing it must curve again (output = the first slice).
-TEST_CASE("Curved tops: a guard input changed after a curved slice refuses on re-slice, and curves again when undone", "[CurvedTops]")
+TEST_CASE("Curved tops: a guard input changed after a curved slice refuses on re-slice, and curves again when undone", "[CurvedTops][slow]")
 {
     const ResourcesDirGuard resources;
     struct Change { const char *name; ConfigItems base; ConfigItems blocker; int filaments; const char *reason; };
@@ -2024,7 +2024,7 @@ TEST_CASE("Curved tops P3: a printer with no head data curves on the override an
 
 // A refusal override lifts its own guard only, and only in Developer mode; without it the refusal
 // stands exactly as before (output = feature-off output) and the message says the override was ignored.
-TEST_CASE("Curved tops P3: a refusal override lifts only its own guard, and only in Developer mode", "[CurvedTops][CurvedTopsDev]")
+TEST_CASE("Curved tops P3: a refusal override lifts only its own guard, and only in Developer mode", "[CurvedTops][CurvedTopsDev][slow]")
 {
     const ResourcesDirGuard resources;
     struct Guard { const char *name; ConfigItems extra; int filaments; const char *reason; const char *allow; const char *other; };
@@ -3121,7 +3121,7 @@ TEST_CASE("Curved tops P5: the spiral's start and end move from layer to layer",
 // per layer (printed for the report; the owner's target is 0.5 %). Gap fill: Concentric and Spiral always, Monotonic only
 // with a tolerance (none: P4's beads, no gap fill, under 3 % open; with one: its lines overlap the wall loop and gaps are
 // filled, under 0.5 %). Concentric under 1.5 % either way, Spiral under 0.5 %.
-TEST_CASE("Curved tops P5: open area per pattern, Monotonic gap fill only with a nozzle tolerance", "[CurvedTops][CurvedTopsP5]")
+TEST_CASE("Curved tops P5: open area per pattern, Monotonic gap fill only with a nozzle tolerance", "[CurvedTops][CurvedTopsP5][slow]")
 {
     const PrintConfig       pcfg;
     const PrintObjectConfig ocfg;
@@ -3654,7 +3654,7 @@ BeadSupport bead_support(const PrintObject &object, double h)
 // material under it; the holes in the solid infill under the block are filled since the second P5 round), and at most 1 %
 // of the cap's surface no
 // steeper than the angle in force is printed more than 0.7 layer short (none short by more than 1.5 layers).
-TEST_CASE("Curved tops P5: the curved block rests on the planar stack along the whole rim", "[CurvedTops][CurvedTopsP5]")
+TEST_CASE("Curved tops P5: the curved block rests on the planar stack along the whole rim", "[CurvedTops][CurvedTopsP5][slow]")
 {
     const ResourcesDirGuard resources;
     for (const bool overrides : { false, true })
@@ -3844,7 +3844,7 @@ TEST_CASE("Curved tops P5: the spiral slices on the surface, exports and travels
 // tolerance is 0, Monotonic has no gap fill (as many curved paths as with the tolerance set to 0 on a shipped head), and
 // Concentric and Spiral, whose gap fill stays, still pass the strict check.
 TEST_CASE("Curved tops P5: gap-fill beads are judged by the head check, and left out of Monotonic without a contact record",
-          "[CurvedTops][CurvedTopsP5]")
+          "[CurvedTops][CurvedTopsP5][slow]")
 {
     const auto curved_paths = [](const Print &print) {
         size_t n = 0;
@@ -4181,7 +4181,7 @@ TEST_CASE("Curved tops any printer: a contact with the user's head stops the exp
     CHECK(error.find("The G-code was not exported") != std::string::npos);
 }
 
-TEST_CASE("Curved tops any printer: an estimated head file runs once accepted, a verified one needs nothing", "[CurvedTops][CurvedTopsAnyPrinter]")
+TEST_CASE("Curved tops any printer: an estimated head file runs once accepted, a verified one needs nothing", "[CurvedTops][CurvedTopsAnyPrinter][slow]")
 {
     const ResourcesDirGuard    resources;
     const AcknowledgementGuard acks;

@@ -249,7 +249,7 @@ Replay check_held_rule(const Print &print, const std::string &gcode, bool tower)
 
 } // namespace
 
-TEST_CASE("H2C: two filaments on their own rack nozzles never flush", "[FlushByNozzleHeld][GCode]")
+TEST_CASE("H2C: two filaments on their own rack nozzles never flush", "[FlushByNozzleHeld][GCode][slow]")
 {
     const bool tower = GENERATE(true, false);
     DYNAMIC_SECTION((tower ? "prime tower" : "no prime tower"))
