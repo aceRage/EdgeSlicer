@@ -581,7 +581,7 @@ TEST_CASE("Elegoo camera relay: when the stream needs enabling, SDCP does it onc
     b->close();
 }
 
-TEST_CASE("Elegoo camera relay: a printer nobody can reach gives a clear failure, not a hang", "[ElegooCam][relay]")
+TEST_CASE("Elegoo camera relay: a printer nobody can reach gives a clear failure, not a hang", "[ElegooCam][relay][slow]")
 {
     Fixture f;
     // Both of the fake printer's ports go away.

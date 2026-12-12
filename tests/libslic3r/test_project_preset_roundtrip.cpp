@@ -589,7 +589,7 @@ TEST_CASE("Edited system process, filament and printer keep their changes throug
 
 // The CLI's side: a setting given on the command line over a named system process. Without a
 // record the GUI loader resets it; with the record_cli_overrides_as_different() entry it stays.
-TEST_CASE("A CLI project's command-line setting survives opening it in the GUI", "[Preset][Bundle][ProjectPreset]")
+TEST_CASE("A CLI project's command-line setting survives opening it in the GUI", "[Preset][Bundle][ProjectPreset][slow]")
 {
     DynamicPrintConfig project;
     {
@@ -815,7 +815,7 @@ std::unique_ptr<PresetBundle> x1c_loader(bool user_process)
 } // namespace
 
 TEST_CASE("A script-made project's unnamed values: kept on matching profiles, reported and keepable otherwise",
-          "[Preset][Bundle][ProjectPreset][ProjectValues]")
+          "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
 {
     const bool user_process = GENERATE(true, false);
     INFO("same-named user process: " << user_process);
@@ -882,7 +882,7 @@ TEST_CASE("A script-made project's unnamed values: kept on matching profiles, re
 }
 
 TEST_CASE("A project with its list filled in opens as before; an unnamed value still follows the system preset",
-          "[Preset][Bundle][ProjectPreset][ProjectValues]")
+          "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
 {
     DynamicPrintConfig project;
     int                system_walls = 0;
@@ -1092,7 +1092,7 @@ TEST_CASE("The profile fingerprint tells profile versions apart down to the last
     CHECK(a->to_string() == Semver::parse(a->to_string())->to_string());
 }
 
-TEST_CASE("Keep project values is refused after a printer switch, and forgotten on save", "[Preset][Bundle][ProjectPreset][ProjectValues]")
+TEST_CASE("Keep project values is refused after a printer switch, and forgotten on save", "[Preset][Bundle][ProjectPreset][ProjectValues][slow]")
 {
     DynamicPrintConfig project = script_project(false);
     project.erase("profile_vendor_versions");
