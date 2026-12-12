@@ -23014,12 +23014,9 @@ bool Plater::copy_project_to(const boost::filesystem::path &path)
         }
     }
     if (export_3mf(path, SaveStrategy::SplitModel | SaveStrategy::ShareMesh | SaveStrategy::FullPathSources | SaveStrategy::AsCopy) < 0) {
-        wxString save_failed = _L("Failed to save the project.
-Please check whether the folder exists online or if other programs open the project file.");
+        wxString save_failed = _L("Failed to save the project.\nPlease check whether the folder exists online or if other programs open the project file.");
         if (!p->last_export_error.empty())
-            save_failed += wxString(wxT("
-
-")) + from_u8(p->last_export_error);
+            save_failed += wxString(wxT("\n\n")) + from_u8(p->last_export_error);
         MessageDialog(this, save_failed, _L("Copy project"), wxOK | wxICON_WARNING).ShowModal();
         return false;
     }
