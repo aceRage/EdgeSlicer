@@ -548,6 +548,9 @@ public:
     // Orca #16291: center of mass markers in Prepare and Preview.
     bool show_center_of_mass() const { return app_config->get_bool("show_center_of_mass"); }
     void toggle_show_center_of_mass() const { app_config->set_bool("show_center_of_mass", !show_center_of_mass()); }
+    // Edge: Surface Collision, where two parts' surfaces touch or cross (Prepare only).
+    bool show_surface_collision() const { return app_config->get_bool("show_surface_collision"); }
+    void toggle_show_surface_collision() const { app_config->set_bool("show_surface_collision", !show_surface_collision()); }
 
     wxString get_inf_dialog_contect () {return m_info_dialog_content;};
 

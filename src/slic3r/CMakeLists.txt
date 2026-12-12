@@ -282,6 +282,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/RightUpSelect.hpp
     GUI/SequentialPrintClearance.hpp
     GUI/GLModel.cpp
+    GUI/SurfaceCollisionView.cpp
+    GUI/SurfaceCollisionView.hpp
     GUI/GLModel.hpp
     GUI/GLSelectionRectangle.cpp
     GUI/GLSelectionRectangle.hpp

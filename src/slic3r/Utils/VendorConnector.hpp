@@ -254,6 +254,9 @@ struct Cache
     // The connector's settings changed in a way that affects how items are read: the next sync
     // fetches every model again (an incremental one would keep the old reading of unchanged ones).
     bool needs_full { false };
+    // When the last complete full read finished (0 = not recorded): what an incremental sync keeps
+    // of unchanged models (their thumbnail URLs too) was read then.
+    int64_t full_at { 0 };
 };
 nlohmann::json cache_to_json(const Cache& c);
 Cache          cache_from_json(const nlohmann::json& j);
@@ -279,6 +282,20 @@ struct SyncResult
 // the limits.
 SyncResult sync(const Spec& spec, const Secrets& secrets, const Cache& previous, const HttpFn& http,
                 const std::atomic<bool>& cancel, int64_t now, const SyncOptions& options = {});
+
+// ---- Thumbnails whose address went dead ----
+// An incremental sync never reads an unchanged model again, so when a vendor moves its images (CPL3D
+// moved them off a storage bucket that now answers 400 "Bucket not found") the cached thumbnail URLs
+// of older models stay dead until the list is read in full.
+// A thumbnail answer that says the address is gone for good: a 4xx other than 408, 425 and 429.
+bool thumbnail_gone(int status);
+// A thumbnail answer worth one more try right away: no answer (0), 408 or a 5xx. Never a 429.
+bool thumbnail_retry(int status);
+// Whether dead thumbnails may start a full read of the list now: there is a list, and no complete full
+// read is recorded within GONE_THUMBS_REFRESH_GAP (so a vendor that keeps listing a dead URL costs at
+// most one extra full read per gap, not one per session).
+constexpr int64_t GONE_THUMBS_REFRESH_GAP = 7 * 24 * 3600;
+bool refresh_for_gone_thumbnails(const Cache& cache, int64_t now);
 
 // One small request to check the address and the credentials: how many items the first page had
 // (and the total when the API says), or an error.
