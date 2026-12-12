@@ -3406,21 +3406,41 @@ void print_upper_part_with_filament_2(ModelObject &object, double from_z, double
 // The parts use one filament and only their support would use the other, so the plate changes filaments
 // only if slicing generates support. Without any, no tower is printed, and the objects need not share
 // their layers.
+// Mixed layer heights with a prime tower (PR 3): objects that do not share their layers may share a plate tower,
+// which is then deeper than one over shared layers; the pre-slice estimate says so, so the tower stands where that
+// deeper tower fits (wipe_tower_y 100, not 160).
+static DynamicPrintConfig unshared_layers_config(std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> extra)
+{
+    DynamicPrintConfig config = prime_tower_config(extra);
+    config.set_deserialize_strict({{"wipe_tower_y", 100}});
+    return config;
+}
+
 TEST_CASE("A plate is sliced with objects that do not share their layers when no support changes filaments", "[Print][PrimeTower]")
 {
     Model model;
     slice_lower_half_finer(*add_object(model, make_cube(20., 20., 20.), 20., 20.));
     add_object(model, make_cube(20., 20., 20.), 60., 20.);
     Print print;
-    print.apply(model, prime_tower_config(support_interface_on_filament_2));
+    print.apply(model, unshared_layers_config(support_interface_on_filament_2));
 
     CHECK(print.validate().string.empty());
     print.set_status_silent();
     REQUIRE_NOTHROW(print.process());
     CHECK(print.wipe_tower_data().tool_changes.empty());
+
+    // PR 3 review (d): where the tower stood before PR 3 (y 160), the deeper box of a plate whose layers differ leaves
+    // the bed, so the plate is refused before slicing, with the hint, although no support may change filaments and no
+    // tower may print. Pinned here so a change to the estimate cannot move it silently.
+    Print at_160;
+    at_160.apply(model, prime_tower_config(support_interface_on_filament_2));
+    const std::string error = at_160.validate().string;
+    INFO("validate at y 160: " << error);
+    CHECK_THAT(error, Catch::Contains("outside the printable area"));
+    CHECK_THAT(error, Catch::Contains("different layer heights"));
 }
 
-TEST_CASE("Objects that do not share their layers are refused once their support changes filaments", "[Print][PrimeTower]")
+TEST_CASE("Objects that do not share their layers share a prime tower once their support changes filaments", "[Print][PrimeTower]")
 {
     Model model;
     slice_lower_half_finer(*add_object(model, make_cube(20., 20., 20.), 20., 20.));
@@ -3428,23 +3448,54 @@ TEST_CASE("Objects that do not share their layers are refused once their support
     overhang.scale(2.f);
     add_object(model, std::move(overhang), 60., 20.);
     Print print;
-    print.apply(model, prime_tower_config(support_interface_on_filament_2));
+    print.apply(model, unshared_layers_config(support_interface_on_filament_2));
 
     // Before slicing it is not known whether the overhang gets support.
     CHECK(print.validate().string.empty());
     print.set_status_silent();
-    REQUIRE_THROWS_WITH(print.process(), Catch::Contains("prime tower"));
+    REQUIRE_NOTHROW(print.process());
+    CHECK(print.wipe_tower_mixed_layering());
+    CHECK_FALSE(print.wipe_tower_data().tool_changes.empty());
 }
 
-TEST_CASE("Objects that do not share their layers are refused before slicing when their parts use two filaments", "[Print][PrimeTower]")
+TEST_CASE("Objects that do not share their layers are refused once their support changes filaments under a v1 exclusion", "[Print][PrimeTower]")
+{
+    // "No sparse layers" keeps refusing a tower over objects that do not share their layers (mixed layer heights, v1).
+    Model model;
+    slice_lower_half_finer(*add_object(model, make_cube(20., 20., 20.), 20., 20.));
+    TriangleMesh overhang = mesh(TestMesh::overhang);
+    overhang.scale(2.f);
+    add_object(model, std::move(overhang), 60., 20.);
+    Print print;
+    DynamicPrintConfig config = unshared_layers_config(support_interface_on_filament_2);
+    config.set_deserialize_strict({{"wipe_tower_no_sparse_layers", 1}});
+    print.apply(model, config);
+
+    // Before slicing it is not known whether the overhang gets support.
+    CHECK(print.validate().string.empty());
+    print.set_status_silent();
+    REQUIRE_THROWS_WITH(print.process(), Catch::Contains("different layer heights"));
+}
+
+TEST_CASE("Objects that do not share their layers share a prime tower when their parts use two filaments", "[Print][PrimeTower]")
 {
     Model model;
     slice_lower_half_finer(*add_object(model, make_cube(20., 20., 20.), 20., 20.));
     add_object(model, make_cube(20., 20., 20.), 60., 20.)->config.set_key_value("extruder", new ConfigOptionInt(2));
-    Print print;
-    print.apply(model, prime_tower_config());
-
-    CHECK_THAT(print.validate().string, Catch::Contains("prime tower"));
+    {
+        Print print;
+        print.apply(model, unshared_layers_config({}));
+        const std::string error = print.validate().string;
+        INFO("validate: " << error);
+        CHECK(error.empty());
+        CHECK(print.wipe_tower_mixed_layering());
+    }
+    {
+        // Under a v1 exclusion the old refusal stays, before slicing.
+        Print print;
+        print.apply(model, unshared_layers_config({{"wipe_tower_no_sparse_layers", 1}}));
+        CHECK_THAT(print.validate().string, Catch::Contains("different layer heights"));
+    }
 }
 
 // "No sparse layers" refuses an object that rises too far above the compacted tower. Away from the

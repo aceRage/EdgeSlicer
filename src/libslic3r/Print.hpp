@@ -1901,13 +1901,20 @@ public:
     // Orca: the layering a prime tower needs, all objects sharing their layers. Empty if they do.
     StringObjectException       validate_wipe_tower_layering() const;
     // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md): true when the plate prints a
-    // plate tower, its objects differ in layer_height (the one rule validate_wipe_tower_layering() lets go) and none of
-    // the v1 exclusions applies (they are part of the layering check: mixed nozzle sizes, rack nozzles included, first
-    // layer, raft, variable layer height, no sparse layers, combined sparse layers, smooth timelapse, Local-Z, by object). Only config and model state: validate() and ToolOrdering read the same answer
-    // before and after slicing. False on every plate the layering check passed before, so those keep their G-code.
+    // plate tower, its objects' layering differs in what validate_wipe_tower_layering() lets go (layer_height, PR 1, or
+    // the variable layer height profiles / height range modifiers, PR 3) and none of the v1 exclusions applies (they are
+    // part of the layering check: mixed nozzle sizes, rack nozzles included, first layer, raft, no sparse layers,
+    // combined sparse layers, smooth timelapse, Local-Z, by object). Only config and model state: validate() and
+    // ToolOrdering read the same answer before and after slicing. False on every plate the layering check passed before,
+    // so those keep their G-code.
     bool                        wipe_tower_mixed_layering() const;
-    // The finest object layer height on the plate; the tower layers follow it when wipe_tower_mixed_layering().
+    // The finest object layer_height on the plate; the tower layers follow it when wipe_tower_mixed_layering() (on a
+    // variable layer height plate the local threshold below takes over).
     double                      wipe_tower_mixed_layering_height() const;
+    // PR 3: a mixed layering plate where an object has a variable layer height profile or height range modifiers. Its
+    // tower threshold is local: the thinnest layer of the objects printing at each Z (ToolOrdering). Plates of fixed
+    // layer heights keep the plate-wide threshold of PR 1.
+    bool                        wipe_tower_mixed_layering_local() const;
     // Orca #15146: the error validate() reports, last, for a prime tower whose estimated body leaves the
     // bed shape (a delta or custom bed's missing corner); empty when it fits or there is no tower.
     std::string                 prime_tower_off_bed_error() const;
@@ -1916,7 +1923,8 @@ public:
     // inputs the GUI's and the CLI's placement estimate (PartPlate::estimate_wipe_tower_footprint()) takes. Mixed layer
     // heights (PR 2) size it for the tool changes its tower layers hold (mixed_layering_purge_factor()).
     WipeTowerFootprint          estimate_plate_wipe_tower_footprint() const;
-    // Each object's layer_height and height, and on a plate whose layer heights differ also its filaments (model).
+    // Each object's layer_height and height; for an object with a variable layer height profile or height range modifiers
+    // also the layers it will print (planned_object_layering()); and on a plate whose layering differs its filaments.
     std::vector<MixedLayeringObject> mixed_layering_objects() const;
     // Mixed layer heights: the tool changes of the sliced plate made on layers that purge on the tower layer below (the
     // slicing note's count; 0 before the tower step and on plates whose objects share one layer height).
@@ -2018,6 +2026,9 @@ public:
     // flush warning above did not say so, a NON_CRITICAL warning (SlicingMixedLayeringTowerLarge). On psWipeTower, right
     // after warn_if_tower_flush_large(); nothing on a plate whose objects share one layer height.
     void warn_mixed_layering();
+    // PR 3: the tower made against the objects and the pre-slice box `estimate` (SlicingMixedLayeringTowerPlacement), on
+    // psSkirtBrim (moving the tower or an object re-runs that step, not psWipeTower).
+    void warn_mixed_layering_tower_placement(const WipeTowerFootprint &estimate);
 
     // "Run post-processing after slicing" (EdgeSlicer, owner 2026-12-01). The GUI preference
     // "post_process_after_slicing" (default on), applied by BackgroundSlicingProcess, or the CLI switch; a Print built
@@ -2345,6 +2356,29 @@ struct CompactedTowerZone
 // falls short of the printed tower in the same two ways, and padding them by different amounts is
 // exactly how the preview and the validation behind it would end up disagreeing.
 double compacted_tower_footprint_padding(const PrintConfig &config, double brim_width);
+
+// Mixed layer heights with a prime tower (PR 3): a model object's layering before slicing, for the GUI's and the CLI's
+// pre-slice estimate (PartPlate); Print reads its own objects'. The same calls as the slice: PrintObject's slicing
+// parameters over the object's top (ModelObject::max_z()) and the Z shrinkage compensation, then
+// PrintObject::update_layer_height_profile() and generate_object_layers().
+// - layer_zs: the print_z of each layer, when the object has a variable layer height profile or height range modifiers;
+//   empty otherwise (its layers are then the first layer and layer_height up to its top).
+// - profile: its layer height profile, only when with_profile (for mixed_layering_heights_differ(), which needs every
+//   object's profile once one object has custom layering).
+// filaments: the plate's 0-based filaments. The Z shrinkage compensation is theirs when they all agree, else none, as
+// Print::update_shrinkage_compensation() decides it (Print also counts the tower's own filament: a plate whose filaments
+// disagree only through that one is planned without compensation, a fraction of a percent off in Z).
+// Several instances of one object share one set of slicing parameters in Print too (max_z() is the first instance's).
+struct PlannedObjectLayering
+{
+    std::vector<double> layer_zs;
+    std::vector<double> profile;
+};
+PlannedObjectLayering planned_object_layering(const DynamicPrintConfig &full_config, const ModelObject &object,
+                                              const std::vector<unsigned int> &filaments, bool with_profile);
+// The Z (and XY) shrinkage compensation Print::update_shrinkage_compensation() gives a plate printing with `filaments`
+// (0-based; empty: all of the config's): the filaments' own when they all agree, else none.
+Vec3d planned_shrinkage_compensation(const DynamicPrintConfig &full_config, const std::vector<unsigned int> &filaments);
 
 // Grow a bare tower footprint (bed frame, scaled) into its keep-out zone.
 CompactedTowerZone compacted_wipe_tower_zone(const PrintConfig &config, const Polygon &tower_footprint);

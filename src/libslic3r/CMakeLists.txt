@@ -420,6 +420,8 @@ set(lisbslic3r_sources
     GCode/LayerTimeSpeedSmoothingFilter.hpp
     GCode/MinLayerTimePause.cpp
     GCode/MinLayerTimePause.hpp
+    GCode/MixedLayeringTower.cpp
+    GCode/MixedLayeringTower.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/ElegooGCodeProcessorHelper.cpp

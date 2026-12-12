@@ -583,8 +583,20 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
     m_num_physical = print.config().filament_diameter.size();
     update_mixed_layer_height_settings();
     // Mixed layer heights with a prime tower: the tower follows the finest object's layers (fill_wipe_tower_partitions()).
-    if (print.wipe_tower_mixed_layering())
+    if (print.wipe_tower_mixed_layering()) {
         m_mixed_layering_height = print.wipe_tower_mixed_layering_height();
+        // PR 3: over a variable layer height profile the threshold is local, from the layers the objects were sliced with.
+        if (print.wipe_tower_mixed_layering_local())
+            for (const PrintObject *object : print.objects()) {
+                if (object->layers().empty())
+                    continue;
+                std::vector<double> zs;
+                zs.reserve(object->layers().size());
+                for (const Layer *layer : object->layers())
+                    zs.emplace_back(layer->print_z);
+                m_mixed_layering_local.add_object(object->layers().front()->print_z - object->layers().front()->height, std::move(zs));
+            }
+    }
 
     // Initialize the print layers for all objects and all layers.
     coordf_t object_bottom_z = 0.;
@@ -1458,11 +1470,22 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // there, at that layer's Z and height), unless the tower layer after it would then be thicker than the nozzle's
     // maximum (max_layer_height). A gap under the minimum layer height joins whatever the cap says. Off (0) on every
     // plate whose objects share one layer height, which keeps exactly the rule above.
-    // The threshold is plate-wide: above a short fine object it stays that object's height, so two coarser objects
-    // left above it still join on gaps under it (tower layers then between the finest and the coarsest height, within
-    // the floor and the cap). Making it local to the objects still printing is PR 3.
+    // On fixed layer heights the threshold is plate-wide: above a short fine object it stays that object's height, so two
+    // coarser objects left above it still join on gaps under it (tower layers then between the finest and the coarsest
+    // height, within the floor and the cap). Over a variable layer height profile (PR 3) it is local: the thinnest layer
+    // of the objects printing a layer that spans the Z (m_mixed_layering_local).
+    // The rule itself is mixed_layering_tower_joins(), which the pre-slice estimate replays (WipeTowerEstimate.cpp).
     const bool   mixed_layering          = m_mixed_layering_height > 0.;
-    const double join_below_height       = mixed_layering ? std::max(min_tower_layer_height, m_mixed_layering_height) : min_tower_layer_height;
+    std::vector<char> mixed_joins;
+    if (mixed_layering) {
+        std::vector<MixedLayeringTowerLayer> tower_layers;
+        for (const LayerTools &lt : m_layer_tools)
+            if (lt.has_wipe_tower)
+                tower_layers.push_back({lt.print_z, ! lt.extruders.empty(),
+                                        m_mixed_layering_local.empty() ? m_mixed_layering_height : m_mixed_layering_local.at(lt.print_z)});
+        mixed_joins = mixed_layering_tower_joins(tower_layers, min_tower_layer_height, max_layer_height);
+    }
+    size_t       mixed_idx               = 0;
     coordf_t     wipe_tower_print_z_last = 0.;
     // The layer that finishes the current tower layer, and whether any layer of it changes tools.
     LayerTools  *tower_layer_end         = nullptr;
@@ -1479,16 +1502,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         if (! lt.has_wipe_tower)
             continue;
         // Only a layer that prints joins, so the tower layer is always finished by a printing layer.
-        bool join = tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < join_below_height;
-        if (join && mixed_layering && ! (lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height)) {
-            // The cap: the next layer that could start a tower layer, measured from the tower layer this one would join.
-            for (auto it = m_layer_tools.begin() + (&lt - m_layer_tools.data()) + 1; it != m_layer_tools.end(); ++it)
-                if (it->has_wipe_tower && ! it->extruders.empty()) {
-                    if (it->print_z - wipe_tower_print_z_last > max_layer_height + EPSILON)
-                        join = false;
-                    break;
-                }
-        }
+        const bool join = mixed_layering ?
+            mixed_joins[mixed_idx++] != 0 :
+            tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height;
         if (join) {
             lt.wipe_tower_print_z      = tower_layer_end->wipe_tower_print_z;
             lt.wipe_tower_layer_height = tower_layer_end->wipe_tower_layer_height;
