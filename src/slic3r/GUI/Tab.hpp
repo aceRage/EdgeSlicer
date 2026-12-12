@@ -393,6 +393,8 @@ public:
 	wxString	title()	 const { return m_title; }
 	// Ultra: the phone API mirrors this tab's pages / option groups / lines.
 	const std::vector<PageShp>& get_pages() const { return m_pages; }
+	// Edge MCP (settings_list_pages / settings_page_select): the strip of page tabs (Quality, Strength, ...).
+	TabCtrl*	page_strip() const { return m_tabctrl; }
 	std::string	name()	 const { return m_presets->name(); }
     Preset::Type type()  const { return m_type; }
     // The tab is already constructed.

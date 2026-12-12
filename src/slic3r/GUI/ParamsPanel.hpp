@@ -162,6 +162,8 @@ class ParamsPanel : public wxPanel
         void msw_rescale();
         void switch_to_global();
         void switch_to_object(bool with_tips = false);
+        // Edge MCP: whether the Process panel's Global / Objects switch is on Objects.
+        bool is_object_mode() const;
 
         void notify_object_config_changed();
         void switch_to_object_if_has_object_configs();

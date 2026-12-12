@@ -1,0 +1,181 @@
+#include <catch2/catch.hpp>
+
+// Edge, MCP settings reach (2026-12-12): the commands as this build registers them (edge_commands()), and the
+// arguments their schemas take and refuse. It lives here, not in automation_tests, because the tool families are
+// part of libslic3r_gui. Nothing here runs a command: that needs the app (tools/mcp/edge_mcp.py on a test copy).
+
+#include "slic3r/GUI/CommandCatalog.hpp"
+#include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/Mcp/McpArguments.hpp"
+#include "slic3r/GUI/Mcp/McpReach.hpp"
+#include "slic3r/GUI/Mcp/McpSettingRules.hpp"
+#include "slic3r/GUI/Mcp/McpTools.hpp"
+
+#include "libslic3r/PrintConfig.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <string>
+
+using nlohmann::json;
+using namespace Slic3r::GUI;
+using namespace Slic3r::GUI::Mcp;
+
+namespace {
+
+const NativeCommand& tool(const char* name)
+{
+    const NativeCommand* found = edge_commands().find(name);
+    INFO(name);
+    REQUIRE(found != nullptr);
+    return *found;
+}
+
+// Empty when the schema takes the arguments.
+std::string check(const char* name, const char* args) { return validate_arguments(tool(name).input_schema, json::parse(args)); }
+
+} // namespace
+
+TEST_CASE("the settings reach commands are registered as reads and changes", "[Mcp][McpReach]")
+{
+    for (const char* name : {"settings_list_pages", "project_get_settings"}) {
+        INFO(name);
+        CHECK(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Inspect);
+    }
+    for (const char* name : {"settings_page_select", "project_set_settings", "view_set", "settings_set", "project_open"}) {
+        INFO(name);
+        CHECK_FALSE(tool(name).read_only);
+        CHECK(tool(name).guard == GuardClass::Mutate);
+    }
+    for (const char* name : {"settings_list_pages", "settings_page_select", "project_get_settings", "project_set_settings"}) {
+        INFO(name);
+        CHECK(tool(name).listed);
+        CHECK(tool(name).description.size() > 100);
+    }
+}
+
+TEST_CASE("settings_get and settings_set take an object, part or height range target", "[Mcp][McpReach]")
+{
+    CHECK(check("settings_get", R"({"target": "object", "object": 0})").empty());
+    CHECK(check("settings_get", R"({"target": "object", "keys": ["wall_loops"]})").empty());
+    CHECK(check("settings_get", R"({"target": "part", "object": 1, "part": 0})").empty());
+    CHECK(check("settings_get", R"({"target": "height_range", "object": 0, "min_z": 1.0, "max_z": 2.5})").empty());
+    CHECK(check("settings_set", R"({"target": "object", "object": 0, "values": {"wall_loops": 4, "brim_type": null}})").empty());
+    CHECK(check("settings_set", R"({"values": {"layer_height": 0.12}})").empty());
+
+    CHECK_FALSE(check("settings_get", R"({"target": "volume"})").empty());
+    CHECK_FALSE(check("settings_get", R"({"target": "object", "object": -1})").empty());
+    CHECK_FALSE(check("settings_get", R"({"target": "object", "object": "0"})").empty());
+    CHECK_FALSE(check("settings_set", R"({"target": "object", "object": 0})").empty()); // values is required
+    CHECK_FALSE(check("settings_set", R"({"target": "object", "values": {"wall_loops": 3}, "layer": 2})").empty());
+}
+
+TEST_CASE("settings_list_pages and settings_page_select take the panel's words", "[Mcp][McpReach]")
+{
+    CHECK(check("settings_list_pages", "{}").empty());
+    CHECK(check("settings_list_pages", R"({"type": "object"})").empty());
+    CHECK_FALSE(check("settings_list_pages", R"({"type": "filament"})").empty());
+
+    CHECK(check("settings_page_select", R"({"region": "objects", "object": 0, "page": "Support"})").empty());
+    CHECK(check("settings_page_select", R"({"region": "global", "page": "Quality"})").empty());
+    CHECK(check("settings_page_select", R"({"object": 0, "part": 1, "page": "Strength"})").empty());
+    CHECK(check("settings_page_select", R"({"object": 0, "min_z": 0, "max_z": 4})").empty());
+    CHECK_FALSE(check("settings_page_select", R"({"region": "object"})").empty());
+    CHECK_FALSE(check("settings_page_select", R"({"page": 3})").empty());
+    CHECK_FALSE(check("settings_page_select", R"({"tab": "Support"})").empty());
+}
+
+TEST_CASE("project_get_settings and project_set_settings take a plate and the tower keys", "[Mcp][McpReach]")
+{
+    CHECK(check("project_get_settings", "{}").empty());
+    CHECK(check("project_get_settings", R"({"plate": 1, "keys": ["wipe_tower_y"]})").empty());
+    CHECK(check("project_set_settings", R"({"plate": 0, "values": {"wipe_tower_y": 120}})").empty());
+    CHECK(check("project_set_settings", R"({"values": {"wipe_tower_x": {"index": 2, "value": 30}}})").empty());
+    CHECK_FALSE(check("project_set_settings", R"({"plate": 0})").empty());
+    CHECK_FALSE(check("project_set_settings", R"({"plate": -1, "values": {"wipe_tower_y": 1}})").empty());
+    // Every key it moves is a real per-plate project setting.
+    for (const std::string& key : plate_position_keys()) {
+        INFO(key);
+        REQUIRE(Slic3r::print_config_def.has(key));
+        CHECK(Slic3r::print_config_def.get(key)->type == Slic3r::coFloats);
+        CHECK(refused_write_class(key).empty());
+    }
+}
+
+TEST_CASE("view_set takes the camera, fit, zoom and layer fields, and no longer needs a tab", "[Mcp][McpReach]")
+{
+    CHECK(check("view_set", R"({"tab": "preview"})").empty());
+    CHECK(check("view_set", R"({"camera": "top", "fit": "plate", "zoom": 1.5})").empty());
+    CHECK(check("view_set", R"({"tab": "preview", "layer_range": [12, 12]})").empty());
+    CHECK(check("view_set", R"({"layer": 3})").empty());
+    CHECK(check("view_set", R"({"layer_z": 2.4})").empty());
+    CHECK(check("view_set", R"({"layer_z_range": [0.2, 1.0]})").empty());
+    CHECK(check("view_set", R"({"tab": "prepare", "gizmo": "move", "zoom": 2})").empty());
+    CHECK_FALSE(check("view_set", R"({"camera": "topfront"})").empty());
+    CHECK_FALSE(check("view_set", R"({"fit": "everything"})").empty());
+    CHECK_FALSE(check("view_set", R"({"layer": 0})").empty());
+    CHECK_FALSE(check("view_set", R"({"layer_range": [1]})").empty());
+    CHECK_FALSE(check("view_set", R"({"layer_z": -1})").empty());
+}
+
+TEST_CASE("project_open takes whose presets the project opens on", "[Mcp][McpReach]")
+{
+    CHECK(check("project_open", R"({"path": "C:/x/a.3mf", "presets": "project"})").empty());
+    CHECK(check("project_open", R"({"path": "C:/x/a.3mf", "presets": "preferences", "discard": true})").empty());
+    CHECK_FALSE(check("project_open", R"({"path": "C:/x/a.3mf", "presets": "keep"})").empty());
+}
+
+TEST_CASE("an object takes the keys its settings tab shows", "[Mcp][McpReach]")
+{
+    // TabPrintObject is built from the object and region settings, TabPrintPart from the region and part support
+    // settings, TabPrintLayer from layer_height and the region settings (Tab.cpp): every one of them is taken.
+    for (const std::string& key : Slic3r::PrintObjectConfig().keys()) {
+        INFO(key);
+        CHECK(override_target_takes(OverrideTarget::Object, key));
+    }
+    for (const std::string& key : Slic3r::PrintRegionConfig().keys()) {
+        INFO(key);
+        CHECK(override_target_takes(OverrideTarget::Object, key));
+        CHECK(override_target_takes(OverrideTarget::Part, key));
+        CHECK(override_target_takes(OverrideTarget::HeightRange, key));
+    }
+    for (const std::string& key : Slic3r::part_support_keys()) {
+        INFO(key);
+        CHECK(override_target_takes(OverrideTarget::Part, key));
+    }
+    // None of them is a key settings_set refuses for every target.
+    for (const std::string& key : Slic3r::PrintObjectConfig().keys()) {
+        INFO(key);
+        CHECK(refused_write_class(key).empty());
+    }
+}
+
+TEST_CASE("an object, a part and a height range take the keys their rows offer", "[Mcp][McpReach]")
+{
+    // Region settings: all three.
+    for (const char* key : {"wall_loops", "sparse_infill_density", "top_shell_layers", "extruder"}) {
+        INFO(key);
+        CHECK(override_target_takes(OverrideTarget::Object, key));
+        CHECK(override_target_takes(OverrideTarget::Part, key));
+        CHECK(override_target_takes(OverrideTarget::HeightRange, key));
+    }
+    // Object settings: the object only (layer_height also a height range).
+    for (const char* key : {"enable_support", "support_type", "brim_type", "brim_fins", "raft_layers"}) {
+        INFO(key);
+        CHECK(override_target_takes(OverrideTarget::Object, key));
+        CHECK_FALSE(override_target_takes(OverrideTarget::HeightRange, key));
+    }
+    CHECK_FALSE(override_target_takes(OverrideTarget::Part, "enable_support"));
+    CHECK(override_target_takes(OverrideTarget::Object, "layer_height"));
+    CHECK(override_target_takes(OverrideTarget::HeightRange, "layer_height"));
+    CHECK_FALSE(override_target_takes(OverrideTarget::Part, "layer_height"));
+    // Printer, filament and project keys: none of them, and Global takes nothing by this rule.
+    for (const char* key : {"nozzle_diameter", "nozzle_temperature", "wipe_tower_x", "print_host", "no_such_key", ""}) {
+        INFO(key);
+        CHECK_FALSE(override_target_takes(OverrideTarget::Object, key));
+        CHECK_FALSE(override_target_takes(OverrideTarget::Part, key));
+        CHECK_FALSE(override_target_takes(OverrideTarget::HeightRange, key));
+    }
+    CHECK_FALSE(override_target_takes(OverrideTarget::Global, "wall_loops"));
+}

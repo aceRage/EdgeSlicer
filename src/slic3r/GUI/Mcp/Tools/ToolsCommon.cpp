@@ -34,6 +34,7 @@ const CommandCatalog& edge_commands()
         register_object_tools(*built);
         register_plate_tools(*built);
         register_preset_tools(*built);
+        register_reach_tools(*built);
         built->seal();
         return built;
     }();

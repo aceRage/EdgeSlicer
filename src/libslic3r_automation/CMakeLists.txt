@@ -49,6 +49,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     Mcp/McpPaths.hpp
     Mcp/McpProtocol.cpp
     Mcp/McpProtocol.hpp
+    Mcp/McpReach.cpp
+    Mcp/McpReach.hpp
     Mcp/McpReplay.cpp
     Mcp/McpReplay.hpp
     Mcp/McpServerInfo.cpp

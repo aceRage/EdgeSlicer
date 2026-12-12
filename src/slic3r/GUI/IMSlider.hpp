@@ -71,6 +71,8 @@ public:
     double GetLowerValueD() { return get_double_value(ssLower); }
     double GetHigherValueD() { return get_double_value(ssHigher); }
     SelectedSlider GetSelection() { return m_selection; }
+    // Edge MCP (view_set layers): the height of each slider position.
+    const std::vector<double>& GetSliderValues() const { return m_values; }
 
     // Set low and high slider position. If the span is non-empty, disable the "one layer" mode.
     void SetLowerValue(const int lower_val);

@@ -5,6 +5,7 @@ add_executable(${_TEST_NAME}_tests
     agent_test_mode_http_tests.cpp
     mcp_ui_refs_tests.cpp
     mcp_setting_rules_tests.cpp
+    mcp_reach_tools_tests.cpp
     post_processor_tests.cpp
     creality_discovery_tests.cpp
     qidi_send_policy_tests.cpp

@@ -659,6 +659,11 @@ void ParamsPanel::switch_to_global()
     set_active_tab(nullptr);
 }
 
+bool ParamsPanel::is_object_mode() const
+{
+    return m_mode_region != nullptr && m_mode_region->GetValue();
+}
+
 void ParamsPanel::switch_to_object(bool with_tips)
 {
     m_mode_region->SetValue(true);
