@@ -4151,6 +4151,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("wipe_tower_max_purge_speed", "multimaterial_settings_prime_tower#maximum-wipe-tower-print-speed");
         // Edge (tests/design_tower_only_flush.md): the chute flush on the tower; X1 / P1 / A1 families and H2S only (ConfigManipulation).
         optgroup->append_single_option_line("flush_into_prime_tower", "multimaterial_settings_prime_tower");
+        // Edge (tests/spike_shared_tool_pass.md): Developer mode only (comDevelop) until S3.
+        optgroup->append_single_option_line("mixed_layering_shared_pass", "multimaterial_settings_prime_tower");
         // Bambu Studio 2.9.1 (Tab.cpp:3415-3419).
         optgroup->append_single_option_line("prime_tower_acceleration", "multimaterial_settings_prime_tower");
         optgroup->append_single_option_line("prime_tower_line_width", "multimaterial_settings_prime_tower");

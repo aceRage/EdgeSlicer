@@ -2111,3 +2111,648 @@ TEST_CASE("A tower that overlaps an object after slicing a variable layer height
     REQUIRE_NOTHROW(gcode(clear));
     CHECK(warnings_of(clear, PrintStateBase::SlicingMixedLayeringTowerPlacement).empty());
 }
+
+// Shared tool pass, S1 (tests/spike_shared_tool_pass.md): the grouping rule, the clearance test, the "saves a tool
+// change" rule, the grouped LayerTools with their member Zs, and the custom G-code mapping. S1 changes no G-code: with
+// mixed_layering_shared_pass on, the plate's ordering only plans the groups; the grouped ordering is built when asked for
+// (the constructor's apply_shared_pass, which Print never passes in S1).
+namespace {
+
+// An object's layers on its own grid: the first layer at `first`, then every `height` up to `top`.
+std::vector<double> shared_grid(double first, double height, double top)
+{
+    std::vector<double> zs;
+    for (int k = 0;; ++k) {
+        const double z = first + double(k) * height;
+        if (z > top + 1e-9)
+            break;
+        zs.push_back(z);
+    }
+    return zs;
+}
+
+// One Z of an object: an object layer, or a support layer only.
+struct SharedZ
+{
+    double z;
+    int    object;
+    bool   object_layer;
+};
+
+// The printed Zs merged within EPSILON as ToolOrdering merges them, each with its objects; the first is not groupable,
+// nor a Z holding support layers only. `span(z)` is T at z.
+std::vector<MixedLayeringSharedLayer> shared_layers(std::vector<SharedZ> zs, const std::function<double(double)> &span)
+{
+    std::sort(zs.begin(), zs.end(), [](const SharedZ &a, const SharedZ &b) { return a.z < b.z; });
+    std::vector<MixedLayeringSharedLayer> layers;
+    for (size_t i = 0; i < zs.size();) {
+        size_t j = i;
+        MixedLayeringSharedLayer layer;
+        layer.groupable = false;
+        for (; j < zs.size() && zs[j].z <= zs[i].z + EPSILON; ++j) {
+            layer.objects.push_back(zs[j].object);
+            layer.groupable |= zs[j].object_layer;
+        }
+        layer.z = 0.5 * (zs[i].z + zs[j - 1].z);
+        sort_remove_duplicates(layer.objects);
+        layer.span_below = span(layer.z);
+        layers.push_back(std::move(layer));
+        i = j;
+    }
+    if (! layers.empty())
+        layers.front().groupable = false;
+    return layers;
+}
+
+std::vector<SharedZ> object_zs(const std::vector<std::vector<double>> &objects)
+{
+    std::vector<SharedZ> zs;
+    for (size_t o = 0; o < objects.size(); ++o)
+        for (double z : objects[o])
+            zs.push_back({z, int(o), true});
+    return zs;
+}
+
+// The groups of an anchors vector: each a list of indices.
+std::vector<std::vector<size_t>> groups_of(const std::vector<size_t> &anchors)
+{
+    std::vector<std::vector<size_t>> groups;
+    for (size_t i = 0; i < anchors.size(); ++i) {
+        if (anchors[i] == i)
+            groups.push_back({i});
+        else
+            groups.back().push_back(i);
+    }
+    return groups;
+}
+
+// Checks the rule's invariants for one grouping (spike 2.2); returns the number of groups of more than one Z.
+size_t check_shared_groups(const std::vector<MixedLayeringSharedLayer> &layers, const std::vector<size_t> &anchors,
+                           const std::function<bool(int, int)> &may_share)
+{
+    REQUIRE(anchors.size() == layers.size());
+    size_t shared = 0, broken = 0;
+    for (size_t i = 0; i < anchors.size(); ++i) {
+        if (anchors[i] > i)
+            ++broken;
+        // Groups are runs of consecutive Zs.
+        if (anchors[i] != i && anchors[i - 1] != anchors[i])
+            ++broken;
+        // A Z that is not groupable is alone.
+        if (! layers[i].groupable && (anchors[i] != i || (i + 1 < anchors.size() && anchors[i + 1] == i)))
+            ++broken;
+    }
+    for (const std::vector<size_t> &group : groups_of(anchors)) {
+        if (group.size() < 2)
+            continue;
+        ++shared;
+        const MixedLayeringSharedLayer &anchor = layers[group.front()];
+        std::vector<int>                seen;
+        for (size_t k = 0; k < group.size(); ++k) {
+            const MixedLayeringSharedLayer &layer = layers[group[k]];
+            // Span under the anchor's T.
+            if (! (layer.z - anchor.z + EPSILON < anchor.span_below) && k > 0)
+                ++broken;
+            for (int object : layer.objects) {
+                // No object twice.
+                if (std::find(seen.begin(), seen.end(), object) != seen.end())
+                    ++broken;
+                // Every pair of members from different Zs may share.
+                for (size_t m = 0; m < k; ++m)
+                    for (int other : layers[group[m]].objects)
+                        if (! may_share(object, other))
+                            ++broken;
+            }
+            seen.insert(seen.end(), layer.objects.begin(), layer.objects.end());
+        }
+    }
+    CHECK(broken == 0);
+    return shared;
+}
+
+Polygon shared_square(double x, double y, double side)
+{
+    return Polygon({Point::new_scale(x, y), Point::new_scale(x + side, y), Point::new_scale(x + side, y + side), Point::new_scale(x, y + side)});
+}
+
+DynamicPrintConfig shared_config(const char *tower_type, bool on = true)
+{
+    DynamicPrintConfig config = mixed_tower_config(tower_type);
+    config.set_key_value("mixed_layering_shared_pass", new ConfigOptionBool(on));
+    return config;
+}
+
+// Two 20 mm cubes, 6 mm tall, `gap` mm apart, at 0.12 and 0.20 mm layers.
+std::vector<PlateObject> shared_pair(double gap, double fine = 0.12, double coarse = 0.20)
+{
+    PlateObject a{6., fine}, b{6., coarse};
+    a.placed = b.placed = true;
+    a.at = Vec2d(-10. - 0.5 * gap, 0.);
+    b.at = Vec2d(10. + 0.5 * gap, 0.);
+    return {a, b};
+}
+
+size_t tool_changes_of(const std::vector<LayerTools> &layers)
+{
+    size_t       changes = 0;
+    unsigned int current = (unsigned int) -1;
+    for (const LayerTools &lt : layers)
+        for (unsigned int extruder : lt.extruders) {
+            if (current != (unsigned int) -1 && extruder != current)
+                ++changes;
+            current = extruder;
+        }
+    return changes;
+}
+
+// Field by field: the layers of two orderings; returns the number of differences.
+size_t layer_differences(const std::vector<LayerTools> &a, const std::vector<LayerTools> &b)
+{
+    if (a.size() != b.size())
+        return 1000000;
+    size_t diff = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const LayerTools &x = a[i], &y = b[i];
+        diff += x.print_z != y.print_z;
+        diff += x.extruders != y.extruders;
+        diff += x.has_object != y.has_object;
+        diff += x.has_support != y.has_support;
+        diff += x.has_wipe_tower != y.has_wipe_tower;
+        diff += x.wipe_tower_partitions != y.wipe_tower_partitions;
+        diff += x.wipe_tower_print_z != y.wipe_tower_print_z;
+        diff += x.wipe_tower_layer_height != y.wipe_tower_layer_height;
+        diff += x.wipe_tower_layer_ends != y.wipe_tower_layer_ends;
+        diff += x.member_zs != y.member_zs;
+    }
+    return diff;
+}
+
+bool is_type2(const Print &print) { return print.wipe_tower_type() == WipeTowerType::Type2; }
+
+// The G-code without the lines naming the shared tool pass key (the config block), the "; generated by ... at <time>"
+// line (two slices can straddle a second) and the object label ids (ObjectIDs keep counting across Models).
+std::string without_shared_key(const std::string &gcode)
+{
+    std::istringstream in(gcode);
+    std::string        out;
+    for (std::string line; std::getline(in, line);)
+        if (line.find("mixed_layering_shared_pass") == std::string::npos && line.rfind("; generated by ", 0) != 0 &&
+            line.find("label id") == std::string::npos)
+            out += line + "\n";
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Shared tool pass: 0.12 + 0.20 makes one group per fine layer", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 1 of the spike.
+    const std::vector<std::vector<double>> objects{shared_grid(0.2, 0.12, 6.), shared_grid(0.2, 0.20, 6.)};
+    const auto layers  = shared_layers(object_zs(objects), [](double) { return 0.12; });
+    const auto share   = [](int, int) { return true; };
+    const auto anchors = mixed_layering_shared_groups(layers, share);
+    check_shared_groups(layers, anchors, share);
+    const auto groups = groups_of(anchors);
+    CHECK(groups.size() == objects[0].size());
+    double widest = 0.;
+    size_t off_grid = 0;
+    for (const auto &group : groups) {
+        // Each group holds exactly one fine layer, and it is the anchor.
+        size_t fine = 0;
+        for (size_t i : group)
+            fine += std::count(layers[i].objects.begin(), layers[i].objects.end(), 0);
+        CHECK(fine == 1);
+        const auto &anchor = layers[group.front()].objects;
+        off_grid += std::find(anchor.begin(), anchor.end(), 0) == anchor.end();
+        widest = std::max(widest, layers[group.back()].z - layers[group.front()].z);
+    }
+    CHECK(off_grid == 0);
+    CHECK(widest < 0.08 + 1e-6);
+    CHECK(widest > 0.08 - 1e-6);
+}
+
+TEST_CASE("Shared tool pass: the grouping rule holds on generated plates", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 2 of the spike: 2-4 objects, fixed or variable heights, support-only Zs, random clearance; the rule's invariants
+    // and determinism.
+    const unsigned seed = GENERATE(range(1u, 61u));
+    CAPTURE(seed);
+    std::mt19937                           rng(seed);
+    std::uniform_real_distribution<double> unit(0., 1.);
+    static const double                    heights[] = {0.08, 0.10, 0.12, 0.15, 0.16, 0.20, 0.24, 0.28};
+    const int                              n         = 2 + int(rng() % 3);
+    std::vector<std::vector<double>>       objects(static_cast<size_t>(n));
+    MixedLayeringLocalHeight               local;
+    std::vector<SharedZ>                   zs;
+    for (int o = 0; o < n; ++o) {
+        const double top      = 2. + 6. * unit(rng);
+        const bool   variable = unit(rng) < 0.4;
+        const double fixed    = heights[rng() % 8];
+        double       z        = 0.2;
+        while (z <= top) {
+            objects[size_t(o)].push_back(z);
+            zs.push_back({z, o, true});
+            const double h = variable ? 0.08 + 0.20 * unit(rng) : fixed;
+            // Now and then a support layer of its own between two of its layers.
+            if (unit(rng) < 0.1)
+                zs.push_back({z + 0.5 * h, o, false});
+            z += h;
+        }
+        local.add_object(0., objects[size_t(o)]);
+    }
+    std::vector<std::vector<char>> share(size_t(n), std::vector<char>(size_t(n), 1));
+    for (int a = 0; a < n; ++a)
+        for (int b = a + 1; b < n; ++b)
+            share[size_t(a)][size_t(b)] = share[size_t(b)][size_t(a)] = unit(rng) < 0.75;
+    const auto may_share = [&share](int a, int b) { return share[size_t(a)][size_t(b)] != 0; };
+    const auto layers    = shared_layers(zs, [&local](double z) { return local.at(z); });
+    const auto anchors   = mixed_layering_shared_groups(layers, may_share);
+    check_shared_groups(layers, anchors, may_share);
+    // Variable profiles take the local height: a group spans less than T at its anchor, not the plate's finest.
+    CHECK(mixed_layering_shared_groups(layers, may_share) == anchors);
+}
+
+TEST_CASE("Shared tool pass: a support-only Z between two members splits the group", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 3 of the spike: object 1's support layer at 0.36 lies between the fine 0.32 and its own layer at 0.40.
+    const std::vector<SharedZ> zs{{0.20, 0, true}, {0.20, 1, true}, {0.32, 0, true}, {0.36, 1, false}, {0.40, 1, true}, {0.44, 0, true}};
+    const auto layers  = shared_layers(zs, [](double) { return 0.12; });
+    REQUIRE(layers.size() == 5);
+    const auto anchors = mixed_layering_shared_groups(layers, [](int, int) { return true; });
+    // 0.32 and 0.36 stay alone; the coarse 0.40 then anchors a pass of its own with the fine 0.44.
+    CHECK(anchors == std::vector<size_t>{0, 1, 2, 3, 3});
+    // Without it they share one pass.
+    const std::vector<SharedZ> plain{{0.20, 0, true}, {0.20, 1, true}, {0.32, 0, true}, {0.40, 1, true}, {0.44, 0, true}};
+    CHECK(mixed_layering_shared_groups(shared_layers(plain, [](double) { return 0.12; }), [](int, int) { return true; }) ==
+          std::vector<size_t>{0, 1, 1, 3});
+}
+
+TEST_CASE("Shared tool pass: objects that may not share are never grouped", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 4 of the spike, the rule's side.
+    const std::vector<std::vector<double>> objects{shared_grid(0.2, 0.12, 4.), shared_grid(0.2, 0.20, 4.)};
+    const auto layers  = shared_layers(object_zs(objects), [](double) { return 0.12; });
+    const auto anchors = mixed_layering_shared_groups(layers, [](int, int) { return false; });
+    for (size_t i = 0; i < anchors.size(); ++i)
+        CHECK(anchors[i] == i);
+    // A third object close to one of them stops only the groups it would join.
+    const std::vector<std::vector<double>> three{shared_grid(0.2, 0.12, 2.), shared_grid(0.2, 0.20, 2.), shared_grid(0.2, 0.15, 2.)};
+    const auto layers3   = shared_layers(object_zs(three), [](double) { return 0.12; });
+    const auto not_with2 = [](int a, int b) { return a != 2 && b != 2; };
+    const auto anchors3  = mixed_layering_shared_groups(layers3, not_with2);
+    CHECK(check_shared_groups(layers3, anchors3, not_with2) > 0);
+}
+
+TEST_CASE("Shared tool pass: the clearance between object footprints", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 4 of the spike, the clearance's side; decision 3.
+    CHECK_THAT(mixed_layering_shared_clearance(0.4), WithinAbs(2., 1e-9));
+    CHECK_THAT(mixed_layering_shared_clearance(0.8), WithinAbs(2.4, 1e-9));
+    const Polygons a{shared_square(0., 0., 20.)};
+    // 1 mm apart: too close; 2 mm and 5 mm: clear.
+    CHECK_FALSE(mixed_layering_hulls_clear(a, {shared_square(21., 0., 20.)}, 2.));
+    CHECK(mixed_layering_hulls_clear(a, {shared_square(22.01, 0., 20.)}, 2.));
+    CHECK(mixed_layering_hulls_clear(a, {shared_square(25., 0., 20.)}, 2.));
+    // Diagonal: corners 1.41 mm apart.
+    CHECK_FALSE(mixed_layering_hulls_clear(a, {shared_square(21., 21., 20.)}, 2.));
+    CHECK(mixed_layering_hulls_clear(a, {shared_square(21.5, 21.5, 20.)}, 2.));
+    // Touching, and a pin inside a ring (the ring's hull covers its hole).
+    CHECK_FALSE(mixed_layering_hulls_clear(a, {shared_square(20., 0., 20.)}, 2.));
+    CHECK_FALSE(mixed_layering_hulls_clear(a, {shared_square(9., 9., 2.)}, 2.));
+    // Every instance counts: one copy too close is enough.
+    CHECK_FALSE(mixed_layering_hulls_clear({shared_square(0., 0., 20.), shared_square(100., 0., 20.)}, {shared_square(50., 0., 20.), shared_square(121., 0., 20.)}, 2.));
+    CHECK(mixed_layering_hulls_clear({shared_square(0., 0., 20.), shared_square(100., 0., 20.)}, {shared_square(50., 0., 20.)}, 2.));
+}
+
+TEST_CASE("Shared tool pass: the tool change count decides", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Owner D5: group only when it saves a tool change.
+    // Two objects on filaments 0 and 1, alternating Zs: one change per Z, one per group.
+    const std::vector<std::vector<unsigned int>> both{{0, 1}, {0, 1}, {0, 1}, {0, 1}, {0, 1}};
+    MixedLayeringSharedCount                     count = mixed_layering_shared_tool_changes(both, {0, 1, 1, 3, 3});
+    CHECK(count.without == 5);
+    CHECK(count.with == 3);
+    CHECK(count.saves());
+    // One filament: nothing to save.
+    count = mixed_layering_shared_tool_changes({{0}, {0}, {0}, {0}}, {0, 1, 1, 3});
+    CHECK(count.without == 0);
+    CHECK(count.with == 0);
+    CHECK_FALSE(count.saves());
+    // Groups of layers that print one filament: nothing to save either.
+    count = mixed_layering_shared_tool_changes({{0, 1}, {1}, {1}, {1}}, {0, 1, 1, 3});
+    CHECK(count.without == count.with);
+    CHECK_FALSE(count.saves());
+    // No groups: the same count.
+    count = mixed_layering_shared_tool_changes(both, {0, 1, 2, 3, 4});
+    CHECK(count.without == count.with);
+}
+
+TEST_CASE("Shared tool pass: which printers may group", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Decision 9.
+    CHECK(mixed_layering_shared_printer_ok(1, false, false));
+    CHECK(mixed_layering_shared_printer_ok(2, true, false));
+    CHECK(mixed_layering_shared_printer_ok(4, false, true));
+    CHECK_FALSE(mixed_layering_shared_printer_ok(2, false, false));
+}
+
+TEST_CASE("Shared tool pass: the key on plans groups and changes neither the ordering nor the G-code", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S1: the export ignores the groups. The plate's ordering with the key on is the ordering with it off, and the G-code
+    // is the same but for the key's own line in the config block.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print       off, on;
+    Model       off_model, on_model;
+    const std::string off_gcode = slice_plate(off, off_model, shared_config(tower_type, false), tower_type, shared_pair(20.));
+    const std::string on_gcode  = slice_plate(on, on_model, shared_config(tower_type, true), tower_type, shared_pair(20.));
+    REQUIRE(on.wipe_tower_mixed_layering());
+    CHECK_FALSE(off.wipe_tower_data().tool_ordering.shared_pass().requested);
+    const MixedLayeringSharedPlan &plan = on.wipe_tower_data().tool_ordering.shared_pass();
+    CHECK(plan.requested);
+    INFO("refused: " << plan.refused);
+    CHECK(plan.refused.empty());
+    CHECK(plan.shared_groups > 0);
+    CHECK(plan.model.saves());
+    CHECK_FALSE(plan.applied);
+    CHECK(layer_differences(off.wipe_tower_data().tool_ordering.layer_tools(), on.wipe_tower_data().tool_ordering.layer_tools()) == 0);
+    const std::string on_text = without_shared_key(on_gcode), off_text = without_shared_key(off_gcode);
+    std::istringstream on_lines(on_text), off_lines(off_text);
+    std::string        on_line, off_line, first;
+    size_t             line_no = 0, differ = 0;
+    while (std::getline(on_lines, on_line) && std::getline(off_lines, off_line)) {
+        ++line_no;
+        if (on_line != off_line && differ++ == 0)
+            first = std::to_string(line_no) + ": [" + on_line + "] vs [" + off_line + "]";
+    }
+    INFO("first difference at line " << first);
+    CHECK(differ == 0);
+    CHECK(on_text.size() == off_text.size());
+}
+
+TEST_CASE("Shared tool pass: the grouped ordering has fewer tool changes and finds every member's layer", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print print;
+    Model model;
+    slice_plate(print, model, shared_config(tower_type), tower_type, shared_pair(20.));
+    ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    const MixedLayeringSharedPlan &plan = grouped.shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.built);
+    REQUIRE(plan.applied);
+    CHECK(plan.without == tool_changes_of(today.layer_tools()));
+    CHECK(plan.with == tool_changes_of(grouped.layer_tools()));
+    CHECK(plan.with < plan.without);
+    CHECK(grouped.layer_tools().size() == plan.groups);
+    CHECK(today.layer_tools().size() == plan.layers);
+    // Members: ascending, the first the anchor (print_z), less than the finest height wide; the member map finds each.
+    size_t shared = 0, broken = 0;
+    for (const LayerTools &lt : grouped.layer_tools()) {
+        if (! lt.shared_pass()) {
+            broken += ! lt.member_zs.empty();
+            continue;
+        }
+        ++shared;
+        broken += lt.member_zs.front() != lt.print_z;
+        broken += ! std::is_sorted(lt.member_zs.begin(), lt.member_zs.end());
+        broken += ! (lt.top_z() - lt.print_z < 0.12 - EPSILON);
+        for (const coordf_t z : lt.member_zs)
+            broken += &grouped.tools_for_layer(z) != &lt;
+    }
+    CHECK(broken == 0);
+    CHECK(shared == plan.shared_groups);
+    // Every object layer is a member of exactly one layer of the grouped ordering.
+    size_t found = 0, layers = 0;
+    for (const PrintObject *object : print.objects())
+        for (const Layer *layer : object->layers()) {
+            ++layers;
+            const LayerTools &lt = grouped.tools_for_layer(layer->print_z);
+            found += std::abs(lt.print_z - layer->print_z) < EPSILON ||
+                     std::any_of(lt.member_zs.begin(), lt.member_zs.end(), [&](coordf_t z) { return std::abs(z - layer->print_z) < EPSILON; });
+        }
+    CHECK(found == layers);
+}
+
+TEST_CASE("Shared tool pass: objects too close, or with no filament in common, keep their layers", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 4 of the spike, on a slice: the grouped ordering asked for is today's.
+    const char *tower_type = GENERATE("type1", "type2");
+    const int   variant    = GENERATE(0, 1, 2);
+    CAPTURE(tower_type, variant);
+    std::vector<PlateObject> objects = shared_pair(variant == 0 ? 1. : 20.);
+    if (variant > 0) {
+        // Filament 1 only and filament 2 only, both ways round (the per-object filaments must not depend on the order
+        // the objects are collected in).
+        objects[0].wall = objects[0].infill = variant == 1 ? 1 : 2;
+        objects[1].wall = objects[1].infill = variant == 1 ? 2 : 1;
+    }
+    Print print;
+    Model model;
+    slice_plate(print, model, shared_config(tower_type), tower_type, objects);
+    REQUIRE(print.wipe_tower_mixed_layering());
+    ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    const MixedLayeringSharedPlan &plan = grouped.shared_pass();
+    CHECK(plan.requested);
+    CHECK_FALSE(plan.refused.empty());
+    CHECK(plan.shared_groups == 0);
+    CHECK_FALSE(plan.applied);
+    CHECK(layer_differences(today.layer_tools(), grouped.layer_tools()) == 0);
+}
+
+TEST_CASE("Shared tool pass: a printer whose second nozzle may stay at print height keeps its layers", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Decision 9: two nozzles, not a Bambu Lab printer, not a known tool changer.
+    DynamicPrintConfig config = shared_config("type2");
+    config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+    config.set_key_value("printer_model", new ConfigOptionString("Generic IDEX"));
+    Print print;
+    Model model;
+    apply_plate(print, model, config, "type2", shared_pair(20.));
+    print.set_status_silent();
+    print.process();
+    REQUIRE(print.config().nozzle_diameter.values.size() == 2);
+    REQUIRE(print.wipe_tower_mixed_layering());
+    ToolOrdering today(print, (unsigned int) -1, false, false);
+    ToolOrdering grouped(print, (unsigned int) -1, false, true);
+    const MixedLayeringSharedPlan &plan = grouped.shared_pass();
+    CHECK(plan.requested);
+    CHECK(plan.refused.find("second nozzle") != std::string::npos);
+    CHECK_FALSE(plan.applied);
+    CHECK(layer_differences(today.layer_tools(), grouped.layer_tools()) == 0);
+}
+
+TEST_CASE("Shared tool pass: plates of one layer height or one filament keep their layers", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 5 of the spike (single height), and owner D5 (one filament).
+    const char *tower_type = GENERATE("type1", "type2");
+    const int   variant    = GENERATE(0, 1);
+    CAPTURE(tower_type, variant);
+    std::vector<PlateObject> objects = variant == 0 ? shared_pair(20., 0.20, 0.20) : shared_pair(20.);
+    if (variant == 1)
+        for (PlateObject &object : objects)
+            object.wall = object.infill = 1;
+    Print print;
+    Model model;
+    DynamicPrintConfig config = shared_config(tower_type);
+    apply_plate(print, model, config, tower_type, objects);
+    print.set_status_silent();
+    print.process();
+    ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    const MixedLayeringSharedPlan &plan = grouped.shared_pass();
+    CHECK(plan.requested);
+    INFO("refused: " << plan.refused);
+    CHECK_FALSE(plan.refused.empty());
+    CHECK_FALSE(plan.applied);
+    CHECK(layer_differences(today.layer_tools(), grouped.layer_tools()) == 0);
+    // The same with the key off.
+    Print off;
+    Model off_model;
+    apply_plate(off, off_model, shared_config(tower_type, false), tower_type, objects);
+    off.set_status_silent();
+    off.process();
+    ToolOrdering off_ordering(off, (unsigned int) -1, is_type2(off), true);
+    CHECK_FALSE(off_ordering.shared_pass().requested);
+    CHECK(layer_differences(today.layer_tools(), off_ordering.layer_tools()) == 0);
+}
+
+TEST_CASE("Shared tool pass: a pause at a member's Z goes to its group", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 6 of the spike: the coarse layer at 0.40 prints in the pass anchored at the fine 0.32.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print print;
+    Model model;
+    const DynamicPrintConfig config = shared_config(tower_type);
+    apply_plate(print, model, config, tower_type, shared_pair(20.));
+    model.plates_custom_gcodes[model.curr_plate_index].gcodes.push_back(CustomGCode::Item{0.40, CustomGCode::PausePrint, 1, "", ""});
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+    ToolOrdering today(print, (unsigned int) -1, is_type2(print), false);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    REQUIRE(grouped.shared_pass().applied);
+    today.assign_custom_gcodes(print);
+    grouped.assign_custom_gcodes(print);
+    auto paused = [](ToolOrdering &ordering) {
+        std::vector<const LayerTools *> out;
+        for (const LayerTools &lt : ordering.layer_tools())
+            if (lt.custom_gcode != nullptr)
+                out.push_back(&lt);
+        return out;
+    };
+    const auto today_paused = paused(today);
+    REQUIRE(today_paused.size() == 1);
+    CHECK_THAT(today_paused.front()->print_z, WithinAbs(0.40, 1e-6));
+    const auto grouped_paused = paused(grouped);
+    REQUIRE(grouped_paused.size() == 1);
+    CHECK_THAT(grouped_paused.front()->print_z, WithinAbs(0.32, 1e-6));
+    REQUIRE(grouped_paused.front()->shared_pass());
+    CHECK_THAT(grouped_paused.front()->top_z(), WithinAbs(0.40, 1e-6));
+}
+
+TEST_CASE("Shared tool pass: over variable layer heights a group spans less than the local height", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Decision 13: the function takes the local height at the anchor.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    std::vector<PlateObject> objects{profiled(0.20, ProfileA), profiled(0.20, ProfileB)};
+    objects[0].placed = objects[1].placed = true;
+    objects[0].at = Vec2d(-20., 0.);
+    objects[1].at = Vec2d(20., 0.);
+    Print print;
+    Model model;
+    slice_plate(print, model, shared_config(tower_type), tower_type, objects);
+    REQUIRE(print.wipe_tower_mixed_layering_local());
+    const MixedLayeringLocalHeight local = sliced_local_heights(print);
+    ToolOrdering grouped(print, (unsigned int) -1, is_type2(print), true);
+    const MixedLayeringSharedPlan &plan = grouped.shared_pass();
+    INFO("refused: " << plan.refused);
+    CHECK(plan.shared_groups > 0);
+    size_t broken = 0;
+    for (const std::vector<coordf_t> &group : plan.members)
+        broken += ! (group.back() - group.front() + EPSILON < local.at(group.front()));
+    CHECK(broken == 0);
+    // The same plan again: deterministic.
+    ToolOrdering again(print, (unsigned int) -1, is_type2(print), true);
+    CHECK(again.shared_pass().members == plan.members);
+    CHECK(layer_differences(again.layer_tools(), grouped.layer_tools()) == 0);
+}
+
+TEST_CASE("Shared tool pass: groups and tool changes on the X1C, U1 and Voron plates", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // The gate's printers (6 mm cubes, 30 mm apart, walls filament 1, infill 2), against the same plate with every object
+    // at the finest height: the grouped ordering should make about as many tool changes (ladder design 4, candidate C).
+    const int machine = GENERATE(0, 1, 2);
+    static const MixedMachine *machines[] = {&MixedX1C, &MixedU1, &MixedVoron};
+    const MixedMachine        &m          = *machines[machine];
+    CAPTURE(m.printer);
+    auto slice = [&m](Print &print, Model &model, const std::vector<double> &layer_heights) {
+        PresetBundle &b = mixed_layer_bundle(m.vendor);
+        REQUIRE(b.printers.select_preset_by_name(m.printer, true));
+        REQUIRE(b.prints.select_preset_by_name(m.process, true));
+        REQUIRE(b.filaments.select_preset_by_name(m.filaments.front(), true));
+        b.filament_presets = {m.filaments.front()};
+        b.set_num_filaments(unsigned(m.filaments.size()), std::vector<std::string>{"#E01919", "#1943E0"});
+        b.filament_presets = std::vector<std::string>(m.filaments.begin(), m.filaments.end());
+        DynamicPrintConfig cfg = b.full_config_secure();
+        cfg.set_deserialize_strict({
+            {"enable_prime_tower", "1"},
+            {"prime_tower_per_object", "0"},
+            {"wipe_tower_x", m.tower.x()},
+            {"wipe_tower_y", m.tower.y()},
+            {"wipe_tower_rotation_angle", 0},
+            {"print_sequence", "by layer"},
+            {"mixed_layering_shared_pass", "1"},
+        });
+        if (std::string(m.vendor) == "Snapmaker")
+            cfg.set_deserialize_strict({{"wipe_tower_material_blocks", "1"}});
+        for (size_t i = 0; i < layer_heights.size(); ++i) {
+            TriangleMesh cube = mesh(TestMesh::cube_20x20x20);
+            cube.scale(Vec3f(1.f, 1.f, 0.3f));
+            ModelObject *object = model.add_object();
+            object->name        = "cube" + std::to_string(i);
+            object->add_volume(cube);
+            object->volumes.front()->name = object->name;
+            object->config.set("wall_filament", 1);
+            object->config.set("sparse_infill_filament", 2);
+            object->config.set("solid_infill_filament", 2);
+            object->config.set("layer_height", layer_heights[i]);
+            ModelInstance *instance = object->add_instance();
+            instance->set_offset(Vec3d(m.bed_center.x() + 30. * (double(i) - 0.5 * double(layer_heights.size() - 1)), m.bed_center.y(), 0.));
+            object->center_around_origin();
+            object->ensure_on_bed();
+        }
+        print.is_BBL_printer() = m.bbl;
+        print.apply(model, cfg);
+        print.set_status_silent();
+        print.process();
+    };
+    Print print;
+    Model model;
+    slice(print, model, m.layer_heights);
+    REQUIRE(print.wipe_tower_mixed_layering());
+    const MixedLayeringSharedPlan &planned = print.wipe_tower_data().tool_ordering.shared_pass();
+    CHECK(planned.requested);
+    CHECK_FALSE(planned.applied);
+    ToolOrdering             grouped(print, (unsigned int) -1, is_type2(print), true);
+    const MixedLayeringSharedPlan &plan = grouped.shared_pass();
+    // The all-finest plate.
+    Print reference;
+    Model reference_model;
+    slice(reference, reference_model, std::vector<double>(m.layer_heights.size(), m.layer_heights.front()));
+    const size_t reference_changes = tool_changes_of(reference.wipe_tower_data().tool_ordering.layer_tools());
+    WARN(m.printer << ": " << plan.layers << " printed layers -> " << plan.groups << " groups, " << plan.shared_groups
+                   << " of more than one layer (" << plan.shared_layers << " layers, widest " << plan.widest << " mm); tool changes "
+                   << plan.without << " -> " << plan.with << " (model " << plan.model.without << " -> " << plan.model.with
+                   << "); all-finest plate " << reference_changes << "; " << (plan.refused.empty() ? "applied" : plan.refused));
+    REQUIRE(plan.applied);
+    CHECK(planned.members == plan.members);
+    CHECK(plan.with < plan.without);
+    CHECK(plan.with <= reference_changes + 2);
+    CHECK(plan.widest < m.layer_heights.front());
+}

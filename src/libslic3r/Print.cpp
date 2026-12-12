@@ -1269,6 +1269,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_stagger_toolchange_start"
             || opt_key == "wipe_tower_material_blocks"
             || opt_key == "flush_into_prime_tower"
+            || opt_key == "mixed_layering_shared_pass"
             || opt_key == "wipe_tower_interface_temp"
             || opt_key == "wipe_tower_interface_run_in"
             || opt_key == "wipe_tower_interface_extra_prime"
@@ -10539,6 +10540,14 @@ void Print::warn_mixed_layering()
                                                 "(brim %6%), at %7%, %8%") %
                                       estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
                                       m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index);
+    // Shared tool pass S1 (mixed_layering_shared_pass on): the groups planned, for gate logs. Not applied to the G-code.
+    if (const MixedLayeringSharedPlan &plan = data.tool_ordering.shared_pass(); plan.requested)
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights, shared tool pass (planned, not printed): %1% printed layers -> %2% "
+                                                    "groups, %3% of more than one layer (%4% layers, widest %5% mm); tool changes %6% -> %7% "
+                                                    "by the model%8%") %
+                                          plan.layers % plan.groups % plan.shared_groups % plan.shared_layers % plan.widest %
+                                          plan.model.without % plan.model.with %
+                                          (plan.refused.empty() ? std::string() : "; refused: " + plan.refused);
     if (const size_t extra = this->mixed_layering_extra_tool_changes(); extra > 0) {
         size_t       all     = 0;
         unsigned int current = (unsigned int) -1;

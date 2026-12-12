@@ -199,6 +199,13 @@ public:
     // it, that is the last one changing tools, or the last one when none does.
     bool                        wipe_tower_layer_ends = true;
     bool                        joins_wipe_tower_layer_below() const { return has_wipe_tower && wipe_tower_print_z != print_z; }
+    // Shared tool pass (S1, tests/spike_shared_tool_pass.md): the printed Zs this layer prints in one pass per filament,
+    // ascending; the first is print_z (the anchor, the lowest member). Empty on a layer that prints at one Z, which is every
+    // layer of an ordering built without the shared pass.
+    std::vector<coordf_t>       member_zs;
+    bool                        shared_pass() const { return member_zs.size() > 1; }
+    // The highest Z the layer prints at: its top member's, else print_z.
+    coordf_t                    top_z() const { return member_zs.empty() ? print_z : member_zs.back(); }
     // Custom G-code (color change, extruder switch, pause) to be performed before this layer starts to print.
     const CustomGCode::Item    *custom_gcode = nullptr;
 
@@ -276,6 +283,31 @@ struct FlushOrderCacheKey {
     }
 };
 
+// Shared tool pass, S1 (tests/spike_shared_tool_pass.md): what the plate-wide ordering decided about grouping layers of
+// different objects into one pass per filament. Planned whenever mixed_layering_shared_pass is on; applied to the
+// ordering's layers only when the constructor is asked to (S1: tests only, the export does not follow groups before S2).
+struct MixedLayeringSharedPlan
+{
+    bool        requested = false; // mixed_layering_shared_pass is on
+    std::string refused;           // why the plate keeps one pass per Z ("" when the groups are used)
+    size_t      layers        = 0; // printed Zs of the ordering
+    size_t      groups        = 0; // layers once grouped (a Z alone counts as one)
+    size_t      shared_groups = 0; // groups of more than one Z
+    size_t      shared_layers = 0; // Zs in those groups
+    double      widest        = 0.; // the largest span of a group (top member less the anchor)
+    // Tool changes by the rotation model (mixed_layering_shared_tool_changes()), which decides.
+    MixedLayeringSharedCount model;
+    // The groups of more than one Z, each its member Zs ascending (the first is the anchor).
+    std::vector<std::vector<coordf_t>> members;
+    // When the grouped ordering was built: the tool changes of today's ordering and of the grouped one, and whether the
+    // grouped one was kept (it has fewer).
+    bool        built   = false;
+    size_t      without = 0;
+    size_t      with    = 0;
+    bool        applied = false;
+    bool        saves() const { return requested && refused.empty() && model.saves(); }
+};
+
 class ToolOrdering
 {
 public:
@@ -287,10 +319,13 @@ public:
 
     // For the use case when all objects are printed at once.
     // (print->config().print_sequence == PrintSequence::ByObject is false).
-    ToolOrdering(const Print& print, unsigned int first_extruder, bool prime_multi_material = false);
+    // Shared tool pass (S1): with mixed_layering_shared_pass on, the groups are planned (shared_pass()); the layers are
+    // grouped only when apply_shared_pass is true and the grouped ordering has fewer tool changes. Print never passes
+    // true in S1: the tower and the export read this ordering and do not follow groups yet.
+    ToolOrdering(const Print& print, unsigned int first_extruder, bool prime_multi_material = false, bool apply_shared_pass = false);
 
     void 				clear() {
-        m_layer_tools.clear(); m_tool_order_cache.clear(); 
+        m_layer_tools.clear(); m_tool_order_cache.clear(); m_shared_member_z.clear(); m_object_filaments.clear(); m_shared_pass = MixedLayeringSharedPlan();
     }
 
     // Only valid for non-sequential print:
@@ -321,6 +356,8 @@ public:
     bool 				has_wipe_tower() const { return ! m_layer_tools.empty() && m_first_printing_extruder != (unsigned int)-1 && m_layer_tools.front().has_wipe_tower; }
     // Mixed layer heights with a prime tower: the plate-wide ordering of a plate Print::wipe_tower_mixed_layering() accepted.
     bool                mixed_layering() const { return m_mixed_layering.on(); }
+    // Shared tool pass (S1): the plan for this plate (empty unless mixed_layering_shared_pass is on).
+    const MixedLayeringSharedPlan &shared_pass() const { return m_shared_pass; }
     // A print-by-object plate on a grouping-model machine (H2D/H2C/X2D) skips the grouping of
     // reorder_extruders_for_minimum_flush_volume(); this groups it from the plate's own filament
     // map (manual mode) for the given per-layer filament lists. See Print::group_print_by_object.
@@ -345,7 +382,16 @@ public:
     bool                is_last_extrusion_layer(coordf_t print_z, unsigned int extruder_id) const;
 
 private:
+    // The plate-wide constructor's body. `groups`: the shared pass groups (member Zs, ascending) its layers are merged
+    // into; empty for one layer per printed Z.
+    void                build(const Print &print, unsigned int first_extruder, bool prime_multi_material,
+                              const std::vector<std::vector<coordf_t>> &groups);
+    // Shared tool pass (S1): the groups for this ordering's layers (built with no groups).
+    MixedLayeringSharedPlan plan_shared_pass(const Print &print) const;
     void				initialize_layers(std::vector<coordf_t> &zs);
+    // initialize_layers(), then every group's Zs merged into one layer at its anchor (member_zs), and the non-anchor
+    // members put in m_shared_member_z.
+    void                initialize_layers(std::vector<coordf_t> &zs, const std::vector<std::vector<coordf_t>> &groups);
     void 				collect_extruders(const PrintObject &object, const std::vector<std::pair<double, unsigned int>> &per_layer_extruder_switches);
     void				reorder_extruders(unsigned int last_extruder_id);
     // BBS
@@ -428,6 +474,15 @@ private:
     // local holds the objects' sliced layers, from which that threshold is taken per Z. finest 0 = off (the per-object
     // ordering, and every plate whose objects share one layer height): only the minimum layer height joins.
     MixedLayeringTowerParams   m_mixed_layering;
+    // Shared tool pass (S1).
+    MixedLayeringSharedPlan    m_shared_pass;
+    // The member Zs of shared pass groups that are not the anchor, ascending, each with its anchor's print_z:
+    // tools_for_layer() finds a member's layer through it. Empty without groups.
+    std::vector<std::pair<coordf_t, coordf_t>> m_shared_member_z;
+    // Shared tool pass: per object, the filaments collect_extruders() really put on its layers (0-based).
+    std::vector<std::vector<unsigned int>>     m_object_filaments;
+    // While collect_extruders() runs for one object of build(): where its filaments go (not owned).
+    std::vector<unsigned int>                 *m_collect_object_filaments = nullptr;
     // Mixed filament support: pointer to manager (owned by Print) and
     // number of physical extruders.
     const MixedFilamentManager* m_mixed_mgr    = nullptr;
