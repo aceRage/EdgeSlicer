@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -72,10 +73,18 @@ Report check(const PrintObject &object, double min_area_mm2)
             collect_support_lines(&support.support_fills, lines);
             if (lines.empty())
                 continue;
+            // Built from the points: the box of a single horizontal or vertical line counts as undefined and
+            // BoundingBox::merge() would skip it.
             BoundingBox lines_bb;
+            lines_bb.min = Point(std::numeric_limits<coord_t>::max(), std::numeric_limits<coord_t>::max());
+            lines_bb.max = Point(std::numeric_limits<coord_t>::lowest(), std::numeric_limits<coord_t>::lowest());
             for (const auto &[w, pls] : lines)
                 for (const Polyline &pl : pls)
-                    lines_bb.merge(get_extents(pl));
+                    for (const Point &p : pl.points) {
+                        lines_bb.min = lines_bb.min.cwiseMin(p);
+                        lines_bb.max = lines_bb.max.cwiseMax(p);
+                    }
+            lines_bb.defined = true;
             if (! lines_bb.overlap(get_extents(layer->lslices)))
                 continue;
             // Only the slices near the support, shrunk a little so a line along the outline does not count.
