@@ -1,8 +1,8 @@
 #ifndef slic3r_GUI_SurfaceCollisionView_hpp_
 #define slic3r_GUI_SurfaceCollisionView_hpp_
 
-// "Surface Collision" view option (EdgeSlicer, 2026-12-11): bands where two parts' surfaces touch
-// (cyan) or cross (red), in the family of the bed's sinking contour (GLVolume::SinkingContours).
+// "Surface Collision" view option (EdgeSlicer, 2026-12-11): lines where two parts' surfaces touch
+// (cyan) or cross (red), 2.5 px wide on screen, in the family of the bed's sinking contour.
 // The geometry is libslic3r/SurfaceCollision; it runs on one background thread and is only drawn
 // when it matches the scene of the current frame.
 
@@ -19,6 +19,8 @@ class Model;
 namespace SurfaceCollision { struct Result; }
 
 namespace GUI {
+
+struct Camera;
 
 class SurfaceCollisionView
 {
@@ -39,11 +41,15 @@ private:
 
     void release();
     void build_models(const SurfaceCollision::Result &result);
+    // The lines are a fixed width on screen: rebuilt in eye space when the camera changes.
+    void build_lines(const Camera &camera);
 
     std::shared_ptr<Shared>           m_shared;
     std::unique_ptr<CoalescingWorker> m_worker;
     size_t                            m_submitted_sig = 0;
     size_t                            m_built_sig     = 0;
+    size_t                            m_camera_key    = 0;
+    std::shared_ptr<const SurfaceCollision::Result> m_result;
     bool                              m_holding       = false;
     GLModel                           m_touch;
     GLModel                           m_cross;

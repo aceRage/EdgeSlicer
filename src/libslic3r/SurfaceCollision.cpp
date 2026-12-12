@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <unordered_map>
 
 namespace Slic3r {
 namespace SurfaceCollision {
@@ -297,7 +299,280 @@ Result detect(const std::vector<Body> &bodies, const Params &params, const std::
             }
         }
     }
+    if (!res.cancelled)
+        res.lines = chain_segments(res.segments, params);
     return res;
+}
+
+double Line3::length() const
+{
+    double len = 0.;
+    for (size_t i = 0; i < edge_count(); ++i)
+        len += (points[(i + 1) % points.size()] - points[i]).norm();
+    return len;
+}
+
+double Line3::length(bool want_crossing) const
+{
+    double len = 0.;
+    for (size_t i = 0; i < edge_count(); ++i)
+        if (bool(crossing[i]) == want_crossing)
+            len += (points[(i + 1) % points.size()] - points[i]).norm();
+    return len;
+}
+
+void smooth_runs(std::vector<char> &crossing, const std::vector<double> &lengths, bool closed, double min_run)
+{
+    const size_t m = crossing.size();
+    if (m == 0 || lengths.size() != m)
+        return;
+    struct Run
+    {
+        std::vector<size_t> edges;
+        double              len = 0.;
+    };
+    for (;;) {
+        std::vector<Run> runs;
+        for (size_t i = 0; i < m; ++i) {
+            if (runs.empty() || crossing[i] != crossing[runs.back().edges.back()])
+                runs.emplace_back();
+            runs.back().edges.push_back(i);
+            runs.back().len += lengths[i];
+        }
+        // A closed line's last run continues into its first.
+        if (closed && runs.size() > 1 && crossing.front() == crossing.back()) {
+            runs.front().edges.insert(runs.front().edges.end(), runs.back().edges.begin(), runs.back().edges.end());
+            runs.front().len += runs.back().len;
+            runs.pop_back();
+        }
+        if (runs.size() <= 1)
+            return;
+        size_t shortest = 0;
+        for (size_t r = 1; r < runs.size(); ++r)
+            if (runs[r].len < runs[shortest].len)
+                shortest = r;
+        if (runs[shortest].len >= min_run)
+            return;
+        for (size_t e : runs[shortest].edges)
+            crossing[e] = !crossing[e];
+    }
+}
+
+namespace surface_collision_detail {
+
+double point_segment_distance(const Vec3d &p, const Vec3d &a, const Vec3d &b)
+{
+    const Vec3d  ab = b - a;
+    const double l2 = ab.squaredNorm();
+    if (l2 <= 0.)
+        return (p - a).norm();
+    const double t = std::clamp((p - a).dot(ab) / l2, 0., 1.);
+    return (p - (a + t * ab)).norm();
+}
+
+// Douglas-Peucker on pts[first..last] (indices), marking kept points.
+void simplify_range(const std::vector<Vec3d> &pts, size_t first, size_t last, double tol, std::vector<char> &keep)
+{
+    if (last <= first + 1)
+        return;
+    double best = -1.;
+    size_t at   = first;
+    for (size_t i = first + 1; i < last; ++i) {
+        const double d = point_segment_distance(pts[i], pts[first], pts[last]);
+        if (d > best) {
+            best = d;
+            at   = i;
+        }
+    }
+    if (best > tol) {
+        keep[at] = 1;
+        simplify_range(pts, first, at, tol, keep);
+        simplify_range(pts, at, last, tol, keep);
+    }
+}
+
+} // namespace surface_collision_detail
+
+std::vector<Line3> chain_segments(const std::vector<Segment> &segments, const Params &params)
+{
+    std::vector<Line3> out;
+    const double       weld = std::max(params.weld, 1e-9);
+
+    // Per pair of bodies.
+    std::map<std::pair<size_t, size_t>, std::vector<size_t>> groups;
+    for (size_t i = 0; i < segments.size(); ++i)
+        groups[{ segments[i].body_a, segments[i].body_b }].push_back(i);
+
+    for (const auto &group : groups) {
+        const size_t               body_a  = group.first.first;
+        const size_t               body_b  = group.first.second;
+        const std::vector<size_t> &members = group.second;
+        // Weld the ends on a grid of cells one weld distance wide.
+        std::vector<Vec3d>                                     verts;
+        std::unordered_map<uint64_t, std::vector<int>>         grid;
+        const auto cell = [weld](double v) { return int64_t(std::floor(v / weld)); };
+        const auto key  = [](int64_t x, int64_t y, int64_t z) {
+            return (uint64_t(x) * 73856093ull) ^ (uint64_t(y) * 19349663ull) ^ (uint64_t(z) * 83492791ull);
+        };
+        const auto vertex_id = [&](const Vec3d &p) {
+            const int64_t cx = cell(p.x()), cy = cell(p.y()), cz = cell(p.z());
+            for (int64_t dx = -1; dx <= 1; ++dx)
+                for (int64_t dy = -1; dy <= 1; ++dy)
+                    for (int64_t dz = -1; dz <= 1; ++dz)
+                        if (auto it = grid.find(key(cx + dx, cy + dy, cz + dz)); it != grid.end())
+                            for (int id : it->second)
+                                if ((verts[id] - p).norm() <= weld)
+                                    return id;
+            const int id = int(verts.size());
+            verts.push_back(p);
+            grid[key(cx, cy, cz)].push_back(id);
+            return id;
+        };
+
+        struct Edge
+        {
+            int  u, v;
+            bool crossing;
+        };
+        std::vector<Edge>                            edges;
+        std::map<std::pair<int, int>, size_t>        seen;
+        for (size_t si : members) {
+            const Segment &s = segments[si];
+            const int      u = vertex_id(s.a);
+            const int      v = vertex_id(s.b);
+            if (u == v)
+                continue;
+            const std::pair<int, int> k = std::minmax(u, v);
+            if (auto it = seen.find(k); it != seen.end()) {
+                // Duplicate (two triangle pairs found the same piece): crossing wins.
+                edges[it->second].crossing = edges[it->second].crossing || s.crossing;
+                continue;
+            }
+            seen.emplace(k, edges.size());
+            edges.push_back({ u, v, s.crossing });
+        }
+
+        std::vector<std::vector<size_t>> adjacent(verts.size());
+        for (size_t e = 0; e < edges.size(); ++e) {
+            adjacent[edges[e].u].push_back(e);
+            adjacent[edges[e].v].push_back(e);
+        }
+        std::vector<char> used(edges.size(), 0);
+        const auto other = [&edges](size_t e, int at) { return edges[e].u == at ? edges[e].v : edges[e].u; };
+
+        // Walk from a vertex along unused edges, at a fork taking the straightest way on.
+        const auto walk = [&](int start, size_t first_edge) {
+            Line3 line;
+            line.body_a = body_a;
+            line.body_b = body_b;
+            line.points.push_back(verts[start]);
+            int    at = start;
+            size_t e  = first_edge;
+            for (;;) {
+                used[e]        = 1;
+                const int next = other(e, at);
+                line.crossing.push_back(edges[e].crossing ? 1 : 0);
+                if (next == start) {
+                    line.closed = true;
+                    break;
+                }
+                line.points.push_back(verts[next]);
+                const Vec3d dir  = (verts[next] - verts[at]).normalized();
+                size_t      best = size_t(-1);
+                double      best_dot = -2.;
+                for (size_t cand : adjacent[next]) {
+                    if (used[cand])
+                        continue;
+                    const double d = dir.dot((verts[other(cand, next)] - verts[next]).normalized());
+                    if (d > best_dot) {
+                        best_dot = d;
+                        best     = cand;
+                    }
+                }
+                if (best == size_t(-1))
+                    break;
+                at = next;
+                e  = best;
+            }
+            return line;
+        };
+
+        std::vector<Line3> lines;
+        // Open lines first: from ends and forks.
+        for (int v = 0; v < int(verts.size()); ++v)
+            if (adjacent[v].size() != 2)
+                for (size_t e : adjacent[v])
+                    if (!used[e])
+                        lines.push_back(walk(v, e));
+        // What is left are loops.
+        for (size_t e = 0; e < edges.size(); ++e)
+            if (!used[e])
+                lines.push_back(walk(edges[e].u, e));
+
+        for (Line3 &line : lines) {
+            const size_t       m = line.edge_count();
+            std::vector<double> lengths(m);
+            for (size_t i = 0; i < m; ++i)
+                lengths[i] = (line.points[(i + 1) % line.points.size()] - line.points[i]).norm();
+            smooth_runs(line.crossing, lengths, line.closed, params.min_run);
+
+            // Simplify each run on its own, keeping the points where the kind changes.
+            const size_t       n = line.points.size();
+            std::vector<char> keep(n, 0);
+            keep[0] = 1;
+            if (!line.closed)
+                keep[n - 1] = 1;
+            for (size_t i = 1; i < m; ++i)
+                if (line.crossing[i] != line.crossing[i - 1])
+                    keep[i % n] = 1;
+            if (line.closed && line.crossing.front() != line.crossing.back())
+                keep[0] = 1;
+            if (line.closed) {
+                // A loop of one kind: also keep the point farthest from the start.
+                size_t far = 0;
+                for (size_t i = 1; i < n; ++i)
+                    if ((line.points[i] - line.points[0]).squaredNorm() > (line.points[far] - line.points[0]).squaredNorm())
+                        far = i;
+                keep[far] = 1;
+            }
+            // Ranges between kept points (wrapping for a loop), simplified with an index map.
+            std::vector<size_t> anchors;
+            for (size_t i = 0; i < n; ++i)
+                if (keep[i])
+                    anchors.push_back(i);
+            const size_t spans = line.closed ? anchors.size() : anchors.size() - 1;
+            for (size_t a = 0; a < spans; ++a) {
+                const size_t i0 = anchors[a];
+                const size_t i1 = (a + 1 < anchors.size()) ? anchors[a + 1] : anchors[0] + n;
+                std::vector<Vec3d> pts;
+                for (size_t i = i0; i <= i1; ++i)
+                    pts.push_back(line.points[i % n]);
+                std::vector<char> k(pts.size(), 0);
+                simplify_range(pts, 0, pts.size() - 1, params.simplify, k);
+                for (size_t i = 1; i + 1 < pts.size(); ++i)
+                    if (k[i])
+                        keep[(i0 + i) % n] = 1;
+            }
+            Line3 slim;
+            slim.closed = line.closed;
+            slim.body_a = line.body_a;
+            slim.body_b = line.body_b;
+            for (size_t i = 0; i < n; ++i)
+                if (keep[i]) {
+                    slim.points.push_back(line.points[i]);
+                    // The kind of the edge leaving this point (runs are cut at kept points).
+                    if (line.closed || i + 1 < n)
+                        slim.crossing.push_back(line.crossing[i]);
+                }
+            if (!slim.closed && !slim.crossing.empty() && slim.crossing.size() == slim.points.size())
+                slim.crossing.pop_back();
+            if (slim.closed && slim.points.size() < 3)
+                slim.closed = false, slim.crossing.resize(slim.points.size() > 0 ? slim.points.size() - 1 : 0);
+            if (slim.points.size() >= 2)
+                out.emplace_back(std::move(slim));
+        }
+    }
+    return out;
 }
 
 } // namespace SurfaceCollision

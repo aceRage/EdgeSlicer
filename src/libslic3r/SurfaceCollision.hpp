@@ -78,12 +78,37 @@ struct Params
     double tolerance = DefaultTolerance;
     // Faces count as parallel within this angle.
     double parallel_angle_deg = 1.;
+    // Chaining: segment ends closer than this are one point.
+    double weld = 1e-3;
+    // Points dropped where the line stays within this distance (well under the tolerance, so the
+    // line never leaves the surfaces noticeably).
+    double simplify = 0.002;
+    // A run of touch inside crossing (or the other way round) shorter than this takes its
+    // neighbours' kind, so the colour changes cleanly instead of speckling.
+    double min_run = 1.0;
+};
+
+// The per-triangle segments of one pair of bodies chained into a line, for drawing.
+struct Line3
+{
+    std::vector<Vec3d> points;
+    // One flag per edge: edge i runs from points[i] to points[i + 1] (to points[0] for the last
+    // edge of a closed line). Short runs of one kind inside the other are already merged.
+    std::vector<char>  crossing;
+    bool               closed = false;
+    size_t             body_a = 0, body_b = 0;
+
+    size_t edge_count() const { return closed ? points.size() : (points.empty() ? 0 : points.size() - 1); }
+    double length() const;
+    double length(bool crossing) const;
 };
 
 struct Result
 {
     std::vector<Segment> segments;
     std::vector<Patch>   patches;
+    // segments chained per pair of bodies (filled by detect()).
+    std::vector<Line3>   lines;
     size_t               pairs_tested   = 0;
     size_t               triangle_tests = 0;
     bool                 cancelled      = false;
@@ -99,6 +124,14 @@ Result detect(const std::vector<Body> &bodies, const Params &params = Params(), 
 // One pair of world triangles (exposed for the tests). Appends at most one segment or one patch.
 // Returns true when they touch or cross.
 bool test_triangles(const Vec3d a[3], const Vec3d b[3], const Params &params, std::vector<Segment> &segments, std::vector<Patch> &patches);
+
+// Chains segments (of any pairs) into lines: ends welded, duplicates and zero-length pieces
+// dropped, runs smoothed (min_run) and points simplified (simplify). Exposed for the tests.
+std::vector<Line3> chain_segments(const std::vector<Segment> &segments, const Params &params = Params());
+
+// Run smoothing on its own: flips the shortest run shorter than min_run to its neighbours' kind
+// until none is left (or one run remains). lengths[i] is the length of edge i.
+void smooth_runs(std::vector<char> &crossing, const std::vector<double> &lengths, bool closed, double min_run);
 
 } // namespace SurfaceCollision
 } // namespace Slic3r
