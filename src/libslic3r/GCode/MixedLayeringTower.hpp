@@ -20,6 +20,16 @@ class ConfigBase;
 // choice (the ladder search, a shared tool pass) replaces mixed_layering_tower_ladder() and adds what it needs to
 // MixedLayeringTowerParams / MixedLayeringTowerLayer; neither caller changes its rule.
 
+// Whether a plate's objects differ in layering: the one test of Print (wipe_tower_mixed_layering(), the tower checks) and
+// of the pre-slice estimate (mixed_layering_heights_differ()), so both always agree on which plates are mixed.
+// - layer_heights: each object's layer_height. Two differ by more than EPSILON (PR 1, the old refusal), or
+// - profiles: each object's layer height profile (PrintObject::update_layer_height_profile()), given for every object
+//   when one of them has a variable layer height profile or height range modifiers, else empty (PR 3). They differ when
+//   an object's profile differs from the tallest object's, element by element over the shorter of the two (within
+//   0.5 * EPSILON): the comparison of the old "same variable layer height" refusal, so a short object whose profile is a
+//   prefix of a tall one's is the same.
+bool mixed_layering_differs(const std::vector<double> &layer_heights, const std::vector<std::vector<double>> &profiles);
+
 // Local T (PR 3): the thinnest layer, at a Z, of the objects that print a layer spanning it. On a plate with a variable
 // layer height profile the threshold follows it: where a fine object's layers get thicker or it ends, the tower follows
 // the finest of the layers still printing. An object counts from the bottom of its first layer to its top layer.

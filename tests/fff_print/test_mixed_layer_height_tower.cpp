@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/GCode/MixedLayeringTower.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
@@ -102,6 +103,12 @@ struct PlateObject
     std::vector<double> profile;
     // PR 3: a height range modifier (bottom, top) with its own layer height, or none (range_height 0).
     double   range_bottom = 0., range_top = 0., range_height = 0.;
+    // PR 3 review (b): sunk this far below the bed; a second instance turned this far about Z (degrees; 0: none).
+    double   sink = 0.;
+    double   second_instance_rotation = 0.;
+    // Review (c): placed with its centre here on the bed (init_print arranges around 0, 0), when `placed`.
+    bool     placed = false;
+    Vec2d    at     = Vec2d::Zero();
 };
 
 // Square cubes (20 mm unless set), one per entry, each with its own layer_height. Applies the plate; slicing is up to
@@ -124,6 +131,21 @@ void apply_plate(Print &print, Model &model, const DynamicPrintConfig &config, c
             model.objects[i]->layer_config_ranges[t_layer_height_range{objects[i].range_bottom, objects[i].range_top}].assign_config(
                 std::move(range_config));
         }
+        if (objects[i].second_instance_rotation != 0.) {
+            ModelInstance *copy = model.objects[i]->add_instance(*model.objects[i]->instances.front());
+            copy->set_rotation(Z, objects[i].second_instance_rotation * PI / 180.);
+            copy->set_offset(X, copy->get_offset(X) + objects[i].side + 15.);
+        }
+        if (objects[i].placed) {
+            ModelInstance *instance = model.objects[i]->instances.front();
+            const BoundingBoxf3 box = model.objects[i]->instance_bounding_box(0, false);
+            instance->set_offset(X, instance->get_offset(X) + objects[i].at.x() - box.center().x());
+            instance->set_offset(Y, instance->get_offset(Y) + objects[i].at.y() - box.center().y());
+        }
+        if (objects[i].sink > 0.)
+            for (ModelInstance *instance : model.objects[i]->instances)
+                instance->set_offset(Z, instance->get_offset(Z) - objects[i].sink);
+        model.objects[i]->invalidate_bounding_box();
     }
     print.is_BBL_printer() = std::string(tower_type) == "type1";
     print.apply(model, config);
@@ -806,9 +828,11 @@ void check_estimate_bounds_made(const EstimatedAndMade &r)
 std::vector<std::string> warnings_of(const Print &print, PrintStateBase::SlicingNotificationType id)
 {
     std::vector<std::string> out;
-    for (const PrintStateBase::Warning &w : print.step_state_with_warnings(psWipeTower).warnings)
-        if (w.message_id == int(id))
-            out.push_back(w.message);
+    // The tower notes are raised in psWipeTower, the placement check in psSkirtBrim.
+    for (PrintStep step : {psWipeTower, psSkirtBrim})
+        for (const PrintStateBase::Warning &w : print.step_state_with_warnings(step).warnings)
+            if (w.message_id == int(id))
+                out.push_back(w.message);
     return out;
 }
 
@@ -938,6 +962,8 @@ struct MixedMachine
     Vec2d                     tower;
     bool                      bbl;
     std::vector<double>       layer_heights;
+    // PR 3: a variable layer height profile per object (for the 6 mm cubes), or none.
+    std::vector<std::vector<double>> profiles = {};
 };
 
 // The gate's mixed cases (tests/design_mixed_layer_heights_tower.md 5), 6 mm cubes, walls in filament 1, infill in 2.
@@ -985,6 +1011,8 @@ EstimatedAndMade estimate_and_make(const MixedMachine &m)
         object->config.set("sparse_infill_filament", 2);
         object->config.set("solid_infill_filament", 2);
         object->config.set("layer_height", m.layer_heights[i]);
+        if (i < m.profiles.size() && ! m.profiles[i].empty())
+            object->layer_height_profile.set(m.profiles[i]);
         ModelInstance *instance = object->add_instance();
         instance->set_offset(Vec3d(m.bed_center.x() + 30. * (double(i) - 0.5 * double(m.layer_heights.size() - 1)), m.bed_center.y(), 0.));
         object->center_around_origin();
@@ -1174,13 +1202,14 @@ MixedLayeringLocalHeight sliced_local_heights(const Print &print)
 // - A tower layer is at least the floor thick, and no thicker than the cap; the floor wins over the cap, so a tower layer
 //   after a layer that joined on the floor alone may be over it by less than the floor.
 // - A tower layer that could have joined (thinner than the local T) did not because of the cap.
-void check_variable_tower_layers(const Print &print, double min_height, double cap)
+// Returns how many tower layers the cap made (to show the cap branch really ran on a plate).
+size_t check_variable_tower_layers(const Print &print, double min_height, double cap, bool expect_t_changes = true)
 {
     const MixedLayeringLocalHeight local  = sliced_local_heights(print);
     const std::vector<LayerTools> &layers = layer_tools(print);
     bool                           floor_join = false;
     double                         tower_z    = 0.;
-    size_t                         towers = 0, joined = 0, local_t_changes = 0;
+    size_t                         towers = 0, joined = 0, local_t_changes = 0, capped = 0;
     double                         last_t = 0.;
     for (size_t i = 0; i < layers.size(); ++i) {
         const LayerTools &lt = layers[i];
@@ -1211,6 +1240,7 @@ void check_variable_tower_layers(const Print &print, double min_height, double c
                         next = &layers[j];
                 REQUIRE(next != nullptr);
                 CHECK(next->print_z - tower_z > cap + EPSILON);
+                ++capped;
             }
             ++towers;
         }
@@ -1220,7 +1250,9 @@ void check_variable_tower_layers(const Print &print, double min_height, double c
     CHECK(towers > 10);
     CHECK(joined > 0);
     // The threshold really follows the profiles.
-    CHECK(local_t_changes > 2);
+    if (expect_t_changes)
+        CHECK(local_t_changes > 2);
+    return capped;
 }
 
 // The G-code side of a joined layer, as PR 1 checks it: tool changes as planned, tower extrusions only at tower layer Zs,
@@ -1235,6 +1267,64 @@ void check_variable_tower_gcode(const Print &print, const std::string &gcode)
             ++off;
     CHECK(off == 0);
     CHECK(object_extrusions_off_layer(gcode) == 0);
+}
+
+// PR 3 review (b): planned_object_layering(), the GUI's and the CLI's pre-slice path (PartPlate), against the slice.
+// Each model object's planned layers are the sliced layers of every PrintObject made from it, its planned profile is the
+// one Print reads, and the "differs" test on the planned objects is Print's.
+void check_planned_layering(const Print &print, const Model &model)
+{
+    const std::vector<MixedLayeringObject> print_side = print.mixed_layering_objects();
+    REQUIRE(print_side.size() == print.objects().size());
+    // As PartPlate asks: every object's profile once one has custom layering.
+    const bool any_custom = std::any_of(model.objects.begin(), model.objects.end(),
+                                        [](const ModelObject *object) { return object->has_custom_layering(); });
+    const double global_layer_height = print.full_print_config().opt_float("layer_height");
+    std::vector<MixedLayeringObject> planned_side;
+    for (const ModelObject *model_object : model.objects) {
+        PlannedObjectLayering planned = planned_object_layering(print.full_print_config(), *model_object, {}, any_custom);
+        CHECK(planned.layer_zs.empty() == ! model_object->has_custom_layering());
+        size_t print_objects = 0;
+        for (size_t i = 0; i < print.objects().size(); ++i) {
+            const PrintObject &object = *print.objects()[i];
+            if (object.model_object()->id() != model_object->id())
+                continue;
+            ++print_objects;
+            INFO("object " << i);
+            if (model_object->has_custom_layering()) {
+                REQUIRE(planned.layer_zs.size() == object.layers().size());
+                for (size_t k = 0; k < object.layers().size(); ++k)
+                    CHECK_THAT(planned.layer_zs[k], WithinAbs(object.layers()[k]->print_z, 1e-6));
+            }
+            REQUIRE(planned.profile.size() == print_side[i].profile.size());
+            for (size_t k = 0; k < planned.profile.size(); ++k)
+                CHECK_THAT(planned.profile[k], WithinAbs(print_side[i].profile[k], 1e-9));
+        }
+        CHECK(print_objects > 0);
+        const ConfigOption *own_height   = model_object->config.option("layer_height");
+        const double        layer_height = own_height != nullptr ? own_height->getFloat() : global_layer_height;
+        planned_side.push_back({layer_height, model_object->max_z(), {}, std::move(planned.layer_zs), std::move(planned.profile)});
+    }
+    CHECK(mixed_layering_heights_differ(planned_side) == mixed_layering_heights_differ(print_side));
+    CHECK(mixed_layering_heights_differ(print_side) == print.wipe_tower_mixed_layering());
+}
+
+// Review (c): the tower made, against every object instance's outline.
+bool tower_overlaps_an_object(const Print &print)
+{
+    const WipeTowerData &data = print.wipe_tower_data();
+    WipeTowerFootprint   made;
+    made.width      = data.width;
+    made.depth      = data.depth;
+    made.height     = data.height;
+    made.brim_width = data.brim_width;
+    const Polygon tower = placed_wipe_tower_footprint(print.config(), made,
+                                                      Vec2d(print.config().wipe_tower_x.get_at(0), print.config().wipe_tower_y.get_at(0)));
+    for (const PrintObject *object : print.objects())
+        for (const PrintInstance &instance : object->instances())
+            if (! intersection(Polygons{tower}, Polygons{object->model_object()->convex_hull_2d(instance.model_instance->get_matrix())}).empty())
+                return true;
+    return false;
 }
 
 } // namespace
@@ -1637,8 +1727,10 @@ TEST_CASE("The pre-slice replay follows an object's own layers", "[WipeTower][Mi
     MixedLayeringObject flat = replay_object(0.2, 6.);
     MixedLayeringObject thin = replay_object(0.2, 6.);
     thin.layer_zs            = fine;
+    thin.profile             = {0., 0.1, 6., 0.1};
     MixedLayeringObject same = replay_object(0.2, 6.);
     same.layer_zs            = coarse;
+    same.profile             = {0., 0.2, 6., 0.2};
     // Its layers are the object's 0.20 grid: nothing differs, nothing changes.
     CHECK_FALSE(mixed_layering_heights_differ({flat, same}));
     CHECK(mixed_layering_purge_factor(config, {flat, same}) == 1.);
@@ -1779,11 +1871,243 @@ TEST_CASE("The pre-slice tower box is not smaller than the tower made over varia
         for (size_t k = 0; k < object.layers().size(); ++k)
             CHECK_THAT(planned[i].layer_zs[k], WithinAbs(object.layers()[k]->print_z, 1e-6));
     }
+    // The GUI's and the CLI's path (PartPlate) plans the same layers and makes the same "differs" test.
+    check_planned_layering(print, model);
     r.made_width = print.wipe_tower_data().width;
     r.made_depth = print.wipe_tower_data().depth;
+    check_estimate_bounds_made(r);
+    CHECK(warnings_of(print, PrintStateBase::SlicingMixedLayeringTowerPlacement).empty());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR 3 review fixes: one "differs" test for Print and the estimate (a), the planned layers of the GUI path (b), the
+// post-slice tower check (c), and the gaps of (f).
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A 6 mm object at `layer_height` that turns to 0.08 layers at `from` mm (a hand-edited profile).
+PlateObject finer_above(double layer_height, double from)
+{
+    return profiled(layer_height, {0., layer_height, from, layer_height, from, 0.08, 6., 0.08});
+}
+
+} // namespace
+
+TEST_CASE("Print and the estimate agree a plate is mixed when a tall object's layers change above a short one", "[WipeTower][MixedLayerHeights]")
+{
+    // Review (a), direction 1: the tall object turns to 0.08 layers at 4 mm, above the 3 mm object's top. Print finds
+    // the profiles differ (4 against 3 in the short one's profile), so the plate is mixed; the estimate used to compare
+    // layer Zs over the short object's height only and found nothing.
+    const char *tower_type = GENERATE("type1", "type2");
+    const int   order      = GENERATE(0, 1, 2);
+    CAPTURE(tower_type, order);
+    const DynamicPrintConfig config = mixed_tower_config(tower_type);
+    std::vector<PlateObject> objects;
+    switch (order) {
+    case 0: objects = {finer_above(0.20, 4.), {3., 0.20}}; break;
+    case 1: objects = {{3., 0.20}, finer_above(0.20, 4.)}; break;
+    case 2: objects = {{3., 0.20}, finer_above(0.20, 4.), {6., 0.20}}; break; // three objects, the short one first
+    }
+    Print print;
+    Model model;
+    apply_plate(print, model, config, tower_type, objects);
+    REQUIRE(print.validate_wipe_tower_layering().string.empty());
+    REQUIRE(print.wipe_tower_mixed_layering());
+    CHECK(mixed_layering_heights_differ(print.mixed_layering_objects()));
+    EstimatedAndMade r;
+    r.estimate = print.estimate_plate_wipe_tower_footprint();
+    // The 0.08 layers above 4 mm make the tower layers thinner than the 0.20 plate the estimate sizes.
+    CHECK(mixed_layering_purge_factor(print.config(), print.mixed_layering_objects()) > 2.);
+    REQUIRE_NOTHROW(gcode(print));
+    REQUIRE(print.wipe_tower_mixed_layering());
+    r.made_width = print.wipe_tower_data().width;
+    r.made_depth = print.wipe_tower_data().depth;
+    check_estimate_bounds_made(r);
+    check_planned_layering(print, model);
+}
+
+TEST_CASE("Print and the estimate agree a plate is not mixed when a short object's profile is the start of a tall one's", "[WipeTower][MixedLayerHeights]")
+{
+    // Review (a), direction 2: 0.12 layers on a 0.20 first layer, the tall object turning to 0.08 exactly at the short
+    // object's top. Its profile starts with the short one's, so Print keeps the old path (main printed this plate); the
+    // estimate used to compare layer Zs and found them different.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    const DynamicPrintConfig config = mixed_tower_config(tower_type);
+    Print print;
+    Model model;
+    // A plain 0.12 object's profile is {0, 0.2, 0.2, 0.2, 0.2, 0.12, 3, 0.12} (the first layer, then its height); the
+    // tall one's starts with exactly that.
+    apply_plate(print, model, config, tower_type,
+                {profiled(0.12, {0., 0.2, 0.2, 0.2, 0.2, 0.12, 3., 0.12, 3., 0.08, 6., 0.08}), {3., 0.12}});
+    REQUIRE(print.validate_wipe_tower_layering().string.empty());
+    CHECK_FALSE(print.wipe_tower_mixed_layering());
+    CHECK_FALSE(mixed_layering_heights_differ(print.mixed_layering_objects()));
+    CHECK(mixed_layering_purge_factor(print.config(), print.mixed_layering_objects()) == 1.);
+    // The box of main: no purge factor.
+    double top = 0.;
+    for (const PrintObject *object : print.objects())
+        top = std::max(top, unscale_(double(object->size().z())));
+    const WipeTowerFootprint plain = estimate_wipe_tower_footprint(print.config(), resolve_wipe_tower_type(print.config()), print.extruders(true),
+                                                                   0.12, top);
+    CHECK(print.estimate_plate_wipe_tower_footprint().depth == plain.depth);
+    REQUIRE_NOTHROW(gcode(print));
+    CHECK(count_joined_layers(print) == 0);
+    check_planned_layering(print, model);
+}
+
+TEST_CASE("The planned layers of the pre-slice estimate are the sliced ones", "[WipeTower][MixedLayerHeights]")
+{
+    // Review (b): planned_object_layering() takes the slice's own inputs: Z shrinkage compensation, Precise Z, the
+    // object's top when it is sunk into the bed, and one set of layers for instances turned about Z.
+    const int variant = GENERATE(0, 1, 2, 3);
+    CAPTURE(variant);
+    DynamicPrintConfig       config = mixed_tower_config("type2");
+    std::vector<PlateObject> objects{profiled(0.20, ProfileA), profiled(0.20, ProfileB)};
+    switch (variant) {
+    case 0: config.set_deserialize_strict({{"filament_shrinkage_compensation_z", "98%,98%"}}); break;
+    case 1: config.set_deserialize_strict({{"precise_z_height", "1"}}); break;
+    case 2: objects[0].sink = 1.; break; // its profile no longer ends at its top: both sides drop it
+    case 3: objects[1].second_instance_rotation = 45.; break;
+    }
+    Print print;
+    Model model;
+    apply_plate(print, model, config, "type2", objects);
+    REQUIRE(print.validate_wipe_tower_layering().string.empty());
+    if (variant == 0)
+        CHECK(print.shrinkage_compensation().z() > 1.);
+    REQUIRE_NOTHROW(gcode(print));
+    check_planned_layering(print, model);
+    if (variant == 3) {
+        // An instance turned about Z is a PrintObject of its own, sliced over the same layers.
+        REQUIRE(print.objects().size() == 3);
+    }
+}
+
+TEST_CASE("Precise Z keeps the variable layer height tower rules", "[WipeTower][MixedLayerHeights]")
+{
+    // Review (f): Precise Z with two profiles (slivers join on the floor).
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    DynamicPrintConfig config = mixed_tower_config(tower_type);
+    config.set_deserialize_strict({{"precise_z_height", "1"}});
+    Print print;
+    Model model;
+    const std::string out = slice_plate(print, model, config, tower_type, {profiled(0.20, ProfileA), profiled(0.20, ProfileB)});
+    REQUIRE(print.wipe_tower_mixed_layering());
+    check_variable_tower_layers(print, 0.07, 0.3);
+    check_variable_tower_gcode(print, out);
+}
+
+TEST_CASE("Supports on their own filament keep the tower rules beside a variable layer height object", "[WipeTower][MixedLayerHeights]")
+{
+    // Review (f): support layers on their own Zs; where only a support prints, the threshold is the floor.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    DynamicPrintConfig config = mixed_tower_config(tower_type, 3);
+    config.set_deserialize_strict({{"enable_support", "1"}, {"support_type", "normal(auto)"}, {"support_filament", "3"},
+                                   {"support_interface_filament", "3"}});
+    Print print;
+    Model model;
+    PlateObject overhang{0., 0.20, 2, 1};
+    overhang.use_test_mesh = true;
+    overhang.test_mesh     = TestMesh::overhang;
+    PlateObject variable   = profiled(0.20, ProfileA);
+    const std::string out  = slice_plate(print, model, config, tower_type, {variable, overhang});
+    REQUIRE(print.wipe_tower_mixed_layering());
+    CHECK(print.wipe_tower_mixed_layering_local());
+    bool support_filament_used = false;
+    for (const LayerTools &lt : layer_tools(print))
+        support_filament_used |= std::find(lt.extruders.begin(), lt.extruders.end(), 2u) != lt.extruders.end();
+    CHECK(support_filament_used);
+    check_variable_tower_layers(print, 0.07, 0.3);
+    check_variable_tower_gcode(print, out);
+}
+
+TEST_CASE("The nozzle maximum stops a join on a variable layer height plate", "[WipeTower][MixedLayerHeights]")
+{
+    // Review (f) 7: the cap branch on a sliced variable plate. A 3.1 mm object at 0.12 beside a 6 mm one with a 0.28
+    // profile: past the fine object's top the threshold is 0.28, and the 0.28 layer 0.20 above the last fine tower layer
+    // would leave the next one 0.48 above it, over the 0.3 maximum.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    const DynamicPrintConfig config = mixed_tower_config(tower_type);
+    Print print;
+    Model model;
+    const std::string out = slice_plate(print, model, config, tower_type, {{3.1, 0.12}, profiled(0.28, {0., 0.28, 6., 0.28})});
+    REQUIRE(print.wipe_tower_mixed_layering());
+    CHECK(print.wipe_tower_mixed_layering_local());
+    // One profile is flat: the threshold changes only where the fine object ends.
+    CHECK(check_variable_tower_layers(print, 0.07, 0.3, false) > 0);
+    check_variable_tower_gcode(print, out);
+}
+
+TEST_CASE("Material blocks and two nozzles over variable layer heights: the pre-slice box is not smaller", "[WipeTower][MixedLayerHeights]")
+{
+    // Review (f): U1 (Type 2, PLA + PETG material blocks), H2D (two nozzles) and X1C with two profiles.
+    const int machine = GENERATE(0, 1, 2);
+    MixedMachine m = machine == 0 ? MixedU1 : machine == 1 ? MixedH2D : MixedX1C;
+    m.layer_heights = {0.20, 0.20};
+    m.profiles      = {ProfileA, ProfileB};
+    CAPTURE(m.printer);
+    const EstimatedAndMade r = estimate_and_make(m);
+    if (machine != 0) {
+        check_estimate_bounds_made(r);
+        return;
+    }
+    // Material blocks: never smaller, but up to half as deep again plus 3 mm (measured 66.3 against 45.8 mm, 1.45). The
+    // purge factor is the worst tower layer's load over the all-0.20 plate's, and it scales every block; the generator
+    // makes each block as deep as its own worst layer, and with PLA and PETG blocks over two profiles those worst layers
+    // are not the same tower layer. The plates without blocks stay under a third plus 3 mm.
     INFO("estimated " << r.estimate.width << " x " << r.estimate.depth << ", made " << r.made_width << " x " << r.made_depth);
     CHECK(r.estimate.depth >= r.made_depth - 1e-3);
     CHECK(r.estimate.width >= r.made_width - 1e-3);
-    // A bound, not a wild one.
-    CHECK(r.estimate.depth <= r.made_depth * 2. + 5.);
+    CHECK(r.estimate.depth <= r.made_depth * 1.5 + 3.);
+}
+
+TEST_CASE("A tower that overlaps an object after slicing a variable layer height plate gets a warning", "[WipeTower][MixedLayerHeights]")
+{
+    // Review (c): the conflict checker is off with a variable layer height profile; the tower made is checked against
+    // the objects instead.
+    const DynamicPrintConfig config = mixed_tower_config("type2");
+    std::vector<PlateObject> objects{profiled(0.20, ProfileA), {6., 0.20}};
+    objects[0].placed = objects[1].placed = true;
+    objects[0].at     = {100., 100.};
+    objects[1].at     = {140., 100.};
+    // Where it is (15, 15) it touches nothing and is no larger than planned: no warning.
+    Print clear;
+    Model clear_model;
+    slice_plate(clear, clear_model, config, "type2", objects);
+    CHECK_FALSE(tower_overlaps_an_object(clear));
+    CHECK(warnings_of(clear, PrintStateBase::SlicingMixedLayeringTowerPlacement).empty());
+    // The first object where Print placed it (the print's own copy of the model, arranged).
+    const PrintObject &first       = *clear.objects().front();
+    const BoundingBox  hull        = get_extents(first.model_object()->convex_hull_2d(first.instances().front().model_instance->get_matrix()));
+    const Vec2d        over_object = unscale(hull.min) + Vec2d(2., 2.);
+    INFO("object from " << unscale(hull.min).transpose() << " to " << unscale(hull.max).transpose());
+
+    DynamicPrintConfig moved = config;
+    moved.option<ConfigOptionFloats>("wipe_tower_x")->values = {over_object.x()};
+    moved.option<ConfigOptionFloats>("wipe_tower_y")->values = {over_object.y()};
+    // The tower dragged onto the object after slicing: only psSkirtBrim runs again, and it checks.
+    clear.apply(clear_model, moved);
+    REQUIRE_NOTHROW(gcode(clear));
+    REQUIRE(clear.wipe_tower_mixed_layering());
+    REQUIRE(tower_overlaps_an_object(clear));
+    std::vector<std::string> warnings = warnings_of(clear, PrintStateBase::SlicingMixedLayeringTowerPlacement);
+    REQUIRE(warnings.size() == 1);
+    CHECK_THAT(warnings.front(), Catch::Contains("overlaps"));
+    // Sliced there from the start: the same.
+    Print print;
+    Model model;
+    slice_plate(print, model, moved, "type2", objects);
+    REQUIRE(tower_overlaps_an_object(print));
+    warnings = warnings_of(print, PrintStateBase::SlicingMixedLayeringTowerPlacement);
+    REQUIRE(warnings.size() == 1);
+    CHECK_THAT(warnings.front(), Catch::Contains("overlaps"));
+    // Dragged back: the warning goes with the re-run step.
+    clear.apply(clear_model, config);
+    REQUIRE_NOTHROW(gcode(clear));
+    CHECK(warnings_of(clear, PrintStateBase::SlicingMixedLayeringTowerPlacement).empty());
 }

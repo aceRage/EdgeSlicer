@@ -461,26 +461,15 @@ bool any_object_layer_zs(const std::vector<MixedLayeringObject> &objects)
 
 bool mixed_layering_heights_differ(const std::vector<MixedLayeringObject> &objects)
 {
-    // Two objects whose layer heights differ (validate_wipe_tower_layering()'s comparison).
-    if (objects.size() < 2)
-        return false;
-    const double first = objects.front().layer_height;
-    if (std::any_of(objects.begin() + 1, objects.end(), [first](const MixedLayeringObject &object) {
-            return std::abs(object.layer_height - first) > EPSILON;
-        }))
-        return true;
-    // PR 3: a variable layer height profile; its layers against every other object's over the height they share. The
-    // first layer does not matter here: every object starts with the same one.
-    if (!any_object_layer_zs(objects))
-        return false;
-    const std::vector<double> zs0 = mixed_layering_object_zs(0., objects.front(), 0.);
-    for (size_t i = 1; i < objects.size(); ++i) {
-        const std::vector<double> zs = mixed_layering_object_zs(0., objects[i], 0.);
-        for (size_t k = 0; k < zs.size() && k < zs0.size(); ++k)
-            if (std::abs(zs[k] - zs0[k]) > 0.5 * EPSILON)
-                return true;
-    }
-    return false;
+    std::vector<double>              layer_heights;
+    std::vector<std::vector<double>> profiles;
+    for (const MixedLayeringObject &object : objects)
+        layer_heights.emplace_back(object.layer_height);
+    if (std::any_of(objects.begin(), objects.end(), [](const MixedLayeringObject &object) { return !object.profile.empty(); }))
+        for (const MixedLayeringObject &object : objects)
+            profiles.push_back(!object.profile.empty() ? object.profile :
+                                                         std::vector<double>{0., object.layer_height, object.height, object.layer_height});
+    return mixed_layering_differs(layer_heights, profiles);
 }
 
 namespace {

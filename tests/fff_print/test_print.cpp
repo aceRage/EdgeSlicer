@@ -3428,6 +3428,16 @@ TEST_CASE("A plate is sliced with objects that do not share their layers when no
     print.set_status_silent();
     REQUIRE_NOTHROW(print.process());
     CHECK(print.wipe_tower_data().tool_changes.empty());
+
+    // PR 3 review (d): where the tower stood before PR 3 (y 160), the deeper box of a plate whose layers differ leaves
+    // the bed, so the plate is refused before slicing, with the hint, although no support may change filaments and no
+    // tower may print. Pinned here so a change to the estimate cannot move it silently.
+    Print at_160;
+    at_160.apply(model, prime_tower_config(support_interface_on_filament_2));
+    const std::string error = at_160.validate().string;
+    INFO("validate at y 160: " << error);
+    CHECK_THAT(error, Catch::Contains("outside the printable area"));
+    CHECK_THAT(error, Catch::Contains("different layer heights"));
 }
 
 TEST_CASE("Objects that do not share their layers share a prime tower once their support changes filaments", "[Print][PrimeTower]")

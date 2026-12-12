@@ -71,13 +71,17 @@ struct MixedLayeringObject
     double                    height       = 0.; // its top (mm above the bed)
     std::vector<unsigned int> filaments;         // 0-based filaments it prints with, support included
     // PR 3: the print_z of the layers it prints, ascending, when it has a variable layer height profile or height range
-    // modifiers (planned_object_layer_zs()). Empty: the first layer, then layer_height up to its top.
+    // modifiers (planned_object_layering()). Empty: the first layer, then layer_height up to its top.
     std::vector<double>       layer_zs;
+    // PR 3: its layer height profile (PrintObject::update_layer_height_profile()), for every object of a plate where one
+    // has a variable layer height profile or height range modifiers; empty otherwise. Only for mixed_layering_differs().
+    // An object left empty on such a plate counts as {0, layer_height, height, layer_height}.
+    std::vector<double>       profile;
 };
 
-// Whether the objects' layering differs: two of them differ in layer_height (by more than EPSILON), the comparison
-// Print::validate_wipe_tower_layering() refused on before mixed layer heights, or (PR 3) an object has its own layer Zs
-// (layer_zs) and two objects' layers differ over the height they share.
+// Whether the objects' layering differs: mixed_layering_differs() (MixedLayeringTower.hpp) on their layer_height and,
+// when one has a profile, their profiles. The same test as Print::wipe_tower_mixed_layering() makes, so the estimate
+// takes the mixed path exactly on the plates Print treats as mixed.
 bool mixed_layering_heights_differ(const std::vector<MixedLayeringObject> &objects);
 
 // Mixed layer heights with a prime tower: on a plate whose objects have different layer heights the tower follows the

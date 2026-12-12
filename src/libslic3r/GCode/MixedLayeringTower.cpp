@@ -10,6 +10,33 @@
 
 namespace Slic3r {
 
+bool mixed_layering_differs(const std::vector<double> &layer_heights, const std::vector<std::vector<double>> &profiles)
+{
+    if (layer_heights.size() >= 2) {
+        const double first = layer_heights.front();
+        if (std::any_of(layer_heights.begin() + 1, layer_heights.end(), [first](double h) { return std::abs(h - first) > EPSILON; }))
+            return true;
+    }
+    if (profiles.size() < 2)
+        return false;
+    // A profile is (z, height) pairs; its last z is the object's top.
+    auto top = [](const std::vector<double> &profile) { return profile.size() >= 2 ? profile[profile.size() - 2] : 0.; };
+    size_t tallest = 0;
+    for (size_t i = 1; i < profiles.size(); ++i)
+        if (top(profiles[i]) > top(profiles[tallest]))
+            tallest = i;
+    // Layers closer than EPSILON are merged later: a bit more sensitive, so two different layers are never taken as one.
+    const double eps = 0.5 * EPSILON;
+    for (size_t i = 0; i < profiles.size(); ++i) {
+        if (i == tallest)
+            continue;
+        for (size_t k = 0; k < profiles[i].size() && k < profiles[tallest].size(); ++k)
+            if (std::abs(profiles[i][k] - profiles[tallest][k]) > eps)
+                return true;
+    }
+    return false;
+}
+
 namespace {
 
 // A config's option, or its definition's default when the config does not hold it (a partial DynamicPrintConfig).
