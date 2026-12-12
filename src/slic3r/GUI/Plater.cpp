@@ -13490,7 +13490,7 @@ struct Plater::priv
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false);
 
     fs::path get_export_file_path(GUI::FileType file_type);
-    wxString get_export_file(GUI::FileType file_type);
+    wxString get_export_file(GUI::FileType file_type, bool as_copy = false);
 
     // BBS
     void load_auxiliary_files();
@@ -16477,7 +16477,7 @@ fs::path Plater::priv::get_export_file_path(GUI::FileType file_type)
     return output_file;
 }
 
-wxString Plater::priv::get_export_file(GUI::FileType file_type)
+wxString Plater::priv::get_export_file(GUI::FileType file_type, bool as_copy)
 {
     wxString wildcard;
     switch (file_type) {
@@ -16529,6 +16529,10 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type)
                 output_file = last.empty() ? name : (fs::path(last) / name);
                 // Short: this is a title bar (review B-4).
                 dlg_title = _L("Save project opened from ZIP as:");
+            }
+            if (as_copy) {
+                // The suggested name is the project's own (owner 2026-12-11): no " - copy" suffix.
+                dlg_title = _L("Copy project to:");
             }
             break;
         }
@@ -22984,6 +22988,41 @@ int Plater::save_project(bool saveAs)
     return wxID_YES;
 }
 
+// Writes a copy of the project as Save As would (same 3MF, presets, plates, thumbnails), and leaves the open project alone:
+// its file name, title, dirty flag, recent list, backup and undo stay as they are. Not added to the recent list.
+// Returns wxID_YES when written, wxID_NO / wxID_CANCEL when the dialog was cancelled, wxID_CANCEL on a failed write.
+int Plater::copy_project()
+{
+    wxString filename = p->get_export_file(FT_3MF, true);
+    if (filename.empty())
+        return wxID_NO;
+    if (filename == "<cancel>")
+        return wxID_CANCEL;
+    return copy_project_to(into_path(filename)) ? wxID_YES : wxID_CANCEL;
+}
+
+bool Plater::copy_project_to(const boost::filesystem::path &path)
+{
+    // The dialog suggests the project's own name, so a copy onto the project's own file is possible: refuse it (a Save does that).
+    {
+        boost::system::error_code ec;
+        const boost::filesystem::path current = into_path(get_project_filename(".3mf"));
+        if (!current.empty() && boost::filesystem::exists(current, ec) && boost::filesystem::equivalent(current, path, ec)) {
+            MessageDialog(this, _L("That is this project's own file. Choose another name or folder, or use Save to write the project itself."),
+                          _L("Copy project"), wxOK | wxICON_INFORMATION).ShowModal();
+            return false;
+        }
+    }
+    if (export_3mf(path, SaveStrategy::SplitModel | SaveStrategy::ShareMesh | SaveStrategy::FullPathSources | SaveStrategy::AsCopy) < 0) {
+        wxString save_failed = _L("Failed to save the project.\nPlease check whether the folder exists online or if other programs open the project file.");
+        if (!p->last_export_error.empty())
+            save_failed += wxString(wxT("\n\n")) + from_u8(p->last_export_error);
+        MessageDialog(this, save_failed, _L("Copy project"), wxOK | wxICON_WARNING).ShowModal();
+        return false;
+    }
+    return true;
+}
+
 //BBS import model by model id
 void Plater::import_model_id(wxString download_info)
 {
@@ -28049,7 +28088,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": exporting " << path_u8 << " failed: " << store_params.error;
 
     if (store_result) {
-        if (!(store_params.strategy & SaveStrategy::Silence)) {
+        if (!(store_params.strategy & SaveStrategy::Silence) && !(store_params.strategy & SaveStrategy::AsCopy)) {
             // Success
             p->set_project_filename(path);
             BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << path;

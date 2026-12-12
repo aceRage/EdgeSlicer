@@ -487,6 +487,9 @@ public:
     // A hidden project's slice finished and its result waits for the project to be shown (the strip's tick for it).
     bool has_hidden_slice_result() const;
     int save_project(bool saveAs = false);
+    // "Copy project to...": saves a copy, the open project keeps its file, name and state.
+    int  copy_project();
+    bool copy_project_to(const boost::filesystem::path &path);
     void set_opened_from_zip(bool opened);
     bool opened_from_zip() const;
     //BBS download project by project id
