@@ -235,7 +235,10 @@ public:
         SlicingBrimFinsNeighbour,
         // Chamber temperature control asked for by a filament (activate_chamber_temp_control) on a printer without it
         // (support_chamber_temp_control off): no chamber command is written. Raised during export_gcode; appended, own id.
-        SlicingChamberNoControl
+        SlicingChamberNoControl,
+        // Support extrusions inside the object's own slices (Support/SupportOverlapCheck.hpp, PR #1431). Raised in
+        // posSupportMaterial, one per object; appended, own id.
+        SlicingSupportOverlapsModel
     };
 
     typedef size_t TimeStamp;

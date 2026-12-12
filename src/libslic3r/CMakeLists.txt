@@ -771,6 +771,8 @@ set(lisbslic3r_sources
     Support/SupportMergePlan.hpp
     Support/SupportOverhangDetect.cpp
     Support/SupportOverhangDetect.hpp
+    Support/SupportOverlapCheck.cpp
+    Support/SupportOverlapCheck.hpp
     Support/SupportOverhangHighlight.cpp
     Support/SupportOverhangHighlight.hpp
     Support/SupportParameters.hpp
