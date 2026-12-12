@@ -502,6 +502,9 @@ TEST_CASE("Clipped booleans with a safety offset keep a clipping path that flips
     REQUIRE(plain.front().area() < 0.);
     // Inside the box it still covers what the path covers (a nonzero boolean is right).
     CHECK(mm2(area(intersection(subject, plain))) == Approx(covered).epsilon(1e-6));
+    // ... but with the safety offset the reversed path is offset as a hole and the covered part survives the
+    // difference: what diff_clipped() did before the fix.
+    CHECK(mm2(area(intersection(diff(subject, plain, ApplySafetyOffset::Yes), clip))) > 1.);
 
     const Polygons kept = ClipperUtils::clip_clipper_polygons_with_subject_bbox_keep_orientation(clip, bbox);
     REQUIRE(kept.size() == 1);
