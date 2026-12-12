@@ -24,8 +24,10 @@ namespace PaintV1 {
 const std::vector<std::string>& pair_features()
 {
     // paint_v1: H1, the read side - objects, sessions, a volume's mesh and the PC's painting;
-    // paint_v1_apply: H2, the tablet's paint applied with the per-triangle merge (one undo step).
-    static const std::vector<std::string> f = { "paint_v1", "paint_v1_apply" };
+    // paint_v1_apply: H2, the tablet's paint applied with the per-triangle merge (one undo step);
+    // paint_v1_keeps_airbrush: the apply keeps a part's Airbrush spray, and the tablet's paint becomes
+    // touch-ups the PC's next bake keeps (commit_apply). Older PCs dropped the spray.
+    static const std::vector<std::string> f = { "paint_v1", "paint_v1_apply", "paint_v1_keeps_airbrush" };
     return f;
 }
 
@@ -445,6 +447,22 @@ ApplyPlan plan_apply(const ApplyRequest& request, const ObjectSnapshot& current,
         return refuse(409, { { "error", "the PC painted some of the same triangles" }, { "revision", current_revision },
                              { "conflicts", conflicts } });
     return plan;
+}
+
+nlohmann::json commit_apply(ModelObject& object, ApplyPlan& plan)
+{
+    nlohmann::json volumes = nlohmann::json::array();
+    for (auto& [vi, paint] : plan.paint) {
+        if (vi < 0 || size_t(vi) >= object.volumes.size() || !object.volumes[size_t(vi)]->is_model_part())
+            continue; // plan_apply only plans model parts; never write anything else
+        ModelVolume* mv = object.volumes[size_t(vi)];
+        mv->mmu_segmentation_facets.set_data(std::move(paint));
+        // The field stays (Airbrush P0): see the header. Like GLGizmoMmuSegmentation::update_model_object,
+        // only the paint is written.
+        volumes.push_back({ { "index", vi }, { "airbrush_kept", mv->airbrush_field != nullptr }, { "airbrush_dropped", false } });
+    }
+    plan.paint.clear();
+    return volumes;
 }
 
 // ---- JSON ----

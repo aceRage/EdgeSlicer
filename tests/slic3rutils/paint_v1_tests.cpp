@@ -10,6 +10,9 @@
 
 #include "slic3r/GUI/RemotePaintV1.hpp"
 
+#include "libslic3r/Airbrush/AirbrushBake.hpp"
+#include "libslic3r/Airbrush/AirbrushField.hpp"
+#include "libslic3r/Airbrush/AirbrushSession.hpp"
 #include "libslic3r/ImageFill.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -20,7 +23,10 @@
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <cstring>
 #include <set>
@@ -535,4 +541,355 @@ TEST_CASE("paint_v1 apply: the per-triangle merge after the PC painted too", "[p
     const auto unknown = PaintV1::plan_apply(cube_request(then, then_rev, { { 3, { 2 } } }), now, now_rev, nullptr, 3);
     CHECK(unknown.status == 409);
     CHECK_FALSE(unknown.answer.contains("conflicts"));
+}
+
+// ---- Airbrush P0: an apply keeps the PC's spray, and the tablet's paint becomes touch-ups ----
+
+namespace {
+
+namespace AB = Slic3r::Airbrush;
+
+// A closed box whose faces are regular grids of `step` (shared vertices), so a spray owns a patch of
+// small triangles and the tablet can paint some of them (as tu_box in test_airbrush_touchups.cpp).
+indexed_triangle_set ab_box(double sx, double sy, double sz, double step)
+{
+    indexed_triangle_set                    its;
+    std::map<std::array<long long, 3>, int> vmap;
+    auto vert = [&](const Vec3d& p) {
+        const std::array<long long, 3> k = { std::llround(p.x() * 1e4), std::llround(p.y() * 1e4), std::llround(p.z() * 1e4) };
+        auto it = vmap.find(k);
+        if (it != vmap.end())
+            return it->second;
+        its.vertices.emplace_back(p.cast<float>());
+        const int idx = int(its.vertices.size()) - 1;
+        vmap.emplace(k, idx);
+        return idx;
+    };
+    auto tri = [&](int a, int b, int c, const Vec3d& out) {
+        const Vec3d pa = its.vertices[a].cast<double>(), pb = its.vertices[b].cast<double>(), pc = its.vertices[c].cast<double>();
+        if ((pb - pa).cross(pc - pa).dot(out) < 0.)
+            std::swap(b, c);
+        its.indices.emplace_back(a, b, c);
+    };
+    auto grid = [&](const Vec3d& O, const Vec3d& U, const Vec3d& V, int nu, int nv, const Vec3d& out) {
+        for (int j = 0; j < nv; ++j)
+            for (int i = 0; i < nu; ++i) {
+                const int a = vert(O + U * (double(i) / nu) + V * (double(j) / nv));
+                const int b = vert(O + U * (double(i + 1) / nu) + V * (double(j) / nv));
+                const int c = vert(O + U * (double(i + 1) / nu) + V * (double(j + 1) / nv));
+                const int d = vert(O + U * (double(i) / nu) + V * (double(j + 1) / nv));
+                tri(a, b, c, out);
+                tri(a, c, d, out);
+            }
+    };
+    const int nx = std::max(1, int(std::lround(sx / step))), ny = std::max(1, int(std::lround(sy / step))),
+              nz = std::max(1, int(std::lround(sz / step)));
+    grid(Vec3d(0, 0, sz), Vec3d(sx, 0, 0), Vec3d(0, sy, 0), nx, ny, Vec3d(0, 0, 1));
+    grid(Vec3d(0, 0, 0), Vec3d(sx, 0, 0), Vec3d(0, sy, 0), nx, ny, Vec3d(0, 0, -1));
+    grid(Vec3d(0, 0, 0), Vec3d(sx, 0, 0), Vec3d(0, 0, sz), nx, nz, Vec3d(0, -1, 0));
+    grid(Vec3d(0, sy, 0), Vec3d(sx, 0, 0), Vec3d(0, 0, sz), nx, nz, Vec3d(0, 1, 0));
+    grid(Vec3d(0, 0, 0), Vec3d(0, sy, 0), Vec3d(0, 0, sz), ny, nz, Vec3d(-1, 0, 0));
+    grid(Vec3d(sx, 0, 0), Vec3d(0, sy, 0), Vec3d(0, 0, sz), ny, nz, Vec3d(1, 0, 0));
+    return its;
+}
+
+// A point on the box's top, (x, y) from its corner (add_volume() may centre the mesh).
+Vec3f ab_top_point(const indexed_triangle_set& its, float x, float y)
+{
+    const BoundingBoxf3 bb = bounding_box(its);
+    return Vec3f(float(bb.min.x()) + x, float(bb.min.y()) + y, float(bb.max.z()));
+}
+
+// The top facet whose centroid is nearest (x, y) from the box's corner.
+int ab_top_facet(const indexed_triangle_set& its, float x, float y)
+{
+    const Vec3f p    = ab_top_point(its, x, y);
+    int         best = -1;
+    float       bd   = std::numeric_limits<float>::max();
+    for (size_t f = 0; f < its.indices.size(); ++f) {
+        const Vec3f c = (its.vertices[its.indices[f][0]] + its.vertices[its.indices[f][1]] + its.vertices[its.indices[f][2]]) / 3.f;
+        if (std::abs(c.z() - p.z()) > 1e-3f)
+            continue;
+        const float d = (c - p).squaredNorm();
+        if (d < bd) {
+            bd   = d;
+            best = int(f);
+        }
+    }
+    return best;
+}
+
+// Painted area of `state` on `facet`, and whether `facet` is all `state`.
+double ab_area(const ModelVolume& vol, int state, int facet)
+{
+    TriangleSelector sel(vol.mesh());
+    sel.deserialize(vol.mmu_segmentation_facets.get_data(), true);
+    std::vector<int>           src;
+    const indexed_triangle_set f = sel.get_facets_strict(EnforcerBlockerType(state), &src);
+    double                     a = 0.;
+    for (size_t k = 0; k < f.indices.size() && k < src.size(); ++k)
+        if (src[k] == facet) {
+            const Vec3f p = f.vertices[f.indices[k][0]], q = f.vertices[f.indices[k][1]], r = f.vertices[f.indices[k][2]];
+            a += 0.5 * double((q - p).cross(r - p).norm());
+        }
+    return a;
+}
+bool ab_fully(const ModelVolume& vol, int state, int facet)
+{
+    const indexed_triangle_set& its = vol.mesh().its;
+    const Vec3f a = its.vertices[its.indices[facet][0]], b = its.vertices[its.indices[facet][1]], c = its.vertices[its.indices[facet][2]];
+    return std::abs(ab_area(vol, state, facet) - 0.5 * double((b - a).cross(c - a).norm())) < 1e-6;
+}
+
+// `field` with one more dab of slot `slot` (0 = filament 2, 1 = filament 3) at (x, y) on the top, as
+// a stroke in the PC's Airbrush tool adds to its working field.
+std::shared_ptr<AB::AirbrushField> ab_sprayed(const ModelVolume& vol, const AB::AirbrushField* field, int slot, float x, float y,
+                                              float radius)
+{
+    auto f = field ? std::make_shared<AB::AirbrushField>(*field) : std::make_shared<AB::AirbrushField>();
+    if (f->slots().empty()) {
+        f->add_slot(2);
+        f->add_slot(3);
+    }
+    AB::AirbrushSurface surface(vol.mesh().its);
+    AB::StrokeParams    sp;
+    sp.slot = slot;
+    f->begin_stroke(sp);
+    AB::Dab d;
+    d.center   = ab_top_point(vol.mesh().its, x, y);
+    d.radius   = radius;
+    d.hardness = 1.f;
+    d.flow     = 1.f;
+    d.normal   = Vec3f(0.f, 0.f, 1.f);
+    f->dab(surface, d);
+    f->end_stroke();
+    return f;
+}
+
+AB::AirbrushBakeParams ab_params(uint32_t seed = 7)
+{
+    AB::AirbrushBakeParams bp;
+    bp.base_filament = 1;
+    bp.seed          = seed;
+    bp.mix_steps     = 0;
+    return bp;
+}
+
+// What the PC's Airbrush tool does when a stroke is released and baked (the gizmo's bake job and
+// its one "Airbrush" commit): the working field with the new stroke, the volume's field as committed.
+AB::BakeJobResult ab_respray(ModelVolume& vol, int slot, float x, float y, float radius)
+{
+    AB::BakeJob job;
+    job.mesh        = vol.mesh_ptr();
+    job.field       = ab_sprayed(vol, vol.airbrush_field.get(), slot, x, y, radius);
+    job.committed   = vol.airbrush_field;
+    job.current     = vol.mmu_segmentation_facets.get_data();
+    job.params      = ab_params();
+    job.new_strokes = true;
+    AB::BakeJobResult r = AB::run_bake_job(job);
+    if (r.status == AB::BakeJobResult::Status::Ok)
+        AB::commit_bake(vol, r);
+    return r;
+}
+
+// One object with two 20 x 20 x 10 box parts on filament 1: part 0 sprayed with filament 2 across the
+// middle of its top and baked, part 1 unpainted and without a spray.
+struct SprayedObject
+{
+    Model        model;
+    ModelObject* object { nullptr };
+    ModelVolume* sprayed { nullptr };
+    ModelVolume* plain { nullptr };
+    int          t_in { -1 };    // under the spray: the tablet paints it filament 3
+    int          t_clear { -1 }; // under the spray: the tablet erases it
+    int          t_out { -1 };   // far from the spray: the tablet paints it filament 3
+
+    SprayedObject()
+    {
+        object = model.add_object();
+        object->name = "Sprayed";
+        object->config.set_key_value("extruder", new ConfigOptionInt(1));
+        sprayed       = object->add_volume(TriangleMesh(ab_box(20, 20, 10, 1.)));
+        sprayed->name = "Sprayed";
+        plain         = object->add_volume(TriangleMesh(ab_box(20, 20, 10, 1.)));
+        plain->name   = "Plain";
+        object->add_instance();
+
+        sprayed->airbrush_field = ab_sprayed(*sprayed, nullptr, 0, 10.f, 10.f, 4.f);
+        REQUIRE(AB::airbrush_bake_volume(*sprayed, ab_params()));
+        REQUIRE(AB::airbrush_paint_in_sync(*sprayed));
+        REQUIRE(sprayed->airbrush_field->record().baked_known);
+        REQUIRE_FALSE(AB::airbrush_has_touchups(*sprayed));
+
+        const indexed_triangle_set& its   = sprayed->mesh().its;
+        const auto&                 owned = sprayed->airbrush_field->record().owned;
+        t_in    = ab_top_facet(its, 10.3f, 10.6f);
+        t_clear = ab_top_facet(its, 7.3f, 7.6f);
+        t_out   = ab_top_facet(its, 2.3f, 17.6f);
+        REQUIRE(std::binary_search(owned.begin(), owned.end(), t_in));
+        REQUIRE(std::binary_search(owned.begin(), owned.end(), t_clear));
+        REQUIRE_FALSE(std::binary_search(owned.begin(), owned.end(), t_out));
+        REQUIRE(ab_fully(*sprayed, 2, t_in));
+        REQUIRE(ab_area(*sprayed, 2, t_clear) > 0.);
+        REQUIRE(plain->mmu_segmentation_facets.empty());
+        REQUIRE_FALSE(plain->airbrush_field);
+    }
+
+    PaintV1::ObjectSnapshot snapshot() const { return PaintV1::snapshot(*object, 0, 0, true); }
+};
+
+PaintV1::ApplyRequest ab_request(const PaintV1::ObjectSnapshot& s, const std::string& revision, int volume, std::vector<PaintWireTree> trees)
+{
+    std::sort(trees.begin(), trees.end(), [](const PaintWireTree& a, const PaintWireTree& b) { return a.first < b.first; });
+    PaintV1::ApplyRequest req;
+    req.revision = revision;
+    PaintV1::ApplyVolume v;
+    v.index     = volume;
+    v.triangles = uint32_t(s.volumes[size_t(volume)].triangles());
+    v.mesh_hash = PaintV1::mesh_hash(s.volumes[size_t(volume)].mesh);
+    v.trees     = std::move(trees);
+    req.volumes.push_back(std::move(v));
+    return req;
+}
+
+} // namespace
+
+TEST_CASE("paint_v1 apply: /pair advertises that an apply keeps the Airbrush spray", "[paint_v1][Airbrush]")
+{
+    const auto& f = PaintV1::pair_features();
+    CHECK(std::find(f.begin(), f.end(), "paint_v1_keeps_airbrush") != f.end());
+    CHECK(std::find(f.begin(), f.end(), "paint_v1_apply") != f.end());
+}
+
+TEST_CASE("paint_v1 apply: an airbrushed part keeps its spray, and the PC's next spray keeps the tablet's paint", "[paint_v1][Airbrush]")
+{
+    SprayedObject o;
+    ModelVolume&  vol = *o.sprayed;
+    const std::shared_ptr<const AB::AirbrushField> field     = vol.airbrush_field;
+    const auto                                     plain_ts  = o.plain->mmu_segmentation_facets.timestamp();
+    const PaintV1::ObjectSnapshot                  s         = o.snapshot();
+    const std::string                              rev       = PaintV1::revision(s, palette());
+    CHECK(s.volumes[0].airbrushed);
+
+    PaintV1::ApplyPlan plan = PaintV1::plan_apply(ab_request(s, rev, 0, { { o.t_in, { 3 } }, { o.t_clear, { 0 } }, { o.t_out, { 3 } } }), s,
+                                                  rev, nullptr, 3);
+    REQUIRE(plan.status == 200);
+    const json volumes = PaintV1::commit_apply(*o.object, plan);
+    CHECK(volumes == json::parse(R"([{"index":0,"airbrush_kept":true,"airbrush_dropped":false}])"));
+
+    // The spray stays exactly as it was; the tablet's paint is in, as touch-ups over it.
+    REQUIRE(vol.airbrush_field);
+    CHECK(vol.airbrush_field == field);
+    CHECK(ab_fully(vol, 3, o.t_in));
+    CHECK(ab_area(vol, 2, o.t_clear) == 0.);
+    CHECK(ab_fully(vol, 3, o.t_out));
+    CHECK_FALSE(AB::airbrush_paint_in_sync(vol));
+    CHECK(AB::airbrush_has_touchups(vol));
+    CHECK(PaintV1::snapshot(*o.object, 0, 0, false).volumes[0].airbrushed);
+    // The part the tablet did not send is untouched.
+    CHECK(o.plain->mmu_segmentation_facets.empty());
+    CHECK(o.plain->mmu_segmentation_facets.timestamp() == plain_ts);
+    CHECK_FALSE(o.plain->airbrush_field);
+
+    SECTION("the PC sprays again elsewhere: the tablet's triangles stay, the new spray applies")
+    {
+        const AB::BakeJobResult r = ab_respray(vol, 0, 15.f, 4.f, 2.5f);
+        REQUIRE(r.status == AB::BakeJobResult::Status::Ok);
+        CHECK(r.stats.triangles_touched_up == 2); // t_in and t_clear; t_out is not the spray's
+        CHECK(r.has_touchups);
+        CHECK(ab_fully(vol, 3, o.t_in));
+        CHECK(ab_area(vol, 2, o.t_clear) == 0.);
+        CHECK(ab_area(vol, 3, o.t_clear) == 0.);
+        CHECK(ab_fully(vol, 3, o.t_out));
+        CHECK(ab_area(vol, 2, ab_top_facet(vol.mesh().its, 15.3f, 4.6f)) > 0.);
+        CHECK(AB::airbrush_paint_in_sync(vol));
+        CHECK(AB::airbrush_has_touchups(vol));
+    }
+
+    SECTION("a re-bake with new settings (Reroll) keeps them too")
+    {
+        AB::AirbrushBakeStats st;
+        REQUIRE(AB::airbrush_bake_volume(vol, ab_params(8), {}, &st));
+        CHECK(st.triangles_touched_up == 2);
+        CHECK(ab_fully(vol, 3, o.t_in));
+        CHECK(ab_area(vol, 2, o.t_clear) == 0.);
+        CHECK(ab_fully(vol, 3, o.t_out));
+    }
+
+    SECTION("new spray over a tablet triangle goes on top of it (newest wins)")
+    {
+        const AB::BakeJobResult r = ab_respray(vol, 1, 7.3f, 7.6f, 1.f);
+        REQUIRE(r.status == AB::BakeJobResult::Status::Ok);
+        CHECK(ab_area(vol, 3, o.t_clear) > 0.);
+        CHECK(ab_fully(vol, 3, o.t_in));
+        CHECK(ab_fully(vol, 3, o.t_out));
+    }
+
+    SECTION("Reset to spray replaces them on the spray's own triangles only")
+    {
+        REQUIRE(AB::airbrush_bake_volume(vol, ab_params(), {}, nullptr, AB::OnForeignPaintEdit::Overwrite));
+        CHECK(ab_fully(vol, 2, o.t_in));
+        CHECK(ab_area(vol, 2, o.t_clear) > 0.);
+        CHECK(ab_fully(vol, 3, o.t_out));
+        CHECK_FALSE(AB::airbrush_has_touchups(vol));
+    }
+}
+
+TEST_CASE("paint_v1 apply: a part without a spray gets the paint and no field; a sprayed part not sent is untouched", "[paint_v1][Airbrush]")
+{
+    SprayedObject o;
+    const std::shared_ptr<const AB::AirbrushField> field    = o.sprayed->airbrush_field;
+    const TriangleSelector::TriangleSplittingData  paint    = o.sprayed->mmu_segmentation_facets.get_data();
+    const auto                                     paint_ts = o.sprayed->mmu_segmentation_facets.timestamp();
+    const PaintV1::ObjectSnapshot                  s        = o.snapshot();
+    const std::string                              rev      = PaintV1::revision(s, palette());
+    CHECK_FALSE(s.volumes[1].airbrushed);
+
+    PaintV1::ApplyPlan plan = PaintV1::plan_apply(ab_request(s, rev, 1, { { o.t_in, { 2 } } }), s, rev, nullptr, 3);
+    REQUIRE(plan.status == 200);
+    const json volumes = PaintV1::commit_apply(*o.object, plan);
+    CHECK(volumes == json::parse(R"([{"index":1,"airbrush_kept":false,"airbrush_dropped":false}])"));
+    CHECK(ab_fully(*o.plain, 2, o.t_in));
+    CHECK_FALSE(o.plain->airbrush_field);
+    CHECK(o.sprayed->airbrush_field == field);
+    CHECK(o.sprayed->mmu_segmentation_facets.get_data() == paint);
+    CHECK(o.sprayed->mmu_segmentation_facets.timestamp() == paint_ts);
+    CHECK(AB::airbrush_paint_in_sync(*o.sprayed));
+}
+
+TEST_CASE("paint_v1 apply: on a sprayed part the conflict rule is unchanged (per triangle, 409 only where the PC changed it too)", "[paint_v1][Airbrush]")
+{
+    SprayedObject                 o;
+    ModelVolume&                  vol      = *o.sprayed;
+    const PaintV1::ObjectSnapshot then     = o.snapshot();
+    const std::string             then_rev = PaintV1::revision(then, palette());
+    const PaintV1::PaintByVolume  base     = PaintV1::paint_by_volume(then);
+
+    // Meanwhile the PC sprays filament 3 over t_in.
+    REQUIRE(ab_respray(vol, 1, 10.3f, 10.6f, 1.f).status == AB::BakeJobResult::Status::Ok);
+    REQUIRE(ab_area(vol, 3, o.t_in) > 0.);
+    const std::shared_ptr<const AB::AirbrushField> field   = vol.airbrush_field;
+    const PaintV1::ObjectSnapshot                  now     = o.snapshot();
+    const std::string                              now_rev = PaintV1::revision(now, palette());
+    REQUIRE(now_rev != then_rev);
+
+    // The tablet painted t_in too: refused, naming it; nothing changes.
+    PaintV1::ApplyPlan clash = PaintV1::plan_apply(ab_request(then, then_rev, 0, { { o.t_in, { 1 } }, { o.t_out, { 3 } } }), now, now_rev, &base, 3);
+    REQUIRE(clash.status == 409);
+    CHECK(clash.paint.empty());
+    REQUIRE(clash.answer["conflicts"].size() == 1);
+    CHECK(clash.answer["conflicts"][0]["volume"] == 0);
+    CHECK(clash.answer["conflicts"][0]["triangles"] == json::array({ o.t_in }));
+    CHECK(PaintV1::commit_apply(*o.object, clash).empty());
+    CHECK(vol.airbrush_field == field);
+    CHECK(AB::airbrush_paint_in_sync(vol));
+
+    // The tablet painted t_out only: merged over the PC's new spray, which stays, field and all.
+    PaintV1::ApplyPlan merged = PaintV1::plan_apply(ab_request(then, then_rev, 0, { { o.t_out, { 3 } } }), now, now_rev, &base, 3);
+    REQUIRE(merged.status == 200);
+    const json volumes = PaintV1::commit_apply(*o.object, merged);
+    CHECK(volumes[0]["airbrush_kept"] == true);
+    CHECK(vol.airbrush_field == field);
+    CHECK(ab_fully(vol, 3, o.t_out));
+    CHECK(ab_area(vol, 3, o.t_in) > 0.);
 }

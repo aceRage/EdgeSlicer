@@ -4109,7 +4109,8 @@ void RemoteAccess::paint_remember(const std::string& id, const std::string& revi
 // POST /r/<token>/i/<pid>/paint/{id}/apply (H2; the body is MBs, so it never goes through the proxy).
 // The body is read once and its folder deleted. Everything is checked before anything changes
 // (PaintV1::plan_apply); then one undo step, "Paint from tablet", writes each touched model part's
-// paint and drops its Airbrush record (the spray's bake no longer matches what is painted). 409 while
+// paint (PaintV1::commit_apply). A part's Airbrush spray is kept, as the PC's own brush keeps it: the
+// tablet's paint counts as touch-ups that the next PC spray keeps (/pair paint_v1_keeps_airbrush). 409 while
 // slicing or busy, while the colour painting tool is open on that object (it would write its own
 // selectors back over the tablet's paint), for a changed mesh, or for triangles the PC painted too.
 RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, const std::string& path_in)
@@ -4175,14 +4176,8 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, c
         ModelObject* o = plater->model().objects[size_t(oi)];
         plater->select_view_3D("3D");
         plater->take_snapshot(PaintV1::APPLY_UNDO_LABEL);
-        nlohmann::json volumes = nlohmann::json::array();
-        for (auto& [vi, paint] : plan.paint) {
-            ModelVolume* mv = o->volumes[size_t(vi)];
-            mv->mmu_segmentation_facets.set_data(std::move(paint));
-            const bool had_airbrush = mv->airbrush_field != nullptr;
-            mv->airbrush_field.reset();
-            volumes.push_back({ { "index", vi }, { "airbrush_dropped", had_airbrush } });
-        }
+        const size_t   triangles = plan.triangles;
+        nlohmann::json volumes   = PaintV1::commit_apply(*o, plan);
         // As the PC's own colour gizmo does after a stroke (GLGizmoMmuSegmentation::notify_paint_changed).
         wxGetApp().obj_list()->update_info_items(size_t(oi));
         plater->get_partplate_list().notify_instance_update(oi, 0);
@@ -4191,7 +4186,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, c
         paint_state_of(key, *after);
         const std::string new_rev = PaintV1::revision(after->object, after->palette);
         *result = { 200, { { "ok", true }, { "revision", new_rev }, { "undo_label", topmost_undo_label(plater) },
-                           { "triangles", plan.triangles }, { "volumes", volumes } } };
+                           { "triangles", triangles }, { "volumes", volumes } } };
     }, 120000, "applying tablet paint");
     if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
     if (result->first == 200 && after->found)
@@ -4553,7 +4548,7 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "GET"},  {"path", "/api/paint/sessions/{id}"},    {"description", "{session, revision (changes with any volume's mesh or paint, the volume set or the palette), object {key, obj, name, plate, extruder}, volumes [model parts: {index, name, triangles, vertices, mesh_hash, mesh_bytes, painted, airbrushed, image_fill, extruder, matrix (volume in object space, 16 numbers column-major)}], instances [matrix (world)], palette [{id (1-based filament), color, type, preset}], paint_depth {definitions [{key, type, label, tooltip, unit?, min?, max?, enum_values?, enum_labels?}], values {key: value}} (the object's own, else the print preset's), caps {triangles, leaves}, formats {mesh psmesh1, paint pspaint1}}; 404 for an unknown session or an object no longer in the project"} },
             { {"method", "GET"},  {"path", "/api/paint/sessions/{id}/mesh?volume={index}[&rev=]"}, {"description", "that model part's mesh, application/x-edgeslicer-psmesh: \"PSM1\", uint32 vertex count, uint32 triangle count, float32 x,y,z per vertex (volume mesh space, mm), uint32 a,b,c per triangle, little-endian; mesh_hash = SHA-256 of everything after the 12-byte header. X-Mesh-Hash and X-Paint-Revision headers; 409 {error, revision} when rev= is not the current revision"} },
             { {"method", "GET"},  {"path", "/api/paint/sessions/{id}/paint?volume={index}[&rev=]"}, {"description", "the PC's painting of that model part, application/x-edgeslicer-pspaint: \"PSP1\", uint32 state count, then per state uint32 state (1-based filament), uint32 count n, n x 9 float32 (three corners, mesh space), n x uint32 original triangle; unpainted is not listed. 409 as for /mesh"} },
-            { {"method", "POST"}, {"path", "/api/paint/sessions/{id}/apply"}, {"description", "H2 (the hub's own call for POST /r/<token>/i/<pid>/paint/{id}/apply, which spools the tablet's body - not proxied): form path={that file}. The body is application/x-edgeslicer-psapply: \"PSA1\", the 16-hex revision it painted on, uint32 volume count; per volume uint32 index, uint32 triangle count, 64-hex mesh hash, uint32 tree count, then per tree (ascending) uint32 triangle, uint32 n, n bytes of paint wire tree (EdgeSlicerApp docs/paint_wire_v0.md). The touched triangles take the trees, every other triangle keeps the PC's paint (per-triangle merge); one undo step \"Paint from tablet\" that also drops those parts' Airbrush record. Answers {ok, revision, undo_label, triangles, volumes [{index, airbrush_dropped}]}; 400 a bad body (tree, triangle, volume, a filament the project lacks); 404 unknown session or object; 409 slicing or busy, the colour painting tool open on that object, a changed mesh, or {error, revision, conflicts [{volume, triangles}]} when the PC painted some of the same triangles since that revision"} },
+            { {"method", "POST"}, {"path", "/api/paint/sessions/{id}/apply"}, {"description", "H2 (the hub's own call for POST /r/<token>/i/<pid>/paint/{id}/apply, which spools the tablet's body - not proxied): form path={that file}. The body is application/x-edgeslicer-psapply: \"PSA1\", the 16-hex revision it painted on, uint32 volume count; per volume uint32 index, uint32 triangle count, 64-hex mesh hash, uint32 tree count, then per tree (ascending) uint32 triangle, uint32 n, n bytes of paint wire tree (EdgeSlicerApp docs/paint_wire_v0.md). The touched triangles take the trees, every other triangle keeps the PC's paint (per-triangle merge); one undo step \"Paint from tablet\". A part's Airbrush spray is kept: the tablet's paint counts as touch-ups that the PC's next spray keeps (/pair lists paint_v1_keeps_airbrush; older PCs dropped the spray). Answers {ok, revision, undo_label, triangles, volumes [{index, airbrush_kept, airbrush_dropped}]}, airbrush_kept true for a part that has a spray and airbrush_dropped always false; 400 a bad body (tree, triangle, volume, a filament the project lacks); 404 unknown session or object; 409 slicing or busy, the colour painting tool open on that object, a changed mesh, or {error, revision, conflicts [{volume, triangles}]} when the PC painted some of the same triangles since that revision"} },
             { {"method", "GET"},  {"path", "/api/archive[?printer={id}]"}, {"description", "the G-code archive (Preferences > Ultra > Store G-Code Files): every file this PC has sent to a printer while it was on, newest first, as {enabled, max, records}. Each record is {id, time, file, sent_name, size, sha256, printer {id, kind bambu|snapmaker|printhost|connect, name, model}, plate, plate_name, project_title, filaments [{index, type, colour, grams}], estimated_time_s, estimated_weight_g, source desktop|phone, mode upload|print, has_thumbnail, exists (its file is still on disk), mapping (the toolhead mapping a Snapmaker send used, in the wire form /send takes) and spoolman_deduct (a Spoolman deduction was asked for)} - names and sizes only, never a path on the PC. `printer` filters by the printer id a send used"} },
             { {"method", "GET"},  {"path", "/api/archive/{id}"},        {"description", "one record, the same fields a row of /api/archive carries plus `exists` (its file is still on disk)"} },
             { {"method", "GET"},  {"path", "/api/archive/{id}/thumbnail.png"}, {"description", "the plate preview stored with that record"} },
