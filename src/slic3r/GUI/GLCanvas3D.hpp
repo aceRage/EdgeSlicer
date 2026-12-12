@@ -67,6 +67,7 @@ namespace GUI {
 class Bed3D;
 class PartPlateList;
 class FrameProfiler;
+class SurfaceCollisionView;
 
 class ShowcaseRenderer;
 
@@ -782,6 +783,9 @@ private:
 
     Labels m_labels;
     CenterOfMass m_center_of_mass;
+    // Edge: Surface Collision view option; made on first use (destroyed with the canvas, which
+    // joins its worker thread).
+    std::unique_ptr<SurfaceCollisionView> m_surface_collision;
     Tooltip m_tooltip;
     bool m_tooltip_enabled{ true };
     Slope m_slope;
@@ -1579,6 +1583,7 @@ private:
     void _render_plane() const;
     void _render_selection();
     void _render_sequential_clearance();
+    void _render_surface_collision();
 #if ENABLE_RENDER_SELECTION_CENTER
     void _render_selection_center();
 #endif // ENABLE_RENDER_SELECTION_CENTER

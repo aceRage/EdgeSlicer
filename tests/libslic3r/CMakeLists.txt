@@ -30,6 +30,7 @@ add_executable(${_TEST_NAME}_tests
 	test_zip_entry_path.cpp
 	test_zip_cleaner.cpp
 	test_coalescing_worker.cpp
+	test_surface_collision.cpp
 	test_zip_extract.cpp
 	test_zip_open.cpp
 	test_custom_models.cpp

@@ -37,6 +37,7 @@
 #include "MainFrame.hpp"
 #include "GUI_App.hpp"
 #include "MixedSublayerUi.hpp"
+#include "SurfaceCollisionView.hpp"
 #include "Theme.hpp"
 #include "GUI_ObjectList.hpp"
 #include "ParamsPanel.hpp"
@@ -3967,6 +3968,7 @@ void GLCanvas3D::render(bool only_init)
     }
 
     _render_sequential_clearance();
+    _render_surface_collision();
     _render_color_pattern_overlay();
 #if ENABLE_RENDER_SELECTION_CENTER
     _render_selection_center();
@@ -8715,6 +8717,12 @@ std::vector<GLCanvas3D::ViewOption> GLCanvas3D::_view_options() const
                         []() { return wxGetApp().show_center_of_mass(); },
                         []() { return true; },
                         []() { wxGetApp().toggle_show_center_of_mass(); } });
+    options.push_back({ _L("Surface Collision"),
+                        _L("Show where the surfaces of two parts touch (blue) or cross into each other (red), like the outline drawn where an object meets the bed. Prepare only."),
+                        std::string(),
+                        []() { return wxGetApp().show_surface_collision(); },
+                        [this]() { return m_canvas_type != ECanvasType::CanvasPreview; },
+                        []() { wxGetApp().toggle_show_surface_collision(); } });
     return options;
 }
 
@@ -11766,6 +11774,25 @@ void GLCanvas3D::_render_sequential_clearance()
         || can_sequential_clearance_show_in_gizmo()) {
         m_sequential_print_clearance.render();
     }
+}
+
+// Edge: Surface Collision. Prepare only: Preview shows the sliced result, and the Assembly view
+// explodes parts apart, so its contacts are not the real ones. Not while a gizmo that hides or
+// cuts the objects is open (the same list as the center of mass markers).
+void GLCanvas3D::_render_surface_collision()
+{
+    const GLGizmosManager::EType gizmo = m_gizmos.get_current_type();
+    const bool active = m_canvas_type == ECanvasType::CanvasView3D && m_model != nullptr && wxGetApp().show_surface_collision() &&
+                        !m_gizmos.is_hiding_instances() &&
+                        (gizmo == GLGizmosManager::Undefined || gizmo == GLGizmosManager::Move || gizmo == GLGizmosManager::Rotate ||
+                         gizmo == GLGizmosManager::Scale || gizmo == GLGizmosManager::Flatten);
+    if (!active && !m_surface_collision)
+        return;
+    if (!m_surface_collision)
+        m_surface_collision = std::make_unique<SurfaceCollisionView>();
+    if (m_surface_collision->render(m_volumes, *m_model, active))
+        // A result for this scene is still being computed: look again shortly.
+        schedule_extra_frame(50);
 }
 
 #if ENABLE_RENDER_SELECTION_CENTER
