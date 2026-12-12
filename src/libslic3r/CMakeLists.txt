@@ -881,6 +881,8 @@ set(lisbslic3r_sources
     ZipWorkCleaner.hpp
     CoalescingWorker.cpp
     CoalescingWorker.hpp
+    SurfaceCollision.cpp
+    SurfaceCollision.hpp
 )
 
 if (APPLE)
