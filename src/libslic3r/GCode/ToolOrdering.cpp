@@ -477,27 +477,17 @@ unsigned int LayerTools::extruder(const ExtrusionEntityCollection &extrusions, c
     return wall_filament(region);
 }
 
+// The printer's limits on a tower layer. One implementation (MixedLayeringTower.cpp), shared with the mixed layer height
+// rule's params builder, which the pre-slice estimate uses too: max_layer_height may be shorter than the extruder count
+// (get_at() clamps), 0 means 0.75 x the nozzle, and the coarsest object height raises it (GH #3919).
 static double calc_max_layer_height(const PrintConfig &config, double max_object_layer_height)
 {
-    double max_layer_height = std::numeric_limits<double>::max();
-    for (size_t i = 0; i < config.nozzle_diameter.values.size(); ++ i) {
-        // max_layer_height may be shorter than the extruder count; get_at() clamps.
-        double mlh = config.max_layer_height.get_at(i);
-        if (mlh == 0.)
-            mlh = 0.75 * config.nozzle_diameter.values[i];
-        max_layer_height = std::min(max_layer_height, mlh);
-    }
-    // The Prusa3D Fast (0.35mm layer height) print profile sets a higher layer height than what is normally allowed
-    // by the nozzle. This is a hack and it works by increasing extrusion width. See GH #3919.
-    return std::max(max_layer_height, max_object_layer_height);
+    return tower_max_layer_height(config, max_object_layer_height);
 }
 
 static double calc_min_layer_height(const PrintConfig &config)
 {
-    double min_layer_height = std::numeric_limits<double>::max();
-    for (size_t i = 0; i < config.nozzle_diameter.values.size(); ++ i)
-        min_layer_height = std::min(min_layer_height, config.min_layer_height.get_at(i));
-    return config.nozzle_diameter.values.empty() ? 0. : min_layer_height;
+    return tower_min_layer_height(config);
 }
 
 // For the use case when each object is printed separately
@@ -583,9 +573,14 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
     m_num_physical = print.config().filament_diameter.size();
     update_mixed_layer_height_settings();
     // Mixed layer heights with a prime tower: the tower follows the finest object's layers (fill_wipe_tower_partitions()).
+    // Its params come from mixed_layering_tower_params(), the builder the pre-slice estimate uses too.
     if (print.wipe_tower_mixed_layering()) {
-        m_mixed_layering_height = print.wipe_tower_mixed_layering_height();
+        // The coarsest object layer height raises the cap, as it raises max_layer_height below.
+        double coarsest = 0.;
+        for (const PrintObject *object : print.objects())
+            coarsest = std::max(coarsest, object->config().layer_height.value);
         // PR 3: over a variable layer height profile the threshold is local, from the layers the objects were sliced with.
+        MixedLayeringLocalHeight local;
         if (print.wipe_tower_mixed_layering_local())
             for (const PrintObject *object : print.objects()) {
                 if (object->layers().empty())
@@ -594,8 +589,9 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
                 zs.reserve(object->layers().size());
                 for (const Layer *layer : object->layers())
                     zs.emplace_back(layer->print_z);
-                m_mixed_layering_local.add_object(object->layers().front()->print_z - object->layers().front()->height, std::move(zs));
+                local.add_object(object->layers().front()->print_z - object->layers().front()->height, std::move(zs));
             }
+        m_mixed_layering = mixed_layering_tower_params(print.config(), print.wipe_tower_mixed_layering_height(), coarsest, std::move(local));
     }
 
     // Initialize the print layers for all objects and all layers.
@@ -1473,17 +1469,29 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // On fixed layer heights the threshold is plate-wide: above a short fine object it stays that object's height, so two
     // coarser objects left above it still join on gaps under it (tower layers then between the finest and the coarsest
     // height, within the floor and the cap). Over a variable layer height profile (PR 3) it is local: the thinnest layer
-    // of the objects printing a layer that spans the Z (m_mixed_layering_local).
-    // The rule itself is mixed_layering_tower_joins(), which the pre-slice estimate replays (WipeTowerEstimate.cpp).
-    const bool   mixed_layering          = m_mixed_layering_height > 0.;
-    std::vector<char> mixed_joins;
+    // of the objects printing a layer that spans the Z (m_mixed_layering.local).
+    // The rule itself is mixed_layering_tower_joins(), which the pre-slice estimate replays (WipeTowerEstimate.cpp), with
+    // the floor and cap of mixed_layering_tower_params(): the same values as min_tower_layer_height and max_layer_height
+    // here, from the same functions.
+    const bool   mixed_layering          = m_mixed_layering.on();
+    MixedLayeringTowerLadder mixed_ladder;
     if (mixed_layering) {
+        assert(m_mixed_layering.min_tower_height == min_tower_layer_height);
+        assert(m_mixed_layering.max_layer_height == max_layer_height);
+        // The layers with a tower layer, with the tool changes each makes (from the filament loaded before it).
         std::vector<MixedLayeringTowerLayer> tower_layers;
-        for (const LayerTools &lt : m_layer_tools)
+        unsigned int                         loaded = (unsigned int) -1;
+        for (const LayerTools &lt : m_layer_tools) {
+            std::vector<MixedLayeringToolChange> tool_changes;
+            for (const unsigned int extruder : lt.extruders) {
+                if (loaded != (unsigned int) -1 && extruder != loaded)
+                    tool_changes.push_back({loaded, extruder});
+                loaded = extruder;
+            }
             if (lt.has_wipe_tower)
-                tower_layers.push_back({lt.print_z, ! lt.extruders.empty(),
-                                        m_mixed_layering_local.empty() ? m_mixed_layering_height : m_mixed_layering_local.at(lt.print_z)});
-        mixed_joins = mixed_layering_tower_joins(tower_layers, min_tower_layer_height, max_layer_height);
+                tower_layers.push_back({lt.print_z, ! lt.extruders.empty(), tool_changes.size(), std::move(tool_changes)});
+        }
+        mixed_ladder = mixed_layering_tower_ladder(tower_layers, m_mixed_layering);
     }
     size_t       mixed_idx               = 0;
     coordf_t     wipe_tower_print_z_last = 0.;
@@ -1502,12 +1510,15 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         if (! lt.has_wipe_tower)
             continue;
         // Only a layer that prints joins, so the tower layer is always finished by a printing layer.
+        // Mixed layering: the joins, tower Zs and heights are the ladder's (the same arithmetic as below).
+        const size_t mixed_i = mixed_layering ? mixed_idx++ : 0;
         const bool join = mixed_layering ?
-            mixed_joins[mixed_idx++] != 0 :
+            mixed_ladder.joins[mixed_i] != 0 :
             tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height;
         if (join) {
             lt.wipe_tower_print_z      = tower_layer_end->wipe_tower_print_z;
             lt.wipe_tower_layer_height = tower_layer_end->wipe_tower_layer_height;
+            assert(! mixed_layering || lt.wipe_tower_print_z == mixed_ladder.tower_z[mixed_i]);
             // The finish rides on the last tool change of the joined layers, as it does on its own
             // layer: one that takes over after the last result is gone has nothing left to print.
             if (changes || ! tower_layer_changes) {
@@ -1517,8 +1528,8 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
                 lt.wipe_tower_layer_ends = false;
             tower_layer_changes |= changes;
         } else {
-            lt.wipe_tower_print_z      = lt.print_z;
-            lt.wipe_tower_layer_height = lt.print_z - wipe_tower_print_z_last;
+            lt.wipe_tower_print_z      = mixed_layering ? mixed_ladder.tower_z[mixed_i] : lt.print_z;
+            lt.wipe_tower_layer_height = mixed_layering ? mixed_ladder.tower_height[mixed_i] : lt.print_z - wipe_tower_print_z_last;
             wipe_tower_print_z_last    = lt.print_z;
             tower_layer_end            = &lt;
             tower_layer_changes        = changes;

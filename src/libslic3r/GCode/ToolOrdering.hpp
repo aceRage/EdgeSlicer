@@ -320,7 +320,7 @@ public:
     std::vector<LayerTools>& layer_tools() { return m_layer_tools; }
     bool 				has_wipe_tower() const { return ! m_layer_tools.empty() && m_first_printing_extruder != (unsigned int)-1 && m_layer_tools.front().has_wipe_tower; }
     // Mixed layer heights with a prime tower: the plate-wide ordering of a plate Print::wipe_tower_mixed_layering() accepted.
-    bool                mixed_layering() const { return m_mixed_layering_height > 0.; }
+    bool                mixed_layering() const { return m_mixed_layering.on(); }
     // A print-by-object plate on a grouping-model machine (H2D/H2C/X2D) skips the grouping of
     // reorder_extruders_for_minimum_flush_volume(); this groups it from the plate's own filament
     // map (manual mode) for the given per-layer filament lists. See Print::group_print_by_object.
@@ -422,14 +422,12 @@ private:
     Print*                     m_print = nullptr;
     // Orca #12781: Print::wipe_tower_type() == Type1 (always so on Bambu Lab printers).
     bool                       m_wipe_tower_type1 = false;
-    // Mixed layer heights with a prime tower (Print::wipe_tower_mixed_layering()): the finest object layer height, which
-    // the tower layers follow; another object's layer closer than this to the tower layer below joins it. 0 = off (the
-    // per-object ordering, and every plate whose objects share one layer height): only the minimum layer height joins.
-    double                     m_mixed_layering_height = 0.;
-    // Mixed layer heights over a variable layer height profile (PR 3, Print::wipe_tower_mixed_layering_local()): the
-    // objects' sliced layers, from which the threshold above is taken locally (the finest layer still printing at each
-    // Z). Empty on a plate of fixed layer heights, which keeps the plate-wide threshold.
-    MixedLayeringLocalHeight   m_mixed_layering_local;
+    // Mixed layer heights with a prime tower (Print::wipe_tower_mixed_layering()), from mixed_layering_tower_params():
+    // finest = the finest object layer height, which the tower layers follow; another object's layer closer than this to
+    // the tower layer below joins it. Over a variable layer height profile (PR 3, Print::wipe_tower_mixed_layering_local())
+    // local holds the objects' sliced layers, from which that threshold is taken per Z. finest 0 = off (the per-object
+    // ordering, and every plate whose objects share one layer height): only the minimum layer height joins.
+    MixedLayeringTowerParams   m_mixed_layering;
     // Mixed filament support: pointer to manager (owned by Print) and
     // number of physical extruders.
     const MixedFilamentManager* m_mixed_mgr    = nullptr;

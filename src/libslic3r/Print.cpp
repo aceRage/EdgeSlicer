@@ -10441,6 +10441,41 @@ size_t Print::mixed_layering_extra_tool_changes() const
     return changes;
 }
 
+std::string Print::mixed_layering_height_hint() const
+{
+    // Objects with a variable layer height profile or height range modifiers have no one height to change: no hint.
+    std::vector<double> heights;
+    for (const PrintObject *object : m_objects) {
+        if (object->model_object()->has_custom_layering())
+            return {};
+        heights.push_back(object->slicing_parameters().layer_height);
+    }
+    const auto [min_height, max_height]                  = nozzle_layer_height_limits(m_config);
+    const std::vector<std::pair<double, double>> changes = mixed_layering_whole_multiples(heights, min_height, max_height);
+    if (changes.empty())
+        return {};
+    // 0.2 reads 0.20, 0.125 keeps its third decimal.
+    auto mm = [](double height) {
+        std::string s = float_to_string_decimal_point(height, 3);
+        while (s.size() > 4 && s.back() == '0' && s[s.size() - 3] != '.')
+            s.pop_back();
+        return s;
+    };
+    double finest = heights.front();
+    for (double height : heights)
+        if (height > EPSILON)
+            finest = std::min(finest, height);
+    std::string list;
+    for (const auto &[height, suggestion] : changes) {
+        if (! list.empty())
+            list += ", ";
+        // TRN A suggested object layer height: %1% the suggested one, %2% the one the objects use now (both in mm).
+        list += (boost::format(L("%1% mm instead of %2% mm")) % mm(suggestion) % mm(height)).str();
+    }
+    // TRN %1%: the finest object layer height in mm. %2%: a list of "0.24 mm instead of 0.20 mm".
+    return (boost::format(L("Layer heights that are whole multiples of %1% mm would share every tool change: %2%.")) % mm(finest) % list).str();
+}
+
 // Mixed layer heights (PR 3 review (c)): the plater placed the tower by the pre-slice estimate, and on a plate with a
 // variable layer height profile the conflict checker is off, so nothing else compares the tower made with the objects.
 // The generated tower (brim included, at its position) against every object instance's outline: a NON_CRITICAL warning
@@ -10514,11 +10549,14 @@ void Print::warn_mixed_layering()
                 current = extruder;
             }
         // TRN %1% and %2%: numbers of tool changes.
-        const std::string text = (boost::format(L("The objects have different layer heights, so they cannot share their tool changes. "
-                                                  "This plate needs %1% extra tool changes (%2% in all), which add purging and make the "
-                                                  "prime tower larger.")) %
-                                  extra % all)
-                                     .str();
+        std::string text = (boost::format(L("The objects have different layer heights, so they cannot share their tool changes. "
+                                            "This plate needs %1% extra tool changes (%2% in all), which add purging and make the "
+                                            "prime tower larger.")) %
+                            extra % all)
+                               .str();
+        // Ladder L2 (D10): the whole-multiple heights that would share every change.
+        if (const std::string hint = this->mixed_layering_height_hint(); ! hint.empty())
+            text += " " + hint;
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingMixedLayeringToolChanges);
     }
     if (data.width <= 0.f || data.depth <= 0.f)

@@ -1929,6 +1929,11 @@ public:
     // Mixed layer heights: the tool changes of the sliced plate made on layers that purge on the tower layer below (the
     // slicing note's count; 0 before the tower step and on plates whose objects share one layer height).
     size_t                      mixed_layering_extra_tool_changes() const;
+    // Ladder L2 (D10): the slicing note's last sentence, naming the layer heights that would share every tool change
+    // (mixed_layering_whole_multiples(): the nearest whole multiple of the finest object height within the nozzles' own
+    // min / max layer height). Empty when every object already prints a whole multiple, when one of them has none within
+    // the limits, or when an object has a variable layer height profile or height range modifiers.
+    std::string                 mixed_layering_height_hint() const;
 
     // Per-object prime towers (see ObjectTowerPlan).
     // The plate asks for them: printed by object, more than one printed copy, prime_tower_per_object on and the prime

@@ -7,8 +7,10 @@
 #include <boost/filesystem.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <memory>
+#include <random>
 #include <cctype>
 #include <cmath>
 #include <sstream>
@@ -1065,6 +1067,21 @@ TEST_CASE("A mixed layer height plate gets a note with its extra tool changes", 
         INFO(notes.front());
         CHECK(notes.front().find(" " + std::to_string(extra) + " extra tool changes") != std::string::npos);
         CHECK(warnings_of(print, PrintStateBase::SlicingMixedLayeringTowerLarge).empty());
+        // Ladder L2 (D10): the note names the whole-multiple height that would share every change.
+        CHECK(notes.front().find("whole multiples of 0.12 mm") != std::string::npos);
+        CHECK(notes.front().find("0.24 mm instead of 0.20 mm") != std::string::npos);
+        CHECK(print.mixed_layering_height_hint() == "Layer heights that are whole multiples of 0.12 mm would share every tool change: "
+                                                    "0.24 mm instead of 0.20 mm.");
+    }
+    {
+        // The hint is true: at the height it names, no tool change is extra and there is no note.
+        Print print;
+        Model model;
+        slice_plate(print, model, config, tower_type, {{4., 0.12}, {4., 0.24}});
+        REQUIRE(print.wipe_tower_mixed_layering());
+        CHECK(print.mixed_layering_extra_tool_changes() == 0);
+        CHECK(print.mixed_layering_height_hint().empty());
+        CHECK(warnings_of(print, PrintStateBase::SlicingMixedLayeringToolChanges).empty());
     }
     {
         // One layer height: no note.
@@ -1312,25 +1329,375 @@ bool tower_overlaps_an_object(const Print &print)
 
 } // namespace
 
+namespace {
+
+// Params for the pure join rule, built by hand (synthetic inputs): floor, cap, plate-wide T, no local T.
+MixedLayeringTowerParams join_params(double floor, double cap, double finest)
+{
+    MixedLayeringTowerParams params;
+    params.min_tower_height = floor;
+    params.max_layer_height = cap;
+    params.finest           = finest;
+    return params;
+}
+
+// Ladder L1, test 2: the join loop as PR 1 had it inline in ToolOrdering::fill_wipe_tower_partitions() (with PR 3's
+// threshold per layer), kept here as the reference the shared function must keep matching.
+std::vector<char> reference_joins(const std::vector<MixedLayeringTowerLayer> &layers, const std::vector<double> &thresholds,
+                                  double min_tower_layer_height, double max_layer_height)
+{
+    std::vector<char> joins(layers.size(), 0);
+    bool              has_tower               = false;
+    double            wipe_tower_print_z_last = 0.;
+    for (size_t i = 0; i < layers.size(); ++i) {
+        const double join_below_height = std::max(min_tower_layer_height, thresholds[i]);
+        bool join = has_tower && layers[i].prints && layers[i].z - wipe_tower_print_z_last + EPSILON < join_below_height;
+        if (join && ! (layers[i].z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height)) {
+            for (size_t j = i + 1; j < layers.size(); ++j)
+                if (layers[j].prints) {
+                    if (layers[j].z - wipe_tower_print_z_last > max_layer_height + EPSILON)
+                        join = false;
+                    break;
+                }
+        }
+        if (join)
+            joins[i] = 1;
+        else {
+            has_tower               = true;
+            wipe_tower_print_z_last = layers[i].z;
+        }
+    }
+    return joins;
+}
+
+// A generated plate: its merged layers (as ToolOrdering::initialize_layers() merges them) and the params the slice would
+// use. 2-4 objects of heights out of a list (some whole multiples of each other, some not), short and tall, some ending
+// on a Precise Z sliver; some layers print nothing (support-only layers between object layers); local T on or off.
+struct GeneratedPlate
+{
+    std::vector<MixedLayeringTowerLayer> layers;
+    MixedLayeringTowerParams             params;
+};
+
+GeneratedPlate generate_plate(unsigned seed, bool local)
+{
+    std::mt19937                     rng(seed);
+    const std::vector<double>        choices = {0.08, 0.10, 0.12, 0.15, 0.16, 0.20, 0.24, 0.28};
+    std::uniform_int_distribution<>  objects_dist(2, 4);
+    std::uniform_int_distribution<>  height_dist(0, int(choices.size()) - 1);
+    std::uniform_real_distribution<> top_dist(0.5, 12.);
+    std::uniform_real_distribution<> unit(0., 1.);
+    const double                     first = 0.2;
+    const int                        n     = objects_dist(rng);
+    std::vector<double>              zs;
+    double                           finest = 0., coarsest = 0.;
+    MixedLayeringLocalHeight         local_height;
+    for (int i = 0; i < n; ++i) {
+        const double        h   = choices[height_dist(rng)];
+        const double        top = top_dist(rng);
+        std::vector<double> object_zs{first};
+        for (size_t k = 1; first + (double(k) - 0.5) * h < top; ++k)
+            object_zs.push_back(first + double(k) * h);
+        // A Precise Z object ends at its exact top: a sliver over its last grid layer.
+        if (unit(rng) < 0.3 && top > object_zs.back() + 0.01)
+            object_zs.push_back(top);
+        zs.insert(zs.end(), object_zs.begin(), object_zs.end());
+        finest   = finest == 0. ? h : std::min(finest, h);
+        coarsest = std::max(coarsest, h);
+        local_height.add_object(0., object_zs);
+    }
+    std::sort(zs.begin(), zs.end());
+    zs.erase(std::unique(zs.begin(), zs.end(), [](double a, double b) { return std::abs(a - b) < EPSILON; }), zs.end());
+    GeneratedPlate plate;
+    for (double z : zs)
+        plate.layers.push_back({z, z < first + EPSILON || unit(rng) < 0.9});
+    const double floors[] = {0.05, 0.07, 0.10};
+    plate.params = join_params(floors[seed % 3], std::max(0.24 + 0.04 * double(seed % 3), coarsest), finest);
+    if (local)
+        plate.params.local = std::move(local_height);
+    return plate;
+}
+
+} // namespace
+
 TEST_CASE("The tower join rule: floor, threshold and cap", "[WipeTower][MixedLayerHeights]")
 {
+    const MixedLayeringTowerParams params = join_params(0.07, 0.3, 0.12);
     // 0.12 + 0.20 grid points: 0.40 is 0.08 above the tower layer at 0.32 and joins it; 0.44 is a full 0.12 above it.
-    CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.32, true, 0.12}, {0.40, true, 0.12}, {0.44, true, 0.12}}, 0.07, 0.3) ==
-          std::vector<char>{0, 0, 1, 0});
+    CHECK(mixed_layering_tower_joins({{0.2, true}, {0.32, true}, {0.40, true}, {0.44, true}}, params) == std::vector<char>{0, 0, 1, 0});
     // The floor joins whatever the cap says: 0.05 above, the next layer 0.7 above.
-    CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.25, true, 0.12}, {0.9, true, 0.12}}, 0.07, 0.3) == std::vector<char>{0, 1, 0});
+    CHECK(mixed_layering_tower_joins({{0.2, true}, {0.25, true}, {0.9, true}}, params) == std::vector<char>{0, 1, 0});
     // The cap: 0.08 above (over the floor, under T), but the next layer would be 0.36 above the tower layer.
-    CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.28, true, 0.12}, {0.56, true, 0.12}}, 0.07, 0.3) == std::vector<char>{0, 0, 0});
+    CHECK(mixed_layering_tower_joins({{0.2, true}, {0.28, true}, {0.56, true}}, params) == std::vector<char>{0, 0, 0});
     // Only a printing layer joins, and a layer that does not print does not bound the cap.
-    CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.25, false, 0.12}}, 0.07, 0.3) == std::vector<char>{0, 0});
+    CHECK(mixed_layering_tower_joins({{0.2, true}, {0.25, false}}, params) == std::vector<char>{0, 0});
     // 0.28 would join, but the next printing layer (0.6) is 0.4 above the tower layer at 0.2: no join. The layer at 0.45,
     // which prints nothing, is not the one that counts.
-    CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.28, true, 0.12}, {0.45, false, 0.12}, {0.6, true, 0.12}}, 0.07, 0.3) ==
-          std::vector<char>{0, 0, 0, 0});
-    // A local T of 0 leaves the floor only.
-    CHECK(mixed_layering_tower_joins({{0.2, true, 0.}, {0.28, true, 0.}}, 0.07, 0.3) == std::vector<char>{0, 0});
+    CHECK(mixed_layering_tower_joins({{0.2, true}, {0.28, true}, {0.45, false}, {0.6, true}}, params) == std::vector<char>{0, 0, 0, 0});
+    {
+        // A local T of 0 (no object prints a layer spanning 0.28) leaves the floor only.
+        MixedLayeringTowerParams local = params;
+        local.local.add_object(0., {0.2});
+        CHECK(local.join_below(0.28) == 0.);
+        CHECK(mixed_layering_tower_joins({{0.2, true}, {0.28, true}}, local) == std::vector<char>{0, 0});
+    }
     // The first layer never joins.
-    CHECK(mixed_layering_tower_joins({{0.01, true, 0.12}}, 0.07, 0.3) == std::vector<char>{0});
+    CHECK(mixed_layering_tower_joins({{0.01, true}}, params) == std::vector<char>{0});
+    CHECK(mixed_layering_tower_joins({}, params).empty());
+}
+
+TEST_CASE("The shared tower join rule matches the loop it replaced on generated plates", "[WipeTower][MixedLayerHeights]")
+{
+    // Ladder L1, test 2: 2-4 heights, short and tall objects, Precise Z slivers, layers that print nothing, local T on
+    // and off. The rule moved out of ToolOrdering must answer exactly as the inline loop did.
+    for (unsigned seed = 0; seed < 200; ++seed) {
+        const bool local = seed % 2 == 1;
+        DYNAMIC_SECTION("plate " << seed << (local ? " local T" : " plate-wide T"))
+        {
+            const GeneratedPlate plate = generate_plate(seed, local);
+            std::vector<double>  thresholds;
+            for (const MixedLayeringTowerLayer &layer : plate.layers)
+                thresholds.push_back(plate.params.join_below(layer.z));
+            const std::vector<char> joins = mixed_layering_tower_joins(plate.layers, plate.params);
+            CHECK(joins == reference_joins(plate.layers, thresholds, plate.params.min_tower_height, plate.params.max_layer_height));
+        }
+    }
+}
+
+TEST_CASE("The tower join rule keeps its floor, threshold and cap on generated plates", "[WipeTower][MixedLayerHeights]")
+{
+    size_t joined = 0, floor_joins = 0;
+    for (unsigned seed = 0; seed < 200; ++seed) {
+        const GeneratedPlate           plate  = generate_plate(seed, seed % 2 == 1);
+        const MixedLayeringTowerParams params = plate.params;
+        const std::vector<char>        joins  = mixed_layering_tower_joins(plate.layers, params);
+        INFO("plate " << seed);
+        REQUIRE(joins.size() == plate.layers.size());
+        REQUIRE(! joins.empty());
+        CHECK(joins.front() == 0);
+        double tower_z         = plate.layers.front().z;
+        bool   any_floor_join  = false;
+        size_t violations      = 0;
+        for (size_t i = 1; i < plate.layers.size(); ++i) {
+            const MixedLayeringTowerLayer &layer = plate.layers[i];
+            const double                   gap   = layer.z - tower_z;
+            INFO("layer at " << layer.z << ", tower layer at " << tower_z);
+            if (joins[i]) {
+                ++joined;
+                // Only a printing layer joins, and only under max(floor, T).
+                if (! layer.prints)
+                    ++violations;
+                if (! (gap + EPSILON < std::max(params.min_tower_height, params.join_below(layer.z))))
+                    ++violations;
+                if (gap + EPSILON < params.min_tower_height) {
+                    any_floor_join = true;
+                    ++floor_joins;
+                }
+            } else {
+                // A printing layer under the floor always joins.
+                if (layer.prints && gap + EPSILON < params.min_tower_height)
+                    ++violations;
+                // A tower layer over the cap follows a join on the floor, which the cap does not stop.
+                if (gap > params.max_layer_height + EPSILON && ! any_floor_join)
+                    ++violations;
+                tower_z        = layer.z;
+                any_floor_join = false;
+            }
+        }
+        CHECK(violations == 0);
+    }
+    // The generated plates really exercise both kinds of join.
+    CHECK(joined > 100);
+    CHECK(floor_joins > 0);
+}
+
+TEST_CASE("The tower join rule gives one answer and is fast on a tall plate", "[WipeTower][MixedLayerHeights]")
+{
+    // Ladder L1, test 7: fill_wipe_tower_partitions() runs several times per slice and must get the same answer, and a
+    // 300 mm plate of 0.08, 0.12 and 0.28 mm objects (over 5000 tower layers) must cost nothing noticeable.
+    std::vector<double> zs;
+    for (const double h : {0.08, 0.12, 0.28})
+        for (size_t k = 0; 0.2 + double(k) * h < 300.; ++k)
+            zs.push_back(0.2 + double(k) * h);
+    std::sort(zs.begin(), zs.end());
+    zs.erase(std::unique(zs.begin(), zs.end(), [](double a, double b) { return std::abs(a - b) < EPSILON; }), zs.end());
+    std::vector<MixedLayeringTowerLayer> layers;
+    for (double z : zs)
+        layers.push_back({z, true});
+    REQUIRE(layers.size() > 5000);
+    const MixedLayeringTowerParams params = join_params(0.07, 0.28, 0.08);
+    const auto                     start  = std::chrono::steady_clock::now();
+    const std::vector<char>        first  = mixed_layering_tower_joins(layers, params);
+    const auto                     ms     = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    INFO("joins of " << layers.size() << " layers took " << ms << " ms");
+    // Loose: the build slot may be busy. It is a single pass.
+    CHECK(ms < 1000);
+    CHECK(mixed_layering_tower_joins(layers, params) == first);
+    CHECK(mixed_layering_tower_joins(layers, params) == first);
+    CHECK(std::count(first.begin(), first.end(), char(1)) > 0);
+}
+
+TEST_CASE("Slicing and the pre-slice estimate take the same tower limits from a config", "[WipeTower][MixedLayerHeights]")
+{
+    // Ladder L1: one params builder. ToolOrdering passes the Print's PrintConfig, the estimate a DynamicPrintConfig; the
+    // floor and the cap must come out bit for bit the same.
+    DynamicPrintConfig dynamic = DynamicPrintConfig::full_print_config();
+    dynamic.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.6}));
+    dynamic.set_key_value("min_layer_height", new ConfigOptionFloats({0.08, 0.1}));
+    dynamic.set_key_value("max_layer_height", new ConfigOptionFloats({0., 0.4}));
+    PrintConfig print_config;
+    print_config.apply(dynamic, true);
+    for (const double coarsest : {0.20, 0.32}) {
+        DYNAMIC_SECTION("coarsest " << coarsest)
+        {
+            const MixedLayeringTowerParams a = mixed_layering_tower_params(print_config, 0.12, coarsest);
+            const MixedLayeringTowerParams b = mixed_layering_tower_params(dynamic, 0.12, coarsest);
+            CHECK(a.min_tower_height == b.min_tower_height);
+            CHECK(a.max_layer_height == b.max_layer_height);
+            CHECK(a.finest == b.finest);
+            // The thinnest nozzle minimum; the thinnest nozzle maximum (0 = 0.75 x 0.4), raised to the coarsest object.
+            CHECK_THAT(a.min_tower_height, WithinAbs(0.08, 1e-12));
+            CHECK_THAT(a.max_layer_height, WithinAbs(std::max(0.3, coarsest), 1e-12));
+            CHECK(a.on());
+            CHECK(a.local.empty());
+            CHECK_THAT(a.join_below(5.), WithinAbs(0.12, 1e-12));
+        }
+    }
+    // The hint's limits are the nozzles' own, the strictest across them, and not raised to the objects.
+    const auto [lo, hi] = nozzle_layer_height_limits(dynamic);
+    CHECK_THAT(lo, WithinAbs(0.1, 1e-12));
+    CHECK_THAT(hi, WithinAbs(0.3, 1e-12));
+    CHECK_FALSE(mixed_layering_tower_params(print_config, 0., 0.2).on());
+}
+
+TEST_CASE("The tower ladder returns each layer's tower layer and the joined tool changes", "[WipeTower][MixedLayerHeights]")
+{
+    // 0.12 + 0.20 from a 0.2 first layer: 0.40 joins the tower layer at 0.32; 0.60 is 0.04 above 0.56 and joins on the floor.
+    const std::vector<MixedLayeringTowerLayer> layers = {{0.20, true, 0}, {0.32, true, 1}, {0.40, true, 2}, {0.44, true, 1},
+                                                         {0.56, true, 1}, {0.60, true, 2}, {0.68, true, 1}};
+    const MixedLayeringTowerLadder ladder = mixed_layering_tower_ladder(layers, join_params(0.07, 0.3, 0.12));
+    CHECK(ladder.joins == std::vector<char>{0, 0, 1, 0, 0, 1, 0});
+    CHECK(ladder.joins == mixed_layering_tower_joins(layers, join_params(0.07, 0.3, 0.12)));
+    const std::vector<double> z = {0.20, 0.32, 0.32, 0.44, 0.56, 0.56, 0.68};
+    const std::vector<double> h = {0.20, 0.12, 0.12, 0.12, 0.12, 0.12, 0.12};
+    REQUIRE(ladder.tower_z.size() == layers.size());
+    REQUIRE(ladder.tower_height.size() == layers.size());
+    for (size_t i = 0; i < layers.size(); ++i) {
+        INFO("layer " << i);
+        CHECK_THAT(ladder.tower_z[i], WithinAbs(z[i], 1e-9));
+        CHECK_THAT(ladder.tower_height[i], WithinAbs(h[i], 1e-9));
+    }
+    CHECK(ladder.joined_changes == 4);
+    // Count-only layers, no volumes: the worst tool changes per mm (3 changes in 0.12 mm).
+    CHECK_THAT(mixed_layering_depth_measure(layers, ladder, join_params(0.07, 0.3, 0.12)), WithinAbs(3. / 0.12, 1e-9));
+}
+
+TEST_CASE("The tower depth measure sums each block's worst tower layer", "[WipeTower][MixedLayerHeights]")
+{
+    // Tower layers of 0.2 mm. Filaments 0 and 1 (PLA, block 0) and 2 (PETG, block 1).
+    MixedLayeringTowerParams params = join_params(0.07, 0.3, 0.2);
+    const std::vector<MixedLayeringTowerLayer> layers = {
+        {0.2, true, 0, {}},
+        {0.4, true, 2, {{0, 1}, {1, 2}}},
+        {0.6, true, 2, {{2, 0}, {0, 2}}},
+    };
+    const MixedLayeringTowerLadder ladder = mixed_layering_tower_ladder(layers, params);
+    REQUIRE(ladder.joins == std::vector<char>{0, 0, 0});
+    // No volumes or blocks: every change weighs 1 in one block; the worst layer holds 2 in 0.2 mm.
+    CHECK_THAT(mixed_layering_depth_measure(layers, ladder, params), WithinAbs(10., 1e-9));
+    // Blocks by the filament loaded: each layer has one PLA and one PETG change: 5 + 5 per mm.
+    params.filaments = 3;
+    params.category  = {0, 0, 1};
+    CHECK_THAT(mixed_layering_depth_measure(layers, ladder, params), WithinAbs(10., 1e-9));
+    // Volumes: a heavy change into PETG on one layer, a light one on the other. Each block takes its own worst layer:
+    // PLA max(10, 40) / 0.2, PETG max(100, 20) / 0.2.
+    params.purge_volume = {0, 10, 20, 40, 0, 100, 40, 10, 0};
+    CHECK_THAT(mixed_layering_depth_measure(layers, ladder, params), WithinAbs((40. + 100.) / 0.2, 1e-9));
+    // A joined layer adds to the tower layer below, at that layer's height: 0.5 joins 0.4 (the cap holds: 0.6 is 0.2 above).
+    const std::vector<MixedLayeringTowerLayer> joined = {
+        {0.2, true, 0, {}},
+        {0.4, true, 1, {{0, 1}}},
+        {0.5, true, 1, {{1, 0}}},
+        {0.6, true, 1, {{0, 1}}},
+    };
+    const MixedLayeringTowerLadder joined_ladder = mixed_layering_tower_ladder(joined, join_params(0.07, 0.3, 0.2));
+    REQUIRE(joined_ladder.joins == std::vector<char>{0, 0, 1, 0});
+    CHECK(joined_ladder.joined_changes == 1);
+    CHECK_THAT(mixed_layering_depth_measure(joined, joined_ladder, join_params(0.07, 0.3, 0.2)), WithinAbs(2. / 0.2, 1e-9));
+    // Nothing purged: 0.
+    const std::vector<MixedLayeringTowerLayer> none = {{0.2, true, 0, {}}};
+    CHECK(mixed_layering_depth_measure(none, mixed_layering_tower_ladder(none, params), params) == 0.);
+}
+
+TEST_CASE("A sliced mixed layer height plate has the tower layers of the shared ladder", "[WipeTower][MixedLayerHeights]")
+{
+    // Ladder L1: ToolOrdering takes its joins, tower Zs and heights from mixed_layering_tower_ladder() with the params of
+    // mixed_layering_tower_params(). Rebuilt here from the sliced layers, they must be the ordering's, bit for bit.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    const DynamicPrintConfig config = mixed_tower_config(tower_type);
+    Print print;
+    Model model;
+    slice_plate(print, model, config, tower_type, {{4., 0.12}, {4., 0.20}});
+    REQUIRE(print.wipe_tower_mixed_layering());
+    const MixedLayeringTowerParams       params = mixed_layering_tower_params(print.config(), 0.12, 0.20);
+    std::vector<MixedLayeringTowerLayer> layers;
+    std::vector<const LayerTools *>      tools;
+    for (const LayerTools &lt : layer_tools(print))
+        if (lt.has_wipe_tower) {
+            layers.push_back({lt.print_z, ! lt.extruders.empty()});
+            tools.push_back(&lt);
+        }
+    const MixedLayeringTowerLadder ladder = mixed_layering_tower_ladder(layers, params);
+    size_t                         joined = 0, off = 0;
+    for (size_t i = 0; i < layers.size(); ++i) {
+        joined += size_t(ladder.joins[i]);
+        if ((ladder.joins[i] != 0) != tools[i]->joins_wipe_tower_layer_below())
+            ++off;
+        if (ladder.tower_z[i] != tools[i]->wipe_tower_print_z)
+            ++off;
+        if (ladder.tower_height[i] != tools[i]->wipe_tower_layer_height)
+            ++off;
+    }
+    CHECK(joined > 0);
+    CHECK(off == 0);
+}
+
+TEST_CASE("The slicing note's whole-multiple layer heights", "[WipeTower][MixedLayerHeights]")
+{
+    using Pairs = std::vector<std::pair<double, double>>;
+    auto check_pairs = [](const Pairs &got, const Pairs &expected) {
+        REQUIRE(got.size() == expected.size());
+        for (size_t i = 0; i < got.size(); ++i) {
+            CHECK_THAT(got[i].first, WithinAbs(expected[i].first, 1e-9));
+            CHECK_THAT(got[i].second, WithinAbs(expected[i].second, 1e-9));
+        }
+    };
+    // 0.20 next to 0.12: 0.24 is 0.04 away, 0.12 is 0.08 away.
+    check_pairs(mixed_layering_whole_multiples({0.12, 0.20}, 0.07, 0.3), {{0.20, 0.24}});
+    // Order and duplicates do not matter.
+    check_pairs(mixed_layering_whole_multiples({0.20, 0.12, 0.2000001, 0.12}, 0.07, 0.3), {{0.20, 0.24}});
+    // Three heights: each that is not a multiple gets its own, which may be the finest height itself.
+    check_pairs(mixed_layering_whole_multiples({0.12, 0.15, 0.28}, 0.07, 0.3), {{0.15, 0.12}, {0.28, 0.24}});
+    // A tie goes to the thicker multiple.
+    check_pairs(mixed_layering_whole_multiples({0.12, 0.18}, 0.07, 0.3), {{0.18, 0.24}});
+    // The cap: 0.24 is over a 0.2 maximum, so 0.12.
+    check_pairs(mixed_layering_whole_multiples({0.12, 0.20}, 0.07, 0.2), {{0.20, 0.12}});
+    // 0.28 next to 0.08 on a 0.28 maximum: 0.32 is over it, 0.24.
+    check_pairs(mixed_layering_whole_multiples({0.08, 0.28}, 0.07, 0.28), {{0.28, 0.24}});
+    // No float noise: 3 x 0.08.
+    const Pairs noise = mixed_layering_whole_multiples({0.08, 0.25}, 0.07, 0.3);
+    REQUIRE(noise.size() == 1);
+    CHECK(noise.front().second == 0.24);
+    // Whole multiples already share every change: no hint.
+    CHECK(mixed_layering_whole_multiples({0.10, 0.20}, 0.07, 0.3).empty());
+    CHECK(mixed_layering_whole_multiples({0.12, 0.24, 0.12}, 0.07, 0.3).empty());
+    // One height (or none): no hint.
+    CHECK(mixed_layering_whole_multiples({0.12}, 0.07, 0.3).empty());
+    CHECK(mixed_layering_whole_multiples({}, 0.07, 0.3).empty());
+    // No multiple within the limits for one of them: no hint at all.
+    CHECK(mixed_layering_whole_multiples({0.12, 0.20}, 0.07, 0.10).empty());
+    CHECK(mixed_layering_whole_multiples({0.12, 0.24, 0.20}, 0.13, 0.20).empty());
 }
 
 TEST_CASE("The local tower threshold is the thinnest layer printing at a Z", "[WipeTower][MixedLayerHeights]")
@@ -1408,6 +1775,10 @@ TEST_CASE("A variable layer height object shares a prime tower with a fixed one"
     CHECK(error.string.empty());
     check_variable_tower_layers(print, 0.07, 0.3);
     check_variable_tower_gcode(print, out);
+    // Ladder L2: a variable layer height profile has no one height to change, so the note names none.
+    CHECK(print.mixed_layering_height_hint().empty());
+    for (const std::string &note : warnings_of(print, PrintStateBase::SlicingMixedLayeringToolChanges))
+        CHECK(note.find("whole multiples") == std::string::npos);
 }
 
 TEST_CASE("A height range modifier shares a prime tower with an object of one layer height", "[WipeTower][MixedLayerHeights]")
