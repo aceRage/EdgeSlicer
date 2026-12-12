@@ -6,5 +6,18 @@ if (WIN32)
 endif()
 set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
 
+# The exe needs the OCCT toolkits (TKernel.dll ...) next to it, like libslic3r_tests and fff_print_tests:
+# without them it cannot start when the test runner calls it (the one edgebuild attempt, 2026-11-18,
+# exited 127 on TKernel.dll).
+if (WIN32)
+	if ("${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
+		Snapmaker_Orca_copy_dlls(COPY_DLLS "Debug" "d" output_dlls_Debug)
+	elseif("${CMAKE_BUILD_TYPE}" STREQUAL "RelWithDebInfo")
+		Snapmaker_Orca_copy_dlls(COPY_DLLS "RelWithDebInfo" "" output_dlls_Release)
+	else()
+		Snapmaker_Orca_copy_dlls(COPY_DLLS "Release" "" output_dlls_Release)
+	endif()
+endif()
+
 catch_discover_tests(${_TEST_NAME}_tests TEST_PREFIX "${_TEST_NAME}: ")
 # add_test(${_TEST_NAME}_tests ${_TEST_NAME}_tests "${CATCH_EXTRA_ARGS} exclude:[NotWorking]")
