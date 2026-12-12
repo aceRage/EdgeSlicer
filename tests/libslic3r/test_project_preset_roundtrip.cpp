@@ -51,22 +51,26 @@ std::string scratch_dir()
 }
 
 // A fresh bundle with the BBL system presets: what a new session (or another PC) starts with.
+// Loading the BBL profiles is most of what a case here costs, so they are loaded once per run into a bundle
+// no case ever sees, and every call returns its own copy of it (the copy re-points the presets' vendor
+// pointers to its own vendor map, as the GUI's copies do). A case can change its copy as it likes: the next
+// call starts from the untouched bundle again.
 std::unique_ptr<PresetBundle> bbl_bundle()
 {
-    static std::unique_ptr<PresetBundle> library;
-    const std::string saved_data_dir = data_dir();
-    set_data_dir((boost::filesystem::path(scratch_dir()) / "datadir").string());
-    const std::string profiles = (boost::filesystem::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles").string();
-    if (!library) {
-        library = std::make_unique<PresetBundle>();
-        library->load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
-                                               ForwardCompatibilitySubstitutionRule::EnableSilent);
-    }
-    auto bundle = std::make_unique<PresetBundle>();
-    bundle->load_vendor_configs_from_json(profiles, "BBL", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
-                                          library.get());
-    set_data_dir(saved_data_dir);
-    return bundle;
+    static const std::unique_ptr<const PresetBundle> pristine = [] {
+        const std::string saved_data_dir = data_dir();
+        set_data_dir((boost::filesystem::path(scratch_dir()) / "datadir").string());
+        const std::string profiles = (boost::filesystem::path(TEST_DATA_DIR) / ".." / ".." / "resources" / "profiles").string();
+        static PresetBundle library; // kept alive, as before: the BBL presets may point into it
+        library.load_vendor_configs_from_json(profiles, PresetBundle::ORCA_FILAMENT_LIBRARY, PresetBundle::LoadSystem,
+                                              ForwardCompatibilitySubstitutionRule::EnableSilent);
+        auto bundle = std::make_unique<PresetBundle>();
+        bundle->load_vendor_configs_from_json(profiles, "BBL", PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent,
+                                              &library);
+        set_data_dir(saved_data_dir);
+        return std::unique_ptr<const PresetBundle>(std::move(bundle));
+    }();
+    return std::make_unique<PresetBundle>(*pristine);
 }
 
 // Printer + process + two filament slots, the way the sidebar holds them.
