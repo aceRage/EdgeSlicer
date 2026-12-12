@@ -678,14 +678,9 @@ MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
                 moved.translate(instance.shift);
                 hulls[o].emplace_back(std::move(moved));
             }
-        filaments[o] = object.object_extruders();
-        if (object.has_support_material()) {
-            if (const int f = object.config().support_filament.value; f > 0)
-                filaments[o].emplace_back(unsigned(f - 1));
-            if (const int f = object.config().support_interface_filament.value; f > 0)
-                filaments[o].emplace_back(unsigned(f - 1));
-        }
-        sort_remove_duplicates(filaments[o]);
+        // What collect_extruders() put on the object's layers (supports included; a support "any filament" is none).
+        if (o < m_object_filaments.size())
+            filaments[o] = m_object_filaments[o];
     }
     std::vector<std::vector<char>> share(objects.size(), std::vector<char>(objects.size(), 0));
     for (size_t a = 0; a < objects.size(); ++a)
@@ -807,8 +802,20 @@ void ToolOrdering::build(const Print &print, unsigned int first_extruder, bool p
 	}
 
     // Collect extruders reuqired to print the layers.
-    for (auto object : print.objects())
-        this->collect_extruders(*object, per_layer_extruder_switches);
+    // The shared tool pass plans by what each object really prints: the filaments its collect_extruders() call adds.
+    m_object_filaments.assign(print.objects().size(), {});
+    for (size_t o = 0; o < print.objects().size(); ++o) {
+        std::vector<size_t> before(m_layer_tools.size());
+        for (size_t i = 0; i < m_layer_tools.size(); ++i)
+            before[i] = m_layer_tools[i].extruders.size();
+        this->collect_extruders(*print.objects()[o], per_layer_extruder_switches);
+        std::vector<unsigned int> &filaments = m_object_filaments[o];
+        for (size_t i = 0; i < m_layer_tools.size(); ++i)
+            for (size_t k = before[i]; k < m_layer_tools[i].extruders.size(); ++k)
+                if (const unsigned int e = m_layer_tools[i].extruders[k]; e > 0)
+                    filaments.emplace_back(e - 1);
+        sort_remove_duplicates(filaments);
+    }
 
     // Reorder the extruders to minimize tool switches.
     std::vector<unsigned int> first_layer_tool_order;

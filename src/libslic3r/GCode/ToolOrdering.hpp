@@ -325,7 +325,7 @@ public:
     ToolOrdering(const Print& print, unsigned int first_extruder, bool prime_multi_material = false, bool apply_shared_pass = false);
 
     void 				clear() {
-        m_layer_tools.clear(); m_tool_order_cache.clear(); m_shared_member_z.clear(); m_shared_pass = MixedLayeringSharedPlan();
+        m_layer_tools.clear(); m_tool_order_cache.clear(); m_shared_member_z.clear(); m_object_filaments.clear(); m_shared_pass = MixedLayeringSharedPlan();
     }
 
     // Only valid for non-sequential print:
@@ -479,6 +479,8 @@ private:
     // The member Zs of shared pass groups that are not the anchor, ascending, each with its anchor's print_z:
     // tools_for_layer() finds a member's layer through it. Empty without groups.
     std::vector<std::pair<coordf_t, coordf_t>> m_shared_member_z;
+    // Shared tool pass: per object, the filaments collect_extruders() really put on its layers (0-based).
+    std::vector<std::vector<unsigned int>>     m_object_filaments;
     // Mixed filament support: pointer to manager (owned by Print) and
     // number of physical extruders.
     const MixedFilamentManager* m_mixed_mgr    = nullptr;
