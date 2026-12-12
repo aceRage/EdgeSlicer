@@ -169,8 +169,7 @@ void register_project_tools(CommandCatalog& catalog)
         "unsaved changes, unless `discard` is true. If the file makes the app ask something (settings it carries, a "
         "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. "
         "The copy is removed when project_new or project_open replaces the project and when the app exits, unless "
-        "the app saved into it: use project_save for a file to keep.
-"
+        "the app saved into it: use project_save for a file to keep.\n"
         "Presets: with `presets` \"project\" (default) the project opens on the printer, process and filaments it was "
         "made with, as a person gets when Preferences' \"keep my printer when opening a project\" is off; \"preferences\" "
         "follows the data folder's Preferences (on by default, which switches back to the printer selected before). The "
