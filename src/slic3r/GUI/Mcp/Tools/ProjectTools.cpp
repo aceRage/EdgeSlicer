@@ -29,6 +29,7 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Plater.hpp"
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Utils.hpp"
@@ -168,13 +169,21 @@ void register_project_tools(CommandCatalog& catalog)
         "unsaved changes, unless `discard` is true. If the file makes the app ask something (settings it carries, a "
         "printer it was made for), the reply is blocked_by_dialog: answer with dialog_answer, then app_wait the job. "
         "The copy is removed when project_new or project_open replaces the project and when the app exits, unless "
-        "the app saved into it: use project_save for a file to keep.",
+        "the app saved into it: use project_save for a file to keep.
+"
+        "Presets: with `presets` \"project\" (default) the project opens on the printer, process and filaments it was "
+        "made with, as a person gets when Preferences' \"keep my printer when opening a project\" is off; \"preferences\" "
+        "follows the data folder's Preferences (on by default, which switches back to the printer selected before). The "
+        "reply's `selection` says what is selected afterwards, with `external`: the types whose preset came from the "
+        "file because the data folder has no such preset (its vendor is not installed, for example).",
         object_schema({{"path", prop("string", "Full path of a local .3mf project file.")},
-                       {"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")}},
+                       {"discard", prop("boolean", "Drop unsaved changes of the project and the presets; default false.")},
+                       {"presets", enum_prop({"project", "preferences"}, "Whose printer the project opens on; default project.")}},
                       {"path"}),
         [](const json& args, ToolContext& ctx) {
             const std::string given   = arg_string(args, "path");
             const bool        discard = arg_bool(args, "discard", false);
+            const bool        own     = arg_string(args, "presets", "project") == "project";
             const fs::path    source  = local_file_to_read(given, FileUse::OpenProject);
             // Refused before anything is copied.
             ctx.run_ui([discard] {
@@ -193,11 +202,25 @@ void register_project_tools(CommandCatalog& catalog)
                 fail("copy_failed", "Could not copy the file into the data folder: " + why);
             }
             inbox_copies().add(copy);
-            return ToolResult::ok(ctx.run_ui([discard, copy, source] {
+            return ToolResult::ok(ctx.run_ui([discard, copy, source, own] {
                 Plater& plater = ui_plater();
                 refuse_while_busy(plater);
                 refuse_unsaved(plater, discard, "opening a project");
+                // Edge, settings reach: a person who answers "the project's presets" has keep_printer_on_open off. The
+                // preference is put back as it was once the load is done (the load switches printers inside it).
+                AppConfig*        config   = wxGetApp().app_config;
+                const std::string kept     = config != nullptr ? config->get("keep_printer_on_open") : std::string();
+                const bool        flip     = own && config != nullptr && kept != "false";
+                if (flip)
+                    config->set("keep_printer_on_open", "false");
+                ScopeGuard restore([config, kept, flip] {
+                    if (flip)
+                        config->set("keep_printer_on_open", kept);
+                });
                 const bool loaded = plater.load_project_unprompted(wxString::FromUTF8(path_to_utf8(copy).c_str()));
+                restore.reset();
+                if (flip)
+                    config->set("keep_printer_on_open", kept);
                 Plater&    now    = ui_plater();
                 boost::system::error_code ig;
                 const fs::path            current = path_from_utf8(project_file(now));
@@ -205,8 +228,10 @@ void register_project_tools(CommandCatalog& catalog)
                     fail("load_failed", "The project did not load");
                 // The copies of the projects this one replaced.
                 inbox_copies().remove(path_from_utf8(Slic3r::data_dir()), copy);
-                json out      = project_json(now);
-                out["source"] = path_to_utf8(source);
+                json out         = project_json(now);
+                out["source"]    = path_to_utf8(source);
+                out["presets"]   = own ? "project" : "preferences";
+                out["selection"] = preset_selection_json();
                 return out;
             }));
         });

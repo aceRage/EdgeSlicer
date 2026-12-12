@@ -34,6 +34,8 @@ void register_project_tools(CommandCatalog& catalog); // Project: project_new, p
 void register_object_tools(CommandCatalog& catalog);  // Objects: object_list, object_select
 void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, plate_select, plate_slice
 void register_preset_tools(CommandCatalog& catalog);  // Presets: preset_list, preset_select, settings_get, settings_set
+// Edge, settings reach (2026-12-12): settings_list_pages, settings_page_select, project_get_settings, project_set_settings.
+void register_reach_tools(CommandCatalog& catalog);
 
 // ---- schema helpers (Tools/ToolsCommon.cpp) ---------------------------------------------------
 
@@ -54,6 +56,13 @@ NativeCommand change_tool(std::string name, std::string title, std::string group
 // The Plater on screen, fetched anew in every UI closure: opening a project in the project strip can put another
 // Plater there. Fails with not_ready before the main window is up. UI thread.
 Plater& ui_plater();
+// The selected printer, process and filament presets and which have unsaved edits, as preset_select replies them
+// (`selection`), with `external`: the types whose selected preset came from a project file rather than the data
+// folder's presets. UI thread.
+nlohmann::json preset_selection_json();
+// What the main window's 3D view shows, as app_state's `view` and view_set's reply give it: tab, camera (type, zoom,
+// forward) and on the Preview the shown layers [first, last, count] with z. UI thread.
+nlohmann::json view_state();
 // ToolFailure with {"code": code} as its data.
 [[noreturn]] void fail(const std::string& code, const std::string& message);
 

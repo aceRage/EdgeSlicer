@@ -8,21 +8,30 @@
 // filament preset. Nothing is saved as a preset. They have no route to the app's configuration (Preferences), the
 // command line or the endpoint, and McpSettingRules.hpp lists the preset keys settings_set refuses.
 //
+// Edge, settings reach (2026-12-12): settings_get / settings_set also reach an object's, a part's and a height range's
+// own settings (upstream's `target`), as the object list's settings rows do.
+//
 // Not ported: preset_save / rename / delete / install, the filament slot commands, the Preferences commands
-// (preferences_get / preferences_set), object and plate settings.
+// (preferences_get / preferences_set), plate settings.
 
 #include "libslic3r/AsciiCtype.hpp"
+#include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpSettingRules.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
+#include "slic3r/GUI/Selection.hpp"
 #include "slic3r/GUI/Tab.hpp"
 
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -31,7 +40,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <set>
 #include <exception>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -129,7 +141,267 @@ std::string setting_text(const std::string& key, const json& value)
     fail("invalid_value", key + ": give the value as text, a number, a boolean or a list of those");
 }
 
+// ---- object, part and height range targets (Edge, settings reach 2026-12-12) --------------------
+
+// What a target argument names, read off the call before the UI thread sees it.
+struct TargetArgs
+{
+    OverrideTarget target = OverrideTarget::Global;
+    bool           has_object = false, has_part = false, has_range = false;
+    int            object = -1, part = -1;
+    double         min_z = 0, max_z = 0;
+};
+
+TargetArgs target_args(const json& args)
+{
+    TargetArgs out;
+    const std::string word = arg_string(args, "target", "global");
+    if (!parse_override_target(word, out.target))
+        fail("invalid_argument", "target is global, object, part or height_range");
+    out.has_object = args.is_object() && args.contains("object");
+    out.has_part   = args.is_object() && args.contains("part");
+    out.has_range  = args.is_object() && (args.contains("min_z") || args.contains("max_z"));
+    out.object     = arg_int(args, "object", -1);
+    out.part       = arg_int(args, "part", -1);
+    out.min_z      = arg_double(args, "min_z", 0);
+    out.max_z      = arg_double(args, "max_z", 0);
+    if (out.target == OverrideTarget::Global && (out.has_object || out.has_part || out.has_range))
+        fail("invalid_argument", "object, part, min_z and max_z go with target object, part or height_range");
+    if (out.target != OverrideTarget::Global && arg_string(args, "scope", "process") != "process")
+        fail("invalid_argument", "An object, part or height range holds process settings only: leave scope out");
+    if (out.target == OverrideTarget::Part && !out.has_part)
+        fail("invalid_argument", "target part needs part, the part's index in the object (settings_get target object lists them)");
+    if (out.target != OverrideTarget::Part && out.has_part)
+        fail("invalid_argument", "part goes with target part");
+    if (out.target == OverrideTarget::HeightRange && !(args.contains("min_z") && args.contains("max_z")))
+        fail("invalid_argument", "target height_range needs min_z and max_z, the range's bottom and top (settings_get target object lists them)");
+    if (out.target != OverrideTarget::HeightRange && out.has_range)
+        fail("invalid_argument", "min_z and max_z go with target height_range");
+    return out;
+}
+
+// The settings an object, a part or a height range carries itself. UI thread.
+struct Holder
+{
+    int          object_index = -1;
+    ModelObject* object       = nullptr;
+    int          part         = -1;
+    ModelVolume* volume       = nullptr;
+    bool         is_range     = false;
+    t_layer_height_range range{0, 0};
+    ModelConfig* config = nullptr;
+};
+
+json ranges_json(const ModelObject& object)
+{
+    json out = json::array();
+    for (const auto& [range, config] : object.layer_config_ranges)
+        out.push_back({{"min_z", range.first}, {"max_z", range.second}, {"overrides", config.keys()}});
+    return out;
+}
+
+Holder find_holder(Plater& plater, const TargetArgs& t)
+{
+    if (plater.printer_technology() != ptFFF)
+        fail("unsupported", "Object settings are reached for FFF printers only");
+    Model& model = plater.model();
+    Holder h;
+    h.object_index = t.object;
+    if (!t.has_object) {
+        // The object selected in Prepare, as upstream's commands take it.
+        std::set<int> selected;
+        if (GLCanvas3D* canvas = plater.canvas3D())
+            for (const auto& entry : canvas->get_selection().get_content())
+                selected.insert(entry.first);
+        if (selected.size() != 1)
+            fail("no_target", "Give object, its index in object_list: " + std::string(selected.empty() ? "nothing is selected" : "several objects are selected"));
+        h.object_index = *selected.begin();
+    }
+    if (h.object_index < 0 || h.object_index >= int(model.objects.size()))
+        fail("no_such_object", "No object " + std::to_string(h.object_index) + ": the project has " + std::to_string(model.objects.size()));
+    h.object = model.objects[size_t(h.object_index)];
+    h.config = &h.object->config;
+    if (t.target == OverrideTarget::Part) {
+        if (t.part < 0 || t.part >= int(h.object->volumes.size()))
+            fail("no_such_part", "No part " + std::to_string(t.part) + ": object " + std::to_string(h.object_index) + " has " +
+                                     std::to_string(h.object->volumes.size()));
+        h.part   = t.part;
+        h.volume = h.object->volumes[size_t(t.part)];
+        h.config = &h.volume->config;
+    } else if (t.target == OverrideTarget::HeightRange) {
+        constexpr double eps = 1e-4;
+        for (auto& [range, config] : h.object->layer_config_ranges)
+            if (std::abs(range.first - t.min_z) < eps && std::abs(range.second - t.max_z) < eps) {
+                h.is_range = true;
+                h.range    = range;
+                h.config   = &config;
+            }
+        if (!h.is_range)
+            throw ToolFailure("Object " + std::to_string(h.object_index) + " has no height range from " + std::to_string(t.min_z) + " to " +
+                                  std::to_string(t.max_z) + " mm",
+                              {{"code", "no_such_range"}, {"height_ranges", ranges_json(*h.object)}});
+    }
+    return h;
+}
+
+json holder_json(const Holder& h, OverrideTarget target)
+{
+    json out{{"target", override_target_name(target)}, {"object", h.object_index}, {"name", h.object->name}};
+    if (h.volume != nullptr) {
+        out["part"]      = h.part;
+        out["part_name"] = h.volume->name;
+    }
+    if (h.is_range) {
+        out["min_z"] = h.range.first;
+        out["max_z"] = h.range.second;
+    }
+    return out;
+}
+
+const char* volume_kind(const ModelVolume& volume)
+{
+    if (volume.is_model_part())
+        return "part";
+    if (volume.is_modifier())
+        return "modifier";
+    if (volume.is_negative_volume())
+        return "negative_volume";
+    if (volume.is_support_enforcer())
+        return "support_enforcer";
+    if (volume.is_support_blocker())
+        return "support_blocker";
+    return "other";
+}
+
+// What the target prints with for `key`: its own value, else the object's (for a part or range), else the process
+// preset's as edited. Null when none has the key (extruder with no override: the default filament).
+json effective_value(const Holder& h, const std::string& key)
+{
+    if (h.config->has(key))
+        return h.config->opt_serialize(key);
+    if (h.config != &h.object->config && h.object->config.has(key))
+        return h.object->config.opt_serialize(key);
+    const DynamicPrintConfig& process = ui_bundle().prints.get_edited_preset().config;
+    if (process.has(key))
+        return process.opt_serialize(key);
+    return nullptr;
+}
+
+json target_settings_get(const TargetArgs& t, const std::vector<std::string>& keys, bool given)
+{
+    Plater&  plater = ui_plater();
+    Holder   h      = find_holder(plater, t);
+    json     out    = holder_json(h, t.target);
+    json     values = json::object(), effective = json::object(), unknown = json::array(), refused = json::array();
+    const std::vector<std::string> own = h.config->keys();
+    for (const std::string& key : given ? keys : own) {
+        if (refused_read(key)) {
+            refused.push_back(key);
+            continue;
+        }
+        if (given && !override_target_takes(t.target, key)) {
+            unknown.push_back(key);
+            continue;
+        }
+        values[key]    = h.config->has(key) ? json(h.config->opt_serialize(key)) : json(nullptr);
+        effective[key] = effective_value(h, key);
+    }
+    out["values"]    = std::move(values);
+    out["effective"] = std::move(effective);
+    out["overrides"] = own;
+    if (!unknown.empty()) {
+        out["unknown"] = std::move(unknown);
+        out["note"]    = std::string("unknown: keys a ") + override_target_name(t.target) + " does not take";
+    }
+    if (!refused.empty())
+        out["refused"] = std::move(refused);
+    if (t.target == OverrideTarget::Object && !given) {
+        json parts = json::array();
+        for (size_t i = 0; i < h.object->volumes.size(); ++i) {
+            const ModelVolume* volume = h.object->volumes[i];
+            parts.push_back({{"part", i}, {"name", volume->name}, {"kind", volume_kind(*volume)}, {"overrides", volume->config.keys()}});
+        }
+        out["parts"]         = std::move(parts);
+        out["height_ranges"] = ranges_json(*h.object);
+    }
+    return out;
+}
+
+// settings_set on an object, part or height range: everything is checked, then applied as one undo step, and the
+// object list, the Process panel and the print learn of it as after an edit in the object's settings.
+json target_settings_set(const TargetArgs& t, const std::vector<std::pair<std::string, std::optional<std::string>>>& pairs)
+{
+    Plater& plater = ui_plater();
+    if (plater.is_background_process_slicing())
+        fail("slicing", "A slice is running: wait for it (app_wait) first");
+    Holder             h = find_holder(plater, t);
+    DynamicPrintConfig parsed;
+    const int          filaments = int(ui_bundle().filament_presets.size());
+    for (const auto& [key, text] : pairs) {
+        if (!override_target_takes(t.target, key))
+            throw ToolFailure(key + " is not a setting a " + std::string(override_target_name(t.target)) + " takes",
+                              {{"code", "unknown_key"}, {"key", key}, {"target", override_target_name(t.target)}});
+        if (!text) {
+            if (override_key_required(t.target, key))
+                throw ToolFailure("A height range always keeps its layer_height", {{"code", "refused_key"}, {"key", key}, {"class", "required"}});
+            continue;
+        }
+        try {
+            parsed.set_deserialize_strict(key, *text);
+        } catch (const std::exception& e) {
+            throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
+        }
+        if (key == "extruder") {
+            const int slot = parsed.opt_int("extruder");
+            if (slot < 0 || slot > filaments)
+                throw ToolFailure("extruder is a filament from 1 to " + std::to_string(filaments) + ", or 0 for the default",
+                                  {{"code", "invalid_value"}, {"key", key}});
+        }
+    }
+    plater.take_snapshot(pairs.size() == 1 ? "Change Option " + pairs.front().first : std::string("Change Options"));
+    json removed = json::array();
+    for (const auto& [key, text] : pairs) {
+        if (!text) {
+            if (h.config->erase(key))
+                removed.push_back(key);
+        } else {
+            h.config->set_key_value(key, parsed.option(key)->clone());
+        }
+    }
+    ObjectList* list = wxGetApp().obj_list();
+    if (list != nullptr)
+        list->object_config_options_changed({h.object, h.volume});
+    if (ParamsPanel* panel = wxGetApp().params_panel())
+        panel->notify_object_config_changed();
+    plater.changed_object(h.object_index);
+    // The object's tab shows the new values when it is on screen.
+    if (list != nullptr)
+        list->part_selection_changed();
+
+    json out = holder_json(h, t.target), values = json::object();
+    for (const auto& [key, text] : pairs)
+        values[key] = h.config->has(key) ? json(h.config->opt_serialize(key)) : json(nullptr);
+    out["values"]    = std::move(values);
+    out["overrides"] = h.config->keys();
+    if (!removed.empty())
+        out["removed"] = std::move(removed);
+    return out;
+}
+
 } // namespace
+
+json preset_selection_json()
+{
+    PresetBundle& bundle = ui_bundle();
+    json          out    = selection_json(bundle);
+    json          external = json::array();
+    const std::pair<const char*, PresetCollection*> kinds[] = {{"printer", &bundle.printers}, {"process", &bundle.prints}, {"filament", &bundle.filaments}};
+    for (const auto& [type, presets] : kinds)
+        if (presets->get_selected_preset().is_external)
+            external.push_back(type);
+    out["external"] = std::move(external);
+    return out;
+}
 
 void register_preset_tools(CommandCatalog& catalog)
 {
@@ -288,6 +560,19 @@ void register_preset_tools(CommandCatalog& catalog)
         });
     catalog.add(select);
 
+    // Edge, settings reach (2026-12-12): upstream's target, object, part, min_z and max_z arguments.
+    const json target_prop = enum_prop({"global", "object", "part", "height_range"},
+                                       "Where they apply: global (default), the selected preset of `scope`; object, part or height_range, the "
+                                       "settings an object, one of its parts or modifiers, or one of its height ranges carries itself (process "
+                                       "settings, and extruder: its filament).");
+    const json object_prop = {{"type", "integer"},
+                              {"minimum", 0},
+                              {"description", "Object index from object_list, for target object, part and height_range; default the one "
+                                              "object selected in Prepare."}};
+    const json part_prop   = {{"type", "integer"}, {"minimum", 0}, {"description", "Target part: the part's index in the object (settings_get target object lists them)."}};
+    const json min_z_prop  = {{"type", "number"}, {"minimum", 0}, {"description", "Target height_range: the range's bottom, mm."}};
+    const json max_z_prop  = {{"type", "number"}, {"minimum", 0}, {"description", "Target height_range: the range's top, mm."}};
+
     NativeCommand get = inspect_tool(
         "settings_get", L("Read settings"),
         "Read settings of the selected printer, process (default) or filament preset as the app holds them now, "
@@ -296,16 +581,30 @@ void register_preset_tools(CommandCatalog& catalog)
         "text in the form a preset file has them (a per-filament or per-extruder setting is a comma-separated list). "
         "`modified` lists the keys with unsaved edits. A filament's settings are those of the preset the Filament "
         "tab shows (`preset`). The keys that hold a printer's credentials, its certificate file or its serial number are not read, nor an "
-        "address that carries a user name or password: the reply lists them under `refused`.",
+        "address that carries a user name or password: the reply lists them under `refused`.\n"
+        "With `target` object, part or height_range it reads what that object, part or height range carries itself: "
+        "`values` (its own value, null where it has none), `effective` (what it prints with: its own, else the object's, "
+        "else the process preset's) and `overrides` (every key it sets). Without `keys`, `values` holds its overrides, and "
+        "an object's reply lists its `parts` (index, name, kind, overrides) and `height_ranges` (min_z, max_z, "
+        "overrides). A key the target does not take goes to `unknown`. The prime tower's place on a plate "
+        "(wipe_tower_x / wipe_tower_y) is read with project_get_settings.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
-                       {"keys", {{"type", "array"}, {"items", {{"type", "string"}}}, {"maxItems", 200}, {"description", "Setting names; default: the modified ones."}}}}),
+                       {"keys", {{"type", "array"}, {"items", {{"type", "string"}}}, {"maxItems", 200}, {"description", "Setting names; default: the modified ones."}}},
+                       {"target", target_prop},
+                       {"object", object_prop},
+                       {"part", part_prop},
+                       {"min_z", min_z_prop},
+                       {"max_z", max_z_prop}}),
         [](const json& args, ToolContext& ctx) {
             const std::string        scope = arg_string(args, "scope", "process");
+            const TargetArgs         t     = target_args(args);
             std::vector<std::string> keys;
             const bool               given = args.is_object() && args.contains("keys");
             if (given)
                 for (const json& key : args["keys"])
                     keys.push_back(key.is_string() ? key.get<std::string>() : std::string());
+            if (t.target != OverrideTarget::Global)
+                return ToolResult::ok(ctx.run_ui([t, keys, given] { return target_settings_get(t, keys, given); }));
             return ToolResult::ok(ctx.run_ui([scope, keys, given] {
                 PresetBundle&            bundle   = ui_bundle();
                 PresetCollection&        presets  = preset_collection(bundle, preset_type(scope));
@@ -352,23 +651,46 @@ void register_preset_tools(CommandCatalog& catalog)
         "runs a program (post_process*, plugin keys) and files the app opens by itself (bed_custom_model, "
         "bed_custom_texture). The app's own preferences are not settings of a preset and cannot be reached. If a "
         "value makes the app ask something (a setting that conflicts with another), the reply is blocked_by_dialog: "
-        "answer with dialog_answer, then app_wait the job. A slice made earlier is no longer current afterwards.",
+        "answer with dialog_answer, then app_wait the job. A slice made earlier is no longer current afterwards.\n"
+        "With `target` object, part or height_range it sets what that object, part or height range carries itself, as "
+        "its settings in Prepare's object list do: the keys it takes (process settings: an object's object and region "
+        "settings, a part's region and part support settings, a height range's layer_height and region settings; and "
+        "extruder, its filament from 1, 0 for the default). null removes an override (a height range keeps its "
+        "layer_height). One undo step; the object list shows the object's settings row. Refused with unknown_key: a key "
+        "the target does not take. The prime tower's place on a plate (wipe_tower_x / wipe_tower_y) is set with "
+        "project_set_settings, and refused here with code project_key.",
         object_schema({{"scope", enum_prop({"printer", "process", "filament"}, "Which preset; default process.")},
-                       {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 100}, {"description", "Setting name to value."}}}},
+                       {"values", {{"type", "object"}, {"minProperties", 1}, {"maxProperties", 100}, {"description", "Setting name to value; null removes an object's override."}}},
+                       {"target", target_prop},
+                       {"object", object_prop},
+                       {"part", part_prop},
+                       {"min_z", min_z_prop},
+                       {"max_z", max_z_prop}},
                       {"values"}),
         [](const json& args, ToolContext& ctx) {
             const std::string scope  = arg_string(args, "scope", "process");
+            const TargetArgs  t      = target_args(args);
             const json        values = args.at("values");
             if (!values.is_object() || values.empty())
                 fail("invalid_argument", "values maps setting names to values");
-            std::vector<std::pair<std::string, std::string>> pairs;
+            std::vector<std::pair<std::string, std::optional<std::string>>> pairs;
             for (auto it = values.begin(); it != values.end(); ++it) {
                 const std::string cls = refused_write_class(it.key());
                 if (!cls.empty())
                     throw ToolFailure("settings_set does not change " + it.key() + ": " + refused_class_reason(cls),
                                       {{"code", "refused_key"}, {"key", it.key()}, {"class", cls}});
-                pairs.emplace_back(it.key(), setting_text(it.key(), it.value()));
+                if (is_plate_position_key(it.key()))
+                    throw ToolFailure(it.key() + " is a plate's prime tower position: use project_set_settings {plate, values}",
+                                      {{"code", "project_key"}, {"key", it.key()}});
+                if (it.value().is_null()) {
+                    if (t.target == OverrideTarget::Global)
+                        fail("invalid_value", it.key() + ": null removes an object's override; a preset's setting takes a value");
+                    pairs.emplace_back(it.key(), std::nullopt);
+                } else
+                    pairs.emplace_back(it.key(), setting_text(it.key(), it.value()));
             }
+            if (t.target != OverrideTarget::Global)
+                return ToolResult::ok(ctx.run_ui([t, pairs] { return target_settings_set(t, pairs); }));
             return ToolResult::ok(ctx.run_ui([scope, pairs] {
                 const Preset::Type kind    = preset_type(scope);
                 Plater&            plater  = ui_plater();
@@ -382,7 +704,7 @@ void register_preset_tools(CommandCatalog& catalog)
                     if (!print_config_def.has(key) || !edited.config.has(key))
                         throw ToolFailure(key + " is not a setting of the " + scope + " preset", {{"code", "unknown_key"}, {"key", key}});
                     try {
-                        config.set_deserialize_strict(key, text);
+                        config.set_deserialize_strict(key, *text);
                     } catch (const std::exception& e) {
                         throw ToolFailure("Bad value for " + key + ": " + e.what(), {{"code", "invalid_value"}, {"key", key}});
                     }

@@ -6,11 +6,13 @@
 // include_image, widget and locator targets, and the recording tools. The capture is WindowCapture.hpp's, not
 // upstream's ScreenCapture.
 // view_set, for the Prepare and Preview tabs only. Upstream's takes every tab, the camera, the view mode and
-// the layer range. Showing the Preview of a plate that is not sliced would start a slice (the tab does that), so it
-// is refused: plate_slice is the one command that slices.
+// the layer range; this one (Edge, settings reach 2026-12-12) the tab, the camera's view presets, framing and zoom,
+// and the Preview's shown layers. Showing the Preview of a plate that is not sliced would start a slice (the tab does
+// that), so it is refused: plate_slice is the one command that slices.
 
 #include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
 #include "slic3r/GUI/Mcp/McpImage.hpp"
+#include "slic3r/GUI/Mcp/McpReach.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/UiInspector.hpp"
@@ -21,6 +23,7 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/Camera.hpp"
+#include "slic3r/GUI/IMSlider.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -31,12 +34,40 @@
 #include <wx/dialog.h>
 #include <wx/toplevel.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
 using nlohmann::json;
+
+json view_state()
+{
+    json       out;
+    Plater*    plater = wxGetApp().plater();
+    MainFrame* frame  = wxGetApp().mainframe;
+    if (plater == nullptr || frame == nullptr || frame->m_tabpanel == nullptr)
+        return out;
+    const int  on_screen = frame->m_tabpanel->GetSelection();
+    const bool preview   = on_screen == MainFrame::tpPreview;
+    out["tab"]           = preview ? "preview" : on_screen == MainFrame::tp3DEditor ? "prepare" : "other";
+    const Camera& camera  = plater->get_camera();
+    const Vec3d   forward = camera.get_dir_forward();
+    out["camera"]         = {{"type", camera.get_type_as_string()}, {"zoom", camera.get_zoom()}, {"forward", {forward.x(), forward.y(), forward.z()}}};
+    if (GLCanvas3D* canvas = preview ? plater->get_preview_canvas3D() : nullptr) {
+        IMSlider* slider = canvas->get_gcode_viewer().get_layers_slider();
+        if (slider != nullptr && !slider->GetSliderValues().empty()) {
+            const std::vector<double>& zs   = slider->GetSliderValues();
+            const int                  last = int(zs.size()) - 1;
+            const int                  lo   = std::clamp(slider->GetLowerValue(), 0, last);
+            const int                  hi   = std::clamp(slider->GetHigherValue(), 0, last);
+            out["layers"] = {lo + 1, hi + 1, int(zs.size())};
+            out["z"]      = {zs[size_t(lo)], zs[size_t(hi)]};
+        }
+    }
+    return out;
+}
 
 void register_view_tools(CommandCatalog& catalog)
 {
@@ -144,69 +175,166 @@ void register_view_tools(CommandCatalog& catalog)
     catalog.add(shot);
 
     NativeCommand view = change_tool(
-        "view_set", L("Show a tab"), "The view",
-        "Show the Prepare tab (the 3D editor) or the Preview tab (the sliced plate's toolpaths), as a click on the tab "
-        "does. `tab: \"preview\"` is refused with code not_sliced while the current plate has no slice result, because "
-        "the tab would start a slice by itself: call plate_slice first. The tab's 3D view draws a moment later: "
-        "`app_wait {for:\"idle\"}`, then `window_screenshot {target:\"canvas\"}` pictures it. On Prepare, `gizmo` "
-        "opens the Move, Rotate or Scale tool on the selection (`none` closes the open tool), and `zoom` frames the "
-        "selection and then zooms by that factor (2 = twice as close), as the wheel does; select with object_select first.",
-        object_schema({{"tab", enum_prop({"prepare", "preview"}, "The tab to show.")},
+        "view_set", L("Set up the view"), "The view",
+        "Set up what the main window shows; only the fields given change. `tab` shows the Prepare tab (the 3D editor) or "
+        "the Preview tab (the sliced plate's toolpaths), as a click on the tab does. Showing the Preview is refused with "
+        "code not_sliced while the current plate has no slice result, because the tab would start a slice by itself: "
+        "call plate_slice first. Without `tab`, the tab on screen (Prepare or Preview) is the one set up, and a layer "
+        "field shows the Preview.\n"
+        "- Camera, on the tab shown: `camera` turns it to a view preset as the View menu does (iso, top, bottom, front, "
+        "rear, left, right); `fit` then frames the selection (Prepare only), the current plate, the bed or all objects; "
+        "`zoom` then zooms by that factor (2 = twice as close), as the wheel does. On Prepare, `zoom` with neither "
+        "camera nor fit frames the selection first (select with object_select).\n"
+        "- Preview layers, as the layer slider shows them, 1-based: `layer` (up to this layer, keeping the bottom), "
+        "`layer_range` [first, last] ([n, n] shows one layer), `layer_z` (up to the first layer whose top reaches this "
+        "height, mm) or `layer_z_range` [low, high] in mm; one of them. Refused with out_of_range past the print.\n"
+        "- On Prepare, `gizmo` opens the Move, Rotate or Scale tool on the selection (`none` closes the open tool).\n"
+        "The reply reads the view back as app_state's `view` gives it: tab, camera (type, zoom) and on the Preview "
+        "layers [first, last, count] with z [bottom, top] in mm. The 3D view draws a moment later: "
+        "`app_wait {for:\"idle\"}`, then `window_screenshot {target:\"canvas\"}` pictures it.",
+        object_schema({{"tab", enum_prop({"prepare", "preview"}, "The tab to show; default the one on screen.")},
+                       {"camera", enum_prop({"iso", "top", "bottom", "front", "rear", "left", "right"}, "View preset.")},
+                       {"fit", enum_prop({"selection", "plate", "bed", "objects"}, "Frame this, after camera.")},
+                       {"zoom", prop("number", "Zoom by this factor (0.05 to 50), after camera and fit.")},
                        {"gizmo", enum_prop({"none", "move", "rotate", "scale"}, "Prepare only: the tool to open on the selection.")},
-                       {"zoom", prop("number", "Prepare only: frame the selection, then zoom by this factor (0.05 to 50).")}},
-                      {"tab"}),
+                       {"layer", {{"type", "integer"}, {"minimum", 1}, {"description", "Preview: show layers up to this one (1-based)."}}},
+                       {"layer_range", {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 1}}}, {"minItems", 2}, {"maxItems", 2},
+                                        {"description", "Preview: [first, last] layers, 1-based."}}},
+                       {"layer_z", {{"type", "number"}, {"minimum", 0}, {"description", "Preview: show layers up to the first whose top reaches this height (mm)."}}},
+                       {"layer_z_range", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", 0}}}, {"minItems", 2}, {"maxItems", 2},
+                                          {"description", "Preview: [low, high] heights in mm."}}}}),
         [](const json& args, ToolContext& ctx) {
-            const std::string tab   = arg_string(args, "tab");
-            const std::string gizmo = arg_string(args, "gizmo");
-            const double      zoom  = arg_double(args, "zoom", 0.0);
-            if (args.contains("zoom") && !(zoom >= 0.05 && zoom <= 50.0))
+            const std::string tab    = arg_string(args, "tab");
+            const std::string gizmo  = arg_string(args, "gizmo");
+            const std::string camera = arg_string(args, "camera");
+            const std::string fit    = arg_string(args, "fit");
+            const bool        zoomed = args.is_object() && args.contains("zoom");
+            const double      zoom   = arg_double(args, "zoom", 0.0);
+            const bool        layers = has_layer_request(args);
+            if (zoomed && !(zoom >= 0.05 && zoom <= 50.0))
                 fail("invalid_argument", "zoom must be between 0.05 and 50");
-            if (tab != "prepare" && (!gizmo.empty() || args.contains("zoom")))
-                fail("invalid_argument", "gizmo and zoom apply to the Prepare tab only");
-            return ToolResult::ok(ctx.run_ui([tab, gizmo, zoom] {
+            if (tab.empty() && gizmo.empty() && camera.empty() && fit.empty() && !zoomed && !layers)
+                fail("invalid_argument", "Give tab, or a camera, layer or gizmo field");
+            if (!gizmo.empty() && tab == "preview")
+                fail("invalid_argument", "gizmo applies to the Prepare tab only");
+            if (layers && tab == "prepare")
+                fail("invalid_argument", "The layer fields apply to the Preview tab");
+            if (fit == "selection" && tab == "preview")
+                fail("invalid_argument", "fit selection applies to the Prepare tab");
+            if (layers) {
+                // Checked before anything changes; the layers themselves are known once the Preview shows them.
+                const LayerPick shape = resolve_layer_request(args, {1.0}, {0, 0});
+                if (!shape.ok && shape.code == "invalid_argument")
+                    fail(shape.code, shape.message);
+            }
+            json reply = ctx.run_ui([tab, gizmo, camera, fit, zoomed, zoom, layers] {
                 Plater&    plater = ui_plater();
                 MainFrame* frame  = wxGetApp().mainframe;
-                if (frame == nullptr)
+                if (frame == nullptr || frame->m_tabpanel == nullptr)
                     fail("not_ready", "The main window is not up yet");
-                if (tab == "preview") {
+                const int on_screen = frame->m_tabpanel->GetSelection();
+                std::string shown   = tab;
+                if (shown.empty())
+                    shown = layers || on_screen == MainFrame::tpPreview ? "preview" : on_screen == MainFrame::tp3DEditor ? "prepare" : "";
+                if (shown.empty()) {
+                    if (!gizmo.empty())
+                        shown = "prepare";
+                    else
+                        fail("not_shown", "Neither Prepare nor Preview is shown: give tab");
+                }
+                if (shown == "preview") {
+                    if (!gizmo.empty())
+                        fail("invalid_argument", "gizmo applies to the Prepare tab only");
+                    if (fit == "selection")
+                        fail("invalid_argument", "fit selection applies to the Prepare tab");
                     PartPlate* plate = plater.get_partplate_list().get_curr_plate();
-                    if (plate == nullptr || !plate->is_slice_result_valid())
+                    if (on_screen != MainFrame::tpPreview && (plate == nullptr || !plate->is_slice_result_valid()))
                         fail("not_sliced", "The current plate is not sliced, and the Preview tab would slice it: call plate_slice first");
-                    frame->select_tab(MainFrame::tpPreview);
-                } else {
+                    if (on_screen != MainFrame::tpPreview)
+                        frame->select_tab(MainFrame::tpPreview);
+                } else if (on_screen != MainFrame::tp3DEditor) {
                     frame->select_tab(MainFrame::tp3DEditor);
                 }
-                json reply{{"tab", tab}};
-                // Edge: a picture of the Move / Rotate / Scale tool up close (gui-self-check); no mouse needed.
-                if (GLCanvas3D* canvas = plater.get_view3D_canvas3D(); canvas != nullptr && (!gizmo.empty() || zoom > 0.0)) {
-                    if (zoom > 0.0) {
+                GLCanvas3D* canvas = shown == "preview" ? plater.get_preview_canvas3D() : plater.get_view3D_canvas3D();
+                json        out{{"tab", shown}};
+                if (canvas == nullptr)
+                    return out;
+                Camera& cam = plater.get_camera();
+                if (!camera.empty()) {
+                    canvas->select_view(camera);
+                    out["camera_view"] = camera;
+                }
+                if (!fit.empty()) {
+                    if (fit == "selection") {
                         if (canvas->get_selection().is_empty())
-                            fail("invalid_argument", "zoom frames the selection, and nothing is selected");
+                            fail("invalid_argument", "fit selection frames the selection, and nothing is selected");
                         canvas->zoom_to_selection();
-                        Camera& camera = plater.get_camera();
-                        camera.set_zoom(camera.get_zoom() * zoom);
-                        reply["zoom"] = camera.get_zoom();
+                    } else if (fit == "plate")
+                        canvas->zoom_to_plate();
+                    else if (fit == "bed")
+                        canvas->zoom_to_bed();
+                    else if (shown == "preview")
+                        canvas->zoom_to_gcode();
+                    else
+                        canvas->zoom_to_volumes();
+                    out["fit"] = fit;
+                }
+                if (zoomed) {
+                    // As before camera and fit existed: on Prepare, zoom alone frames the selection first.
+                    if (shown == "prepare" && camera.empty() && fit.empty()) {
+                        if (canvas->get_selection().is_empty())
+                            fail("invalid_argument", "zoom frames the selection, and nothing is selected; give fit or camera to zoom the view as it is");
+                        canvas->zoom_to_selection();
                     }
-                    if (!gizmo.empty()) {
-                        GLGizmosManager& gizmos = canvas->get_gizmos_manager();
-                        const GLGizmosManager::EType type = gizmo == "move"   ? GLGizmosManager::Move :
-                                                            gizmo == "rotate" ? GLGizmosManager::Rotate :
-                                                            gizmo == "scale"  ? GLGizmosManager::Scale :
-                                                                                GLGizmosManager::Undefined;
-                        // open_gizmo() closes a tool that is already open; leave it open instead.
-                        if (gizmos.get_current_type() != type) {
-                            if (type == GLGizmosManager::Undefined)
-                                gizmos.reset_all_states();
-                            else if (!gizmos.open_gizmo(type))
-                                fail("invalid_argument", "The " + gizmo + " tool cannot open on this selection");
-                        }
-                        reply["gizmo"] = gizmo;
+                    cam.set_zoom(cam.get_zoom() * zoom);
+                }
+                // Edge: a picture of the Move / Rotate / Scale tool up close (gui-self-check); no mouse needed.
+                if (!gizmo.empty()) {
+                    GLGizmosManager& gizmos = canvas->get_gizmos_manager();
+                    const GLGizmosManager::EType type = gizmo == "move"   ? GLGizmosManager::Move :
+                                                        gizmo == "rotate" ? GLGizmosManager::Rotate :
+                                                        gizmo == "scale"  ? GLGizmosManager::Scale :
+                                                                            GLGizmosManager::Undefined;
+                    // open_gizmo() closes a tool that is already open; leave it open instead.
+                    if (gizmos.get_current_type() != type) {
+                        if (type == GLGizmosManager::Undefined)
+                            gizmos.reset_all_states();
+                        else if (!gizmos.open_gizmo(type))
+                            fail("invalid_argument", "The " + gizmo + " tool cannot open on this selection");
                     }
+                    out["gizmo"] = gizmo;
+                }
+                canvas->set_as_dirty();
+                canvas->request_extra_frame();
+                return out;
+            });
+            if (layers) {
+                // After the tab switch: the Preview fills its slider in events of its own.
+                ctx.run_ui([args] {
+                    GLCanvas3D* canvas = ui_plater().get_preview_canvas3D();
+                    IMSlider*   slider = canvas != nullptr ? canvas->get_gcode_viewer().get_layers_slider() : nullptr;
+                    if (slider == nullptr || slider->GetSliderValues().empty())
+                        fail("not_sliced", "The Preview shows no layers yet: app_wait {for:\"idle\"} and call again");
+                    const std::vector<double>& zs   = slider->GetSliderValues();
+                    const LayerPick            pick = resolve_layer_request(args, zs, {slider->GetLowerValue(), slider->GetHigherValue()});
+                    if (!pick.ok)
+                        fail(pick.code, pick.message);
+                    slider->SetSelectionSpan(pick.span.first, pick.span.last);
+                    // What the next frame would do with the dirty slider, done now so a picture taken next shows it.
+                    canvas->set_volumes_z_range({slider->GetLowerValueD(), slider->GetHigherValueD()});
+                    GCodeViewer& viewer = canvas->get_gcode_viewer();
+                    if (viewer.has_data())
+                        viewer.set_layers_z_range({static_cast<unsigned int>(slider->GetLowerValue()), static_cast<unsigned int>(slider->GetHigherValue())});
                     canvas->set_as_dirty();
                     canvas->request_extra_frame();
-                }
-                return reply;
-            }));
+                    return json();
+                });
+            }
+            json state = ctx.run_ui([] { return view_state(); });
+            for (auto it = state.begin(); it != state.end(); ++it)
+                if (!reply.contains(it.key()))
+                    reply[it.key()] = it.value();
+            return ToolResult::ok(std::move(reply));
         });
     catalog.add(view);
 }

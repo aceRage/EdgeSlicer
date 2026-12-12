@@ -633,6 +633,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PlateTools.cpp
     GUI/Mcp/Tools/PresetTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
+    GUI/Mcp/Tools/ReachTools.cpp
     GUI/Mcp/Tools/ViewTools.cpp
     GUI/Mcp/UiInspector.cpp
     GUI/Mcp/UiInspector.hpp
@@ -1495,6 +1496,7 @@ slic3r_unity_build(libslic3r_gui SKIP
     GUI/Mcp/Tools/PlateTools.cpp                  # short file-local names (plate_json, filament_density, pause)
     GUI/Mcp/Tools/PresetTools.cpp                 # short file-local names (preset_type, selection_json, unsaved_edits)
     GUI/Mcp/Tools/ProjectTools.cpp                # includes windows.h for GetDriveTypeW; short file-local names
+    GUI/Mcp/Tools/ReachTools.cpp                  # short file-local names (tab_name, page_json, plate_index)
     GUI/AMSDryCtrlDialog.cpp                      # file-scope using namespace AmsDrying leaks into neighbours
     GUI/AuxiliaryDataViewModel.cpp                # s_default_folders / count clash
     GUI/BindDialog.cpp                            # uses ::CheckBox, a neighbour's Field.hpp brings GUI::CheckBox

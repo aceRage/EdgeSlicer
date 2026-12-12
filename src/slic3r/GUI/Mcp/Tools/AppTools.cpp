@@ -114,6 +114,7 @@ json app_state(AutomationRuntime& runtime)
     state["plates"]       = {{"count", plates.get_plate_count()}, {"current", plates.get_curr_plate_index()}};
     state["objects"]      = plater->model().objects.size();
     state["slicing"]      = plater->is_background_process_slicing();
+    state["view"]         = view_state();
     return state;
 }
 
@@ -186,8 +187,9 @@ void register_app_tools(CommandCatalog& catalog)
         "`agent_test_mode` (on, and `refused`: how many operations it has refused since start: sends, printer control, "
         "requests to other hosts, discovery, program launches), `network_plugin` (loaded: never in agent test mode) and "
         "`config_folder` (presets, app configuration and logs). The project: current tab (index and title), name, path "
-        "and unsaved changes, selected printer/process/filament presets, plates (count, current), object count and "
-        "whether it is slicing. What is going on: open modal dialogs, outermost first, each with its id, title, class "
+        "and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, "
+        "whether it is slicing, and `view`: the tab, the camera (type, zoom, forward direction) and on the Preview the "
+        "shown layers [first, last, count] with z [bottom, top] in mm. What is going on: open modal dialogs, outermost first, each with its id, title, class "
         "and whether it is shown; and running jobs.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
