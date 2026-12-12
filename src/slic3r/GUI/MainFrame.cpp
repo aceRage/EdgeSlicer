@@ -3723,6 +3723,11 @@ void MainFrame::init_menubar_as_editor()
             [this](){return m_plater != nullptr && can_save_as(); }, this);
 #endif
 
+        // Saves a copy and keeps working in the open project (no shortcut: Ctrl+Shift+S is Save Project as).
+        append_menu_item(fileMenu, wxID_ANY, _L("Copy project to") + dots, _L("Save a copy of the project, and keep working in this one"),
+            [this](wxCommandEvent&) { if (m_plater) m_plater->copy_project(); }, "", nullptr,
+            [this](){return m_plater != nullptr && can_save_as(); }, this);
+
 
         fileMenu->AppendSeparator();
 
