@@ -2826,6 +2826,17 @@ static Polygons grown_by(Polygons polygons, double distance)
     return polygons;
 }
 
+static bool objects_layer_heights_differ(const Print &print);
+
+// Mixed layer heights with a prime tower: why the tower came out deeper than on a plate of one layer height.
+static std::string mixed_layering_tower_depth_hint(const Print &print)
+{
+    if (! objects_layer_heights_differ(print))
+        return {};
+    return std::string(L("The prime tower is deeper when the objects have different layer heights. Move it further from "
+                         "the edge of the bed, or give all objects the same layer height.")) + "\n";
+}
+
 // Orca #15146: a tower placed where the bed has no corner (delta, circular or custom beds) is reported
 // before slicing instead of only once the tower is generated (the exact check in _make_wipe_tower()).
 // Only the body is tested here: the brim estimate can overshoot the generated brim and must not
@@ -2849,7 +2860,7 @@ std::string Print::prime_tower_off_bed_error() const
     bed.translate(Point(scale_(plate_origin.x()), scale_(plate_origin.y())));
     if (diff(body, Polygons{bed}).empty())
         return {};
-    return L("Prime Tower") + L(" is partially outside the printable area, and it cannot be printed.\n");
+    return L("Prime Tower") + L(" is partially outside the printable area, and it cannot be printed.\n") + mixed_layering_tower_depth_hint(print);
 }
 
 // Dual-nozzle (H2D / H2C / X2D): every nozzle that prints on the prime tower must reach it. Which nozzles
@@ -3254,6 +3265,17 @@ static bool objects_layer_heights_differ(const Print &print)
     });
 }
 
+// Whether the printer holds nozzles of more than one size: its extruders' sizes
+// and every rack nozzle (the project's rack, the preset's, or the machine's default rack of the extruder's size).
+static bool printer_has_mixed_nozzle_sizes(const PrintConfig &config)
+{
+    std::vector<double> sizes = config.nozzle_diameter.values; // Print::apply already put nozzle_diameter_override over it
+    for (const std::vector<RackNozzle> &rack : extruder_rack_nozzles(config))
+        for (const RackNozzle &nozzle : rack)
+            sizes.emplace_back(nozzle.diameter);
+    return has_mixed_nozzle_diameters(sizes);
+}
+
 // Mixed layer heights with a prime tower, v1 (design D4-D9, D13): the plates that keep refusing a tower over objects of
 // different layer heights, each with its reason. Empty when such a plate may print one. Reads config and model state
 // only, never sliced layers, so validate() before slicing and ToolOrdering after it get the same answer.
@@ -3277,7 +3299,10 @@ static StringObjectException mixed_layering_tower_exclusion(const Print &print)
             return {L("The prime tower cannot yet print objects with different layer heights when an object has a variable "
                       "layer height or a height range modifier. Remove it, or give all objects the same layer height."),
                     object, "layer_height"};
-    if (has_mixed_nozzle_diameters(config.nozzle_diameter.values))
+    // Every nozzle the printer can print with, rack nozzles included (H3C: one nozzle_diameter entry and a rack of nine;
+    // H2C: a rack on one extruder), and the sizes the plate's filaments land on: the slab tower and AdaptiveLayerMerge
+    // take over on such plates (Print::uses_multiple_nozzle_diameters()).
+    if (printer_has_mixed_nozzle_sizes(config) || print.uses_multiple_nozzle_diameters())
         return {L("The prime tower cannot print objects with different layer heights on a printer with nozzles of different "
                   "sizes. Give all objects the same layer height."),
                 nullptr, "layer_height"};
@@ -3289,7 +3314,11 @@ static StringObjectException mixed_layering_tower_exclusion(const Print &print)
         return {L("The prime tower cannot yet print objects with different layer heights with a smooth timelapse. Use the "
                   "traditional timelapse, or give all objects the same layer height."),
                 nullptr, "timelapse_type"};
-    if (! used_mixed_filament_ids(print).empty())
+    if (config.wipe_tower_sparse_layers_combination.value)
+        return {L("The prime tower cannot yet print objects with different layer heights with \"Combine sparse layers\" on. "
+                  "Turn it off, or give all objects the same layer height."),
+                nullptr, "wipe_tower_sparse_layers_combination"};
+    if (config.dithering_local_z_mode.value || ! used_mixed_filament_ids(print).empty())
         return {L("The prime tower cannot yet print objects with different layer heights when the plate uses a mixed "
                   "filament (Local-Z or mixed color sublayers). Give all objects the same layer height."),
                 nullptr, "layer_height"};
@@ -9255,14 +9284,18 @@ const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const
 
     double max_height   = 0.;
     double layer_height = std::numeric_limits<double>::max();
+    std::vector<double> layer_heights;
     for (const PrintObject *object : m_objects) {
         max_height   = std::max(max_height, unscale_(double(object->size().z())));
         layer_height = std::min(layer_height, object->config().layer_height.value);
+        layer_heights.emplace_back(object->config().layer_height.value);
     }
     if (max_height < EPSILON)
         return m_wipe_tower_data;
 
-    const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), this->extruders(true), layer_height, max_height);
+    WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), this->extruders(true), layer_height, max_height);
+    // Mixed layer heights with a prime tower: a conservative box until PR 2 (the plater's estimate does the same).
+    scale_wipe_tower_footprint_for_layer_heights(footprint, distinct_layer_heights(layer_heights));
     WipeTowerData &data = const_cast<Print *>(this)->m_wipe_tower_data;
     data.depth      = float(footprint.depth);
     data.width      = float(footprint.width);
@@ -9440,6 +9473,14 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     if (plate_tower && ! this->wipe_tower_certain_before_slicing())
         if (StringObjectException error = this->validate_wipe_tower_layering(); ! error.string.empty())
             throw Slic3r::SlicingError(error.string, error.object ? error.object->id().id : 0);
+    // Mixed layer heights v1 (D9): a Local-Z sublayer plan is a slicing result the pre-slice exclusion cannot see.
+    if (plate_tower && data.tool_ordering.mixed_layering())
+        for (const PrintObject *object : m_objects)
+            if (! object->local_z_sublayer_plan().empty())
+                throw Slic3r::SlicingError(L("The prime tower cannot yet print objects with different layer heights when the "
+                                             "plate uses a mixed filament (Local-Z or mixed color sublayers). Give all "
+                                             "objects the same layer height."),
+                                           object->id().id);
 
     // Check whether there are any layers in m_tool_ordering, which are marked with has_wipe_tower,
     // they print neither object, nor support. These layers are above the raft and below the object, and they
@@ -9860,7 +9901,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
         coordf_t layer_height = tower_object->config().layer_height.value;
         // Mixed layer heights: the first object's layer height says nothing about the tower's last layer, which follows
         // the finest object's grid, and the last print layer may have joined the tower layer below it.
-        const bool mixed_layering   = plate_tower && this->wipe_tower_mixed_layering();
+        const bool mixed_layering   = plate_tower && data.tool_ordering.mixed_layering();
         const LayerTools &last_layer = data.tool_ordering.back();
         const coordf_t last_tower_z  = mixed_layering && last_layer.has_wipe_tower && last_layer.wipe_tower_print_z > EPSILON ?
                                            last_layer.wipe_tower_print_z : last_layer.print_z;
@@ -10114,7 +10155,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             // uses set_suppress_ramming instead.
             coordf_t     layer_height = last_active_wipe_tower_layer_height(data.tool_ordering);
             // Mixed layer heights: the fallback is the finest object's height, which the tower follows, not the first object's.
-            const bool mixed_layering = this->wipe_tower_mixed_layering();
+            const bool mixed_layering = data.tool_ordering.mixed_layering();
             if (layer_height <= EPSILON)
                 layer_height = mixed_layering ? this->wipe_tower_mixed_layering_height() : tower_object->config().layer_height.value;
             const coordf_t last_z = last_active_wipe_tower_layer_z(data.tool_ordering, mixed_layering);
@@ -10167,7 +10208,8 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
             BOOST_LOG_TRIVIAL(error) << boost::format("wipe tower footprint [%1%,%2%]-[%3%,%4%] leaves printable [%5%,%6%]-[%7%,%8%]") %
                 unscaled(fp.min.x()) % unscaled(fp.min.y()) % unscaled(fp.max.x()) % unscaled(fp.max.y()) %
                 unscaled(pr.min.x()) % unscaled(pr.min.y()) % unscaled(pr.max.x()) % unscaled(pr.max.y());
-            throw Slic3r::SlicingError(L("Prime Tower") + L(" is partially outside the printable area, and it cannot be printed.\n"));
+            throw Slic3r::SlicingError(L("Prime Tower") + L(" is partially outside the printable area, and it cannot be printed.\n") +
+                                       mixed_layering_tower_depth_hint(*this));
         }
         // Keep the existing msgid (do not add "an").
         if (!intersection(get_bed_excluded_area(m_config), Polygons{footprint}).empty())

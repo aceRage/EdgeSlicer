@@ -1312,6 +1312,8 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     const bool will_go_down = !is_approx(z, current_z);
     // A layer joined to the tower layer below descends to it the same way, by less than a layer.
     const bool joined_below_layer      = m_layer_joined && !tcr.priming && (current_z - z) > EPSILON;
+    // Set when the nozzle-change run-in already came down to the joined tower layer (below).
+    bool       run_in_at_tower_z       = false;
     const bool defer_compacted_descend = (m_sparse_layers_skipped || joined_below_layer)
         && !tcr.priming && !tcr.is_finish_first && (current_z - z) > EPSILON;
     if (will_go_down && !defer_compacted_descend) {
@@ -1766,6 +1768,15 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             toolchange_gcode_str += gcodegen.writer().unlift_and_unretract(side_scrape_extra_unretract,
                                                                            toolchange_deretract_speed(gcodegen.config(), new_extruder_id));
             check_add_eol(toolchange_gcode_str);
+            // A layer joined to the tower layer below (mixed layer heights, Precise Z): the unlift returned to the
+            // object layer's Z. Come down to the tower layer here, outside the wall over the run-in's reserved room,
+            // so the run-in line is laid on the tower layer and not up to a layer height above it.
+            if (joined_below_layer && will_go_down) {
+                std::string down = gcodegen.writer().travel_to_z(z, "Down to the joined wipe tower layer for the run-in");
+                check_add_eol(down);
+                toolchange_gcode_str += down;
+                run_in_at_tower_z = true;
+            }
             toolchange_gcode_str += run_in_line();
         } else
             toolchange_gcode_str += gcodegen.unretract(side_scrape_extra_unretract, toolchange_deretract_speed(gcodegen.config(), new_extruder_id));
@@ -1802,7 +1813,9 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     };
     std::string deretraction_str;
     if (will_go_down) {
-        deretraction_str += descend_to_tower(z, "Restore wipe tower layer Z after toolchange", true);
+        // After a run-in on the tower layer the head is already there, as on a layer that did not join.
+        if (! run_in_at_tower_z)
+            deretraction_str += descend_to_tower(z, "Restore wipe tower layer Z after toolchange", true);
         Vec3d position{gcodegen.writer().get_position()};
         position.z() = z;
         gcodegen.writer().set_position(position);
@@ -8558,6 +8571,10 @@ LayerResult GCode::process_layer(const Print& print,
         return case_b ? !timelapse_on_photo_head() : timelapse_on_photo_head();
     };
     bool has_insert_timelapse_gcode = false;
+    // Whether this layer visits the prime tower: a layer joined to the tower layer below that changes no filament
+    // and does not finish the tower layer has a tower but makes no visit, so the photo taken before a tower visit
+    // is not taken (mixed layer heights, Precise Z). It then takes the layer-end photo instead.
+    bool visited_wipe_tower = false;
     bool has_wipe_tower             = (layer_tools.has_wipe_tower && m_wipe_tower);
 
     auto insert_timelapse_gcode = [this, print_z, &print]() -> std::string {
@@ -10797,6 +10814,7 @@ LayerResult GCode::process_layer(const Print& print,
                     has_insert_timelapse_gcode = true;
                 }
                 gcode_toolchange = m_wipe_tower->tool_change(*this, extruder_id, finish_tower_layer);
+                visited_wipe_tower = true;
             }
         } else {
             if (bbl_dual_nozzle_timelapse && need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode &&
@@ -11347,14 +11365,16 @@ LayerResult GCode::process_layer(const Print& print,
         has_insert_timelapse_gcode = true;
     }
 
-    if ((!has_wipe_tower || bbl_dual_nozzle_timelapse) && need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode) {
+    const bool joined_without_tower_visit = has_wipe_tower && !visited_wipe_tower && layer_tools.joins_wipe_tower_layer_below();
+    if ((!has_wipe_tower || bbl_dual_nozzle_timelapse || joined_without_tower_visit) && need_insert_timelapse_gcode_for_traditional &&
+        !has_insert_timelapse_gcode) {
         if (bbl_dual_nozzle_timelapse) {
             // BambuStudio: a traditional photo taken on the other head, with no tower to hide the
             // head swap, can mark the surface.
             if (m_support_traditional_timelapse && m_config.timelapse_type.value == TimelapseType::tlTraditional &&
                 !has_wipe_tower && !timelapse_on_photo_head())
                 m_support_traditional_timelapse = false;
-        } else if (m_support_traditional_timelapse)
+        } else if (m_support_traditional_timelapse && !joined_without_tower_visit)
             m_support_traditional_timelapse = false;
 
         gcode += this->retract(false, false, LiftType::NormalLift);

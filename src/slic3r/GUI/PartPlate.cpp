@@ -1926,6 +1926,7 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     const double        global_layer_height = layer_height_opt != nullptr ? layer_height_opt->getFloat() : 0.08;
     double              max_height          = 0.;
     double              layer_height        = std::numeric_limits<double>::max();
+    std::vector<double> layer_heights;
     for (int obj_idx = 0; obj_idx < int(m_model->objects.size()); ++obj_idx) {
         const ModelObject *object = m_model->objects[obj_idx];
         if (!use_global_objects && !contain_any_instance_totally(obj_idx))
@@ -1939,7 +1940,8 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
             max_height = std::max(max_height, object->instance_convex_hull_bounding_box(inst_idx, true).size().z());
         }
         const ConfigOption *object_layer_height = object->config.option("layer_height");
-        layer_height = std::min(layer_height, object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height);
+        layer_heights.emplace_back(object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height);
+        layer_height = std::min(layer_height, layer_heights.back());
     }
     if (layer_height == std::numeric_limits<double>::max())
         layer_height = global_layer_height;
@@ -1948,7 +1950,10 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     for (int id : plate_extruders)
         if (id > 0)
             filament_ids.push_back(static_cast<unsigned int>(id - 1));
-    return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height);
+    WipeTowerFootprint footprint = Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height);
+    // Mixed layer heights with a prime tower: the same conservative box as Print::wipe_tower_data() until PR 2.
+    scale_wipe_tower_footprint_for_layer_heights(footprint, distinct_layer_heights(layer_heights));
+    return footprint;
 }
 
 arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, int plate_extruder_size, bool use_global_objects) const

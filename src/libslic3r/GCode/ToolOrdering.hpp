@@ -318,6 +318,8 @@ public:
     bool 				empty()       const { return m_layer_tools.empty(); }
     std::vector<LayerTools>& layer_tools() { return m_layer_tools; }
     bool 				has_wipe_tower() const { return ! m_layer_tools.empty() && m_first_printing_extruder != (unsigned int)-1 && m_layer_tools.front().has_wipe_tower; }
+    // Mixed layer heights with a prime tower: the plate-wide ordering of a plate Print::wipe_tower_mixed_layering() accepted.
+    bool                mixed_layering() const { return m_mixed_layering_height > 0.; }
     // A print-by-object plate on a grouping-model machine (H2D/H2C/X2D) skips the grouping of
     // reorder_extruders_for_minimum_flush_volume(); this groups it from the plate's own filament
     // map (manual mode) for the given per-layer filament lists. See Print::group_print_by_object.

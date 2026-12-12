@@ -1458,6 +1458,9 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     // there, at that layer's Z and height), unless the tower layer after it would then be thicker than the nozzle's
     // maximum (max_layer_height). A gap under the minimum layer height joins whatever the cap says. Off (0) on every
     // plate whose objects share one layer height, which keeps exactly the rule above.
+    // The threshold is plate-wide: above a short fine object it stays that object's height, so two coarser objects
+    // left above it still join on gaps under it (tower layers then between the finest and the coarsest height, within
+    // the floor and the cap). Making it local to the objects still printing is PR 3.
     const bool   mixed_layering          = m_mixed_layering_height > 0.;
     const double join_below_height       = mixed_layering ? std::max(min_tower_layer_height, m_mixed_layering_height) : min_tower_layer_height;
     coordf_t     wipe_tower_print_z_last = 0.;

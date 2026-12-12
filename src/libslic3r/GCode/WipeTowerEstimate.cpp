@@ -392,6 +392,28 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     return footprint;
 }
 
+size_t distinct_layer_heights(const std::vector<double> &layer_heights)
+{
+    std::vector<double> heights;
+    for (const double height : layer_heights)
+        if (height > EPSILON && std::none_of(heights.begin(), heights.end(), [height](double h) { return std::abs(h - height) <= EPSILON; }))
+            heights.emplace_back(height);
+    return heights.size();
+}
+
+void scale_wipe_tower_footprint_for_layer_heights(WipeTowerFootprint &footprint, size_t distinct_heights)
+{
+    if (distinct_heights < 2 || footprint.depth <= EPSILON)
+        return;
+    if (std::abs(footprint.width - footprint.depth) <= EPSILON) {
+        // A rib wall squares the tower: grow its area, not one side.
+        const double side = footprint.depth * std::sqrt(double(distinct_heights));
+        footprint.width = footprint.depth = side;
+    } else {
+        footprint.depth *= double(distinct_heights);
+    }
+}
+
 Polygon placed_wipe_tower_footprint(const ConfigBase &config, const WipeTowerFootprint &footprint, const Vec2d &pos)
 {
     // Print::validate()'s hull: the outline, grown by the brim, rotated about the tower's corner.

@@ -1900,8 +1900,9 @@ public:
     // Orca: the layering a prime tower needs, all objects sharing their layers. Empty if they do.
     StringObjectException       validate_wipe_tower_layering() const;
     // Mixed layer heights with a prime tower (tests/design_mixed_layer_heights_tower.md): true when the plate prints a
-    // plate tower, its objects differ only in layer_height (the one rule validate_wipe_tower_layering() lets go) and
-    // none of the v1 exclusions applies. Only config and model state: validate() and ToolOrdering read the same answer
+    // plate tower, its objects differ in layer_height (the one rule validate_wipe_tower_layering() lets go) and none of
+    // the v1 exclusions applies (they are part of the layering check: mixed nozzle sizes, rack nozzles included, first
+    // layer, raft, variable layer height, no sparse layers, combined sparse layers, smooth timelapse, Local-Z, by object). Only config and model state: validate() and ToolOrdering read the same answer
     // before and after slicing. False on every plate the layering check passed before, so those keep their G-code.
     bool                        wipe_tower_mixed_layering() const;
     // The finest object layer height on the plate; the tower layers follow it when wipe_tower_mixed_layering().
