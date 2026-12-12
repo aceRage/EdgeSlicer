@@ -1233,8 +1233,10 @@ TEST_CASE("The tower join rule: floor, threshold and cap", "[WipeTower][MixedLay
     CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.28, true, 0.12}, {0.56, true, 0.12}}, 0.07, 0.3) == std::vector<char>{0, 0, 0});
     // Only a printing layer joins, and a layer that does not print does not bound the cap.
     CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.25, false, 0.12}}, 0.07, 0.3) == std::vector<char>{0, 0});
-    CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.28, true, 0.12}, {0.56, false, 0.12}, {0.4, true, 0.12}}, 0.07, 0.3) ==
-          std::vector<char>{0, 1, 0, 0});
+    // 0.28 would join, but the next printing layer (0.6) is 0.4 above the tower layer at 0.2: no join. The layer at 0.45,
+    // which prints nothing, is not the one that counts.
+    CHECK(mixed_layering_tower_joins({{0.2, true, 0.12}, {0.28, true, 0.12}, {0.45, false, 0.12}, {0.6, true, 0.12}}, 0.07, 0.3) ==
+          std::vector<char>{0, 0, 0, 0});
     // A local T of 0 leaves the floor only.
     CHECK(mixed_layering_tower_joins({{0.2, true, 0.}, {0.28, true, 0.}}, 0.07, 0.3) == std::vector<char>{0, 0});
     // The first layer never joins.
@@ -1330,7 +1332,7 @@ TEST_CASE("A height range modifier shares a prime tower with an object of one la
     const std::string out = slice_plate(print, model, config, tower_type, {ranged, {6., 0.20}});
     REQUIRE(print.wipe_tower_mixed_layering());
     CHECK(print.wipe_tower_mixed_layering_local());
-    // Inside the range the tower follows its 0.12 layers; outside both objects share their 0.20 layers.
+    // Inside the range the tower follows its 0.12 layers; below it both objects share their 0.20 layers.
     size_t fine = 0;
     for (const LayerTools &lt : layer_tools(print))
         if (lt.has_wipe_tower && ! lt.joins_wipe_tower_layer_below() && lt.print_z > 2.3 && lt.print_z < 3.8) {
@@ -1340,7 +1342,9 @@ TEST_CASE("A height range modifier shares a prime tower with an object of one la
         }
     CHECK(fine > 5);
     for (const LayerTools &lt : layer_tools(print))
-        if (lt.has_wipe_tower && (lt.print_z < 1.9 || lt.print_z > 4.5)) {
+        // Below the range both objects print the same 0.20 layers. Above it the ranged object's layers are offset from
+        // the other's grid (they resume from the range's last layer), so joins come back there.
+        if (lt.has_wipe_tower && lt.print_z < 1.9) {
             INFO("layer at " << lt.print_z);
             CHECK_FALSE(lt.joins_wipe_tower_layer_below());
         }
