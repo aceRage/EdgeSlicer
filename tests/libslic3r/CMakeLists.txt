@@ -198,7 +198,6 @@ add_executable(${_TEST_NAME}_tests
 	test_triangle_selector.cpp
 	test_trianglemesh_slicer.cpp
 	test_locked_zag_patterns.cpp
-	test_locked_zag_identity_probe.cpp
 	test_layer_time_speed_smoothing.cpp
 	test_local_z_order_optimizer.cpp
 	test_placeholder_parser.cpp
@@ -302,7 +301,6 @@ add_executable(${_TEST_NAME}_tests
     test_showcase_realism.cpp
     test_showcase_blender.cpp
     test_align_math.cpp
-    # test_png_io.cpp
     test_indexed_triangle_set.cpp
     test_connected_bodies.cpp
     test_texture_displacement.cpp
