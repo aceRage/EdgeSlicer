@@ -139,6 +139,7 @@ private:
     std::string slot_dir(int id) const;
     bool        active_is_blank() const;
     bool        save_slot(int id, bool save_as);
+    bool        copy_slot(int id);
     void        send_project(int id);
     void        open_in_new_window(int id);
     void        close_others(int id);

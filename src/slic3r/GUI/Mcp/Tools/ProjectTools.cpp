@@ -257,21 +257,24 @@ void register_project_tools(CommandCatalog& catalog)
         "(letters, digits, space, '-', '_', '.'), never a path: no command writes to a place the caller picks, and a "
         "file opened from elsewhere is never written over. An existing file of that name is replaced only with "
         "`overwrite` true. Refused for an empty project. The reply's `project` is the full path, which project_open "
-        "takes.",
+        "takes. With `copy` true it writes the same file the File menu's \"Copy project to...\" writes: the project keeps "
+        "its own file, name and state, and the reply's `project` stays the project's own file.",
         object_schema({{"name", prop("string", "File name, with or without .3mf.")},
-                       {"overwrite", prop("boolean", "Replace an existing file of that name; default false.")}},
+                       {"overwrite", prop("boolean", "Replace an existing file of that name; default false.")},
+                       {"copy", prop("boolean", "Write a copy and leave the open project as it is; default false.")}},
                       {"name"}),
         [](const json& args, ToolContext& ctx) {
             std::string file_name;
             refuse_file(check_save_name(arg_string(args, "name"), file_name));
             const bool     overwrite = arg_bool(args, "overwrite", false);
+            const bool     as_copy   = arg_bool(args, "copy", false);
             const fs::path dir       = mcp_dir("out");
             boost::system::error_code ec;
             fs::create_directories(dir, ec);
             if (!is_own_mcp_dir(dir, "out"))
                 fail("save_failed", "The data folder's mcp/out is not a plain folder of the data folder");
             const fs::path target = dir / path_from_utf8(file_name);
-            return ToolResult::ok(ctx.run_ui([target, overwrite] {
+            return ToolResult::ok(ctx.run_ui([target, overwrite, as_copy] {
                 Plater& plater = ui_plater();
                 refuse_while_busy(plater);
                 if (plater.model().objects.empty())
@@ -281,6 +284,16 @@ void register_project_tools(CommandCatalog& catalog)
                 const bool                same    = !current.empty() && fs::exists(current, ig) && fs::equivalent(current, target, ig);
                 if (fs::exists(target, ig) && !same && !overwrite)
                     fail("exists", "A project of that name is there already: pass overwrite: true, or another name");
+                if (as_copy) {
+                    if (fs::exists(target, ig) && !overwrite)
+                        fail("exists", "A file of that name is there already: pass overwrite: true, or another name");
+                    if (!plater.copy_project_to(target))
+                        fail("save_failed", "The copy was not saved");
+                    json out     = project_json(plater);
+                    out["copy"]  = path_to_utf8(target);
+                    out["bytes"] = fs::exists(target, ig) ? json(std::uintmax_t(fs::file_size(target, ig))) : json(nullptr);
+                    return out;
+                }
                 const wxString old_name = plater.get_project_filename(".3mf");
                 const bool     old_zip  = plater.opened_from_zip();
                 plater.set_project_filename(wxString::FromUTF8(path_to_utf8(target).c_str()));
