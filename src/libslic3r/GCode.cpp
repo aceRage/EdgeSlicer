@@ -3081,7 +3081,7 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
 // Prepare for non-sequential printing of multiple objects: Support resp. object layers with nearly identical print_z
 // will be printed for  all objects at once.
 // Return a list of <print_z, per object LayerToPrint> items.
-std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collect_layers_to_print(const Print& print)
+std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collect_layers_to_print(const Print& print, const ToolOrdering* ordering)
 {
     struct OrderingItem
     {
@@ -3091,7 +3091,7 @@ std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collec
     };
 
     std::vector<std::vector<LayerToPrint>> per_object(print.objects().size(), std::vector<LayerToPrint>());
-    std::vector<OrderingItem>              ordering;
+    std::vector<OrderingItem>              ordering_items;
 
     std::vector<Slic3r::SlicingError> errors;
 
@@ -3104,12 +3104,12 @@ std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collec
         }
         OrderingItem ordering_item;
         ordering_item.object_idx = i;
-        ordering.reserve(ordering.size() + per_object[i].size());
+        ordering_items.reserve(ordering_items.size() + per_object[i].size());
         const LayerToPrint& front = per_object[i].front();
         for (const LayerToPrint& ltp : per_object[i]) {
             ordering_item.print_z   = ltp.print_z();
             ordering_item.layer_idx = &ltp - &front;
-            ordering.emplace_back(ordering_item);
+            ordering_items.emplace_back(ordering_item);
         }
     }
 
@@ -3117,24 +3117,36 @@ std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> GCode::collec
         throw Slic3r::SlicingErrors(errors);
     }
 
-    std::sort(ordering.begin(), ordering.end(), [](const OrderingItem& oi1, const OrderingItem& oi2) { return oi1.print_z < oi2.print_z; });
+    std::sort(ordering_items.begin(), ordering_items.end(), [](const OrderingItem& oi1, const OrderingItem& oi2) { return oi1.print_z < oi2.print_z; });
 
     std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print;
 
+    // Shared tool pass (S2): a group's members print in its anchor's layer. A group is a run of consecutive printed Zs
+    // holding each object once (mixed_layering_shared_groups()), so its members follow each other in `ordering` and
+    // take one slot each.
+    const bool shared_groups = ordering != nullptr && ordering->has_shared_pass_groups();
+    auto       group_z       = [ordering, shared_groups](coordf_t z) { return shared_groups ? ordering->shared_pass_anchor_z(z) : z; };
+
     // Merge numerically very close Z values.
-    for (size_t i = 0; i < ordering.size();) {
+    for (size_t i = 0; i < ordering_items.size();) {
         // Find the last layer with roughly the same print_z.
         size_t   j    = i + 1;
-        coordf_t zmax = ordering[i].print_z + EPSILON;
-        for (; j < ordering.size() && ordering[j].print_z <= zmax; ++j)
+        coordf_t zmax = group_z(ordering_items[i].print_z) + EPSILON;
+        for (; j < ordering_items.size() && group_z(ordering_items[j].print_z) <= zmax; ++j)
             ;
         // Merge into layers_to_print.
         std::pair<coordf_t, std::vector<LayerToPrint>> merged;
-        // Assign an average print_z to the set of layers with nearly equal print_z.
-        merged.first = 0.5 * (ordering[i].print_z + ordering[j - 1].print_z);
+        // Assign an average print_z to the set of layers with nearly equal print_z. A shared pass group is keyed by its
+        // anchor's print_z (LayerTools::print_z), which the export looks the layer up by.
+        const coordf_t first_z = ordering_items[i].print_z, last_z = ordering_items[j - 1].print_z;
+        merged.first = shared_groups && last_z - first_z > EPSILON ? ordering->tools_for_layer(first_z).print_z : 0.5 * (first_z + last_z);
         merged.second.assign(print.objects().size(), LayerToPrint());
         for (; i < j; ++i) {
-            const OrderingItem& oi = ordering[i];
+            const OrderingItem& oi = ordering_items[i];
+            if (shared_groups && merged.second[oi.object_idx].layer() != nullptr)
+                // The grouping rule never puts an object twice in a group; were it to, a layer would be lost here.
+                throw Slic3r::RuntimeError(Slic3r::format("Shared tool pass: object %1% has two layers in the group at Z %2%",
+                                                          oi.object_idx + 1, merged.first));
             assert(merged.second[oi.object_idx].layer() == nullptr);
             merged.second[oi.object_idx] = std::move(per_object[oi.object_idx][oi.layer_idx]);
         }
@@ -4409,6 +4421,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                  zs.end());
         if (zs.empty())
             return 0u;
+        // Shared tool pass (S2): a group's members print in its anchor's layer, one layer change for the group.
+        if (tool_ordering.has_shared_pass_groups())
+            for (coordf_t &z : zs)
+                z = tool_ordering.shared_pass_anchor_z(z);
         std::sort(zs.begin(), zs.end());
         // BBS: merge numerically very close Z values.
         auto         end_it      = std::unique(zs.begin(), zs.end());
@@ -5919,7 +5935,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
         } else {
             // Sort layers by Z.
             // All extrusion moves with the same top layer height are extruded uninterrupted.
-            std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print = collect_layers_to_print(print);
+            std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> layers_to_print = collect_layers_to_print(print, &tool_ordering);
             // Prusa Multi-Material wipe tower.
             if (has_wipe_tower && !layers_to_print.empty()) {
                 // Fresh pick immediately before construction. WipeTowerIntegration holds a
@@ -6588,8 +6604,14 @@ void GCode::process_layers(const Print&                                         
             if (m_wipe_tower && layer_tools.has_wipe_tower) {
                 if (layer_tools.joins_wipe_tower_layer_below())
                     m_wipe_tower->join_layer();
-                else
+                else {
                     m_wipe_tower->next_layer();
+                    // Shared tool pass (S2): a group's members stand above its tower layer, as a joined layer does. Its
+                    // tool changes take the joined path: the tower prints at its planned Z (Type 1 too), and the nozzle
+                    // comes down to it over the tower, never where it is (append_tcr / append_tcr2).
+                    if (layer_tools.shared_pass())
+                        m_wipe_tower->join_layer();
+                }
             }
             // BBS
             check_placeholder_parser_failed();

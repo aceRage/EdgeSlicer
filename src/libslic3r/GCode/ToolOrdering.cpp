@@ -573,8 +573,11 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
     if (! apply_shared_pass || ! m_shared_pass.saves())
         return;
     // Build the grouped ordering in full and keep it only when it really has fewer tool changes (the plan decides by a
-    // model). It is built after this one, so what the ordering stores on the Print (the nozzle grouping of a grouping
-    // machine) is the grouped ordering's even when this one is kept: S2 must settle that before Print applies groups.
+    // model). A build stores the nozzle grouping of a grouping machine on the Print (the group result, filament_map and
+    // filament_volume_type in both configs, the printer variants; reorder_extruders_for_minimum_flush_volume), so the
+    // last build wins. When the grouped ordering is discarded after it wrote there, today's ordering is built once more,
+    // so the Print holds what the kept ordering planned with.
+    const auto group_result_before = print.get_nozzle_group_result();
     auto changes = [](const std::vector<LayerTools> &layers) {
         size_t       n       = 0;
         unsigned int current = (unsigned int) -1;
@@ -595,8 +598,15 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
     plan.applied                 = plan.with < plan.without;
     if (plan.applied)
         *this = std::move(grouped);
-    else
+    else {
         plan.refused = "the grouped ordering saves no tool change";
+        if (print.get_nozzle_group_result() != group_result_before) {
+            ToolOrdering today;
+            today.build(print, first_extruder, prime_multi_material, {});
+            *this = std::move(today);
+            plan.rebuilt = true;
+        }
+    }
     m_shared_pass = std::move(plan);
 }
 
@@ -2995,6 +3005,16 @@ void ToolOrdering::assign_custom_gcodes(const Print &print)
 			++ custom_gcode_it;
 		}
 	}
+}
+
+coordf_t ToolOrdering::shared_pass_anchor_z(coordf_t print_z) const
+{
+    if (! m_shared_member_z.empty()) {
+        auto it = std::lower_bound(m_shared_member_z.begin(), m_shared_member_z.end(), std::make_pair(print_z - EPSILON, coordf_t(0.)));
+        if (it != m_shared_member_z.end() && std::abs(it->first - print_z) < EPSILON)
+            return it->second;
+    }
+    return print_z;
 }
 
 const LayerTools& ToolOrdering::tools_for_layer(coordf_t print_z) const

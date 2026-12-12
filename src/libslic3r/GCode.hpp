@@ -511,7 +511,10 @@ private:
     // inserts its own into the first object's support layers.
     static std::vector<LayerToPrint>        		                   collect_layers_to_print(const PrintObject &object, bool warn = true,
                                                                                                const WipeTowerData *tower = nullptr);
-    static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print);
+    // `ordering` (optional): a plate ordering with shared tool pass groups (ToolOrdering::has_shared_pass_groups()) merges
+    // each group's member layers into one entry keyed by the anchor's print_z. Otherwise the layers merge within EPSILON.
+    static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print,
+                                                                                               const ToolOrdering *ordering = nullptr);
 
     std::string generate_skirt(const Print &print,
         const ExtrusionEntityCollection &skirt,

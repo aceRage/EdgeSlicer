@@ -9453,7 +9453,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     // layers merged in.
     auto tower_layers_to_print = [&]() -> std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> {
         if (plate_tower)
-            return GCode::collect_layers_to_print(*this);
+            return GCode::collect_layers_to_print(*this, &data.tool_ordering);
         std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> layers;
         for (const GCode::LayerToPrint &layer : GCode::collect_layers_to_print(*tower_object, true, &data))
             layers.emplace_back(layer.print_z(), std::vector<GCode::LayerToPrint>{ layer });
@@ -9519,7 +9519,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     unsigned int loaded_extruder = (unsigned int) -1;
     if (plate_tower) {
         // Let the ToolOrdering class know there will be initial priming extrusions at the start of the print.
-        data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, bUseWipeTower2);
+        // Shared tool pass (S2): with mixed_layering_shared_pass on, the layers are grouped when that saves tool changes;
+        // the tower plans and the G-code export prints the grouped layers.
+        data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, bUseWipeTower2, true);
     } else {
         // A copy's tower plans from the ordering the copy prints with: its block's chained ordering in the by-object
         // plan (the one the export prints it with), or the copy's own ordering when the plate has no plan.

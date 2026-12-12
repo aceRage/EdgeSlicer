@@ -305,6 +305,9 @@ struct MixedLayeringSharedPlan
     size_t      without = 0;
     size_t      with    = 0;
     bool        applied = false;
+    // The grouped ordering was discarded after its build had written the nozzle grouping to the Print, so today's
+    // ordering was built again to put the Print back (the last build wins).
+    bool        rebuilt = false;
     bool        saves() const { return requested && refused.empty() && model.saves(); }
 };
 
@@ -346,6 +349,10 @@ public:
     // Find LayerTools with the closest print_z.
     const LayerTools&	tools_for_layer(coordf_t print_z) const;
     LayerTools&			tools_for_layer(coordf_t print_z) { return const_cast<LayerTools&>(std::as_const(*this).tools_for_layer(print_z)); }
+    // Shared tool pass (S2): whether the layers are grouped (some layer prints several member Zs), and the Z of the layer
+    // a printed Z prints in: its group's anchor for a member above the anchor, else print_z itself.
+    bool                has_shared_pass_groups() const { return ! m_shared_member_z.empty(); }
+    coordf_t            shared_pass_anchor_z(coordf_t print_z) const;
 
     const LayerTools&   front()       const { return m_layer_tools.front(); }
     const LayerTools&   back()        const { return m_layer_tools.back(); }
