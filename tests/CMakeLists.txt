@@ -60,7 +60,6 @@ add_subdirectory(fff_print)
 add_subdirectory(slice_compare_cli)
 add_subdirectory(cpp17 EXCLUDE_FROM_ALL)    # does not have to be built all the time
 add_subdirectory(fuzz_gltf EXCLUDE_FROM_ALL) # glTF reader fuzz driver, built on demand
-# add_subdirectory(example)
 
 # Profile sanity check: every bed model/texture, cover image and "inherits" parent a
 # vendor profile names has to resolve to a file that exists. These all fail silently at
