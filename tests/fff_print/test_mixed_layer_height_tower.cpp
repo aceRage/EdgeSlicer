@@ -3677,8 +3677,11 @@ TEST_CASE("Shared tool pass S3: three filaments, two shared: the tool changes th
     INFO("refused: " << plan.refused);
     REQUIRE(plan.applied);
     // The model decides; the built counts are what the G-code makes.
-    WARN(tower_type << ": model " << plan.model.without << " -> " << plan.model.with << ", built " << plan.without << " -> " << plan.with);
+    INFO(tower_type << ": model " << plan.model.without << " -> " << plan.model.with << ", built " << plan.without << " -> " << plan.with);
     CHECK(plan.model.saves());
+    // S3 review (d): the estimate replays the model, so the model must never count fewer grouped changes than the build
+    // makes (the box would then be too small). Here the model counts the ones the build joins to the layer below too.
+    CHECK(plan.model.with >= plan.with);
     CHECK(planned_tool_changes(print) == plan.with);
     CHECK(gcode_tool_changes(out) == plan.with);
     CHECK(plan.with < plan.without);
@@ -3806,6 +3809,296 @@ TEST_CASE("Shared tool pass S3: without a prime tower, no move below a printed t
     CHECK(scan.violations == 0);
     REQUIRE_FALSE(scan.boxes.empty());
     CHECK(low_travel_scan(doctored(out, scan.boxes.begin()->second, 1)).violations > 0);
+}
+
+namespace {
+
+// S3 review (a): for each tool change (a line holding `marker`, the end of the change template), the Z of the first XY
+// move after it, the highest Z printed (an XY move extruding) before it, and whether that move starts a grouped visit
+// (the Z move before it is the shared pass's "up to the group top", which needs gcode_comments). G91 / G90 followed.
+struct ChangeTravel
+{
+    double travel_z = 0.;
+    double top      = 0.;
+    bool   grouped  = false;
+};
+
+std::vector<ChangeTravel> travels_after_changes(const std::string &gcode, const std::string &marker)
+{
+    std::vector<ChangeTravel> out;
+    std::istringstream        in(gcode);
+    double z = 0., top = 0., top_at_change = 0.;
+    bool   relative = false, waiting = false, grouped = false;
+    for (std::string line; std::getline(in, line);) {
+        if (line.find(marker) != std::string::npos) {
+            waiting       = true;
+            grouped       = false;
+            top_at_change = top;
+            continue;
+        }
+        if (line.rfind("G91", 0) == 0) { relative = true; continue; }
+        if (line.rfind("G90", 0) == 0) { relative = false; continue; }
+        if (line.rfind("G0 ", 0) != 0 && line.rfind("G1 ", 0) != 0)
+            continue;
+        const size_t      semicolon = line.find(';');
+        const std::string code      = line.substr(0, semicolon);
+        const std::string comment   = semicolon == std::string::npos ? std::string() : line.substr(semicolon);
+        auto word = [&code](char c, double &v) {
+            const size_t p = code.find(std::string(" ") + c);
+            if (p == std::string::npos)
+                return false;
+            v = std::atof(code.c_str() + p + 2);
+            return true;
+        };
+        double v = 0., e = 0.;
+        const bool xy    = word('X', v) || word('Y', v);
+        double     zv    = 0.;
+        const bool has_z = word('Z', zv);
+        if (has_z)
+            z = relative ? z + zv : zv;
+        const bool extrudes = word('E', e) && e > 0.;
+        if (xy && extrudes)
+            top = std::max(top, z);
+        else if (has_z && ! xy && waiting)
+            grouped = comment.find("shared tool pass: up to the group top") != std::string::npos;
+        else if (xy && waiting) {
+            out.push_back({z, top_at_change, grouped});
+            waiting = false;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Shared tool pass S3: without a prime tower, the travel after a tool change keeps its clearance", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S3 review (a): the nozzle used to come down to the group top (plus z hop) right after the change and only then
+    // travel. Now it travels at the template's Z (an absolute Z the writer read) and at least 3 mm over the group top
+    // (a template that lifts relatively, as the U1's does), with z hop and without.
+    const int    printer  = GENERATE(0, 1);
+    const bool   absolute = GENERATE(true, false);
+    const double hop      = GENERATE(0.4, 0.);
+    CAPTURE(printer, absolute, hop);
+    DynamicPrintConfig config = no_tower_config(printer);
+    config.set_key_value("gcode_comments", new ConfigOptionBool(true));
+    config.set_key_value("change_filament_gcode",
+                         new ConfigOptionString(absolute ? "G1 Z{max_layer_z + 5} F1200\n; S3_CHANGE_END\n" :
+                                                           "G91\nG1 Z1.5 F1200\nG90\n; S3_CHANGE_END\n"));
+    for (double &value : config.option<ConfigOptionFloats>("z_hop", true)->values)
+        value = hop;
+    Print print;
+    Model model;
+    const std::string out = slice_no_tower(print, model, config, shared_pair(20.));
+    const MixedLayeringSharedPlan &plan = print.tool_ordering().shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    size_t grouped = 0, low = 0;
+    for (const ChangeTravel &t : travels_after_changes(out, "; S3_CHANGE_END")) {
+        if (! t.grouped)
+            continue;
+        ++grouped;
+        // The template's own Z (max_layer_z + 5) where it has one; never under 3 mm over what is printed.
+        const double least = t.top + (absolute ? 5. : 3.) - 1e-3;
+        if (t.travel_z < least) {
+            ++low;
+            UNSCOPED_INFO("travel at Z " << t.travel_z << " over a top of " << t.top);
+        }
+    }
+    CHECK(grouped > 0);
+    CHECK(low == 0);
+    const LowTravelScan scan = low_travel_scan(out);
+    CHECK(scan.violations == 0);
+}
+
+TEST_CASE("Shared tool pass S3: a real X1C without a prime tower travels at the template's Z after a tool change", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S3 review (a, g): the Bambu template ends at max_layer_z + 3 (M621 last); the grouped visit after it starts there.
+    const MixedMachine &m = MixedX1C;
+    PresetBundle &b = mixed_layer_bundle(m.vendor);
+    REQUIRE(b.printers.select_preset_by_name(m.printer, true));
+    REQUIRE(b.prints.select_preset_by_name(m.process, true));
+    REQUIRE(b.filaments.select_preset_by_name(m.filaments.front(), true));
+    b.filament_presets = {m.filaments.front()};
+    b.set_num_filaments(unsigned(m.filaments.size()), std::vector<std::string>{"#E01919", "#1943E0"});
+    b.filament_presets = std::vector<std::string>(m.filaments.begin(), m.filaments.end());
+    DynamicPrintConfig cfg = b.full_config_secure();
+    cfg.set_deserialize_strict({{"enable_prime_tower", "0"}, {"print_sequence", "by layer"}, {"gcode_comments", "1"}});
+    Model model;
+    for (size_t i = 0; i < m.layer_heights.size(); ++i) {
+        TriangleMesh cube = mesh(TestMesh::cube_20x20x20);
+        cube.scale(Vec3f(1.f, 1.f, 0.3f));
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(i);
+        object->add_volume(cube);
+        object->volumes.front()->name = object->name;
+        object->config.set("wall_filament", 1);
+        object->config.set("sparse_infill_filament", 2);
+        object->config.set("solid_infill_filament", 2);
+        object->config.set("layer_height", m.layer_heights[i]);
+        ModelInstance *instance = object->add_instance();
+        instance->set_offset(Vec3d(m.bed_center.x() + 30. * (double(i) - 0.5 * double(m.layer_heights.size() - 1)), m.bed_center.y(), 0.));
+        object->center_around_origin();
+        object->ensure_on_bed();
+    }
+    Print print;
+    print.is_BBL_printer() = m.bbl;
+    print.apply(model, cfg);
+    REQUIRE_FALSE(print.has_wipe_tower());
+    std::string out;
+    REQUIRE_NOTHROW(out = gcode(print));
+    const MixedLayeringSharedPlan &plan = print.tool_ordering().shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    CHECK(gcode_tool_changes(out) == plan.with);
+    size_t grouped = 0, low = 0;
+    for (const ChangeTravel &t : travels_after_changes(out, "M621 S")) {
+        if (! t.grouped)
+            continue;
+        ++grouped;
+        if (t.travel_z < t.top + 3. - 1e-3) {
+            ++low;
+            UNSCOPED_INFO("travel at Z " << t.travel_z << " over a top of " << t.top);
+        }
+    }
+    CHECK(grouped > 0);
+    CHECK(low == 0);
+    CHECK(low_travel_scan(out).violations == 0);
+}
+
+TEST_CASE("Shared tool pass S3: Prime tower per object, by layer, keeps the plate tower's clearance", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S3 review (a2): the box does nothing when printing by layer, where the plate tower is printed; an object 1 mm in
+    // front of that tower still groups with nothing.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    DynamicPrintConfig config = shared_gcode_config(tower_type);
+    config.set_key_value("prime_tower_per_object", new ConfigOptionBool(true));
+    std::vector<PlateObject> objects = shared_pair(20.);
+    objects[1].at = Vec2d(32.5, SharedTowerY - 1. - 10.);
+    objects[0].at = Vec2d(objects[1].at.x() - 30., objects[1].at.y());
+    Print print;
+    Model model;
+    slice_plate(print, model, config, tower_type, objects);
+    REQUIRE(print.has_wipe_tower());
+    const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+    INFO("refused: " << plan.refused);
+    CHECK(plan.near_tower >= 1);
+    CHECK_FALSE(plan.applied);
+}
+
+TEST_CASE("Shared tool pass S3: a grouped tower visit un-retracts once, at the tower Z", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S3 (S2 review leftover) and review (g): a grouped layer reaches the tower above its Z and goes down to it. No
+    // un-retract then retract before that descent (G1 E+ / G1 E- / G1 Z), on Type 1 and Type 2.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print print;
+    Model model;
+    const std::string out = slice_plate(print, model, shared_gcode_config(tower_type), tower_type, shared_pair(20.));
+    REQUIRE(print.wipe_tower_data().tool_ordering.shared_pass().applied);
+    auto kind = [](const std::string &line) {
+        // 'u' un-retract, 'r' retract (E alone), 'z' Z alone, '-' anything else.
+        if (line.rfind("G1 ", 0) != 0)
+            return '-';
+        const std::string code = line.substr(0, line.find(';'));
+        const bool has_x = code.find(" X") != std::string::npos || code.find(" Y") != std::string::npos;
+        const size_t e = code.find(" E"), z = code.find(" Z");
+        if (! has_x && e != std::string::npos && z == std::string::npos)
+            return code[e + 2] == '-' ? 'r' : 'u';
+        if (! has_x && z != std::string::npos && e == std::string::npos)
+            return 'z';
+        return '-';
+    };
+    std::istringstream in(out);
+    std::vector<char>  kinds;
+    for (std::string line; std::getline(in, line);)
+        if (! line.empty() && line[0] != ';')
+            kinds.push_back(kind(line));
+    size_t pairs = 0;
+    for (size_t i = 0; i + 2 < kinds.size(); ++i)
+        pairs += kinds[i] == 'u' && kinds[i + 1] == 'r' && kinds[i + 2] == 'z';
+    CHECK(pairs == 0);
+}
+
+TEST_CASE("Shared tool pass S3: a tower the estimate thought grouped but the slice did not is reported", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S3 review (d): the estimate replays the model; when the slice keeps one pass per Z after all (here forced), the
+    // tower comes out deeper than the box shown before slicing and the placement notice says so.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    Print print;
+    Model model;
+    apply_plate(print, model, shared_config(tower_type), tower_type, shared_pair(20.));
+    const WipeTowerFootprint estimate = print.estimate_plate_wipe_tower_footprint();
+    REQUIRE(estimate.depth < print.estimate_plate_wipe_tower_footprint(false).depth);
+    {
+        const ToolOrdering::SharedPassDiscardForTests discard;
+        REQUIRE_NOTHROW(gcode(print));
+    }
+    REQUIRE_FALSE(print.wipe_tower_data().tool_ordering.shared_pass().applied);
+    INFO("estimated depth " << estimate.depth << ", made " << print.wipe_tower_data().depth);
+    REQUIRE(double(print.wipe_tower_data().depth) > estimate.depth + 0.5);
+    const std::vector<std::string> notes = warnings_of(print, PrintStateBase::SlicingMixedLayeringTowerPlacement);
+    REQUIRE(notes.size() == 1);
+    CHECK(notes.front().find("larger than shown before slicing") != std::string::npos);
+}
+
+TEST_CASE("Shared tool pass S3: a pause or a skirt change after slicing plans the groups again", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S3 review (c): a custom G-code alone invalidates only the export, a skirt change only the skirt; the groups depend
+    // on both (a Z holding a custom G-code stays alone; a tall skirt refuses them).
+    const bool tower = GENERATE(true, false);
+    CAPTURE(tower);
+    const DynamicPrintConfig base = tower ? shared_gcode_config("type2") : no_tower_config(0);
+    auto plan_of = [tower](Print &print) -> const MixedLayeringSharedPlan & {
+        return tower ? print.wipe_tower_data().tool_ordering.shared_pass() : print.tool_ordering().shared_pass();
+    };
+    auto slice = [tower](Print &print, Model &model, const DynamicPrintConfig &config) {
+        if (tower)
+            slice_plate(print, model, config, "type2", shared_pair(20.));
+        else
+            slice_no_tower(print, model, config, shared_pair(20.));
+    };
+    SECTION("a pause added in the preview")
+    {
+        Print print;
+        Model model;
+        slice(print, model, base);
+        const MixedLayeringSharedPlan &before = plan_of(print);
+        REQUIRE(before.applied);
+        CHECK(before.watches_config);
+        // A pause at a grouped Z.
+        double z = 0.;
+        for (const LayerTools &lt : print.wipe_tower_data().tool_ordering.layer_tools())
+            if (lt.shared_pass()) {
+                z = lt.print_z;
+                break;
+            }
+        REQUIRE(z > 0.);
+        const size_t shared_before = before.shared_layers;
+        CustomGCode::Info info = model.get_curr_plate_custom_gcodes();
+        info.gcodes.push_back(CustomGCode::Item{z, CustomGCode::PausePrint, 1, "", ""});
+        model.plates_custom_gcodes[model.curr_plate_index] = info;
+        print.apply(model, base);
+        CHECK_FALSE(print.is_step_done(psWipeTower));
+        REQUIRE_NOTHROW(gcode(print));
+        CHECK(plan_of(print).shared_layers < shared_before);
+    }
+    SECTION("a skirt three layers tall")
+    {
+        DynamicPrintConfig config = base;
+        Print print;
+        Model model;
+        slice(print, model, config);
+        REQUIRE(plan_of(print).applied);
+        config.set_deserialize_strict({{"skirt_loops", "1"}, {"skirt_height", "3"}});
+        print.apply(model, config);
+        CHECK_FALSE(print.is_step_done(psWipeTower));
+        REQUIRE_NOTHROW(gcode(print));
+        CHECK_FALSE(plan_of(print).applied);
+        CHECK(plan_of(print).refused.find("skirt") != std::string::npos);
+    }
 }
 
 TEST_CASE("Shared tool pass S3: plates without a prime tower that keep their layers", "[WipeTower][MixedLayerHeights][SharedToolPass]")

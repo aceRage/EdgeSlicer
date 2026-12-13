@@ -10914,6 +10914,9 @@ LayerResult GCode::process_layer(const Print& print,
                 has_insert_timelapse_gcode = true;
             }
             gcode_toolchange = this->set_extruder(extruder_id, print_z);
+            // S3 review (a): the first travel after a change without a tower keeps the clearance key off had.
+            if (m_shared_pass_layer.active && ! gcode_toolchange.empty())
+                m_shared_pass_layer.after_change = true;
         }
         if (!gcode_toolchange.empty()) {
             // Disable vase mode for layers that has toolchange
@@ -14414,7 +14417,17 @@ std::string GCode::shared_pass_travel_to(const Point& point, ExtrusionRole role,
     std::string gcode;
     m_shared_pass_layer.pending = false;
     m_need_change_layer_lift_z  = false;
-    const double safe_z         = std::max(m_shared_pass_layer.safe_z, target_z);
+    double safe_z               = std::max(m_shared_pass_layer.safe_z, target_z);
+    // S3 review (a): right after a tool change without a tower, do not come down to the group top before the travel.
+    // Travel at the Z the change template left (an absolute Z the writer read, e.g. Bambu's max_layer_z + 3) and at
+    // least a fixed clearance over the group top (templates that lift relatively, e.g. the U1's G91 Z1.5), capped by
+    // the printable height. Key off travels at the template's Z too, so no clearance is lost.
+    if (m_shared_pass_layer.after_change) {
+        m_shared_pass_layer.after_change = false;
+        double clear = std::max(m_writer.get_position().z(), m_shared_pass_layer.safe_z + SharedPassChangeClearance);
+        clear        = std::min(clear, double(m_config.printable_height.value) + m_config.z_offset.value);
+        safe_z       = std::max(safe_z, clear);
+    }
 
     // Travel acceleration and jerk, as travel_to() sets them.
     unsigned int acceleration_to_set = 0;

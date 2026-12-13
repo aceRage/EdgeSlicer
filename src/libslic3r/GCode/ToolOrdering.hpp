@@ -315,6 +315,10 @@ struct MixedLayeringSharedPlan
     // object or the tower moves (an instance move or wipe_tower_x / y alone would not), so no group outlives the
     // clearance it was planned with.
     bool        watches_positions = false;
+    // S3 review (c): the key is on and the objects differ in layering, so the plan also depends on the plate's custom
+    // G-codes (a Z holding one stays alone) and on the skirt (decision 14). Print makes the ordering again when either
+    // changes after slicing; a custom G-code alone or a skirt change alone would not.
+    bool        watches_config = false;
     // S3: the plate has no prime tower (owner D5, 2026-12-12: such a plate groups when that saves tool changes).
     bool        without_tower = false;
     // Tool changes by the rotation model (mixed_layering_shared_tool_changes()), which decides.

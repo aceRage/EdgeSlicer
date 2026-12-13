@@ -16415,12 +16415,21 @@ msgstr ""
 
 #: src/libslic3r/Print.cpp
 #, possible-boost-format
-msgid "The objects have different layer heights. Where their layers are less than one layer apart, they print in one pass per filament and share their tool changes: %1% of %2% layers share, and the plate makes %3% tool changes instead of %4%."
+msgid "The objects have different layer heights. Where their layers are less than the finest layer height apart, they print in one pass per filament and share their tool changes: %1% of %2% layers share, and the plate makes %3% tool changes instead of %4%."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+msgid "1 tool change could not be shared."
 msgstr ""
 
 #: src/libslic3r/Print.cpp
 #, possible-boost-format
-msgid "%1% tool changes are still extra."
+msgid "%1% tool changes could not be shared."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+#, possible-boost-format
+msgid "The prime tower covers %1%%% of the bed (%2% x %3% mm). The objects have different layer heights and share the tool changes they can. Give the objects the same layer height, or use fewer colours per layer."
 msgstr ""
 
 #: src/libslic3r/Print.cpp

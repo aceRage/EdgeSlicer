@@ -983,7 +983,10 @@ private:
         bool   active  = false; // the layer prints several member Zs
         bool   pending = false; // the next travel starts a visit: up, level, down to m_nominal_z
         double safe_z  = 0.;    // the group top, z_offset and z hop included
+        bool   after_change = false; // S3 review (a): a tool change without a tower ran; the next visit travels higher
     } m_shared_pass_layer;
+    // S3 review (a): the least clearance over the group top for the first travel after a tool change without a tower.
+    static constexpr double SharedPassChangeClearance = 3.;
     // The group top (z_offset included) of the layer printed last when it was a grouped one, else 0 (S2 review (f): the
     // final purge's no-drop unload).
     double m_shared_pass_last_top = 0.;

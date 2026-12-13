@@ -617,7 +617,9 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
 static Polygon mixed_layering_shared_tower_footprint(const Print &print)
 {
     const PrintConfig &config = print.config();
-    if (! print.has_wipe_tower() || config.prime_tower_per_object.value)
+    // S3 review (a2): "Prime tower per object" acts only when printing by object, where there is no plate tower. By layer
+    // the plate tower is there and keeps its clearance.
+    if (! print.has_wipe_tower())
         return {};
     WipeTowerFootprint footprint = print.estimate_plate_wipe_tower_footprint(false);
     if (footprint.width < EPSILON || footprint.depth < EPSILON)
@@ -643,6 +645,8 @@ MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
         plan.refused = "not a plate of different layer heights";
         return plan;
     }
+    // S3 review (c): from here on the plan reads the skirt and the custom G-codes.
+    plan.watches_config = true;
     if (m_all_printing_extruders.size() < 2) {
         plan.refused = "one filament";
         return plan;

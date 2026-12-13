@@ -1106,6 +1106,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             if ((opt_key == "wipe_tower_x" || opt_key == "wipe_tower_y" || opt_key == "wipe_tower_rotation_angle")
                 && (WipeTower2::wait_for_temp_enabled(m_config) || m_tool_ordering.shared_pass().watches_positions))
                 steps.emplace_back(psWipeTower);
+            // S3 review (c): a skirt over more than one layer or a draft shield refuses the groups (decision 14).
+            else if ((opt_key == "skirt_loops" || opt_key == "skirt_height" || opt_key == "draft_shield")
+                     && m_tool_ordering.shared_pass().watches_config)
+                steps.emplace_back(psWipeTower);
             steps.emplace_back(psSkirtBrim);
         } else if (
                opt_key == "slicing_pipeline_plugin"
@@ -7354,7 +7358,7 @@ static std::string shared_pass_note(const MixedLayeringSharedPlan &plan)
 {
     // TRN %1%: object layers printed together with another object's layer; %2%: all object layers of the plate. %3% and
     // %4%: numbers of tool changes.
-    return (boost::format(L("The objects have different layer heights. Where their layers are less than one layer apart, "
+    return (boost::format(L("The objects have different layer heights. Where their layers are less than the finest layer height apart, "
                             "they print in one pass per filament and share their tool changes: %1% of %2% layers share, and "
                             "the plate makes %3% tool changes instead of %4%.")) %
             plan.shared_layers % plan.layers % plan.with % plan.without)
@@ -10633,8 +10637,12 @@ void Print::warn_mixed_layering()
         // S3: the plate shares its tool changes; any left over still join the tower layer below.
         text = shared_pass_note(plan);
         if (extra > 0) {
-            // TRN %1%: a number of tool changes.
-            text += " " + (boost::format(L("%1% tool changes are still extra.")) % extra).str();
+            // S3 review (f2): the changes the groups could not take, one or more.
+            if (extra == 1)
+                text += " " + std::string(L("1 tool change could not be shared."));
+            else
+                // TRN %1%: a number of tool changes, more than one.
+                text += " " + (boost::format(L("%1% tool changes could not be shared.")) % extra).str();
             if (plan.close_pairs > 0 || plan.near_tower > 0)
                 text += " " + std::string(L("Some objects stand too close to each other or to the prime tower to share them."));
         }
@@ -10685,11 +10693,18 @@ void Print::warn_mixed_layering()
     bed_area = std::abs(bed_area) * 0.5;
     if (data.flush_into_tower || ! tower_flush_tower_too_large(tower_w * tower_d, bed_area))
         return;
-    const std::string large = (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm) because the objects have different "
-                                              "layer heights and do not share their tool changes. Give the objects the same layer "
-                                              "height, or use fewer colours per layer.")) %
-                              int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
-                                 .str();
+    // S3 review (f1): a grouped plate shares what it can; the tower is large for the changes left.
+    const std::string large = plan.applied ?
+        (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm). The objects have different layer heights "
+                         "and share the tool changes they can. Give the objects the same layer height, or use fewer colours "
+                         "per layer.")) %
+         int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
+            .str() :
+        (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm) because the objects have different "
+                         "layer heights and do not share their tool changes. Give the objects the same layer "
+                         "height, or use fewer colours per layer.")) %
+         int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
+            .str();
     this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, large, PrintStateBase::SlicingMixedLayeringTowerLarge);
 }
 
