@@ -120,7 +120,8 @@ void add_strip(GLModel::Geometry &touch, GLModel::Geometry &cross, const Surface
         Vec3d        s;
         if (has_prev && has_next) {
             const Vec3d sum = side[prev] + side[next];
-            s               = sum.squaredNorm() > 1e-18 ? sum.normalized() : side[next];
+            // Both branches as Vec3d: clang finds an expression template against a vector ambiguous.
+            s               = sum.squaredNorm() > 1e-18 ? Vec3d(sum.normalized()) : side[next];
             const double c  = std::max(s.dot(side[next]), MinMiterCos);
             s /= c;
         } else
