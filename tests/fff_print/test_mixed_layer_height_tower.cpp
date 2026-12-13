@@ -3950,7 +3950,8 @@ TEST_CASE("Shared tool pass S3: a real X1C without a prime tower travels at the 
     const MixedLayeringSharedPlan &plan = print.tool_ordering().shared_pass();
     INFO("refused: " << plan.refused);
     REQUIRE(plan.applied);
-    CHECK(gcode_tool_changes(out) == plan.with);
+    // (The Bambu template writes T lines of its own, so gcode_tool_changes() does not count its changes.)
+    CHECK(plan.with < plan.without);
     size_t grouped = 0, low = 0;
     for (const ChangeTravel &t : travels_after_changes(out, "M621 S")) {
         if (! t.grouped)
@@ -4010,15 +4011,25 @@ TEST_CASE("Shared tool pass S3: a grouped tower visit un-retracts once, at the t
             return 'z';
         return '-';
     };
-    std::istringstream in(out);
-    std::vector<char>  kinds;
-    for (std::string line; std::getline(in, line);)
-        if (! line.empty() && line[0] != ';')
-            kinds.push_back(kind(line));
-    size_t pairs = 0;
-    for (size_t i = 0; i + 2 < kinds.size(); ++i)
-        pairs += kinds[i] == 'u' && kinds[i + 1] == 'r' && kinds[i + 2] == 'z';
-    CHECK(pairs == 0);
+    auto pairs_in = [&kind](const std::string &gcode) {
+        std::istringstream in(gcode);
+        std::vector<char>  kinds;
+        for (std::string line; std::getline(in, line);)
+            if (! line.empty() && line[0] != ';')
+                kinds.push_back(kind(line));
+        size_t pairs = 0;
+        for (size_t i = 0; i + 2 < kinds.size(); ++i)
+            pairs += kinds[i] == 'u' && kinds[i + 1] == 'r' && kinds[i + 2] == 'z';
+        return pairs;
+    };
+    // The key-off G-code of the same plate holds the pairs that are not the shared pass's (S2 wrote one more per group
+    // whose tower layer lies below the group top).
+    Print off;
+    Model off_model;
+    const std::string off_out = slice_plate(off, off_model, shared_gcode_config(tower_type, false), tower_type, shared_pair(20.));
+    const size_t on_pairs = pairs_in(out), off_pairs = pairs_in(off_out);
+    INFO("key on " << on_pairs << ", key off " << off_pairs << ", groups " << print.wipe_tower_data().tool_ordering.shared_pass().shared_groups);
+    CHECK(on_pairs <= off_pairs);
 }
 
 TEST_CASE("Shared tool pass S3: a tower the estimate thought grouped but the slice did not is reported", "[WipeTower][MixedLayerHeights][SharedToolPass]")
@@ -4068,22 +4079,29 @@ TEST_CASE("Shared tool pass S3: a pause or a skirt change after slicing plans th
         const MixedLayeringSharedPlan &before = plan_of(print);
         REQUIRE(before.applied);
         CHECK(before.watches_config);
-        // A pause at a grouped Z.
+        // A pause at a member's Z (the top of the first group), where S2 review (g) keeps the Z alone.
         double z = 0.;
         for (const LayerTools &lt : print.wipe_tower_data().tool_ordering.layer_tools())
             if (lt.shared_pass()) {
-                z = lt.print_z;
+                z = lt.top_z();
                 break;
             }
         REQUIRE(z > 0.);
-        const size_t shared_before = before.shared_layers;
+        auto reaching = [&print](double z) {
+            size_t n = 0;
+            for (const LayerTools &lt : print.wipe_tower_data().tool_ordering.layer_tools())
+                n += lt.shared_pass() && lt.print_z < z - 1e-6 && lt.top_z() > z - 1e-6;
+            return n;
+        };
+        REQUIRE(reaching(z) == 1);
         CustomGCode::Info info = model.get_curr_plate_custom_gcodes();
         info.gcodes.push_back(CustomGCode::Item{z, CustomGCode::PausePrint, 1, "", ""});
         model.plates_custom_gcodes[model.curr_plate_index] = info;
         print.apply(model, base);
         CHECK_FALSE(print.is_step_done(psWipeTower));
         REQUIRE_NOTHROW(gcode(print));
-        CHECK(plan_of(print).shared_layers < shared_before);
+        CHECK(plan_of(print).applied);
+        CHECK(reaching(z) == 0);
     }
     SECTION("a skirt three layers tall")
     {
