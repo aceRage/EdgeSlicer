@@ -10659,7 +10659,7 @@ void Print::warn_mixed_layering()
             const double clearance = mixed_layering_shared_clearance(nozzles.empty() ? 0. : *std::max_element(nozzles.begin(), nozzles.end()));
             // TRN %1%: a distance in mm.
             text += " " + (boost::format(L("Objects at least %1% mm apart from each other and from the prime tower would share them.")) %
-                           float_to_string_decimal_point(clearance, 1))
+                           float_to_string_decimal_point(clearance))
                               .str();
         }
     }
