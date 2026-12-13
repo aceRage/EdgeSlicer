@@ -94,6 +94,7 @@ add_executable(${_TEST_NAME}_tests
 	test_offset_layers.cpp
 	test_curved_tops.cpp
 	test_surface_filaments.cpp
+	test_feature_filament_parts.cpp
 	test_overlap_carving.cpp
 	test_perimeters.cpp
 	test_counterbore_bridging.cpp

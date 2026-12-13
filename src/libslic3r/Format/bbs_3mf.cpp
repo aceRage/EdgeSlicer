@@ -2849,6 +2849,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
 
         const int max_filament_id = max_supported_filament_id_from_project_config(config);
+        const ConfigOptionStrings *physical_colours = config.option<ConfigOptionStrings>("filament_colour");
+        const int max_physical_id = physical_colours != nullptr && ! physical_colours->values.empty() ?
+            int(physical_colours->values.size()) : 0;
         for (ModelObject* mo : m_model->objects) {
             const ConfigOptionInt* extruder_opt = dynamic_cast<const ConfigOptionInt*>(mo->config.option("extruder"));
             int extruder_id = 0;
@@ -2860,6 +2863,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             if (mo->volumes.size() == 1) {
                 mo->volumes[0]->config.erase("extruder");
+                // The object list shows a single part as its object: its feature filaments go there too,
+                // or the hidden part value wins over every edit the user makes on the object.
+                if (max_physical_id > 0)
+                    hoist_sole_part_feature_filaments(*mo, max_physical_id);
             }
             else {
                 for (ModelVolume* mv : mo->volumes) {

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 namespace Slic3r {
@@ -632,7 +633,7 @@ static void append_region_filaments(const ConfigBase *scope, const ConfigBase *f
 // or the volume replaces the wall and infill filaments (the plate's defaults of filament 1 among them) and resets the
 // outer wall and surface filaments to follow it; a feature filament set on the same scope then overrides that.
 static std::vector<int> part_region_filaments(const ConfigBase &global, const ConfigBase &object, const ConfigBase &volume,
-                                              int fallback_extruder)
+                                              int fallback_extruder, bool model_part)
 {
     // wall, sparse, solid (0 = not set), then outer wall, top, bottom (0 = follow the walls).
     static const char *const keys[] = { "wall_filament", "sparse_infill_filament", "solid_infill_filament",
@@ -650,7 +651,18 @@ static std::vector<int> part_region_filaments(const ConfigBase &global, const Co
     };
     apply(global, false);
     apply(object, true);
+    // keep_object_feature_filaments() (PrintObject.cpp): a part's "extruder" fills only the features its object
+    // leaves unset; a feature the part sets itself still wins. A modifier's "extruder" still overrides everything.
+    int object_value[6];
+    std::copy(std::begin(value), std::end(value), std::begin(object_value));
     apply(volume, true);
+    if (const ConfigOption *ext = volume.option("extruder"); model_part && ext != nullptr && ext->getInt() > 0)
+        for (size_t i = 0; i < 6; ++ i) {
+            const ConfigOption *own = volume.option(keys[i]);
+            const ConfigOption *obj = object.option(keys[i]);
+            if (obj != nullptr && (i >= 3 || obj->getInt() > 0) && own == nullptr)
+                value[i] = object_value[i];
+        }
     std::vector<int> out;
     for (size_t i = 0; i < 3; ++ i)
         out.emplace_back(value[i] > 0 ? value[i] : fallback_extruder);
@@ -773,7 +785,8 @@ MixedPlateBedFirstLayer mixed_plate_bed_first_layer(const Model &model, const Dy
                     extruder = object_extruder;
                 // The region's filaments as the slicer resolves them: the plate's feature filaments (filament 1 by
                 // default) only where neither the object nor the volume sets an extruder.
-                uses.push_back({ part_region_filaments(global, object->config.get(), volume->config.get(), extruder), min_z });
+                uses.push_back({ part_region_filaments(global, object->config.get(), volume->config.get(), extruder,
+                                                volume->is_model_part()), min_z });
 
                 if (volume->is_model_part() && volume->is_mm_painted()) {
                     std::vector<indexed_triangle_set> per_state;

@@ -5586,28 +5586,33 @@ static std::vector<std::string> substruct(std::vector<std::string> const& l, std
     return t;
 }
 
-static DynamicPrintConfig resolved_model_config_for_tab(const DynamicPrintConfig& config)
+// `object_config`: the parent object's config when `config` is a part's. A part's filament fills only the
+// feature filaments its object leaves unset (keep_object_feature_filaments(), PrintObject.cpp); the others
+// show the object's choice, which the part tab inherits from the object tab.
+static DynamicPrintConfig resolved_model_config_for_tab(const DynamicPrintConfig& config, const DynamicPrintConfig* object_config = nullptr)
 {
     DynamicPrintConfig resolved(config);
 
     if (const auto* extruder_opt = config.option<ConfigOptionInt>("extruder"); extruder_opt != nullptr && extruder_opt->value > 0) {
         const int extruder = extruder_opt->value;
-        if (!resolved.has("wall_filament"))
-            resolved.set_key_value("wall_filament", new ConfigOptionInt(extruder));
-        if (!resolved.has("outer_wall_filament"))
-            resolved.set_key_value("outer_wall_filament", new ConfigOptionInt(0));
-        if (!resolved.has("sparse_infill_filament"))
-            resolved.set_key_value("sparse_infill_filament", new ConfigOptionInt(extruder));
-        if (!resolved.has("solid_infill_filament"))
-            resolved.set_key_value("solid_infill_filament", new ConfigOptionInt(extruder));
+        // 1-based keys: 0 there is "default", not a choice of the object.
+        auto object_sets = [object_config](const char* key, bool one_based) {
+            const auto* opt = object_config != nullptr ? object_config->option<ConfigOptionInt>(key) : nullptr;
+            return opt != nullptr && (!one_based || opt->value > 0);
+        };
+        auto fill = [&resolved, &object_sets](const char* key, int value, bool one_based) {
+            if (!resolved.has(key) && !object_sets(key, one_based))
+                resolved.set_key_value(key, new ConfigOptionInt(value));
+        };
+        fill("wall_filament", extruder, true);
+        fill("outer_wall_filament", 0, false);
+        fill("sparse_infill_filament", extruder, true);
+        fill("solid_infill_filament", extruder, true);
         // EdgeSlicer surface filaments: the object's filament resets them to "Same as walls"
         // (apply_to_print_region_config(), PrintObject.cpp).
-        if (!resolved.has("top_surface_filament"))
-            resolved.set_key_value("top_surface_filament", new ConfigOptionInt(0));
-        if (!resolved.has("bottom_surface_filament"))
-            resolved.set_key_value("bottom_surface_filament", new ConfigOptionInt(0));
-        if (!resolved.has("ironing_filament"))
-            resolved.set_key_value("ironing_filament", new ConfigOptionInt(0));
+        fill("top_surface_filament", 0, false);
+        fill("bottom_surface_filament", 0, false);
+        fill("ironing_filament", 0, false);
     }
 
     if (!resolved.has("solid_infill_filament") && resolved.has("sparse_infill_filament"))
@@ -5701,14 +5706,14 @@ void TabPrintModel::update_model_config()
     m_null_keys.clear();
     if (!m_object_configs.empty()) {
         DynamicPrintConfig const & global_config= *m_config;
-        const DynamicPrintConfig local_config = resolved_model_config_for_tab(m_object_configs.begin()->second->get());
+        const DynamicPrintConfig local_config = resolved_model_config_for_tab(m_object_configs.begin()->second->get(), this->parent_object_config(m_object_configs.begin()->first));
         DynamicPrintConfig diff_config;
         std::vector<std::string> all_keys = local_config.keys(); // at least one has these keys
         std::vector<std::string> local_keys = intersect(m_keys, all_keys); // all equal on these keys
         if (m_object_configs.size() > 1) {
             std::vector<std::string> global_keys = m_keys; // all equal with global on these keys
             for (auto & config : m_object_configs) {
-                const DynamicPrintConfig resolved_config = resolved_model_config_for_tab(config.second->get());
+                const DynamicPrintConfig resolved_config = resolved_model_config_for_tab(config.second->get(), this->parent_object_config(config.first));
                 auto equals = global_config.equal(resolved_config);
                 global_keys = intersect(global_keys, equals);
                 diff_config.apply_only(resolved_config, substruct(resolved_config.keys(), equals));
@@ -6178,6 +6183,14 @@ TabPrintPart::TabPrintPart(ParamsPanel* parent) :
     TabPrintModel(parent, concat(PrintRegionConfig().keys(), SettingsFactory::part_support_keys()))
 {
     m_parent_tab = wxGetApp().get_model_tab();
+}
+
+// A part entry is always a ModelVolume (ObjectSettings::update_settings_list). Its object's feature filaments
+// win over the part's own filament (keep_object_feature_filaments(), PrintObject.cpp).
+const DynamicPrintConfig* TabPrintPart::parent_object_config(ObjectBase* entry) const
+{
+    const auto* volume = dynamic_cast<const ModelVolume*>(entry);
+    return volume != nullptr && volume->get_object() != nullptr ? &volume->get_object()->config.get() : nullptr;
 }
 
 void TabPrintPart::notify_changed(ObjectBase * object)

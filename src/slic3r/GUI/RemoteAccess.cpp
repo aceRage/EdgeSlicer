@@ -3962,8 +3962,8 @@ void paint_state_of(const std::string& key, PaintState& s)
 }
 
 // GUI thread. What the revision is made of, cheaply: per model part its ObjectID, type, mesh (an edit
-// replaces the shared pointer) and paint timestamp (every change to the paint gives a new one, undo
-// included), then the palette. Empty when no object has that key.
+// replaces the shared pointer), paint timestamp (every change to the paint gives a new one, undo
+// included) and Airbrush field (likewise a new pointer per change), then the palette. Empty when no object has that key.
 std::string paint_fingerprint_of(const std::string& key)
 {
     PresetBundle* bundle = wxGetApp().preset_bundle;
@@ -3973,9 +3973,11 @@ std::string paint_fingerprint_of(const std::string& key)
             continue;
         std::ostringstream fp;
         fp << key << '\n';
+        // The Airbrush field too (paint_v1_spray): a spray commits a new field pointer. The cached
+        // snapshot holds the fields, so a freed field's address cannot come back as a new one.
         for (const ModelVolume* mv : o->volumes)
             fp << mv->id().id << ' ' << int(mv->type()) << ' ' << (const void*) mv->mesh_ptr().get() << ' '
-               << mv->mmu_segmentation_facets.timestamp() << '\n';
+               << mv->mmu_segmentation_facets.timestamp() << ' ' << (const void*) mv->airbrush_field.get() << '\n';
         fp << PaintV1::palette_hash(paint_palette(*bundle));
         return fp.str();
     }
@@ -4025,6 +4027,30 @@ const PaintV1::VolumeSnapshot* paint_volume(const PaintV1::ObjectSnapshot& o, in
         if (int(v.index) == index && v.paintable())
             return &v;
     return nullptr;
+}
+
+// GUI thread. The PC's Airbrush tool settings (what a new spray on the PC starts with), as the colour
+// painting gizmo loads them (GLGizmoMmuSegmentation::airbrush()).
+Airbrush::BrushSettings paint_airbrush_brush()
+{
+    Airbrush::BrushSettings brush;
+    if (const AppConfig* cfg = wxGetApp().app_config; cfg != nullptr && cfg->has("airbrush_brush"))
+        brush = Airbrush::BrushSettings::from_string(cfg->get("airbrush_brush"));
+    brush.sanitize();
+    return brush;
+}
+
+// GUI thread. Is the colour painting tool open on object `oi` (it would write its own working copy back
+// over a tablet's change)?
+bool paint_gizmo_open_on(Plater* plater, int oi)
+{
+    for (GLCanvas3D* canvas : { plater->get_view3D_canvas3D(), plater->get_assmeble_canvas3D() }) {
+        if (canvas == nullptr) continue;
+        if (canvas->get_gizmos_manager().get_current_type() == GLGizmosManager::EType::MmSegmentation &&
+            canvas->get_selection().get_object_idx() == oi)
+            return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -4084,6 +4110,7 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_session_open(const std::string
 // GET /api/paint/sessions/{id}            the session: revision, volumes, transforms, palette, paint depth
 // GET /api/paint/sessions/{id}/mesh?volume={index}[&rev=]   that volume's mesh (psmesh1)
 // GET /api/paint/sessions/{id}/paint?volume={index}[&rev=]  the PC's painting of it (pspaint1)
+// GET /api/paint/sessions/{id}/spray?volume={index}[&rev=]  its Airbrush field (psspray1, paint_v1_spray)
 // 404: an unknown (or dropped) session, an object no longer in the project, a volume that is not a
 // model part. 409 with the current revision: rev= is not what the PC has now.
 RemoteAccess::ApiResponse RemoteAccess::api_paint_session(const std::string& id, const std::string& what, const std::string& query)
@@ -4101,11 +4128,15 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_session(const std::string& id,
         std::shared_ptr<const PaintState> state;
         std::string                       revision, fingerprint;
         bool                              fresh { true };
+        Airbrush::BrushSettings           brush;
     };
     auto read = std::make_shared<Read>();
     const bool reuse = !what.empty();
-    bool       ok    = run_on_main([read, key, reuse]() { paint_state_cached(key, reuse, read->state, read->revision, read->fingerprint, read->fresh); },
-                                   30000, "reading a paint session");
+    const bool spray = what == "/spray";
+    bool       ok    = run_on_main([read, key, reuse, spray]() {
+        paint_state_cached(key, reuse, read->state, read->revision, read->fingerprint, read->fresh);
+        if (spray) read->brush = paint_airbrush_brush();
+    }, 30000, "reading a paint session");
     if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
     const std::shared_ptr<const PaintState> s = read->state;
     if (!s || !s->found) { r.status = 404; r.body = json_error("the object is no longer in the project"); return r; }
@@ -4136,6 +4167,11 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_session(const std::string& id,
     if (what == "/mesh") {
         r.type = "application/x-edgeslicer-psmesh";
         r.body = PaintV1::encode_mesh(v->mesh->its);
+    } else if (spray) {
+        // paint_v1_spray: the part's Airbrush field on the tablet's grid (an empty one without a spray).
+        r.headers += "X-Spray-Revision: " + PaintV1::spray_revision(v->field) + "\r\n";
+        r.type = "application/x-edgeslicer-psspray";
+        r.body = PaintV1::encode_spray(v->field.get(), read->brush);
     } else {
         r.type = "application/x-edgeslicer-pspaint";
         r.body = PaintV1::encode_paint(*v->mesh, v->paint);
@@ -4215,13 +4251,9 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, c
         paint_state_of(key, now);
         if (!now.found) { *result = { 404, { { "error", "the object is no longer in the project" } } }; return; }
         const int oi = now.object.index;
-        for (GLCanvas3D* canvas : { plater->get_view3D_canvas3D(), plater->get_assmeble_canvas3D() }) {
-            if (canvas == nullptr) continue;
-            if (canvas->get_gizmos_manager().get_current_type() == GLGizmosManager::EType::MmSegmentation &&
-                canvas->get_selection().get_object_idx() == oi) {
-                *result = { 409, { { "error", "the colour painting tool is open on this object on the PC; close it and send again" } } };
-                return;
-            }
+        if (paint_gizmo_open_on(plater, oi)) {
+            *result = { 409, { { "error", "the colour painting tool is open on this object on the PC; close it and send again" } } };
+            return;
         }
         const std::string    rev  = PaintV1::revision(now.object, now.palette);
         PaintV1::ApplyPlan   plan = PaintV1::plan_apply(*req, now.object, rev, known ? base.get() : nullptr, now.palette.size());
@@ -4246,6 +4278,194 @@ RemoteAccess::ApiResponse RemoteAccess::api_paint_apply(const std::string& id, c
         paint_remember(id, result->second["revision"].get<std::string>(), after->object);
     r.status = result->first;
     r.body   = result->second.dump();
+    return r;
+}
+
+// POST /api/paint/sessions/{id}/spray, form path={the hub's spooled body}: the hub's own call for POST
+// /r/<token>/i/<pid>/paint/{id}/spray (Airbrush P1, H1; paint_v1_spray). Read once and deleted, like an
+// apply. The GUI thread only takes a snapshot (a few ms); the checks, the merge into the PC's field and the
+// PC's own bake run on this request's thread, as the gizmo bakes on a worker; then the GUI thread checks the
+// object did not change meanwhile (else the whole thing is planned again, twice at most) and commits field
+// and paint - with the tablet's brush edits from an embedded PSA1 - as one undo step, "Spray from tablet".
+// The cost meter's estimate runs here afterwards.
+RemoteAccess::ApiResponse RemoteAccess::api_paint_spray(const std::string& id, const std::string& path_in)
+{
+    ApiResponse               r;
+    boost::system::error_code ec;
+    const fs::path            path    = fs::weakly_canonical(fs::path(path_in), ec);
+    const fs::path            uploads = fs::weakly_canonical(fs::path(RemoteHub::uploads_dir()), ec);
+    if (path_in.empty() || !fs::is_regular_file(path, ec)) { r.status = 404; r.body = json_error("no such file"); return r; }
+    if (path.parent_path().parent_path() != uploads) { r.status = 400; r.body = json_error("only a body the hub spooled can be applied"); return r; }
+    std::string body;
+    {
+        const auto size = fs::file_size(path, ec);
+        if (!ec && size <= PaintV1::MAX_SPRAY_BYTES) {
+            boost::nowide::ifstream f(path.string(), std::ios::binary);
+            body.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        fs::remove_all(path.parent_path(), ec); // read once: the body is not kept on the PC
+    }
+    auto        req = std::make_shared<PaintV1::SprayRequest>();
+    std::string error;
+    if (body.empty() || !PaintV1::decode_spray_request(body, *req, error)) {
+        r.status = 400;
+        r.body   = json_error(error.empty() ? "the spray body could not be read" : error);
+        return r;
+    }
+    body.clear();
+    body.shrink_to_fit();
+    std::string key;
+    auto        base  = std::make_shared<PaintV1::PaintByVolume>();
+    bool        known = false;
+    {
+        std::lock_guard<std::mutex> lock(m_paint_mutex);
+        auto                        it = m_paint_sessions.find(id);
+        if (it != m_paint_sessions.end()) {
+            key = it->second.object_key;
+            if (req->has_apply)
+                for (const auto& e : it->second.seen)
+                    if (e.first == req->apply.revision) { *base = e.second; known = true; }
+        }
+    }
+    if (key.empty()) { r.status = 404; r.body = json_error("no such paint session"); return r; }
+
+    // What the GUI thread hands over: the object (meshes and fields shared, paint copied), its
+    // fingerprint, and what the plan needs from the PC's settings.
+    struct Prep
+    {
+        int                     status { 200 };
+        nlohmann::json          answer;
+        PaintState              state;
+        std::string             fingerprint;
+        PaintV1::SprayContext   context;
+    };
+    struct Commit
+    {
+        int                                 status { 200 };
+        nlohmann::json                      answer;
+        bool                                changed { false };
+        nlohmann::json                      volumes;
+        std::string                         undo_label;
+        std::shared_ptr<PaintState>         after;
+        std::shared_ptr<Airbrush::CostJob>  cost;
+        bool                                swap_assumed { false };
+    };
+    auto blocked_answer = [](const std::pair<int, std::string>& b) {
+        return nlohmann::json { { "error", b.second }, { "code", "busy" } };
+    };
+    auto plan = std::make_shared<PaintV1::SprayPlan>();
+    auto done = std::make_shared<Commit>();
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        auto prep = std::make_shared<Prep>();
+        bool ok   = run_on_main([prep, key, blocked_answer]() {
+            Plater* plater = wxGetApp().plater();
+            if (auto blocked = edit_blocked(plater); blocked.first != 200) {
+                prep->status = blocked.first;
+                prep->answer = blocked_answer(blocked);
+                return;
+            }
+            paint_state_of(key, prep->state);
+            if (!prep->state.found) { prep->status = 404; prep->answer = { { "error", "the object is no longer in the project" } }; return; }
+            if (paint_gizmo_open_on(plater, prep->state.object.index)) {
+                prep->status = 409;
+                prep->answer = { { "error", "the colour painting tool is open on this object on the PC; close it and send again" }, { "code", "gizmo_open" } };
+                return;
+            }
+            prep->fingerprint = paint_fingerprint_of(key);
+            PaintV1::SprayContext& c = prep->context;
+            c.filaments = prep->state.palette.size();
+            c.brush     = paint_airbrush_brush();
+            if (PresetBundle* bundle = wxGetApp().preset_bundle) {
+                c.printer_nozzle          = Airbrush::finest_nozzle(bundle->printers.get_edited_preset().config);
+                const size_t num_physical = size_t(std::max(wxGetApp().filaments_cnt(), 0));
+                c.ladder                  = Airbrush::ladder_from_mixed(bundle->mixed_filaments, num_physical);
+            }
+        }, 30000, "reading an object to spray");
+        if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
+        const std::string rev = PaintV1::revision(prep->state.object, prep->state.palette);
+        if (prep->status != 200) {
+            if (prep->status == 409) prep->answer["revision"] = rev;
+            r.status = prep->status;
+            r.body   = prep->answer.dump();
+            return r;
+        }
+        // Off the GUI thread: the checks, the merge and the PC's own bake.
+        *plan = PaintV1::plan_spray(*req, prep->state.object, rev, known ? base.get() : nullptr, prep->context);
+        if (plan->status == 200)
+            PaintV1::run_spray(*plan);
+        if (plan->status != 200) {
+            r.status = plan->status;
+            r.body   = plan->answer.dump();
+            return r;
+        }
+        *done = Commit();
+        const std::string fingerprint = prep->fingerprint;
+        const int         oi          = prep->state.object.index;
+        ok = run_on_main([plan, done, key, fingerprint, oi, blocked_answer]() {
+            Plater* plater = wxGetApp().plater();
+            if (auto blocked = edit_blocked(plater); blocked.first != 200) {
+                done->status = blocked.first;
+                done->answer = blocked_answer(blocked);
+                return;
+            }
+            if (paint_gizmo_open_on(plater, oi)) {
+                done->status = 409;
+                done->answer = { { "error", "the colour painting tool is open on this object on the PC; close it and send again" }, { "code", "gizmo_open" } };
+                return;
+            }
+            // Anything the plan was made from that changed while it baked (paint, a field, a mesh, the
+            // palette, undo): plan it again.
+            if (paint_fingerprint_of(key) != fingerprint) { done->changed = true; return; }
+            Model& model = plater->model();
+            if (oi < 0 || size_t(oi) >= model.objects.size()) { done->changed = true; return; }
+            ModelObject* o = model.objects[size_t(oi)];
+            if (!plan->jobs.empty() || !plan->apply.paint.empty()) {
+                plater->select_view_3D("3D");
+                // One undo step: the tablet's brush edits, each sprayed part's field and its baked paint.
+                plater->take_snapshot(PaintV1::SPRAY_UNDO_LABEL);
+                done->volumes = PaintV1::commit_spray(*o, *plan);
+                // As the PC's own colour gizmo does after a bake (GLGizmoMmuSegmentation::notify_paint_changed).
+                wxGetApp().obj_list()->update_info_items(size_t(oi));
+                plater->get_partplate_list().notify_instance_update(oi, 0);
+                plater->get_view3D_canvas3D()->post_event(SimpleEvent(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS));
+                plater->notify_filament_usage_changed();
+            } else
+                done->volumes = nlohmann::json::array();
+            done->undo_label = topmost_undo_label(plater);
+            done->after      = std::make_shared<PaintState>();
+            paint_state_of(key, *done->after);
+            // The cost meter's job, estimated off this thread below.
+            if (PresetBundle* bundle = wxGetApp().preset_bundle; bundle != nullptr && !o->instances.empty()) {
+                const size_t num_physical = size_t(std::max(wxGetApp().filaments_cnt(), 0));
+                done->cost = std::make_shared<Airbrush::CostJob>(
+                    Airbrush::make_cost_job(*o, 0, bundle->full_config(), bundle->mixed_filaments, num_physical, &done->swap_assumed));
+            }
+        }, 120000, "committing a tablet spray");
+        if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
+        if (!done->changed)
+            break;
+    }
+    if (done->changed) {
+        r.status = 409;
+        r.body   = nlohmann::json { { "error", "the object kept changing on the PC while the spray baked; send again" }, { "code", "busy" } }.dump();
+        return r;
+    }
+    if (done->status != 200) {
+        r.status = done->status;
+        r.body   = done->answer.dump();
+        return r;
+    }
+    std::string new_rev;
+    if (done->after && done->after->found) {
+        new_rev = PaintV1::revision(done->after->object, done->after->palette);
+        paint_remember(id, new_rev, done->after->object);
+    }
+    std::unique_ptr<Airbrush::CostJobResult> cost;
+    if (done->cost && !done->cost->parts.empty())
+        cost = std::make_unique<Airbrush::CostJobResult>(Airbrush::run_cost_job(*done->cost));
+    r.body = PaintV1::spray_answer(new_rev, done->undo_label, plan->apply.triangles, done->volumes,
+                                   PaintV1::spray_cost_json(cost.get(), done->swap_assumed))
+                 .dump();
     return r;
 }
 
@@ -4530,7 +4750,8 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
         // 3: slice_v1 (plates/{index}/result, jobs/{id}/cancel, presets type, image ETags);
         // 4: PR D, arrange (layout lists overhanging instances, plates/loose, blocked, arrange /
         //    orient, objects/printable, transform plate=, undo); 5: PR F; 6: PR E; 7: PR G (plates,
-        //    objects and save); 8: paint_v1 (H1, paint objects and read sessions); 9: paint_v1 apply (H2)
+        //    objects and save); 8: paint_v1 (H1, paint objects and read sessions); 9: paint_v1 apply (H2);
+        //    10: paint_v1_spray (Airbrush P1 H1, GET and POST paint/sessions/{id}/spray)
         j["version"] = SliceV1::INSTANCE_API_VERSION;
         j["routes"]  = nlohmann::json::array({
             { {"method", "GET"},  {"path", "/api"},                        {"description", "this manifest"} },
@@ -4603,6 +4824,8 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "GET"},  {"path", "/api/paint/sessions/{id}/mesh?volume={index}[&rev=]"}, {"description", "that model part's mesh, application/x-edgeslicer-psmesh: \"PSM1\", uint32 vertex count, uint32 triangle count, float32 x,y,z per vertex (volume mesh space, mm), uint32 a,b,c per triangle, little-endian; mesh_hash = SHA-256 of everything after the 12-byte header. X-Mesh-Hash and X-Paint-Revision headers; 409 {error, revision} when rev= is not the current revision"} },
             { {"method", "GET"},  {"path", "/api/paint/sessions/{id}/paint?volume={index}[&rev=]"}, {"description", "the PC's painting of that model part, application/x-edgeslicer-pspaint: \"PSP1\", uint32 state count, then per state uint32 state (1-based filament), uint32 count n, n x 9 float32 (three corners, mesh space), n x uint32 original triangle; unpainted is not listed. 409 as for /mesh"} },
             { {"method", "POST"}, {"path", "/api/paint/sessions/{id}/apply"}, {"description", "H2 (the hub's own call for POST /r/<token>/i/<pid>/paint/{id}/apply, which spools the tablet's body - not proxied): form path={that file}. The body is application/x-edgeslicer-psapply: \"PSA1\", the 16-hex revision it painted on, uint32 volume count; per volume uint32 index, uint32 triangle count, 64-hex mesh hash, uint32 tree count, then per tree (ascending) uint32 triangle, uint32 n, n bytes of paint wire tree (EdgeSlicerApp docs/paint_wire_v0.md). The touched triangles take the trees, every other triangle keeps the PC's paint (per-triangle merge); one undo step \"Paint from tablet\". A part's Airbrush spray is kept: the tablet's paint counts as touch-ups that the PC's next spray keeps (/pair lists paint_v1_keeps_airbrush; older PCs dropped the spray). Answers {ok, revision, undo_label, triangles, volumes [{index, airbrush_kept, airbrush_dropped}]}, airbrush_kept true for a part that has a spray and airbrush_dropped always false; 400 a bad body (tree, triangle, volume, a filament the project lacks); 404 unknown session or object; 409 slicing or busy, the colour painting tool open on that object, a changed mesh, or {error, revision, conflicts [{volume, triangles}]} when the PC painted some of the same triangles since that revision"} },
+            { {"method", "GET"},  {"path", "/api/paint/sessions/{id}/spray?volume={index}[&rev=]"}, {"description", "paint_v1_spray (Airbrush P1): that model part's Airbrush field on the tablet's grid, application/x-edgeslicer-psspray: \"PSF1\", 16-hex field revision (all 0 = no field), float32 cell size (0.15 mm), 3 x float64 origin (mesh space), uint32 slot count, 8 x uint32 slot filament ids, float32 grain mm, uint32 seed, float32 nozzle mm (0 = Auto), uint32 mix steps (0 = off), uint32 cell count, then per cell int32 i, j, k, uint8 surface class (0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z), 8 x uint8 weights by slot; sorted by (i, j, k, class), little-endian. A part without a spray answers an empty field with the settings a new PC spray starts with. X-Paint-Revision, X-Mesh-Hash and X-Spray-Revision headers; 409 as for /mesh"} },
+            { {"method", "POST"}, {"path", "/api/paint/sessions/{id}/spray"}, {"description", "paint_v1_spray (the hub's own call for POST /r/<token>/i/<pid>/paint/{id}/spray, which spools the tablet's body - not proxied): form path={that file}. The body is \"PSS1\", the 16-hex session revision, uint32 L and L bytes of an optional PSA1 apply body (applied first: the tablet's brush edits become touch-ups), uint32 volume count; per volume uint32 index, uint32 triangle count, 64-hex mesh hash, 16-hex field revision it read, float32 cell size, 3 x float64 origin, float32 grain, uint32 seed, uint32 slot count, 8 x uint32 slot filament ids, uint32 cell count, cells as in GET .../spray with absolute weights (by this volume's slots). The cells are merged into the part's field by cell centre (a field is created on a part without one) and baked with the PC's own bake off the UI thread; one undo step \"Spray from tablet\". Answers {ok, revision, undo_label, triangles, volumes [{index, field_revision, cells, slots, grain_mm, seed, touchups, bake {...}}], cost {swaps, layers, multi_tool_layers, purge_mm3, purge_g, swap_seconds, swap_time_assumed, warn_purge, warn_time, ms} | null}; 400 {error, code?} a bad body, a filament the project lacks, or a 9th filament on a part (code too_many_filaments); 404 unknown session or object; 409 {error, code, revision}: spray_changed (the part's field changed since it was read: field_revision), mesh_changed, gizmo_open, busy, paint_conflict / paint_changed (the PSA1, as apply), spray_needs_pc (an old spray the PC must reset first)"} },
             { {"method", "GET"},  {"path", "/api/archive[?printer={id}]"}, {"description", "the G-code archive (Preferences > Ultra > Store G-Code Files): every file this PC has sent to a printer while it was on, newest first, as {enabled, max, records}. Each record is {id, time, file, sent_name, size, sha256, printer {id, kind bambu|snapmaker|printhost|connect, name, model}, plate, plate_name, project_title, filaments [{index, type, colour, grams}], estimated_time_s, estimated_weight_g, source desktop|phone, mode upload|print, has_thumbnail, exists (its file is still on disk), mapping (the toolhead mapping a Snapmaker send used, in the wire form /send takes) and spoolman_deduct (a Spoolman deduction was asked for)} - names and sizes only, never a path on the PC. `printer` filters by the printer id a send used"} },
             { {"method", "GET"},  {"path", "/api/archive/{id}"},        {"description", "one record, the same fields a row of /api/archive carries plus `exists` (its file is still on disk)"} },
             { {"method", "GET"},  {"path", "/api/archive/{id}/thumbnail.png"}, {"description", "the plate preview stored with that record"} },
@@ -4841,13 +5064,17 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             const std::string form = body.empty() ? query : body;
             return api_paint_apply(rest.substr(0, slash), query_param(form, "path"));
         }
+        if (slash != std::string::npos && rest.substr(slash) == "/spray" && PaintV1::is_session_id(rest.substr(0, slash))) {
+            const std::string form = body.empty() ? query : body;
+            return api_paint_spray(rest.substr(0, slash), query_param(form, "path"));
+        }
     }
     if (path.compare(0, 16, "/paint/sessions/") == 0 && method == "GET") {
         const std::string rest  = path.substr(16);
         const size_t      slash = rest.find('/');
         const std::string id    = slash == std::string::npos ? rest : rest.substr(0, slash);
         const std::string what  = slash == std::string::npos ? std::string() : rest.substr(slash);
-        if (PaintV1::is_session_id(id) && (what.empty() || what == "/mesh" || what == "/paint"))
+        if (PaintV1::is_session_id(id) && (what.empty() || what == "/mesh" || what == "/paint" || what == "/spray"))
             return api_paint_session(id, what, query);
     }
     // The G-code archive. The id is a name this PC made (letters, digits, . - _), so it needs no
