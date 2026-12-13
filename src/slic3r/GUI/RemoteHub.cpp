@@ -9035,7 +9035,8 @@ static bool instance_api_allowed(const std::string& method, const std::string& s
         const std::string id    = slash == std::string::npos ? rest : rest.substr(0, slash);
         if (id.size() != 16 || id.find_first_not_of("0123456789abcdef") != std::string::npos) return false;
         const std::string what = slash == std::string::npos ? std::string() : rest.substr(slash);
-        return get && (what.empty() || what == "/mesh" || what == "/paint");
+        // /spray: paint_v1_spray, the part's Airbrush field (the POST is the hub's own spooled route).
+        return get && (what.empty() || what == "/mesh" || what == "/paint" || what == "/spray");
     }
 
     if (sub == "/api" || sub == "/api/")             return get;
@@ -9445,27 +9446,31 @@ void HubServer::handle_phone(tcp::socket& client, Request& r, const std::string&
             if (inst.pid == pid) target = inst;
         if (!target.alive) { respond_json(client, 404, json_error("no such slicer instance")); return; }
         const std::string base = "http://127.0.0.1:" + std::to_string(target.port);
-        // paint_v1 (H2): the tablet's paint for a session. Spooled like an upload - a painted object's
+        // paint_v1 (H2): the tablet's paint for a session (/apply), and its spray (/spray, paint_v1_spray). Spooled like an upload - a painted object's
         // body is MBs and the proxy takes 64 KiB - then handed to the slicer, which reads it once and
         // deletes it. The session id is 16 lowercase hex characters the slicer made.
         if (sub.compare(0, 7, "/paint/") == 0 && r.method == "POST") {
             const std::string tail  = sub.substr(7);
             const size_t      cut   = tail.find('/');
             const std::string sid   = cut == std::string::npos ? tail : tail.substr(0, cut);
-            if (cut == std::string::npos || tail.substr(cut) != "/apply" || !PaintV1::is_session_id(sid)) {
+            // paint_v1_spray (Airbrush P1): /spray the same way; the slicer bakes before it answers.
+            const std::string what  = cut == std::string::npos ? std::string() : tail.substr(cut);
+            const bool        spray = what == "/spray";
+            if ((what != "/apply" && !spray) || !PaintV1::is_session_id(sid)) {
                 respond_json(client, 404, json_error("no such route; see /api"));
                 return;
             }
             std::string path, error;
-            if (!spool_body(client, r, "apply.psapply", PaintV1::MAX_APPLY_BYTES, path, error)) {
+            if (!spool_body(client, r, spray ? "spray.psspray" : "apply.psapply", spray ? PaintV1::MAX_SPRAY_BYTES : PaintV1::MAX_APPLY_BYTES,
+                            path, error)) {
                 respond_json(client, error == "file too large" ? 413 : 400, json_error(error));
                 return;
             }
             gc_uploads();
             int         status = 502;
             std::string body   = json_error("the slicer did not answer");
-            Http::post(base + "/api/paint/sessions/" + sid + "/apply")
-                .timeout_connect(2).timeout_max(300)
+            Http::post(base + "/api/paint/sessions/" + sid + what)
+                .timeout_connect(2).timeout_max(spray ? 900 : 300)
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .set_post_body("path=" + percent_encode(path))
                 .on_complete([&](std::string b, unsigned st) { status = (int) st; body = b; })

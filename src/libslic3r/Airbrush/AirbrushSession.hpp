@@ -26,7 +26,9 @@
 
 namespace Slic3r {
 
+class DynamicPrintConfig;
 class MixedFilamentManager;
+class ModelObject;
 class ModelVolume;
 class TriangleMesh;
 
@@ -231,6 +233,18 @@ struct CostJobResult
 };
 
 CostJobResult run_cost_job(const CostJob &job);
+
+// The cost job of a whole object as the Airbrush tool's cost meter takes it: every model part's mesh and
+// paint placed by instance `instance_idx`, the layer heights (the object's own, else `config`, the full
+// config), the purge (the mean flush between the filaments involved), the density and the swap time.
+// `swap_assumed` is set when the printer has no load/unload time and 60 s is assumed. Used by the gizmo
+// and by the hub's tablet spray (RemotePaintV1).
+CostJob make_cost_job(const ModelObject &object, int instance_idx, const DynamicPrintConfig &config, const MixedFilamentManager &mixed,
+                      size_t num_physical, bool *swap_assumed = nullptr);
+
+// The finest nozzle of a printer config (`nozzle_diameter`), 0 when unknown: the Airbrush tool's
+// "Auto" nozzle.
+float finest_nozzle(const DynamicPrintConfig &printer_config);
 
 } // namespace Airbrush
 } // namespace Slic3r
