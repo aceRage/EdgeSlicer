@@ -253,6 +253,20 @@ json row_json(const std::string& state, const State& s)
     return available_json((int) s.objects.size(), s.skipped_count());
 }
 
+bool read_only_target(const std::string& printer_id) { return printer_id.compare(0, 3, "ph:") == 0; }
+
+Refusal target_refusal(const std::string& printer_id)
+{
+    if (read_only_target(printer_id)) return refuse(501, "unsupported", Msg::READ_ONLY);
+    return Refusal();
+}
+
+json host_row_json(const std::string& printer_id, const std::string& state, const State& s)
+{
+    if (read_only_target(printer_id)) return unavailable_json("unsupported", Msg::READ_ONLY);
+    return row_json(state, s);
+}
+
 // ---- GET /api/printers/{id}/objects -----------------------------------------------------------------
 
 Refusal objects_refusal(const std::string& state, const State& s)

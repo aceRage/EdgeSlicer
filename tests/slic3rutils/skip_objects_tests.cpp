@@ -5,6 +5,7 @@
 
 #include <catch2/catch.hpp>
 
+#include "slic3r/GUI/RemoteAccess.hpp"
 #include "slic3r/GUI/RemoteHub.hpp"
 #include "slic3r/GUI/SkipObjects.hpp"
 
@@ -479,6 +480,71 @@ TEST_CASE("Skip objects: the status query and the route", "[SkipObjects]")
     CHECK_FALSE(SO::match_route("/printers/host/objectsx", printer));
     CHECK_FALSE(SO::match_route("/objects", printer));
     CHECK_FALSE(SO::match_route("/plates/0/objects", printer));
+}
+
+// ---- ph:<id> devices are read-only here -------------------------------------------------------------
+
+TEST_CASE("Skip objects: a ph: device's row is unsupported, read-only", "[SkipObjects]")
+{
+    const json      rows     = fixture("printers_rows.json");
+    const SO::State printing = SO::parse_status(printing_status());
+    const json      row      = SO::host_row_json("ph:voron-2", "printing", printing);
+    CHECK(shape_diff(row, rows["bambu"]["skip_objects"]) == ""); // the unavailable shape
+    CHECK(row == json{ { "available", false }, { "reason", "unsupported" }, { "message", "Objects can't be skipped on this printer from here." } });
+    CHECK(SO::host_row_json("ph:voron-2", "standby", SO::State())["reason"] == "unsupported");
+    // The preset's host and the Device tab's connect stay as they are.
+    for (const char* id : { "host", "connect" }) {
+        CHECK(SO::host_row_json(id, "printing", printing) == SO::row_json("printing", printing));
+        CHECK(SO::host_row_json(id, "printing", printing)["available"] == true);
+    }
+    CHECK(SO::read_only_target("ph:x"));
+    for (const char* id : { "sm:u1-a1b2", "host", "connect", "01P00A000000000", "", "ph" })
+        CHECK_FALSE(SO::read_only_target(id));
+}
+
+TEST_CASE("Skip objects: GET /objects on a ph: device is 501 unsupported", "[SkipObjects]")
+{
+    const SO::Refusal r = SO::target_refusal("ph:voron-2");
+    REQUIRE(r.refused());
+    CHECK(r.status == 501);
+    CHECK(r.code == "unsupported");
+    CHECK(r.message == SO::Msg::READ_ONLY);
+    const json body = SO::error_json(r);
+    CHECK(shape_diff(body, fixture("objects_labels_off.json")) == ""); // {error, code, message}
+    CHECK(body == json{ { "error", "unsupported" }, { "code", 501 }, { "message", SO::Msg::READ_ONLY } });
+    for (const char* id : { "sm:u1-a1b2", "host", "connect" })
+        CHECK_FALSE(SO::target_refusal(id).refused());
+}
+
+TEST_CASE("Skip objects: action=skip_objects on a ph: device is 501 unsupported", "[SkipObjects]")
+{
+    // As RemoteControl::prepare_skip_objects runs them: the form, then the target, then the printer.
+    const std::string        form = "action=skip_objects&ids=CUBE_ID_0_COPY_0&confirm=1";
+    std::vector<std::string> ids;
+    REQUIRE_FALSE(SO::check_form(Slic3r::GUI::RemoteAccessForm::value(form, "ids"), true, ids).refused());
+    const SO::Refusal r = SO::target_refusal("ph:voron-2");
+    CHECK(r.status == 501);
+    CHECK(r.code == "unsupported");
+    CHECK(SO::error_json(r)["message"] == "Objects can't be skipped on this printer from here.");
+    // The same request to a LAN U1 goes on to the printer's checks.
+    CHECK_FALSE(SO::target_refusal("sm:u1-a1b2").refused());
+}
+
+TEST_CASE("Skip objects: the app's ids encoding round-trips through the form", "[SkipObjects]")
+{
+    // The app sends each id as /objects gave it, percent-encoded as UTF-8, joined with ','.
+    const std::string form = "action=skip_objects&ids=3DBENCHY.STL_ID_0_COPY_0,W%C3%9CRFEL_ID_1_COPY_0&confirm=1";
+    const std::string csv  = Slic3r::GUI::RemoteAccessForm::value(form, "ids");
+    CHECK(csv == "3DBENCHY.STL_ID_0_COPY_0,W\xC3\x9CRFEL_ID_1_COPY_0");
+    const std::vector<std::string> want = { "3DBENCHY.STL_ID_0_COPY_0", "W\xC3\x9CRFEL_ID_1_COPY_0" };
+    CHECK(SO::split_ids(csv) == want);
+    std::vector<std::string> ids;
+    REQUIRE_FALSE(SO::check_form(csv, Slic3r::GUI::RemoteAccessForm::value(form, "confirm") == "1", ids).refused());
+    CHECK(ids == want);
+    // And they match the printer's own names, byte for byte.
+    std::vector<std::string> named;
+    REQUIRE_FALSE(SO::check_against(ids, "printing", state_of({ "3DBENCHY.STL_ID_0_COPY_0", "W\xC3\x9CRFEL_ID_1_COPY_0", "CUBE_ID_2_COPY_0" }), named).refused());
+    CHECK(named == want);
 }
 
 // ---- the hub ----------------------------------------------------------------------------------------

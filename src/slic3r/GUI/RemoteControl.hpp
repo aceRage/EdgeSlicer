@@ -161,7 +161,8 @@ bool speaks_sdcp(const std::string& host_type_key, const std::string& printer_mo
 // connection to it (ElegooCc2Monitor).
 bool speaks_cc2(const std::string& host_type_key, const std::string& printer_model);
 
-// ---- skip objects v1 (SkipObjects.hpp), Moonraker printers: sm:<id>, host, ph:<id>, connect ----
+// ---- skip objects v1 (SkipObjects.hpp), Moonraker printers: sm:<id>, host, connect (a ph:<id>
+// device is read-only here: 501 unsupported) ----
 //
 // Unlike prepare(), both of these run on the request thread: they read the printer's exclude_object
 // status fresh over HTTP (the GUI thread must not wait on the network) and only ask the GUI thread

@@ -282,5 +282,11 @@ private:
     std::map<std::string, PaintSession> m_paint_sessions;
 };
 
+// The control route's form decoding (key=value&..., percent escapes and '+' decoded), exposed so a
+// test can pin what a client's encoding turns into (skip objects v1: ids, percent-encoded as UTF-8).
+namespace RemoteAccessForm {
+std::string value(const std::string& form, const std::string& key);
+}
+
 } // namespace GUI
 } // namespace Slic3r

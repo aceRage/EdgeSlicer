@@ -1272,6 +1272,11 @@ Refusal resolve_target(const std::string& printer, SkipTarget& t)
             if (f->cloud_connect) return refuse(501, "unsupported", SkipObjects::Msg::NOT_ON_LAN);
             return refuse(404, "no_printer", "no such printer: " + printer);
         }
+        // A ph:<id> device is read-only here, as for pause / resume / stop and the settings verbs.
+        {
+            const Refusal read_only = SkipObjects::target_refusal(printer);
+            if (read_only.refused()) return read_only;
+        }
         // PrusaLink, an Elegoo SDCP / CC2 printer: no Moonraker, no exclude_object.
         if (!f->h.host_type.empty()) return refuse(501, "unsupported", SkipObjects::Msg::NOT_KLIPPER);
         t.kind       = printer == "connect" ? "connect" : "printhost";
@@ -2101,9 +2106,9 @@ static void describe_moonraker_hosts(const std::vector<HostTarget>& targets, jso
             } else {
                 fill_from_print_stats(a.stats, *entry);
                 fill_from_heaters(a.status, *entry);
-                // Skip objects v1: the same answer carries exclude_object. Unlike pause / resume /
-                // stop, skipping is offered on a ph: device too (the contract's P0 scope).
-                (*entry)["skip_objects"] = SkipObjects::row_json(state, SkipObjects::parse_status(a.status));
+                // Skip objects v1: the same answer carries exclude_object. A ph: device is read-only
+                // here, as for pause / resume / stop (host_row_json says unsupported for it).
+                (*entry)["skip_objects"] = SkipObjects::host_row_json(t.id, state, SkipObjects::parse_status(a.status));
                 // The settings a Moonraker printer takes from the phone. Only the preset's host and
                 // the Device tab's connect can be told anything (a ph: device is read-only here).
                 if (!is_device && !caps.heaters.empty()) (*entry)["controls"] = DeviceControls::to_json(caps);

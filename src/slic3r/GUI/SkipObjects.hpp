@@ -106,6 +106,7 @@ constexpr const char* NOT_KLIPPER    = "Skipping objects works on Klipper (Moonr
 constexpr const char* NOT_ON_LAN     = "Skipping objects needs the printer on the local network.";
 constexpr const char* LOGIN_REQUIRED = "This printer requires a login for its LAN API, so its objects can't be skipped from here.";
 constexpr const char* OFFLINE        = "The printer is offline.";
+constexpr const char* READ_ONLY      = "Objects can't be skipped on this printer from here.";
 constexpr const char* NO_IDS         = "Pick at least one object to skip.";
 constexpr const char* BAD_ID         = "That isn't an object id this printer reported.";
 constexpr const char* CONFIRM        = "Skipping objects can't be undone, so the request needs confirm=1.";
@@ -130,6 +131,15 @@ nlohmann::json unavailable_json(const std::string& reason, const std::string& me
 // A Moonraker printer that answered: not_printing, unsupported (no exclude_object), labels_off
 // (printing with no objects), else available with the counts.
 nlohmann::json row_json(const std::string& state, const State& s);
+
+// A print-host device of any printer model's list (`ph:<id>`) is read-only here, as it is for pause /
+// resume / stop and the settings verbs: its row is unsupported (Msg::READ_ONLY), and GET /objects and
+// action=skip_objects answer 501 unsupported. sm:<id>, host and connect can skip objects.
+bool           read_only_target(const std::string& printer_id);
+// 501 unsupported for a read-only target, else no refusal.
+Refusal        target_refusal(const std::string& printer_id);
+// The row field for a Moonraker print host that answered: read-only for ph:<id>, else row_json.
+nlohmann::json host_row_json(const std::string& printer_id, const std::string& state, const State& s);
 
 // ---- GET /api/printers/{id}/objects -----------------------------------------------------------------
 
