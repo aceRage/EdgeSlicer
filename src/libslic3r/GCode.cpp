@@ -1293,7 +1293,13 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
         gcode += gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, start_pos + plate_origin_2d), erMixed,
                                     "Travel to a Wipe Tower");
-        gcode += gcodegen.unretract();
+        // Shared tool pass (S2 review leftover): a grouped layer reaches the tower above its planned Z and goes down to it
+        // next ("Travel down to the last wipe tower layer" below, retracted). Un-retracting here only to retract again
+        // before that descent wasted a G1 E / G1 E- pair; the descent un-retracts at the tower Z. Decided once the lift
+        // is undone, with the descent's own test, so the filament is never left retracted.
+        gcode += gcodegen.writer().unlift();
+        if (! (gcodegen.m_shared_pass_layer.active && z != -1. && ! is_approx(z, gcodegen.writer().get_position().z())))
+            gcode += gcodegen.writer().unretract();
     }
 
     // BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
@@ -2059,8 +2065,6 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         // Orca #15035: with wall gaps, approach around the tower and enter through this tcr's opening.
         if (!tcr.priming && gcodegen.last_pos_defined())
             gcode += travel_to_tower_gap(gcodegen, gcodegen.last_pos(), start_wipe_pos, gap_entry_pos);
-        gcode += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
-        gcode += gcodegen.unretract();
     } else {
         // When this is multiextruder printer without any ramming, we can just change
         // the tool without travelling to the tower. The tower entry travel then lives inside the
@@ -2081,6 +2085,15 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     const bool no_ram_before_change = !tcr.priming && new_extruder_id >= 0 && needs_toolchange && !is_ramming &&
                                       gcodegen.prime_tower_takes_changes();
     const bool goes_down_before_change = will_go_down && !changes_in_place && !no_ram_before_change;
+    if (travel_to_tower_now) {
+        gcode += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
+        // Shared tool pass (S2 review leftover, as in append_tcr): the descent below un-retracts at the tower Z, so a
+        // grouped layer does not un-retract here only to retract again before it.
+        if (gcodegen.m_shared_pass_layer.active && goes_down_before_change)
+            gcode += gcodegen.writer().unlift();
+        else
+            gcode += gcodegen.unretract();
+    }
     if (goes_down_before_change) {
         gcode += gcodegen.writer().retract();
         gcode += gcodegen.writer().travel_to_z(z, "Travel down to the last wipe tower layer.");
@@ -10901,6 +10914,9 @@ LayerResult GCode::process_layer(const Print& print,
                 has_insert_timelapse_gcode = true;
             }
             gcode_toolchange = this->set_extruder(extruder_id, print_z);
+            // S3 review (a): the first travel after a change without a tower keeps the clearance key off had.
+            if (m_shared_pass_layer.active && ! gcode_toolchange.empty())
+                m_shared_pass_layer.after_change = true;
         }
         if (!gcode_toolchange.empty()) {
             // Disable vase mode for layers that has toolchange
@@ -14401,7 +14417,17 @@ std::string GCode::shared_pass_travel_to(const Point& point, ExtrusionRole role,
     std::string gcode;
     m_shared_pass_layer.pending = false;
     m_need_change_layer_lift_z  = false;
-    const double safe_z         = std::max(m_shared_pass_layer.safe_z, target_z);
+    double safe_z               = std::max(m_shared_pass_layer.safe_z, target_z);
+    // S3 review (a): right after a tool change without a tower, do not come down to the group top before the travel.
+    // Travel at the Z the change template left (an absolute Z the writer read, e.g. Bambu's max_layer_z + 3) and at
+    // least a fixed clearance over the group top (templates that lift relatively, e.g. the U1's G91 Z1.5), capped by
+    // the printable height. Key off travels at the template's Z too, so no clearance is lost.
+    if (m_shared_pass_layer.after_change) {
+        m_shared_pass_layer.after_change = false;
+        double clear = std::max(m_writer.get_position().z(), m_shared_pass_layer.safe_z + SharedPassChangeClearance);
+        clear        = std::min(clear, double(m_config.printable_height.value) + m_config.z_offset.value);
+        safe_z       = std::max(safe_z, clear);
+    }
 
     // Travel acceleration and jerk, as travel_to() sets them.
     unsigned int acceleration_to_set = 0;

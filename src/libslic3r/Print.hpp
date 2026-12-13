@@ -1915,14 +1915,22 @@ public:
     // tower threshold is local: the thinnest layer of the objects printing at each Z (ToolOrdering). Plates of fixed
     // layer heights keep the plate-wide threshold of PR 1.
     bool                        wipe_tower_mixed_layering_local() const;
+    // Shared tool pass S3 (owner D5, 2026-12-12): a plate without a prime tower, printed by layer, whose objects differ in
+    // layering (the test wipe_tower_mixed_layering() makes) and that none of the limits a tower plate has for the groups
+    // rules out (different first layer heights, a raft, nozzles of different sizes, smooth timelapse, Local-Z or mixed
+    // filaments). Its layers group, under mixed_layering_shared_pass, when that saves tool changes (a tool changer, the
+    // U1 with its tower off, filament changes between objects). Only config and model state.
+    bool                        shared_pass_layering_without_tower() const;
     // Orca #15146: the error validate() reports, last, for a prime tower whose estimated body leaves the
     // bed shape (a delta or custom bed's missing corner); empty when it fits or there is no tower.
     std::string                 prime_tower_off_bed_error() const;
     const WipeTowerData&        wipe_tower_data(size_t filaments_cnt = 0) const;
     // The plate tower as estimated before slicing (what wipe_tower_data() reports until the tower step is done), from the
     // inputs the GUI's and the CLI's placement estimate (PartPlate::estimate_wipe_tower_footprint()) takes. Mixed layer
-    // heights (PR 2) size it for the tool changes its tower layers hold (mixed_layering_purge_factor()).
-    WipeTowerFootprint          estimate_plate_wipe_tower_footprint() const;
+    // heights (PR 2) size it for the tool changes its tower layers hold (mixed_layering_purge_factor()). With
+    // `shared_pass` (S3) the tower layers of the shared tool pass groups when the slice is sure to make them
+    // (mixed_layering_shared_estimate()); false gives PR 3's box, which is never smaller.
+    WipeTowerFootprint          estimate_plate_wipe_tower_footprint(bool shared_pass = true) const;
     // Each object's layer_height and height; for an object with a variable layer height profile or height range modifiers
     // also the layers it will print (planned_object_layering()); and on a plate whose layering differs its filaments.
     std::vector<MixedLayeringObject> mixed_layering_objects() const;
