@@ -383,6 +383,8 @@ TEST_CASE("A single part's feature filaments move to its object on load", "[Feat
     boost::filesystem::create_directories(tmp_root);
     Slic3r::set_temporary_dir(tmp_root.string());
     const std::string file = (tmp_root / "sole_part_feature_filaments.3mf").string();
+    // The loader counts physical filaments by their colours; ids above them (mixed / image rows) stay on the part.
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = { "#FF0000", "#00FF00", "#0000FF" };
     StoreParams store_params;
     store_params.path     = file.c_str();
     store_params.model    = &model;
@@ -471,6 +473,13 @@ TEST_CASE("Hoisting a single part's feature filaments keeps what prints", "[Feat
         CHECK(part_region(print, 0).sparse_infill_filament.value == before.sparse_infill_filament.value);
         CHECK(part_region(print, 0).outer_wall_filament.value == before.outer_wall_filament.value);
         CHECK(part_region(print, 0).wall_filament.value == before.wall_filament.value);
+    }
+    SECTION("a mixed or image row id stays on the part") {
+        part->config.set("wall_filament", 4);
+        CHECK(hoist_sole_part_feature_filaments(*object, 3));
+        CHECK(part->config.opt_int("wall_filament") == 4);
+        CHECK(object->config.opt_int("wall_filament") == 3);
+        CHECK(! part->config.has("outer_wall_filament"));
     }
     SECTION("an object with several parts is left alone") {
         object->add_volume(TriangleMesh(its_make_cube(5., 5., 5.)))->set_type(ModelVolumeType::MODEL_PART);

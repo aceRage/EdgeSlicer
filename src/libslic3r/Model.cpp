@@ -5025,7 +5025,7 @@ void check_model_ids_equal(const Model &model1, const Model &model2)
 
 #endif /* NDEBUG */
 
-bool hoist_sole_part_feature_filaments(ModelObject &object)
+bool hoist_sole_part_feature_filaments(ModelObject &object, int max_physical_filament)
 {
     if (object.volumes.size() != 1 || ! object.volumes.front()->is_model_part())
         return false;
@@ -5037,6 +5037,9 @@ bool hoist_sole_part_feature_filaments(ModelObject &object)
                              "top_surface_filament", "bottom_surface_filament", "ironing_filament" }) {
         const ConfigOption *opt = part.config.get().option(key);
         if (opt == nullptr)
+            continue;
+        // A mixed or image row id stays: the image fill tool keeps its binding on the part.
+        if (opt->getInt() > max_physical_filament)
             continue;
         // Wall / sparse / solid infill filament 0 is "default": below a part "extruder" it drops the object's
         // choice (keep_object_feature_filaments), otherwise slicing ignores it and the object's value prints.

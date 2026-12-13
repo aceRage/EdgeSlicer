@@ -2,6 +2,7 @@
 #define slic3r_Model_hpp_
 
 #include "libslic3r.h"
+#include <limits>
 #include "enum_bitmask.hpp"
 #include "Geometry.hpp"
 #include "ObjectID.hpp"
@@ -2214,8 +2215,9 @@ void check_model_ids_equal(const Model &model1, const Model &model2);
 // key on that hidden part (kept by an older project, Bambu Studio or a merge) silently defeated the object's
 // setting the user edits: no change, no reslice. Move those keys to the object, keeping what prints (the
 // part's value wins, as it did). The GUI does the same for every key when a part delete leaves one part.
+// Values above max_physical_filament (mixed or image rows, which the image fill tool binds to the part) stay.
 // Returns whether anything moved.
-bool hoist_sole_part_feature_filaments(ModelObject &object);
+bool hoist_sole_part_feature_filaments(ModelObject &object, int max_physical_filament = std::numeric_limits<int>::max());
 
 static const float SINKING_Z_THRESHOLD = -0.001f;
 static const double SINKING_MIN_Z_THRESHOLD = 0.05;
