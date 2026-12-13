@@ -660,7 +660,7 @@ static std::vector<int> part_region_filaments(const ConfigBase &global, const Co
         for (size_t i = 0; i < 6; ++ i) {
             const ConfigOption *own = volume.option(keys[i]);
             const ConfigOption *obj = object.option(keys[i]);
-            if (obj != nullptr && (i >= 3 || obj->getInt() > 0) && (own == nullptr || (i < 3 && own->getInt() <= 0)))
+            if (obj != nullptr && (i >= 3 || obj->getInt() > 0) && own == nullptr)
                 value[i] = object_value[i];
         }
     std::vector<int> out;

@@ -1017,13 +1017,12 @@ static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerR
             if (! volume.material_id().empty())
                 apply(&volume.material()->config.get());
             // keep_object_feature_filaments() (PrintObject.cpp): a part's own "extruder" no longer clears
-            // the object's choice; only the part's own sparse_infill_filament replaces it.
+            // the object's choice; only the part's own sparse_infill_filament (Default included) replaces it.
             if (object_choice && volume.get_object()->config.get().has(key)) {
-                const auto own = [](const DynamicPrintConfig &config) {
-                    const auto *opt = config.opt<ConfigOptionInt>(key);
-                    return opt != nullptr && opt->value > 0;
-                };
-                if (! own(volume.config.get()) && (volume.material_id().empty() || ! own(volume.material()->config.get())))
+                const DynamicPrintConfig *material = volume.material_id().empty() ? nullptr : &volume.material()->config.get();
+                const bool part_filament = sets_base_filament(volume.config.get()) || (material != nullptr && sets_base_filament(*material));
+                const bool part_key      = volume.config.get().has(key) || (material != nullptr && material->has(key));
+                if (part_filament && ! part_key)
                     explicit_choice = true;
             }
             apply(layer_range.config);

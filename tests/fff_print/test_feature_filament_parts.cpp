@@ -198,13 +198,13 @@ TEST_CASE("A part's own feature filaments win over its object's", "[FeatureFilam
     make_object(print, model, config, 2);
     ModelObject *object = model.objects.front();
     object->config.set("extruder", 1);
-    object->config.set("wall_filament", 2);
+    object->config.set("wall_filament", 3);
     object->config.set("sparse_infill_filament", 3);
     object->volumes[0]->config.set("extruder", 1);
     object->volumes[1]->config.set("extruder", 2);
     object->volumes[1]->config.set("sparse_infill_filament", 1);
     object->volumes[1]->config.set("outer_wall_filament", 3);
-    // 0 is "default" for the 1-based keys: not a choice, so the object's wall filament stays.
+    // Default (0) on the part drops the object's choice: the part's own filament prints its walls.
     object->volumes[1]->config.set("wall_filament", 0);
     print.apply(model, config);
 
@@ -214,7 +214,7 @@ TEST_CASE("A part's own feature filaments win over its object's", "[FeatureFilam
     CHECK(b.sparse_infill_filament.value == 1);
     CHECK(a.outer_wall_filament.value == 0);
     CHECK(b.outer_wall_filament.value == 3);
-    CHECK(a.wall_filament.value == 2);
+    CHECK(a.wall_filament.value == 3);
     CHECK(b.wall_filament.value == 2);
 }
 

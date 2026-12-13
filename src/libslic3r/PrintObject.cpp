@@ -5611,10 +5611,11 @@ static void keep_object_feature_filaments(PrintRegionConfig &out, const DynamicP
         if (one_of(key, keys_extruders) && opt->value <= 0)
             continue;
         bool part_sets_key = false;
+        // Any value the part sets counts, Default (0) included: a part's Default drops the object's choice and
+        // the part's filament prints the feature (has_explicit_sparse_infill_filament(), PrintApply.cpp, agrees).
         for (const DynamicPrintConfig *cfg : part_configs)
-            if (cfg != nullptr)
-                if (const auto *own = cfg->opt<ConfigOptionInt>(key); own != nullptr && (own->value > 0 || ! one_of(key, keys_extruders)))
-                    part_sets_key = true;
+            if (cfg != nullptr && cfg->has(key))
+                part_sets_key = true;
         if (part_sets_key)
             continue;
         if (ConfigOption *dst = out.option(key, false); dst != nullptr)
