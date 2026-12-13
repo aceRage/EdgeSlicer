@@ -773,6 +773,8 @@ protected:
 	virtual void    on_value_change(const std::string& opt_key, const boost::any& value) override;
 
 	virtual void    notify_changed(ObjectBase * object) = 0;
+	// The object config behind an entry's own config (a part's object), or nullptr.
+	virtual const DynamicPrintConfig* parent_object_config(ObjectBase* /*entry*/) const { return nullptr; }
 
 	virtual void	reload_config();
 
@@ -824,6 +826,7 @@ public:
 	~TabPrintPart() {}
 protected:
 	virtual void    notify_changed(ObjectBase * object) override;
+	const DynamicPrintConfig* parent_object_config(ObjectBase* entry) const override;
 };
 
 class TabPrintLayer : public TabPrintModel

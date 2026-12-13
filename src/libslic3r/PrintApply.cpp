@@ -988,7 +988,8 @@ static void paint_surface_filaments(PrintRegionConfig &cfg, int painted_extruder
 // replace the sparse infill filament before that config's own feature keys are applied (Orca keeps an
 // explicit feature filament over the base extruder instead). So an "extruder" clears an earlier
 // explicit choice here too; otherwise a process choice would keep the object's filament, which is
-// neither the choice nor the paint.
+// neither the choice nor the paint. Exception (keep_object_feature_filaments(), PrintObject.cpp): a
+// part's "extruder" does not clear its object's own choice.
 static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerRangeRegions &layer_range, int region_id,
                                                const PrintRegionConfig &default_region_config)
 {
@@ -1011,9 +1012,20 @@ static bool has_explicit_sparse_infill_filament(const PrintObjectRegions::LayerR
                     explicit_choice = choice->value > 0;
             };
             apply(&volume.get_object()->config.get());
+            const bool object_choice = explicit_choice;
             apply(&volume.config.get());
             if (! volume.material_id().empty())
                 apply(&volume.material()->config.get());
+            // keep_object_feature_filaments() (PrintObject.cpp): a part's own "extruder" no longer clears
+            // the object's choice; only the part's own sparse_infill_filament replaces it.
+            if (object_choice && volume.get_object()->config.get().has(key)) {
+                const auto own = [](const DynamicPrintConfig &config) {
+                    const auto *opt = config.opt<ConfigOptionInt>(key);
+                    return opt != nullptr && opt->value > 0;
+                };
+                if (! own(volume.config.get()) && (volume.material_id().empty() || ! own(volume.material()->config.get())))
+                    explicit_choice = true;
+            }
             apply(layer_range.config);
             return explicit_choice;
         }

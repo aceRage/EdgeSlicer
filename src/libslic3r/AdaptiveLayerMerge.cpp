@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 namespace Slic3r {
@@ -650,7 +651,18 @@ static std::vector<int> part_region_filaments(const ConfigBase &global, const Co
     };
     apply(global, false);
     apply(object, true);
+    // keep_object_feature_filaments() (PrintObject.cpp): the volume's "extruder" fills only the features its object
+    // leaves unset; a feature the volume sets itself still wins.
+    int object_value[6];
+    std::copy(std::begin(value), std::end(value), std::begin(object_value));
     apply(volume, true);
+    if (const ConfigOption *ext = volume.option("extruder"); ext != nullptr && ext->getInt() > 0)
+        for (size_t i = 0; i < 6; ++ i) {
+            const ConfigOption *own = volume.option(keys[i]);
+            const ConfigOption *obj = object.option(keys[i]);
+            if (obj != nullptr && (i >= 3 || obj->getInt() > 0) && (own == nullptr || (i < 3 && own->getInt() <= 0)))
+                value[i] = object_value[i];
+        }
     std::vector<int> out;
     for (size_t i = 0; i < 3; ++ i)
         out.emplace_back(value[i] > 0 ? value[i] : fallback_extruder);
