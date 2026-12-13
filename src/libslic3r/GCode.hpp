@@ -41,6 +41,10 @@
 
 namespace Slic3r {
 
+// EDGE: printing by object, the head rises at least this far above the tallest object before the end G-code when the
+// last object is lower (the Z hop when it is larger). Matches the A2L filament change's max_layer_z + 3.
+static constexpr double BY_OBJECT_END_LIFT_MARGIN = 3.;
+
 // Forward declarations.
 class GCode;
 struct WipeInwardSupport;

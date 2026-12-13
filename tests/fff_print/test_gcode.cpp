@@ -1655,7 +1655,7 @@ EndOfPrint slice_end(std::vector<TriangleMesh> meshes, const DynamicPrintConfig 
     Model model;
     init_print(std::move(meshes), print, model, config);
     if (margin != nullptr)
-        *margin = std::max(print.config().z_hop.get_at(0), 0.4);
+        *margin = std::max(print.config().z_hop.get_at(0), BY_OBJECT_END_LIFT_MARGIN);
     return end_of_print(Test::gcode(print));
 }
 
@@ -1668,7 +1668,7 @@ TEST_CASE("By object, tall object first: the nozzle rises above it before the en
         { "default",               {} },
         { "z offset",              { {"z_offset", "0.3"} } },
         { "no z hop",              { {"z_hop", "0"} } },
-        { "large z hop",           { {"z_hop", "1.5"} } },
+        { "z hop above the margin", { {"z_hop", "4.5"} } },
         { "raft",                  { {"raft_layers", "3"} } },
         { "klipper, relative E",   { {"gcode_flavor", "klipper"}, {"use_relative_e_distances", "1"} } },
         { "marlin 2, absolute E",  { {"gcode_flavor", "marlin2"}, {"use_relative_e_distances", "0"} } },
@@ -1777,7 +1777,7 @@ TEST_CASE("By object: the gantry-reach warning is a slicing warning too, from a 
     // The same effective setting drives the end lift: by object, the end G-code starts above the cylinder; by
     // layer, the last layer is the cylinder's top and nothing moves.
     if (setting.by_object)
-        CHECK(end.z_at_end_gcode > end.top_extrusion_z + 0.1);
+        CHECK(end.z_at_end_gcode == Approx(end.top_extrusion_z + std::max(print.config().z_hop.get_at(0), BY_OBJECT_END_LIFT_MARGIN)).margin(0.001));
     else
         CHECK(end.z_at_end_gcode == Approx(end.top_extrusion_z));
 }
@@ -1810,6 +1810,125 @@ TEST_CASE("By object, nothing taller printed before the last object: the end of 
         REQUIRE(end.last_extrusion_z == Approx(end.top_extrusion_z));
         CHECK(end.lift_comments == 0);
         CHECK(end.z_moves_after == 0);
+    }
+}
+
+TEST_CASE("By object: the end lift stops at the printable height", "[GCode][ByObjectEndLift]")
+{
+    DynamicPrintConfig config = end_lift_config("by object");
+    config.set_deserialize_strict({{"printable_height", 31.5}, {"z_hop", 0.4}});
+    const EndOfPrint end = slice_end({make_cube(20., 20., 30.), make_cube(20., 20., 10.)}, config);
+    REQUIRE(end.end_found);
+    REQUIRE(end.top_extrusion_z == Approx(30.).margin(0.01));
+    CHECK(end.z_at_end_gcode == Approx(31.5));
+    CHECK(end.lift_comments == 1);
+}
+
+namespace {
+
+// An A2L user's plate (2026-12-13), as boxes with smaller footprints at the same gap: the front object 59.6 mm tall,
+// printed first, and the back object, whose last layer is 58.76 mm (0.84 mm lower), 85.6 mm behind it in Y. With 0.4 mm above the tallest top the end G-code
+// started at Z 60.0 and the A2L touched the front object during its end macros.
+const char *const a2l_change_mark = ";A2L_CHANGE_MARK";
+
+DynamicPrintConfig a2l_user_plate_config(bool two_filaments)
+{
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    if (two_filaments)
+        cfg.set_num_extruders(2);
+    cfg.set_deserialize_strict({
+        {"print_sequence",                   "by object"},
+        {"printer_structure",                "i3"},
+        {"printable_area",                   "0x0,330x0,330x320,0x320"},
+        {"printable_height",                 325.},
+        {"extruder_clearance_radius",        73.},
+        {"extruder_clearance_max_radius",    73.},
+        {"extruder_clearance_dist_to_rod",   56.5},
+        {"extruder_clearance_height_to_rod", 25.},
+        {"extruder_clearance_height_to_lid", 325.},
+        {"skirt_loops",                      0},
+        {"brim_type",                        "no_brim"},
+        {"enable_prime_tower",               0},
+        {"layer_height",                     0.12},
+        {"initial_layer_print_height",       0.2},
+        {"sparse_infill_density",            "5%"},
+        {"gcode_comments",                   1},
+        {"machine_start_gcode",              ""},
+    });
+    for (double &v : cfg.option<ConfigOptionFloats>("z_hop")->values)
+        v = 0.4;
+    cfg.set_key_value("machine_end_gcode", new ConfigOptionString(";MACHINE_END_MARK\nG1 X0 Y295 F3000\n"));
+    // Empty: a filament end G-code is also written at the change between the objects.
+    for (std::string &v : cfg.option<ConfigOptionStrings>("filament_end_gcode")->values)
+        v.clear();
+    // What the A2L's filament change does with Z: up to max_layer_z + 3 before its cutter moves, and stay there.
+    cfg.set_key_value("change_filament_gcode",
+                      new ConfigOptionString(std::string(a2l_change_mark) + "\nG1 Z{max_layer_z + 3.0} F1200\nT[next_extruder]\n"));
+    return cfg;
+}
+
+void add_box(Model &model, const char *name, double x, double y, double sx, double sy, double sz, int extruder)
+{
+    ModelObject *object = model.add_object();
+    object->name        = name;
+    object->add_volume(TriangleMesh(its_make_cube(sx, sy, sz)));
+    object->volumes.front()->config.set("extruder", extruder);
+    object->add_instance()->set_offset(Vec3d(x, y, 0.));
+    object->ensure_on_bed();
+}
+
+} // namespace
+
+TEST_CASE("By object, an A2L user's plate: the end G-code starts 3 mm above the tallest object", "[GCode][ByObjectEndLift]")
+{
+    const bool two_filaments = GENERATE(false, true);
+    CAPTURE(two_filaments);
+    const DynamicPrintConfig cfg = a2l_user_plate_config(two_filaments);
+    Model model;
+    add_box(model, "front", 113., 96.7, 20., 20., 59.6, 1);
+    add_box(model, "back", 167., 202.3, 20., 20., 58.8, two_filaments ? 2 : 1);
+    Print print;
+    print.apply(model, cfg);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string.empty());
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+
+    const EndOfPrint end = end_of_print(gcode);
+    REQUIRE(end.end_found);
+    // The user's numbers: the front top at 59.6, the back object's last layer at 58.76.
+    REQUIRE(end.top_extrusion_z == Approx(59.6).margin(0.001));
+    REQUIRE(end.last_extrusion_z == Approx(58.76).margin(0.001));
+    CHECK(end.lift_comments == 1);
+    CHECK(end.z_at_end_gcode == Approx(59.6 + BY_OBJECT_END_LIFT_MARGIN).margin(0.001));
+
+    // No gantry warning: the objects are further apart in Y than the rod's reach.
+    for (const PrintStateBase::Warning &w : print.step_state_with_warnings(psGCodeExport).warnings)
+        CHECK(w.message_id != int(PrintStateBase::SlicingByObjectGantryReach));
+
+    if (two_filaments) {
+        // Between the objects the change template leaves the head at 59.6 + 3 while the writer still has the X/Y of the
+        // front object's last layer. Nothing goes down before the head travels away from it (it used to go down to
+        // 59.6, the front object's top, there).
+        const size_t at = gcode.find(a2l_change_mark);
+        REQUIRE(at != std::string::npos);
+        std::istringstream lines(gcode.substr(at));
+        double lowest_z = DBL_MAX;
+        bool   moved_xy = false;
+        for (std::string line; !moved_xy && std::getline(lines, line);) {
+            const std::string code = line.substr(0, line.find(';'));
+            if (code.rfind("G1 ", 0) != 0 && code.rfind("G0 ", 0) != 0)
+                continue;
+            if (code.find(" X") != std::string::npos || code.find(" Y") != std::string::npos) {
+                moved_xy = true;
+            }
+            const size_t z_at = code.find(" Z");
+            if (z_at != std::string::npos)
+                lowest_z = std::min(lowest_z, std::atof(code.c_str() + z_at + 2));
+        }
+        REQUIRE(moved_xy);
+        REQUIRE(lowest_z < DBL_MAX);
+        CHECK(lowest_z >= 59.6 + 3. - 0.001);
     }
 }
 
