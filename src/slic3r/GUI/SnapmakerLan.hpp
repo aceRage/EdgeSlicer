@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "DeviceControls.hpp"      // Caps: what the phone may set on the printer
+#include "SkipObjects.hpp"         // State: the print's objects (exclude_object), for skipping them
 #include "SnapmakerTaskConfig.hpp" // TOOLHEAD_COUNT, end_unload_parameter, with_end_unload
 
 namespace Slic3r {
@@ -68,6 +69,10 @@ struct Status
     // The printer's G-code help lists every command the load / unload scripts use
     // (FilamentCommands::u1_filament_macros_available). Asked with the login check, not every probe.
     bool        filament_macros { false };
+    // Klipper's exclude_object status (the print's labelled objects, which are skipped, which one is
+    // printing) and the toolhead's axis limits, from the same query: the row's `skip_objects`.
+    SkipObjects::State skip;
+    SkipObjects::Bed   bed;
     bool        printing() const { return state == "printing" || state == "paused"; }
 };
 

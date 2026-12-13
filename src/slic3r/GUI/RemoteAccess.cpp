@@ -139,6 +139,8 @@ static std::string query_param(const std::string& query, const std::string& key)
     return "";
 }
 
+std::string RemoteAccessForm::value(const std::string& form, const std::string& key) { return query_param(form, key); }
+
 // Whether `key` is in the query at all ("options=" names none, a missing key names the default).
 static bool query_has_param(const std::string& query, const std::string& key)
 {
@@ -2303,6 +2305,28 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
     // One card per printer: the Device tab's connect (often through the Snapmaker cloud) gives way
     // to the same printer's LAN card while that one answers.
     try { SnapmakerLan::prefer_lan((*out)["printers"]); } catch (...) {}
+    // Skip objects v1: every row carries skip_objects. The Moonraker rows and the Bambu ones have
+    // theirs by now; what is left (a print host that is not a Klipper one, the Device tab's connect
+    // through the Snapmaker cloud) cannot skip objects from here.
+    try {
+        for (nlohmann::json& p : (*out)["printers"]) {
+            if (!p.is_object()) continue;
+            // A ph:<id> device, whatever it speaks and whether it answered: read-only here.
+            if (SkipObjects::read_only_target(p.value("id", std::string()))) {
+                p["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::READ_ONLY);
+                continue;
+            }
+            if (p.contains("skip_objects")) continue;
+            const std::string kind = p.value("kind", std::string());
+            if (kind == "bambu")
+                p["skip_objects"] = SkipObjects::unavailable_json("not_yet", SkipObjects::Msg::NOT_YET);
+            else if (p.contains("online") && p["online"].is_boolean() && !p["online"].get<bool>())
+                p["skip_objects"] = SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
+            else
+                p["skip_objects"] = SkipObjects::unavailable_json("unsupported", kind == "connect" ? SkipObjects::Msg::NOT_ON_LAN
+                                                                                                  : SkipObjects::Msg::NOT_KLIPPER);
+        }
+    } catch (...) {}
     // The person's own names (Printers tab "Rename"): on every row, so the tab, the hub's /summary
     // and the app all show them; the printer's own name stays as reported_name.
     try {
@@ -3002,22 +3026,52 @@ RemoteAccess::ApiResponse RemoteAccess::api_printer_control(const std::string& p
     // load_filament / unload_filament: which AMS / spool and slot (Bambu), or which toolhead (U1).
     req.ams     = get("ams");
     req.slot    = get("slot");
+    // skip_objects: ids=<id>,<id>,... (skip objects v1). Its refusals are {error, code, message}.
+    const bool skip = req.action == "skip_objects";
+    req.ids         = get("ids");
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_control_running) { r.status = 409; r.body = json_error("another pause / resume / stop is still running"); return r; }
+        if (m_control_running) {
+            r.status = 409;
+            r.body   = skip ? SkipObjects::error_json(SkipObjects::refuse(409, "busy", "another printer command is still running")).dump()
+                            : json_error("another pause / resume / stop is still running");
+            return r;
+        }
         m_control_running = true; // reserved until the job ends, or preparing fails below
     }
-    auto prepared = std::make_shared<std::shared_ptr<RemoteControl::Prepared>>();
-    auto result   = std::make_shared<std::pair<int, std::string>>(500, "not run");
-    take_error();
-    const bool ok = run_on_main([prepared, result, req]() { *result = RemoteControl::prepare(req, *prepared); }, 20000, "a printer control command");
-    if (!ok || result->first != 200 || !*prepared) {
-        { std::lock_guard<std::mutex> lock(m_mutex); m_control_running = false; }
-        if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
-        const std::string shown = take_error();
-        r.status = result->first == 200 ? 500 : result->first;
-        r.body   = json_error(result->second + (shown.empty() ? "" : ": " + shown));
-        return r;
+    std::shared_ptr<RemoteControl::Prepared> p;
+    if (skip) {
+        // Not on the GUI thread: the checks read the printer's objects fresh over HTTP, and
+        // prepare_skip_objects asks the GUI thread itself for the lists that live there.
+        SkipObjects::Refusal refusal;
+        try {
+            refusal = RemoteControl::prepare_skip_objects(req, p);
+        } catch (const std::exception& e) {
+            refusal = SkipObjects::refuse(502, "printer_error", std::string("reading the printer failed: ") + e.what());
+        } catch (...) {
+            refusal = SkipObjects::refuse(502, "printer_error", "reading the printer failed");
+        }
+        if (refusal.refused() || !p) {
+            { std::lock_guard<std::mutex> lock(m_mutex); m_control_running = false; }
+            if (!refusal.refused()) refusal = SkipObjects::refuse(500, "printer_error", "nothing was prepared");
+            r.status = refusal.status;
+            r.body   = SkipObjects::error_json(refusal).dump();
+            return r;
+        }
+    } else {
+        auto prepared = std::make_shared<std::shared_ptr<RemoteControl::Prepared>>();
+        auto result   = std::make_shared<std::pair<int, std::string>>(500, "not run");
+        take_error();
+        const bool ok = run_on_main([prepared, result, req]() { *result = RemoteControl::prepare(req, *prepared); }, 20000, "a printer control command");
+        if (!ok || result->first != 200 || !*prepared) {
+            { std::lock_guard<std::mutex> lock(m_mutex); m_control_running = false; }
+            if (!ok) { r.status = 503; r.body = json_error("the slicer is busy"); return r; }
+            const std::string shown = take_error();
+            r.status = result->first == 200 ? 500 : result->first;
+            r.body   = json_error(result->second + (shown.empty() ? "" : ": " + shown));
+            return r;
+        }
+        p = *prepared;
     }
     Job job;
     {
@@ -3036,7 +3090,6 @@ RemoteAccess::ApiResponse RemoteAccess::api_printer_control(const std::string& p
     RemoteControl::Sink sink;
     sink.progress = [this, id](int pct, const std::string& text) { update_job(id, pct, text); };
     sink.done     = [this, id](bool ok2, const std::string& error, const nlohmann::json& res) { finish_job(id, ok2, error, res); };
-    std::shared_ptr<RemoteControl::Prepared> p = *prepared;
     std::thread([p, sink]() { RemoteControl::run(p, sink); }).detach();
     nlohmann::json j;
     j["job"]     = id;
@@ -4733,7 +4786,8 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             { {"method", "POST"}, {"path", "/api/project/save"},            {"description", "Save project (Ctrl+S): to its own file, or a project never saved to <datadir>/hub/saves/Untitled_<stamp>.3mf (new_file true); 409 for an empty project; answers {project, new_file, dirty}"} },
             { {"method", "POST"}, {"path", "/api/undo[?expect={label}]"},   {"description", "one undo step, as Ctrl+Z in the 3D view; with expect (the undo_label arrange, orient or transform answered) nothing is undone unless that is still the last change (409 with its label); answers {ok, label}"} },
             { {"method", "GET"},  {"path", "/api/printers[?plate={index}]"}, {"description", "known printers with live status, plus configured [every printer id set up in this slicer, offline ones included - what the hub prunes its remembered rows by] and configured_unsure_kinds [bambu_cloud without a Bambu sign-in], and what a send needs:kind bambu|printhost|connect|snapmaker, online, lan_mode, access_code_set, sdcard, has_ams, model_matches, can_upload, can_print, options (the desktop's remembered defaults), upload_name (the file name the desktop's export would give plate {index}, the current plate without it - print hosts, the connected Snapmaker and a Snapmaker over the LAN); a Snapmaker over the LAN adds ip, port, added_by, toolheads, layer, total_layers and left_time_s, so one card can show everything /api/snapmaker/devices reports; and what a control needs: can_pause, can_resume, can_stop, print_status, stage, print_error {code, message, job_id, actions[]} (null when there is none; each action is {id, verb, label, needs_job_id, remote_safe} - the same buttons the desktop error dialog draws for that code) and the hms summary; a print host or connected Snapmaker that answers as a Moonraker printer adds bed_temp, bed_target and nozzles too (absent when it does not); and what the phone's native printer screen draws: controls {heaters[] {id bed|chamber|nozzle{N}, label, temp, target, min, max, settable, active}, speed {kind level|factor, value, min, max, settable, levels[]}, light {on} (absent without one), fans[] {id, label, percent}} on a Bambu printer, a LAN Snapmaker and a Moonraker print host, and ams[] {id, nozzle, side L|R|'', humidity_level, humidity_pct, temp, trays[] {id, exists, type, sub_type, color, remain, can_load, can_unload, filament_why}} plus ext_spools[] {ams_id 254|255, side, exists, type, color, can_load, can_unload} on a Bambu printer; controls.filament {load, unload, assumed} where load / unload is offered, and can_load / can_unload on each U1 toolhead; an Elegoo Centauri Carbon (a ph: device on elegoolink, listed whatever preset is selected) fills the same fields from the hub's own SDCP connection (print_status printing|paused|complete|cancelled|error|standby, offline while it does not answer), with the chamber in controls.heaters and chamber_temp, its light and part / aux / chamber fans settable, temperatures and speed read-only, the CANVAS as ams[] {id, type canvas, name, trays[] {..., active}}, camera_hint {available, max_streams, rkind elegoo, route /elegoo?id= (the Stream tab tile, #599), ip} and sdcp {live, age_s, firmware, machine_status, print_status, phase, canvas_attached}; the printer's connection is on demand: a request (this route unless ?watching=0, a control, a CANVAS read, an upload) opens it for 60 s, nobody asking means a check-in every 5 min, and a print is held to its end while ?notify=1 (the hub: somebody is subscribed); between connections the row shows the last status with sdcp.live false and no buttons"} },
-            { {"method", "POST"}, {"path", "/api/printers/{id}/control"},  {"description", "form action=pause|resume|stop[&confirm=1][&dry_run=1]: pause, resume or stop the print on that printer, exactly as the desktop's own buttons do (stop = cancel the print and needs confirm=1; pause and resume do not). Returns a job id; the job's result says what the printer then reported. 409 when the printer's own state does not allow it (see can_pause / can_resume / can_stop). {id} is any id /api/printers lists, sm:{id} for a Snapmaker over the LAN included. The same route answers a Bambu printer error with the buttons its own dialog would draw: action=resume_error|stop_error|ignore_error|idle_ignore_error|ack_close&err={code} (stop_error needs confirm=1). Which of them a given error offers is print_error.actions on GET /api/printers, where each entry is {id, verb, label, needs_job_id, remote_safe}; a verb the error does not offer, one whose code is no longer the one the printer reports, or one that needs a job_id the printer has not got, is 409, and a verb this phase keeps desktop-only (the AMS controls, drying, nozzle recheck, buzzer, purification) is 403. The same route also changes the settings the desktop Device tab changes, as that printer's `controls` on GET /api/printers lists them: action=set_temp&heater=bed|chamber|nozzle{N}&target={C} (0 = off; confirm=1 is required above 50 C while the printer is not printing; 400 above the heater's max, 409 for a read-only heater), action=set_speed&value={level 1..4 on a Bambu, only while printing | speed factor % on a Klipper printer}, action=set_light&on=1|0, action=set_fan&fan={id}&percent=0..100 - a Bambu printer through the same MachineObject calls the Device tab makes, a Moonraker printer as one /printer/gcode/script. And filament: action=load_filament|unload_filament&ams={AMS id, 128+ AMS HT, 254/255 external spool}&slot={0..3} on a Bambu printer (command_ams_change_filament, as the Device tab's Load / Unload), slot={toolhead 0..3} on a Snapmaker U1 whose G-code help lists the macros (controls.filament.assumed: INNER_FILAMENT_UNLOAD / SM_PRINT_AUTO_FEED, unverified); 409 while printing or paused, or when that slot's can_load / can_unload is false"} },
+            { {"method", "POST"}, {"path", "/api/printers/{id}/control"},  {"description", "form action=pause|resume|stop[&confirm=1][&dry_run=1]: pause, resume or stop the print on that printer, exactly as the desktop's own buttons do (stop = cancel the print and needs confirm=1; pause and resume do not). Returns a job id; the job's result says what the printer then reported. 409 when the printer's own state does not allow it (see can_pause / can_resume / can_stop). {id} is any id /api/printers lists, sm:{id} for a Snapmaker over the LAN included. The same route answers a Bambu printer error with the buttons its own dialog would draw: action=resume_error|stop_error|ignore_error|idle_ignore_error|ack_close&err={code} (stop_error needs confirm=1). Which of them a given error offers is print_error.actions on GET /api/printers, where each entry is {id, verb, label, needs_job_id, remote_safe}; a verb the error does not offer, one whose code is no longer the one the printer reports, or one that needs a job_id the printer has not got, is 409, and a verb this phase keeps desktop-only (the AMS controls, drying, nozzle recheck, buzzer, purification) is 403. The same route also changes the settings the desktop Device tab changes, as that printer's `controls` on GET /api/printers lists them: action=set_temp&heater=bed|chamber|nozzle{N}&target={C} (0 = off; confirm=1 is required above 50 C while the printer is not printing; 400 above the heater's max, 409 for a read-only heater), action=set_speed&value={level 1..4 on a Bambu, only while printing | speed factor % on a Klipper printer}, action=set_light&on=1|0, action=set_fan&fan={id}&percent=0..100 - a Bambu printer through the same MachineObject calls the Device tab makes, a Moonraker printer as one /printer/gcode/script. And filament: action=load_filament|unload_filament&ams={AMS id, 128+ AMS HT, 254/255 external spool}&slot={0..3} on a Bambu printer (command_ams_change_filament, as the Device tab's Load / Unload), slot={toolhead 0..3} on a Snapmaker U1 whose G-code help lists the macros (controls.filament.assumed: INNER_FILAMENT_UNLOAD / SM_PRINT_AUTO_FEED, unverified); 409 while printing or paused, or when that slot's can_load / can_unload is false. And skipping objects (skip objects v1, Moonraker printers: sm:{id}, host, connect; a ph:{id} device is read-only, 501 unsupported): action=skip_objects&ids={id},{id}..&confirm=1[&dry_run=1], ids as GET /api/printers/{id}/objects lists them (compared case-insensitively, sent in the printer's own spelling), checked against a fresh read of the printer's exclude_object status and sent as one /printer/gcode/script of EXCLUDE_OBJECT NAME={id} lines; returns a job id like pause. Refusals are {error, code, message}: bad_ids 400 (none, or one that is not a printer id), confirm 400 (no confirm=1: a skip cannot be undone), not_printing 409, labels_off 409, unknown_object 409, already_skipped 409, would_skip_all 400 (every object left: use stop), busy 409, offline 409, unsupported 501 (no exclude_object, not a Klipper printer, a read-only ph:{id} device, or a Bambu printer), no_printer 404, printer_error 502"} },
+            { {"method", "GET"},  {"path", "/api/printers/{id}/objects"}, {"description", "skip objects v1: the running print's objects, read fresh from a Moonraker printer's exclude_object status: {printer {id, name, kind}, source moonraker, printing (printing or paused), bed {min [x, y], max [x, y]} (toolhead axis limits; the printer preset's bed for host / connect when it reports none; else null), can_skip, reason / message (when can_skip is false), objects [{id (the printer's own name), name (derived from <object>_ID_<n>_COPY_<m>: title-cased, later copies \"Name (2)\"..; the id when it does not parse), center [x, y] or null, polygon [[x, y]..] (may be empty), skipped, current}]}. Failures are {error, code, message}: no_printer 404, offline 409, labels_off 409 (printing, no objects: sliced without labels), unsupported 501 (no exclude_object module, not a Klipper printer, a read-only ph:{id} device, or a Bambu printer), printer_error 502. GET /api/printers rows carry skip_objects {available true, total, skipped} or {available false, reason not_printing|labels_off|unsupported|not_yet|offline, message}"} },
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses"}, {"description", "the timelapse videos on that printer, newest first: {printer {id, name, kind}, source bambu_storage|moonraker, files [{name, size, time (unix s, 0 = unknown), duration_s (null = unknown), mime, has_thumbnail}], note?, stale}. A Snapmaker over the LAN (sm:{id}) or a Moonraker print host (host, ph:{id}, connect) is read through Moonraker's `timelapse` file root; a Bambu printer through the storage tunnel the Device tab uses, over the LAN (it needs the printer's IP and access code on this PC, an SD card, and the network plug-in's storage component). stale = the printer's storage was busy (a video being copied) and this is the last list. Failures are {error, code}: no_printer 404, offline 409, no_storage 409, no_lan 409, busy 409, unsupported 501, no_tunnel 501, printer_error 502/504"} },
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses/thumbnail?name={file}"}, {"description", "one video's preview picture (image/jpeg or image/png); 404 no_thumbnail when it has none"} },
             { {"method", "GET"},  {"path", "/api/printers/{id}/timelapses/video?name={file}[&download=1]"}, {"description", "the video itself. A single-range Range header is honoured (206 + Content-Range; 416 when it is not in the file), Accept-Ranges: bytes is always sent, Content-Type follows the extension, download=1 adds Content-Disposition: attachment. A Moonraker printer's file is proxied with the Range passed on; a Bambu printer's is copied to this PC's temp folder on the first request (that request is answered from the part that has arrived, so playback starts at once) and every later request for it is answered from that copy. Errors before the first byte are JSON as for the list"} },
@@ -4942,6 +4996,13 @@ RemoteAccess::ApiResponse RemoteAccess::handle_api(const std::string& method, co
             r.type    = a.type;
             r.body    = a.body;
             r.headers = a.headers;
+            return r;
+        }
+        // Skip objects v1: the running print's objects, read fresh from the printer (request thread).
+        if (SkipObjects::match_route(path, printer)) {
+            const RemoteControl::ObjectsAnswer a = RemoteControl::objects(percent_decode(printer));
+            r.status = a.status;
+            r.body   = a.body;
             return r;
         }
     }

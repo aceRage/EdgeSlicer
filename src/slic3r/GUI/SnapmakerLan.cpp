@@ -803,7 +803,7 @@ static Probe probe(const Device& d, bool ask_access)
     if (get_json(base_url(d) +
                      "/printer/objects/query?print_stats&display_status&virtual_sdcard&heater_bed&" +
                      DeviceControls::klipper_extruders_query(TOOLHEAD_COUNT) + "&print_task_config&" +
-                     DeviceControls::moonraker_controls_query(),
+                     DeviceControls::moonraker_controls_query() + "&" + SkipObjects::moonraker_query(),
                  q, qerror, 3, 2) &&
         q.contains("result") && q["result"].contains("status")) {
         r.queried      = true;
@@ -841,6 +841,9 @@ static Probe probe(const Device& d, bool ask_access)
         // Limits: the U1's own (bed 100 C, toolheads 300 C); Klipper refuses anything past its
         // configured max_temp in any case, and says so in the command's answer.
         s.caps = DeviceControls::moonraker_caps(st, 100, 300, TOOLHEAD_COUNT);
+        // The print's objects, for the phone's Skip objects (the row's skip_objects).
+        s.skip = SkipObjects::parse_status(st);
+        s.bed  = SkipObjects::parse_bed(st);
     }
     return r;
 }
@@ -1151,6 +1154,13 @@ void list_printers(json& printers)
             p["print_error"] = json { { "code", "error" }, { "message", s.message } };
         else
             p["print_error"] = nullptr;
+        // Whether the phone may skip objects of the running print (skip objects v1).
+        if (!s.online)
+            p["skip_objects"] = SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
+        else if (s.login_required)
+            p["skip_objects"] = SkipObjects::unavailable_json("unsupported", SkipObjects::Msg::LOGIN_REQUIRED);
+        else
+            p["skip_objects"] = SkipObjects::row_json(s.state, s.skip);
         printers.push_back(p);
     }
 }
