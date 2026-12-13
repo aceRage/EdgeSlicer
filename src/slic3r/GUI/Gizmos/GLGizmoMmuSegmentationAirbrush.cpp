@@ -1774,9 +1774,9 @@ void GLGizmoMmuSegmentation::airbrush_render_panel(float left, float sliders_wid
         const float                    design = b.nozzle_mm > 0.f ? b.nozzle_mm : nozzle;
         const Airbrush::AirbrushFloors f      = Airbrush::airbrush_floors_for_nozzle(design);
         if (ImGui::IsItemHovered() || grain_hovered) {
-            wxString tip = GUI::format_wxstr(_L("Speck size. A %1% mm nozzle prints specks of about %2% mm or more on walls and slopes, "
-                                                "and %3% mm or more on tops and bottoms; a finer grain there prints %3% mm specks."),
-                                             wxString::Format("%.2g", design), wxString::Format("%.2f", f.wall_mm), wxString::Format("%.2f", f.top_mm));
+            wxString tip = GUI::format_wxstr(_L("Speck size, on every face. A %1% mm nozzle prints specks of about %2% mm or more cleanly; "
+                                                "finer specks may merge or pit the surface."),
+                                             wxString::Format("%.2g", design), wxString::Format("%.2f", f.wall_mm));
             if (b.nozzle_mm > 0.f && printer > 0.f && std::abs(b.nozzle_mm - printer) > 1e-3f)
                 tip += "\n" + GUI::format_wxstr(_L("Painted for a %1% mm nozzle; the selected printer has %2% mm."),
                                                 wxString::Format("%.2g", b.nozzle_mm), wxString::Format("%.2g", printer));
