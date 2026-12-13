@@ -3762,13 +3762,13 @@ TEST_CASE("Shared tool pass S3: a plate without a prime tower groups when that s
     CHECK(plan.without_tower);
     CHECK(plan.watches_positions);
     CHECK_FALSE(off.tool_ordering().shared_pass().requested);
-    CHECK(on.tool_ordering().layer_tools().size() == plan.groups);
+    CHECK(on.wipe_tower_data().tool_ordering.layer_tools().size() == plan.groups);
     CHECK(gcode_tool_changes(on_gcode) == plan.with);
     CHECK(gcode_tool_changes(off_gcode) == plan.without);
     CHECK(gcode_tool_changes(on_gcode) < gcode_tool_changes(off_gcode));
     // The key off prints today's ordering.
     ToolOrdering today(off, (unsigned int) -1, false, false);
-    CHECK(layer_differences(off.tool_ordering().layer_tools(), today.layer_tools()) == 0);
+    CHECK(layer_differences(off.wipe_tower_data().tool_ordering.layer_tools(), today.layer_tools()) == 0);
     // Every object extrusion at its own layer's Z, no move below a printed top beside the other object (spike tests 8, 9).
     CHECK(object_extrusions_off_own_layers(on, on_gcode) == 0);
     const LowTravelScan scan = low_travel_scan(on_gcode);
@@ -3830,7 +3830,7 @@ TEST_CASE("Shared tool pass S3: plates without a prime tower that keep their lay
         CHECK(plan.close_pairs == 1);
     if (variant == 3)
         CHECK(plan.refused.find("second nozzle") != std::string::npos);
-    CHECK(layer_differences(off.tool_ordering().layer_tools(), on.tool_ordering().layer_tools()) == 0);
+    CHECK(layer_differences(off.wipe_tower_data().tool_ordering.layer_tools(), on.wipe_tower_data().tool_ordering.layer_tools()) == 0);
     CHECK(warnings_of(on, PrintStateBase::SlicingMixedLayeringToolChanges).empty());
     std::string  first;
     const size_t differ = gcode_differences(on_gcode, off_gcode, first);
