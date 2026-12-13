@@ -984,6 +984,9 @@ private:
         bool   pending = false; // the next travel starts a visit: up, level, down to m_nominal_z
         double safe_z  = 0.;    // the group top, z_offset and z hop included
     } m_shared_pass_layer;
+    // The group top (z_offset included) of the layer printed last when it was a grouped one, else 0 (S2 review (f): the
+    // final purge's no-drop unload).
+    double m_shared_pass_last_top = 0.;
     int m_start_gcode_filament = -1;
 
     // Bambu two-extruder printers (H2D/H2C/X2D). A nozzle keeps the last filament loaded into it while

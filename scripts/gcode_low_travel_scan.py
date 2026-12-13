@@ -8,12 +8,24 @@ The footprint of an object (one label block id, so one instance) is the convex h
 extrusions over the whole print, supports included, brims and skirts left out (a brim is
 one layer high, so a travel above the first layer near it is not over the object).
 
-A move counts at the lower of its two end Zs (a diagonal move is checked at its low end).
-G2 / G3 arcs are sampled. G90 / G91 and G92 are followed; every other command is ignored.
+A move counts at the lower of its two end Zs (a diagonal move is checked at its low end); a
+Z-only move is a point at its low end. G2 / G3 arcs are sampled along the arc (a full circle
+is not its zero-length chord). G90 / G91 and G92 are followed; every other command is ignored.
 
-Usage: gcode_low_travel_scan.py [--margin 0.5] [--eps 0.002] [--max-report 20] file.gcode [...]
-Exit code: 0 every file passes, 1 a violation, 2 a file without object labels or unreadable.
-Prints one summary line per file: "SCAN <file> PASS|FAIL objects=N moves_checked=M violations=V".
+The default margin, 1.5 mm, is the nozzle tip plus room; the shared tool pass keeps grouped
+objects 2 mm apart (hull to hull), so an honest plate passes up to about 1.9 mm.
+
+Not known to the scan: the prime tower (not an object block) and a second nozzle.
+
+grouped_layers counts the layers where an object extrusion is below the layer's reported Z
+(Z_HEIGHT / ;Z:), so a PASS on a key-on file shows how much was grouped.
+
+Usage: gcode_low_travel_scan.py [--margin 1.5] [--eps 0.002] [--max-report 20] [--require-groups] [--self-test] file.gcode [...]
+Exit code: 0 every file passes, 1 a violation, 2 a file without object labels, unreadable, or
+(--require-groups) with the key on and no grouped layer. --self-test first scans built-in
+G-codes (a clean one; a low travel, a Z-only descent and a full-circle arc over the other
+object) and exits 1 when one comes out wrong.
+Prints one summary line per file: "SCAN <file> PASS|FAIL|NO-GROUPS objects=N ... grouped_layers=G moves_checked=M violations=V".
 """
 
 import argparse
@@ -37,6 +49,9 @@ COMMENT_END = re.compile(r'^; stop printing object .* id:(\d+) copy (\d+)')
 FEATURE = re.compile(r'^;\s*(?:FEATURE:|TYPE:)\s*(.*)$')
 WORD = re.compile(r'([A-Za-z])\s*([-+]?(?:\d+\.?\d*|\.\d+))')
 NO_FOOTPRINT_FEATURES = ('brim', 'skirt')
+# The layer's reported Z (Bambu "; Z_HEIGHT: z", others ";Z:z") and the shared tool pass key in the config block.
+LAYER_Z = re.compile(r'^;\s*(?:Z_HEIGHT:|Z:)\s*([-+]?\d*\.?\d+)\s*$')
+KEY_ON = re.compile(r'^;\s*mixed_layering_shared_pass\s*=\s*1\s*$')
 
 
 class Move:
@@ -57,6 +72,9 @@ def parse(path):
     obj = None
     feature = ''
     use_comment_labels = None
+    key_on = False
+    layer_z = None
+    grouped_layers = set()
     with open(path, 'r', encoding='utf-8', errors='replace') as f:
         lines = f.readlines()
     # Prefer the exclude-object labels; comment labels only when there are none.
@@ -70,6 +88,13 @@ def parse(path):
             m = FEATURE.match(line)
             if m:
                 feature = m.group(1).strip().lower()
+                continue
+            m = LAYER_Z.match(line)
+            if m:
+                layer_z = float(m.group(1))
+                continue
+            if KEY_ON.match(line):
+                key_on = True
                 continue
             if use_comment_labels:
                 m = COMMENT_START.match(line)
@@ -135,6 +160,9 @@ def parse(path):
                 e = words['E']
             else:
                 extrudes = words['E'] > 1e-9
+        # A grouped layer: an object extrusion below the layer's reported Z (the group top).
+        if extrudes and obj is not None and layer_z is not None and min(z, nz) < layer_z - 0.002:
+            grouped_layers.add(layer_z)
         if head in ('G2', 'G3', 'G02', 'G03') and ('I' in words or 'J' in words):
             cx, cy = x + words.get('I', 0.0), y + words.get('J', 0.0)
             r = math.hypot(x - cx, y - cy)
@@ -155,13 +183,11 @@ def parse(path):
                     qx, qy, qz = nx, ny, nz
                 moves.append(Move(px, py, pz, qx, qy, qz, extrudes, obj, no, feature))
                 px, py, pz = qx, qy, qz
-        elif nx != x or ny != y:
+        elif nx != x or ny != y or nz != z:
+            # A Z-only move is a point, checked at its low end: a descent beside another object counts.
             moves.append(Move(x, y, z, nx, ny, nz, extrudes, obj, no, feature))
-        else:
-            # A Z-only move: kept so the scan knows Z, no XY to check.
-            pass
         x, y, z = nx, ny, nz
-    return moves, use_comment_labels
+    return moves, use_comment_labels, key_on, grouped_layers
 
 
 def convex_hull(points):
@@ -230,8 +256,8 @@ def seg_near_hull(a, b, hull, margin):
     return False
 
 
-def scan(path, margin, eps, max_report):
-    moves, comment_labels = parse(path)
+def scan(path, margin, eps, max_report, require_groups=False):
+    moves, comment_labels, key_on, grouped_layers = parse(path)
     footprint_points = {}
     for m in moves:
         if m.extrudes and m.obj is not None and not any(w in m.feature for w in NO_FOOTPRINT_FEATURES):
@@ -263,25 +289,84 @@ def scan(path, margin, eps, max_report):
         if m.extrudes and m.obj is not None and m.obj in top and not any(w in m.feature for w in NO_FOOTPRINT_FEATURES):
             top[m.obj] = max(top[m.obj], m.z0, m.z1)
     status = 'PASS' if not violations else 'FAIL'
-    print('SCAN %s %s objects=%d labels=%s moves=%d moves_checked=%d violations=%d' %
-          (path, status, len(hulls), 'comment' if comment_labels else 'exclude', len(moves), checked, len(violations)))
+    code = 0 if not violations else 1
+    if not violations and require_groups and key_on and not grouped_layers:
+        # The key is on but no layer printed an object below its reported Z: nothing grouped, nothing was tested.
+        status, code = 'NO-GROUPS', 2
+    print('SCAN %s %s objects=%d labels=%s key=%s grouped_layers=%d moves=%d moves_checked=%d violations=%d' %
+          (path, status, len(hulls), 'comment' if comment_labels else 'exclude', 'on' if key_on else 'off', len(grouped_layers),
+           len(moves), checked, len(violations)))
     for line, o, t, low, ext, mobj in violations[:max_report]:
         print('  line %d: %s at Z %.3f over object %s printed to Z %.3f (move in object %s)' %
               (line, 'extrusion' if ext else 'travel', low, o, t, mobj))
-    return (0 if not violations else 1), violations
+    return code, violations
+
+
+# Self-test: small G-codes the scan must pass or fail, so an edit cannot leave it blind. Two 10 mm squares 2.5 mm
+# apart: object 2 is printed to Z 0.4 first, then object 1 at Z 0.32 in the same layer (reported Z 0.4).
+def _square(x0, y0, z, label):
+    out = ['; start printing object, unique label id: %s' % label, 'G1 Z%.2f' % (z + 0.6), 'G1 X%.1f Y%.1f' % (x0, y0),
+           'G1 Z%.2f' % z]
+    for x, y in ((x0 + 10, y0), (x0 + 10, y0 + 10), (x0, y0 + 10), (x0, y0)):
+        out.append('G1 X%.1f Y%.1f E0.5' % (x, y))
+    return out
+
+
+def _self_test_cases():
+    head = ['; mixed_layering_shared_pass = 1', 'G90', 'M83', '; Z_HEIGHT: 0.2'] + _square(0, 0, 0.2, '1') + \
+           ['; stop printing object, unique label id: 1'] + _square(12.5, 0, 0.2, '2') + \
+           ['; stop printing object, unique label id: 2', 'G1 Z1', '; Z_HEIGHT: 0.4'] + _square(12.5, 0, 0.4, '2') + \
+           ['; stop printing object, unique label id: 2', 'G1 Z1']
+    visit = _square(0, 0, 0.32, '1')
+    tail = ['; stop printing object, unique label id: 1', 'G1 Z1']
+    return [
+        ('clean', head + visit + tail, 0),
+        # A travel at Z 0.32 across object 2.
+        ('low travel', head + visit + ['G1 X17 Y5', 'G1 X5 Y5'] + tail, 1),
+        # Level at Z 1 over object 2, then a Z-only move down to 0.32 there.
+        ('Z-only descent', head + visit + ['G1 Z1', 'G1 X17 Y5', 'G1 Z0.32', 'G1 Z1', 'G1 X5 Y5', 'G1 Z0.32'] + tail, 1),
+        # A full circle (start = end, so its chord is a point) whose far side reaches into object 2.
+        ('arc', head + visit + ['G1 X9 Y5', 'G2 X9 Y5 I2 J0'] + tail, 1),
+    ]
+
+
+def self_test(margin, eps):
+    import os
+    import tempfile
+    failed = 0
+    for name, lines, want in _self_test_cases():
+        fd, path = tempfile.mkstemp(suffix='.gcode')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+                f.write('\n'.join(lines) + '\n')
+            code, _ = scan(path, margin, eps, 0, require_groups=True)
+        finally:
+            os.remove(path)
+        ok = code == want
+        failed += 0 if ok else 1
+        print('SELFTEST %s %s (exit %d, expected %d)' % (name, 'ok' if ok else 'WRONG', code, want))
+    print('SELFTEST %s' % ('PASS' if failed == 0 else 'FAIL'))
+    return 0 if failed == 0 else 1
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('files', nargs='+')
-    ap.add_argument('--margin', type=float, default=0.5, help='footprint growth in mm (default 0.5)')
+    ap.add_argument('files', nargs='*')
+    ap.add_argument('--margin', type=float, default=1.5, help='footprint growth in mm (default 1.5)')
     ap.add_argument('--eps', type=float, default=0.002, help='Z tolerance in mm (default 0.002)')
     ap.add_argument('--max-report', type=int, default=20)
+    ap.add_argument('--require-groups', action='store_true',
+                    help='exit 2 (NO-GROUPS) for a file with the key on and no grouped layer')
+    ap.add_argument('--self-test', action='store_true', help='scan built-in G-codes that must pass or fail, then the files')
     args = ap.parse_args()
     worst = 0
+    if args.self_test:
+        worst = self_test(args.margin, args.eps)
+    elif not args.files:
+        ap.error('no files')
     for f in args.files:
         try:
-            code, _ = scan(f, args.margin, args.eps, args.max_report)
+            code, _ = scan(f, args.margin, args.eps, args.max_report, args.require_groups)
         except OSError as ex:
             print('SCAN %s ERROR %s' % (f, ex))
             code = 2

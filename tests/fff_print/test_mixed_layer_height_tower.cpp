@@ -101,6 +101,8 @@ struct PlateObject
     TestMesh test_mesh     = TestMesh::cube_20x20x20;
     // The cube's side (mm).
     double   side          = 20.;
+    // S2 review (d): a cylinder of this radius (mm) and `height` instead of the cube, when > 0.
+    double   cylinder_radius = 0.;
     // PR 3: a variable layer height profile (z0, h0, z1, h1, ...; the last z at the top), or none.
     std::vector<double> profile;
     // PR 3: a height range modifier (bottom, top) with its own layer height, or none (range_height 0).
@@ -113,13 +115,20 @@ struct PlateObject
     Vec2d    at     = Vec2d::Zero();
 };
 
+TriangleMesh plate_mesh(const PlateObject &object)
+{
+    return object.use_test_mesh          ? mesh(object.test_mesh) :
+           object.cylinder_radius > 0. ? make_cylinder(object.cylinder_radius, object.height) :
+                                         make_cube(object.side, object.side, object.height);
+}
+
 // Square cubes (20 mm unless set), one per entry, each with its own layer_height. Applies the plate; slicing is up to
 // the caller.
 void apply_plate(Print &print, Model &model, const DynamicPrintConfig &config, const char *tower_type, const std::vector<PlateObject> &objects)
 {
     std::vector<TriangleMesh> meshes;
     for (const PlateObject &object : objects)
-        meshes.emplace_back(object.use_test_mesh ? mesh(object.test_mesh) : make_cube(object.side, object.side, object.height));
+        meshes.emplace_back(plate_mesh(object));
     init_print(std::move(meshes), print, model, config);
     REQUIRE(model.objects.size() == objects.size());
     for (size_t i = 0; i < objects.size(); ++i) {
@@ -2237,10 +2246,16 @@ Polygon shared_square(double x, double y, double side)
     return Polygon({Point::new_scale(x, y), Point::new_scale(x + side, y), Point::new_scale(x + side, y + side), Point::new_scale(x, y + side)});
 }
 
+// The tower's front edge on the shared tool pass plates (its front left corner at x 15).
+constexpr double SharedTowerY = 35.;
+
 DynamicPrintConfig shared_config(const char *tower_type, bool on = true)
 {
     DynamicPrintConfig config = mixed_tower_config(tower_type);
     config.set_key_value("mixed_layering_shared_pass", new ConfigOptionBool(on));
+    // S2 review (a): objects near the tower group with nothing; keep the tower well clear of the plates here (the cubes
+    // stand within y -10 .. 10).
+    config.option<ConfigOptionFloats>("wipe_tower_y")->values = {SharedTowerY};
     return config;
 }
 
@@ -2613,9 +2628,11 @@ TEST_CASE("Shared tool pass: plates of one layer height or one filament keep the
     CHECK(layer_differences(today.layer_tools(), off_ordering.layer_tools()) == 0);
 }
 
-TEST_CASE("Shared tool pass: a pause at a member's Z goes to its group", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+TEST_CASE("Shared tool pass: a pause at a member's Z keeps that Z alone", "[WipeTower][MixedLayerHeights][SharedToolPass]")
 {
-    // Test 6 of the spike: the coarse layer at 0.40 prints in the pass anchored at the fine 0.32.
+    // Test 6 of the spike, changed by the S2 review (g): the coarse layer at 0.40 would print in the pass anchored at the
+    // fine 0.32, and the pause before the group would come one fine layer early. A Z with a custom G-code stays alone,
+    // so the pause runs before 0.40 with 0.32 printed, as with the key off.
     const char *tower_type = GENERATE("type1", "type2");
     CAPTURE(tower_type);
     Print print;
@@ -2643,9 +2660,13 @@ TEST_CASE("Shared tool pass: a pause at a member's Z goes to its group", "[WipeT
     CHECK_THAT(today_paused.front()->print_z, WithinAbs(0.40, 1e-6));
     const auto grouped_paused = paused(grouped);
     REQUIRE(grouped_paused.size() == 1);
-    CHECK_THAT(grouped_paused.front()->print_z, WithinAbs(0.32, 1e-6));
-    REQUIRE(grouped_paused.front()->shared_pass());
-    CHECK_THAT(grouped_paused.front()->top_z(), WithinAbs(0.40, 1e-6));
+    CHECK_THAT(grouped_paused.front()->print_z, WithinAbs(0.40, 1e-6));
+    CHECK_FALSE(grouped_paused.front()->shared_pass());
+    // The fine layer below it is not in a group that reaches 0.40.
+    size_t reaching = 0;
+    for (const LayerTools &lt : grouped.layer_tools())
+        reaching += lt.print_z < 0.40 - 1e-6 && lt.top_z() > 0.40 - 1e-6;
+    CHECK(reaching == 0);
 }
 
 TEST_CASE("Shared tool pass: over variable layer heights a group spans less than the local height", "[WipeTower][MixedLayerHeights][SharedToolPass]")
@@ -2774,24 +2795,121 @@ std::vector<PlateObject> shared_three(double gap, double fine = 0.12, double coa
     return {a, b, c};
 }
 
+// Two objects side by side along X, `gap` mm apart between their boxes, centred on y 0.
+std::vector<PlateObject> pair_apart(PlateObject a, PlateObject b, double gap)
+{
+    const double wa = plate_mesh(a).bounding_box().size().x(), wb = plate_mesh(b).bounding_box().size().x();
+    a.placed = b.placed = true;
+    a.at = Vec2d(-0.5 * gap - 0.5 * wa, 0.);
+    b.at = Vec2d(0.5 * gap + 0.5 * wb, 0.);
+    return {a, b};
+}
+
+// S2 review (d): the plates of tests 8, 9 and 11, each with the settings it varies.
+struct SharedVariant
+{
+    const char                                      *name;
+    std::vector<PlateObject>                         objects;
+    std::vector<std::pair<std::string, std::string>> settings;
+};
+
+// The S2 plate config (shared_gcode_config()) with a variant's settings.
+DynamicPrintConfig variant_config(const char *tower_type, const SharedVariant &variant)
+{
+    DynamicPrintConfig config = shared_gcode_config(tower_type);
+    for (const auto &[key, value] : variant.settings)
+        config.set_deserialize_strict(key, value);
+    return config;
+}
+
+std::vector<SharedVariant> shared_variants()
+{
+    PlateObject fine{6., 0.12}, coarse{6., 0.20};
+    // Worst filament assignment: the fine object all in filament 2, beside the coarse object's wall in 1.
+    PlateObject fine2 = fine;
+    fine2.wall = fine2.infill = 2;
+    PlateObject coarse12 = coarse;
+    coarse12.wall = 1;
+    coarse12.infill = 2;
+    PlateObject fine_cylinder = fine, coarse_cylinder = coarse;
+    fine_cylinder.cylinder_radius = coarse_cylinder.cylinder_radius = 10.;
+    PlateObject concave = fine;
+    concave.use_test_mesh = true;
+    concave.test_mesh     = TestMesh::cube_with_concave_hole;
+    PlateObject overhang = coarse;
+    overhang.use_test_mesh = true;
+    overhang.test_mesh     = TestMesh::overhang;
+    return {
+        {"three 5 mm", shared_three(5.), {}},
+        {"pair 5 mm", shared_pair(5.), {}},
+        {"pair 2.5 mm", shared_pair(2.5), {}},
+        {"pair 2 mm, spiral lift 1 mm", pair_apart(fine, coarse, 2.), {{"z_hop_types", "Spiral Lift"}, {"z_hop", "1"}, {"retraction_minimum_travel", "0.5"}}},
+        {"pair 2 mm, slope lift", pair_apart(fine, coarse, 2.), {{"z_hop_types", "Slope Lift"}, {"z_hop", "0.4"}}},
+        {"pair 2 mm, avoid crossing walls", pair_apart(fine, coarse, 2.), {{"reduce_crossing_wall", "1"}}},
+        {"pair 2 mm, no z hop", pair_apart(fine, coarse, 2.), {{"z_hop", "0"}}},
+        {"pair 2 mm, worst filaments", pair_apart(fine2, coarse12, 2.), {{"z_hop_types", "Spiral Lift"}, {"z_hop", "0.4"}}},
+        {"cylinders 2 mm, spiral lift 1 mm", pair_apart(fine_cylinder, coarse_cylinder, 2.), {{"z_hop_types", "Spiral Lift"}, {"z_hop", "1"}}},
+        {"concave beside a cube, avoid crossing walls", pair_apart(concave, coarse, 2.5), {{"reduce_crossing_wall", "1"}, {"z_hop_types", "Spiral Lift"}}},
+        {"supports", pair_apart(fine, overhang, 5.), {{"enable_support", "1"}, {"support_type", "normal(auto)"}}},
+    };
+}
+
 bool starts_with(const std::string_view s, const char *prefix) { return s.rfind(prefix, 0) == 0; }
 
-// The label block a G-code line opens ("" if none): Bambu Lab ("; start printing object, unique label id: N") or Klipper
-// (EXCLUDE_OBJECT_START NAME=...).
+// The label block a G-code line opens ("" if none): Bambu Lab ("; start printing object, unique label id: N"), Klipper
+// (EXCLUDE_OBJECT_START NAME=...) or Marlin / RepRap (M486 S<n>, n >= 0).
 std::string block_start(const std::string_view raw)
 {
     static const char *bbl = "; start printing object, unique label id: ";
     static const char *klipper = "EXCLUDE_OBJECT_START NAME=";
+    static const char *marlin = "M486 S";
     if (starts_with(raw, bbl))
         return std::string(raw.substr(strlen(bbl)));
     if (starts_with(raw, klipper))
         return std::string(raw.substr(strlen(klipper)));
+    if (starts_with(raw, marlin) && raw.size() > strlen(marlin) && raw[strlen(marlin)] != '-') {
+        std::string id(raw.substr(strlen(marlin)));
+        return id.substr(0, id.find_first_of(" ;\r"));
+    }
     return {};
 }
 
 bool block_end(const std::string_view raw)
 {
-    return starts_with(raw, "; stop printing object, unique label id: ") || starts_with(raw, "EXCLUDE_OBJECT_END");
+    return starts_with(raw, "; stop printing object, unique label id: ") || starts_with(raw, "EXCLUDE_OBJECT_END") ||
+           starts_with(raw, "M486 S-1");
+}
+
+bool motion(const GCodeReader::GCodeLine &line)
+{
+    return line.cmd_is("G0") || line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3");
+}
+
+// The XY points a move passes through: its ends, and for a G2 / G3 points along the arc every 0.2 mm (a full circle,
+// start = end, is not its zero-length chord).
+std::vector<Vec2d> move_points(const GCodeReader &self, const GCodeReader::GCodeLine &line)
+{
+    const Vec2d a(self.x(), self.y()), b(line.new_X(self), line.new_Y(self));
+    float i = 0.f, j = 0.f;
+    const bool arc = (line.cmd_is("G2") || line.cmd_is("G3")) && (line.has_value('I', i) | line.has_value('J', j));
+    if (! arc)
+        return {a, b};
+    const Vec2d  c  = a + Vec2d(i, j);
+    const double r  = (a - c).norm();
+    const double a0 = std::atan2(a.y() - c.y(), a.x() - c.x());
+    double       a1 = std::atan2(b.y() - c.y(), b.x() - c.x());
+    if (line.cmd_is("G2"))
+        while (a1 >= a0) a1 -= 2. * PI;
+    else
+        while (a1 <= a0) a1 += 2. * PI;
+    const int          n = std::max(2, int(std::abs(a1 - a0) * std::max(r, 0.1) / 0.2) + 1);
+    std::vector<Vec2d> out;
+    for (int k = 0; k <= n; ++k) {
+        const double t = a0 + (a1 - a0) * double(k) / n;
+        out.emplace_back(c + r * Vec2d(std::cos(t), std::sin(t)));
+    }
+    out.back() = b;
+    return out;
 }
 
 bool layer_change_line(const std::string_view raw) { return raw == "; CHANGE_LAYER" || raw == ";LAYER_CHANGE"; }
@@ -2809,16 +2927,20 @@ double reported_layer_z(const std::string_view raw)
 struct LowTravelScan
 {
     size_t objects    = 0;
+    // Moves below another object's printed top that pass within `near_mm` of its box: the ones the scan had to look at.
     size_t checked    = 0;
     size_t violations = 0;
     std::string first;
+    std::map<std::string, BoundingBoxf> boxes;
 };
 
-// The low travel scan of scripts/gcode_low_travel_scan.py (spike section 4, test 9), on boxes: no XY move below the top
-// an object has been printed to, within `margin` of the box of its extrusions (one box per label block id).
-LowTravelScan low_travel_scan(const std::string &gcode, double margin = 0.5)
+// The low travel scan of scripts/gcode_low_travel_scan.py (spike section 4, test 9), on boxes: no move below the top an
+// object has been printed to within `margin` of the box of its extrusions (one box per label block id). A move counts at
+// its lower Z; a Z-only move is a point; G2 / G3 are sampled along the arc. `checked` counts the moves below such a top
+// within `near_mm` of the box, so a pass with checked > 0 shows the scan looked at moves beside a taller neighbour.
+LowTravelScan low_travel_scan(const std::string &gcode, double margin = 1.5, double near_mm = 6.)
 {
-    struct Move { double x0, y0, x1, y1, z; bool extrudes; std::string block; };
+    struct Move { std::vector<Vec2d> points; double z; bool extrudes; std::string block; };
     std::vector<Move> moves;
     std::string       block;
     GCodeReader       parser;
@@ -2832,37 +2954,41 @@ LowTravelScan low_travel_scan(const std::string &gcode, double margin = 0.5)
             block.clear();
             return;
         }
-        if (! (line.cmd_is("G0") || line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3")) || ! (line.has_x() || line.has_y()))
+        if (! motion(line) || ! (line.has_x() || line.has_y() || line.has_z()))
             return;
-        moves.push_back({self.x(), self.y(), line.new_X(self), line.new_Y(self), std::min<double>(self.z(), line.new_Z(self)),
-                         line.extruding(self), block});
+        moves.push_back({move_points(self, line), std::min<double>(self.z(), line.new_Z(self)), line.extruding(self), block});
     });
-    std::map<std::string, BoundingBoxf> boxes;
-    for (const Move &m : moves)
-        if (m.extrudes && ! m.block.empty()) {
-            boxes[m.block].merge(Vec2d(m.x0, m.y0));
-            boxes[m.block].merge(Vec2d(m.x1, m.y1));
-        }
     LowTravelScan out;
-    out.objects = boxes.size();
+    for (const Move &m : moves)
+        if (m.extrudes && ! m.block.empty())
+            for (const Vec2d &p : m.points)
+                out.boxes[m.block].merge(p);
+    out.objects = out.boxes.size();
+    auto distance = [](const BoundingBoxf &box, const Vec2d &p) {
+        const double dx = std::max({box.min.x() - p.x(), 0., p.x() - box.max.x()});
+        const double dy = std::max({box.min.y() - p.y(), 0., p.y() - box.max.y()});
+        return std::hypot(dx, dy);
+    };
     std::map<std::string, double> top;
     for (const Move &m : moves) {
-        for (const auto &[id, box] : boxes) {
+        for (const auto &[id, box] : out.boxes) {
             auto it = top.find(id);
             if (it == top.end() || it->second <= m.z + 0.002)
                 continue;
-            // Sample the segment every 0.1 mm against the grown box.
-            const double len = std::hypot(m.x1 - m.x0, m.y1 - m.y0);
-            const int    n   = std::max(1, int(len / 0.1));
-            bool         hit = false;
-            for (int k = 0; k <= n && ! hit; ++k) {
-                const double t = double(k) / n, x = m.x0 + (m.x1 - m.x0) * t, y = m.y0 + (m.y1 - m.y0) * t;
-                hit = x > box.min.x() - margin && x < box.max.x() + margin && y > box.min.y() - margin && y < box.max.y() + margin;
+            // Sample each segment every 0.1 mm against the box.
+            double closest = std::numeric_limits<double>::max();
+            for (size_t s = 0; s + 1 < m.points.size(); ++s) {
+                const Vec2d &a = m.points[s], &b = m.points[s + 1];
+                const int    n = std::max(1, int((b - a).norm() / 0.1));
+                for (int k = 0; k <= n; ++k)
+                    closest = std::min(closest, distance(box, a + (b - a) * (double(k) / n)));
             }
+            if (closest > near_mm)
+                continue;
             ++out.checked;
-            if (hit && out.violations++ == 0)
-                out.first = (m.extrudes ? "extrusion" : "travel") + std::string(" at Z ") + std::to_string(m.z) + " over object " + id +
-                            " printed to Z " + std::to_string(it->second) + " (move in block '" + m.block + "')";
+            if (closest <= margin && out.violations++ == 0)
+                out.first = (m.extrudes ? "extrusion" : "move") + std::string(" at Z ") + std::to_string(m.z) + " " + std::to_string(closest) +
+                            " mm from object " + id + " printed to Z " + std::to_string(it->second) + " (move in block '" + m.block + "')";
         }
         if (m.extrudes && ! m.block.empty())
             top[m.block] = std::max(top[m.block], m.z);
@@ -2870,14 +2996,36 @@ LowTravelScan low_travel_scan(const std::string &gcode, double margin = 0.5)
     return out;
 }
 
+// The G-code with three moves appended that the scan must fail on, each beside or over the first object's box after
+// everything is printed, at Z 0.3: a straight travel across it, a Z-only descent over it, and a full circle from 3 mm
+// outside its right edge reaching 1 mm into it (its chord is a point). Which kinds: 1 travel, 2 descent, 4 arc.
+std::string doctored(const std::string &gcode, const BoundingBoxf &box, int kinds)
+{
+    std::ostringstream extra;
+    const Vec2d        c = box.center();
+    extra << "G1 Z5 F600\n";
+    if (kinds & 1)
+        extra << "G1 X" << box.min.x() - 3. << " Y" << c.y() << " F3000\nG1 Z0.3 F600\nG1 X" << box.max.x() + 3. << " Y" << c.y() << " F3000\nG1 Z5 F600\n";
+    if (kinds & 2)
+        extra << "G1 X" << c.x() << " Y" << c.y() << " F3000\nG1 Z0.3 F600\nG1 Z5 F600\n";
+    if (kinds & 4)
+        extra << "G1 X" << box.max.x() + 3. << " Y" << c.y() << " F3000\nG1 Z0.3 F600\nG2 X" << box.max.x() + 3. << " Y" << c.y()
+              << " I-2 J0 F3000\nG1 Z5 F600\n";
+    return gcode + extra.str();
+}
+
 // Object extrusions at a Z that is not one of their own object's layers (tower extrusions apart), by the comment labels
 // ("; printing object <name> id:<id> copy <n>").
 size_t object_extrusions_off_own_layers(const Print &print, const std::string &gcode)
 {
     std::map<std::string, std::vector<double>> zs;
-    for (const PrintObject *object : print.objects())
+    for (const PrintObject *object : print.objects()) {
         for (const Layer *layer : object->layers())
             zs[std::to_string(object->get_id())].push_back(layer->print_z);
+        // Its supports print on their own layers.
+        for (const SupportLayer *layer : object->support_layers())
+            zs[std::to_string(object->get_id())].push_back(layer->print_z);
+    }
     size_t      off = 0;
     std::string object;
     bool        tower = false;
@@ -2924,23 +3072,59 @@ SharedLayers shared_layer_changes(const std::string &gcode)
     return out;
 }
 
-// Test 11: in a grouped layer, each visit is one label block that holds its own Z moves: before its first XY move the
-// block goes up to the group top (a Z-only move to at least the reported layer Z). Returns the visits that do not.
-// `visits` counts the blocks whose extrusions are below the layer's reported Z (the members under the top).
-size_t visits_without_their_z_moves(const std::string &gcode, size_t &visits)
+// Test 11: in a grouped layer, each visit is one label block that holds its own Z moves. Before its first extrusion the
+// block goes (1) up: a Z-only move to at least the reported layer Z, before any XY move; (2) level: every XY move at
+// that Z; (3) down: a Z-only move to the Z it then prints at. After the block, the first move is a Z-only one up to at
+// least the reported Z, or the next block starts. Inside such a block no G2 / G3 changes Z (S2 review (b): no spiral
+// lift). `visits` counts the blocks whose extrusions are below the layer's reported Z (the members under the top).
+struct VisitCheck
 {
-    size_t      broken = 0;
+    size_t visits      = 0;
+    size_t no_up       = 0; // the first move is not a Z-only one up to the layer Z
+    size_t not_level   = 0; // an XY move before the first extrusion off the up Z
+    size_t no_down     = 0; // the last move before the first extrusion is not a Z-only one to the printing Z
+    size_t no_lift     = 0; // after the block, a move other than the lift (or the next block)
+    size_t spiral_arcs = 0; // G2 / G3 moves with a Z change in the block
+    std::string first;
+};
+
+VisitCheck check_visits(const std::string &gcode)
+{
+    VisitCheck  out;
     double      layer_z = -1.;
-    bool        in_block = false, went_up = false, moved = false, below = false;
+    enum class State { Outside, Start, Up, Down, Printing } state = State::Outside;
+    double      up_z = 0., down_z = -1.;
+    bool        below = false, after = false, extruded = false;
+    size_t      line_no = 0;
+    std::string pending; // the faults of the open block, counted once its "below" is known
+    int         faults[4] = {0, 0, 0, 0};
+    size_t      arcs = 0;
     GCodeReader parser;
+    auto note = [&](int fault, const std::string &what) {
+        if (faults[fault]++ == 0 && pending.empty())
+            pending = "line " + std::to_string(line_no) + ": " + what;
+    };
     auto close = [&]() {
-        if (in_block && below) {
-            ++visits;
-            broken += ! went_up;
+        if (state != State::Outside && below) {
+            ++out.visits;
+            out.no_up += faults[0] > 0;
+            out.not_level += faults[1] > 0;
+            out.no_down += faults[2] > 0;
+            out.spiral_arcs += arcs;
+            if (out.first.empty() && (faults[0] || faults[1] || faults[2] || arcs))
+                out.first = pending.empty() ? "line " + std::to_string(line_no) + ": spiral arc" : pending;
+            after = true;
         }
-        in_block = went_up = moved = below = false;
+        state = State::Outside;
+        below = extruded = false;
+        up_z = 0.;
+        down_z = -1.;
+        pending.clear();
+        std::fill(std::begin(faults), std::end(faults), 0);
+        arcs = 0;
     };
     parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        ++line_no;
         const std::string_view raw = line.raw();
         if (const double z = reported_layer_z(raw); z >= 0.) {
             layer_z = z;
@@ -2948,24 +3132,66 @@ size_t visits_without_their_z_moves(const std::string &gcode, size_t &visits)
         }
         if (! block_start(raw).empty()) {
             close();
-            in_block = true;
+            after = false;
+            state = State::Start;
             return;
         }
         if (block_end(raw)) {
             close();
             return;
         }
-        if (! in_block || ! (line.cmd_is("G0") || line.cmd_is("G1")))
+        if (! motion(line))
             return;
-        if (line.has_z() && ! line.has_x() && ! line.has_y() && ! moved && line.new_Z(self) >= layer_z - 0.002)
-            went_up = true;
-        if (line.has_x() || line.has_y())
-            moved = true;
-        if (line.extruding(self) && self.z() < layer_z - 0.002)
-            below = true;
+        const bool xy = line.has_x() || line.has_y(), z_only = line.has_z() && ! xy;
+        if (! xy && ! line.has_z())
+            return; // E only
+        if (state == State::Outside) {
+            // After a visit below the top: the lift first.
+            if (after) {
+                if (! (z_only && line.new_Z(self) >= layer_z - 0.002)) {
+                    ++out.no_lift;
+                    if (out.first.empty())
+                        out.first = "line " + std::to_string(line_no) + ": no lift after a visit";
+                }
+                after = false;
+            }
+            return;
+        }
+        if ((line.cmd_is("G2") || line.cmd_is("G3")) && line.has_z() && std::abs(line.new_Z(self) - self.z()) > 1e-4)
+            ++arcs;
+        if (line.extruding(self)) {
+            if (! extruded) {
+                extruded = true;
+                if (state == State::Start)
+                    note(0, "no up move first");
+                if (down_z < 0. || std::abs(down_z - self.z()) > 0.002)
+                    note(2, "no down move to the printing Z");
+            }
+            if (self.z() < layer_z - 0.002)
+                below = true;
+            state = State::Printing;
+            return;
+        }
+        if (state == State::Printing)
+            return;
+        if (state == State::Start) {
+            if (z_only && line.new_Z(self) >= layer_z - 0.002) {
+                up_z  = line.new_Z(self);
+                state = State::Up;
+            } else
+                note(0, "no up move first");
+            return;
+        }
+        // Up (or Down: a level move after a down move is a fault too).
+        if (z_only) {
+            down_z = line.new_Z(self);
+            state  = State::Down;
+        } else if (state == State::Down || std::abs(line.new_Z(self) - up_z) > 0.002) {
+            note(1, "a move off the up Z before the first extrusion");
+        }
     });
     close();
-    return broken;
+    return out;
 }
 
 } // namespace
@@ -2995,13 +3221,22 @@ TEST_CASE("Shared tool pass S2: the G-code makes the planned tool changes, as fe
 
 TEST_CASE("Shared tool pass S2: every extrusion at its own layer Z, the tower at its layers", "[WipeTower][MixedLayerHeights][SharedToolPass]")
 {
-    // Test 8 of the spike.
+    // Test 8 of the spike; with supports (S2 review (d)).
     const char *tower_type = GENERATE("type1", "type2");
-    CAPTURE(tower_type);
+    const int   index      = GENERATE(0, 10);
+    const SharedVariant variant = shared_variants()[size_t(index)];
+    CAPTURE(tower_type, variant.name);
     Print print;
     Model model;
-    const std::string gcode = slice_plate(print, model, shared_gcode_config(tower_type), tower_type, shared_three(5.));
+    const std::string gcode = slice_plate(print, model, variant_config(tower_type, variant), tower_type, variant.objects);
+    INFO("refused: " << print.wipe_tower_data().tool_ordering.shared_pass().refused);
     REQUIRE(print.wipe_tower_data().tool_ordering.shared_pass().applied);
+    if (index == 10) {
+        size_t support_layers = 0;
+        for (const PrintObject *object : print.objects())
+            support_layers += object->support_layers().size();
+        CHECK(support_layers > 0);
+    }
     CHECK(object_extrusions_off_own_layers(print, gcode) == 0);
     std::vector<double> tower_zs;
     for (const LayerTools &lt : layer_tools(print))
@@ -3016,16 +3251,19 @@ TEST_CASE("Shared tool pass S2: every extrusion at its own layer Z, the tower at
     CHECK(off_tower == 0);
 }
 
-TEST_CASE("Shared tool pass S2: no travel below a printed top over another object", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+TEST_CASE("Shared tool pass S2: no move below a printed top beside another object", "[WipeTower][MixedLayerHeights][SharedToolPass]")
 {
-    // Test 9 of the spike: two fine objects either side of a coarse one 5 mm apart, and two objects 5 mm and 2.5 mm apart.
+    // Test 9 of the spike, with the S2 review's (d) plates: objects 2 mm apart (the clearance) with spiral, slope and no
+    // lift, avoid crossing walls, the worst filament assignment, cylinders, a concave object, supports. The scan takes
+    // arcs as arcs and Z-only moves as points, at a 1.5 mm margin; it must see moves beside a taller neighbour (checked)
+    // and must fail on the same G-code with a low travel, a Z-only descent or an arc added.
     const char *tower_type = GENERATE("type1", "type2");
-    const int   plate      = GENERATE(0, 1, 2);
-    CAPTURE(tower_type, plate);
+    const int   index      = GENERATE(range(0, 11));
+    const SharedVariant variant = shared_variants()[size_t(index)];
+    CAPTURE(tower_type, variant.name);
     Print print;
     Model model;
-    const std::string gcode = slice_plate(print, model, shared_gcode_config(tower_type), tower_type,
-                                          plate == 0 ? shared_three(5.) : shared_pair(plate == 1 ? 5. : 2.5));
+    const std::string gcode = slice_plate(print, model, variant_config(tower_type, variant), tower_type, variant.objects);
     const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
     INFO("refused: " << plan.refused);
     REQUIRE(plan.applied);
@@ -3034,11 +3272,17 @@ TEST_CASE("Shared tool pass S2: no travel below a printed top over another objec
     CHECK(scan.objects == print.objects().size());
     CHECK(scan.checked > 0);
     CHECK(scan.violations == 0);
+    REQUIRE_FALSE(scan.boxes.empty());
+    const BoundingBoxf &box = scan.boxes.begin()->second;
+    for (const int kind : {1, 2, 4}) {
+        CAPTURE(kind);
+        CHECK(low_travel_scan(doctored(gcode, box, kind)).violations > 0);
+    }
 }
 
 TEST_CASE("Shared tool pass S2: one layer change per group, rising", "[WipeTower][MixedLayerHeights][SharedToolPass]")
 {
-    // Test 10 of the spike.
+    // Test 10 of the spike; the total layer number and the progress layers too (S2 review (d)).
     const char *tower_type = GENERATE("type1", "type2");
     CAPTURE(tower_type);
     Print print;
@@ -3059,20 +3303,76 @@ TEST_CASE("Shared tool pass S2: one layer change per group, rising", "[WipeTower
     for (size_t i = 0; i < layers.zs.size() && i < layer_tools(print).size(); ++i)
         wrong += std::abs(layers.zs[i] - layer_tools(print)[i].top_z()) > 1e-4;
     CHECK(wrong == 0);
+    // "; total layer number: N" and the last "M73 L<n>" (where the flavour writes them) count the groups.
+    long total = -1, last_m73 = -1;
+    std::istringstream in(gcode);
+    for (std::string line; std::getline(in, line);) {
+        if (! line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (starts_with(line, "; total layer number: "))
+            total = std::atol(line.c_str() + 22);
+        else if (starts_with(line, "M73 L"))
+            last_m73 = std::max(last_m73, long(std::atol(line.c_str() + 5)));
+    }
+    CHECK(total == long(plan.groups));
+    if (last_m73 >= 0)
+        CHECK(last_m73 == long(plan.groups));
 }
 
-TEST_CASE("Shared tool pass S2: each visit is one label block holding its own Z moves", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+TEST_CASE("Shared tool pass S2: each visit is one label block: up, level, down, then a lift", "[WipeTower][MixedLayerHeights][SharedToolPass]")
 {
-    // Test 11 of the spike.
-    const char *tower_type = GENERATE("type1", "type2");
-    CAPTURE(tower_type);
+    // Test 11 of the spike, by label flavour (Bambu Lab, Klipper, Marlin M486), and with spiral lift (S2 review (b): a
+    // visit lifts straight, no spiral arc in it).
+    struct Case { const char *tower_type; const char *flavor; int variant; };
+    static const Case cases[] = {{"type1", "klipper", 0}, {"type2", "klipper", 0}, {"type2", "marlin2", 0},
+                                 {"type1", "klipper", 3}, {"type2", "klipper", 3}, {"type2", "marlin2", 9}};
+    const Case &c = cases[GENERATE(range(0, 6))];
+    const SharedVariant variant = shared_variants()[size_t(c.variant)];
+    CAPTURE(c.tower_type, c.flavor, variant.name);
+    DynamicPrintConfig config = variant_config(c.tower_type, variant);
+    config.set_deserialize_strict("gcode_flavor", c.flavor);
     Print print;
     Model model;
-    const std::string gcode = slice_plate(print, model, shared_gcode_config(tower_type), tower_type, shared_three(5.));
+    const std::string gcode = slice_plate(print, model, config, c.tower_type, variant.objects);
     REQUIRE(print.wipe_tower_data().tool_ordering.shared_pass().applied);
-    size_t visits = 0;
-    CHECK(visits_without_their_z_moves(gcode, visits) == 0);
-    CHECK(visits > 0);
+    if (std::string(c.flavor) == "marlin2")
+        CHECK(gcode.find("M486 S-1") != std::string::npos);
+    const VisitCheck v = check_visits(gcode);
+    INFO("first: " << v.first);
+    CHECK(v.visits > 0);
+    CHECK(v.no_up == 0);
+    CHECK(v.not_level == 0);
+    CHECK(v.no_down == 0);
+    CHECK(v.no_lift == 0);
+    CHECK(v.spiral_arcs == 0);
+}
+
+TEST_CASE("Shared tool pass S2: an object near the prime tower groups with nothing", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S2 review (a): the tower prints at the anchor Z, below the group top. The coarse cube 1 mm in front of the tower's
+    // front edge (brim and run-in reserve put it nearer still) groups with nothing; 25 mm away it groups.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    for (const double gap_to_tower : {1., 25.}) {
+        CAPTURE(gap_to_tower);
+        std::vector<PlateObject> objects = shared_pair(10.);
+        // The coarse one under the tower's middle (x 15 + 35 / 2), its back edge gap_to_tower before the tower's front.
+        objects[1].at = Vec2d(32.5, SharedTowerY - gap_to_tower - 10.);
+        objects[0].at = Vec2d(objects[1].at.x() - 30., objects[1].at.y());
+        Print print;
+        Model model;
+        slice_plate(print, model, shared_gcode_config(tower_type), tower_type, objects);
+        const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+        INFO("refused: " << plan.refused);
+        if (gap_to_tower < 2.) {
+            CHECK(plan.near_tower >= 1);
+            CHECK_FALSE(plan.applied);
+            CHECK(plan.refused.find("prime tower") != std::string::npos);
+        } else {
+            CHECK(plan.near_tower == 0);
+            CHECK(plan.applied);
+        }
+    }
 }
 
 namespace {
@@ -3131,4 +3431,80 @@ TEST_CASE("Shared tool pass S2: a plate the grouping saves no tool change on pri
         CHECK(differ == 0);
     }
     CHECK(refused > 0);
+}
+
+TEST_CASE("Shared tool pass S2: a grouped build discarded on the H2D rebuilds today's ordering", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // S2 review (e): on a grouping machine the grouped build writes the nozzle grouping to the Print. When the grouped
+    // ordering is then discarded (forced here; naturally when the built ordering saves nothing), today's ordering is
+    // built again: the plan says rebuilt, and the G-code is the key-off G-code but for the key's own line and the labels.
+    const MixedMachine &m = MixedH2D;
+    auto apply = [&m](Print &print, Model &model, bool on) {
+        PresetBundle &b = mixed_layer_bundle(m.vendor);
+        REQUIRE(b.printers.select_preset_by_name(m.printer, true));
+        REQUIRE(b.prints.select_preset_by_name(m.process, true));
+        REQUIRE(b.filaments.select_preset_by_name(m.filaments.front(), true));
+        b.filament_presets = {m.filaments.front()};
+        b.set_num_filaments(unsigned(m.filaments.size()), std::vector<std::string>{"#E01919", "#1943E0"});
+        b.filament_presets = std::vector<std::string>(m.filaments.begin(), m.filaments.end());
+        DynamicPrintConfig cfg = b.full_config_secure();
+        cfg.set_deserialize_strict({
+            {"enable_prime_tower", "1"},
+            {"prime_tower_per_object", "0"},
+            {"wipe_tower_x", m.tower.x()},
+            {"wipe_tower_y", m.tower.y()},
+            {"wipe_tower_rotation_angle", 0},
+            {"print_sequence", "by layer"},
+            {"mixed_layering_shared_pass", on ? "1" : "0"},
+        });
+        for (size_t i = 0; i < m.layer_heights.size(); ++i) {
+            TriangleMesh cube = mesh(TestMesh::cube_20x20x20);
+            cube.scale(Vec3f(1.f, 1.f, 0.3f));
+            ModelObject *object = model.add_object();
+            object->name        = "cube" + std::to_string(i);
+            object->add_volume(cube);
+            object->volumes.front()->name = object->name;
+            object->config.set("wall_filament", 1);
+            object->config.set("sparse_infill_filament", 2);
+            object->config.set("solid_infill_filament", 2);
+            object->config.set("layer_height", m.layer_heights[i]);
+            ModelInstance *instance = object->add_instance();
+            instance->set_offset(Vec3d(m.bed_center.x() + 30. * (double(i) - 0.5 * double(m.layer_heights.size() - 1)), m.bed_center.y(), 0.));
+            object->center_around_origin();
+            object->ensure_on_bed();
+        }
+        print.is_BBL_printer() = m.bbl;
+        print.apply(model, cfg);
+    };
+    // Lines that name model ids, which differ between two models of the same plate.
+    auto without_ids = [](const std::string &gcode) {
+        std::istringstream in(gcode);
+        std::string        out;
+        for (std::string line; std::getline(in, line);)
+            if (line.rfind("M624 ", 0) != 0 && line.find(" id:") == std::string::npos)
+                out += line + "\n";
+        return out;
+    };
+    Print on, off;
+    Model on_model, off_model;
+    apply(on, on_model, true);
+    std::string on_gcode;
+    {
+        const ToolOrdering::SharedPassDiscardForTests discard;
+        REQUIRE_NOTHROW(on_gcode = gcode(on));
+    }
+    const MixedLayeringSharedPlan &plan = on.wipe_tower_data().tool_ordering.shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.built);
+    CHECK_FALSE(plan.applied);
+    CHECK(plan.rebuilt);
+    apply(off, off_model, false);
+    std::string off_gcode;
+    REQUIRE_NOTHROW(off_gcode = gcode(off));
+    CHECK(layer_differences(off.wipe_tower_data().tool_ordering.layer_tools(), on.wipe_tower_data().tool_ordering.layer_tools()) == 0);
+    CHECK(on.config().filament_map.values == off.config().filament_map.values);
+    std::string  first;
+    const size_t differ = gcode_differences(without_ids(on_gcode), without_ids(off_gcode), first);
+    INFO("first difference at line " << first);
+    CHECK(differ == 0);
 }

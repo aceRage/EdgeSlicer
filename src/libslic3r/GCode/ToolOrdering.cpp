@@ -595,7 +595,7 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
     plan.built                   = true;
     plan.without                 = changes(m_layer_tools);
     plan.with                    = changes(grouped.m_layer_tools);
-    plan.applied                 = plan.with < plan.without;
+    plan.applied                 = plan.with < plan.without && ! s_shared_pass_discard_for_tests;
     if (plan.applied)
         *this = std::move(grouped);
     else {
@@ -608,6 +608,22 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
         }
     }
     m_shared_pass = std::move(plan);
+}
+
+// S2 review (a): the plate tower's reserved footprint (brim and run-in reserve included) where Print::validate() puts
+// it, from the pre-slice estimate; empty without a plate tower.
+static Polygon mixed_layering_shared_tower_footprint(const Print &print)
+{
+    const PrintConfig &config = print.config();
+    if (! config.enable_prime_tower.value || config.prime_tower_per_object.value)
+        return {};
+    WipeTowerFootprint footprint = print.estimate_plate_wipe_tower_footprint();
+    if (footprint.width < EPSILON || footprint.depth < EPSILON)
+        return {};
+    const Vec3d origin = print.get_plate_origin();
+    const int   plate  = print.get_plate_index();
+    return placed_wipe_tower_footprint(config, footprint,
+                                       Vec2d(config.wipe_tower_x.get_at(plate) + origin.x(), config.wipe_tower_y.get_at(plate) + origin.y()));
 }
 
 MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
@@ -665,6 +681,17 @@ MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
     // Rule 5: never the first layer.
     if (! layers.empty())
         layers.front().groupable = false;
+    // S2 review (g): a custom G-code (pause, colour change, template) goes to the layer whose Z it is nearest
+    // (assign_custom_gcodes()). In a group it would run before the whole group, so before members below its Z; such a
+    // Z stays alone, and the G-code runs where it ran with the key off.
+    const CustomGCode::Info custom_gcodes = print.model().get_curr_plate_custom_gcodes();
+    for (const CustomGCode::Item &item : custom_gcodes.gcodes)
+        for (size_t i = 0; i < layers.size(); ++i) {
+            const double below = i == 0 ? std::numeric_limits<double>::lowest() : 0.5 * (layers[i - 1].z + layers[i].z);
+            const double above = i + 1 == layers.size() ? std::numeric_limits<double>::max() : 0.5 * (layers[i].z + layers[i + 1].z);
+            if (item.print_z > below && item.print_z <= above)
+                layers[i].groupable = false;
+        }
 
     // Rule 4: per object, its instances' footprints over the whole height (supports included), and its filaments.
     const std::vector<double> &nozzle_diameters = config.nozzle_diameter.values;
@@ -695,9 +722,21 @@ MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
         if (o < m_object_filaments.size())
             filaments[o] = m_object_filaments[o];
     }
+    // S2 review (a): the tower prints at the anchor Z, below the group top, and a nozzle-change run-in comes down outside
+    // its wall (its reserve is in the footprint's brim). An object nearer the tower's reserved footprint than the
+    // clearance (plus the side scrape) groups with nothing. The pre-slice estimate is never smaller than the tower made.
+    std::vector<char> near_tower(objects.size(), 0);
+    if (const Polygon tower = mixed_layering_shared_tower_footprint(print); ! tower.empty()) {
+        const double tower_clearance = clearance + prime_tower_side_scrape_margin(config);
+        for (size_t o = 0; o < objects.size(); ++o)
+            near_tower[o] = ! mixed_layering_hulls_clear(hulls[o], Polygons{tower}, tower_clearance);
+    }
+    plan.near_tower = size_t(std::count(near_tower.begin(), near_tower.end(), char(1)));
     std::vector<std::vector<char>> share(objects.size(), std::vector<char>(objects.size(), 0));
     for (size_t a = 0; a < objects.size(); ++a)
         for (size_t b = a + 1; b < objects.size(); ++b) {
+            if (near_tower[a] || near_tower[b])
+                continue;
             // Decision 8: a common filament, else there is nothing to share.
             std::vector<unsigned int> common;
             std::set_intersection(filaments[a].begin(), filaments[a].end(), filaments[b].begin(), filaments[b].end(), std::back_inserter(common));
@@ -728,7 +767,8 @@ MixedLayeringSharedPlan ToolOrdering::plan_shared_pass(const Print &print) const
         plan.widest = std::max(plan.widest, layers[i].z - layers[anchors[i]].z);
     }
     if (plan.members.empty())
-        plan.refused = "no layers to group (clearance, filaments or heights)";
+        plan.refused = plan.near_tower > 0 ? "no layers to group (clearance, filaments or heights; objects near the prime tower)" :
+                                             "no layers to group (clearance, filaments or heights)";
     else if (! plan.model.saves())
         plan.refused = "grouping saves no tool change";
     if (! plan.refused.empty())

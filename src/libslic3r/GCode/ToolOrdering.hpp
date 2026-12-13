@@ -295,6 +295,7 @@ struct MixedLayeringSharedPlan
     size_t      shared_groups = 0; // groups of more than one Z
     size_t      shared_layers = 0; // Zs in those groups
     double      widest        = 0.; // the largest span of a group (top member less the anchor)
+    size_t      near_tower    = 0;  // objects within the clearance of the prime tower's footprint (they group with nothing)
     // Tool changes by the rotation model (mixed_layering_shared_tool_changes()), which decides.
     MixedLayeringSharedCount model;
     // The groups of more than one Z, each its member Zs ascending (the first is the anchor).
@@ -315,6 +316,15 @@ class ToolOrdering
 {
 public:
     ToolOrdering() = default;
+
+    // Tests only (S2 review (e)): while one of these lives, a grouped build is discarded as if it saved no tool change,
+    // so a slice takes the path that rebuilds today's ordering.
+    struct SharedPassDiscardForTests
+    {
+        SharedPassDiscardForTests() { s_shared_pass_discard_for_tests = true; }
+        ~SharedPassDiscardForTests() { s_shared_pass_discard_for_tests = false; }
+    };
+    static inline bool s_shared_pass_discard_for_tests = false;
 
     // For the use case when each object is printed separately
     // (print->config().print_sequence == PrintSequence::ByObject is true).

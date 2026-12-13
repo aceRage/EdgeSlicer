@@ -2777,6 +2777,10 @@ std::string WipeTowerIntegration::finalize(GCode& gcodegen)
             // Tall object near the tower, or SEMM with ramming off: unload at the current
             // (object-top) height. The TCR was generated without on-tower ramming.
             purge_z = current_z;
+            // Shared tool pass (S2 review (f)): a grouped last layer ends lifted above its group top; unload at the top,
+            // as after an ungrouped last layer.
+            if (gcodegen.m_shared_pass_last_top > 0.)
+                purge_z = std::min(current_z, gcodegen.m_shared_pass_last_top);
         } else {
             float alpha     = m_wipe_tower_rotation / 180.f * float(M_PI);
             Vec2f start_pos = m_final_purge.start_pos;
@@ -8632,6 +8636,7 @@ LayerResult GCode::process_layer(const Print& print,
     // Shared tool pass (S2): the group top every move between two visits rises to, with the highest z hop of the
     // layer's filaments on top.
     m_shared_pass_layer = SharedPassLayer();
+    m_shared_pass_last_top = 0.;
     if (shared_layer) {
         double z_hop = 0.;
         for (const unsigned int extruder_id : layer_tools.extruders)
@@ -8639,6 +8644,7 @@ LayerResult GCode::process_layer(const Print& print,
                 z_hop = std::max(z_hop, m_config.z_hop.get_at(extruder_id));
         m_shared_pass_layer.active = true;
         m_shared_pass_layer.safe_z = reported_z + m_config.z_offset.value + z_hop;
+        m_shared_pass_last_top     = reported_z + m_config.z_offset.value;
     }
     m_object_layer_over_raft = false;
     // Mixed first slab (review S3): note the G-code layers a filament is still in its first layer phase on, for the
@@ -11338,7 +11344,15 @@ LayerResult GCode::process_layer(const Print& print,
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode &&
                             printer_structure == PrinterStructure::psI3 && has_infill(by_region_specific)) {
+                            // Shared tool pass (S2 review (k)): the photo leaves from inside a visit and its template
+                            // comes back at the member's Z. Go up to the group top first, and make the next travel a
+                            // visit again (up, level, down), whatever was printed above this member already.
+                            const double visit_z = m_nominal_z - m_config.z_offset.value;
                             gcode += this->retract(false, false, LiftType::NormalLift);
+                            if (m_shared_pass_layer.active) {
+                                gcode += m_writer.travel_to_z(m_shared_pass_layer.safe_z, "shared tool pass: up to the group top", true);
+                                m_writer.cancel_pending_lift();
+                            }
 
                             std::string timepals_gcode = insert_timelapse_gcode();
                             if (!timepals_gcode.empty()) {
@@ -11352,6 +11366,7 @@ LayerResult GCode::process_layer(const Print& print,
                                     m_writer.set_position(pos);
                                 }
                             }
+                            this->shared_pass_visit(visit_z);
                             has_insert_timelapse_gcode = true;
                         }
                         // Then print infill
@@ -14647,6 +14662,10 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
     }
 
     if (needs_lift && can_lift) {
+        // Shared tool pass (S2 review (b)): in a grouped layer the hop inside a visit stays below a neighbour's top for its
+        // first part, and a spiral or slope lift swings outside the object while it rises. Straight up instead.
+        if (m_shared_pass_layer.active)
+            lift_type = LiftType::NormalLift;
         gcode += m_writer.lift(lift_type, m_spiral_vase != nullptr);
     }
 
