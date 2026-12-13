@@ -1960,6 +1960,24 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         PlannedObjectLayering planned = planned_object_layering(config, *object, filament_ids, any_custom_layering);
         mixed_objects.push_back({object_layer, object_height, {}, std::move(planned.layer_zs), std::move(planned.profile)});
         mixed_model_objects.push_back(object);
+        // Shared tool pass S3 (mixed_layering_shared_estimate()): each instance's footprint on the bed, as
+        // Print::mixed_layering_objects() gives it.
+        for (int inst_idx = 0; inst_idx < int(object->instances.size()); ++inst_idx) {
+            if (!use_global_objects && !contain_instance_totally(obj_idx, inst_idx))
+                continue;
+            if (Polygon hull = object->convex_hull_2d(object->instances[inst_idx]->get_matrix()); !hull.empty())
+                mixed_objects.back().hulls.emplace_back(std::move(hull));
+        }
+        // Supports or a raft, resolved per object as PrintObject resolves them (override, else preset), or painted.
+        auto object_option = [object, &config](const char *key) -> const ConfigOption * {
+            if (const ConfigOption *opt = object->config.option(key); opt != nullptr)
+                return opt;
+            return config.option(key);
+        };
+        const ConfigOption *enable_support = object_option("enable_support");
+        const ConfigOption *raft_layers    = object_option("raft_layers");
+        mixed_objects.back().supports = (enable_support != nullptr && enable_support->getBool()) ||
+                                        (raft_layers != nullptr && raft_layers->getInt() > 0) || object->is_fdm_support_painted();
     }
     if (layer_height == std::numeric_limits<double>::max())
         layer_height = global_layer_height;
@@ -1978,8 +1996,27 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         }
         purge_factor = mixed_layering_purge_factor(config, mixed_objects);
     }
-    return Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height, true,
-                                                 purge_factor);
+    WipeTowerFootprint footprint = Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height,
+                                                                         max_height, true, purge_factor);
+    // Shared tool pass S3: the tower layers of the groups when the slice is sure to make them all
+    // (Print::estimate_plate_wipe_tower_footprint() makes the same test with the same box).
+    const auto *tower_x = dynamic_cast<const ConfigOptionFloats *>(config.option("wipe_tower_x"));
+    const auto *tower_y = dynamic_cast<const ConfigOptionFloats *>(config.option("wipe_tower_y"));
+    if (purge_factor > 1. && footprint.depth > EPSILON && tower_x != nullptr && tower_y != nullptr) {
+        const Polygon tower = placed_wipe_tower_footprint(config, footprint,
+                                                          Vec2d(tower_x->get_at(m_plate_index) + m_origin.x(), tower_y->get_at(m_plate_index) + m_origin.y()));
+        // Print::is_BBL_printer() is the vendor's flag; the printer model says the same for the printers decision 9 needs
+        // it on (the H2D and H2C), and a printer it misses only keeps the larger box.
+        const auto *printer_model = dynamic_cast<const ConfigOptionString *>(config.option("printer_model"));
+        const bool  bambu         = printer_model != nullptr && boost::algorithm::starts_with(printer_model->value, "Bambu Lab");
+        bool        custom_gcode  = false;
+        if (const auto it = m_model->plates_custom_gcodes.find(m_plate_index); it != m_model->plates_custom_gcodes.end())
+            custom_gcode = !it->second.gcodes.empty();
+        if (mixed_layering_shared_estimate(config, mixed_objects, bambu, custom_gcode, tower))
+            footprint = Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height,
+                                                              true, mixed_layering_purge_factor(config, mixed_objects, true));
+    }
+    return footprint;
 }
 
 arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, int plate_extruder_size, bool use_global_objects) const

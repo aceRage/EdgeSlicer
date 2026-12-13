@@ -72,6 +72,9 @@ DynamicPrintConfig mixed_tower_config(const char *tower_type, int filaments = 2)
         {"wipe_tower_type", tower_type},
         {"enable_filament_ramming", "0"},
         {"prime_tower_per_object", "0"},
+        // S3 turned the shared tool pass on by default; the tower ladder tests here test the joins it replaces, and the
+        // shared tool pass tests set it themselves (shared_config()).
+        {"mixed_layering_shared_pass", "0"},
     });
     return config;
 }
@@ -821,6 +824,9 @@ struct EstimatedAndMade
     WipeTowerFootprint estimate;
     double             made_width = 0.;
     double             made_depth = 0.;
+    // S3: the estimate without the shared tool pass (PR 3's), and whether the slice printed the groups.
+    WipeTowerFootprint unshared;
+    bool               shared_applied = false;
 };
 
 // Overshoot allowed of the estimate over the tower made (test 9): never smaller, and at most a third deeper plus 3 mm.
@@ -1039,10 +1045,13 @@ EstimatedAndMade estimate_and_make(const MixedMachine &m)
     REQUIRE(print.wipe_tower_mixed_layering());
     EstimatedAndMade r;
     r.estimate = print.estimate_plate_wipe_tower_footprint();
+    r.unshared = print.estimate_plate_wipe_tower_footprint(false);
     print.set_status_silent();
     print.process();
     r.made_width = print.wipe_tower_data().width;
     r.made_depth = print.wipe_tower_data().depth;
+    r.shared_applied = print.wipe_tower_data().tool_ordering.shared_pass().applied;
+    INFO("refused: " << print.wipe_tower_data().tool_ordering.shared_pass().refused);
     CHECK_FALSE(warnings_of(print, PrintStateBase::SlicingMixedLayeringToolChanges).empty());
     return r;
 }
@@ -1053,10 +1062,18 @@ TEST_CASE("The pre-slice tower box is not smaller than the tower made: X1C, U1, 
 {
     // Test 9 of the design on the gate's printers: X1C 0.12 + 0.20 (Type 1), U1 0.12 + 0.20 PLA + PETG (Type 2, material
     // blocks), Voron 0.12 + 0.15 + 0.28 (Type 2, single-extruder multi-material), H2D 0.12 + 0.20 (two nozzles).
+    // S3 (test 13 of the shared tool pass spike): with the key on by default these plates print grouped, and the estimate
+    // follows the groups.
     const int machine = GENERATE(0, 1, 2, 3);
     static const MixedMachine *machines[] = {&MixedX1C, &MixedU1, &MixedVoron, &MixedH2D};
     CAPTURE(machines[machine]->printer);
-    check_estimate_bounds_made(estimate_and_make(*machines[machine]));
+    const EstimatedAndMade r = estimate_and_make(*machines[machine]);
+    check_estimate_bounds_made(r);
+    WARN(machines[machine]->printer << ": estimated depth " << r.estimate.depth << " (" << r.unshared.depth
+                                    << " without the shared tool pass), made " << r.made_depth
+                                    << (r.shared_applied ? ", grouped" : ", not grouped"));
+    CHECK(r.shared_applied);
+    CHECK(r.estimate.depth <= r.unshared.depth + 1e-6);
 }
 
 TEST_CASE("A mixed layer height plate gets a note with its extra tool changes", "[WipeTower][MixedLayerHeights]")
@@ -3507,4 +3524,363 @@ TEST_CASE("Shared tool pass S2: a grouped build discarded on the H2D rebuilds to
     const size_t differ = gcode_differences(without_ids(on_gcode), without_ids(off_gcode), first);
     INFO("first difference at line " << first);
     CHECK(differ == 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Shared tool pass S3: on by default, the estimate and the note follow the groups, plates without a prime tower group too
+// (owner D5), and the groups are planned again when an object or the tower moves.
+
+TEST_CASE("Shared tool pass S3: the key is on by default and shown outside Developer mode", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    const ConfigOptionDef *def = print_config_def.get("mixed_layering_shared_pass");
+    REQUIRE(def != nullptr);
+    CHECK(def->mode == comAdvanced);
+    CHECK(def->default_value->getBool());
+    CHECK(DynamicPrintConfig::full_print_config().opt_bool("mixed_layering_shared_pass"));
+}
+
+TEST_CASE("Shared tool pass S3: the pre-slice box follows the groups and is not smaller than the tower made", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 13 of the spike on the test printer.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    const DynamicPrintConfig config = shared_config(tower_type);
+    // The replay: the groups hold the plate's tool changes in fewer tower layers.
+    const std::vector<MixedLayeringObject> objects{replay_object(0.12, 6.), replay_object(0.20, 6.)};
+    CHECK(mixed_layering_purge_factor(config, objects, true) < mixed_layering_purge_factor(config, objects));
+    Print print;
+    Model model;
+    apply_plate(print, model, config, tower_type, shared_pair(20.));
+    EstimatedAndMade r;
+    r.estimate                        = print.estimate_plate_wipe_tower_footprint();
+    const WipeTowerFootprint unshared = print.estimate_plate_wipe_tower_footprint(false);
+    CHECK(r.estimate.depth <= unshared.depth);
+    // What validate() and the placement use before slicing.
+    CHECK(double(print.wipe_tower_data(2).depth) == double(float(r.estimate.depth)));
+    REQUIRE_NOTHROW(gcode(print));
+    const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    r.made_width = print.wipe_tower_data().width;
+    r.made_depth = print.wipe_tower_data().depth;
+    check_estimate_bounds_made(r);
+}
+
+TEST_CASE("Shared tool pass S3: the pre-slice box keeps PR 3's size where the slice may not group", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Decision 13 of the spike: supports, objects too close to each other or to the tower, a tall skirt, the key off.
+    const char *tower_type = GENERATE("type1", "type2");
+    const int   variant    = GENERATE(0, 1, 2, 3, 4);
+    CAPTURE(tower_type, variant);
+    DynamicPrintConfig       config  = shared_config(tower_type, variant != 4);
+    std::vector<PlateObject> objects = shared_pair(variant == 1 ? 1. : 20.);
+    if (variant == 0)
+        config.set_deserialize_strict({{"enable_support", "1"}});
+    if (variant == 2) {
+        // The coarse cube 1 mm in front of the tower (the S2 near-tower plate).
+        objects[1].at = Vec2d(32.5, SharedTowerY - 1. - 10.);
+        objects[0].at = Vec2d(objects[1].at.x() - 30., objects[1].at.y());
+    }
+    if (variant == 3)
+        config.set_deserialize_strict({{"skirt_loops", "1"}, {"skirt_height", "3"}});
+    Print print;
+    Model model;
+    apply_plate(print, model, config, tower_type, objects);
+    const WipeTowerFootprint estimate = print.estimate_plate_wipe_tower_footprint();
+    const WipeTowerFootprint unshared = print.estimate_plate_wipe_tower_footprint(false);
+    CHECK(estimate.depth == unshared.depth);
+    CHECK(estimate.width == unshared.width);
+}
+
+TEST_CASE("Shared tool pass S3: flush into infill reaches a member that is not the anchor", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 14 of the spike: a grouped layer holds each object once, at one of its member Zs; the flush into infill finds
+    // the infill of the objects whose layer is above the anchor too. The tower's purge never drops below the minimum.
+    DynamicPrintConfig config = shared_config("type2");
+    config.set_deserialize_strict({{"purge_in_prime_tower", "1"}, {"flush_into_infill", "1"}, {"flush_multiplier", "1"}});
+    Print print;
+    Model model;
+    slice_plate(print, model, config, "type2", shared_pair(20.));
+    const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    size_t members_marked = 0, member_layers = 0;
+    for (const LayerTools &lt : layer_tools(print)) {
+        if (! lt.shared_pass())
+            continue;
+        for (const PrintObject *object : print.objects()) {
+            if (object->get_layer_at_printz(lt.print_z, EPSILON) != nullptr)
+                continue; // the anchor's object
+            ++member_layers;
+            members_marked += const_cast<LayerTools &>(lt).wiping_extrusions().overridden_entities(object);
+        }
+    }
+    CHECK(member_layers > 0);
+    CHECK(members_marked > 0);
+    const std::vector<double> &minimum = print.config().filament_minimal_purge_on_wipe_tower.values;
+    size_t                     changes = 0, below = 0;
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes)
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            if (tcr.initial_tool >= 0 && tcr.new_tool >= 0 && tcr.initial_tool != tcr.new_tool) {
+                ++changes;
+                below += double(tcr.purge_volume) < minimum[size_t(tcr.new_tool) % minimum.size()] - 1e-3;
+            }
+    CHECK(changes > 0);
+    CHECK(below == 0);
+}
+
+TEST_CASE("Shared tool pass S3: three filaments, two shared: the tool changes the model counts", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Test 15 of the spike: objects on filaments 1 + 2 and 2 + 3.
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    DynamicPrintConfig config = mixed_tower_config(tower_type, 3);
+    config.set_key_value("mixed_layering_shared_pass", new ConfigOptionBool(true));
+    config.option<ConfigOptionFloats>("wipe_tower_y")->values = {SharedTowerY};
+    std::vector<PlateObject> objects = shared_pair(20.);
+    objects[0].wall = 1;
+    objects[0].infill = 2;
+    objects[1].wall = 2;
+    objects[1].infill = 3;
+    Print print;
+    Model model;
+    const std::string out = slice_plate(print, model, config, tower_type, objects);
+    const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    CHECK(plan.with == plan.model.with);
+    CHECK(plan.without == plan.model.without);
+    CHECK(planned_tool_changes(print) == plan.with);
+    CHECK(gcode_tool_changes(out) == plan.with);
+    CHECK(plan.with < plan.without);
+}
+
+TEST_CASE("Shared tool pass S3: the slicing note of a grouped plate", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    const char *tower_type = GENERATE("type1", "type2");
+    CAPTURE(tower_type);
+    {
+        // Grouped: the note says how many layers share and the tool changes with and without.
+        Print print;
+        Model model;
+        slice_plate(print, model, shared_config(tower_type), tower_type, shared_pair(20.));
+        const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+        REQUIRE(plan.applied);
+        const std::vector<std::string> notes = warnings_of(print, PrintStateBase::SlicingMixedLayeringToolChanges);
+        REQUIRE(notes.size() == 1);
+        INFO(notes.front());
+        CHECK(notes.front().find("share their tool changes") != std::string::npos);
+        CHECK(notes.front().find(std::to_string(plan.shared_layers) + " of " + std::to_string(plan.layers) + " layers share") != std::string::npos);
+        CHECK(notes.front().find(std::to_string(plan.with) + " tool changes instead of " + std::to_string(plan.without)) != std::string::npos);
+        if (print.mixed_layering_extra_tool_changes() == 0)
+            CHECK(notes.front().find("whole multiples") == std::string::npos);
+    }
+    {
+        // Too close to share: the extra tool changes, and how far apart the objects would have to stand.
+        Print print;
+        Model model;
+        slice_plate(print, model, shared_config(tower_type), tower_type, shared_pair(1.));
+        const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+        CHECK_FALSE(plan.applied);
+        CHECK(plan.close_pairs == 1);
+        const std::vector<std::string> notes = warnings_of(print, PrintStateBase::SlicingMixedLayeringToolChanges);
+        REQUIRE(notes.size() == 1);
+        INFO(notes.front());
+        CHECK(notes.front().find("extra tool changes") != std::string::npos);
+        CHECK(notes.front().find("Objects at least 2 mm apart") != std::string::npos);
+    }
+}
+
+namespace {
+
+// S3, owner D5: the test plate without a prime tower. printer 0: a Snapmaker U1 (a tool changer, two nozzles here);
+// 1: single-extruder multi-material (filament changes between objects); 2: two nozzles that are not a known tool changer.
+DynamicPrintConfig no_tower_config(int printer, bool on = true)
+{
+    DynamicPrintConfig config = shared_gcode_config("type2", on);
+    config.set_key_value("enable_prime_tower", new ConfigOptionBool(false));
+    if (printer != 1) {
+        config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(false));
+        config.set_key_value("printer_model", new ConfigOptionString(printer == 0 ? "Snapmaker U1" : "Generic IDEX"));
+    }
+    return config;
+}
+
+std::string slice_no_tower(Print &print, Model &model, const DynamicPrintConfig &config, const std::vector<PlateObject> &objects)
+{
+    apply_plate(print, model, config, "type2", objects);
+    REQUIRE_FALSE(print.has_wipe_tower());
+    std::string out;
+    REQUIRE_NOTHROW(out = gcode(print));
+    REQUIRE_FALSE(out.empty());
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Shared tool pass S3: a plate without a prime tower groups when that saves tool changes", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // Owner D5: tool changers, and filament changes between objects.
+    const int printer = GENERATE(0, 1);
+    CAPTURE(printer);
+    Print on, off;
+    Model on_model, off_model;
+    const std::string on_gcode  = slice_no_tower(on, on_model, no_tower_config(printer), shared_pair(20.));
+    const std::string off_gcode = slice_no_tower(off, off_model, no_tower_config(printer, false), shared_pair(20.));
+    const MixedLayeringSharedPlan &plan = on.tool_ordering().shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    CHECK(plan.without_tower);
+    CHECK(plan.watches_positions);
+    CHECK_FALSE(off.tool_ordering().shared_pass().requested);
+    CHECK(on.tool_ordering().layer_tools().size() == plan.groups);
+    CHECK(gcode_tool_changes(on_gcode) == plan.with);
+    CHECK(gcode_tool_changes(off_gcode) == plan.without);
+    CHECK(gcode_tool_changes(on_gcode) < gcode_tool_changes(off_gcode));
+    // The key off prints today's ordering.
+    ToolOrdering today(off, (unsigned int) -1, false, false);
+    CHECK(layer_differences(off.tool_ordering().layer_tools(), today.layer_tools()) == 0);
+    // Every object extrusion at its own layer's Z, no move below a printed top beside the other object (spike tests 8, 9).
+    CHECK(object_extrusions_off_own_layers(on, on_gcode) == 0);
+    const LowTravelScan scan = low_travel_scan(on_gcode);
+    INFO("first: " << scan.first);
+    CHECK(scan.objects == on.objects().size());
+    CHECK(scan.violations == 0);
+    // The note.
+    const std::vector<std::string> notes = warnings_of(on, PrintStateBase::SlicingMixedLayeringToolChanges);
+    REQUIRE(notes.size() == 1);
+    CHECK(notes.front().find("share their tool changes") != std::string::npos);
+    CHECK(warnings_of(off, PrintStateBase::SlicingMixedLayeringToolChanges).empty());
+}
+
+TEST_CASE("Shared tool pass S3: plates without a prime tower that keep their layers", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // One filament (owner D5), one layer height, objects too close, and two nozzles that are not a known tool changer: the
+    // G-code is the key-off G-code but for the key's own line.
+    const int variant = GENERATE(0, 1, 2, 3);
+    CAPTURE(variant);
+    std::vector<PlateObject> objects = variant == 1 ? shared_pair(20., 0.20, 0.20) : shared_pair(variant == 2 ? 1. : 20.);
+    if (variant == 0)
+        for (PlateObject &object : objects)
+            object.wall = object.infill = 1;
+    const int printer = variant == 3 ? 2 : 0;
+    Print on, off;
+    Model on_model, off_model;
+    const std::string on_gcode  = slice_no_tower(on, on_model, no_tower_config(printer), objects);
+    const std::string off_gcode = slice_no_tower(off, off_model, no_tower_config(printer, false), objects);
+    const MixedLayeringSharedPlan &plan = on.tool_ordering().shared_pass();
+    INFO("refused: " << plan.refused);
+    CHECK_FALSE(plan.applied);
+    if (variant == 2)
+        CHECK(plan.close_pairs == 1);
+    if (variant == 3)
+        CHECK(plan.refused.find("second nozzle") != std::string::npos);
+    CHECK(layer_differences(off.tool_ordering().layer_tools(), on.tool_ordering().layer_tools()) == 0);
+    CHECK(warnings_of(on, PrintStateBase::SlicingMixedLayeringToolChanges).empty());
+    std::string  first;
+    const size_t differ = gcode_differences(on_gcode, off_gcode, first);
+    INFO("first difference at line " << first);
+    CHECK(differ == 0);
+}
+
+TEST_CASE("Shared tool pass S3: the groups are planned again when an object or the tower moves", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // An instance move alone invalidates only the skirt and the G-code, a tower move only the skirt; a grouped plate's
+    // ordering was planned with the clearance where they stood.
+    SECTION("an object moves next to the other, no tower")
+    {
+        const DynamicPrintConfig config = no_tower_config(0);
+        Print print;
+        Model model;
+        slice_no_tower(print, model, config, shared_pair(20.));
+        REQUIRE(print.tool_ordering().shared_pass().applied);
+        // The coarse cube 1 mm from the fine one.
+        ModelInstance *instance = model.objects[1]->instances.front();
+        instance->set_offset(X, instance->get_offset(X) - 19.);
+        model.objects[1]->invalidate_bounding_box();
+        print.apply(model, config);
+        CHECK_FALSE(print.is_step_done(psWipeTower));
+        REQUIRE_NOTHROW(gcode(print));
+        CHECK_FALSE(print.tool_ordering().shared_pass().applied);
+        CHECK(print.tool_ordering().shared_pass().close_pairs == 1);
+    }
+    SECTION("the tower moves next to an object")
+    {
+        DynamicPrintConfig config = shared_gcode_config("type2");
+        Print print;
+        Model model;
+        std::vector<PlateObject> objects = shared_pair(10.);
+        objects[1].at = Vec2d(32.5, SharedTowerY - 25. - 10.);
+        objects[0].at = Vec2d(objects[1].at.x() - 30., objects[1].at.y());
+        slice_plate(print, model, config, "type2", objects);
+        REQUIRE(print.wipe_tower_data().tool_ordering.shared_pass().applied);
+        // The tower's front edge 1 mm behind the coarse cube.
+        config.option<ConfigOptionFloats>("wipe_tower_y")->values = {SharedTowerY - 24.};
+        print.apply(model, config);
+        CHECK_FALSE(print.is_step_done(psWipeTower));
+        REQUIRE_NOTHROW(gcode(print));
+        const MixedLayeringSharedPlan &plan = print.wipe_tower_data().tool_ordering.shared_pass();
+        CHECK(plan.near_tower >= 1);
+        CHECK_FALSE(plan.applied);
+    }
+    SECTION("a plate of one layer height keeps its tower step")
+    {
+        const DynamicPrintConfig config = shared_config("type2");
+        Print print;
+        Model model;
+        slice_plate(print, model, config, "type2", shared_pair(20., 0.20, 0.20));
+        REQUIRE_FALSE(print.tool_ordering().shared_pass().watches_positions);
+        ModelInstance *instance = model.objects[1]->instances.front();
+        instance->set_offset(X, instance->get_offset(X) + 5.);
+        model.objects[1]->invalidate_bounding_box();
+        print.apply(model, config);
+        CHECK(print.is_step_done(psWipeTower));
+    }
+}
+
+TEST_CASE("Shared tool pass S3: a Snapmaker U1 with its prime tower off groups the two-colour plate", "[WipeTower][MixedLayerHeights][SharedToolPass]")
+{
+    // The owner's case on the real U1 profile: 0.12 + 0.20, PLA + PETG, no tower.
+    const MixedMachine &m = MixedU1;
+    PresetBundle &b = mixed_layer_bundle(m.vendor);
+    REQUIRE(b.printers.select_preset_by_name(m.printer, true));
+    REQUIRE(b.prints.select_preset_by_name(m.process, true));
+    REQUIRE(b.filaments.select_preset_by_name(m.filaments.front(), true));
+    b.filament_presets = {m.filaments.front()};
+    b.set_num_filaments(unsigned(m.filaments.size()), std::vector<std::string>{"#E01919", "#1943E0"});
+    b.filament_presets = std::vector<std::string>(m.filaments.begin(), m.filaments.end());
+    DynamicPrintConfig cfg = b.full_config_secure();
+    cfg.set_deserialize_strict({{"enable_prime_tower", "0"}, {"print_sequence", "by layer"}});
+    Model model;
+    for (size_t i = 0; i < m.layer_heights.size(); ++i) {
+        TriangleMesh cube = mesh(TestMesh::cube_20x20x20);
+        cube.scale(Vec3f(1.f, 1.f, 0.3f));
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(i);
+        object->add_volume(cube);
+        object->volumes.front()->name = object->name;
+        object->config.set("wall_filament", 1);
+        object->config.set("sparse_infill_filament", 2);
+        object->config.set("solid_infill_filament", 2);
+        object->config.set("layer_height", m.layer_heights[i]);
+        ModelInstance *instance = object->add_instance();
+        instance->set_offset(Vec3d(m.bed_center.x() + 30. * (double(i) - 0.5 * double(m.layer_heights.size() - 1)), m.bed_center.y(), 0.));
+        object->center_around_origin();
+        object->ensure_on_bed();
+    }
+    Print print;
+    print.apply(model, cfg);
+    REQUIRE_FALSE(print.has_wipe_tower());
+    const StringObjectException error = print.validate();
+    INFO("validate: " << error.string);
+    REQUIRE(error.string.empty());
+    std::string out;
+    REQUIRE_NOTHROW(out = gcode(print));
+    const MixedLayeringSharedPlan &plan = print.tool_ordering().shared_pass();
+    INFO("refused: " << plan.refused);
+    REQUIRE(plan.applied);
+    CHECK(plan.without_tower);
+    CHECK(gcode_tool_changes(out) == plan.with);
+    CHECK(plan.with < plan.without);
+    WARN("U1 without a tower: " << plan.layers << " layers -> " << plan.groups << ", tool changes " << plan.without << " -> " << plan.with);
 }

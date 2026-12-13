@@ -11670,16 +11670,19 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBool(false));
 
     // Edge (tests/spike_shared_tool_pass.md, decision 4): the shared tool pass for objects of different layer heights.
-    // S1 plans the groups (ToolOrdering::shared_pass()), S2 prints them (GCode::process_layer). Developer mode only until
-    // S3 turns it on by default.
+    // S1 plans the groups (ToolOrdering::shared_pass()), S2 prints them (GCode::process_layer), S3 turns it on by default,
+    // shows it outside Developer mode and groups plates without a prime tower too (owner D5).
     def = this->add("mixed_layering_shared_pass", coBool);
     def->label = L("Share tool changes between objects");
     def->tooltip = L("On a plate whose objects have different layer heights, prints layers of different objects that lie less "
-                     "than the finest layer height apart in one pass per filament, so they share their tool changes. Only "
-                     "objects at least 2 mm (or 3 nozzle diameters) apart that share a filament, and only when it saves tool "
-                     "changes. Development option.");
-    def->mode = comDevelop;
-    def->set_default_value(new ConfigOptionBool(false));
+                     "than the finest layer height apart in one pass per filament, so they share their tool changes: fewer "
+                     "filament changes, less purging and a smaller prime tower. The nozzle rises above the higher object "
+                     "between the objects. Only for objects at least 2 mm (or 3 nozzle diameters) apart from each other and "
+                     "from the prime tower that share a filament, and only when it saves tool changes; plates without a prime "
+                     "tower too (tool changers, filament changes between objects). Plates whose objects share one layer "
+                     "height print as before.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("wipe_tower_extra_flow", coPercent);
     def->label = L("Extra flow for purging");

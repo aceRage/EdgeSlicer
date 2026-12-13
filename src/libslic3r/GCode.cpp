@@ -1293,7 +1293,13 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
         gcode += gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, start_pos + plate_origin_2d), erMixed,
                                     "Travel to a Wipe Tower");
-        gcode += gcodegen.unretract();
+        // Shared tool pass (S2 review leftover): a grouped layer reaches the tower at the group top and goes down to its
+        // planned Z next ("Travel down to the last wipe tower layer" below, retracted). Un-retracting here only to retract
+        // again before that descent wasted a G1 E / G1 E- pair; the descent un-retracts at the tower Z.
+        if (gcodegen.m_shared_pass_layer.active && z != -1. && z + EPSILON < gcodegen.writer().get_position().z())
+            gcode += gcodegen.writer().unlift();
+        else
+            gcode += gcodegen.unretract();
     }
 
     // BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.

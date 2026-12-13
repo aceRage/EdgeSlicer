@@ -77,6 +77,11 @@ struct MixedLayeringObject
     // has a variable layer height profile or height range modifiers; empty otherwise. Only for mixed_layering_differs().
     // An object left empty on such a plate counts as {0, layer_height, height, layer_height}.
     std::vector<double>       profile;
+    // Shared tool pass S3 (mixed_layering_shared_estimate()): each instance's footprint (the model's convex hull, scaled,
+    // in the frame of the tower position passed there), and whether the object prints supports or a raft. Filled only
+    // on a plate whose layering differs.
+    Polygons                  hulls;
+    bool                      supports = false;
 };
 
 // Whether the objects' layering differs: mixed_layering_differs() (MixedLayeringTower.hpp) on their layer_height and,
@@ -98,7 +103,27 @@ bool mixed_layering_heights_differ(const std::vector<MixedLayeringObject> &objec
 // object at the finest height, which is the plate estimate_wipe_tower_footprint() sizes. At least 1; exactly 1 when the
 // objects share one layer height (or there are fewer than two). Not replayed: Precise Z, supports on their own layers,
 // custom G-code tool changes.
-double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects);
+// Shared tool pass S3 (`shared_pass`): the replay groups the layers as ToolOrdering::plan_shared_pass() would with every
+// pair of objects allowed to share (mixed_layering_shared_groups()), when that saves tool changes by its model; the
+// tower layers then hold the groups. Ask for it only after mixed_layering_shared_estimate() said yes.
+double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects, bool shared_pass = false);
+
+// Shared tool pass S3: whether the pre-slice estimate may assume the groups (the purge factor with `shared_pass`). The
+// slice must be sure to make every group the replay makes, or the box would be smaller than the tower: one Z left out
+// purges on the tower layer below and that layer is the worst again. Yes only when mixed_layering_shared_pass is on, no
+// skirt is taller than one layer and there is no draft shield (decision 14), the printer may share passes (decision 9,
+// mixed_layering_shared_printer_allows()), the plate has no custom G-code at a height, no object prints supports or a
+// raft (their outline and their own Zs are not known before slicing), every two objects have a filament in common and
+// footprints at least the clearance apart, and every object is that far from `tower` (empty: no tower). The model's
+// footprints are tested with 1 mm more than the slice tests its sliced outlines with. `tower` is the box PR 3's
+// estimate places, which the slice also tests the tower clearance against (never smaller than the shared box).
+bool mixed_layering_shared_estimate(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects, bool bambu,
+                                    bool custom_gcode, const Polygon &tower);
+
+// Decision 9 for a printer config: one nozzle (single-extruder multi-material counts as one), a Bambu Lab printer, or a
+// tool changer known to park its idle tools (the Snapmaker U1 family, the Prusa XL). The one test of
+// ToolOrdering::plan_shared_pass() and of the estimate.
+bool mixed_layering_shared_printer_allows(const ConfigBase &config, bool bambu);
 
 // From the same replay: the tool changes made on layers that purge on the tower layer below (0 when the objects share
 // one layer height). The slicing note counts the real ones after slicing; this is for tests.

@@ -1101,8 +1101,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             // choice into it (WipeTower2::toolchange_Change), so regenerate the tower when it moves.
             // Gating on the old config is safe: both inputs of wait_for_temp_enabled invalidate
             // psWipeTower themselves when they are part of the same diff.
+            // Shared tool pass S3: the groups were planned with the tower where it stood (objects near it group with
+            // nothing), so they are planned again when it moves.
             if ((opt_key == "wipe_tower_x" || opt_key == "wipe_tower_y" || opt_key == "wipe_tower_rotation_angle")
-                && WipeTower2::wait_for_temp_enabled(m_config))
+                && (WipeTower2::wait_for_temp_enabled(m_config) || m_tool_ordering.shared_pass().watches_positions))
                 steps.emplace_back(psWipeTower);
             steps.emplace_back(psSkirtBrim);
         } else if (
@@ -3355,6 +3357,26 @@ bool Print::wipe_tower_mixed_layering_local() const
 {
     return std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->model_object()->has_custom_layering(); }) &&
            this->wipe_tower_mixed_layering();
+}
+
+bool Print::shared_pass_layering_without_tower() const
+{
+    // The cheap tests first: most plates stop here.
+    if (this->has_wipe_tower() || m_objects.size() < 2 || m_config.print_sequence == PrintSequence::ByObject ||
+        m_config.timelapse_type.value == TimelapseType::tlSmooth || this->extruders().size() < 2)
+        return false;
+    if (! objects_layering_differs(*this))
+        return false;
+    // The limits a tower plate has for the groups too (mixed_layering_tower_exclusion(), less the tower's own): the
+    // first layer shared, no raft, one nozzle size, no Local-Z or mixed filament.
+    const PrintObject *first = m_objects.front();
+    for (const PrintObject *object : m_objects)
+        if (std::abs(object->slicing_parameters().first_print_layer_height - first->slicing_parameters().first_print_layer_height) > EPSILON ||
+            object->slicing_parameters().raft_layers() > 0)
+            return false;
+    if (printer_has_mixed_nozzle_sizes(m_config) || this->uses_multiple_nozzle_diameters())
+        return false;
+    return ! m_config.dithering_local_z_mode.value && used_mixed_filament_ids(*this).empty();
 }
 
 double Print::wipe_tower_mixed_layering_height() const
@@ -7313,6 +7335,32 @@ ToolOrdering Print::by_object_tool_ordering(const PrintObject &object, unsigned 
     return ToolOrdering(object, first_extruder);
 }
 
+// Shared tool pass (mixed_layering_shared_pass on): the groups planned and whether the G-code prints them, for gate logs.
+static void log_shared_pass(const MixedLayeringSharedPlan &plan)
+{
+    if (! plan.requested)
+        return;
+    BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights, shared tool pass (%1%%2%): %3% printed layers -> %4% "
+                                                "groups, %5% of more than one layer (%6% layers, widest %7% mm); tool changes %8% -> %9% "
+                                                "by the model, %10% -> %11% built%12%") %
+                                      (plan.applied ? "printed" : "not printed") % (plan.without_tower ? ", no prime tower" : "") %
+                                      plan.layers % plan.groups % plan.shared_groups % plan.shared_layers % plan.widest %
+                                      plan.model.without % plan.model.with % plan.without % plan.with %
+                                      (plan.refused.empty() ? std::string() : "; refused: " + plan.refused);
+}
+
+// Shared tool pass S3: the slicing note's sentence for a plate whose layers print grouped.
+static std::string shared_pass_note(const MixedLayeringSharedPlan &plan)
+{
+    // TRN %1%: object layers printed together with another object's layer; %2%: all object layers of the plate. %3% and
+    // %4%: numbers of tool changes.
+    return (boost::format(L("The objects have different layer heights. Where their layers are less than one layer apart, "
+                            "they print in one pass per filament and share their tool changes: %1% of %2% layers share, and "
+                            "the plate makes %3% tool changes instead of %4%.")) %
+            plan.shared_layers % plan.layers % plan.with % plan.without)
+        .str();
+}
+
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
     long long start_time = 0, end_time = 0;
@@ -7741,9 +7789,16 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             this->warn_mixed_layering();
         } else if (this->config().print_sequence != PrintSequence::ByObject) {
         	// Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and filament switches.
-        	m_tool_ordering = ToolOrdering(*this, -1, false);
+            // Shared tool pass S3 (owner D5): the export prints this ordering, grouped when that saves tool changes.
+        	m_tool_ordering = ToolOrdering(*this, -1, false, true);
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.");
+            if (const MixedLayeringSharedPlan &plan = m_tool_ordering.shared_pass(); plan.watches_positions) {
+                log_shared_pass(plan);
+                if (plan.applied)
+                    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, shared_pass_note(plan),
+                                                  PrintStateBase::SlicingMixedLayeringToolChanges);
+            }
         }
         this->set_done(psWipeTower);
         if (m_pipeline_plugin_active) run_pipeline_hook(SlicingPipelineStepPlugin::psWipeTower, nullptr);
@@ -9373,11 +9428,18 @@ std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
             if (id > 0)
                 objects[i].filaments.push_back(unsigned(id - 1));
         sort_remove_duplicates(objects[i].filaments);
+        // S3: the shared tool pass estimate (mixed_layering_shared_estimate()): each instance's footprint on the plate (the
+        // frame of get_plate_origin() + wipe_tower_x / y), and whether the object prints supports or a raft.
+        const ModelObject *model_object = m_objects[i]->model_object();
+        for (const PrintInstance &instance : m_objects[i]->instances())
+            if (Polygon hull = model_object->convex_hull_2d(instance.model_instance->get_matrix()); ! hull.empty())
+                objects[i].hulls.emplace_back(std::move(hull));
+        objects[i].supports = m_objects[i]->uses_support_filament() || model_object->is_fdm_support_painted();
     }
     return objects;
 }
 
-WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint() const
+WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) const
 {
     double max_height   = 0.;
     double layer_height = std::numeric_limits<double>::max();
@@ -9389,9 +9451,23 @@ WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint() const
         return {};
     // Mixed layer heights with a prime tower (PR 2): the tower layers hold the tool changes of several object layers;
     // 1 on a plate whose objects share one layer height, which keeps the estimate as it was.
-    const double purge_factor = mixed_layering_purge_factor(m_config, this->mixed_layering_objects());
-    return estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), this->extruders(true), layer_height, max_height, true,
-                                         purge_factor);
+    const std::vector<MixedLayeringObject> objects      = this->mixed_layering_objects();
+    const double                           purge_factor = mixed_layering_purge_factor(m_config, objects);
+    const std::vector<unsigned int>        filaments    = this->extruders(true);
+    WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height,
+                                                                 true, purge_factor);
+    // Shared tool pass S3: the tower layers of the groups, when the slice is sure to make them all. The objects are tested
+    // against the box above (PR 3's), the box ToolOrdering::plan_shared_pass() tests them against too.
+    if (shared_pass && purge_factor > 1. && footprint.depth > EPSILON) {
+        const Vec3d   origin = this->get_plate_origin();
+        const Polygon tower  = placed_wipe_tower_footprint(m_config, footprint,
+                                                           this->plate_wipe_tower_position() + Vec2d(origin.x(), origin.y()));
+        if (mixed_layering_shared_estimate(m_config, objects, this->is_BBL_printer(),
+                                           ! this->model().get_curr_plate_custom_gcodes().gcodes.empty(), tower))
+            footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height, true,
+                                                      mixed_layering_purge_factor(m_config, objects, true));
+    }
+    return footprint;
 }
 
 bool Print::enable_timelapse_print() const
@@ -10536,22 +10612,29 @@ void Print::warn_mixed_layering()
     const WipeTowerData &data = m_wipe_tower_data;
     if (! data.tool_ordering.mixed_layering())
         return;
-    // The pre-slice box against the tower made (the estimate's accuracy, for gate logs).
-    const WipeTowerFootprint estimate = this->estimate_plate_wipe_tower_footprint();
-    BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights: prime tower estimated %1% x %2% mm (brim %3%), generated %4% x %5% mm "
-                                                "(brim %6%), at %7%, %8%") %
+    // The pre-slice box against the tower made (the estimate's accuracy, for gate logs); S3: with and without the shared
+    // tool pass.
+    const WipeTowerFootprint estimate  = this->estimate_plate_wipe_tower_footprint();
+    const WipeTowerFootprint unshared  = this->estimate_plate_wipe_tower_footprint(false);
+    BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights: prime tower estimated %1% x %2% mm (brim %3%; %9% x %10% without "
+                                                "the shared tool pass), generated %4% x %5% mm (brim %6%), at %7%, %8%") %
                                       estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
-                                      m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index);
-    // Shared tool pass (mixed_layering_shared_pass on): the groups planned and whether the G-code prints them (S2), for
-    // gate logs.
-    if (const MixedLayeringSharedPlan &plan = data.tool_ordering.shared_pass(); plan.requested)
-        BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights, shared tool pass (%1%): %2% printed layers -> %3% "
-                                                    "groups, %4% of more than one layer (%5% layers, widest %6% mm); tool changes %7% -> %8% "
-                                                    "by the model, %9% -> %10% built%11%") %
-                                          (plan.applied ? "printed" : "not printed") % plan.layers % plan.groups % plan.shared_groups %
-                                          plan.shared_layers % plan.widest % plan.model.without % plan.model.with % plan.without %
-                                          plan.with % (plan.refused.empty() ? std::string() : "; refused: " + plan.refused);
-    if (const size_t extra = this->mixed_layering_extra_tool_changes(); extra > 0) {
+                                      m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index) %
+                                      unshared.width % unshared.depth;
+    const MixedLayeringSharedPlan &plan = data.tool_ordering.shared_pass();
+    log_shared_pass(plan);
+    const size_t extra = this->mixed_layering_extra_tool_changes();
+    std::string  text;
+    if (plan.applied) {
+        // S3: the plate shares its tool changes; any left over still join the tower layer below.
+        text = shared_pass_note(plan);
+        if (extra > 0)
+            // TRN %1%: a number of tool changes.
+            text += " " + (boost::format(L("%1% tool changes are still extra, where objects stand too close to each other or to the "
+                                           "prime tower to share them.")) %
+                           extra)
+                              .str();
+    } else if (extra > 0) {
         size_t       all     = 0;
         unsigned int current = (unsigned int) -1;
         for (const LayerTools &lt : data.tool_ordering)
@@ -10561,16 +10644,27 @@ void Print::warn_mixed_layering()
                 current = extruder;
             }
         // TRN %1% and %2%: numbers of tool changes.
-        std::string text = (boost::format(L("The objects have different layer heights, so they cannot share their tool changes. "
-                                            "This plate needs %1% extra tool changes (%2% in all), which add purging and make the "
-                                            "prime tower larger.")) %
-                            extra % all)
-                               .str();
-        // Ladder L2 (D10): the whole-multiple heights that would share every change.
+        text = (boost::format(L("The objects have different layer heights, so they cannot share their tool changes. "
+                                "This plate needs %1% extra tool changes (%2% in all), which add purging and make the "
+                                "prime tower larger.")) %
+                extra % all)
+                   .str();
+        // S3: the shared tool pass is on but the objects stand too close to share.
+        if (plan.requested && plan.members.empty() && (plan.close_pairs > 0 || plan.near_tower > 0)) {
+            const std::vector<double> &nozzles = m_config.nozzle_diameter.values;
+            const double clearance = mixed_layering_shared_clearance(nozzles.empty() ? 0. : *std::max_element(nozzles.begin(), nozzles.end()));
+            // TRN %1%: a distance in mm.
+            text += " " + (boost::format(L("Objects at least %1% mm apart from each other and from the prime tower would share them.")) %
+                           float_to_string_decimal_point(clearance, 1))
+                              .str();
+        }
+    }
+    // Ladder L2 (D10): the whole-multiple heights that would share every change. Only while changes are left over.
+    if (extra > 0)
         if (const std::string hint = this->mixed_layering_height_hint(); ! hint.empty())
             text += " " + hint;
+    if (! text.empty())
         this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingMixedLayeringToolChanges);
-    }
     if (data.width <= 0.f || data.depth <= 0.f)
         return;
     // The tower-only flush warning's measure (warn_if_tower_flush_large()), which already speaks for a tower holding the
