@@ -468,7 +468,7 @@ TEST_CASE("Skip objects desk: hit test", "[SkipObjects]")
     CHECK(Desk::hit_test(v, { 120, 140 }) == -1);    // between them, more than 8 mm from any centre
     CHECK(Desk::hit_test(v, { 100, 115 }) == -1);    // outside the outline, 15 mm from the centre: no
     CHECK(Desk::hit_test(v, { 100, 115 }, 16) == 0); // ... but within a larger radius
-    CHECK(Desk::hit_test(v, { 100, 117 }) == 0);     // 7 mm from the centre: within 8 mm
+    CHECK(Desk::hit_test(v, { 100, 117 }) == -1);    // 7 mm past the outline is 17 mm from the centre: no
 
     SECTION("overlapping outlines: a pickable one before a skipped one, then the smaller")
     {
