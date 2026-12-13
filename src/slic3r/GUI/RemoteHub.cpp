@@ -20,6 +20,7 @@
 #include "HubPushOwner.hpp"
 #include "GcodeArchive.hpp" // normalize_printer: the Reprint list's printer names
 #include "SnapmakerLan.hpp" // the LAN cards a "connect" record may belong to
+#include "SkipObjects.hpp" // PAIR_FEATURE: skip objects v1
 #include "PrinterRowsBridge.hpp" // remove_files: the phone's Remove with no slicer window open
 #include "slic3r/Utils/PrintHostDevices.hpp" // derived cameras: a print host's type and saved API key / check code
 #include "slic3r/Utils/PrintersMonitor.hpp" // removal_plan: what removing a row means
@@ -2761,7 +2762,10 @@ std::vector<std::string> Testing::pair_features()
                                    "printer_camera",
                                    // ... Bambu printers too, with the refusals needs_slicer, lan_liveview_off and
                                    // no_access_code (PR 2): an app can tell an older hub's no_camera for a Bambu
-                                   "printer_camera_bambu" };
+                                   "printer_camera_bambu",
+                                   // skip objects v1 (SkipObjects.hpp): skip_objects on the printer rows, GET
+                                   // /api/printers/<id>/objects and action=skip_objects on /control
+                                   SkipObjects::PAIR_FEATURE };
     for (const std::string& s : SliceV1::pair_features())
         f.push_back(s);
     for (const std::string& s : PaintV1::pair_features())
@@ -6327,7 +6331,8 @@ json HubServer::summary_json()
         // The phone's native printer screen: what may be set (heaters with limits, speed, light,
         // fans), the U1's toolhead filaments and a Bambu printer's AMS units - as the instance's
         // row carried them. A stale row keeps them for display; the app offers no control on one.
-        for (const char* k : { "controls", "toolheads", "ams", "ext_spools", "hms" })
+        // skip_objects (skip objects v1): whether the app's Skip objects button is enabled, and why not.
+        for (const char* k : { "controls", "toolheads", "ams", "ext_spools", "hms", "skip_objects" })
             if (row.contains(k)) p[k] = row[k];
         // An Elegoo SDCP printer's chamber reading, where its camera is found, and what the printer
         // itself says it is doing (ElegooSdcp::fill_row).
@@ -8991,13 +8996,15 @@ static bool instance_api_allowed(const std::string& method, const std::string& s
     // The same id also names whose timelapses: GET /api/printers/<id>/timelapses (the list),
     // .../timelapses/thumbnail?name= and .../timelapses/video?name= (the file name is a query value,
     // checked by the instance, so the path stays this closed set).
+    // And GET /api/printers/<id>/objects, the objects of its running print (skip objects v1).
     if (sub.compare(0, 14, "/api/printers/") == 0) {
         const std::string rest  = sub.substr(14);
         const size_t      slash = rest.find('/');
         if (slash == std::string::npos) return false;
         const std::string what = rest.substr(slash);
         const bool        ok   = (what == "/control" && post) ||
-                                 ((what == "/timelapses" || what == "/timelapses/thumbnail" || what == "/timelapses/video") && get);
+                                 ((what == "/timelapses" || what == "/timelapses/thumbnail" || what == "/timelapses/video") && get) ||
+                                 (what == "/objects" && get); // skip objects v1: the running print's objects
         if (!ok) return false;
         const std::string id = rest.substr(0, slash);
         if (id.empty() || id.size() > 64) return false;

@@ -1283,6 +1283,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/MultiAceDevicePanel.hpp
     Utils/MultiAceDevice.cpp
     Utils/MultiAceDevice.hpp
+    GUI/SkipObjects.cpp
+    GUI/SkipObjects.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)

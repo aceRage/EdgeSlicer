@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "slic3r/Utils/PrintHost.hpp"
+#include "SkipObjects.hpp"
 
 namespace Slic3r {
 class MachineObject;
@@ -51,6 +52,8 @@ struct Request
     // load_filament / unload_filament: ams=<AMS id, 128+ for an AMS HT, 254 / 255 for an external
     // spool>&slot=<0..3> on a Bambu printer; slot=<toolhead 0..3> (no ams) on a Snapmaker U1.
     std::string ams, slot;
+    // skip_objects (SkipObjects.hpp): ids=<id>,<id>,... as GET /api/printers/{id}/objects names them.
+    std::string ids;
 };
 
 // Everything prepare() worked out on the GUI thread; run() only sends the command.
@@ -110,6 +113,8 @@ struct Prepared
     bool           cc2 { false };
     int            cc2_method { -1 };
     std::string    cc2_token;
+    // skip_objects: the objects, in the printer's own spelling, that `script` excludes.
+    std::vector<std::string> skip_ids;
 };
 
 struct Sink
@@ -155,6 +160,25 @@ bool speaks_sdcp(const std::string& host_type_key, const std::string& printer_mo
 // The Centauri Carbon 2 / Centauri 2 on "elegoolink": its live state comes from the hub's MQTT
 // connection to it (ElegooCc2Monitor).
 bool speaks_cc2(const std::string& host_type_key, const std::string& printer_model);
+
+// ---- skip objects v1 (SkipObjects.hpp), Moonraker printers: sm:<id>, host, ph:<id>, connect ----
+//
+// Unlike prepare(), both of these run on the request thread: they read the printer's exclude_object
+// status fresh over HTTP (the GUI thread must not wait on the network) and only ask the GUI thread
+// for the lists that live there. A Bambu printer is 501 unsupported in P0.
+
+// action=skip_objects: every check of the contract's section 4, against that fresh reading, then the
+// one /printer/gcode/script run() sends (or, on a dry run, does not). A refusal is
+// {error, code, message} (SkipObjects::error_json).
+SkipObjects::Refusal prepare_skip_objects(const Request& req, std::shared_ptr<Prepared>& out);
+
+// GET /api/printers/{id}/objects: the 200 body (SkipObjects::objects_json) or the error.
+struct ObjectsAnswer
+{
+    int         status { 200 };
+    std::string body;
+};
+ObjectsAnswer objects(const std::string& printer);
 
 // Whether an action is one of the settings verbs (set_temp, set_speed, set_light, set_fan).
 bool is_setting_verb(const std::string& action);
