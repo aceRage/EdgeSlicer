@@ -2860,6 +2860,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             if (mo->volumes.size() == 1) {
                 mo->volumes[0]->config.erase("extruder");
+                // The object list shows a single part as its object: its feature filaments go there too,
+                // or the hidden part value wins over every edit the user makes on the object.
+                hoist_sole_part_feature_filaments(*mo);
             }
             else {
                 for (ModelVolume* mv : mo->volumes) {

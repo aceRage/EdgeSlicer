@@ -11,11 +11,17 @@
 #include <catch2/catch.hpp>
 
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "test_data.hpp"
+
+#include <edge_test_scratch.hpp>
+#include <boost/filesystem.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -348,5 +354,127 @@ TEST_CASE("Changing an object's feature filament invalidates a multi-part object
         CHECK(! print.is_step_done(psGCodeExport));
         CHECK(part_region(print, 1).solid_infill_filament.value == 3);
         CHECK(part_region(print, 0).solid_infill_filament.value == 1);
+    }
+}
+
+// Owner hand test of #1443: green11.stl (one part) had outer_wall_filament on its part in the project. The
+// object list shows a single part as its object, so the user's Outer wall edit went to the object, the hidden
+// part value kept winning, and nothing changed or resliced. Loading now moves a sole part's feature filaments
+// to the object (hoist_sole_part_feature_filaments), keeping what prints.
+TEST_CASE("A single part's feature filaments move to its object on load", "[FeatureFilamentParts][Invalidate]")
+{
+    DynamicPrintConfig config = three_filaments();
+    Print print;
+    Model model;
+    make_object(print, model, config, 1);
+    ModelObject *object = model.objects.front();
+    object->config.set("extruder", 2);
+    object->config.set("sparse_infill_filament", 3);
+    object->config.set("solid_infill_filament", 3);
+    object->volumes[0]->config.set("outer_wall_filament", 2);
+    object->volumes[0]->config.set("wall_filament", 0);
+    print.apply(model, config);
+    const PrintRegionConfig before = part_region(print, 0);
+    CHECK(before.outer_wall_filament.value == 2);
+    CHECK(before.wall_filament.value == 2);
+    CHECK(before.sparse_infill_filament.value == 3);
+
+    const boost::filesystem::path tmp_root = edge_test::snorca_tests_dir();
+    boost::filesystem::create_directories(tmp_root);
+    Slic3r::set_temporary_dir(tmp_root.string());
+    const std::string file = (tmp_root / "sole_part_feature_filaments.3mf").string();
+    StoreParams store_params;
+    store_params.path     = file.c_str();
+    store_params.model    = &model;
+    store_params.config   = &config;
+    store_params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::SkipAuxiliary;
+    REQUIRE(store_bbs_3mf(store_params));
+
+    Model                     loaded;
+    DynamicPrintConfig        dst_config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::EnableSilent };
+    PlateDataPtrs             plate_data;
+    std::vector<Preset *>     project_presets;
+    bool                      is_bbl_3mf = false;
+    Semver                    file_version;
+    const bool loaded_ok = load_bbs_3mf(file.c_str(), &dst_config, &ctxt, &loaded, &plate_data, &project_presets, &is_bbl_3mf,
+                                        &file_version, nullptr,
+                                        LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::AddDefaultInstances |
+                                            LoadStrategy::Silence);
+    release_PlateData_list(plate_data);
+    boost::filesystem::remove(file);
+    REQUIRE(loaded_ok);
+    REQUIRE(loaded.objects.size() == 1);
+    ModelObject *lo = loaded.objects.front();
+    REQUIRE(lo->volumes.size() == 1);
+    CHECK(! lo->volumes.front()->config.has("outer_wall_filament"));
+    CHECK(! lo->volumes.front()->config.has("wall_filament"));
+    REQUIRE(lo->config.has("outer_wall_filament"));
+    CHECK(lo->config.opt_int("outer_wall_filament") == 2);
+
+    // The same region config as before the round trip: G-code unchanged.
+    Print reloaded;
+    reloaded.apply(loaded, config);
+    const PrintRegionConfig after = part_region(reloaded, 0);
+    CHECK(after.outer_wall_filament.value == before.outer_wall_filament.value);
+    CHECK(after.wall_filament.value == before.wall_filament.value);
+    CHECK(after.sparse_infill_filament.value == before.sparse_infill_filament.value);
+    CHECK(after.solid_infill_filament.value == before.solid_infill_filament.value);
+    CHECK(tools_of(moves_of(Test::gcode(reloaded)), OUTER) == std::set<int>{ 1 });
+    REQUIRE(reloaded.objects().front()->is_step_done(posPerimeters));
+
+    // The Outer wall the user edits on the object now prints, and reslices.
+    lo->config.set("outer_wall_filament", 3);
+    const Print::ApplyStatus status = reloaded.apply(loaded, config);
+    CHECK(status != Print::APPLY_STATUS_UNCHANGED);
+    CHECK(! reloaded.objects().front()->is_step_done(posPerimeters));
+    CHECK(part_region(reloaded, 0).outer_wall_filament.value == 3);
+    CHECK(tools_of(moves_of(Test::gcode(reloaded)), OUTER) == std::set<int>{ 2 });
+}
+
+TEST_CASE("Hoisting a single part's feature filaments keeps what prints", "[FeatureFilamentParts]")
+{
+    DynamicPrintConfig config = three_filaments();
+    Print print;
+    Model model;
+    make_object(print, model, config, 1);
+    ModelObject *object = model.objects.front();
+    ModelVolume *part   = object->volumes.front();
+    object->config.set("extruder", 2);
+    object->config.set("wall_filament", 3);
+    object->config.set("sparse_infill_filament", 3);
+    part->config.set("sparse_infill_filament", 0);
+    part->config.set("outer_wall_filament", 1);
+
+    SECTION("without a part filament a part Default is ignored") {
+        print.apply(model, config);
+        const PrintRegionConfig before = part_region(print, 0);
+        CHECK(hoist_sole_part_feature_filaments(*object));
+        CHECK(part->config.empty());
+        CHECK(object->config.opt_int("sparse_infill_filament") == 3);
+        CHECK(object->config.opt_int("outer_wall_filament") == 1);
+        print.apply(model, config);
+        CHECK(part_region(print, 0).sparse_infill_filament.value == before.sparse_infill_filament.value);
+        CHECK(part_region(print, 0).outer_wall_filament.value == before.outer_wall_filament.value);
+        CHECK(part_region(print, 0).wall_filament.value == before.wall_filament.value);
+    }
+    SECTION("with a part filament a part Default drops the object's choice") {
+        part->config.set("extruder", 1);
+        print.apply(model, config);
+        const PrintRegionConfig before = part_region(print, 0);
+        CHECK(before.sparse_infill_filament.value == 1);
+        CHECK(hoist_sole_part_feature_filaments(*object));
+        CHECK(part->config.has("extruder"));
+        CHECK(! part->config.has("sparse_infill_filament"));
+        CHECK(object->config.opt_int("sparse_infill_filament") == 0);
+        print.apply(model, config);
+        CHECK(part_region(print, 0).sparse_infill_filament.value == before.sparse_infill_filament.value);
+        CHECK(part_region(print, 0).outer_wall_filament.value == before.outer_wall_filament.value);
+        CHECK(part_region(print, 0).wall_filament.value == before.wall_filament.value);
+    }
+    SECTION("an object with several parts is left alone") {
+        object->add_volume(TriangleMesh(its_make_cube(5., 5., 5.)))->set_type(ModelVolumeType::MODEL_PART);
+        CHECK(! hoist_sole_part_feature_filaments(*object));
+        CHECK(part->config.has("outer_wall_filament"));
     }
 }

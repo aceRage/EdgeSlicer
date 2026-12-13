@@ -5025,6 +5025,32 @@ void check_model_ids_equal(const Model &model1, const Model &model2)
 
 #endif /* NDEBUG */
 
+bool hoist_sole_part_feature_filaments(ModelObject &object)
+{
+    if (object.volumes.size() != 1 || ! object.volumes.front()->is_model_part())
+        return false;
+    ModelVolume  &part           = *object.volumes.front();
+    const auto   *part_extruder  = part.config.get().option<ConfigOptionInt>("extruder");
+    const bool    sets_extruder  = part_extruder != nullptr && part_extruder->value != 0;
+    bool          changed        = false;
+    for (const char *key : { "wall_filament", "outer_wall_filament", "sparse_infill_filament", "solid_infill_filament",
+                             "top_surface_filament", "bottom_surface_filament", "ironing_filament" }) {
+        const ConfigOption *opt = part.config.get().option(key);
+        if (opt == nullptr)
+            continue;
+        // Wall / sparse / solid infill filament 0 is "default": below a part "extruder" it drops the object's
+        // choice (keep_object_feature_filaments), otherwise slicing ignores it and the object's value prints.
+        const std::string k(key);
+        const bool ignored_default = opt->getInt() == 0 && ! sets_extruder &&
+            (k == "wall_filament" || k == "sparse_infill_filament" || k == "solid_infill_filament");
+        if (! ignored_default)
+            object.config.set_key_value(key, opt->clone());
+        part.config.erase(key);
+        changed = true;
+    }
+    return changed;
+}
+
 }
 
 #if 0

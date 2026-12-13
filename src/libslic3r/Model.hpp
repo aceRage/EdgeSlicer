@@ -2209,6 +2209,14 @@ void check_model_ids_validity(const Model &model);
 void check_model_ids_equal(const Model &model1, const Model &model2);
 #endif /* NDEBUG */
 
+// An object with a single part shows in the object list as one row, the object's: the part has no row and its
+// own settings cannot be seen or edited, yet they win over the object's when slicing. A Filament for Features
+// key on that hidden part (kept by an older project, Bambu Studio or a merge) silently defeated the object's
+// setting the user edits: no change, no reslice. Move those keys to the object, keeping what prints (the
+// part's value wins, as it did). The GUI does the same for every key when a part delete leaves one part.
+// Returns whether anything moved.
+bool hoist_sole_part_feature_filaments(ModelObject &object);
+
 static const float SINKING_Z_THRESHOLD = -0.001f;
 static const double SINKING_MIN_Z_THRESHOLD = 0.05;
 
