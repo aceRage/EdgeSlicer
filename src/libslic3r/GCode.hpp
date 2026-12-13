@@ -400,6 +400,16 @@ public:
     // EdgeSlicer, curved tops: after the last path of a curved block, retract (and wipe) where the
     // nozzle is and lift straight up to safe_z before anything else can move the head (design R5).
     std::string     curved_tops_exit_lift(ExtrusionRole role, double safe_z);
+    // Shared tool pass (S2, tests/spike_shared_tool_pass.md section 4): in a layer that prints several member Zs, every
+    // move between two visits (two instances, an instance and the tower, the skirt) goes straight up to the group top,
+    // level in XY, then straight down, so the nozzle never travels below a top already printed in the layer.
+    // shared_pass_visit(): the next visit prints at member_print_z; the first travel of the visit does the up, level
+    // and down, inside the visit's own object label block (shared_pass_travel_to).
+    // shared_pass_lift(): retract, close the label block and go straight up to the group top (before the tower, the
+    // skirt, a photo or the layer end); the moves that follow stay at that Z until the next visit.
+    void            shared_pass_visit(double member_print_z);
+    std::string     shared_pass_lift(ExtrusionRole role = erNone);
+    std::string     shared_pass_travel_to(const Point& point, ExtrusionRole role, const std::string& comment, double target_z);
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, ExtrusionRole role = erNone);
     // extra: Bambu Studio's extra_retract, filament pushed on top of the unretract (nothing when nothing is retracted).
@@ -511,7 +521,10 @@ private:
     // inserts its own into the first object's support layers.
     static std::vector<LayerToPrint>        		                   collect_layers_to_print(const PrintObject &object, bool warn = true,
                                                                                                const WipeTowerData *tower = nullptr);
-    static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print);
+    // `ordering` (optional): a plate ordering with shared tool pass groups (ToolOrdering::has_shared_pass_groups()) merges
+    // each group's member layers into one entry keyed by the anchor's print_z. Otherwise the layers merge within EPSILON.
+    static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print,
+                                                                                               const ToolOrdering *ordering = nullptr);
 
     std::string generate_skirt(const Print &print,
         const ExtrusionEntityCollection &skirt,
@@ -965,6 +978,18 @@ private:
     std::string nozzle_change_gcode(int old_filament_id, int new_filament_id, int old_nozzle_id, int new_nozzle_id, bool extruder_change) const;
     coordf_t m_nominal_z;
     bool m_need_change_layer_lift_z = false;
+    // Shared tool pass (S2): the grouped layer being printed (see shared_pass_visit()). Inactive on every other layer.
+    struct SharedPassLayer {
+        bool   active  = false; // the layer prints several member Zs
+        bool   pending = false; // the next travel starts a visit: up, level, down to m_nominal_z
+        double safe_z  = 0.;    // the group top, z_offset and z hop included
+        bool   after_change = false; // S3 review (a): a tool change without a tower ran; the next visit travels higher
+    } m_shared_pass_layer;
+    // S3 review (a): the least clearance over the group top for the first travel after a tool change without a tower.
+    static constexpr double SharedPassChangeClearance = 3.;
+    // The group top (z_offset included) of the layer printed last when it was a grouped one, else 0 (S2 review (f): the
+    // final purge's no-drop unload).
+    double m_shared_pass_last_top = 0.;
     int m_start_gcode_filament = -1;
 
     // Bambu two-extruder printers (H2D/H2C/X2D). A nozzle keeps the last filament loaded into it while

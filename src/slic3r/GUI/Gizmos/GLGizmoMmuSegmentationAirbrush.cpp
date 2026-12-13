@@ -328,16 +328,7 @@ GLGizmoMmuSegmentation::AirbrushState &GLGizmoMmuSegmentation::airbrush()
 float GLGizmoMmuSegmentation::airbrush_printer_nozzle() const
 {
     const PresetBundle *bundle = wxGetApp().preset_bundle;
-    if (bundle == nullptr)
-        return 0.f;
-    const auto *opt = bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (opt == nullptr)
-        return 0.f;
-    float finest = 0.f;
-    for (double d : opt->values)
-        if (d > 0. && (finest == 0.f || float(d) < finest))
-            finest = float(d);
-    return finest;
+    return bundle == nullptr ? 0.f : Airbrush::finest_nozzle(bundle->printers.get_edited_preset().config);
 }
 
 bool GLGizmoMmuSegmentation::airbrush_owns_mouse() const
@@ -1151,87 +1142,9 @@ void GLGizmoMmuSegmentation::airbrush_start_cost()
 
     const DynamicPrintConfig cfg          = wxGetApp().preset_bundle->full_config();
     const size_t             num_physical = size_t(std::max(wxGetApp().filaments_cnt(), 0));
-    Airbrush::CostJob        job;
-    Airbrush::AirbrushCostParams &cp = job.params;
-    auto get_float = [&](const char *key, double fallback) {
-        const ConfigOption *o = mo->config.option(key);
-        if (o == nullptr)
-            o = cfg.option(key);
-        if (o == nullptr)
-            return fallback;
-        if (const auto *f = dynamic_cast<const ConfigOptionFloat *>(o))
-            return f->value;
-        if (const auto *fs = dynamic_cast<const ConfigOptionFloats *>(o))
-            return fs->values.empty() ? fallback : fs->values.front();
-        if (const auto *fl = dynamic_cast<const ConfigOptionFloatOrPercent *>(o))
-            return fl->value;
-        return fallback;
-    };
-    cp.layer_height       = get_float("layer_height", 0.2);
-    cp.first_layer_height = get_float("initial_layer_print_height", cp.layer_height);
-    cp.flush_multiplier   = get_float("flush_multiplier", 1.);
-
-    // The filaments involved: every part's own and every sprayed slot, as physical ids.
-    const MixedFilamentManager &mixed = wxGetApp().preset_bundle->mixed_filaments;
-    std::set<int>               involved;
-    auto add_physical = [&](int id) {
-        if (id >= 1 && size_t(id) <= num_physical)
-            involved.insert(id);
-        else if (const MixedFilament *mf = mixed.mixed_filament_from_id(unsigned(id), num_physical)) {
-            involved.insert(int(mf->component_a));
-            involved.insert(int(mf->component_b));
-        }
-    };
-    int part_idx = -1;
-    for (const ModelVolume *mv : mo->volumes) {
-        if (!mv->is_model_part())
-            continue;
-        ++part_idx;
-        Airbrush::CostJob::Part part;
-        part.mesh          = mv->mesh_ptr();
-        part.paint         = mv->mmu_segmentation_facets.get_data();
-        part.trafo         = mo->instances[size_t(instance_idx)]->get_transformation().get_matrix() * mv->get_matrix();
-        part.base_filament = base_filament_of(*mv);
-        add_physical(part.base_filament);
-        if (mv->airbrush_field)
-            for (int s : mv->airbrush_field->slots())
-                add_physical(s);
-        job.parts.push_back(std::move(part));
-    }
-    // Purge: the mean flush between the filaments involved (first nozzle's matrix).
-    cp.flush_mm3 = 280.;
-    if (const auto *m = cfg.option<ConfigOptionFloats>("flush_volumes_matrix"); m != nullptr && num_physical > 0 &&
-                                                                             m->values.size() >= num_physical * num_physical) {
-        double sum = 0.;
-        int    n   = 0;
-        for (int a : involved)
-            for (int b : involved)
-                if (a != b) {
-                    sum += m->values[size_t(a - 1) * num_physical + size_t(b - 1)];
-                    ++n;
-                }
-        if (n > 0)
-            cp.flush_mm3 = sum / double(n);
-    }
-    cp.density_g_cm3 = 1.24;
-    if (const auto *d = cfg.option<ConfigOptionFloats>("filament_density"); d != nullptr && !involved.empty()) {
-        double sum = 0.;
-        int    n   = 0;
-        for (int a : involved)
-            if (size_t(a - 1) < d->values.size() && d->values[size_t(a - 1)] > 0.) {
-                sum += d->values[size_t(a - 1)];
-                ++n;
-            }
-        if (n > 0)
-            cp.density_g_cm3 = sum / double(n);
-    }
-    const double swap        = get_float("machine_load_filament_time", 0.) + get_float("machine_unload_filament_time", 0.);
-    ab.cost_swap_assumed     = !(swap > 0.);
-    cp.swap_seconds          = swap > 0. ? swap : 60.;
-    auto mixed_copy          = std::make_shared<const MixedFilamentManager>(mixed);
-    cp.resolve = [mixed_copy, num_physical](int state, int layer) {
-        return int(mixed_copy->resolve(unsigned(std::max(state, 0)), num_physical, std::max(layer, 0)));
-    };
+    // The same job the hub's tablet spray estimates (Airbrush::make_cost_job).
+    Airbrush::CostJob job = Airbrush::make_cost_job(*mo, instance_idx, cfg, wxGetApp().preset_bundle->mixed_filaments, num_physical,
+                                                    &ab.cost_swap_assumed);
 
     ab.cost_dirty      = false;
     ab.cost_generation = ab.generation;

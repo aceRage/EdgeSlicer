@@ -10,12 +10,14 @@
 #include "../ExPolygon.hpp"
 #include "../Geometry/ConvexHull.hpp"
 #include "../Line.hpp"
+#include "../PlateBedTypes.hpp"
 #include "../PrintConfig.hpp"
 #include "../ToolSlots.hpp"
 #include "../libslic3r.h"
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <sstream>
@@ -474,11 +476,12 @@ bool mixed_layering_heights_differ(const std::vector<MixedLayeringObject> &objec
 
 namespace {
 
-// A layer of the plate: its Z and the filaments of the objects that print a layer there (sorted, unique).
+// A layer of the plate: its Z, the filaments of the objects that print a layer there (sorted, unique) and those objects.
 struct MixedLayer
 {
     double                    z = 0.;
     std::vector<unsigned int> filaments;
+    std::vector<int>          objects;
 };
 
 // The plate's layers, every object at its own layers (common_height 0) or all at common_height, merged within
@@ -494,12 +497,50 @@ std::vector<MixedLayer> mixed_layering_layers(const ConfigBase &config, const st
     std::vector<MixedLayer> layers;
     for (const auto &[z, i] : zs) {
         if (layers.empty() || z - layers.back().z > EPSILON)
-            layers.push_back({z, {}});
+            layers.push_back({z, {}, {}});
         append(layers.back().filaments, objects[i].filaments);
+        layers.back().objects.emplace_back(int(i));
     }
-    for (MixedLayer &layer : layers)
+    for (MixedLayer &layer : layers) {
         sort_remove_duplicates(layer.filaments);
+        sort_remove_duplicates(layer.objects);
+    }
     return layers;
+}
+
+// Shared tool pass S3: the layers merged into the groups ToolOrdering::plan_shared_pass() makes when every two objects
+// may share (mixed_layering_shared_estimate() made sure of that): the same rule (mixed_layering_shared_groups(), the
+// first layer alone, T from the same params) and the same "only when it saves a tool change" model. A group becomes one
+// layer at its anchor's Z with its members' filaments, as a grouped LayerTools is. Unchanged when grouping saves nothing.
+std::vector<MixedLayer> mixed_layering_shared_layers(std::vector<MixedLayer> layers, const MixedLayeringTowerParams &params)
+{
+    std::vector<MixedLayeringSharedLayer>  shared(layers.size());
+    std::vector<std::vector<unsigned int>> filaments;
+    filaments.reserve(layers.size());
+    for (size_t i = 0; i < layers.size(); ++i) {
+        shared[i].z          = layers[i].z;
+        shared[i].objects    = layers[i].objects;
+        shared[i].groupable  = i > 0;
+        shared[i].span_below = params.join_below(layers[i].z);
+        filaments.emplace_back(layers[i].filaments);
+    }
+    const std::vector<size_t> anchors = mixed_layering_shared_groups(shared, [](int, int) { return true; });
+    if (! mixed_layering_shared_tool_changes(filaments, anchors).saves())
+        return layers;
+    std::vector<MixedLayer> out;
+    out.reserve(layers.size());
+    for (size_t i = 0; i < layers.size(); ++i) {
+        if (anchors[i] == i || out.empty()) {
+            out.emplace_back(std::move(layers[i]));
+            continue;
+        }
+        // A group is a run of consecutive Zs, so its anchor is the last layer kept.
+        append(out.back().filaments, layers[i].filaments);
+        append(out.back().objects, layers[i].objects);
+        sort_remove_duplicates(out.back().filaments);
+        sort_remove_duplicates(out.back().objects);
+    }
+    return out;
 }
 
 struct MixedLayeringReplay
@@ -572,14 +613,20 @@ MixedLayeringReplay replay_mixed_plate(const ConfigBase &config, const std::vect
 
 } // namespace
 
-double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects)
+double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects, bool shared_pass)
 {
     if (!mixed_layering_heights_differ(objects))
         return 1.;
     const auto [finest, coarsest] = mixed_layering_heights(objects);
     if (finest <= EPSILON)
         return 1.;
-    const MixedLayeringReplay mixed     = replay_mixed_plate(config, objects, finest, coarsest);
+    MixedLayeringReplay mixed;
+    if (shared_pass) {
+        // S3: the tower layers of the shared tool pass groups.
+        const MixedLayeringTowerParams params = mixed_layering_tower_params(config, finest, coarsest, mixed_layering_local_height(config, objects));
+        mixed = replay_mixed_layering(mixed_layering_shared_layers(mixed_layering_layers(config, objects, 0.), params), params);
+    } else
+        mixed = replay_mixed_plate(config, objects, finest, coarsest);
     // The plate estimate_wipe_tower_footprint() sizes: every object at the finest layer_height (the layer height it is
     // passed). A variable profile's thinner layers then count in the ratio.
     const MixedLayeringReplay reference = replay_mixed_layering(mixed_layering_layers(config, objects, finest),
@@ -587,6 +634,69 @@ double mixed_layering_purge_factor(const ConfigBase &config, const std::vector<M
     if (reference.worst_load <= EPSILON || mixed.worst_load <= reference.worst_load)
         return 1.;
     return mixed.worst_load / reference.worst_load;
+}
+
+bool mixed_layering_shared_printer_allows(const ConfigBase &config, bool bambu)
+{
+    const ConfigOption *semm    = option_of(config, "single_extruder_multi_material");
+    const auto         *nozzles = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "nozzle_diameter"));
+    const size_t        count   = semm != nullptr && semm->getBool() ? size_t(1) : nozzles != nullptr ? nozzles->values.size() : size_t(1);
+    const auto         *model   = dynamic_cast<const ConfigOptionString *>(option_of(config, "printer_model"));
+    const auto         *notes   = dynamic_cast<const ConfigOptionString *>(option_of(config, "printer_notes"));
+    const std::string   notes_s = notes != nullptr ? notes->value : std::string();
+    // The Prusa XL (is_XL_printer()) and the Snapmaker U1 family.
+    const bool tool_changer = (model != nullptr && PlateBedTypes::is_snapmaker_u1_model(model->value)) ||
+                              (notes_s.find("PRINTER_VENDOR_PRUSA3D") != std::string::npos && notes_s.find("PRINTER_MODEL_XL") != std::string::npos);
+    return mixed_layering_shared_printer_ok(count, bambu, tool_changer);
+}
+
+bool mixed_layering_shared_estimate(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects, bool bambu,
+                                    bool custom_gcode, const Polygon &tower)
+{
+    const ConfigOption *key = option_of(config, "mixed_layering_shared_pass");
+    if (key == nullptr || !key->getBool() || custom_gcode || objects.size() < 2 || !mixed_layering_heights_differ(objects))
+        return false;
+    // Decision 14.
+    const ConfigOption *skirt_loops  = option_of(config, "skirt_loops");
+    const ConfigOption *skirt_height = option_of(config, "skirt_height");
+    const ConfigOption *draft_shield = option_of(config, "draft_shield");
+    if (skirt_loops != nullptr && skirt_loops->getInt() > 0 &&
+        ((skirt_height != nullptr && skirt_height->getInt() > 1) || (draft_shield != nullptr && draft_shield->getInt() == int(dsEnabled))))
+        return false;
+    if (!mixed_layering_shared_printer_allows(config, bambu))
+        return false;
+    for (const MixedLayeringObject &object : objects)
+        if (object.supports || object.hulls.empty())
+            return false;
+    // The slice's clearance on its sliced outlines, and 1 mm more on the model's (an XY compensation or a part the slice
+    // widens must not turn a pair the estimate grouped into one the slice refuses).
+    const auto *nozzles = dynamic_cast<const ConfigOptionFloats *>(option_of(config, "nozzle_diameter"));
+    double      nozzle  = 0.;
+    if (nozzles != nullptr)
+        for (const double d : nozzles->values)
+            nozzle = std::max(nozzle, d);
+    const double clearance = mixed_layering_shared_clearance(nozzle) + 1.;
+    for (size_t a = 0; a < objects.size(); ++a)
+        for (size_t b = a + 1; b < objects.size(); ++b) {
+            std::vector<unsigned int> common;
+            std::set_intersection(objects[a].filaments.begin(), objects[a].filaments.end(), objects[b].filaments.begin(),
+                                  objects[b].filaments.end(), std::back_inserter(common));
+            if (common.empty() || !mixed_layering_hulls_clear(objects[a].hulls, objects[b].hulls, clearance))
+                return false;
+        }
+    if (!tower.empty()) {
+        // The slice adds the side scrape's reach (prime_tower_side_scrape_margin()).
+        double              scrape  = 0.;
+        const ConfigOption *on      = option_of(config, "prime_tower_side_scrape");
+        const ConfigOption *gap     = option_of(config, "prime_tower_side_scrape_wall_gap");
+        const ConfigOption *length  = option_of(config, "prime_tower_side_scrape_length");
+        if (on != nullptr && on->getBool() && gap != nullptr && length != nullptr)
+            scrape = std::max(0., gap->getFloat() + length->getFloat());
+        for (const MixedLayeringObject &object : objects)
+            if (!mixed_layering_hulls_clear(object.hulls, Polygons{tower}, clearance + scrape))
+                return false;
+    }
+    return true;
 }
 
 size_t mixed_layering_joined_changes(const ConfigBase &config, const std::vector<MixedLayeringObject> &objects)

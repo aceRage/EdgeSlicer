@@ -5586,6 +5586,11 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         // file's value instead of the system process's.
         if (config.has("prime_volume_mode"))
             print_different_keys_set.insert("prime_volume_mode");
+        // Shared tool pass S3 (review (b)): the key's default went from off to on. A project saved before that with the
+        // key off held the then default, so its list never names the key; keep the file's value, or the project would
+        // open with grouping on. A file without the key gets the default here, which is the system value anyway.
+        if (config.has("mixed_layering_shared_pass"))
+            print_different_keys_set.insert("mixed_layering_shared_pass");
         // An export fills the list with the printer's system name when the preset has none (Bambu
         // Connect needs the key). That is not a restriction the user set, so do not apply it.
         // Unless the installed process of that name is bound to exactly that printer itself (a user

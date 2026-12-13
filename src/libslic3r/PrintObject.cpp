@@ -159,6 +159,10 @@ PrintBase::ApplyStatus PrintObject::set_instances(PrintInstances &&instances)
             m_print->invalidate_steps({ psSkirtBrim, psGCodeExport }) ||
             (! equal_length && m_print->invalidate_step(psWipeTower)))
             status = PrintBase::APPLY_STATUS_INVALIDATED;
+        // Shared tool pass S3: the plate ordering's groups were planned with the objects where they stood (the clearance
+        // between them and to the tower), so they are planned again.
+        if (m_print->tool_ordering().shared_pass().watches_positions && m_print->invalidate_step(psWipeTower))
+            status = PrintBase::APPLY_STATUS_INVALIDATED;
         m_instances = std::move(instances);
 	    for (PrintInstance &i : m_instances)
 	    	i.print_object = this;

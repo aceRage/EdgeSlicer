@@ -938,6 +938,35 @@ TEST_CASE("A project with its list filled in opens as before; an unnamed value s
         CHECK(opt_string(loader->prints.get_edited_preset().config, "prime_volume_mode") == other_mode);
         CHECK(loader->project_value_resets().empty());
     }
+    SECTION("shared tool pass S3: a project saved with the key off, when off was the default, stays off")
+    for (const bool erase : { false, true }) {
+        INFO("fingerprint erased: " << erase);
+        // Saved on an S1/S2 build: "0" was the default, so the list does not name the key.
+        DynamicPrintConfig file = project;
+        if (erase)
+            file.erase("profile_vendor_versions");
+        REQUIRE(file.opt_bool("mixed_layering_shared_pass"));
+        file.set_key_value("mixed_layering_shared_pass", new ConfigOptionBool(false));
+        auto loader = x1c_loader(false);
+        REQUIRE(loader->prints.find_preset(X1C_PROC, false)->config.opt_bool("mixed_layering_shared_pass"));
+        loader->load_config_model("shared_off.3mf", std::move(file));
+        CHECK_FALSE(loader->prints.get_edited_preset().config.opt_bool("mixed_layering_shared_pass"));
+        CHECK(loader->project_value_resets().empty());
+    }
+    SECTION("shared tool pass S3: a project that never had the key takes the new default, on")
+    {
+        DynamicPrintConfig file = project;
+        file.erase("profile_vendor_versions");
+        file.erase("mixed_layering_shared_pass");
+        const t_config_option_keys file_keys = file.keys();
+        DynamicPrintConfig config;
+        config.apply(static_cast<const ConfigBase &>(FullPrintConfig::defaults()));
+        config += std::move(file);
+        auto loader = x1c_loader(false);
+        loader->load_config_model("shared_nokey.3mf", std::move(config), Semver(), &file_keys);
+        CHECK(loader->prints.get_edited_preset().config.opt_bool("mixed_layering_shared_pass"));
+        CHECK(loader->project_value_resets().empty());
+    }
     SECTION("a key the file does not hold takes the system value, kept profiles or not, and is not reported")
     for (const bool erase : { false, true }) {
         INFO("fingerprint erased: " << erase);

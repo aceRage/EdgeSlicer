@@ -10,6 +10,7 @@
 #include "../MultiNozzleUtils.hpp" // Ultra (dual-nozzle): grouping result types
 #include "MixedLayeringTower.hpp"  // mixed layer heights with a prime tower: the tower join rule
 
+#include <algorithm>
 #include <utility>
 #include <set>
 #include <map>
@@ -76,6 +77,16 @@ public:
     }
 
     void set_layer_tools_ptr(const LayerTools* lt) { m_layer_tools = lt; }
+
+    // For tests (shared tool pass S3): how many of `object`'s extrusions some copy prints with another filament to take a
+    // flush.
+    size_t overridden_entities(const PrintObject *object) const {
+        size_t count = 0;
+        for (const auto &[key, copies] : entity_map)
+            if (std::get<1>(key) == object && std::any_of(copies.begin(), copies.end(), [](int32_t e) { return e != -1; }))
+                ++count;
+        return count;
+    }
 
 private:
     int first_nonsoluble_extruder_on_layer(const PrintConfig& print_config) const;
@@ -285,7 +296,8 @@ struct FlushOrderCacheKey {
 
 // Shared tool pass, S1 (tests/spike_shared_tool_pass.md): what the plate-wide ordering decided about grouping layers of
 // different objects into one pass per filament. Planned whenever mixed_layering_shared_pass is on; applied to the
-// ordering's layers only when the constructor is asked to (S1: tests only, the export does not follow groups before S2).
+// ordering's layers only when the constructor is asked to (Print asks for the plate ordering, with a prime tower (S2) or
+// without one (S3)).
 struct MixedLayeringSharedPlan
 {
     bool        requested = false; // mixed_layering_shared_pass is on
@@ -295,6 +307,20 @@ struct MixedLayeringSharedPlan
     size_t      shared_groups = 0; // groups of more than one Z
     size_t      shared_layers = 0; // Zs in those groups
     double      widest        = 0.; // the largest span of a group (top member less the anchor)
+    size_t      near_tower    = 0;  // objects within the clearance of the prime tower's footprint (they group with nothing)
+    // S3: pairs of objects with a filament in common whose footprints are closer than the clearance (they do not group).
+    size_t      close_pairs   = 0;
+    // S3: the plate is one whose groups depend on where the objects and the tower stand (the key on, objects of different
+    // layering, more than one filament, a printer and skirt that allow it). Print then makes the ordering again when an
+    // object or the tower moves (an instance move or wipe_tower_x / y alone would not), so no group outlives the
+    // clearance it was planned with.
+    bool        watches_positions = false;
+    // S3 review (c): the key is on and the objects differ in layering, so the plan also depends on the plate's custom
+    // G-codes (a Z holding one stays alone) and on the skirt (decision 14). Print makes the ordering again when either
+    // changes after slicing; a custom G-code alone or a skirt change alone would not.
+    bool        watches_config = false;
+    // S3: the plate has no prime tower (owner D5, 2026-12-12: such a plate groups when that saves tool changes).
+    bool        without_tower = false;
     // Tool changes by the rotation model (mixed_layering_shared_tool_changes()), which decides.
     MixedLayeringSharedCount model;
     // The groups of more than one Z, each its member Zs ascending (the first is the anchor).
@@ -305,6 +331,9 @@ struct MixedLayeringSharedPlan
     size_t      without = 0;
     size_t      with    = 0;
     bool        applied = false;
+    // The grouped ordering was discarded after its build had written the nozzle grouping to the Print, so today's
+    // ordering was built again to put the Print back (the last build wins).
+    bool        rebuilt = false;
     bool        saves() const { return requested && refused.empty() && model.saves(); }
 };
 
@@ -313,6 +342,15 @@ class ToolOrdering
 public:
     ToolOrdering() = default;
 
+    // Tests only (S2 review (e)): while one of these lives, a grouped build is discarded as if it saved no tool change,
+    // so a slice takes the path that rebuilds today's ordering.
+    struct SharedPassDiscardForTests
+    {
+        SharedPassDiscardForTests() { s_shared_pass_discard_for_tests = true; }
+        ~SharedPassDiscardForTests() { s_shared_pass_discard_for_tests = false; }
+    };
+    static inline bool s_shared_pass_discard_for_tests = false;
+
     // For the use case when each object is printed separately
     // (print->config().print_sequence == PrintSequence::ByObject is true).
     ToolOrdering(const PrintObject &object, unsigned int first_extruder, bool prime_multi_material = false);
@@ -320,8 +358,8 @@ public:
     // For the use case when all objects are printed at once.
     // (print->config().print_sequence == PrintSequence::ByObject is false).
     // Shared tool pass (S1): with mixed_layering_shared_pass on, the groups are planned (shared_pass()); the layers are
-    // grouped only when apply_shared_pass is true and the grouped ordering has fewer tool changes. Print never passes
-    // true in S1: the tower and the export read this ordering and do not follow groups yet.
+    // grouped only when apply_shared_pass is true and the grouped ordering has fewer tool changes. Print passes true for
+    // the plate ordering, the tower's (S2) and, on a plate without a tower, the export's (S3).
     ToolOrdering(const Print& print, unsigned int first_extruder, bool prime_multi_material = false, bool apply_shared_pass = false);
 
     void 				clear() {
@@ -346,6 +384,10 @@ public:
     // Find LayerTools with the closest print_z.
     const LayerTools&	tools_for_layer(coordf_t print_z) const;
     LayerTools&			tools_for_layer(coordf_t print_z) { return const_cast<LayerTools&>(std::as_const(*this).tools_for_layer(print_z)); }
+    // Shared tool pass (S2): whether the layers are grouped (some layer prints several member Zs), and the Z of the layer
+    // a printed Z prints in: its group's anchor for a member above the anchor, else print_z itself.
+    bool                has_shared_pass_groups() const { return ! m_shared_member_z.empty(); }
+    coordf_t            shared_pass_anchor_z(coordf_t print_z) const;
 
     const LayerTools&   front()       const { return m_layer_tools.front(); }
     const LayerTools&   back()        const { return m_layer_tools.back(); }
@@ -476,6 +518,10 @@ private:
     MixedLayeringTowerParams   m_mixed_layering;
     // Shared tool pass (S1).
     MixedLayeringSharedPlan    m_shared_pass;
+    // Shared tool pass: what a group spans less than (join_below()). m_mixed_layering on a prime tower plate; on a plate
+    // without a tower whose objects differ in layering (Print::shared_pass_layering_without_tower(), S3) the same params,
+    // which only the grouping reads: the tower layers and their joins stay off there.
+    MixedLayeringTowerParams   m_shared_layering;
     // The member Zs of shared pass groups that are not the anchor, ascending, each with its anchor's print_z:
     // tools_for_layer() finds a member's layer through it. Empty without groups.
     std::vector<std::pair<coordf_t, coordf_t>> m_shared_member_z;
