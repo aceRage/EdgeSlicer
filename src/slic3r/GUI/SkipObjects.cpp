@@ -3,6 +3,11 @@
 #include "libslic3r/Geometry/ConvexHull.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/miniz_extension.hpp"
+#include "libslic3r/Utils.hpp"
+
+#include <boost/filesystem.hpp>
+#include <boost/log/trivial.hpp>
+#include <boost/nowide/fstream.hpp>
 
 #include <expat.h>
 
@@ -10,9 +15,13 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace Slic3r { namespace GUI { namespace SkipObjects {
@@ -924,17 +933,37 @@ int record_plate(const Push& push, const ArchiveEntry& record)
     return sent_to(record, push.dev_id, when, plate) ? plate : -1;
 }
 
-int match_record(const Push& push, const std::vector<ArchiveEntry>& records)
+namespace bdetail {
+
+// The job's names. A gcode_file that only names the plate's G-code ("/data/Metadata/plate_1.gcode")
+// says nothing about which file it came from.
+std::vector<std::string> job_keys(const Push& push)
 {
-    if (push.dev_id.empty()) return -1;
-    // The job's names. A gcode_file that only names the plate's G-code ("/data/Metadata/plate_1.gcode")
-    // says nothing about which file it came from.
     std::vector<std::string> keys;
     for (const std::string& n : { push.subtask_name, push.gcode_file }) {
         if (plate_from_gcode_file(n) >= 1) continue;
         const std::string k = name_key(n);
         if (!k.empty() && std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
     }
+    return keys;
+}
+
+// One of `names` is one of the job's names.
+bool named_as(const std::vector<std::string>& keys, const std::vector<std::string>& names)
+{
+    for (const std::string& n : names) {
+        const std::string k = name_key(n);
+        if (!k.empty() && std::find(keys.begin(), keys.end(), k) != keys.end()) return true;
+    }
+    return false;
+}
+
+} // namespace bdetail
+
+int match_record(const Push& push, const std::vector<ArchiveEntry>& records)
+{
+    if (push.dev_id.empty()) return -1;
+    const std::vector<std::string> keys = job_keys(push);
     if (keys.empty()) return -1;
     int       best      = -1;
     long long best_time = 0;
@@ -945,13 +974,7 @@ int match_record(const Push& push, const std::vector<ArchiveEntry>& records)
         int       plate = -1;
         if (!sent_to(r, push.dev_id, when, plate)) continue;
         if (push.plate >= 1 && plate >= 1 && push.plate != plate) continue;
-        std::vector<std::string> names = { r.json.value("sent_name", std::string()), r.json.value("file", std::string()) };
-        bool named = false;
-        for (const std::string& n : names) {
-            const std::string k = name_key(n);
-            if (!k.empty() && std::find(keys.begin(), keys.end(), k) != keys.end()) { named = true; break; }
-        }
-        if (!named) continue;
+        if (!named_as(keys, { r.json.value("sent_name", std::string()), r.json.value("file", std::string()) })) continue;
         if (best < 0 || when > best_time) { best = (int) i; best_time = when; }
     }
     return best;
@@ -1000,21 +1023,21 @@ State state_of(const Job& job, const Push& push)
     return s;
 }
 
-Refusal refusal(const Push& push, const Job* job, bool archive_on)
+Refusal refusal(const Push& push, const Job* job)
 {
     if (!push.online) return refuse(409, "offline", SkipObjects::Msg::OFFLINE);
     if (!is_printing(push)) return refuse(409, "not_printing", SkipObjects::Msg::NOT_PRINTING);
     if (!push.supported) return refuse(501, "unsupported", Msg::UNSUPPORTED);
-    if (!job) return refuse(409, "not_from_edgeslicer", archive_on ? Msg::NOT_FROM_EDGESLICER : Msg::ARCHIVE_OFF);
+    if (!job) return refuse(409, "not_from_edgeslicer", Msg::NOT_FROM_EDGESLICER);
     if (!job->error.empty()) return refuse(502, "printer_error", job->error);
     if (!job->label_objects || job->objects.empty()) return refuse(409, "labels_off", SkipObjects::Msg::LABELS_OFF);
     if (job->objects.size() > MAX_OBJECTS) return refuse(501, "unsupported", Msg::TOO_MANY);
     return Refusal();
 }
 
-json row_json(const Push& push, const Job* job, bool archive_on)
+json row_json(const Push& push, const Job* job)
 {
-    const Refusal r = refusal(push, job, archive_on);
+    const Refusal r = refusal(push, job);
     if (r.refused()) {
         // A file that cannot be read is, for the button, a print it cannot skip objects in.
         if (r.code == "printer_error") return unavailable_json("not_from_edgeslicer", r.message);
@@ -1024,10 +1047,10 @@ json row_json(const Push& push, const Job* job, bool archive_on)
     return available_json((int) s.objects.size(), s.skipped_count());
 }
 
-ObjectsAnswer objects_answer(const json& printer, const Push& push, const Job* job, bool archive_on)
+ObjectsAnswer objects_answer(const json& printer, const Push& push, const Job* job)
 {
     ObjectsAnswer a;
-    const Refusal r = refusal(push, job, archive_on);
+    const Refusal r = refusal(push, job);
     const bool    printing = is_printing(push);
     if (r.refused() && !(r.code == "not_printing")) {
         a.status = r.status;
@@ -1049,7 +1072,7 @@ ObjectsAnswer objects_answer(const json& printer, const Push& push, const Job* j
         const State              s = state_of(*job, push);
         std::vector<std::string> raw;
         for (const SliceObject& o : job->objects) raw.push_back(o.name.empty() ? std::to_string(o.identify_id) : o.name);
-        const std::vector<std::string> names = copy_names(raw);
+        const std::vector<std::string> names = job->display_names ? raw : copy_names(raw);
         for (size_t i = 0; i < s.objects.size(); ++i) {
             const Object& o    = s.objects[i];
             json          poly = json::array();
@@ -1067,16 +1090,415 @@ ObjectsAnswer objects_answer(const json& printer, const Push& push, const Job* j
     return a;
 }
 
-Refusal check_against(const std::vector<std::string>& ids, const Push& push, const Job* job, std::vector<int>& out, bool archive_on)
+Refusal check_against(const std::vector<std::string>& ids, const Push& push, const Job* job, std::vector<int>& out)
 {
     out.clear();
-    Refusal r = refusal(push, job, archive_on);
+    Refusal r = refusal(push, job);
     if (r.refused()) return r;
     std::vector<std::string> named;
     r = SkipObjects::check_against(ids, "printing", state_of(*job, push), named);
     if (r.refused()) return r;
     for (const std::string& id : named) out.push_back(std::atoi(id.c_str()));
     return Refusal();
+}
+
+// ---- the skip index ----
+
+namespace bdetail {
+
+namespace bfs = boost::filesystem;
+
+constexpr int INDEX_VERSION = 1;
+
+// Writes and prunes of this process one at a time: two sends finishing together must not prune
+// each other's half-written entry.
+std::mutex g_index_mutex;
+
+// FNV-1a, 64 bits, as hex: what makes two entries of one second distinct.
+std::string fnv_hex(const std::string& data)
+{
+    unsigned long long h = 1469598103934665603ULL;
+    for (unsigned char c : data) {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    static const char* digits = "0123456789abcdef";
+    std::string        out(16, '0');
+    for (int i = 15; i >= 0; --i, h >>= 4) out[i] = digits[h & 0xF];
+    return out;
+}
+
+json polygon_json(const std::vector<Point>& poly)
+{
+    json out = json::array();
+    for (const Point& p : poly) out.push_back(point_json(p));
+    return out;
+}
+
+Bed bed_of_json(const json& j)
+{
+    Bed b;
+    if (j.is_object() && j.contains("min") && j.contains("max") && point_of(j["min"], b.min) && point_of(j["max"], b.max))
+        b.known = true;
+    return b;
+}
+
+// "<time>_<hash>" -> time; false when the stem does not start that way.
+bool time_of_stem(const std::string& stem, long long& t)
+{
+    const size_t us = stem.find('_');
+    if (us == std::string::npos || us == 0 || us > 18 || !all_digits(stem, 0, us)) return false;
+    t = std::atoll(stem.substr(0, us).c_str());
+    return true;
+}
+
+bool write_file_atomic(const bfs::path& path, const std::string& data)
+{
+    const bfs::path tmp = path.string() + ".part";
+    {
+        boost::nowide::ofstream f(tmp.string().c_str(), std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write(data.data(), (std::streamsize) data.size());
+        if (!f) return false;
+    }
+    boost::system::error_code ec;
+    bfs::rename(tmp, path, ec);
+    if (ec) { bfs::remove(tmp, ec); return false; }
+    return true;
+}
+
+bool read_file(const bfs::path& path, std::string& out, size_t limit)
+{
+    boost::system::error_code ec;
+    const auto size = bfs::file_size(path, ec);
+    if (ec || size > limit) return false;
+    boost::nowide::ifstream f(path.string().c_str(), std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return true;
+}
+
+// build_index then write_index, reading `read_path` but recording `file_name` as the sent file.
+bool record_built(const std::string& root, const std::string& dev_id, const std::string& read_path, const std::string& file_name,
+                  const std::string& sent_name, int plate, long long time)
+{
+    try {
+        IndexEntry  e;
+        std::string error;
+        if (!build_index(read_path, dev_id, sent_name, plate, time, e, error)) {
+            BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << error;
+            return false;
+        }
+        if (!file_name.empty()) e.file = file_name;
+        if (!write_index(root, e, error)) {
+            BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << error;
+            return false;
+        }
+        BOOST_LOG_TRIVIAL(info) << "SkipObjects: indexed a send, " << e.job.objects.size() << " objects, as " << e.id;
+        return true;
+    } catch (const std::exception& ex) {
+        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << ex.what();
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed";
+    }
+    return false;
+}
+
+} // namespace bdetail
+
+json index_json(const IndexEntry& e)
+{
+    json j;
+    j["version"]              = INDEX_VERSION;
+    j["dev_id"]               = e.dev_id;
+    j["sent_name"]            = e.sent_name;
+    j["file"]                 = e.file;
+    j["plate"]                = e.plate;
+    j["time"]                 = e.time;
+    j["label_object_enabled"] = e.job.label_objects;
+    j["bed"]                  = bed_json(e.job.bed);
+    j["has_footprints"]       = e.job.has_footprints;
+    j["objects"]              = json::array();
+    j["skipped"]              = json::array();
+    for (const SliceObject& o : e.job.objects) {
+        auto fit = e.job.footprints.find(o.identify_id);
+        j["objects"].push_back(json{ { "identify_id", o.identify_id },
+                                     { "name", o.name },
+                                     { "polygon", polygon_json(fit != e.job.footprints.end() ? fit->second : std::vector<Point>()) } });
+        if (o.skipped) j["skipped"].push_back(o.identify_id);
+    }
+    return j;
+}
+
+bool index_from_json(const json& j, IndexEntry& out)
+{
+    out = IndexEntry();
+    if (!j.is_object()) return false;
+    const int version = j.contains("version") ? int_of(j["version"], -1) : -1;
+    if (version < 1 || version > INDEX_VERSION) return false;
+    if (!j.contains("dev_id") || !j["dev_id"].is_string() || j["dev_id"].get<std::string>().empty()) return false;
+    if (!j.contains("objects") || !j["objects"].is_array()) return false;
+    out.dev_id    = j["dev_id"].get<std::string>();
+    out.sent_name = j.value("sent_name", std::string());
+    out.file      = j.value("file", std::string());
+    out.plate     = j.contains("plate") ? int_of(j["plate"], -1) : -1;
+    if (out.plate < 1) out.plate = -1;
+    if (j.contains("time") && j["time"].is_number()) out.time = j["time"].get<long long>();
+    out.job.plate          = out.plate;
+    out.job.label_objects  = j.contains("label_object_enabled") && j["label_object_enabled"].is_boolean() &&
+                            j["label_object_enabled"].get<bool>();
+    out.job.bed            = j.contains("bed") ? bed_of_json(j["bed"]) : Bed();
+    out.job.has_footprints = j.contains("has_footprints") && j["has_footprints"].is_boolean() && j["has_footprints"].get<bool>();
+    out.job.display_names  = true;
+    std::set<int> skipped;
+    if (j.contains("skipped") && j["skipped"].is_array())
+        for (const json& v : j["skipped"]) {
+            const int id = int_of(v, -1);
+            if (id >= 0) skipped.insert(id);
+        }
+    for (const json& o : j["objects"]) {
+        if (!o.is_object() || !o.contains("identify_id")) return false;
+        SliceObject so;
+        so.identify_id = int_of(o["identify_id"], -1);
+        if (so.identify_id < 0) return false;
+        so.name    = o.value("name", std::string());
+        so.skipped = skipped.count(so.identify_id) != 0;
+        std::vector<Point> poly;
+        if (o.contains("polygon") && o["polygon"].is_array())
+            for (const json& pt : o["polygon"]) {
+                Point p;
+                if (point_of(pt, p)) poly.push_back(p);
+            }
+        if (!poly.empty()) out.job.footprints[so.identify_id] = std::move(poly);
+        out.job.objects.push_back(std::move(so));
+    }
+    return true;
+}
+
+bool build_index(const std::string& gcode_3mf, const std::string& dev_id, const std::string& sent_name, int plate, long long time,
+                 IndexEntry& out, std::string& error)
+{
+    out = IndexEntry();
+    if (dev_id.empty()) { error = "no printer"; return false; }
+    Job job = load_job(gcode_3mf, plate, true);
+    // The send's plate number is the project's; a file that holds one plate under another number is
+    // still that plate.
+    if (!job.error.empty() && plate >= 1) job = load_job(gcode_3mf, -1, true);
+    if (!job.error.empty()) { error = "the sent file can't be read"; return false; }
+    std::vector<std::string> raw;
+    for (const SliceObject& o : job.objects) raw.push_back(o.name.empty() ? std::to_string(o.identify_id) : o.name);
+    const std::vector<std::string> names = copy_names(raw);
+    for (size_t i = 0; i < job.objects.size(); ++i) job.objects[i].name = names[i];
+    job.display_names = true;
+    out.dev_id        = dev_id;
+    out.sent_name     = sent_name;
+    out.file          = base_name(gcode_3mf);
+    out.plate         = job.plate >= 1 ? job.plate : (plate >= 1 ? plate : -1);
+    out.time          = time;
+    job.plate         = out.plate;
+    out.job           = std::move(job);
+    return true;
+}
+
+std::string index_dir_name(const std::string& dev_id)
+{
+    if (dev_id.empty() || dev_id.size() > 128) return std::string();
+    std::string out;
+    for (char c : dev_id) {
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+        out += ok ? c : '_';
+    }
+    if (out.find_first_not_of('.') == std::string::npos) return std::string();
+    return out;
+}
+
+bool write_index(const std::string& root, IndexEntry& e, std::string& error)
+{
+    try {
+        const std::string dir_name = index_dir_name(e.dev_id);
+        if (root.empty() || dir_name.empty()) { error = "no index folder"; return false; }
+        std::lock_guard<std::mutex> lock(g_index_mutex);
+        const bfs::path             dir = bfs::path(root) / dir_name;
+        boost::system::error_code   ec;
+        bfs::create_directories(dir, ec);
+        if (ec) { error = "the index folder can't be made"; return false; }
+        const std::string body = index_json(e).dump();
+        e.id                   = std::to_string(e.time) + "_" + fnv_hex(body);
+        if (!write_file_atomic(dir / (e.id + ".json"), body)) { error = "the index entry can't be written"; return false; }
+    } catch (...) {
+        error = "the index entry can't be written";
+        return false;
+    }
+    prune_index(root, std::max(e.time, (long long) std::time(nullptr)));
+    return true;
+}
+
+size_t prune_index(const std::string& root, long long now, long long max_age_s, size_t max_entries)
+{
+    size_t removed = 0;
+    try {
+        std::lock_guard<std::mutex> lock(g_index_mutex);
+        boost::system::error_code   ec;
+        if (root.empty() || !bfs::is_directory(root, ec)) return 0;
+        struct Found { long long time; std::string name; bfs::path path; };
+        std::vector<Found>     all;
+        std::vector<bfs::path> dirs;
+        for (bfs::directory_iterator d(root, ec), end; !ec && d != end; d.increment(ec)) {
+            if (!bfs::is_directory(d->path(), ec)) continue;
+            dirs.push_back(d->path());
+            boost::system::error_code fe;
+            for (bfs::directory_iterator f(d->path(), fe), fend; !fe && f != fend; f.increment(fe)) {
+                if (f->path().extension() != ".json") continue;
+                long long t = 0;
+                if (!time_of_stem(f->path().stem().string(), t)) {
+                    boost::system::error_code te;
+                    const std::time_t mt = bfs::last_write_time(f->path(), te);
+                    t = te ? 0 : (long long) mt;
+                }
+                all.push_back({ t, f->path().filename().string(), f->path() });
+            }
+        }
+        std::sort(all.begin(), all.end(), [](const Found& a, const Found& b) {
+            return a.time != b.time ? a.time > b.time : a.name > b.name;
+        });
+        size_t kept = 0;
+        for (const Found& f : all) {
+            const bool old = now - f.time > max_age_s;
+            if (!old && kept < max_entries) { ++kept; continue; }
+            boost::system::error_code re;
+            if (bfs::remove(f.path, re) && !re) ++removed;
+        }
+        for (const bfs::path& d : dirs) {
+            boost::system::error_code de;
+            if (bfs::is_empty(d, de) && !de) bfs::remove(d, de);
+        }
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: pruning the skip index failed";
+    }
+    if (removed > 0) BOOST_LOG_TRIVIAL(info) << "SkipObjects: pruned " << removed << " skip index entries";
+    return removed;
+}
+
+std::vector<IndexEntry> read_index(const std::string& root, const std::string& dev_id)
+{
+    std::vector<IndexEntry> out;
+    try {
+        const std::string dir_name = index_dir_name(dev_id);
+        if (root.empty() || dir_name.empty()) return out;
+        const bfs::path           dir = bfs::path(root) / dir_name;
+        boost::system::error_code ec;
+        if (!bfs::is_directory(dir, ec)) return out;
+        for (bfs::directory_iterator f(dir, ec), end; !ec && f != end; f.increment(ec)) {
+            if (f->path().extension() != ".json") continue;
+            std::string text;
+            if (!read_file(f->path(), text, 4u << 20)) continue;
+            const json j = json::parse(text, nullptr, false);
+            IndexEntry e;
+            if (j.is_discarded() || !index_from_json(j, e) || e.dev_id != dev_id) continue;
+            e.id = f->path().stem().string();
+            out.push_back(std::move(e));
+        }
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: reading the skip index failed";
+    }
+    std::sort(out.begin(), out.end(), [](const IndexEntry& a, const IndexEntry& b) {
+        return a.time != b.time ? a.time > b.time : a.id > b.id;
+    });
+    return out;
+}
+
+int match_index(const Push& push, const std::vector<IndexEntry>& entries)
+{
+    if (push.dev_id.empty()) return -1;
+    const std::vector<std::string> keys = job_keys(push);
+    if (keys.empty()) return -1;
+    int best = -1;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const IndexEntry& e = entries[i];
+        if (e.dev_id != push.dev_id) continue;
+        if (push.plate >= 1 && e.plate >= 1 && push.plate != e.plate) continue;
+        if (!named_as(keys, { e.sent_name, e.file })) continue;
+        if (best < 0 || e.time > entries[best].time) best = (int) i;
+    }
+    return best;
+}
+
+JobLookup lookup_job(const Push& push, const std::string& root, const std::function<std::vector<ArchiveEntry>()>& archive)
+{
+    JobLookup out;
+    try {
+        std::vector<IndexEntry> entries = read_index(root, push.dev_id);
+        const int               i       = match_index(push, entries);
+        if (i >= 0) {
+            out.source = JobLookup::Source::Index;
+            out.id     = entries[i].id;
+            out.job    = std::move(entries[i].job);
+            return out;
+        }
+        if (!archive) return out;
+        const std::vector<ArchiveEntry> records = archive();
+        const int                       r       = match_record(push, records);
+        if (r >= 0) {
+            out.source = JobLookup::Source::Archive;
+            out.id     = records[r].id;
+            out.path   = records[r].path;
+            out.plate  = push.plate >= 1 ? push.plate : record_plate(push, records[r]);
+        }
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: looking up the running job failed";
+        out = JobLookup();
+    }
+    return out;
+}
+
+bool record_send_now(const std::string& root, const std::string& dev_id, const std::string& gcode_3mf, const std::string& sent_name,
+                     int plate, long long time)
+{
+    return record_built(root, dev_id, gcode_3mf, std::string(), sent_name, plate, time);
+}
+
+std::string index_root()
+{
+    try {
+        const std::string d = data_dir();
+        if (d.empty()) return std::string();
+        return (bfs::path(d) / "skip_index").string();
+    } catch (...) {
+        return std::string();
+    }
+}
+
+void record_send(const std::string& dev_id, const std::string& gcode_3mf, const std::string& sent_name, int plate, const std::string& root)
+{
+    bfs::path copy;
+    try {
+        if (dev_id.empty() || gcode_3mf.empty()) return;
+        const std::string dir = root.empty() ? index_root() : root;
+        if (dir.empty()) return;
+        // The caller may delete or rewrite its file as soon as this returns (the plater re-exports it
+        // on the next slice): the thread reads a copy of its own.
+        boost::system::error_code ec;
+        copy = bfs::temp_directory_path(ec);
+        if (ec) { BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: no temp folder"; return; }
+        copy /= bfs::unique_path("edgeslicer-skip-%%%%-%%%%-%%%%.3mf", ec);
+        if (!ec) bfs::copy_file(gcode_3mf, copy, ec);
+        if (ec) {
+            BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: the sent file can't be copied";
+            bfs::remove(copy, ec);
+            return;
+        }
+        const std::string file = base_name(gcode_3mf);
+        const long long   time = (long long) std::time(nullptr);
+        std::thread([dir, dev_id, copy, file, sent_name, plate, time]() {
+            try { record_built(dir, dev_id, copy.string(), file, sent_name, plate, time); } catch (...) {}
+            boost::system::error_code e;
+            bfs::remove(copy, e);
+        }).detach();
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed";
+        boost::system::error_code e;
+        if (!copy.empty()) bfs::remove(copy, e);
+    }
 }
 
 } // namespace Bambu

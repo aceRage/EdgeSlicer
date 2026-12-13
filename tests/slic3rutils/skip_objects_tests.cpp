@@ -16,9 +16,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <ctime>
 #include <vector>
 
 using nlohmann::json;
@@ -984,9 +987,7 @@ TEST_CASE("Skip objects, Bambu: every refusal", "[SkipObjects]")
     REQUIRE(job.error.empty());
     std::vector<int> out;
     auto code = [](const SO::Refusal& r) { return r.refused() ? r.code + " " + std::to_string(r.status) : std::string("ok"); };
-    auto row  = [](const SB::Push& p, const SB::Job* j = nullptr, bool archive_on = true) {
-        return SB::row_json(p, j, archive_on);
-    };
+    auto row  = [](const SB::Push& p, const SB::Job* j = nullptr) { return SB::row_json(p, j); };
 
     SECTION("offline")
     {
@@ -1020,15 +1021,13 @@ TEST_CASE("Skip objects, Bambu: every refusal", "[SkipObjects]")
         CHECK(row(p, &job) == SO::unavailable_json("unsupported", SB::Msg::UNSUPPORTED));
         CHECK(SB::objects_answer(json::object(), p, &job).status == 501);
     }
-    SECTION("not_from_edgeslicer: no archived send matched")
+    SECTION("not_from_edgeslicer: no send EdgeSlicer made matched")
     {
         const SB::Push    p = printing_x1();
         const SO::Refusal r = SB::check_against({ "75" }, p, nullptr, out);
         CHECK(code(r) == "not_from_edgeslicer 409");
         CHECK(r.message == "Skipping objects on this Bambu printer works for prints sent from EdgeSlicer.");
         CHECK(row(p) == SO::unavailable_json("not_from_edgeslicer", SB::Msg::NOT_FROM_EDGESLICER));
-        // The same reason when the archive is off, saying so.
-        CHECK(row(p, nullptr, false) == SO::unavailable_json("not_from_edgeslicer", SB::Msg::ARCHIVE_OFF));
         const auto a = SB::objects_answer(json::object(), p, nullptr);
         CHECK(a.status == 409);
         CHECK(shape_diff(a.body, fixture("objects_labels_off.json")) == "");
@@ -1098,5 +1097,346 @@ TEST_CASE("Skip objects, Bambu: every refusal", "[SkipObjects]")
         SB::Push paused     = printing_x1();
         paused.print_status = "PAUSE";
         CHECK_FALSE(SB::check_against({ "120" }, paused, &job, out).refused());
+    }
+}
+
+// ==== the skip index ===============================================================================
+
+namespace {
+
+// A skip index root of the test's own, in the temp folder; never the real data dir.
+struct IndexRoot
+{
+    bfs::path dir;
+    IndexRoot()
+    {
+        dir = bfs::temp_directory_path() / bfs::unique_path("skipobj-index-%%%%-%%%%");
+        bfs::create_directories(dir);
+    }
+    ~IndexRoot()
+    {
+        boost::system::error_code ec;
+        bfs::remove_all(dir, ec);
+    }
+    std::string str() const { return dir.string(); }
+    size_t      files() const
+    {
+        size_t n = 0;
+        for (bfs::recursive_directory_iterator it(dir), end; it != end; ++it)
+            if (bfs::is_regular_file(it->path())) ++n;
+        return n;
+    }
+};
+
+long long now_s() { return (long long) std::time(nullptr); }
+
+SB::IndexEntry indexed(const JobFile& f, long long time, const std::string& dev = "00M00A000000000")
+{
+    SB::IndexEntry e;
+    std::string    error;
+    REQUIRE(SB::build_index(f.path.string(), dev, "Benchy job.gcode.3mf", 1, time, e, error));
+    return e;
+}
+
+// A small entry with no file behind it, for matching and pruning.
+SB::IndexEntry entry(const std::string& dev, const std::string& sent_name, int plate, long long time)
+{
+    SB::IndexEntry e;
+    e.dev_id            = dev;
+    e.sent_name         = sent_name;
+    e.file              = sent_name;
+    e.plate             = plate;
+    e.time              = time;
+    e.job.plate         = plate;
+    e.job.label_objects = true;
+    e.job.objects       = { { 1, "Part", false } };
+    e.job.display_names = true;
+    return e;
+}
+
+} // namespace
+
+TEST_CASE("Skip objects, Bambu: the skip index is built from the sent 3MF", "[SkipObjects]")
+{
+    JobFile              f;
+    const long long      t = now_s();
+    const SB::IndexEntry e = indexed(f, t);
+    CHECK(e.dev_id == "00M00A000000000");
+    CHECK(e.sent_name == "Benchy job.gcode.3mf");
+    CHECK(e.file == "Benchy job.gcode.3mf");
+    CHECK(e.plate == 1);
+    CHECK(e.time == t);
+    CHECK(e.job.error.empty());
+    CHECK(e.job.label_objects);
+    CHECK(e.job.bed.known);
+    CHECK(e.job.has_footprints);
+    CHECK(e.job.display_names);
+    REQUIRE(e.job.objects.size() == 3);
+    CHECK(e.job.objects[0].identify_id == 75);
+    CHECK(e.job.objects[0].name == "Cube");
+    CHECK(e.job.objects[1].name == "Cube (2)");
+    CHECK(e.job.objects[2].name == "Benchy & Co");
+    CHECK(e.job.footprints.size() == 3);
+
+    const json j = SB::index_json(e);
+    for (const char* k : { "version", "dev_id", "sent_name", "file", "plate", "time", "label_object_enabled", "bed", "objects", "skipped" })
+        CHECK(j.contains(k));
+    CHECK(j["objects"][1].contains("polygon"));
+    CHECK(j["objects"][1]["identify_id"] == 76);
+    CHECK(j["skipped"] == json::array());
+    CHECK(j.dump().size() < 8192); // a few KB
+
+    SECTION("a plate number the file holds under its own number is still that plate")
+    {
+        SB::IndexEntry o;
+        std::string    error;
+        REQUIRE(SB::build_index(f.path.string(), "00M00A000000000", "Benchy job.gcode.3mf", 3, t, o, error));
+        CHECK(o.plate == 1);
+        CHECK(o.job.objects.size() == 3);
+    }
+    SECTION("no file, a file that is not a 3MF, no printer")
+    {
+        SB::IndexEntry o;
+        std::string    error;
+        CHECK_FALSE(SB::build_index((f.dir / "missing.gcode.3mf").string(), "00M00A000000000", "x", 1, t, o, error));
+        CHECK_FALSE(error.empty());
+        const bfs::path junk = f.dir / "junk.gcode.3mf";
+        {
+            boost::nowide::ofstream out(junk.string().c_str(), std::ios::binary);
+            out << "not a zip";
+        }
+        CHECK_FALSE(SB::build_index(junk.string(), "00M00A000000000", "x", 1, t, o, error));
+        CHECK_FALSE(SB::build_index(f.path.string(), "", "x", 1, t, o, error));
+        boost::system::error_code ec;
+        bfs::remove(junk, ec);
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: the skip index round-trips and answers /objects", "[SkipObjects]")
+{
+    JobFile         f;
+    IndexRoot       root;
+    const long long t = now_s();
+    SB::IndexEntry  e = indexed(f, t);
+    std::string     error;
+    REQUIRE(SB::write_index(root.str(), e, error));
+    REQUIRE(e.id.rfind(std::to_string(t) + "_", 0) == 0);
+    CHECK(bfs::is_regular_file(root.dir / "00M00A000000000" / (e.id + ".json")));
+
+    const std::vector<SB::IndexEntry> back = SB::read_index(root.str(), "00M00A000000000");
+    REQUIRE(back.size() == 1);
+    const SB::IndexEntry& r = back[0];
+    CHECK(r.id == e.id);
+    CHECK(SB::index_json(r) == SB::index_json(e));
+    CHECK(r.job.display_names);
+    CHECK(SB::read_index(root.str(), "01P00A000000000").empty());
+
+    SECTION("/objects and the row from the entry are those from the file")
+    {
+        const SB::Job job = SB::load_job(f.path.string(), 1, true);
+        const json    who = json{ { "id", "00M00A000000000" }, { "name", "X1C" }, { "kind", "bambu" } };
+        const auto    a   = SB::objects_answer(who, printing_x1(), &r.job);
+        REQUIRE(a.status == 200);
+        CHECK(a.body == SB::objects_answer(who, printing_x1(), &job).body);
+        CHECK(shape_diff(a.body, fixture("objects_printing.json")) == "");
+        CHECK(a.body["objects"][1]["name"] == "Cube (2)");
+        CHECK(a.body["objects"][1]["skipped"] == true);
+        CHECK(SB::row_json(printing_x1(), &r.job) == SB::row_json(printing_x1(), &job));
+    }
+    SECTION("the file's own skipped ids")
+    {
+        SB::IndexEntry m = e;
+        m.job.objects[2].skipped = true;
+        CHECK(SB::index_json(m)["skipped"] == json::array({ 120 }));
+        SB::IndexEntry o;
+        REQUIRE(SB::index_from_json(SB::index_json(m), o));
+        CHECK(o.job.objects[2].skipped);
+        CHECK_FALSE(o.job.objects[0].skipped);
+    }
+    SECTION("what is not an entry")
+    {
+        SB::IndexEntry o;
+        json           j = SB::index_json(e);
+        json           v = j;
+        v["version"]     = 2;
+        CHECK_FALSE(SB::index_from_json(v, o));
+        json d = j;
+        d.erase("dev_id");
+        CHECK_FALSE(SB::index_from_json(d, o));
+        json n     = j;
+        n["objects"] = "x";
+        CHECK_FALSE(SB::index_from_json(n, o));
+        CHECK_FALSE(SB::index_from_json(json::array(), o));
+        // A file that does not parse is left out of the listing.
+        {
+            boost::nowide::ofstream out((root.dir / "00M00A000000000" / "1_bad.json").string().c_str(), std::ios::binary);
+            out << "{";
+        }
+        CHECK(SB::read_index(root.str(), "00M00A000000000").size() == 1);
+    }
+    SECTION("the folder name")
+    {
+        CHECK(SB::index_dir_name("00M00A000000000") == "00M00A000000000");
+        CHECK(SB::index_dir_name("a/b\\c") == "a_b_c");
+        CHECK(SB::index_dir_name("..") == "");
+        CHECK(SB::index_dir_name("") == "");
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: the skip index is pruned by age and by count", "[SkipObjects]")
+{
+    IndexRoot       root;
+    const long long t = now_s();
+    std::string     error;
+    SECTION("an entry older than 7 days goes when one is written")
+    {
+        SB::IndexEntry old = entry("A1", "Old.gcode.3mf", 1, t - SB::INDEX_MAX_AGE_S - 60);
+        REQUIRE(SB::write_index(root.str(), old, error));
+        SB::IndexEntry fresh = entry("A1", "New.gcode.3mf", 1, t);
+        REQUIRE(SB::write_index(root.str(), fresh, error));
+        const auto left = SB::read_index(root.str(), "A1");
+        REQUIRE(left.size() == 1);
+        CHECK(left[0].sent_name == "New.gcode.3mf");
+        // And everything once it is all old.
+        CHECK(SB::prune_index(root.str(), t + SB::INDEX_MAX_AGE_S + 60) == 1);
+        CHECK(root.files() == 0);
+    }
+    SECTION("at most max_entries across all printers, the newest kept")
+    {
+        for (int i = 0; i < 6; ++i) {
+            SB::IndexEntry a = entry("A1", "P" + std::to_string(i) + ".gcode.3mf", 1, t - 100 + i * 2);
+            SB::IndexEntry b = entry("B2", "Q" + std::to_string(i) + ".gcode.3mf", 1, t - 99 + i * 2);
+            REQUIRE(SB::write_index(root.str(), a, error));
+            REQUIRE(SB::write_index(root.str(), b, error));
+        }
+        CHECK(root.files() == 12);
+        CHECK(SB::prune_index(root.str(), t, SB::INDEX_MAX_AGE_S, 5) == 7);
+        const auto a = SB::read_index(root.str(), "A1");
+        const auto b = SB::read_index(root.str(), "B2");
+        CHECK(a.size() + b.size() == 5);
+        REQUIRE(b.size() == 3);
+        CHECK(b[0].sent_name == "Q5.gcode.3mf"); // newest first
+        CHECK(a.size() == 2);
+    }
+    SECTION("write_index keeps INDEX_MAX_ENTRIES")
+    {
+        for (size_t i = 0; i < SB::INDEX_MAX_ENTRIES + 5; ++i) {
+            SB::IndexEntry e = entry("A1", "P" + std::to_string(i) + ".gcode.3mf", 1, t - 1000 + (long long) i);
+            REQUIRE(SB::write_index(root.str(), e, error));
+        }
+        const auto left = SB::read_index(root.str(), "A1");
+        CHECK(left.size() == SB::INDEX_MAX_ENTRIES);
+        CHECK(root.files() == SB::INDEX_MAX_ENTRIES);
+        CHECK(left.back().sent_name == "P5.gcode.3mf"); // the five oldest went
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: the skip index is matched before the archive", "[SkipObjects]")
+{
+    IndexRoot      root;
+    const SB::Push p = printing_x1();
+    std::string    error;
+    int            archive_reads = 0;
+    auto           archive       = [&archive_reads, &p]() {
+        ++archive_reads;
+        return std::vector<SB::ArchiveEntry>{ record("rec", p.dev_id, "Benchy job.gcode.3mf", 0, 100) };
+    };
+
+    SECTION("match_index: name and case aside, newest first, the plate, never another printer")
+    {
+        const std::vector<SB::IndexEntry> es = { entry(p.dev_id, "BENCHY JOB.gcode.3mf", 1, 300), entry(p.dev_id, "Benchy job.gcode.3mf", 1, 200),
+                                                 entry(p.dev_id, "Cube.gcode.3mf", 1, 400), entry("01P00A000000000", "Benchy job.gcode.3mf", 1, 500) };
+        CHECK(SB::match_index(p, es) == 0);
+        SB::Push plate2 = p;
+        plate2.plate    = 2;
+        CHECK(SB::match_index(plate2, es) == -1);
+        SB::Push unknown = p;
+        unknown.plate    = -1;
+        CHECK(SB::match_index(unknown, es) == 0);
+        SB::Push nameless = p;
+        nameless.subtask_name = "";
+        nameless.gcode_file   = "/data/Metadata/plate_1.gcode";
+        CHECK(SB::match_index(nameless, es) == -1);
+    }
+    SECTION("an index hit is answered from the index; the archive is not read")
+    {
+        SB::IndexEntry e = entry(p.dev_id, "Benchy job.gcode.3mf", 1, now_s());
+        REQUIRE(SB::write_index(root.str(), e, error));
+        const SB::JobLookup l = SB::lookup_job(p, root.str(), archive);
+        CHECK(l.source == SB::JobLookup::Source::Index);
+        CHECK(l.id == e.id);
+        CHECK(l.job.objects.size() == 1);
+        CHECK(archive_reads == 0);
+    }
+    SECTION("no index entry: the archive record")
+    {
+        const SB::JobLookup l = SB::lookup_job(p, root.str(), archive);
+        CHECK(l.source == SB::JobLookup::Source::Archive);
+        CHECK(l.id == "rec");
+        CHECK(l.path == "/archive/rec.gcode.3mf");
+        CHECK(l.plate == 1);
+        CHECK(archive_reads == 1);
+    }
+    SECTION("an index entry for another plate falls back to the archive")
+    {
+        SB::IndexEntry e = entry(p.dev_id, "Benchy job.gcode.3mf", 2, now_s());
+        REQUIRE(SB::write_index(root.str(), e, error));
+        CHECK(SB::lookup_job(p, root.str(), archive).source == SB::JobLookup::Source::Archive);
+    }
+    SECTION("neither: nothing, and so not_from_edgeslicer")
+    {
+        SB::Push other     = p;
+        other.subtask_name = other.gcode_file = "Other";
+        const SB::JobLookup l = SB::lookup_job(other, root.str(), archive);
+        CHECK(l.source == SB::JobLookup::Source::None);
+        CHECK(SB::row_json(other, nullptr) == SO::unavailable_json("not_from_edgeslicer", SB::Msg::NOT_FROM_EDGESLICER));
+        // No archive at all, an index root that is not there.
+        CHECK(SB::lookup_job(p, (root.dir / "none").string(), nullptr).source == SB::JobLookup::Source::None);
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: indexing a send never fails it", "[SkipObjects]")
+{
+    IndexRoot       root;
+    const long long t = now_s();
+    SECTION("the synchronous core: a missing or bad file, no printer, no root")
+    {
+        JobFile f;
+        bool    ok = true;
+        CHECK_NOTHROW(ok = SB::record_send_now(root.str(), "00M00A000000000", (f.dir / "missing.gcode.3mf").string(), "x", 1, t));
+        CHECK_FALSE(ok);
+        CHECK_NOTHROW(ok = SB::record_send_now(root.str(), "", f.path.string(), "x", 1, t));
+        CHECK_FALSE(ok);
+        CHECK_NOTHROW(ok = SB::record_send_now("", "00M00A000000000", f.path.string(), "x", 1, t));
+        CHECK_FALSE(ok);
+        CHECK(root.files() == 0);
+        CHECK(SB::record_send_now(root.str(), "00M00A000000000", f.path.string(), "Benchy job.gcode.3mf", 1, t));
+        CHECK(root.files() == 1);
+    }
+    SECTION("record_send returns at once and throws nothing, whatever it is given")
+    {
+        CHECK_NOTHROW(SB::record_send("00M00A000000000", (root.dir / "missing.gcode.3mf").string(), "x", 1, root.str()));
+        CHECK_NOTHROW(SB::record_send("", "whatever", "x", 1, root.str()));
+        CHECK_NOTHROW(SB::record_send("00M00A000000000", "", "x", 1, root.str()));
+        CHECK(root.files() == 0);
+    }
+    SECTION("record_send works on a copy: the sender may delete its file straight away")
+    {
+        std::string sent_file;
+        {
+            JobFile f;
+            sent_file = f.path.filename().string();
+            CHECK_NOTHROW(SB::record_send("00M00A000000000", f.path.string(), "Benchy job.gcode.3mf", 1, root.str()));
+        } // the file is gone here
+        std::vector<SB::IndexEntry> got;
+        for (int i = 0; i < 100 && got.empty(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            got = SB::read_index(root.str(), "00M00A000000000");
+        }
+        REQUIRE(got.size() == 1);
+        CHECK(got[0].file == sent_file);
+        CHECK(got[0].sent_name == "Benchy job.gcode.3mf");
+        CHECK(got[0].job.objects.size() == 3);
+        CHECK(got[0].job.has_footprints);
     }
 }

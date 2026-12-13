@@ -1333,14 +1333,14 @@ bool bambu_push(const std::string& printer, SkipObjects::Bambu::Push& out)
     return true;
 }
 
-// The archived job a push names, read once per job: the archive is listed and the file read only
-// when the job (printer, name, plate) changes; a job with no archived send is asked again after
-// UNMATCHED_TTL, since the archive writes its record just after the printer was told to start.
+// The job a push names, looked up once per job (printer, name, plate): first in the skip index every
+// Bambu send leaves (SkipObjects.hpp), then in the G-code archive. A job neither knows is asked again
+// after UNMATCHED_TTL, since both are written just after the printer took the file.
 struct CachedJob
 {
     std::string                                       key;
     bool                                              matched { false };
-    std::string                                       path;
+    std::string                                       path;     // the archived file; "" for an index entry
     std::shared_ptr<const SkipObjects::Bambu::Job>    job;
     std::chrono::steady_clock::time_point             at;
 };
@@ -1354,7 +1354,8 @@ std::string job_key(const SkipObjects::Bambu::Push& p)
     return p.dev_id + "\n" + p.subtask_name + "\n" + p.gcode_file + "\n" + std::to_string(p.plate);
 }
 
-// Null when no archived send matches. `footprints`: the outlines are wanted too (GET /objects).
+// Null when no send EdgeSlicer made matches. `footprints`: the outlines are wanted too (GET /objects);
+// an index entry always has what it has.
 std::shared_ptr<const SkipObjects::Bambu::Job> bambu_job(const SkipObjects::Bambu::Push& push, bool footprints)
 {
     using namespace SkipObjects::Bambu;
@@ -1370,32 +1371,37 @@ std::shared_ptr<const SkipObjects::Bambu::Job> bambu_job(const SkipObjects::Bamb
                 if (now - c.at < std::chrono::seconds(UNMATCHED_TTL_S)) return nullptr;
                 break;
             }
-            if (!footprints || (c.job && c.job->has_footprints)) return c.job;
+            if (!footprints || c.path.empty() || (c.job && c.job->has_footprints)) return c.job;
             path  = c.path;
             plate = c.job ? c.job->plate : plate;
             break;
         }
     }
+    std::shared_ptr<const SkipObjects::Bambu::Job> job;
     if (path.empty()) {
-        std::vector<ArchiveEntry> entries;
-        for (const GcodeArchive::Record& r : GcodeArchive::list("")) {
-            ArchiveEntry e;
-            e.id           = r.id;
-            e.path         = r.path;
-            e.file_present = r.file_present;
-            e.time         = r.time;
-            e.json         = r.json;
-            entries.push_back(std::move(e));
-        }
-        const int idx = match_record(push, entries);
-        if (idx >= 0) {
-            path = entries[idx].path;
-            if (plate < 1) plate = record_plate(push, entries[idx]);
-            BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is archive record " << entries[idx].id;
+        const JobLookup found = lookup_job(push, index_root(), []() {
+            std::vector<ArchiveEntry> entries;
+            for (const GcodeArchive::Record& r : GcodeArchive::list("")) {
+                ArchiveEntry e;
+                e.id           = r.id;
+                e.path         = r.path;
+                e.file_present = r.file_present;
+                e.time         = r.time;
+                e.json         = r.json;
+                entries.push_back(std::move(e));
+            }
+            return entries;
+        });
+        if (found.source == JobLookup::Source::Index) {
+            job = std::make_shared<const SkipObjects::Bambu::Job>(found.job);
+            BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is skip index entry " << found.id;
+        } else if (found.source == JobLookup::Source::Archive) {
+            path  = found.path;
+            plate = found.plate;
+            BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is archive record " << found.id;
         }
     }
-    std::shared_ptr<const SkipObjects::Bambu::Job> job;
-    if (!path.empty()) job = std::make_shared<const SkipObjects::Bambu::Job>(load_job(path, plate, footprints));
+    if (!job && !path.empty()) job = std::make_shared<const SkipObjects::Bambu::Job>(load_job(path, plate, footprints));
     std::lock_guard<std::mutex> lock(g_jobs_mutex);
     g_jobs.erase(std::remove_if(g_jobs.begin(), g_jobs.end(), [&key](const CachedJob& c) { return c.key == key; }), g_jobs.end());
     CachedJob c;
@@ -1407,11 +1413,6 @@ std::shared_ptr<const SkipObjects::Bambu::Job> bambu_job(const SkipObjects::Bamb
     g_jobs.push_back(std::move(c));
     if (g_jobs.size() > CACHED_JOBS) g_jobs.erase(g_jobs.begin());
     return job;
-}
-
-bool archive_on()
-{
-    try { return GcodeArchive::enabled(); } catch (...) { return true; }
 }
 
 // Whether the job is worth looking up: the printer answers and can skip objects at all.
@@ -1426,7 +1427,7 @@ Refusal prepare_bambu_skip(const Request& req, const std::vector<std::string>& i
     std::shared_ptr<const SkipObjects::Bambu::Job> job;
     if (wants_job(push) && is_printing(push)) job = bambu_job(push, false);
     std::vector<int> send;
-    Refusal          r = SkipObjects::Bambu::check_against(ids, push, job.get(), send, archive_on());
+    Refusal          r = SkipObjects::Bambu::check_against(ids, push, job.get(), send);
     if (r.refused()) return r;
     if (!push.connected) return refuse(409, "offline", SkipObjects::Bambu::Msg::NOT_CONNECTED);
 
@@ -1463,7 +1464,7 @@ ObjectsAnswer bambu_objects(const std::string& printer)
     std::shared_ptr<const SkipObjects::Bambu::Job> job;
     if (wants_job(push)) job = bambu_job(push, true);
     const json who = json{ { "id", push.dev_id }, { "name", push.name }, { "kind", "bambu" } };
-    const SkipObjects::Bambu::ObjectsAnswer o = objects_answer(who, push, job.get(), archive_on());
+    const SkipObjects::Bambu::ObjectsAnswer o = objects_answer(who, push, job.get());
     a.status = o.status;
     a.body   = o.body.dump();
     return a;
@@ -1559,7 +1560,7 @@ json bambu_skip_row(const json& push_json)
     const Push push = push_from_json(push_json);
     std::shared_ptr<const SkipObjects::Bambu::Job> job;
     if (wants_job(push) && is_printing(push)) job = bambu_job(push, false);
-    return row_json(push, job.get(), archive_on());
+    return row_json(push, job.get());
 }
 
 ObjectsAnswer objects(const std::string& printer)

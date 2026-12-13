@@ -169,7 +169,7 @@ bool speaks_cc2(const std::string& host_type_key, const std::string& printer_mod
 // Unlike prepare(), both of these run on the request thread: they read the printer's exclude_object
 // status fresh over HTTP (the GUI thread must not wait on the network) and only ask the GUI thread
 // for the lists that live there. A Bambu printer (P1) is read from its MachineObject on the GUI
-// thread and from the archived job on this one.
+// thread and from the job's skip index entry (or archived file) on this one.
 
 // action=skip_objects: every check of the contract's section 4, against that fresh reading, then the
 // one /printer/gcode/script run() sends (or, on a dry run, does not). A refusal is
@@ -184,13 +184,13 @@ struct ObjectsAnswer
 };
 ObjectsAnswer objects(const std::string& printer);
 
-// P1, Bambu printers (SkipObjects::Bambu): the job is found in the G-code archive by what the
-// printer's push says it runs, and read from the archived .gcode.3mf (cached per job). The command
+// P1, Bambu printers (SkipObjects::Bambu): the job is found by what the printer's push says it runs,
+// first in the skip index every Bambu send leaves, then in the G-code archive (cached per job). The command
 // goes over the connection the PC already has, through MachineObject::command_task_partskip.
 //
 // describe_bambu() leaves the push it read in the row's BAMBU_SKIP_PUSH field (GUI thread); the
 // request thread then answers the row's skip_objects with bambu_skip_row() - which may read the
-// archive - and removes the field.
+// skip index or the archive - and removes the field.
 constexpr const char* BAMBU_SKIP_PUSH = "_skip_objects_push";
 nlohmann::json bambu_skip_row(const nlohmann::json& push);
 
