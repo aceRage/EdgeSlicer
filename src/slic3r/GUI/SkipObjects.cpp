@@ -12,7 +12,9 @@
 #include <expat.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -1110,9 +1112,26 @@ namespace bfs = boost::filesystem;
 
 constexpr int INDEX_VERSION = 1;
 
-// Writes and prunes of this process one at a time: two sends finishing together must not prune
-// each other's half-written entry.
-std::mutex g_index_mutex;
+// The indexing threads record_send starts, and the lock that keeps this process's writes and prunes
+// one at a time (two sends finishing together must not prune each other's half-written entry).
+// Never destroyed: a thread wait_for_pending gave up on may still touch it while the app's statics
+// are torn down.
+struct Pending
+{
+    std::mutex              m;
+    std::condition_variable cv;
+    size_t                  count { 0 };
+    std::atomic<bool>       quiet { false }; // the app is exiting: log nothing more, start nothing more
+    std::mutex              index_mutex;
+};
+Pending& pending()
+{
+    static Pending* p = new Pending();
+    return *p;
+}
+
+// Boost.Log may already be gone once wait_for_pending timed out.
+bool may_log() { return !pending().quiet.load(); }
 
 // FNV-1a, 64 bits, as hex: what makes two entries of one second distinct.
 std::string fnv_hex(const std::string& data)
@@ -1186,20 +1205,20 @@ bool record_built(const std::string& root, const std::string& dev_id, const std:
         IndexEntry  e;
         std::string error;
         if (!build_index(read_path, dev_id, sent_name, plate, time, e, error)) {
-            BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << error;
+            if (may_log()) BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << error;
             return false;
         }
         if (!file_name.empty()) e.file = file_name;
         if (!write_index(root, e, error)) {
-            BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << error;
+            if (may_log()) BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << error;
             return false;
         }
-        BOOST_LOG_TRIVIAL(info) << "SkipObjects: indexed a send, " << e.job.objects.size() << " objects, as " << e.id;
+        if (may_log()) BOOST_LOG_TRIVIAL(info) << "SkipObjects: indexed a send, " << e.job.objects.size() << " objects, as " << e.id;
         return true;
     } catch (const std::exception& ex) {
-        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << ex.what();
+        if (may_log()) BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed: " << ex.what();
     } catch (...) {
-        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed";
+        if (may_log()) BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed";
     }
     return false;
 }
@@ -1317,7 +1336,7 @@ bool write_index(const std::string& root, IndexEntry& e, std::string& error)
     try {
         const std::string dir_name = index_dir_name(e.dev_id);
         if (root.empty() || dir_name.empty()) { error = "no index folder"; return false; }
-        std::lock_guard<std::mutex> lock(g_index_mutex);
+        std::lock_guard<std::mutex> lock(pending().index_mutex);
         const bfs::path             dir = bfs::path(root) / dir_name;
         boost::system::error_code   ec;
         bfs::create_directories(dir, ec);
@@ -1337,7 +1356,7 @@ size_t prune_index(const std::string& root, long long now, long long max_age_s, 
 {
     size_t removed = 0;
     try {
-        std::lock_guard<std::mutex> lock(g_index_mutex);
+        std::lock_guard<std::mutex> lock(pending().index_mutex);
         boost::system::error_code   ec;
         if (root.empty() || !bfs::is_directory(root, ec)) return 0;
         struct Found { long long time; std::string name; bfs::path path; };
@@ -1373,9 +1392,9 @@ size_t prune_index(const std::string& root, long long now, long long max_age_s, 
             if (bfs::is_empty(d, de) && !de) bfs::remove(d, de);
         }
     } catch (...) {
-        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: pruning the skip index failed";
+        if (may_log()) BOOST_LOG_TRIVIAL(warning) << "SkipObjects: pruning the skip index failed";
     }
-    if (removed > 0) BOOST_LOG_TRIVIAL(info) << "SkipObjects: pruned " << removed << " skip index entries";
+    if (removed > 0 && may_log()) BOOST_LOG_TRIVIAL(info) << "SkipObjects: pruned " << removed << " skip index entries";
     return removed;
 }
 
@@ -1399,7 +1418,7 @@ std::vector<IndexEntry> read_index(const std::string& root, const std::string& d
             out.push_back(std::move(e));
         }
     } catch (...) {
-        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: reading the skip index failed";
+        if (may_log()) BOOST_LOG_TRIVIAL(warning) << "SkipObjects: reading the skip index failed";
     }
     std::sort(out.begin(), out.end(), [](const IndexEntry& a, const IndexEntry& b) {
         return a.time != b.time ? a.time > b.time : a.id > b.id;
@@ -1445,7 +1464,7 @@ JobLookup lookup_job(const Push& push, const std::string& root, const std::funct
             out.plate  = push.plate >= 1 ? push.plate : record_plate(push, records[r]);
         }
     } catch (...) {
-        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: looking up the running job failed";
+        if (may_log()) BOOST_LOG_TRIVIAL(warning) << "SkipObjects: looking up the running job failed";
         out = JobLookup();
     }
     return out;
@@ -1471,8 +1490,9 @@ std::string index_root()
 void record_send(const std::string& dev_id, const std::string& gcode_3mf, const std::string& sent_name, int plate, const std::string& root)
 {
     bfs::path copy;
+    bool      counted = false;
     try {
-        if (dev_id.empty() || gcode_3mf.empty()) return;
+        if (dev_id.empty() || gcode_3mf.empty() || pending().quiet) return;
         const std::string dir = root.empty() ? index_root() : root;
         if (dir.empty()) return;
         // The caller may delete or rewrite its file as soon as this returns (the plater re-exports it
@@ -1489,16 +1509,52 @@ void record_send(const std::string& dev_id, const std::string& gcode_3mf, const 
         }
         const std::string file = base_name(gcode_3mf);
         const long long   time = (long long) std::time(nullptr);
+        {
+            std::lock_guard<std::mutex> lock(pending().m);
+            ++pending().count;
+            counted = true;
+        }
+        // Tracked, not waited for here: wait_for_pending() at exit gives it a bounded time to finish.
         std::thread([dir, dev_id, copy, file, sent_name, plate, time]() {
             try { record_built(dir, dev_id, copy.string(), file, sent_name, plate, time); } catch (...) {}
             boost::system::error_code e;
             bfs::remove(copy, e);
+            Pending& p = pending();
+            std::lock_guard<std::mutex> lock(p.m);
+            --p.count;
+            p.cv.notify_all();
         }).detach();
     } catch (...) {
-        BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed";
+        if (may_log()) BOOST_LOG_TRIVIAL(warning) << "SkipObjects: the send was not indexed";
         boost::system::error_code e;
         if (!copy.empty()) bfs::remove(copy, e);
+        if (counted) {
+            std::lock_guard<std::mutex> lock(pending().m);
+            --pending().count;
+            pending().cv.notify_all();
+        }
     }
+}
+
+size_t pending_count()
+{
+    std::lock_guard<std::mutex> lock(pending().m);
+    return pending().count;
+}
+
+bool wait_for_pending(std::chrono::milliseconds max)
+{
+    Pending&                     p = pending();
+    std::unique_lock<std::mutex> lock(p.m);
+    const bool                   done = p.cv.wait_for(lock, max, [&p]() { return p.count == 0; });
+    if (!done) {
+        // What is still running may outlive Boost.Log and the app's other statics: from here on it
+        // stays silent, and no new send is indexed.
+        if (may_log())
+            BOOST_LOG_TRIVIAL(warning) << "SkipObjects: " << p.count << " skip index job(s) still running at exit, left to finish quietly";
+        p.quiet = true;
+    }
+    return done;
 }
 
 } // namespace Bambu

@@ -20,7 +20,6 @@
 #include <cmath>
 #include <sstream>
 #include <string>
-#include <thread>
 #include <ctime>
 #include <vector>
 
@@ -1428,15 +1427,41 @@ TEST_CASE("Skip objects, Bambu: indexing a send never fails it", "[SkipObjects]"
             sent_file = f.path.filename().string();
             CHECK_NOTHROW(SB::record_send("00M00A000000000", f.path.string(), "Benchy job.gcode.3mf", 1, root.str()));
         } // the file is gone here
-        std::vector<SB::IndexEntry> got;
-        for (int i = 0; i < 100 && got.empty(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            got = SB::read_index(root.str(), "00M00A000000000");
-        }
+        REQUIRE(SB::wait_for_pending(std::chrono::seconds(20)));
+        const std::vector<SB::IndexEntry> got = SB::read_index(root.str(), "00M00A000000000");
         REQUIRE(got.size() == 1);
         CHECK(got[0].file == sent_file);
         CHECK(got[0].sent_name == "Benchy job.gcode.3mf");
         CHECK(got[0].job.objects.size() == 3);
         CHECK(got[0].job.has_footprints);
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: the indexing threads are waited for at exit", "[SkipObjects]")
+{
+    using clock = std::chrono::steady_clock;
+    SECTION("nothing running: the wait returns at once, within its bound")
+    {
+        REQUIRE(SB::wait_for_pending(std::chrono::seconds(20))); // whatever an earlier test left
+        CHECK(SB::pending_count() == 0);
+        const auto t0 = clock::now();
+        CHECK(SB::wait_for_pending(std::chrono::milliseconds(300)));
+        CHECK(std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t0).count() < 300);
+    }
+    SECTION("record_send, then wait_for_pending: the entry is written and nothing is pending")
+    {
+        IndexRoot root;
+        {
+            JobFile f;
+            SB::record_send("00M00A000000000", f.path.string(), "Benchy job.gcode.3mf", 1, root.str());
+        }
+        const auto t0 = clock::now();
+        REQUIRE(SB::wait_for_pending(std::chrono::seconds(20)));
+        CHECK(std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t0).count() < 20000);
+        CHECK(SB::pending_count() == 0);
+        const std::vector<SB::IndexEntry> got = SB::read_index(root.str(), "00M00A000000000");
+        REQUIRE(got.size() == 1);
+        CHECK(got[0].job.objects.size() == 3);
+        CHECK(root.files() == 1);
     }
 }

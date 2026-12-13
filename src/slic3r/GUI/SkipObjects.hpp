@@ -24,6 +24,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <functional>
 #include <map>
 #include <string>
@@ -356,6 +357,12 @@ void           record_send(const std::string& dev_id, const std::string& gcode_3
                            const std::string& root = std::string());
 // <data_dir>/skip_index
 std::string    index_root();
+// The indexing threads record_send started and that have not finished yet.
+size_t         pending_count();
+// At exit, before logging and the app's statics go: waits up to `max` for those threads. True when none
+// is left. On a timeout the ones still running finish without logging, and record_send does nothing
+// from then on.
+bool           wait_for_pending(std::chrono::milliseconds max);
 
 // ---- which archived send the printer is running ----
 
