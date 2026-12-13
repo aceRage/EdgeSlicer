@@ -9428,13 +9428,6 @@ std::vector<MixedLayeringObject> Print::mixed_layering_objects() const
             if (id > 0)
                 objects[i].filaments.push_back(unsigned(id - 1));
         sort_remove_duplicates(objects[i].filaments);
-        // S3: the shared tool pass estimate (mixed_layering_shared_estimate()): each instance's footprint on the plate (the
-        // frame of get_plate_origin() + wipe_tower_x / y), and whether the object prints supports or a raft.
-        const ModelObject *model_object = m_objects[i]->model_object();
-        for (const PrintInstance &instance : m_objects[i]->instances())
-            if (Polygon hull = model_object->convex_hull_2d(instance.model_instance->get_matrix()); ! hull.empty())
-                objects[i].hulls.emplace_back(std::move(hull));
-        objects[i].supports = m_objects[i]->uses_support_filament() || model_object->is_fdm_support_painted();
     }
     return objects;
 }
@@ -9451,17 +9444,28 @@ WipeTowerFootprint Print::estimate_plate_wipe_tower_footprint(bool shared_pass) 
         return {};
     // Mixed layer heights with a prime tower (PR 2): the tower layers hold the tool changes of several object layers;
     // 1 on a plate whose objects share one layer height, which keeps the estimate as it was.
-    const std::vector<MixedLayeringObject> objects      = this->mixed_layering_objects();
-    const double                           purge_factor = mixed_layering_purge_factor(m_config, objects);
+    const std::vector<MixedLayeringObject> objects_unshared = this->mixed_layering_objects();
+    const double                           purge_factor     = mixed_layering_purge_factor(m_config, objects_unshared);
     const std::vector<unsigned int>        filaments    = this->extruders(true);
     WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height,
                                                                  true, purge_factor);
     // Shared tool pass S3: the tower layers of the groups, when the slice is sure to make them all. The objects are tested
     // against the box above (PR 3's), the box ToolOrdering::plan_shared_pass() tests them against too.
-    if (shared_pass && purge_factor > 1. && footprint.depth > EPSILON) {
+    if (shared_pass && purge_factor > 1. && footprint.depth > EPSILON && m_config.mixed_layering_shared_pass.value) {
         const Vec3d   origin = this->get_plate_origin();
         const Polygon tower  = placed_wipe_tower_footprint(m_config, footprint,
                                                            this->plate_wipe_tower_position() + Vec2d(origin.x(), origin.y()));
+        // Each instance's footprint on the plate (the frame of get_plate_origin() + wipe_tower_x / y; the model's convex
+        // hull), and whether the object prints supports, a raft or support add-ons. Only here: plates of one layer height
+        // never get this far.
+        std::vector<MixedLayeringObject> objects = objects_unshared;
+        for (size_t i = 0; i < m_objects.size() && i < objects.size(); ++i) {
+            const ModelObject *model_object = m_objects[i]->model_object();
+            for (const PrintInstance &instance : m_objects[i]->instances())
+                if (Polygon hull = model_object->convex_hull_2d(instance.model_instance->get_matrix()); ! hull.empty())
+                    objects[i].hulls.emplace_back(std::move(hull));
+            objects[i].supports = m_objects[i]->uses_support_filament() || model_object->is_fdm_support_painted();
+        }
         if (mixed_layering_shared_estimate(m_config, objects, this->is_BBL_printer(),
                                            ! this->model().get_curr_plate_custom_gcodes().gcodes.empty(), tower))
             footprint = estimate_wipe_tower_footprint(m_config, resolve_wipe_tower_type(m_config), filaments, layer_height, max_height, true,
@@ -10628,12 +10632,12 @@ void Print::warn_mixed_layering()
     if (plan.applied) {
         // S3: the plate shares its tool changes; any left over still join the tower layer below.
         text = shared_pass_note(plan);
-        if (extra > 0)
+        if (extra > 0) {
             // TRN %1%: a number of tool changes.
-            text += " " + (boost::format(L("%1% tool changes are still extra, where objects stand too close to each other or to the "
-                                           "prime tower to share them.")) %
-                           extra)
-                              .str();
+            text += " " + (boost::format(L("%1% tool changes are still extra.")) % extra).str();
+            if (plan.close_pairs > 0 || plan.near_tower > 0)
+                text += " " + std::string(L("Some objects stand too close to each other or to the prime tower to share them."));
+        }
     } else if (extra > 0) {
         size_t       all     = 0;
         unsigned int current = (unsigned int) -1;

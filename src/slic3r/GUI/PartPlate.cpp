@@ -1929,6 +1929,7 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
     // Mixed layer heights with a prime tower: each object as Print::mixed_layering_objects() sees it.
     std::vector<MixedLayeringObject> mixed_objects;
     std::vector<const ModelObject *> mixed_model_objects;
+    std::vector<int>                 mixed_object_indices; // S3: their indices in the model
     std::vector<unsigned int> filament_ids;
     for (int id : plate_extruders)
         if (id > 0)
@@ -1960,24 +1961,7 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         PlannedObjectLayering planned = planned_object_layering(config, *object, filament_ids, any_custom_layering);
         mixed_objects.push_back({object_layer, object_height, {}, std::move(planned.layer_zs), std::move(planned.profile)});
         mixed_model_objects.push_back(object);
-        // Shared tool pass S3 (mixed_layering_shared_estimate()): each instance's footprint on the bed, as
-        // Print::mixed_layering_objects() gives it.
-        for (int inst_idx = 0; inst_idx < int(object->instances.size()); ++inst_idx) {
-            if (!use_global_objects && !contain_instance_totally(obj_idx, inst_idx))
-                continue;
-            if (Polygon hull = object->convex_hull_2d(object->instances[inst_idx]->get_matrix()); !hull.empty())
-                mixed_objects.back().hulls.emplace_back(std::move(hull));
-        }
-        // Supports or a raft, resolved per object as PrintObject resolves them (override, else preset), or painted.
-        auto object_option = [object, &config](const char *key) -> const ConfigOption * {
-            if (const ConfigOption *opt = object->config.option(key); opt != nullptr)
-                return opt;
-            return config.option(key);
-        };
-        const ConfigOption *enable_support = object_option("enable_support");
-        const ConfigOption *raft_layers    = object_option("raft_layers");
-        mixed_objects.back().supports = (enable_support != nullptr && enable_support->getBool()) ||
-                                        (raft_layers != nullptr && raft_layers->getInt() > 0) || object->is_fdm_support_painted();
+        mixed_object_indices.push_back(obj_idx);
     }
     if (layer_height == std::numeric_limits<double>::max())
         layer_height = global_layer_height;
@@ -2012,9 +1996,26 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         bool        custom_gcode  = false;
         if (const auto it = m_model->plates_custom_gcodes.find(m_plate_index); it != m_model->plates_custom_gcodes.end())
             custom_gcode = !it->second.gcodes.empty();
-        if (mixed_layering_shared_estimate(config, mixed_objects, bambu, custom_gcode, tower))
+        // Each instance's footprint on the bed, and whether the object prints supports, a raft or support add-ons, as
+        // Print's estimate takes them (PrintObject::uses_support_filament(), from the object's config over the preset).
+        std::vector<MixedLayeringObject> shared_objects = mixed_objects;
+        for (size_t i = 0; i < shared_objects.size() && i < mixed_model_objects.size(); ++i) {
+            const ModelObject *object = mixed_model_objects[i];
+            for (int inst_idx = 0; inst_idx < int(object->instances.size()); ++inst_idx) {
+                if (!use_global_objects && !contain_instance_totally(mixed_object_indices[i], inst_idx))
+                    continue;
+                if (Polygon hull = object->convex_hull_2d(object->instances[inst_idx]->get_matrix()); !hull.empty())
+                    shared_objects[i].hulls.emplace_back(std::move(hull));
+            }
+            PrintObjectConfig resolved;
+            resolved.apply(config, true);
+            resolved.apply(object->config.get(), true);
+            shared_objects[i].supports = PrintObject::has_support_material(resolved) || PrintObject::has_support_addons(resolved) ||
+                                         object->is_fdm_support_painted();
+        }
+        if (mixed_layering_shared_estimate(config, shared_objects, bambu, custom_gcode, tower))
             footprint = Slic3r::estimate_wipe_tower_footprint(config, resolve_wipe_tower_type(config), filament_ids, layer_height, max_height,
-                                                              true, mixed_layering_purge_factor(config, mixed_objects, true));
+                                                              true, mixed_layering_purge_factor(config, shared_objects, true));
     }
     return footprint;
 }

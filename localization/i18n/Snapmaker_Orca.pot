@@ -16420,7 +16420,11 @@ msgstr ""
 
 #: src/libslic3r/Print.cpp
 #, possible-boost-format
-msgid "%1% tool changes are still extra, where objects stand too close to each other or to the prime tower to share them."
+msgid "%1% tool changes are still extra."
+msgstr ""
+
+#: src/libslic3r/Print.cpp
+msgid "Some objects stand too close to each other or to the prime tower to share them."
 msgstr ""
 
 #: src/libslic3r/Print.cpp

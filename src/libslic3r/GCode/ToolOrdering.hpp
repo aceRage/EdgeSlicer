@@ -10,6 +10,7 @@
 #include "../MultiNozzleUtils.hpp" // Ultra (dual-nozzle): grouping result types
 #include "MixedLayeringTower.hpp"  // mixed layer heights with a prime tower: the tower join rule
 
+#include <algorithm>
 #include <utility>
 #include <set>
 #include <map>
