@@ -29,7 +29,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <iostream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -585,7 +587,7 @@ TEST_CASE("Airbrush bake: the grain floor depends on face orientation", "[Airbru
 
     const indexed_triangle_set slab = grid_box(19.2, 19.2, 3, 0.8);   // 24 x 24 cells of 0.8 on top
 
-    SECTION("a fine request on a top falls back to tone, never to islands")
+    SECTION("a fine request on a top is dithered at the top floor, never islands")
     {
         for (const float cov : { 0.3f, 0.7f }) {
             AirbrushField f;
@@ -596,9 +598,19 @@ TEST_CASE("Airbrush bake: the grain floor depends on face orientation", "[Airbru
             const AirbrushBakeResult r = airbrush_bake(slab, f, {}, bp);
             REQUIRE(r.ok);
             CHECK(r.stats.top_tone_fallback);
+            CHECK(r.stats.grain_top_mm == 0.8f);
             const double top = painted_fraction(slab, r.painting, 2, is_top);
             INFO("coverage " << cov << " top painted " << top);
-            CHECK_THAT(top, WithinAbs(cov < 0.5f ? 0. : 1., 1e-6));
+            // fix/airbrush-blocky: the coverage is kept (it was 0 below 50% and 1 above, by majority).
+            CHECK_THAT(top, WithinAbs(cov, 0.08));
+            // ... in specks no smaller than the 0.8 mm floor.
+            const ExPolygons tops = painted_islands(slab, r.painting, 2, is_top, [](const Vec3d &p) { return Vec2d(p.x(), p.y()); });
+            REQUIRE(!tops.empty());
+            double smallest = 1e9;
+            for (const ExPolygon &e : tops)
+                smallest = std::min(smallest, e.area() * SCALING_FACTOR * SCALING_FACTOR);
+            INFO("smallest top speck " << smallest << " mm2");
+            CHECK(smallest >= 0.8 * 0.8 * 0.98);
             // The walls still speckle, at the wall floor of 0.6 mm.
             CHECK(r.stats.grain_wall_mm == 0.6f);
             const double wall = painted_fraction(slab, r.painting, 2, is_wall);
@@ -640,6 +652,133 @@ TEST_CASE("Airbrush bake: the grain floor depends on face orientation", "[Airbru
         // The leaves do not line up with 0.6 mm cells on this 0.8 x 0.75 mm grid, so a cell is a
         // staircase of 0.1 mm leaves; allow for its ragged edge.
         CHECK(smallest_wall >= 0.6 * 0.6 * 0.85);
+    }
+}
+
+// fix/airbrush-blocky (owner 2026-12-13): Spray at grain 0.28 mm, nozzle Auto 0.4, on a sphere-like
+// part speckled everywhere except near the top, which came out as square blocks of 1-2 mm. Facets
+// within 30 degrees of horizontal are tops: their grain is raised to the 0.8 mm top floor and, before
+// the fix, each 0.8 mm cell then took the majority - nothing below 50% coverage, solid above it - so
+// a soft spray printed as clusters of solid squares. A remesh did not help because it is the facet
+// normals, not the triangle size, that make a facet a top.
+namespace {
+
+// Painted fraction of slot `state` over the facets whose normal z lies in [z0, z1].
+double painted_band(const indexed_triangle_set &its, const TriangleSelector::TriangleSplittingData &data, int state, float z0, float z1)
+{
+    return painted_fraction(its, data, state, [z0, z1](const Vec3f &n) { return n.z() >= z0 && n.z() <= z1; });
+}
+
+// The owner's settings: grain 0.28 mm painted for the Auto 0.4 mm nozzle.
+AirbrushBakeParams owner_spray_params()
+{
+    AirbrushBakeParams bp;
+    bp.grain_mm = 0.28f;
+    airbrush_apply_nozzle_floors(bp, 0.4f);
+    return bp;
+}
+
+} // namespace
+
+TEST_CASE("Airbrush bake: a soft spray speckles a dome at every latitude, before and after a remesh", "[Airbrush]")
+{
+    // A UV sphere: its poles are fans of slim triangles, the "near-polar" case. Coarse (edges about
+    // 0.9 mm, like the owner's part) and remeshed about three times finer.
+    const double r = 8.;
+    for (const double edge : { 0.9, 0.3 }) {
+        const indexed_triangle_set sphere = its_make_sphere(r, edge / r);
+        for (const float cov : { 0.12f, 0.3f, 0.7f }) {
+            AirbrushField f;
+            f.add_slot(2);
+            spray_everything(f, sphere, 0, cov);
+            const AirbrushBakeResult res = airbrush_bake(sphere, f, {}, owner_spray_params());
+            REQUIRE(res.ok);
+            CHECK(res.stats.grain_wall_mm == Approx(0.28f));
+            CHECK(res.stats.grain_top_mm == 0.8f);
+            const double top    = painted_band(sphere, res.painting, 2, 0.866f, 1.f);
+            const double bottom = painted_band(sphere, res.painting, 2, -1.f, -0.866f);
+            const double slope  = painted_band(sphere, res.painting, 2, 0.3f, 0.85f);
+            const double wall   = painted_band(sphere, res.painting, 2, -0.3f, 0.3f);
+            INFO("edge " << edge << " coverage " << cov << ": top " << top << " bottom " << bottom << " slope " << slope << " wall " << wall);
+            // The coverage holds on the caps as on the sides (majority made the caps 0 or 1).
+            CHECK_THAT(top, WithinAbs(cov, 0.1));
+            CHECK_THAT(bottom, WithinAbs(cov, 0.1));
+            CHECK_THAT(slope, WithinAbs(cov, 0.08));
+            CHECK_THAT(wall, WithinAbs(cov, 0.08));
+            if (cov < 0.5f) {
+                // Specks, not blocks: no painted island on the cap is more than a few floor cells.
+                const ExPolygons caps = painted_islands(sphere, res.painting, 2, [](const Vec3f &n) { return n.z() >= 0.866f; },
+                                                        [](const Vec3d &p) { return Vec2d(p.x(), p.y()); });
+                REQUIRE(!caps.empty());
+                double largest = 0.;
+                for (const ExPolygon &e : caps)
+                    largest = std::max(largest, e.area() * SCALING_FACTOR * SCALING_FACTOR);
+                INFO("largest cap speck " << largest << " mm2");
+                CHECK(largest < 8. * 0.8 * 0.8);
+            }
+        }
+    }
+}
+
+TEST_CASE("Airbrush bake: a fine grain keeps its coverage whichever way a face points", "[Airbrush]")
+{
+    // A slab tilted about X: at 0 and 20 degrees its top is a top (0.8 mm floor), at 45 and 70 a
+    // slope (grain honoured). The coverage must not depend on which side of the 30 degree line a
+    // face falls.
+    const indexed_triangle_set slab0 = grid_box(16, 16, 3, 0.5);
+    for (const double deg : { 0., 20., 45., 70. }) {
+        indexed_triangle_set slab = slab0;
+        const Transform3d    t(Eigen::AngleAxisd(deg * PI / 180., Vec3d::UnitX()));
+        for (stl_vertex &v : slab.vertices)
+            v = (t * v.cast<double>()).cast<float>();
+        const Vec3f up = (t.linear() * Vec3d::UnitZ()).cast<float>();
+        auto        is_slab_top = [up](const Vec3f &n) { return n.dot(up) > 0.99f; };
+        for (const float cov : { 0.2f, 0.6f }) {
+            AirbrushField f;
+            f.add_slot(2);
+            spray_everything(f, slab, 0, cov);
+            const AirbrushBakeResult res = airbrush_bake(slab, f, {}, owner_spray_params());
+            REQUIRE(res.ok);
+            const double top = painted_fraction(slab, res.painting, 2, is_slab_top);
+            INFO("tilt " << deg << " coverage " << cov << " top painted " << top);
+            CHECK_THAT(top, WithinAbs(cov, 0.08));
+        }
+    }
+}
+
+// Not run by default: the owner's part. Set AIRBRUSH_REPRO_STL to an STL of it (and a remeshed copy)
+// to print how a soft spray bakes on its cap and its sides.
+TEST_CASE("Airbrush bake: owner repro mesh (fix/airbrush-blocky)", "[.][airbrush_repro]")
+{
+    const char *path = std::getenv("AIRBRUSH_REPRO_STL");
+    if (path == nullptr || *path == 0)
+        return;
+    TriangleMesh mesh;
+    REQUIRE(mesh.ReadSTLFile(path));
+    const indexed_triangle_set &its = mesh.its;
+    for (const float cov : { 0.12f, 0.3f, 0.6f }) {
+        AirbrushField f;
+        f.add_slot(2);
+        spray_everything(f, its, 0, cov);
+        const AirbrushBakeResult res = airbrush_bake(its, f, {}, owner_spray_params());
+        REQUIRE(res.ok);
+        auto islands = [&](float z0, float z1) {
+            const ExPolygons ex = painted_islands(its, res.painting, 2, [z0, z1](const Vec3f &n) { return n.z() >= z0 && n.z() <= z1; },
+                                                  [](const Vec3d &p) { return Vec2d(p.x(), p.y()); });
+            std::vector<double> a;
+            for (const ExPolygon &e : ex)
+                a.push_back(e.area() * SCALING_FACTOR * SCALING_FACTOR);
+            std::sort(a.begin(), a.end());
+            std::ostringstream ss;
+            ss << a.size() << " islands";
+            if (!a.empty())
+                ss << ", median " << a[a.size() / 2] << " mm2, largest " << a.back() << " mm2";
+            return ss.str();
+        };
+        std::cout << "[airbrush_repro] " << path << " facets " << its.indices.size() << " coverage " << cov << ": grain wall "
+                  << res.stats.grain_wall_mm << " top " << res.stats.grain_top_mm << (res.stats.top_tone_fallback ? " (top floor)" : "")
+                  << "\n  cap (nz >= 0.866) painted " << painted_band(its, res.painting, 2, 0.866f, 1.f) << ", " << islands(0.866f, 1.f)
+                  << "\n  side (0 <= nz < 0.85) painted " << painted_band(its, res.painting, 2, 0.f, 0.85f) << "\n";
     }
 }
 

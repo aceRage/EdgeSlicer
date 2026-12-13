@@ -17,9 +17,10 @@
 //     decision depends only on the field near it, the seed and the cell's position.
 //   * Tops and bottoms (|normal.z| >= flat_cos) never get mix steps: only the last layer shows,
 //     so a step there prints as whichever layer happened to be last (P0 photo 03). They get specks
-//     only, at a grain of at least min_grain_top_mm (0.8 mm, P0). A finer request there falls back
-//     to TONE - each 0.8 mm cell takes whichever of the background and the slots covers most of it -
-//     never to islands too small to print (they broke the white top skin on the P0 card).
+//     only, at a grain of at least min_grain_top_mm (0.8 mm, P0). A finer request there is dithered
+//     at that floor - specks of 0.8 mm that keep the spray's coverage - never islands too small to
+//     print (they broke the white top skin on the P0 card). (Until fix/airbrush-blocky those cells
+//     were decided by majority, which turned a soft spray over a dome into square blocks.)
 //   * Walls and slopes clamp the grain to min_grain_wall_mm (0.6 mm, P0).
 //
 // Merging (D16): leaves where the field decides "background" keep the paint that was there before
@@ -89,8 +90,8 @@ struct AirbrushBakeParams
 struct EffectiveGrain
 {
     float grain_mm      = AIRBRUSH_DEFAULT_GRAIN_MM;
-    // True when a top/bottom asked for a grain below its floor: the cells are min_grain_top_mm and
-    // decide by majority instead of by dithering.
+    // True when a top/bottom asked for a grain below its floor: its cells are min_grain_top_mm (still
+    // dithered, so the coverage is kept). The name is historical: these cells once decided by majority.
     bool  tone_fallback = false;
 };
 EffectiveGrain effective_grain(const AirbrushBakeParams &params, bool flat);

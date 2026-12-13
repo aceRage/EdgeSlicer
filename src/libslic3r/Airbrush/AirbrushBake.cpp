@@ -404,7 +404,6 @@ struct CellAcc
     uint32_t                                 n            = 0;
     bool                                     has_existing = false;
     float                                    grain        = 1.f;
-    bool                                     tone         = false;
     // The decision: a state id, or -1 for "background" (keep what was there).
     int                                      outcome      = -1;
     bool                                     is_mix       = false;
@@ -524,7 +523,6 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
             ++c.n;
             c.has_existing |= le.existing != 0;
             c.grain = flat[f] ? gtop.grain_mm : gwall.grain_mm;
-            c.tone  = flat[f] && gtop.tone_fallback;
         }
     }
     res.stats.grain_cells = cells.size();
@@ -550,19 +548,10 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
             ++res.stats.grain_cells_tone;
         if (total < params.min_coverage)
             continue;   // background
-        if (c.tone) {
-            // Tops asked for a grain finer than they can print: majority, no dithering.
-            size_t best   = 0;
-            float  bestw  = -1.f;
-            for (size_t s = 0; s < nslots; ++s)
-                if (cov[s] > bestw) {
-                    bestw = cov[s];
-                    best  = s;
-                }
-            if (bestw > 1.f - total)
-                c.outcome = slots[best];
-            continue;
-        }
+        // A top that asked for a grain finer than it can print is dithered like any other cell, at
+        // the top floor, so the specks keep the spray's coverage. Deciding those cells by majority
+        // (P1 until fix/airbrush-blocky) printed nothing below 50% and solid paint above it: a soft
+        // spray over a dome came out as clusters of square blocks.
         // The low band: the field smoothed over low_pass_mm, from neighbouring cells of the same
         // class and flatness.
         std::array<float, AIRBRUSH_MAX_SLOTS> low {};
