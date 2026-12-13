@@ -5584,6 +5584,49 @@ static void apply_to_print_region_config(PrintRegionConfig &out, const DynamicPr
             }
 }
 
+// The feature filament keys a non-zero "extruder" resets in apply_to_print_region_config().
+static constexpr const std::initializer_list<const std::string_view> keys_feature_filaments {
+    "wall_filament"sv, "outer_wall_filament"sv, "sparse_infill_filament"sv, "solid_infill_filament"sv,
+    "top_surface_filament"sv, "bottom_surface_filament"sv, "ironing_filament"sv };
+
+// Filament for Features set on an object applies to every part of it (owner 2026-12-12). A part's own
+// "extruder" (the filament of the part, which a multi-part object always carries per part, and which a
+// single part carries in a session until the project is saved and reloaded) used to reset every feature
+// filament the object had just chosen, so walls / infill set on an assembly never reached the G-code.
+// Precedence now: process < object "extruder" < object feature keys; a part's "extruder" only fills the
+// features its object leaves unset; the part's own feature keys win over all of them. Modifiers and
+// height ranges keep their "extruder" overriding everything below them.
+static void keep_object_feature_filaments(PrintRegionConfig &out, const DynamicPrintConfig &object_config,
+                                          std::initializer_list<const DynamicPrintConfig *> part_configs)
+{
+    bool part_sets_extruder = false;
+    for (const DynamicPrintConfig *cfg : part_configs)
+        if (cfg != nullptr)
+            if (const auto *opt = cfg->opt<ConfigOptionInt>(key_extruder); opt != nullptr && opt->value != 0)
+                part_sets_extruder = true;
+    if (! part_sets_extruder)
+        return;
+    for (const std::string_view key_view : keys_feature_filaments) {
+        const std::string key(key_view);
+        const auto *opt = object_config.opt<ConfigOptionInt>(key);
+        if (opt == nullptr)
+            continue;
+        // As apply_to_print_region_config(): 0 is "default" for these, and is not a choice.
+        if (one_of(key, keys_extruders) && opt->value <= 0)
+            continue;
+        bool part_sets_key = false;
+        // Any value the part sets counts, Default (0) included: a part's Default drops the object's choice and
+        // the part's filament prints the feature (has_explicit_sparse_infill_filament(), PrintApply.cpp, agrees).
+        for (const DynamicPrintConfig *cfg : part_configs)
+            if (cfg != nullptr && cfg->has(key))
+                part_sets_key = true;
+        if (part_sets_key)
+            continue;
+        if (ConfigOption *dst = out.option(key, false); dst != nullptr)
+            dst->setInt(opt->value);
+    }
+}
+
 // A modifier is only able to change the slice if PrintApply gave it a PrintRegion distinct from
 // its parent's. That is exactly the test the region builder itself applies
 // (generate_print_object_regions(), PrintApply.cpp): it creates a new region for a modifier only
@@ -5703,6 +5746,9 @@ PrintRegionConfig region_config_from_model_volume(const PrintRegionConfig &defau
     apply_to_print_region_config(config, volume.config.get());
     if (! volume.material_id().empty())
         apply_to_print_region_config(config, volume.material()->config.get());
+    if (volume.is_model_part())
+        keep_object_feature_filaments(config, volume.get_object()->config.get(),
+                                      { &volume.config.get(), volume.material_id().empty() ? nullptr : &volume.material()->config.get() });
     if (layer_range_config != nullptr) {
         // Not applicable to modifiers.
         assert(volume.is_model_part());
