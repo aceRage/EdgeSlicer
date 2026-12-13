@@ -53,7 +53,10 @@ enum class ModelVolumeType : int;
 namespace GUI {
 namespace PaintV1 {
 
-// What /pair `features` gains: "paint_v1" (the read side) and "paint_v1_apply" (H2, sending paint).
+// What /pair `features` gains: "paint_v1" (the read side), "paint_v1_apply" (H2, sending paint) and
+// "paint_v1_keeps_airbrush" (an apply keeps a part's Airbrush spray; the tablet's paint becomes
+// touch-ups the PC's next bake keeps - see commit_apply). An app that does not find the last one is
+// talking to an older PC that drops the spray, and should say so before the tablet paints such a part.
 const std::vector<std::string>& pair_features();
 
 // The caps: an object above MAX_TRIANGLES (all its model parts) is listed but cannot be opened;
@@ -171,6 +174,15 @@ struct ApplyPlan
 // a bad body (tree, triangle, volume, a filament above `filaments`) 400.
 ApplyPlan plan_apply(const ApplyRequest& request, const ObjectSnapshot& current, const std::string& current_revision,
                      const PaintByVolume* base, size_t filaments);
+
+// Writes a planned apply (status 200) into `object`: each planned model part takes its merged paint.
+// A part's Airbrush field is kept as it is, as the PC's own brush and fill leave it when they paint
+// over a spray: the field's bake record holds what its last bake wrote (BakeRecord::baked), so the
+// next bake (Airbrush::airbrush_bake with TouchUps) tells the tablet's triangles apart from the spray
+// and keeps them as touch-ups. Nothing else in the object changes. The caller takes the undo snapshot
+// first. Returns the answer's `volumes`: [{index, airbrush_kept, airbrush_dropped}], where
+// airbrush_dropped is always false (kept for apps written against the hub that dropped the spray).
+nlohmann::json commit_apply(ModelObject& object, ApplyPlan& plan);
 
 // ---- JSON ----
 // GET /api/paint/objects: every object with its key, plate, volumes and what opening it costs.

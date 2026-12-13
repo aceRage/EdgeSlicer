@@ -1484,6 +1484,13 @@ TEST_CASE("paint_v1 apply: /pair lists paint_v1_apply, the manifest is v9, the p
     CHECK_FALSE(instance_api_allowed("GET", "/api/paint/sessions/0123456789abcdef/apply"));
 }
 
+TEST_CASE("paint_v1 apply: /pair lists paint_v1_keeps_airbrush (an apply keeps the PC's Airbrush spray)", "[RemoteHub][paint_v1]")
+{
+    const auto f = Slic3r::GUI::RemoteHub::Testing::pair_features();
+    CHECK(std::find(f.begin(), f.end(), "paint_v1_keeps_airbrush") != f.end());
+    CHECK(std::set<std::string>(f.begin(), f.end()).size() == f.size());
+}
+
 // ---- leftover printers: configured_row_fate / configured_judge_kind / forget_printer_status ----
 
 TEST_CASE("leftover printers: a row the slicer no longer lists goes after the grace, an offline configured one stays", "[RemoteHub][forget]")
