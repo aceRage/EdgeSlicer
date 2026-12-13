@@ -1,9 +1,18 @@
 #include "SkipObjects.hpp"
 
+#include "libslic3r/Geometry/ConvexHull.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/miniz_extension.hpp"
+
+#include <expat.h>
+
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <utility>
 
 namespace Slic3r { namespace GUI { namespace SkipObjects {
@@ -401,5 +410,675 @@ std::string script(const std::vector<std::string>& ids)
     }
     return s;
 }
+
+// ==== P1: Bambu printers ============================================================================
+
+namespace Bambu {
+
+namespace bdetail {
+
+std::string lower(const std::string& s)
+{
+    std::string out = s;
+    for (char& c : out) c = ascii_lower(c);
+    return out;
+}
+
+bool ends_with_ci(const std::string& s, const std::string& tail)
+{
+    return s.size() >= tail.size() && lower(s.substr(s.size() - tail.size())) == lower(tail);
+}
+
+// The last path component.
+std::string base_name(const std::string& s)
+{
+    const size_t slash = s.find_last_of("/\\");
+    return slash == std::string::npos ? s : s.substr(slash + 1);
+}
+
+// A name as the printer and the archive may spell it: the file name without the folder and the
+// extension, lower case, without the characters a reprint drops from a print name, trimmed.
+std::string name_key(const std::string& raw)
+{
+    std::string n = base_name(raw);
+    for (const char* ext : { ".gcode.3mf", ".3mf", ".gcode" })
+        if (ends_with_ci(n, ext)) { n.resize(n.size() - std::strlen(ext)); break; }
+    std::string out;
+    for (char c : n)
+        if (!std::strchr("<>[]:/\\|?*\"", c)) out += ascii_lower(c);
+    const size_t a = out.find_first_not_of(" \t");
+    if (a == std::string::npos) return std::string();
+    const size_t b = out.find_last_not_of(" \t");
+    return out.substr(a, b - a + 1);
+}
+
+int int_of(const json& j, int fallback)
+{
+    if (j.is_number_integer()) return j.get<int>();
+    if (j.is_number()) return (int) j.get<double>();
+    if (j.is_string()) {
+        const std::string s = j.get<std::string>();
+        if (all_digits(s, 0, s.size()) && s.size() <= 9) return std::atoi(s.c_str());
+    }
+    return fallback;
+}
+
+// ---- slice_info.config ----
+
+struct SliceParse
+{
+    std::vector<SlicePlate> plates;
+    SlicePlate              cur;
+    bool                    in_plate { false };
+};
+
+const char* attr(const XML_Char** atts, const char* key)
+{
+    for (int i = 0; atts && atts[i]; i += 2)
+        if (std::strcmp(atts[i], key) == 0) return atts[i + 1];
+    return nullptr;
+}
+
+void XMLCALL slice_start(void* user, const XML_Char* name, const XML_Char** atts)
+{
+    SliceParse* p = static_cast<SliceParse*>(user);
+    if (std::strcmp(name, "plate") == 0) {
+        p->cur      = SlicePlate();
+        p->in_plate = true;
+    } else if (p->in_plate && std::strcmp(name, "metadata") == 0) {
+        const char* k = attr(atts, "key");
+        const char* v = attr(atts, "value");
+        if (!k || !v) return;
+        if (std::strcmp(k, "index") == 0) {
+            const std::string s(v);
+            if (all_digits(s, 0, s.size()) && s.size() <= 6) p->cur.index = std::atoi(v);
+        } else if (std::strcmp(k, "label_object_enabled") == 0) {
+            p->cur.label_objects = std::strcmp(v, "true") == 0;
+        }
+    } else if (p->in_plate && std::strcmp(name, "object") == 0) {
+        const char* id = attr(atts, "identify_id");
+        if (!id) return;
+        const std::string ids(id);
+        if (!all_digits(ids, 0, ids.size()) || ids.size() > 9) return;
+        SliceObject o;
+        o.identify_id = std::atoi(id);
+        if (const char* n = attr(atts, "name")) o.name = n;
+        if (const char* sk = attr(atts, "skipped")) o.skipped = std::strcmp(sk, "true") == 0;
+        p->cur.objects.push_back(std::move(o));
+    }
+}
+
+void XMLCALL slice_end(void* user, const XML_Char* name)
+{
+    SliceParse* p = static_cast<SliceParse*>(user);
+    if (p->in_plate && std::strcmp(name, "plate") == 0) {
+        p->plates.push_back(std::move(p->cur));
+        p->cur      = SlicePlate();
+        p->in_plate = false;
+    }
+}
+
+// ---- the archive ----
+
+bool read_entry(mz_zip_archive& zip, const char* name, std::string& out, size_t limit)
+{
+    const int idx = mz_zip_reader_locate_file(&zip, name, nullptr, 0);
+    if (idx < 0) return false;
+    mz_zip_archive_file_stat st;
+    if (!mz_zip_reader_file_stat(&zip, (mz_uint) idx, &st) || st.m_uncomp_size > limit) return false;
+    size_t size = 0;
+    void*  data = mz_zip_reader_extract_to_heap(&zip, (mz_uint) idx, &size, 0);
+    if (!data) return false;
+    out.assign(static_cast<const char*>(data), size);
+    mz_free(data);
+    return true;
+}
+
+size_t feed_footprints(void* opaque, mz_uint64 /*ofs*/, const void* buf, size_t n)
+{
+    static_cast<Footprints*>(opaque)->feed(static_cast<const char*>(buf), n);
+    return n;
+}
+
+double round2(double v) { return std::round(v * 100.0) / 100.0; }
+
+} // namespace bdetail
+
+using namespace bdetail;
+
+// ---- the push ----
+
+bool partskip_flag(const std::string& fun)
+{
+    if (fun.empty() || fun.size() > 16) return false; // the bit is within the 64 a "fun" string carries
+    unsigned long long v = 0;
+    for (char c : fun) {
+        int d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else return false;
+        v = (v << 4) | (unsigned long long) d;
+    }
+    return ((v >> FUN_BIT_PARTSKIP) & 1ULL) != 0;
+}
+
+bool parse_s_obj(const json& print, std::vector<int>& out)
+{
+    if (!print.is_object() || !print.contains("s_obj") || !print["s_obj"].is_array()) return false;
+    out.clear();
+    for (const json& v : print["s_obj"]) {
+        const int id = int_of(v, -1);
+        if (id >= 0 && std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+    }
+    return true;
+}
+
+int plate_from_push(const json& print)
+{
+    if (!print.is_object() || !print.contains("plate_idx")) return -1;
+    const int n = int_of(print["plate_idx"], -1);
+    return n >= 1 ? n : -1;
+}
+
+int plate_from_gcode_file(const std::string& gcode_file)
+{
+    const std::string n = lower(base_name(gcode_file));
+    if (n.compare(0, 6, "plate_") != 0 || !ends_with_ci(n, ".gcode")) return -1;
+    const size_t end = n.size() - 6;
+    if (!all_digits(n, 6, end) || end - 6 > 6) return -1;
+    const int v = std::atoi(n.substr(6, end - 6).c_str());
+    return v >= 1 ? v : -1;
+}
+
+json skip_command(const std::vector<int>& ids, const std::string& sequence_id)
+{
+    json j;
+    j["print"]["command"]     = "skip_objects";
+    j["print"]["obj_list"]    = ids;
+    j["print"]["sequence_id"] = sequence_id;
+    return j;
+}
+
+json push_to_json(const Push& p)
+{
+    return json{ { "dev_id", p.dev_id },          { "name", p.name },
+                 { "found", p.found },            { "online", p.online },
+                 { "connected", p.connected },    { "supported", p.supported },
+                 { "print_status", p.print_status }, { "subtask_name", p.subtask_name },
+                 { "gcode_file", p.gcode_file },  { "plate", p.plate },
+                 { "skipped", p.skipped } };
+}
+
+Push push_from_json(const json& j)
+{
+    Push p;
+    if (!j.is_object()) return p;
+    p.dev_id       = j.value("dev_id", std::string());
+    p.name         = j.value("name", std::string());
+    p.found        = j.value("found", false);
+    p.online       = j.value("online", false);
+    p.connected    = j.value("connected", false);
+    p.supported    = j.value("supported", false);
+    p.print_status = j.value("print_status", std::string());
+    p.subtask_name = j.value("subtask_name", std::string());
+    p.gcode_file   = j.value("gcode_file", std::string());
+    p.plate        = j.contains("plate") ? int_of(j["plate"], -1) : -1;
+    if (j.contains("skipped") && j["skipped"].is_array())
+        for (const json& v : j["skipped"]) {
+            const int id = int_of(v, -1);
+            if (id >= 0) p.skipped.push_back(id);
+        }
+    return p;
+}
+
+bool is_printing(const Push& p) { return p.print_status == "RUNNING" || p.print_status == "PAUSE"; }
+
+// ---- the archived job ----
+
+std::vector<SlicePlate> parse_slice_info(const std::string& xml)
+{
+    SliceParse p;
+    XML_Parser parser = XML_ParserCreate(nullptr);
+    if (!parser) return {};
+    XML_SetUserData(parser, &p);
+    XML_SetElementHandler(parser, slice_start, slice_end);
+    const bool ok = XML_Parse(parser, xml.data(), (int) xml.size(), 1) == XML_STATUS_OK;
+    XML_ParserFree(parser);
+    if (!ok) return {};
+    return p.plates;
+}
+
+Bed bed_from_project_settings(const std::string& json_text)
+{
+    const json j = json::parse(json_text, nullptr, false);
+    if (!j.is_object() || !j.contains("printable_area") || !j["printable_area"].is_array()) return Bed();
+    std::vector<Point> shape;
+    for (const json& v : j["printable_area"]) {
+        if (!v.is_string()) return Bed();
+        const std::string s = v.get<std::string>();
+        const size_t      x = s.find('x');
+        if (x == std::string::npos) return Bed();
+        char*        end = nullptr;
+        const double a   = std::strtod(s.substr(0, x).c_str(), &end);
+        const double b   = std::strtod(s.substr(x + 1).c_str(), &end);
+        if (!std::isfinite(a) || !std::isfinite(b)) return Bed();
+        shape.push_back({ a, b });
+    }
+    return bed_from_shape(shape);
+}
+
+// The G-code is read line by line: positions follow G0-G3 (G90 / G91 for X and Y, M82 / M83 and G92
+// for E), and a move that extrudes inside an object's labels adds its ends - and, for an arc, points
+// along it - to that object's points, kept small by folding them into their hull as they grow.
+struct Footprints::Impl
+{
+    std::string line;
+    bool        abs_xy { true }, abs_e { false };
+    double      x { 0 }, y { 0 }, e { 0 };
+    int         current { -1 };
+    std::map<int, Slic3r::Points> pts;
+    std::map<int, std::vector<Point>> done;
+    bool finished { false };
+
+    void add(double px, double py)
+    {
+        Slic3r::Points& v = pts[current];
+        v.emplace_back(Slic3r::Point::new_scale(px, py));
+        if (v.size() > 4096) {
+            const Slic3r::Polygon hull = Slic3r::Geometry::convex_hull(v);
+            v                          = hull.points;
+        }
+    }
+
+    static bool starts(const std::string& s, const char* head) { return s.compare(0, std::strlen(head), head) == 0; }
+
+    void label(const std::string& l)
+    {
+        static const char* start = "; start printing object, unique label id:";
+        static const char* stop  = "; stop printing object, unique label id:";
+        if (starts(l, start)) {
+            current = std::atoi(l.c_str() + std::strlen(start));
+            if (current < 0) current = -1;
+        } else if (starts(l, stop)) {
+            current = -1;
+        }
+    }
+
+    void move(const std::string& l, int g)
+    {
+        double nx = x, ny = y, de = 0, i = 0, j = 0;
+        bool   has_e = false, has_ij = false;
+        size_t k     = 0;
+        while (k < l.size()) {
+            const char c = l[k];
+            if (c == ';') break;
+            if ((c == 'X' || c == 'Y' || c == 'E' || c == 'I' || c == 'J') && k + 1 < l.size()) {
+                char*        end = nullptr;
+                const double v   = std::strtod(l.c_str() + k + 1, &end);
+                if (end != l.c_str() + k + 1 && std::isfinite(v)) {
+                    if (c == 'X') nx = abs_xy ? v : x + v;
+                    else if (c == 'Y') ny = abs_xy ? v : y + v;
+                    else if (c == 'E') { has_e = true; de = abs_e ? v - e : v; if (abs_e) e = v; }
+                    else if (c == 'I') { i = v; has_ij = true; }
+                    else { j = v; has_ij = true; }
+                    k = end - l.c_str();
+                    continue;
+                }
+            }
+            ++k;
+        }
+        if (current >= 0 && has_e && de > 0 && (nx != x || ny != y || ((g == 2 || g == 3) && has_ij))) {
+            add(x, y);
+            if ((g == 2 || g == 3) && has_ij) {
+                // Points along the arc, around the centre (x + I, y + J): clockwise for G2.
+                const double cx = x + i, cy = y + j, r = std::hypot(i, j);
+                double a0 = std::atan2(y - cy, x - cx), a1 = std::atan2(ny - cy, nx - cx);
+                const double two_pi = 2.0 * PI;
+                double sweep = g == 3 ? a1 - a0 : a0 - a1;
+                while (sweep <= 0) sweep += two_pi;
+                const int steps = std::max(2, std::min(64, int(sweep / (PI / 16.0)) + 1));
+                for (int s = 1; s < steps; ++s) {
+                    const double a = g == 3 ? a0 + sweep * s / steps : a0 - sweep * s / steps;
+                    add(cx + r * std::cos(a), cy + r * std::sin(a));
+                }
+            }
+            add(nx, ny);
+        }
+        x = nx;
+        y = ny;
+    }
+
+    void process(const std::string& raw)
+    {
+        size_t a = raw.find_first_not_of(" \t\r");
+        if (a == std::string::npos) return;
+        std::string l = raw.substr(a);
+        while (!l.empty() && (l.back() == '\r' || l.back() == ' ' || l.back() == '\t')) l.pop_back();
+        if (l[0] == ';') { label(l); return; }
+        for (char& c : l) c = ascii_upper(c);
+        auto is_cmd = [&l](const char* cmd) {
+            const size_t n = std::strlen(cmd);
+            return l.compare(0, n, cmd) == 0 && (l.size() == n || l[n] == ' ' || l[n] == '\t' || l[n] == ';');
+        };
+        if (is_cmd("G0") || is_cmd("G1") || is_cmd("G00") || is_cmd("G01")) move(l, 1);
+        else if (is_cmd("G2") || is_cmd("G02")) move(l, 2);
+        else if (is_cmd("G3") || is_cmd("G03")) move(l, 3);
+        else if (is_cmd("G90")) abs_xy = true;
+        else if (is_cmd("G91")) abs_xy = false;
+        else if (is_cmd("M82")) abs_e = true;
+        else if (is_cmd("M83")) abs_e = false;
+        else if (is_cmd("G92")) {
+            // Setting a position: only the axes named.
+            for (size_t k = 3; k < l.size() && l[k] != ';'; ++k) {
+                const char c = l[k];
+                if (c != 'X' && c != 'Y' && c != 'E') continue;
+                char*        end = nullptr;
+                const double v   = std::strtod(l.c_str() + k + 1, &end);
+                if (end == l.c_str() + k + 1) continue;
+                if (c == 'X') x = v; else if (c == 'Y') y = v; else e = v;
+            }
+        }
+    }
+};
+
+Footprints::Footprints() : m(new Impl) {}
+Footprints::~Footprints() { delete m; }
+
+void Footprints::feed(const char* data, size_t size)
+{
+    for (size_t i = 0; i < size; ++i) {
+        const char c = data[i];
+        if (c == '\n') {
+            m->process(m->line);
+            m->line.clear();
+        } else if (m->line.size() < 4096) {
+            m->line += c;
+        }
+    }
+}
+
+void Footprints::finish()
+{
+    if (m->finished) return;
+    if (!m->line.empty()) m->process(m->line);
+    m->line.clear();
+    for (auto& kv : m->pts) {
+        if (kv.second.empty()) continue;
+        const Slic3r::Polygon hull = Slic3r::Geometry::convex_hull(kv.second);
+        std::vector<Point>    out;
+        for (const Slic3r::Point& p : hull.points) out.push_back({ round2(unscale<double>(p.x())), round2(unscale<double>(p.y())) });
+        m->done[kv.first] = std::move(out);
+    }
+    m->pts.clear();
+    m->finished = true;
+}
+
+std::map<int, std::vector<Point>> Footprints::hulls() const { return m->done; }
+
+std::map<int, std::vector<Point>> footprints_of_gcode(const std::string& gcode)
+{
+    Footprints f;
+    f.feed(gcode.data(), gcode.size());
+    f.finish();
+    return f.hulls();
+}
+
+Job load_job(const std::string& path, int plate, bool footprints)
+{
+    Job            job;
+    mz_zip_archive zip;
+    mz_zip_zero_struct(&zip);
+    if (!open_zip_reader(&zip, path)) { job.error = Msg::JOB_UNREADABLE; return job; }
+    try {
+        std::string xml;
+        if (!read_entry(zip, "Metadata/slice_info.config", xml, 16u << 20)) throw std::runtime_error("no slice_info");
+        const std::vector<SlicePlate> plates = parse_slice_info(xml);
+        const SlicePlate*             found  = nullptr;
+        for (const SlicePlate& p : plates)
+            if (plate >= 1 && p.index == plate) found = &p;
+        if (!found && plates.size() == 1 && (plate < 1 || plates.front().index < 1)) found = &plates.front();
+        if (!found) throw std::runtime_error("no such plate");
+        job.plate         = found->index >= 1 ? found->index : plate;
+        job.label_objects = found->label_objects;
+        job.objects       = found->objects;
+        std::string settings;
+        if (read_entry(zip, "Metadata/project_settings.config", settings, 16u << 20)) job.bed = bed_from_project_settings(settings);
+        if (footprints) {
+            int idx = -1;
+            if (job.plate >= 1) idx = mz_zip_reader_locate_file(&zip, ("Metadata/plate_" + std::to_string(job.plate) + ".gcode").c_str(), nullptr, 0);
+            if (idx < 0) {
+                // The only plate G-code in the file, whatever its number.
+                int count = 0;
+                for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&zip); ++i) {
+                    mz_zip_archive_file_stat st;
+                    if (!mz_zip_reader_file_stat(&zip, i, &st)) continue;
+                    if (plate_from_gcode_file(st.m_filename) >= 1 && std::strncmp(st.m_filename, "Metadata/", 9) == 0) { idx = (int) i; ++count; }
+                }
+                if (count != 1) idx = -1;
+            }
+            if (idx >= 0) {
+                Footprints f;
+                if (mz_zip_reader_extract_to_callback(&zip, (mz_uint) idx, feed_footprints, &f, 0)) {
+                    f.finish();
+                    job.footprints     = f.hulls();
+                    job.has_footprints = true;
+                }
+            }
+        }
+    } catch (...) {
+        job       = Job();
+        job.error = Msg::JOB_UNREADABLE;
+    }
+    close_zip_reader(&zip);
+    return job;
+}
+
+// ---- matching ----
+
+namespace bdetail {
+
+// The 1-based plate of a send: the sidecar's plate is 0-based, a reprint entry's the file's own.
+int sent_plate(const json& j, bool reprint)
+{
+    if (!j.is_object() || !j.contains("plate")) return -1;
+    const int v = int_of(j["plate"], -1);
+    if (reprint) return v >= 1 ? v : -1;
+    return v >= 0 ? v + 1 : -1;
+}
+
+// When this record went to `dev_id` last, and with which plate; false when it never did.
+bool sent_to(const ArchiveEntry& r, const std::string& dev_id, long long& when, int& plate)
+{
+    bool hit = false;
+    when     = 0;
+    plate    = -1;
+    const json& j = r.json;
+    if (j.contains("printer") && j["printer"].is_object() && j["printer"].value("id", std::string()) == dev_id) {
+        hit   = true;
+        when  = r.time;
+        plate = sent_plate(j, false);
+    }
+    if (j.contains("reprints") && j["reprints"].is_array())
+        for (const json& e : j["reprints"]) {
+            if (!e.is_object() || !e.contains("printer") || !e["printer"].is_object()) continue;
+            if (e["printer"].value("id", std::string()) != dev_id) continue;
+            long long t = 0;
+            if (e.contains("time") && e["time"].is_number()) t = e["time"].get<long long>();
+            if (!hit || t >= when) {
+                hit   = true;
+                when  = t;
+                plate = sent_plate(e, true);
+                if (plate < 0) plate = sent_plate(j, false); // the same file, the same plate
+            }
+        }
+    return hit;
+}
+
+} // namespace bdetail
+
+int record_plate(const Push& push, const ArchiveEntry& record)
+{
+    long long when  = 0;
+    int       plate = -1;
+    return sent_to(record, push.dev_id, when, plate) ? plate : -1;
+}
+
+int match_record(const Push& push, const std::vector<ArchiveEntry>& records)
+{
+    if (push.dev_id.empty()) return -1;
+    // The job's names. A gcode_file that only names the plate's G-code ("/data/Metadata/plate_1.gcode")
+    // says nothing about which file it came from.
+    std::vector<std::string> keys;
+    for (const std::string& n : { push.subtask_name, push.gcode_file }) {
+        if (plate_from_gcode_file(n) >= 1) continue;
+        const std::string k = name_key(n);
+        if (!k.empty() && std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
+    }
+    if (keys.empty()) return -1;
+    int       best      = -1;
+    long long best_time = 0;
+    for (size_t i = 0; i < records.size(); ++i) {
+        const ArchiveEntry& r = records[i];
+        if (!r.file_present || r.path.empty()) continue;
+        long long when  = 0;
+        int       plate = -1;
+        if (!sent_to(r, push.dev_id, when, plate)) continue;
+        if (push.plate >= 1 && plate >= 1 && push.plate != plate) continue;
+        std::vector<std::string> names = { r.json.value("sent_name", std::string()), r.json.value("file", std::string()) };
+        bool named = false;
+        for (const std::string& n : names) {
+            const std::string k = name_key(n);
+            if (!k.empty() && std::find(keys.begin(), keys.end(), k) != keys.end()) { named = true; break; }
+        }
+        if (!named) continue;
+        if (best < 0 || when > best_time) { best = (int) i; best_time = when; }
+    }
+    return best;
+}
+
+std::vector<std::string> copy_names(const std::vector<std::string>& names)
+{
+    std::vector<std::string> out(names.size());
+    std::map<std::string, int> seen;
+    for (size_t i = 0; i < names.size(); ++i) {
+        std::string n = names[i];
+        const size_t a = n.find_first_not_of(" \t");
+        n = a == std::string::npos ? std::string() : n.substr(a, n.find_last_not_of(" \t") - a + 1);
+        const int k = ++seen[n];
+        out[i]      = k == 1 ? n : n + " (" + std::to_string(k) + ")";
+    }
+    return out;
+}
+
+// ---- answers ----
+
+State state_of(const Job& job, const Push& push)
+{
+    State s;
+    s.supported = true;
+    for (const SliceObject& o : job.objects) {
+        Object obj;
+        obj.id   = std::to_string(o.identify_id);
+        auto fit = job.footprints.find(o.identify_id);
+        if (fit != job.footprints.end() && !fit->second.empty()) {
+            obj.polygon = fit->second;
+            Point lo = obj.polygon.front(), hi = obj.polygon.front();
+            for (const Point& p : obj.polygon) {
+                lo.x = std::min(lo.x, p.x);
+                lo.y = std::min(lo.y, p.y);
+                hi.x = std::max(hi.x, p.x);
+                hi.y = std::max(hi.y, p.y);
+            }
+            obj.has_center = true;
+            obj.center     = { round2((lo.x + hi.x) / 2), round2((lo.y + hi.y) / 2) };
+        }
+        s.objects.push_back(std::move(obj));
+        const bool pushed = std::find(push.skipped.begin(), push.skipped.end(), o.identify_id) != push.skipped.end();
+        if (o.skipped || pushed) s.excluded.push_back(std::to_string(o.identify_id));
+    }
+    return s;
+}
+
+Refusal refusal(const Push& push, const Job* job, bool archive_on)
+{
+    if (!push.online) return refuse(409, "offline", SkipObjects::Msg::OFFLINE);
+    if (!is_printing(push)) return refuse(409, "not_printing", SkipObjects::Msg::NOT_PRINTING);
+    if (!push.supported) return refuse(501, "unsupported", Msg::UNSUPPORTED);
+    if (!job) return refuse(409, "not_from_edgeslicer", archive_on ? Msg::NOT_FROM_EDGESLICER : Msg::ARCHIVE_OFF);
+    if (!job->error.empty()) return refuse(502, "printer_error", job->error);
+    if (!job->label_objects || job->objects.empty()) return refuse(409, "labels_off", SkipObjects::Msg::LABELS_OFF);
+    if (job->objects.size() > MAX_OBJECTS) return refuse(501, "unsupported", Msg::TOO_MANY);
+    return Refusal();
+}
+
+json row_json(const Push& push, const Job* job, bool archive_on)
+{
+    const Refusal r = refusal(push, job, archive_on);
+    if (r.refused()) {
+        // A file that cannot be read is, for the button, a print it cannot skip objects in.
+        if (r.code == "printer_error") return unavailable_json("not_from_edgeslicer", r.message);
+        return unavailable_json(r.code, r.message);
+    }
+    const State s = state_of(*job, push);
+    return available_json((int) s.objects.size(), s.skipped_count());
+}
+
+ObjectsAnswer objects_answer(const json& printer, const Push& push, const Job* job, bool archive_on)
+{
+    ObjectsAnswer a;
+    const Refusal r = refusal(push, job, archive_on);
+    const bool    printing = is_printing(push);
+    if (r.refused() && !(r.code == "not_printing")) {
+        a.status = r.status;
+        a.body   = error_json(r);
+        return a;
+    }
+    json j;
+    j["printer"]  = printer;
+    j["source"]   = "bambu";
+    j["printing"] = printing;
+    j["bed"]      = bed_json(job ? job->bed : Bed());
+    j["can_skip"] = printing;
+    if (!printing) {
+        j["reason"]  = "not_printing";
+        j["message"] = SkipObjects::Msg::NOT_PRINTING;
+    }
+    j["objects"] = json::array();
+    if (job && job->error.empty() && job->label_objects) {
+        const State              s = state_of(*job, push);
+        std::vector<std::string> raw;
+        for (const SliceObject& o : job->objects) raw.push_back(o.name.empty() ? std::to_string(o.identify_id) : o.name);
+        const std::vector<std::string> names = copy_names(raw);
+        for (size_t i = 0; i < s.objects.size(); ++i) {
+            const Object& o    = s.objects[i];
+            json          poly = json::array();
+            for (const Point& p : o.polygon) poly.push_back(point_json(p));
+            j["objects"].push_back(json{ { "id", o.id },
+                                         { "name", names[i] },
+                                         { "center", o.has_center ? point_json(o.center) : json(nullptr) },
+                                         { "polygon", poly },
+                                         { "skipped", s.is_excluded(o.id) },
+                                         // A Bambu printer does not say which object it is printing.
+                                         { "current", false } });
+        }
+    }
+    a.body = j;
+    return a;
+}
+
+Refusal check_against(const std::vector<std::string>& ids, const Push& push, const Job* job, std::vector<int>& out, bool archive_on)
+{
+    out.clear();
+    Refusal r = refusal(push, job, archive_on);
+    if (r.refused()) return r;
+    std::vector<std::string> named;
+    r = SkipObjects::check_against(ids, "printing", state_of(*job, push), named);
+    if (r.refused()) return r;
+    for (const std::string& id : named) out.push_back(std::atoi(id.c_str()));
+    return Refusal();
+}
+
+} // namespace Bambu
 
 }}} // namespace Slic3r::GUI::SkipObjects

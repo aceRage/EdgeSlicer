@@ -9,10 +9,14 @@
 #include "slic3r/GUI/RemoteHub.hpp"
 #include "slic3r/GUI/SkipObjects.hpp"
 
+#include "libslic3r/miniz_extension.hpp"
+
+#include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -567,4 +571,532 @@ TEST_CASE("Skip objects: the hub proxies GET /objects next to /control and /time
     // The neighbours are unchanged.
     CHECK(instance_api_allowed("POST", "/api/printers/sm%3Au1-a1b2/control"));
     CHECK(instance_api_allowed("GET", "/api/printers/host/timelapses"));
+}
+
+// ==== P1: Bambu printers, for jobs EdgeSlicer sent ===================================================
+//
+// The job comes from the .gcode.3mf the G-code archive kept; the fixture is made here, with the parts a
+// sliced plate's file has (slice_info.config, project_settings.config and the plate's G-code, labelled
+// the way GCode.cpp labels a Bambu printer's objects), and no meshes, as a print job's file has none.
+
+namespace {
+
+namespace SB = Slic3r::GUI::SkipObjects::Bambu;
+namespace bfs = boost::filesystem;
+
+const char* SLICE_INFO = R"(<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <header>
+    <header_item key="X-BBL-Client-Type" value="slicer"/>
+  </header>
+  <plate>
+    <metadata key="index" value="1"/>
+    <metadata key="printer_model_id" value="BL-P001"/>
+    <metadata key="label_object_enabled" value="true"/>
+    <object identify_id="75" name="Cube" skipped="false" />
+    <object identify_id="76" name="Cube" skipped="false" />
+    <object identify_id="120" name="Benchy &amp; Co" skipped="false" />
+    <filament id="1" tray_info_idx="GFA00" type="PLA" color="#FFFFFF" used_m="1.00" used_g="3.00"/>
+  </plate>
+</config>
+)";
+
+const char* PROJECT_SETTINGS = R"({"name": "project_settings", "printer_model": "Bambu Lab X1 Carbon",
+  "printable_area": ["0x0", "256x0", "256x256", "0x256"]})";
+
+// Cube 75 is a 20 mm square at (90..110, 90..110), cube 76 the same at x 130..150 (its last side after
+// a retract), the Benchy 120 a clockwise half circle round (120, 160), r 10, through (110, 160), then a
+// line to (140, 160). The extrusions outside the labels (a purge line, a prime tower) are no object's.
+const char* GCODE = R"(; HEADER_BLOCK_START
+; HEADER_BLOCK_END
+G90
+M83
+G1 X10 Y10 F3000
+G1 X200 Y10 E5 ; purge line
+; start printing object, unique label id: 75
+M624 AQAAAAAAAAA=
+G1 X90 Y90 F3000
+G1 X110 Y90 E1
+G1 X110 Y110 E1
+G1 X90 Y110 E1
+G1 X90 Y90 E1
+G1 X100 Y100
+; stop printing object, unique label id: 75
+M625
+; start printing object, unique label id: 76
+M624 AgAAAAAAAAA=
+G1 X130 Y90
+G1 X150 Y90 E1
+G1 X150 Y110 E1
+G1 X130 Y110 E1.0
+G1 E-.8
+G1 X130 Y90 E1
+; stop printing object, unique label id: 76
+M625
+G1 X230 Y230
+G1 X240 Y230 E2 ; prime tower
+; start printing object, unique label id: 120
+G1 X120 Y150
+G2 X120 Y170 I0 J10 E2
+G1 X140 Y160 E1
+; stop printing object, unique label id: 120
+)";
+
+// A made-up sliced job in a fresh folder; removed when the test ends.
+struct JobFile
+{
+    bfs::path dir, path;
+    explicit JobFile(const std::string& slice_info = SLICE_INFO, const std::string& gcode = GCODE, int plate = 1)
+    {
+        dir  = bfs::temp_directory_path() / bfs::unique_path("skipobj-bambu-%%%%-%%%%");
+        bfs::create_directories(dir);
+        path = dir / "Benchy job.gcode.3mf";
+        mz_zip_archive zip;
+        mz_zip_zero_struct(&zip);
+        REQUIRE(Slic3r::open_zip_writer(&zip, path.string()));
+        auto add = [&zip](const std::string& name, const std::string& text) {
+            REQUIRE(mz_zip_writer_add_mem(&zip, name.c_str(), text.data(), text.size(), MZ_DEFAULT_COMPRESSION));
+        };
+        add("3D/3dmodel.model", "<?xml version=\"1.0\"?><model unit=\"millimeter\"><resources/><build/></model>");
+        add("Metadata/slice_info.config", slice_info);
+        add("Metadata/project_settings.config", PROJECT_SETTINGS);
+        add("Metadata/plate_" + std::to_string(plate) + ".gcode", gcode);
+        REQUIRE(mz_zip_writer_finalize_archive(&zip));
+        REQUIRE(Slic3r::close_zip_writer(&zip));
+    }
+    ~JobFile()
+    {
+        boost::system::error_code ec;
+        bfs::remove(path, ec);
+        bfs::remove(dir, ec);
+    }
+};
+
+// An X1 Carbon printing the job: online, Part Skip in its "fun", object 76 already skipped.
+SB::Push printing_x1(std::vector<int> skipped = { 76 })
+{
+    SB::Push p;
+    p.dev_id       = "00M00A000000000";
+    p.name         = "X1C";
+    p.found        = true;
+    p.online       = true;
+    p.connected    = true;
+    p.supported    = true;
+    p.print_status = "RUNNING";
+    p.subtask_name = "Benchy job";
+    p.gcode_file   = "Benchy job.gcode.3mf";
+    p.plate        = 1;
+    p.skipped      = std::move(skipped);
+    return p;
+}
+
+SB::ArchiveEntry record(const std::string& id, const std::string& printer, const std::string& sent_name, int plate0, long long time,
+                        bool present = true)
+{
+    SB::ArchiveEntry e;
+    e.id           = id;
+    e.path         = "/archive/" + id + ".gcode.3mf";
+    e.file_present = present;
+    e.time         = time;
+    e.json         = json{ { "printer", { { "id", printer }, { "kind", "bambu" } } }, { "sent_name", sent_name }, { "plate", plate0 } };
+    return e;
+}
+
+bool near(const SO::Point& p, double x, double y) { return std::abs(p.x - x) < 0.02 && std::abs(p.y - y) < 0.02; }
+
+void bounds(const std::vector<SO::Point>& poly, double& x0, double& y0, double& x1, double& y1)
+{
+    x0 = y0 = 1e9;
+    x1 = y1 = -1e9;
+    for (const SO::Point& p : poly) {
+        x0 = std::min(x0, p.x); y0 = std::min(y0, p.y);
+        x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Skip objects, Bambu: the command is Bambu Studio's skip_objects", "[SkipObjects]")
+{
+    CHECK(SB::skip_command({ 75, 120 }, "12").dump() == R"({"print":{"command":"skip_objects","obj_list":[75,120],"sequence_id":"12"}})");
+    CHECK(SB::skip_command({ 7 }, "0").dump() == R"({"print":{"command":"skip_objects","obj_list":[7],"sequence_id":"0"}})");
+    // The ids are JSON integers, never strings.
+    CHECK(SB::skip_command({ 16777215 }, "1")["print"]["obj_list"][0].is_number_integer());
+}
+
+TEST_CASE("Skip objects, Bambu: the push fields", "[SkipObjects]")
+{
+    SECTION("fun bit 49 is Part Skip")
+    {
+        CHECK(SB::partskip_flag("2000000000000"));        // 1 << 49
+        CHECK(SB::partskip_flag("3EFFFFFFFFFFF"));
+        CHECK_FALSE(SB::partskip_flag("1FFFFFFFFFFFF"));  // every bit below it
+        CHECK_FALSE(SB::partskip_flag("0"));
+        CHECK_FALSE(SB::partskip_flag(""));
+        CHECK_FALSE(SB::partskip_flag("zz00000000000"));
+        CHECK_FALSE(SB::partskip_flag("12000000000000000")); // longer than the 64 bits "fun" carries
+        CHECK(SB::partskip_flag("2000000000000") == SB::partskip_flag("2000000000000"));
+        CHECK(SB::partskip_flag("6000000000000"));
+        CHECK(SB::partskip_flag("2000000000000") == bool((0x2000000000000ULL >> SB::FUN_BIT_PARTSKIP) & 1));
+    }
+    SECTION("s_obj: the skipped identify_ids")
+    {
+        std::vector<int> ids = { 1 };
+        CHECK_FALSE(SB::parse_s_obj(json::parse(R"({"gcode_state": "RUNNING"})"), ids));
+        CHECK(ids == std::vector<int>{ 1 }); // a push without s_obj leaves the last one standing
+        REQUIRE(SB::parse_s_obj(json::parse(R"({"s_obj": [75, "120", 75, -3, "x", 1.0]})"), ids));
+        CHECK(ids == std::vector<int>{ 75, 120, 1 });
+        REQUIRE(SB::parse_s_obj(json::parse(R"({"s_obj": []})"), ids));
+        CHECK(ids.empty());
+        CHECK_FALSE(SB::parse_s_obj(json::parse(R"({"s_obj": null})"), ids));
+    }
+    SECTION("the plate")
+    {
+        CHECK(SB::plate_from_push(json::parse(R"({"plate_idx": 2})")) == 2);
+        CHECK(SB::plate_from_push(json::parse(R"({"plate_idx": "3"})")) == 3);
+        CHECK(SB::plate_from_push(json::parse(R"({"plate_idx": 0})")) == -1);
+        CHECK(SB::plate_from_push(json::parse(R"({"plate_idx": "x"})")) == -1);
+        CHECK(SB::plate_from_push(json::parse(R"({})")) == -1);
+        CHECK(SB::plate_from_gcode_file("/data/Metadata/plate_4.gcode") == 4);
+        CHECK(SB::plate_from_gcode_file("Metadata/PLATE_12.GCODE") == 12);
+        CHECK(SB::plate_from_gcode_file("Benchy job.gcode.3mf") == -1);
+        CHECK(SB::plate_from_gcode_file("plate_.gcode") == -1);
+    }
+    SECTION("the snapshot round-trips through the row")
+    {
+        const SB::Push p = printing_x1({ 76, 75 });
+        const SB::Push q = SB::push_from_json(SB::push_to_json(p));
+        CHECK(q.dev_id == p.dev_id);
+        CHECK(q.online);
+        CHECK(q.supported);
+        CHECK(q.print_status == "RUNNING");
+        CHECK(q.subtask_name == p.subtask_name);
+        CHECK(q.gcode_file == p.gcode_file);
+        CHECK(q.plate == 1);
+        CHECK(q.skipped == std::vector<int>{ 76, 75 });
+        CHECK(SB::is_printing(q));
+        SB::Push paused = q;
+        paused.print_status = "PAUSE";
+        CHECK(SB::is_printing(paused));
+        for (const char* st : { "FINISH", "FAILED", "IDLE", "PREPARE", "SLICING", "" }) {
+            paused.print_status = st;
+            CHECK_FALSE(SB::is_printing(paused));
+        }
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: slice_info, the bed and the G-code footprints", "[SkipObjects]")
+{
+    SECTION("slice_info: the plate's identify_ids, names and labels")
+    {
+        const std::vector<SB::SlicePlate> plates = SB::parse_slice_info(SLICE_INFO);
+        REQUIRE(plates.size() == 1);
+        CHECK(plates[0].index == 1);
+        CHECK(plates[0].label_objects);
+        REQUIRE(plates[0].objects.size() == 3);
+        CHECK(plates[0].objects[0].identify_id == 75);
+        CHECK(plates[0].objects[0].name == "Cube");
+        CHECK(plates[0].objects[2].identify_id == 120);
+        CHECK(plates[0].objects[2].name == "Benchy & Co");
+        CHECK_FALSE(plates[0].objects[2].skipped);
+        CHECK(SB::parse_slice_info("<config><plate>").empty());
+        const auto off = SB::parse_slice_info(R"(<config><plate><metadata key="index" value="2"/><metadata key="label_object_enabled" value="false"/>
+            <object identify_id="9" name="A" skipped="true"/><object identify_id="x" name="B"/></plate></config>)");
+        REQUIRE(off.size() == 1);
+        CHECK(off[0].index == 2);
+        CHECK_FALSE(off[0].label_objects);
+        REQUIRE(off[0].objects.size() == 1);
+        CHECK(off[0].objects[0].skipped);
+    }
+    SECTION("the bed: the printer preset's printable_area")
+    {
+        const SO::Bed b = SB::bed_from_project_settings(PROJECT_SETTINGS);
+        REQUIRE(b.known);
+        CHECK(near(b.min, 0, 0));
+        CHECK(near(b.max, 256, 256));
+        CHECK_FALSE(SB::bed_from_project_settings("{}").known);
+        CHECK_FALSE(SB::bed_from_project_settings("not json").known);
+        CHECK(SB::bed_from_project_settings(R"({"printable_area": ["0x0", "350x0", "350x320", "0x320"]})").max.y == 320.0);
+    }
+    SECTION("footprints: the hull of each object's extrusions, nothing outside the labels")
+    {
+        const auto f = SB::footprints_of_gcode(GCODE);
+        REQUIRE(f.size() == 3);
+        double x0, y0, x1, y1;
+        bounds(f.at(75), x0, y0, x1, y1);
+        CHECK((x0 == 90 && y0 == 90 && x1 == 110 && y1 == 110));
+        CHECK(f.at(75).size() == 4);
+        bounds(f.at(76), x0, y0, x1, y1);
+        CHECK((x0 == 130 && y0 == 90 && x1 == 150 && y1 == 110));
+        bounds(f.at(120), x0, y0, x1, y1);
+        CHECK(std::abs(x0 - 110) < 0.1); // the arc's far side, as its points reach it
+        CHECK((y0 == 150 && x1 == 140 && y1 == 170));
+    }
+    SECTION("footprints: relative moves, absolute E, G92, chunks split anywhere")
+    {
+        const std::string g = "G91\nM82\n; start printing object, unique label id: 5\nG1 X10 Y10 E1\nG1 X10 E2\nG1 Y10 E1.5\n"
+                              "G92 E0\nG1 X-20 E1\n; stop printing object, unique label id: 5\nG1 X100 Y100 E9\n";
+        SB::Footprints f;
+        for (size_t i = 0; i < g.size(); i += 3) f.feed(g.data() + i, std::min<size_t>(3, g.size() - i));
+        f.finish();
+        const auto h = f.hulls();
+        REQUIRE(h.size() == 1);
+        double x0, y0, x1, y1;
+        bounds(h.at(5), x0, y0, x1, y1);
+        // (0,0)->(10,10)->(20,10) extrude; E 1.5 after 2 is a retract, a move to (20,20); after
+        // G92 E0, E1 extrudes (20,20)->(0,20). The last move is outside the labels.
+        CHECK((x0 == 0 && y0 == 0 && x1 == 20 && y1 == 20));
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: the archived job", "[SkipObjects]")
+{
+    JobFile f;
+    SECTION("names, identify_ids, the bed and the outlines")
+    {
+        const SB::Job job = SB::load_job(f.path.string(), 1, true);
+        REQUIRE(job.error.empty());
+        CHECK(job.plate == 1);
+        CHECK(job.label_objects);
+        REQUIRE(job.objects.size() == 3);
+        CHECK(job.bed.known);
+        REQUIRE(job.has_footprints);
+        CHECK(job.footprints.size() == 3);
+        // A row needs no outlines: the G-code is left alone.
+        const SB::Job light = SB::load_job(f.path.string(), 1, false);
+        CHECK(light.error.empty());
+        CHECK_FALSE(light.has_footprints);
+        CHECK(light.objects.size() == 3);
+        // Plate unknown: the file's only plate.
+        CHECK(SB::load_job(f.path.string(), -1, false).plate == 1);
+    }
+    SECTION("a plate the file does not hold, or no file")
+    {
+        CHECK(SB::load_job(f.path.string(), 2, false).error == SB::Msg::JOB_UNREADABLE);
+        CHECK(SB::load_job((f.dir / "missing.gcode.3mf").string(), 1, false).error == SB::Msg::JOB_UNREADABLE);
+    }
+    SECTION("/objects for a printing X1 Carbon has the fixture's keys and types")
+    {
+        const SB::Job job = SB::load_job(f.path.string(), 1, true);
+        const json    who = json{ { "id", "00M00A000000000" }, { "name", "X1C" }, { "kind", "bambu" } };
+        const auto    a   = SB::objects_answer(who, printing_x1(), &job);
+        REQUIRE(a.status == 200);
+        CHECK(shape_diff(a.body, fixture("objects_printing.json")) == "");
+        CHECK(a.body["source"] == "bambu");
+        CHECK(a.body["printing"] == true);
+        CHECK(a.body["can_skip"] == true);
+        CHECK(a.body["bed"] == json::parse(R"({"min": [0.0, 0.0], "max": [256.0, 256.0]})"));
+        const json& o = a.body["objects"];
+        REQUIRE(o.size() == 3);
+        CHECK(o[0]["id"] == "75");
+        CHECK(o[0]["name"] == "Cube");
+        CHECK(o[1]["id"] == "76");
+        CHECK(o[1]["name"] == "Cube (2)");
+        CHECK(o[2]["name"] == "Benchy & Co");
+        CHECK(o[0]["skipped"] == false);
+        CHECK(o[1]["skipped"] == true);
+        for (const json& x : o) CHECK(x["current"] == false);
+        CHECK(o[0]["center"] == json::array({ 100.0, 100.0 }));
+        CHECK(o[0]["polygon"].size() == 4);
+        CHECK(o[2]["center"][1] == 160.0);
+    }
+    SECTION("the row")
+    {
+        const SB::Job job = SB::load_job(f.path.string(), 1, false);
+        const json    row = SB::row_json(printing_x1(), &job);
+        CHECK(row == json::parse(R"({"available": true, "total": 3, "skipped": 1})"));
+        CHECK(shape_diff(row, fixture("printers_rows.json")["printing_u1"]["skip_objects"]) == "");
+        // An s_obj id this job does not have counts for nothing.
+        CHECK(SB::row_json(printing_x1({ 76, 999 }), &job)["skipped"] == 1);
+    }
+    SECTION("without footprints the objects still list, with no outline")
+    {
+        const SB::Job job = SB::load_job(f.path.string(), 1, false);
+        const auto    a   = SB::objects_answer(json{ { "id", "x" }, { "name", "x" }, { "kind", "bambu" } }, printing_x1(), &job);
+        REQUIRE(a.status == 200);
+        const json want = fixture("objects_no_outlines.json");
+        json       top  = a.body;
+        top["objects"]  = json::array({ a.body["objects"][0] });
+        json wtop       = want;
+        wtop["objects"] = json::array({ want["objects"][1] }); // the fixture's object with no centre
+        CHECK(shape_diff(top, wtop) == "");
+        CHECK(a.body["objects"][0]["center"].is_null());
+        CHECK(a.body["objects"][0]["polygon"].empty());
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: matching the running job to an archived send", "[SkipObjects]")
+{
+    const SB::Push p = printing_x1();
+    SECTION("by the print's name, newest first")
+    {
+        const std::vector<SB::ArchiveEntry> recs = { record("old", p.dev_id, "Benchy job.gcode.3mf", 0, 100),
+                                                     record("new", p.dev_id, "Benchy job.gcode.3mf", 0, 200),
+                                                     record("other", p.dev_id, "Cube job.gcode.3mf", 0, 300) };
+        REQUIRE(SB::match_record(p, recs) == 1);
+        CHECK(SB::record_plate(p, recs[1]) == 1);
+    }
+    SECTION("subtask_name alone, gcode_file alone, case and extension aside")
+    {
+        SB::Push q = p;
+        q.gcode_file = "";
+        q.subtask_name = "BENCHY JOB";
+        CHECK(SB::match_record(q, { record("a", p.dev_id, "Benchy job.gcode.3mf", 0, 1) }) == 0);
+        q.subtask_name = "";
+        q.gcode_file   = "/sdcard/Benchy job.3mf";
+        CHECK(SB::match_record(q, { record("a", p.dev_id, "Benchy job.gcode.3mf", 0, 1) }) == 0);
+        // A gcode_file naming only the plate's G-code names no job.
+        q.gcode_file = "/data/Metadata/plate_1.gcode";
+        CHECK(SB::match_record(q, { record("a", p.dev_id, "plate_1.gcode.3mf", 0, 1) }) == -1);
+    }
+    SECTION("never another printer's send, a file that is gone, or another plate")
+    {
+        CHECK(SB::match_record(p, { record("a", "01P00A000000000", "Benchy job.gcode.3mf", 0, 1) }) == -1);
+        CHECK(SB::match_record(p, { record("a", p.dev_id, "Benchy job.gcode.3mf", 0, 1, false) }) == -1);
+        CHECK(SB::match_record(p, { record("a", p.dev_id, "Benchy job.gcode.3mf", 1, 1) }) == -1); // plate 2
+        SB::Push unknown_plate = p;
+        unknown_plate.plate = -1;
+        CHECK(SB::match_record(unknown_plate, { record("a", p.dev_id, "Benchy job.gcode.3mf", 1, 1) }) == 0);
+        SB::Push nameless = p;
+        nameless.subtask_name = nameless.gcode_file = "";
+        CHECK(SB::match_record(nameless, { record("a", p.dev_id, "", 0, 1) }) == -1);
+    }
+    SECTION("a reprint from the phone to this printer counts, with its own plate")
+    {
+        SB::ArchiveEntry r = record("a", "01P00A000000000", "Benchy job.gcode.3mf", 0, 1);
+        r.json["reprints"] = json::array({ { { "time", 50 }, { "printer", { { "id", p.dev_id } } }, { "plate", 1 } } });
+        REQUIRE(SB::match_record(p, { r }) == 0);
+        CHECK(SB::record_plate(p, r) == 1);
+        r.json["reprints"][0]["plate"] = 3;
+        CHECK(SB::match_record(p, { r }) == -1);
+    }
+    SECTION("copies are named in the file's order")
+    {
+        CHECK(SB::copy_names({ "Cube", "Benchy", "Cube", " Cube ", "" }) ==
+              std::vector<std::string>{ "Cube", "Benchy", "Cube (2)", "Cube (3)", "" });
+    }
+}
+
+TEST_CASE("Skip objects, Bambu: every refusal", "[SkipObjects]")
+{
+    JobFile       f;
+    const SB::Job job = SB::load_job(f.path.string(), 1, false);
+    REQUIRE(job.error.empty());
+    std::vector<int> out;
+    auto code = [](const SO::Refusal& r) { return r.refused() ? r.code + " " + std::to_string(r.status) : std::string("ok"); };
+    auto row  = [](const SB::Push& p, const SB::Job* j = nullptr, bool archive_on = true) {
+        return SB::row_json(p, j, archive_on);
+    };
+
+    SECTION("offline")
+    {
+        SB::Push p = printing_x1();
+        p.online   = false;
+        CHECK(code(SB::check_against({ "75" }, p, &job, out)) == "offline 409");
+        CHECK(row(p, &job) == SO::unavailable_json("offline", SO::Msg::OFFLINE));
+        CHECK(SB::objects_answer(json::object(), p, &job).status == 409);
+    }
+    SECTION("not_printing: a 409 for the skip, a 200 with can_skip false for /objects")
+    {
+        SB::Push p     = printing_x1();
+        p.print_status = "FINISH";
+        CHECK(code(SB::check_against({ "75" }, p, &job, out)) == "not_printing 409");
+        CHECK(row(p, &job)["reason"] == "not_printing");
+        const auto a = SB::objects_answer(json{ { "id", "x" }, { "name", "x" }, { "kind", "bambu" } }, p, &job);
+        REQUIRE(a.status == 200);
+        CHECK(a.body["can_skip"] == false);
+        CHECK(a.body["reason"] == "not_printing");
+        CHECK(a.body["message"] == SO::Msg::NOT_PRINTING);
+        CHECK(a.body["objects"].size() == 3);
+        CHECK(SB::objects_answer(json::object(), p, nullptr).body["objects"].empty());
+    }
+    SECTION("unsupported: the firmware does not report Part Skip")
+    {
+        SB::Push p  = printing_x1();
+        p.supported = false;
+        const SO::Refusal r = SB::refusal(p, &job);
+        CHECK(code(r) == "unsupported 501");
+        CHECK(r.message == SB::Msg::UNSUPPORTED);
+        CHECK(row(p, &job) == SO::unavailable_json("unsupported", SB::Msg::UNSUPPORTED));
+        CHECK(SB::objects_answer(json::object(), p, &job).status == 501);
+    }
+    SECTION("not_from_edgeslicer: no archived send matched")
+    {
+        const SB::Push    p = printing_x1();
+        const SO::Refusal r = SB::check_against({ "75" }, p, nullptr, out);
+        CHECK(code(r) == "not_from_edgeslicer 409");
+        CHECK(r.message == "Skipping objects on this Bambu printer works for prints sent from EdgeSlicer.");
+        CHECK(row(p) == SO::unavailable_json("not_from_edgeslicer", SB::Msg::NOT_FROM_EDGESLICER));
+        // The same reason when the archive is off, saying so.
+        CHECK(row(p, nullptr, false) == SO::unavailable_json("not_from_edgeslicer", SB::Msg::ARCHIVE_OFF));
+        const auto a = SB::objects_answer(json::object(), p, nullptr);
+        CHECK(a.status == 409);
+        CHECK(shape_diff(a.body, fixture("objects_labels_off.json")) == "");
+        CHECK(a.body == json::parse(R"({"error": "not_from_edgeslicer", "code": 409, "message": "Skipping objects on this Bambu printer works for prints sent from EdgeSlicer."})"));
+    }
+    SECTION("labels_off: the plate was sliced without labels, or has no objects")
+    {
+        JobFile           off(std::string(SLICE_INFO).replace(std::string(SLICE_INFO).find("value=\"true\""), 12, "value=\"false\""));
+        const SB::Job     j = SB::load_job(off.path.string(), 1, false);
+        REQUIRE(j.error.empty());
+        CHECK_FALSE(j.label_objects);
+        CHECK(code(SB::check_against({ "75" }, printing_x1(), &j, out)) == "labels_off 409");
+        CHECK(row(printing_x1(), &j) == SO::unavailable_json("labels_off", SO::Msg::LABELS_OFF));
+        const auto a = SB::objects_answer(json::object(), printing_x1(), &j);
+        CHECK(a.status == 409);
+        CHECK(a.body == fixture("objects_labels_off.json"));
+    }
+    SECTION("unsupported: more than 64 objects on the plate")
+    {
+        SB::Job many = job;
+        many.objects.clear();
+        for (int i = 0; i < 65; ++i) many.objects.push_back({ 1000 + i, "Part", false });
+        const SO::Refusal r = SB::refusal(printing_x1({}), &many);
+        CHECK(code(r) == "unsupported 501");
+        CHECK(r.message == SB::Msg::TOO_MANY);
+        many.objects.pop_back();
+        CHECK_FALSE(SB::refusal(printing_x1({}), &many).refused());
+    }
+    SECTION("a file that cannot be read")
+    {
+        SB::Job bad;
+        bad.error = SB::Msg::JOB_UNREADABLE;
+        CHECK(code(SB::refusal(printing_x1(), &bad)) == "printer_error 502");
+        CHECK(row(printing_x1(), &bad) == SO::unavailable_json("not_from_edgeslicer", SB::Msg::JOB_UNREADABLE));
+    }
+    SECTION("unknown_object, already_skipped, would_skip_all")
+    {
+        const SB::Push p = printing_x1(); // 76 is skipped
+        CHECK(code(SB::check_against({ "77" }, p, &job, out)) == "unknown_object 409");
+        CHECK(code(SB::check_against({ "Cube" }, p, &job, out)) == "unknown_object 409");
+        const SO::Refusal again = SB::check_against({ "75", "76" }, p, &job, out);
+        CHECK(code(again) == "already_skipped 409");
+        CHECK(again.message == "Object 76 is already skipped.");
+        const SO::Refusal all = SB::check_against({ "75", "120" }, p, &job, out);
+        CHECK(code(all) == "would_skip_all 400");
+        CHECK(all.message == SO::Msg::WOULD_SKIP_ALL);
+        CHECK(out.empty());
+        // The file's own skipped="true" counts as skipped too.
+        SB::Job marked = job;
+        marked.objects[0].skipped = true;
+        CHECK(code(SB::check_against({ "75" }, printing_x1({}), &marked, out)) == "already_skipped 409");
+    }
+    SECTION("bad_ids and confirm come first, as for Moonraker")
+    {
+        std::vector<std::string> ids;
+        CHECK(code(SO::check_form("", true, ids)) == "bad_ids 400");
+        CHECK(code(SO::check_form("75", false, ids)) == "confirm 400");
+    }
+    SECTION("what goes out: the identify_ids, request order")
+    {
+        REQUIRE_FALSE(SB::check_against({ "120" }, printing_x1(), &job, out).refused());
+        CHECK(out == std::vector<int>{ 120 });
+        REQUIRE_FALSE(SB::check_against({ "120", "75" }, printing_x1({}), &job, out).refused());
+        CHECK(out == std::vector<int>{ 120, 75 });
+        CHECK(SB::skip_command(out, "3")["print"]["obj_list"] == json::array({ 120, 75 }));
+        // Paused counts as printing.
+        SB::Push paused     = printing_x1();
+        paused.print_status = "PAUSE";
+        CHECK_FALSE(SB::check_against({ "120" }, paused, &job, out).refused());
+    }
 }
