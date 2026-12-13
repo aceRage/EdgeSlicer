@@ -295,6 +295,7 @@ struct MixedLayeringSharedPlan
     size_t      shared_groups = 0; // groups of more than one Z
     size_t      shared_layers = 0; // Zs in those groups
     double      widest        = 0.; // the largest span of a group (top member less the anchor)
+    size_t      near_tower    = 0;  // objects within the clearance of the prime tower's footprint (they group with nothing)
     // Tool changes by the rotation model (mixed_layering_shared_tool_changes()), which decides.
     MixedLayeringSharedCount model;
     // The groups of more than one Z, each its member Zs ascending (the first is the anchor).
@@ -305,6 +306,9 @@ struct MixedLayeringSharedPlan
     size_t      without = 0;
     size_t      with    = 0;
     bool        applied = false;
+    // The grouped ordering was discarded after its build had written the nozzle grouping to the Print, so today's
+    // ordering was built again to put the Print back (the last build wins).
+    bool        rebuilt = false;
     bool        saves() const { return requested && refused.empty() && model.saves(); }
 };
 
@@ -312,6 +316,15 @@ class ToolOrdering
 {
 public:
     ToolOrdering() = default;
+
+    // Tests only (S2 review (e)): while one of these lives, a grouped build is discarded as if it saved no tool change,
+    // so a slice takes the path that rebuilds today's ordering.
+    struct SharedPassDiscardForTests
+    {
+        SharedPassDiscardForTests() { s_shared_pass_discard_for_tests = true; }
+        ~SharedPassDiscardForTests() { s_shared_pass_discard_for_tests = false; }
+    };
+    static inline bool s_shared_pass_discard_for_tests = false;
 
     // For the use case when each object is printed separately
     // (print->config().print_sequence == PrintSequence::ByObject is true).
@@ -346,6 +359,10 @@ public:
     // Find LayerTools with the closest print_z.
     const LayerTools&	tools_for_layer(coordf_t print_z) const;
     LayerTools&			tools_for_layer(coordf_t print_z) { return const_cast<LayerTools&>(std::as_const(*this).tools_for_layer(print_z)); }
+    // Shared tool pass (S2): whether the layers are grouped (some layer prints several member Zs), and the Z of the layer
+    // a printed Z prints in: its group's anchor for a member above the anchor, else print_z itself.
+    bool                has_shared_pass_groups() const { return ! m_shared_member_z.empty(); }
+    coordf_t            shared_pass_anchor_z(coordf_t print_z) const;
 
     const LayerTools&   front()       const { return m_layer_tools.front(); }
     const LayerTools&   back()        const { return m_layer_tools.back(); }

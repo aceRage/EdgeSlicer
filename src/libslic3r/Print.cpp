@@ -9453,7 +9453,7 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     // layers merged in.
     auto tower_layers_to_print = [&]() -> std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> {
         if (plate_tower)
-            return GCode::collect_layers_to_print(*this);
+            return GCode::collect_layers_to_print(*this, &data.tool_ordering);
         std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> layers;
         for (const GCode::LayerToPrint &layer : GCode::collect_layers_to_print(*tower_object, true, &data))
             layers.emplace_back(layer.print_z(), std::vector<GCode::LayerToPrint>{ layer });
@@ -9519,7 +9519,9 @@ void Print::_make_wipe_tower(WipeTowerData &data, const PrintInstance *inst, con
     unsigned int loaded_extruder = (unsigned int) -1;
     if (plate_tower) {
         // Let the ToolOrdering class know there will be initial priming extrusions at the start of the print.
-        data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, bUseWipeTower2);
+        // Shared tool pass (S2): with mixed_layering_shared_pass on, the layers are grouped when that saves tool changes;
+        // the tower plans and the G-code export prints the grouped layers.
+        data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, bUseWipeTower2, true);
     } else {
         // A copy's tower plans from the ordering the copy prints with: its block's chained ordering in the by-object
         // plan (the one the export prints it with), or the copy's own ordering when the plate has no plan.
@@ -10540,14 +10542,15 @@ void Print::warn_mixed_layering()
                                                 "(brim %6%), at %7%, %8%") %
                                       estimate.width % estimate.depth % estimate.brim_width % data.width % data.depth % data.brim_width %
                                       m_config.wipe_tower_x.get_at(m_plate_index) % m_config.wipe_tower_y.get_at(m_plate_index);
-    // Shared tool pass S1 (mixed_layering_shared_pass on): the groups planned, for gate logs. Not applied to the G-code.
+    // Shared tool pass (mixed_layering_shared_pass on): the groups planned and whether the G-code prints them (S2), for
+    // gate logs.
     if (const MixedLayeringSharedPlan &plan = data.tool_ordering.shared_pass(); plan.requested)
-        BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights, shared tool pass (planned, not printed): %1% printed layers -> %2% "
-                                                    "groups, %3% of more than one layer (%4% layers, widest %5% mm); tool changes %6% -> %7% "
-                                                    "by the model%8%") %
-                                          plan.layers % plan.groups % plan.shared_groups % plan.shared_layers % plan.widest %
-                                          plan.model.without % plan.model.with %
-                                          (plan.refused.empty() ? std::string() : "; refused: " + plan.refused);
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Mixed layer heights, shared tool pass (%1%): %2% printed layers -> %3% "
+                                                    "groups, %4% of more than one layer (%5% layers, widest %6% mm); tool changes %7% -> %8% "
+                                                    "by the model, %9% -> %10% built%11%") %
+                                          (plan.applied ? "printed" : "not printed") % plan.layers % plan.groups % plan.shared_groups %
+                                          plan.shared_layers % plan.widest % plan.model.without % plan.model.with % plan.without %
+                                          plan.with % (plan.refused.empty() ? std::string() : "; refused: " + plan.refused);
     if (const size_t extra = this->mixed_layering_extra_tool_changes(); extra > 0) {
         size_t       all     = 0;
         unsigned int current = (unsigned int) -1;
