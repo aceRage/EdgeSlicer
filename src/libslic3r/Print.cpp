@@ -10685,12 +10685,12 @@ void Print::warn_mixed_layering()
     bed_area = std::abs(bed_area) * 0.5;
     if (data.flush_into_tower || ! tower_flush_tower_too_large(tower_w * tower_d, bed_area))
         return;
-    const std::string text = (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm) because the objects have different "
+    const std::string large = (boost::format(L("The prime tower covers %1%%% of the bed (%2% x %3% mm) because the objects have different "
                                               "layer heights and do not share their tool changes. Give the objects the same layer "
                                               "height, or use fewer colours per layer.")) %
                               int(std::round(100. * tower_w * tower_d / bed_area)) % int(std::round(tower_w)) % int(std::round(tower_d)))
                                  .str();
-    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, text, PrintStateBase::SlicingMixedLayeringTowerLarge);
+    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, large, PrintStateBase::SlicingMixedLayeringTowerLarge);
 }
 
 bool Print::set_gcode_filament_prices(bool include)
