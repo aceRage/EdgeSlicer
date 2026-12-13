@@ -21,6 +21,9 @@
 #include "CalibUtils.hpp"
 #include "NozzleTempRows.hpp"
 #include "BambuDevicePalette.hpp"
+#include "RemoteControl.hpp"
+#include "SkipObjectsDialog.hpp"
+#include "format.hpp"
 #include <slic3r/GUI/Widgets/ProgressDialog.hpp>
 #include <wx/display.h>
 #include <wx/mstream.h>
@@ -340,6 +343,14 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     m_sizer_progressbar->Add(0, 0, 0, wxEXPAND|wxLEFT, FromDIP(18));
     m_sizer_progressbar->Add(m_button_abort, 0, wxALL, FromDIP(5));
 
+    // Skip objects P3: next to Pause / Stop, shown by StatusPanel::update_skip_objects while a print
+    // runs or is paused (the calibration copy of this panel never shows it).
+    m_button_skip_objects = new Button(m_panel_progress, _L("Skip objects"));
+    m_button_skip_objects->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+    m_button_skip_objects->SetName("skip_objects");
+    m_button_skip_objects->Hide();
+    m_sizer_progressbar->Add(m_button_skip_objects, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(13));
+
     wxBoxSizer *bSizer_buttons = new wxBoxSizer(wxHORIZONTAL);
     wxBoxSizer *bSizer_text = new wxBoxSizer(wxHORIZONTAL);
     wxPanel* penel_bottons = new wxPanel(parent);
@@ -625,6 +636,10 @@ void PrintingTaskPanel::msw_rescale()
     m_gauge_progress->SetHeight(PROGRESSBAR_HEIGHT);
     m_gauge_progress->Rescale();
     m_button_abort->msw_rescale();
+    if (m_button_skip_objects) {
+        m_button_skip_objects->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+        m_button_skip_objects->Rescale();
+    }
     m_bitmap_thumbnail->SetSize(TASK_THUMBNAIL_SIZE);
 }
 
@@ -1864,6 +1879,10 @@ StatusPanel::StatusPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, co
     m_project_task_panel->get_bitmap_thumbnail()->Connect(wxEVT_LEFT_DOWN, wxMouseEventHandler(StatusPanel::refresh_thumbnail_webrequest), NULL, this);
     m_project_task_panel->get_pause_resume_button()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_subtask_pause_resume), NULL, this);
     m_project_task_panel->get_abort_button()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_subtask_abort), NULL, this);
+    m_project_task_panel->get_skip_objects_button()->Bind(wxEVT_BUTTON, &StatusPanel::on_skip_objects, this);
+    // The button's state comes from the phone's row for this printer, read on a worker thread.
+    m_skip_watch = std::make_unique<SkipObjectsWatch>(
+        [this](const std::string& key, const SkipObjects::Desk::ButtonState& state) { apply_skip_objects_state(key, state); });
     m_project_task_panel->get_market_scoring_button()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_market_scoring), NULL, this);
     m_project_task_panel->get_market_retry_buttom()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_market_retry), NULL, this); 
     m_project_task_panel->get_clean_button()->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_print_error_clean), NULL, this);
@@ -2087,6 +2106,50 @@ void StatusPanel::on_subtask_abort(wxCommandEvent &event)
     }
     abort_dlg->update_text(_L("Are you sure you want to cancel this print?"));
     abort_dlg->on_show();
+}
+
+void StatusPanel::on_skip_objects(wxCommandEvent &event)
+{
+    if (!obj) return;
+    const std::string dev_id = obj->dev_id;
+    SkipObjectsDialog dlg(wxGetApp().mainframe, dev_id, from_u8(obj->dev_name));
+    dlg.ShowModal();
+    // A skip may have gone out: ask the row again at the next update.
+    if (m_skip_watch) m_skip_watch->invalidate();
+}
+
+void StatusPanel::update_skip_objects(MachineObject *obj)
+{
+    Button *btn = m_project_task_panel->get_skip_objects_button();
+    if (!btn || !m_skip_watch) return;
+    // The MachineObject is read here, on the GUI thread; the row (the skip index or the archive) on
+    // the watch's worker.
+    const SkipObjects::Bambu::Push push = obj ? RemoteControl::bambu_skip_push(obj) : SkipObjects::Bambu::Push();
+    const bool show = obj && m_current_print_mode == PRINGINT && !obj->is_system_printing() && !obj->is_in_calibration() &&
+                      SkipObjects::Bambu::is_printing(push);
+    if (show != btn->IsShown()) {
+        if (show) {
+            // Until the row is read: disabled, saying so.
+            btn->Enable(false);
+            btn->SetToolTip(_L("Checking whether objects can be skipped..."));
+            m_skip_watch->invalidate();
+        }
+        btn->Show(show);
+        btn->GetParent()->Layout();
+    }
+    if (show) m_skip_watch->poll_bambu(push);
+}
+
+void StatusPanel::apply_skip_objects_state(const std::string &key, const SkipObjects::Desk::ButtonState &state)
+{
+    Button *btn = m_project_task_panel->get_skip_objects_button();
+    if (!btn || !obj || obj->dev_id != state.target) return;
+    btn->Enable(state.enable);
+    if (state.enable)
+        btn->SetToolTip(state.skipped > 0 ? format_wxstr(_L("Pick objects of this print to skip (%1% of %2% skipped)."), state.skipped, state.total) :
+                                            _L("Pick objects of this print to skip."));
+    else
+        btn->SetToolTip(skip_objects_text(state.message));
 }
 
 void StatusPanel::error_info_reset()
@@ -3537,6 +3600,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
         reset_printing_values();
     }
 
+    update_skip_objects(obj);
     Layout();
 }
 

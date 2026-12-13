@@ -1415,21 +1415,29 @@ std::shared_ptr<const SkipObjects::Bambu::Job> bambu_job(const SkipObjects::Bamb
     return job;
 }
 
-// Whether the job is worth looking up: the printer answers and can skip objects at all.
-bool wants_job(const SkipObjects::Bambu::Push& p) { return p.online && p.supported; }
+// The job lookup the shared calls are given (SkipObjects::Bambu::JobFn).
+SkipObjects::Bambu::JobFn bambu_job_fn()
+{
+    return [](const SkipObjects::Bambu::Push& push, bool footprints) { return bambu_job(push, footprints); };
+}
+
+// Request thread: the push, with the id asked for kept when the PC doesn't know the printer (the
+// 404's message names it). False when the GUI thread did not answer.
+bool bambu_push_for(const std::string& printer, SkipObjects::Bambu::Push& push)
+{
+    if (!bambu_push(printer, push)) return false;
+    if (!push.found) push.dev_id = printer;
+    return true;
+}
 
 Refusal prepare_bambu_skip(const Request& req, const std::vector<std::string>& ids, std::shared_ptr<Prepared>& out)
 {
     using namespace SkipObjects::Bambu;
     Push push;
-    if (!bambu_push(req.printer, push)) return refuse(503, "busy", "the slicer is busy");
-    if (!push.found) return refuse(404, "no_printer", "no such printer: " + req.printer);
-    std::shared_ptr<const SkipObjects::Bambu::Job> job;
-    if (wants_job(push) && is_printing(push)) job = bambu_job(push, false);
+    if (!bambu_push_for(req.printer, push)) return refuse(503, "busy", "the slicer is busy");
     std::vector<int> send;
-    Refusal          r = SkipObjects::Bambu::check_against(ids, push, job.get(), send);
+    const Refusal    r = SkipObjects::Bambu::skip_call(ids, push, bambu_job_fn(), send);
     if (r.refused()) return r;
-    if (!push.connected) return refuse(409, "offline", SkipObjects::Bambu::Msg::NOT_CONNECTED);
 
     auto p           = std::make_shared<Prepared>();
     p->kind          = "bambu";
@@ -1453,32 +1461,20 @@ ObjectsAnswer bambu_objects(const std::string& printer)
     using namespace SkipObjects::Bambu;
     ObjectsAnswer a;
     Push          push;
-    Refusal       r;
-    if (!bambu_push(printer, push)) r = refuse(503, "busy", "the slicer is busy");
-    else if (!push.found) r = refuse(404, "no_printer", "no such printer: " + printer);
-    if (r.refused()) {
-        a.status = r.status;
-        a.body   = SkipObjects::error_json(r).dump();
+    if (!bambu_push_for(printer, push)) {
+        a.status = 503;
+        a.body   = SkipObjects::error_json(refuse(503, "busy", "the slicer is busy")).dump();
         return a;
     }
-    std::shared_ptr<const SkipObjects::Bambu::Job> job;
-    if (wants_job(push)) job = bambu_job(push, true);
     const json who = json{ { "id", push.dev_id }, { "name", push.name }, { "kind", "bambu" } };
-    const SkipObjects::Bambu::ObjectsAnswer o = objects_answer(who, push, job.get());
+    const SkipObjects::Bambu::ObjectsAnswer o = SkipObjects::Bambu::objects_call(who, push, bambu_job_fn());
     a.status = o.status;
     a.body   = o.body.dump();
     return a;
 }
 
-struct Reading
-{
-    std::string        state; // print_stats.state
-    SkipObjects::State skip;
-    SkipObjects::Bed   bed;
-};
-
 // A fresh read of what the printer is doing and of its objects. Read-only; never a command.
-Refusal read_printer(const SkipTarget& t, Reading& r)
+Refusal read_printer(const SkipTarget& t, SkipObjects::Reading& r)
 {
     std::string body, error;
     unsigned    status = 0;
@@ -1516,6 +1512,12 @@ Refusal read_printer(const SkipTarget& t, Reading& r)
     return Refusal();
 }
 
+// The read the shared calls are given (SkipObjects::ReadFn).
+SkipObjects::ReadFn read_fn(const SkipTarget& t)
+{
+    return [t](SkipObjects::Reading& r) { return read_printer(t, r); };
+}
+
 } // namespace skip_detail
 
 SkipObjects::Refusal prepare_skip_objects(const Request& req, std::shared_ptr<Prepared>& out)
@@ -1528,11 +1530,9 @@ SkipObjects::Refusal prepare_skip_objects(const Request& req, std::shared_ptr<Pr
     SkipTarget t;
     r = resolve_target(req.printer, t);
     if (r.refused()) return r;
-    Reading reading;
-    r = read_printer(t, reading);
-    if (r.refused()) return r;
+    SkipObjects::Reading     reading;
     std::vector<std::string> named;
-    r = SkipObjects::check_against(ids, reading.state, reading.skip, named);
+    r = SkipObjects::skip_call(ids, read_fn(t), reading, named);
     if (r.refused()) return r;
 
     auto p              = std::make_shared<Prepared>();
@@ -1555,34 +1555,40 @@ SkipObjects::Refusal prepare_skip_objects(const Request& req, std::shared_ptr<Pr
 
 json bambu_skip_row(const json& push_json)
 {
+    return SkipObjects::Bambu::row_call(SkipObjects::Bambu::push_from_json(push_json), skip_detail::bambu_job_fn());
+}
+
+SkipObjects::Bambu::Push bambu_skip_push(MachineObject* m) { return skip_detail::bambu_snapshot(m); }
+
+json skip_row(const std::string& printer)
+{
     using namespace skip_detail;
-    using namespace SkipObjects::Bambu;
-    const Push push = push_from_json(push_json);
-    std::shared_ptr<const SkipObjects::Bambu::Job> job;
-    if (wants_job(push) && is_printing(push)) job = bambu_job(push, false);
-    return row_json(push, job.get());
+    if (is_bambu_id(printer) && printer.size() <= 200) {
+        SkipObjects::Bambu::Push push;
+        if (!bambu_push_for(printer, push)) return SkipObjects::unavailable_json("offline", SkipObjects::Msg::OFFLINE);
+        return SkipObjects::Bambu::row_call(push, bambu_job_fn());
+    }
+    SkipTarget    t;
+    const Refusal target = resolve_target(printer, t);
+    return SkipObjects::row_call(printer, target, read_fn(t));
 }
 
 ObjectsAnswer objects(const std::string& printer)
 {
     using namespace skip_detail;
     ObjectsAnswer a;
-    auto          fail = [&a](const Refusal& r) {
+    if (is_bambu_id(printer) && printer.size() <= 200) return bambu_objects(printer);
+    SkipTarget    t;
+    const Refusal r = resolve_target(printer, t);
+    if (r.refused()) {
         a.status = r.status;
         a.body   = SkipObjects::error_json(r).dump();
         return a;
-    };
-    if (is_bambu_id(printer) && printer.size() <= 200) return bambu_objects(printer);
-    SkipTarget t;
-    Refusal    r = resolve_target(printer, t);
-    if (r.refused()) return fail(r);
-    Reading reading;
-    r = read_printer(t, reading);
-    if (r.refused()) return fail(r);
-    r = SkipObjects::objects_refusal(reading.state, reading.skip);
-    if (r.refused()) return fail(r);
-    const json who = json{ { "id", t.id }, { "name", t.name }, { "kind", t.kind } };
-    a.body         = SkipObjects::objects_json(who, reading.state, reading.skip, reading.bed).dump();
+    }
+    const json                who = json{ { "id", t.id }, { "name", t.name }, { "kind", t.kind } };
+    const SkipObjects::Answer o   = SkipObjects::objects_call(who, read_fn(t));
+    a.status = o.status;
+    a.body   = o.body.dump();
     return a;
 }
 

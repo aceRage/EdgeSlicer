@@ -2573,6 +2573,13 @@ std::pair<int, std::string> RemoteAccess::monitor_control(const std::string& pri
     return { r.status, r.body };
 }
 
+std::pair<int, std::string> RemoteAccess::monitor_skip_objects(const std::string& printer, const std::vector<std::string>& ids)
+{
+    QuietRequests quiet;
+    const ApiResponse r = api_printer_control(printer, SkipObjects::control_form(ids));
+    return { r.status, r.body };
+}
+
 std::pair<int, std::string> RemoteAccess::remove_printer(const nlohmann::json& row)
 {
     const std::string                    id   = row.is_object() ? row.value("id", std::string()) : std::string();

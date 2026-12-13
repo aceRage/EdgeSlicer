@@ -194,6 +194,20 @@ ObjectsAnswer objects(const std::string& printer);
 constexpr const char* BAMBU_SKIP_PUSH = "_skip_objects_push";
 nlohmann::json bambu_skip_row(const nlohmann::json& push);
 
+// ---- the desktop's Skip objects window and buttons (SkipObjectsDialog.hpp) ----
+//
+// They go through the same calls as the phone: objects() for the list, the control route
+// (RemoteAccess::monitor_skip_objects -> prepare_skip_objects -> run) for the skip, and for a button's
+// state the same skip_objects a row of /api/printers carries.
+
+// GUI thread: what a Bambu printer's push says, as bambu_skip_row(push_to_json(...)) answers from.
+SkipObjects::Bambu::Push bambu_skip_push(MachineObject* m);
+// Request / worker thread, never the GUI one: one printer's row skip_objects ({available, total,
+// skipped} or {available false, reason, message}). A Moonraker printer (sm:<id>, host, connect; a
+// ph:<id> device is read-only) is read fresh over HTTP; a Bambu one from its MachineObject (on the GUI
+// thread) and the skip index.
+nlohmann::json skip_row(const std::string& printer);
+
 // Whether an action is one of the settings verbs (set_temp, set_speed, set_light, set_fan).
 bool is_setting_verb(const std::string& action);
 // load_filament / unload_filament.

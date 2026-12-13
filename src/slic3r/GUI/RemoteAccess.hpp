@@ -119,6 +119,10 @@ public:
     std::pair<int, std::string> monitor_printers();
     std::pair<int, std::string> monitor_control(const std::string& printer, const std::string& action, bool confirm);
     std::pair<int, std::string> monitor_job(int id);
+    // The desktop's Skip objects window (SkipObjectsDialog): action=skip_objects&ids=..&confirm=1 on the
+    // control route, exactly the form the phone posts (SkipObjects::control_form), so the same checks,
+    // refusals ({error, code, message}), single-flight guard and job follow. Worker threads only.
+    std::pair<int, std::string> monitor_skip_objects(const std::string& printer, const std::vector<std::string>& ids);
     // "Remove printer" (the Printers tab, and the phone's Forget through the hub): delete `row` at
     // its source per PrintersMonitor::removal_plan. The AppConfig / device-manager part runs on the
     // GUI thread, the files on the calling thread. 200 {ok, id, done[], logout, reason_kind};
