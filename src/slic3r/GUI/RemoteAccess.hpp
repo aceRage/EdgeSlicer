@@ -228,6 +228,9 @@ private:
     ApiResponse api_paint_session(const std::string& id, const std::string& what, const std::string& query);
     // H2: the tablet's paint, spooled by the hub to `path` (in its uploads folder); applied in one undo step.
     ApiResponse api_paint_apply(const std::string& id, const std::string& path);
+    // Airbrush P1 (H1, paint_v1_spray): the tablet's sprayed cells (and its brush edits), spooled by the hub
+    // to `path`; baked off the GUI thread with the PC's own bake and committed in one undo step.
+    ApiResponse api_paint_spray(const std::string& id, const std::string& path);
     // The paint a session read at `revision` (what a later apply painted on), kept for the last few reads.
     void        paint_remember(const std::string& id, const std::string& revision, const PaintV1::ObjectSnapshot& object);
 
