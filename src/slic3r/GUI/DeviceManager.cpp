@@ -14,6 +14,7 @@
 #include "BambuNetInfo.hpp"
 #include "AmsMatch.hpp"
 #include "BambuRackTemps.hpp"
+#include "SkipObjects.hpp"
 #include "libslic3r/LifecycleFire.hpp"
 #include "libslic3r/Time.hpp"
 #include "libslic3r/Thread.hpp"
@@ -2199,6 +2200,12 @@ int MachineObject::command_task_resume()
     return this->publish_json(j.dump(), 1);
 }
 
+int MachineObject::command_task_partskip(const std::vector<int>& part_ids)
+{
+    const json j = GUI::SkipObjects::Bambu::skip_command(part_ids, std::to_string(MachineObject::m_sequence_id++));
+    return this->publish_json(j.dump(), 1);
+}
+
 int MachineObject::command_set_bed(int temp)
 {
     std::string gcode_str = (boost::format("M140 S%1%\n") % temp).str();
@@ -3102,6 +3109,8 @@ void MachineObject::reset()
     subscribe_counter = 3;
     job_id_ = "";
     m_plate_index = -1;
+    m_print_plate_idx = -1;
+    m_partskip_ids.clear();
 
     // reset print_json
     json empty_j;
@@ -4127,6 +4136,13 @@ int MachineObject::parse_json(std::string payload, bool key_field_only)
                         if (!printer_type.empty() && connection_type() == "lan")
                             print_json.load_compatible_settings(printer_type, "");
                         print_json.diff2all_base_reset(j_pre);
+                    }
+                    // Part Skip (Bambu Studio parses the same two fields of each push as it
+                    // arrives): the objects skipped so far, and the plate running.
+                    GUI::SkipObjects::Bambu::parse_s_obj(j_pre["print"], m_partskip_ids);
+                    {
+                        const int plate = GUI::SkipObjects::Bambu::plate_from_push(j_pre["print"]);
+                        if (plate >= 1) m_print_plate_idx = plate;
                     }
                 }
             }
@@ -6556,6 +6572,7 @@ void MachineObject::parse_new_info(json print)
         is_support_upgrade_kit = get_flag_bits(cfg, 14);
         is_support_command_homing = get_flag_bits(fun, 32);
         is_support_nozzle_rack = get_flag_bits(fun, 60);
+        is_support_partskip = GUI::SkipObjects::Bambu::partskip_flag(fun);
     }
 
     /*fun2 - may be longer than 64 bits, read without a border (Bambu DevUtil::get_flag_bits_no_border)*/

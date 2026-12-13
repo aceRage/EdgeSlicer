@@ -7,6 +7,7 @@
 #include "DeviceControls.hpp"
 #include "FilamentCommands.hpp"
 #include "DeviceManager.hpp"
+#include "GcodeArchive.hpp"
 #include "GUI_App.hpp"
 #include "HMS.hpp"
 #include "PrintErrorCommands.hpp"
@@ -1288,15 +1289,185 @@ Refusal resolve_target(const std::string& printer, SkipTarget& t)
         return Refusal();
     }
 
-    // A Bambu printer, by its dev_id: not in P0.
-    auto found = std::make_shared<bool>(false);
-    if (!on_main([found, printer]() {
-            DeviceManager* dm = wxGetApp().getDeviceManager();
-            *found            = dm && find_machine(dm, printer);
-        }))
-        return refuse(503, "busy", "the slicer is busy");
-    if (!*found) return refuse(404, "no_printer", "no such printer: " + printer);
-    return refuse(501, "unsupported", SkipObjects::Msg::NOT_YET);
+    // A Bambu printer, by its dev_id: prepare_skip_objects and objects() take it before this.
+    return refuse(404, "no_printer", "no such printer: " + printer);
+}
+
+// ---- Bambu printers (P1) ----
+
+bool is_bambu_id(const std::string& printer)
+{
+    return !printer.empty() && printer != "host" && printer != "connect" && printer.compare(0, 3, "sm:") != 0 &&
+           printer.compare(0, 3, "ph:") != 0;
+}
+
+// GUI thread: what the push says, as the checks need it.
+SkipObjects::Bambu::Push bambu_snapshot(MachineObject* m)
+{
+    SkipObjects::Bambu::Push p;
+    if (!m) return p;
+    p.found        = true;
+    p.dev_id       = m->dev_id;
+    p.name         = m->dev_name;
+    p.online       = m->is_online();
+    p.connected    = m->is_connected() && !(m->is_lan_mode_printer() && !m->has_access_right());
+    p.supported    = m->is_support_partskip;
+    p.print_status = m->print_status;
+    p.subtask_name = m->subtask_name;
+    p.gcode_file   = m->m_gcode_file;
+    p.plate        = m->m_print_plate_idx >= 1 ? m->m_print_plate_idx : SkipObjects::Bambu::plate_from_gcode_file(m->m_gcode_file);
+    p.skipped      = m->m_partskip_ids;
+    return p;
+}
+
+// Request thread. False when the GUI thread did not answer.
+bool bambu_push(const std::string& printer, SkipObjects::Bambu::Push& out)
+{
+    auto p = std::make_shared<SkipObjects::Bambu::Push>();
+    const bool ran = on_main([p, printer]() {
+        DeviceManager* dm = wxGetApp().getDeviceManager();
+        if (dm) *p = bambu_snapshot(find_machine(dm, printer));
+    });
+    if (!ran) return false;
+    out = *p;
+    return true;
+}
+
+// The job a push names, looked up once per job (printer, name, plate): first in the skip index every
+// Bambu send leaves (SkipObjects.hpp), then in the G-code archive. A job neither knows is asked again
+// after UNMATCHED_TTL, since both are written just after the printer took the file.
+struct CachedJob
+{
+    std::string                                       key;
+    bool                                              matched { false };
+    std::string                                       path;     // the archived file; "" for an index entry
+    std::shared_ptr<const SkipObjects::Bambu::Job>    job;
+    std::chrono::steady_clock::time_point             at;
+};
+constexpr int    UNMATCHED_TTL_S = 20;
+constexpr size_t CACHED_JOBS     = 8;
+std::mutex             g_jobs_mutex;
+std::vector<CachedJob> g_jobs;
+
+std::string job_key(const SkipObjects::Bambu::Push& p)
+{
+    return p.dev_id + "\n" + p.subtask_name + "\n" + p.gcode_file + "\n" + std::to_string(p.plate);
+}
+
+// Null when no send EdgeSlicer made matches. `footprints`: the outlines are wanted too (GET /objects);
+// an index entry always has what it has.
+std::shared_ptr<const SkipObjects::Bambu::Job> bambu_job(const SkipObjects::Bambu::Push& push, bool footprints)
+{
+    using namespace SkipObjects::Bambu;
+    const std::string key = job_key(push);
+    const auto        now = std::chrono::steady_clock::now();
+    std::string       path;
+    int               plate = push.plate;
+    {
+        std::lock_guard<std::mutex> lock(g_jobs_mutex);
+        for (const CachedJob& c : g_jobs) {
+            if (c.key != key) continue;
+            if (!c.matched) {
+                if (now - c.at < std::chrono::seconds(UNMATCHED_TTL_S)) return nullptr;
+                break;
+            }
+            if (!footprints || c.path.empty() || (c.job && c.job->has_footprints)) return c.job;
+            path  = c.path;
+            plate = c.job ? c.job->plate : plate;
+            break;
+        }
+    }
+    std::shared_ptr<const SkipObjects::Bambu::Job> job;
+    if (path.empty()) {
+        const JobLookup found = lookup_job(push, index_root(), []() {
+            std::vector<ArchiveEntry> entries;
+            for (const GcodeArchive::Record& r : GcodeArchive::list("")) {
+                ArchiveEntry e;
+                e.id           = r.id;
+                e.path         = r.path;
+                e.file_present = r.file_present;
+                e.time         = r.time;
+                e.json         = r.json;
+                entries.push_back(std::move(e));
+            }
+            return entries;
+        });
+        if (found.source == JobLookup::Source::Index) {
+            job = std::make_shared<const SkipObjects::Bambu::Job>(found.job);
+            BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is skip index entry " << found.id;
+        } else if (found.source == JobLookup::Source::Archive) {
+            path  = found.path;
+            plate = found.plate;
+            BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is archive record " << found.id;
+        }
+    }
+    if (!job && !path.empty()) job = std::make_shared<const SkipObjects::Bambu::Job>(load_job(path, plate, footprints));
+    std::lock_guard<std::mutex> lock(g_jobs_mutex);
+    g_jobs.erase(std::remove_if(g_jobs.begin(), g_jobs.end(), [&key](const CachedJob& c) { return c.key == key; }), g_jobs.end());
+    CachedJob c;
+    c.key     = key;
+    c.matched = (bool) job;
+    c.path    = path;
+    c.job     = job;
+    c.at      = now;
+    g_jobs.push_back(std::move(c));
+    if (g_jobs.size() > CACHED_JOBS) g_jobs.erase(g_jobs.begin());
+    return job;
+}
+
+// Whether the job is worth looking up: the printer answers and can skip objects at all.
+bool wants_job(const SkipObjects::Bambu::Push& p) { return p.online && p.supported; }
+
+Refusal prepare_bambu_skip(const Request& req, const std::vector<std::string>& ids, std::shared_ptr<Prepared>& out)
+{
+    using namespace SkipObjects::Bambu;
+    Push push;
+    if (!bambu_push(req.printer, push)) return refuse(503, "busy", "the slicer is busy");
+    if (!push.found) return refuse(404, "no_printer", "no such printer: " + req.printer);
+    std::shared_ptr<const SkipObjects::Bambu::Job> job;
+    if (wants_job(push) && is_printing(push)) job = bambu_job(push, false);
+    std::vector<int> send;
+    Refusal          r = SkipObjects::Bambu::check_against(ids, push, job.get(), send);
+    if (r.refused()) return r;
+    if (!push.connected) return refuse(409, "offline", SkipObjects::Bambu::Msg::NOT_CONNECTED);
+
+    auto p           = std::make_shared<Prepared>();
+    p->kind          = "bambu";
+    p->action        = "skip_objects";
+    p->dry_run       = req.dry_run || env_flag("SNORCA_SEND_DRYRUN");
+    p->printer_id    = req.printer;
+    p->printer_name  = push.name;
+    p->command       = "skip_objects";
+    p->call          = "command_task_partskip";
+    p->status_before = push.print_status;
+    p->skip_int_ids  = send;
+    for (int id : send) p->skip_ids.push_back(std::to_string(id));
+    p->setting_text  = "skip " + (send.size() == 1 ? std::string("1 object") : std::to_string(send.size()) + " objects");
+    out              = p;
+    BOOST_LOG_TRIVIAL(info) << "RemoteControl: " << p->setting_text << " prepared for " << p->printer_name;
+    return Refusal();
+}
+
+ObjectsAnswer bambu_objects(const std::string& printer)
+{
+    using namespace SkipObjects::Bambu;
+    ObjectsAnswer a;
+    Push          push;
+    Refusal       r;
+    if (!bambu_push(printer, push)) r = refuse(503, "busy", "the slicer is busy");
+    else if (!push.found) r = refuse(404, "no_printer", "no such printer: " + printer);
+    if (r.refused()) {
+        a.status = r.status;
+        a.body   = SkipObjects::error_json(r).dump();
+        return a;
+    }
+    std::shared_ptr<const SkipObjects::Bambu::Job> job;
+    if (wants_job(push)) job = bambu_job(push, true);
+    const json who = json{ { "id", push.dev_id }, { "name", push.name }, { "kind", "bambu" } };
+    const SkipObjects::Bambu::ObjectsAnswer o = objects_answer(who, push, job.get());
+    a.status = o.status;
+    a.body   = o.body.dump();
+    return a;
 }
 
 struct Reading
@@ -1353,6 +1524,7 @@ SkipObjects::Refusal prepare_skip_objects(const Request& req, std::shared_ptr<Pr
     std::vector<std::string> ids;
     Refusal                  r = SkipObjects::check_form(req.ids, req.confirm, ids);
     if (r.refused()) return r;
+    if (is_bambu_id(req.printer) && req.printer.size() <= 200) return prepare_bambu_skip(req, ids, out);
     SkipTarget t;
     r = resolve_target(req.printer, t);
     if (r.refused()) return r;
@@ -1381,6 +1553,16 @@ SkipObjects::Refusal prepare_skip_objects(const Request& req, std::shared_ptr<Pr
     return Refusal();
 }
 
+json bambu_skip_row(const json& push_json)
+{
+    using namespace skip_detail;
+    using namespace SkipObjects::Bambu;
+    const Push push = push_from_json(push_json);
+    std::shared_ptr<const SkipObjects::Bambu::Job> job;
+    if (wants_job(push) && is_printing(push)) job = bambu_job(push, false);
+    return row_json(push, job.get());
+}
+
 ObjectsAnswer objects(const std::string& printer)
 {
     using namespace skip_detail;
@@ -1390,6 +1572,7 @@ ObjectsAnswer objects(const std::string& printer)
         a.body   = SkipObjects::error_json(r).dump();
         return a;
     };
+    if (is_bambu_id(printer) && printer.size() <= 200) return bambu_objects(printer);
     SkipTarget t;
     Refusal    r = resolve_target(printer, t);
     if (r.refused()) return fail(r);
@@ -1408,6 +1591,7 @@ ObjectsAnswer objects(const std::string& printer)
 // What the phone is told while the command is in flight.
 static std::string error_wait_text(const std::shared_ptr<Prepared>& p)
 {
+    if (p->action == "skip_objects") return "waiting for the printer to list the objects as skipped";
     if (p->is_error_action || p->is_setting) return "waiting for the printer to answer";
     if (p->action == "pause")  return "waiting for the printer to pause";
     if (p->action == "resume") return "waiting for the printer to resume";
@@ -1461,6 +1645,34 @@ static void watch_bambu(std::shared_ptr<Prepared> p, json& result)
         result["printer_error"] = { { "code", error_code_text(w->err) }, { "message", w->err_text } };
 }
 
+// After a skip: a few seconds watching the printer's s_obj for the objects sent. Seeing them is
+// reported ("skipped"); not seeing them yet is not a failure - the next status push may bring them.
+static void watch_skip(std::shared_ptr<Prepared> p, json& result)
+{
+    struct Watch { std::mutex m; bool seen { false }; std::vector<int> reported; };
+    auto w = std::make_shared<Watch>();
+    for (int i = 0; i < 10; ++i) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        on_main([w, p]() {
+            DeviceManager* dm = wxGetApp().getDeviceManager();
+            MachineObject* obj = dm ? find_machine(dm, p->printer_id) : nullptr;
+            if (!obj) return;
+            std::lock_guard<std::mutex> lock(w->m);
+            w->reported = obj->m_partskip_ids;
+            bool all    = true;
+            for (int id : p->skip_int_ids)
+                if (std::find(w->reported.begin(), w->reported.end(), id) == w->reported.end()) all = false;
+            w->seen = all;
+        }, 3000);
+        std::lock_guard<std::mutex> lock(w->m);
+        if (w->seen) break;
+    }
+    std::lock_guard<std::mutex> lock(w->m);
+    result["printer_state"] = w->seen ? "skipped" : "unknown";
+    result["skipped_now"]   = w->reported;
+    if (!w->seen) result["note"] = "the printer has not listed the objects as skipped yet";
+}
+
 static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
 {
     json result;
@@ -1475,6 +1687,12 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
         result["err"]          = p->err_code;
         result["err_arg"]      = p->err_arg;
         result["job_id"]       = p->job_id;
+    }
+    if (p->action == "skip_objects") {
+        result["setting"] = p->setting_text;
+        result["ids"]     = p->skip_ids;
+        // What goes over MQTT, bar the sequence id.
+        result["args"]    = { { "payload", SkipObjects::Bambu::skip_command(p->skip_int_ids, "") } };
     }
     if (p->is_setting) {
         result["setting"] = p->setting_text;
@@ -1546,6 +1764,13 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
             else                                       *rc = -3; // no path here builds one of the rest
             return;
         }
+        if (p->action == "skip_objects") {
+            // The same last-moment check as the error actions: a print that ended in between
+            // has nothing left to skip, and the ids would land on whatever runs next.
+            if (obj->print_status != "RUNNING" && obj->print_status != "PAUSE") { *rc = -4; return; }
+            *rc = obj->command_task_partskip(p->skip_int_ids);
+            return;
+        }
         if (p->is_setting) {
             // Exactly the calls the Device tab's own controls make (StatusPanel::on_set_bed_temp,
             // send_nozzle_temp, on_set_chamber_temp, the speed popup, on_lamp_switch, FanControl).
@@ -1577,6 +1802,7 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
     }, 10000);
     result["result_code"] = *rc;
     if (!ran) { sink.done(false, "the PC did not send the command in time", result); return; }
+    if (*rc == -4) { sink.done(false, p->printer_name + " is no longer printing, so nothing was sent", result); return; }
     if (*rc == -2) {
         // Either the code moved on or, for the two verbs built from it, the printer's details for
         // this error went with it - which only happens when the error itself is gone, since the
@@ -1593,6 +1819,12 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
     // A setting is one publish with nothing to watch for: the new target, level or switch shows up
     // in the printer's next status push, which the phone's next refresh reads.
     if (p->is_setting) { sink.done(true, "", result); return; }
+    if (p->action == "skip_objects") {
+        sink.progress(60, error_wait_text(p));
+        watch_skip(p, result);
+        sink.done(true, "", result);
+        return;
+    }
     sink.progress(60, error_wait_text(p));
     watch_bambu(p, result);
     if (result["printer_state"] == "error") {
@@ -1825,8 +2057,9 @@ void describe_bambu(MachineObject* m, json& p)
     p["controls"]   = DeviceControls::to_json(bambu_caps(m));
     p["ams"]        = ams_json(m);
     p["ext_spools"] = ext_spools_json(m);
-    // Skipping objects on a Bambu printer is not in skip objects v1's P0.
-    p["skip_objects"] = SkipObjects::unavailable_json("not_yet", SkipObjects::Msg::NOT_YET);
+    // Skipping objects (P1): the push as the checks need it. The request thread answers the row's
+    // skip_objects from it (bambu_skip_row), reading the archive off this thread.
+    p[BAMBU_SKIP_PUSH] = SkipObjects::Bambu::push_to_json(skip_detail::bambu_snapshot(m));
 }
 
 void list_host_targets(std::vector<HostTarget>& out)

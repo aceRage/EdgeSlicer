@@ -12,6 +12,8 @@
 //   * POST /api/printers/{id}/control action=skip_objects&ids=A,B&confirm=1[&dry_run=1]: one
 //     /printer/gcode/script with an EXCLUDE_OBJECT NAME=<id> line per object.
 //
+// P1 adds Bambu printers, for jobs EdgeSlicer sent (namespace Bambu at the end of this file).
+//
 // This file is the part that needs neither wx, the device lists nor the network, so it is unit
 // tested on its own: parsing the Moonraker status, the display names, every check the skip makes,
 // the script and the JSON. RemoteControl is the glue that finds the printer, reads it and sends.
@@ -22,6 +24,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -173,6 +178,249 @@ Refusal                  check_against(const std::vector<std::string>& ids, cons
                                        std::vector<std::string>& out);
 // The G-code: "EXCLUDE_OBJECT NAME=<id>" per id, joined by "\n".
 std::string              script(const std::vector<std::string>& ids);
+
+// ==== P1: Bambu printers, for jobs EdgeSlicer sent ===================================================
+//
+// The protocol, from Bambu Studio's own "Part Skip" (protocol facts only; DeviceManager.cpp,
+// PartSkipDialog.cpp, SkipPartCanvas.cpp, StatusPanel.cpp on bambulab/BambuStudio master):
+//   * the command: {"print": {"command": "skip_objects", "obj_list": [<identify_id>, ...],
+//     "sequence_id": "<n>"}}, the ids JSON integers, published with QoS 1. Only the ids newly picked
+//     go out; skipping every object left is a Stop there (and refused here);
+//   * the printer reports the objects it has skipped as print.s_obj, an array of integer
+//     identify_ids, in its push_status; nothing in the push names the object printing now;
+//   * the printer says it can do it with bit 49 of print.fun (a hex string; the new-format push that
+//     also carries cfg / aux / stat): X1 Carbon from firmware 01.09.02.12, H2D from 01.02.00.00 (Bambu
+//     Studio 02.02.00.60's notes); every other model only as its firmware reports the bit;
+//   * the objects and ids are the plate's <object identify_id name skipped> entries in
+//     Metadata/slice_info.config, which also says label_object_enabled; Bambu Studio refuses a plate
+//     with more than 64 objects;
+//   * the plate printing is print.plate_idx in the push when the firmware sends it.
+//
+// The ids on the wire are the identify_ids as decimal strings ("42"). The objects come from the
+// .gcode.3mf EdgeSlicer sent: their names from slice_info, their outlines from the plate's G-code (the
+// convex hull of every extrusion between "; start printing object, unique label id: <id>" and its stop
+// line, in bed millimetres). A sliced job's 3MF carries no meshes (SaveStrategy::SkipModel), so the
+// G-code is the exact footprint there is. Every Bambu send keeps a small skip index of them (below),
+// whatever the G-code archive setting; a send the index does not know is looked up in the archive.
+namespace Bambu {
+
+constexpr int    FUN_BIT_PARTSKIP = 49;
+constexpr size_t MAX_OBJECTS      = 64;
+
+namespace Msg {
+constexpr const char* NOT_FROM_EDGESLICER = "Skipping objects on this Bambu printer works for prints sent from EdgeSlicer.";
+constexpr const char* UNSUPPORTED = "This printer's firmware doesn't support skipping objects. Update the printer's firmware and "
+                                    "try again.";
+constexpr const char* TOO_MANY    = "This plate has more than 64 objects. Bambu printers can only skip objects on plates with up "
+                                    "to 64.";
+constexpr const char* NOT_CONNECTED = "The PC isn't connected to this printer. Open it once on the PC's Device tab and try again.";
+constexpr const char* JOB_UNREADABLE = "The file EdgeSlicer sent for this print can't be read, so its objects can't be skipped from here.";
+} // namespace Msg
+
+// ---- the printer's push (DeviceManager parses with these) ----
+
+// Bit 49 of the push's "fun" hex string.
+bool           partskip_flag(const std::string& fun);
+// print.s_obj: false when this push carries none (the last one stands), else `out` is its ids.
+bool           parse_s_obj(const nlohmann::json& print, std::vector<int>& out);
+// print.plate_idx (a number or a numeric string), 1-based; -1 when absent or not a plate.
+int            plate_from_push(const nlohmann::json& print);
+// ".../plate_3.gcode" -> 3; -1 for any other name.
+int            plate_from_gcode_file(const std::string& gcode_file);
+// The command, exactly as Bambu Studio's Part Skip sends it.
+nlohmann::json skip_command(const std::vector<int>& ids, const std::string& sequence_id);
+
+// What the hub knows of a Bambu printer: a snapshot of its MachineObject, taken on the GUI thread.
+struct Push
+{
+    std::string      dev_id, name;
+    bool             found { false };
+    bool             online { false };
+    bool             connected { false };   // the PC's MQTT link is up and, in LAN mode, has the access code
+    bool             supported { false };   // fun bit 49
+    std::string      print_status;          // RUNNING | PAUSE | FINISH | ...
+    std::string      subtask_name, gcode_file;
+    int              plate { -1 };          // 1-based; -1 unknown
+    std::vector<int> skipped;               // s_obj
+};
+nlohmann::json push_to_json(const Push& p);
+Push           push_from_json(const nlohmann::json& j);
+// RUNNING or PAUSE: Bambu Studio's Part Skip is offered while a print runs or is paused.
+bool           is_printing(const Push& p);
+
+// ---- the archived job ----
+
+struct SliceObject
+{
+    int         identify_id { 0 };
+    std::string name;
+    bool        skipped { false }; // skipped="true" in the file
+};
+struct SlicePlate
+{
+    int                      index { -1 }; // 1-based, as the file says
+    bool                     label_objects { false };
+    std::vector<SliceObject> objects;
+};
+// Metadata/slice_info.config. Empty when it does not parse.
+std::vector<SlicePlate> parse_slice_info(const std::string& xml);
+// The bed of Metadata/project_settings.config: the bounds of its printable_area ("0x0", "256x0", ...).
+Bed                     bed_from_project_settings(const std::string& json_text);
+
+// The objects' footprints in a plate's G-code: fed in pieces, as it is unpacked.
+class Footprints
+{
+public:
+    Footprints();
+    ~Footprints();
+    Footprints(const Footprints&)            = delete;
+    Footprints& operator=(const Footprints&) = delete;
+    void feed(const char* data, size_t size);
+    // Ends the last line. hulls() is final after this.
+    void finish();
+    // Per identify_id, the convex hull (counter-clockwise, mm) of every extrusion inside its labels.
+    std::map<int, std::vector<Point>> hulls() const;
+
+private:
+    struct Impl;
+    Impl* m;
+};
+std::map<int, std::vector<Point>> footprints_of_gcode(const std::string& gcode);
+
+struct Job
+{
+    std::string              error;   // the file could not be read (Msg::JOB_UNREADABLE)
+    int                      plate { -1 };
+    bool                     label_objects { false };
+    std::vector<SliceObject> objects; // the plate's, the file's order
+    Bed                      bed;
+    bool                     has_footprints { false };
+    std::map<int, std::vector<Point>> footprints;
+    // The names are already the display names (a skip index entry stores them so): copy_names is
+    // not applied again.
+    bool                     display_names { false };
+};
+// Reads a .gcode.3mf. `plate` the 1-based plate the printer runs, -1 = the file's only plate.
+// `footprints`: also scan the plate's G-code (what /objects needs; a row does not).
+Job load_job(const std::string& path, int plate, bool footprints);
+
+// ---- the skip index ----
+//
+// Every Bambu send EdgeSlicer makes (the desktop's Print and Send, the phone's plate send and its
+// reprint) leaves a few KB of JSON at <data_dir>/skip_index/<dev_id>/<time>_<hash>.json: who it went
+// to, under which name, the plate, the bed and each object's identify_id, display name and outline.
+// That is what a skip is answered from, so it works with the G-code archive off and never opens a 3MF.
+// An entry older than INDEX_MAX_AGE_S goes, and at most INDEX_MAX_ENTRIES are kept in all, both
+// enforced whenever one is written.
+
+constexpr long long INDEX_MAX_AGE_S   = 7LL * 24 * 3600;
+constexpr size_t    INDEX_MAX_ENTRIES = 200;
+
+struct IndexEntry
+{
+    std::string dev_id;
+    std::string sent_name;   // the name the printer was given ("Cube.gcode.3mf")
+    std::string file;        // the sent file's own name
+    int         plate { -1 }; // 1-based
+    long long   time { 0 };   // unix seconds
+    Job         job;          // display_names set, error empty
+    std::string id;           // the entry's file stem (<time>_<hash>), set when read or written
+};
+nlohmann::json index_json(const IndexEntry& e);
+// False when `j` is not an index entry (a newer version, a missing dev_id or objects).
+bool           index_from_json(const nlohmann::json& j, IndexEntry& out);
+// Reads the sent .gcode.3mf. False, with `error` set, when it can't be read.
+bool           build_index(const std::string& gcode_3mf, const std::string& dev_id, const std::string& sent_name, int plate,
+                           long long time, IndexEntry& out, std::string& error);
+// The folder one printer's entries go to (the dev_id, made safe for a path); "" for an unusable id.
+std::string    index_dir_name(const std::string& dev_id);
+// Writes the entry under `root` and prunes (prune_index at the entry's time). Sets e.id. Never throws.
+bool           write_index(const std::string& root, IndexEntry& e, std::string& error);
+// Removes entries older than max_age_s before `now`, then the oldest beyond max_entries, under `root`.
+// Returns how many went. Never throws.
+size_t         prune_index(const std::string& root, long long now, long long max_age_s = INDEX_MAX_AGE_S,
+                           size_t max_entries = INDEX_MAX_ENTRIES);
+// One printer's entries, newest first. Files that don't parse are left out. Never throws.
+std::vector<IndexEntry> read_index(const std::string& root, const std::string& dev_id);
+// The newest entry for this printer whose name is the job's and whose plate is the push's when both are
+// known, by match_record's rules. -1: none.
+int            match_index(const Push& push, const std::vector<IndexEntry>& entries);
+
+// The whole of a send's indexing, on the caller's thread: build_index then write_index. False (logged,
+// never thrown) when anything fails; a send never depends on it.
+bool           record_send_now(const std::string& root, const std::string& dev_id, const std::string& gcode_3mf,
+                               const std::string& sent_name, int plate, long long time);
+// What the send paths call once the printer took the file: copies the file aside (so the caller may
+// delete or overwrite it straight away) and indexes the copy on a thread of its own. Returns at once
+// and never throws; an error is only logged. `root` "" = <data_dir>/skip_index.
+void           record_send(const std::string& dev_id, const std::string& gcode_3mf, const std::string& sent_name, int plate,
+                           const std::string& root = std::string());
+// <data_dir>/skip_index
+std::string    index_root();
+// The indexing threads record_send started and that have not finished yet.
+size_t         pending_count();
+// At exit, before logging and the app's statics go: waits up to `max` for those threads. True when none
+// is left. On a timeout the ones still running finish without logging, and record_send does nothing
+// from then on.
+bool           wait_for_pending(std::chrono::milliseconds max);
+
+// ---- which archived send the printer is running ----
+
+struct ArchiveEntry
+{
+    std::string    id, path;
+    bool           file_present { false };
+    long long      time { 0 };
+    nlohmann::json json; // the sidecar: printer {id}, sent_name, plate (0-based), reprints [{time, printer {id}, plate}]
+};
+// The newest record sent (or reprinted) to this printer whose name is the job's (subtask_name or
+// gcode_file, extension and case aside) and whose plate is the push's when both are known. -1: none.
+int  match_record(const Push& push, const std::vector<ArchiveEntry>& records);
+// The 1-based plate a matched record names for this printer (-1 unknown).
+int  record_plate(const Push& push, const ArchiveEntry& record);
+
+// Which send the printer is running: the skip index under `index_root` first, then - only when it has
+// none - the archive records `archive` lists. Never throws.
+struct JobLookup
+{
+    enum class Source { None, Index, Archive };
+    Source      source { Source::None };
+    std::string id;          // the index entry's or the archive record's
+    Job         job;         // Index: the entry's job, ready to answer from
+    std::string path;        // Archive: the file to load_job
+    int         plate { -1 }; // Archive: the plate to read (1-based, -1 = the file's only one)
+};
+JobLookup lookup_job(const Push& push, const std::string& index_root, const std::function<std::vector<ArchiveEntry>()>& archive);
+
+// Display names: the file's names, the second and later objects of one name (in the file's order)
+// "Name (2)", "Name (3)" - P0's rule for copies.
+std::vector<std::string> copy_names(const std::vector<std::string>& names);
+
+// ---- answers ----
+
+// The job as P0's State: ids are the identify_ids as decimal strings, `excluded` the push's s_obj
+// (ids not in the job left out) and the objects the file itself marks skipped. Polygons and centres
+// from the footprints, when loaded.
+State          state_of(const Job& job, const Push& push);
+// Why nothing can be skipped, before the objects matter: 409 offline, 409 not_printing, 501
+// unsupported, 409 not_from_edgeslicer (job null), 409 labels_off, 501 unsupported (more than
+// MAX_OBJECTS). `job` null = no send EdgeSlicer made matched.
+Refusal        refusal(const Push& push, const Job* job);
+// The row field of GET /api/printers.
+nlohmann::json row_json(const Push& push, const Job* job);
+// GET /objects. `status` is 200 with the body, or the refusal's: not printing is a 200 with can_skip
+// false (and the objects when the job is still known).
+struct ObjectsAnswer
+{
+    int            status { 200 };
+    nlohmann::json body;
+};
+ObjectsAnswer  objects_answer(const nlohmann::json& printer, const Push& push, const Job* job);
+// action=skip_objects, after check_form: refusal(), then P0's check_against on state_of(). `out`
+// receives the identify_ids to send, request order.
+Refusal        check_against(const std::vector<std::string>& ids, const Push& push, const Job* job, std::vector<int>& out);
+
+} // namespace Bambu
 
 }}} // namespace Slic3r::GUI::SkipObjects
 

@@ -7,6 +7,7 @@
 #include "AmsUiPreview.hpp"
 #include "DarkModeBackground.hpp"
 #include "RemoteAccess.hpp"
+#include "SkipObjects.hpp"
 #include "Mcp/AutomationRuntime.hpp"
 #include "Mcp/McpEndpoint.hpp"
 #include "Mcp/McpTools.hpp"
@@ -3462,6 +3463,9 @@ int GUI_App::OnExit()
         preset_updater->stop();
     // A Bambu Studio preset mirror started by a printer switch may still be writing.
     join_preset_mirror_worker();
+    // Skip objects: a skip index entry a send just started may still be writing (bounded; what is
+    // left after it finishes without logging).
+    SkipObjects::Bambu::wait_for_pending(std::chrono::milliseconds(5000));
 
     // Stop discovery before freeing either the agent or the managers its callbacks use. Deleting the
     // agent does not stop the plugin's SSDP receiver threads on macOS, which then read freed memory.

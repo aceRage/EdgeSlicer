@@ -16,6 +16,7 @@
 #include "RemoteControl.hpp" // speaks_sdcp
 #include "RemoteSliceV1.hpp"   // slice_v1 send preview sheet
 #include "SelectMachine.hpp" // CloudTaskNozzleId
+#include "SkipObjects.hpp" // record_send
 #include "SpoolmanDialog.hpp" // deduct_after_send_async
 #include "Jobs/PrintJob.hpp" // PrintPrepareData
 #include "libslic3r/AppConfig.hpp" // DeviceInfo
@@ -2064,6 +2065,13 @@ static void run_bambu(std::shared_ptr<Prepared> p, Sink& sink)
         return;
     }
     archive_sent(p, p->params.filename, result);
+    // Skip objects: the plate send and the reprint alike leave the skip index entry the hub answers a
+    // skip from (SkipObjects::Bambu::record_send: a copy and a thread, never a failed send).
+    {
+        std::string sent_name = p->params.project_name;
+        if (!boost::iends_with(sent_name, ".3mf")) sent_name += ".gcode.3mf";
+        SkipObjects::Bambu::record_send(p->printer_id, p->params.filename, sent_name, p->params.plate_index);
+    }
     if (upload_only) { sink.done(true, "", result); return; }
 
     // The command left the PC; the printer may still refuse it (an H2-series printer that is not in
