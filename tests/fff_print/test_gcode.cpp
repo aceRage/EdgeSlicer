@@ -1834,8 +1834,11 @@ const char *const a2l_change_mark = ";A2L_CHANGE_MARK";
 DynamicPrintConfig a2l_user_plate_config(bool two_filaments)
 {
     DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
-    if (two_filaments)
-        cfg.set_num_extruders(2);
+    if (two_filaments) {
+        // One nozzle fed by the AMS, as on the A2L.
+        cfg.set_num_filaments(2);
+        cfg.set_deserialize_strict({{"single_extruder_multi_material", "1"}, {"filament_map", "1,1"}});
+    }
     cfg.set_deserialize_strict({
         {"print_sequence",                   "by object"},
         {"printer_structure",                "i3"},
@@ -1853,6 +1856,7 @@ DynamicPrintConfig a2l_user_plate_config(bool two_filaments)
         {"initial_layer_print_height",       0.2},
         {"sparse_infill_density",            "5%"},
         {"gcode_comments",                   1},
+        {"use_relative_e_distances",         0},
         {"machine_start_gcode",              ""},
     });
     for (double &v : cfg.option<ConfigOptionFloats>("z_hop")->values)
@@ -1872,6 +1876,7 @@ void add_box(Model &model, const char *name, double x, double y, double sx, doub
     ModelObject *object = model.add_object();
     object->name        = name;
     object->add_volume(TriangleMesh(its_make_cube(sx, sy, sz)));
+    object->config.set("extruder", extruder);
     object->volumes.front()->config.set("extruder", extruder);
     object->add_instance()->set_offset(Vec3d(x, y, 0.));
     object->ensure_on_bed();
@@ -1890,7 +1895,9 @@ TEST_CASE("By object, an A2L user's plate: the end G-code starts 3 mm above the 
     Print print;
     print.apply(model, cfg);
     std::vector<StringObjectException> warnings;
-    REQUIRE(print.validate(&warnings).string.empty());
+    const StringObjectException error = print.validate(&warnings);
+    INFO(error.string);
+    REQUIRE(error.string.empty());
     print.set_status_silent();
     const std::string gcode = Test::gcode(print);
 
@@ -1910,7 +1917,9 @@ TEST_CASE("By object, an A2L user's plate: the end G-code starts 3 mm above the 
         // Between the objects the change template leaves the head at 59.6 + 3 while the writer still has the X/Y of the
         // front object's last layer. Nothing goes down before the head travels away from it (it used to go down to
         // 59.6, the front object's top, there).
-        const size_t at = gcode.find(a2l_change_mark);
+        // On a line of its own: the config block at the top of the file names it too.
+        // The last one: the first is the change to the first filament at the start.
+        const size_t at = gcode.rfind("\n" + std::string(a2l_change_mark) + "\n");
         REQUIRE(at != std::string::npos);
         std::istringstream lines(gcode.substr(at));
         double lowest_z = DBL_MAX;
