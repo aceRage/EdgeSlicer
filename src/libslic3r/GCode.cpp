@@ -5869,7 +5869,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                     // m_max_layer_z is the top of the layers without the Z offset, which every layer is
                     // printed with (change_layer): with an offset above 0 the nozzle went down into the
                     // copy just finished.
-                    file.write(m_writer.travel_to_z(m_max_layer_z + m_config.z_offset.value));
+                    // EDGE: never down, though. A filament change template can leave the head higher (the A2L's lifts
+                    // to max_layer_z + 3) while the writer still has the X/Y of the copy just finished: going down
+                    // to the tallest top there, before the travel away, could touch it. The first layer of the next
+                    // copy brings the head down once it is over that copy.
+                    file.write(m_writer.travel_to_z(std::max(double(m_max_layer_z) + m_config.z_offset.value,
+                                                             m_writer.get_position().z())));
                     file.write(this->travel_to(Point(0, 0), erNone, "move to origin position for next object"));
                     if (object_tower != nullptr && wipe_tower_type2)
                         // Per-object prime towers, Type 2: that travel took the pending z-hop, so the writer counts the
@@ -6045,10 +6050,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // the trash-bin macros) before they raise Z, so the head can hit an object printed earlier. Rise above
     // the tallest object first, as the travel between objects does. Written after the object's end label,
     // so it is not skipped with the object, and before the end G-code, so the time estimate counts it.
-    // The margin is the Z hop the travel between objects adds above the tallest top, at least 0.4 mm (what the
-    // Bambu end templates add to max_layer_z) for a filament with no hop.
+    // The margin is the Z hop, at least BY_OBJECT_END_LIFT_MARGIN (3 mm): the end templates run firmware macros at
+    // this height (the A2L's filament cut and trash-bin moves), and 0.4 mm above the tallest top was not enough
+    // there (an A2L touched the front object at the very end). The A2L's own filament change lifts to
+    // max_layer_z + 3 before the same cutter moves. Any last layer below the plate maximum lifts, however little.
     if (sequential_instances_printed > 1 && m_last_layer_z < m_max_layer_z - EPSILON && m_writer.extruder() != nullptr) {
-        const double margin = std::max(EXTRUDER_CONFIG(z_hop), 0.4);
+        const double margin = std::max(EXTRUDER_CONFIG(z_hop), BY_OBJECT_END_LIFT_MARGIN);
         const double clear_z = std::min(double(m_max_layer_z) + m_config.z_offset.value + margin, print.config().printable_height.value);
         if (clear_z > m_writer.get_position().z() + EPSILON) {
             file.write(m_writer.travel_to_z(clear_z, "lift above the printed objects before the end G-code"));
