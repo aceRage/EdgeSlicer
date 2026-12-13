@@ -80,18 +80,14 @@ bool AirbrushBakeParams::from_string(const std::string &s, AirbrushBakeParams &o
     return any;
 }
 
-EffectiveGrain effective_grain(const AirbrushBakeParams &params, bool flat)
+EffectiveGrain effective_grain(const AirbrushBakeParams &params, bool /* flat */)
 {
+    // Owner 2026-12-13 (#1445): tops and bottoms take the requested grain like walls and slopes. The
+    // P0 top floor (min_grain_top_mm) is no longer applied; it stays in the parameters only so old
+    // strings still read and write the same.
     EffectiveGrain g;
     const float req = std::max(params.grain_mm, 0.05f);
-    if (flat) {
-        if (req < params.min_grain_top_mm) {
-            g.grain_mm      = params.min_grain_top_mm;
-            g.tone_fallback = true;
-        } else
-            g.grain_mm = req;
-    } else
-        g.grain_mm = std::max(req, params.min_grain_wall_mm);
+    g.grain_mm      = std::max(req, params.min_grain_wall_mm);
     return g;
 }
 
@@ -404,7 +400,6 @@ struct CellAcc
     uint32_t                                 n            = 0;
     bool                                     has_existing = false;
     float                                    grain        = 1.f;
-    bool                                     tone         = false;
     // The decision: a state id, or -1 for "background" (keep what was there).
     int                                      outcome      = -1;
     bool                                     is_mix       = false;
@@ -524,7 +519,6 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
             ++c.n;
             c.has_existing |= le.existing != 0;
             c.grain = flat[f] ? gtop.grain_mm : gwall.grain_mm;
-            c.tone  = flat[f] && gtop.tone_fallback;
         }
     }
     res.stats.grain_cells = cells.size();
@@ -550,19 +544,9 @@ AirbrushBakeResult airbrush_bake(const indexed_triangle_set &its, const Airbrush
             ++res.stats.grain_cells_tone;
         if (total < params.min_coverage)
             continue;   // background
-        if (c.tone) {
-            // Tops asked for a grain finer than they can print: majority, no dithering.
-            size_t best   = 0;
-            float  bestw  = -1.f;
-            for (size_t s = 0; s < nslots; ++s)
-                if (cov[s] > bestw) {
-                    bestw = cov[s];
-                    best  = s;
-                }
-            if (bestw > 1.f - total)
-                c.outcome = slots[best];
-            continue;
-        }
+        // Tops are dithered like any other cell, at the requested grain. Until #1445 a top asked for
+        // a grain below the 0.8 mm top floor got 0.8 mm cells decided by majority - nothing below 50%
+        // coverage, solid paint above it - so a soft spray over a dome came out as square blocks.
         // The low band: the field smoothed over low_pass_mm, from neighbouring cells of the same
         // class and flatness.
         std::array<float, AIRBRUSH_MAX_SLOTS> low {};

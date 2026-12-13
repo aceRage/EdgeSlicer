@@ -1029,6 +1029,8 @@ nlohmann::json commit_spray(ModelObject& object, SprayPlan& plan)
                                 { "leaves_kept", st.leaves_kept },
                                 { "grain_wall_mm", st.grain_wall_mm },
                                 { "grain_top_mm", st.grain_top_mm },
+                                // Always false since #1445 (tops take the requested grain); kept so
+                                // the answer's shape does not change for older tablet apps.
                                 { "top_tone_fallback", st.top_tone_fallback },
                                 { "ms", job.result.bake_ms } } } });
     }
