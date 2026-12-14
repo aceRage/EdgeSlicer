@@ -150,6 +150,7 @@ add_executable(${_TEST_NAME}_tests
     plate_print_slots_tests.cpp
     plate_cut_membership_tests.cpp
     plate_duplicate_tests.cpp
+    plate_custom_gcode_remap_tests.cpp
     preset_mirror_tests.cpp
     preset_mirror_skip_tests.cpp
     vendor_install_stamp_tests.cpp
@@ -203,6 +204,8 @@ add_executable(${_TEST_NAME}_tests
     emboss_free_transform_tests.cpp
     dark_mode_background_tests.cpp
     labeled_static_box_tests.cpp
+    job_worker_tests.cpp
+    selection_local_displacement_tests.cpp
     # After the other wx-window tests: it starts a plain wxApp when none is up, and the tests
     # that run before it (hms_lookup_tests) call wxGetApp() whenever an app exists.
     theme_live_tests.cpp
@@ -217,6 +220,7 @@ add_executable(${_TEST_NAME}_tests
     emboss_font_search_tests.cpp
     imgui_font_ranges_tests.cpp
     imgui_tooltip_utf8_tests.cpp
+    imgui_decimal_separator_tests.cpp
     emboss_style_preview_tests.cpp
     printers_monitor_tests.cpp
     moonraker_progress_tests.cpp

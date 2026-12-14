@@ -13082,9 +13082,37 @@ enum ExportingStatus{
 class FloatFrame : public wxAuiFloatingFrame
 {
 public:
-    FloatFrame(wxWindow* parent, wxAuiManager* ownerMgr, const wxAuiPaneInfo& pane) : wxAuiFloatingFrame(parent, ownerMgr, pane)
+    // Orca #18050: wxAUI gives the frame of a pane without a close button (the sidebar) no close box, which
+    // leaves a dead close button in its title bar. Every frame gets a working one here: it closes a pane that
+    // can be closed, and docks one that cannot.
+    FloatFrame(wxWindow* parent, wxAuiManager* ownerMgr, const wxAuiPaneInfo& pane)
+        : wxAuiFloatingFrame(parent, ownerMgr, pane, wxID_ANY,
+                             wxRESIZE_BORDER | wxSYSTEM_MENU | wxCAPTION | wxCLOSE_BOX | wxFRAME_NO_TASKBAR |
+                                 wxFRAME_FLOAT_ON_PARENT | wxCLIP_CHILDREN)
     {
         wxGetApp().UpdateFrameDarkUI(this);
+        // Bound handlers run before wxAuiFloatingFrame's own, which closes the pane.
+        Bind(wxEVT_CLOSE_WINDOW, [this, pane_window = pane.window](wxCloseEvent& evt) {
+            wxAuiManager*  mgr     = GetOwnerManager();
+            wxWindow*      managed = mgr != nullptr ? mgr->GetManagedWindow() : nullptr;
+            wxAuiPaneInfo* info    = managed != nullptr ? &mgr->GetPane(pane_window) : nullptr;
+            if (info == nullptr || !info->IsOk() || info->HasCloseButton() || !evt.CanVeto()) {
+                evt.Skip();
+                return;
+            }
+            evt.Veto();
+            // Docking destroys this frame, so it waits until the close event is done with it.
+            managed->CallAfter([managed, pane_window] {
+                wxAuiManager* owner = wxAuiManager::GetManager(managed);
+                if (owner == nullptr)
+                    return;
+                wxAuiPaneInfo& floating = owner->GetPane(pane_window);
+                if (floating.IsOk() && floating.IsFloating()) {
+                    floating.Dock();
+                    owner->Update();
+                }
+            });
+        });
     }
 };
 
@@ -16560,8 +16588,21 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type, bool as_copy)
 
     std::string out_dir = (boost::filesystem::path(output_file).parent_path()).string();
 
+    // Orca #15447: an empty start folder opens the log folder on GTK (our working directory), so skip empty and missing folders.
+    // The first candidate is what the dialog always used; the others only apply when it is empty or gone.
+    auto *app_config = wxGetApp().app_config;
+    wxString start_dir = wxGetHomeDir();
+    for (const std::string &dir : {is_shapes_dir(out_dir) ? app_config->get_last_dir() : out_dir,
+                                   app_config->get_last_output_dir("", false), app_config->get_last_dir()}) {
+        boost::system::error_code ec;
+        if (!dir.empty() && boost::filesystem::is_directory(dir, ec)) {
+            start_dir = from_u8(dir);
+            break;
+        }
+    }
+
     wxFileDialog dlg(q, dlg_title,
-        is_shapes_dir(out_dir) ? from_u8(wxGetApp().app_config->get_last_dir()) : from_path(output_file.parent_path()), from_path(output_file.filename()),
+        start_dir, from_path(output_file.filename()),
         wildcard, wxFD_SAVE | wxFD_OVERWRITE_PROMPT | wxPD_APP_MODAL);
 
     int result = dlg.ShowModal();
@@ -22079,6 +22120,8 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
 
     // Make a copy of the snapshot, undo/redo could invalidate the iterator
     const UndoRedo::Snapshot snapshot_copy = *it_snapshot;
+    // Orca #17569: custom G-codes are not in the snapshot, so remap them by plate ID after the jump.
+    const std::vector<ObjectID> plate_ids_before = this->partplate_list.get_plate_ids();
     // Do the jump in time.
     GLCanvas3D* canvas = get_current_canvas3D();
     if (!canvas) return;
@@ -22087,6 +22130,7 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
     if (it_snapshot->timestamp < this->undo_redo_stack().active_snapshot_time() ?
         this->undo_redo_stack().undo(model, is_assemble ? assemble_view->get_canvas3d()->get_selection() : this->view3D->get_canvas3d()->get_selection(), is_assemble ? assemble_view->get_canvas3d()->get_gizmos_manager() : this->view3D->get_canvas3d()->get_gizmos_manager(), this->partplate_list, top_snapshot_data, it_snapshot->timestamp) :
         this->undo_redo_stack().redo(model, is_assemble ? assemble_view->get_canvas3d()->get_gizmos_manager() : this->view3D->get_canvas3d()->get_gizmos_manager(), this->partplate_list, it_snapshot->timestamp)) {
+        this->partplate_list.remap_custom_gcodes(plate_ids_before);
         if (printer_technology_changed) {
             // Switch to the other printer technology. Switch to the last printer active for that particular technology.
             AppConfig *app_config = wxGetApp().app_config;
