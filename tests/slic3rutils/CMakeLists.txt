@@ -150,6 +150,7 @@ add_executable(${_TEST_NAME}_tests
     plate_print_slots_tests.cpp
     plate_cut_membership_tests.cpp
     plate_duplicate_tests.cpp
+    plate_custom_gcode_remap_tests.cpp
     preset_mirror_tests.cpp
     preset_mirror_skip_tests.cpp
     vendor_install_stamp_tests.cpp
