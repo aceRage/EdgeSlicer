@@ -5147,6 +5147,24 @@ void  PrintObject::copy_layers_overhang_from_shared_object()
 }
 
 
+// Orca #17885: the first layer's bbox over all instances. Instances share the same slices, but have different
+// positions on the plate (before, only instances()[0] was counted). Shared by get_first_layer_bbox() and the Low RAM
+// copy remember_first_layer_for_release(), so the two cannot drift apart.
+BoundingBox PrintObject::first_layer_instances_bbox(const Layer &layer) const
+{
+    BoundingBox bbox;
+    BoundingBox layer_bbox;
+    for (const BoundingBox &bb : layer.lslices_bboxes)
+        layer_bbox.merge(bb);
+    if (layer_bbox.defined)
+        for (const PrintInstance &instance : instances()) {
+            BoundingBox bb = layer_bbox;
+            bb.translate(instance.shift_without_plate_offset());
+            bbox.merge(bb);
+        }
+    return bbox;
+}
+
 // BBS
 BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)
 {
@@ -5161,13 +5179,7 @@ BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std
     } else if (layer_count() > 0) {
         auto layer = get_layer(0);
         layer_height = layer->height;
-        // only work for object with single instance
-        auto shift = instances()[0].shift_without_plate_offset();
-        for (auto bb : layer->lslices_bboxes)
-        {
-            bb.translate(shift.x(), shift.y());
-            bbox.merge(bb);
-        }
+        bbox = first_layer_instances_bbox(*layer);
         for (auto slice : layer->lslices) {
             a += area(slice);
         }
