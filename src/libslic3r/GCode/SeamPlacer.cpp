@@ -425,20 +425,18 @@ struct GlobalModelInfo {
   }
 
   float calculate_point_visibility(const Vec3f &position) const {
-    std::vector<size_t> points = find_nearby_points(mesh_samples_tree, position, mesh_samples_radius);
-    if (points.empty()) {
-      return 1.0f;
-    }
-
     auto compute_dist_to_plane = [](const Vec3f &position, const Vec3f &plane_origin, const Vec3f &plane_normal) {
       Vec3f orig_to_point = position - plane_origin;
       return std::abs(orig_to_point.dot(plane_normal));
     };
 
+    // OrcaSlicer #17335: accumulated in the order find_nearby_points() lists the samples, without collecting them first:
+    // this runs for every seam candidate.
+    bool  any_sample = false;
     float total_weight = 0;
     float total_visibility = 0;
-    for (size_t i = 0; i < points.size(); ++i) {
-      size_t sample_idx = points[i];
+    visit_nearby_points(mesh_samples_tree, position, mesh_samples_radius, [&](size_t sample_idx) {
+      any_sample = true;
 
       Vec3f sample_point = this->mesh_samples.positions[sample_idx];
       Vec3f sample_normal = this->mesh_samples.normals[sample_idx];
@@ -447,10 +445,9 @@ struct GlobalModelInfo {
       weight += (mesh_samples_radius - (position - sample_point).norm());
       total_visibility += weight * mesh_samples_visibility[sample_idx];
       total_weight += weight;
-    }
+    });
 
-    return total_visibility / total_weight;
-
+    return any_sample ? total_visibility / total_weight : 1.0f;
   }
 
 #ifdef DEBUG_FILES
