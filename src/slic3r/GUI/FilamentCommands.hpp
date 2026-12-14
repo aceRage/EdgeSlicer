@@ -121,17 +121,21 @@ inline nlohmann::json rack_change_filament_json(bool load, const std::string& am
 //    tray_color "RRGGBBAA", nozzle_temp_min, nozzle_temp_max, tray_type}
 // An AMS slot is addressed as {ams_id = the unit's id, slot_id = tray_id = the slot}: an AMS 0..3 with
 // slots 0..3, an AMS HT 128+ with slot 0, the H3C's AMS 3H unit 32 with slots 0..8. No ams*4 packing
-// here, unlike ams_change_filament. The single-extruder external spool (VIRTUAL_TRAY_ID 254) is sent
-// as ams_id 255 / tray_id 254, as this fork always has.
+// here, unlike ams_change_filament. External spools have tray_id 254 (Bambu Studio's
+// VIRTUAL_TRAY_DEPUTY_ID) whichever spool it is. On a two-extruder printer ams_id stays 254 (left)
+// or 255 (right), as Bambu Studio sends it; it used to turn 254 into 255 (the other spool) and send
+// 255 with tray_id 0. On a one-extruder printer the fork's VIRTUAL_TRAY_ID 254 goes out as ams_id 255,
+// as this fork always has.
 inline nlohmann::json ams_filament_setting_json(int ams_id, int slot_id, const std::string& filament_id, const std::string& setting_id,
                                                 const std::string& tray_color, const std::string& tray_type, int nozzle_temp_min,
-                                                int nozzle_temp_max)
+                                                int nozzle_temp_max, bool multi_extruders = false)
 {
     int tag_ams_id  = ams_id;
     int tag_tray_id = slot_id;
-    if (ams_id == BAMBU_EXT_LEFT) {
+    if (ams_id == BAMBU_EXT_LEFT || ams_id == BAMBU_EXT_RIGHT) {
         tag_tray_id = BAMBU_EXT_LEFT;
-        tag_ams_id  = BAMBU_EXT_RIGHT;
+        if (!multi_extruders)
+            tag_ams_id = BAMBU_EXT_RIGHT;
     }
     nlohmann::json p;
     p["command"]         = "ams_filament_setting";

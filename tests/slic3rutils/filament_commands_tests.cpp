@@ -249,3 +249,23 @@ TEST_CASE("A reset clears the slot with empty ids and zero temperatures", "[Fila
     CHECK(p["nozzle_temp_min"] == 0);
     CHECK(p["nozzle_temp_max"] == 0);
 }
+
+TEST_CASE("ams_filament_setting on a two-extruder printer's external spools, as Bambu Studio sends them",
+          "[FilamentCommands][AmsFilamentSetting]")
+{
+    // H2D / H2C: 254 is the left (deputy) spool, 255 the right (main) one; tray_id is 254 for both.
+    const json left = ams_filament_setting_json(254, 0, "GFL99", "GFSL99", "FF0000FF", "PLA", 190, 230, true);
+    CHECK(left["ams_id"] == 254);
+    CHECK(left["tray_id"] == 254);
+    CHECK(left["slot_id"] == 0);
+    const json right = ams_filament_setting_json(255, 0, "GFL99", "GFSL99", "FF0000FF", "PLA", 190, 230, true);
+    CHECK(right["ams_id"] == 255);
+    CHECK(right["tray_id"] == 254);
+    // AMS slots are not touched by the flag.
+    CHECK(ams_filament_setting_json(128, 0, "", "", "", "", 0, 0, true)["tray_id"] == 0);
+    CHECK(ams_filament_setting_json(1, 3, "", "", "", "", 0, 0, true)["ams_id"] == 1);
+    // One extruder: either id is the one spool holder, ams 255 / tray 254.
+    const json single = ams_filament_setting_json(255, 0, "", "", "", "", 0, 0, false);
+    CHECK(single["ams_id"] == 255);
+    CHECK(single["tray_id"] == 254);
+}

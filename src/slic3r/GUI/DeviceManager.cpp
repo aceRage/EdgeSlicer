@@ -2338,10 +2338,11 @@ int MachineObject::command_ams_calibrate(int ams_id)
 int MachineObject::command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type, int nozzle_temp_min, int nozzle_temp_max)
 {
     // The payload is built in one place (FilamentCommands.hpp), unit tested per AMS kind; the
-    // single-extruder external spool (VIRTUAL_TRAY_ID) goes out as ams_id 255 / tray_id 254.
+    // single-extruder external spool (VIRTUAL_TRAY_ID) goes out as ams_id 255 / tray_id 254, a
+    // two-extruder printer's 254 / 255 as themselves with tray_id 254 (Bambu Studio).
     json j;
     j["print"]                = GUI::FilamentCommands::ams_filament_setting_json(ams_id, slot_id, filament_id, setting_id, tray_color, tray_type,
-                                                                                 nozzle_temp_min, nozzle_temp_max);
+                                                                                 nozzle_temp_min, nozzle_temp_max, is_multi_extruders());
     j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
 
     BOOST_LOG_TRIVIAL(info) << "command_ams_filament_settings, ams_id = " << j["print"]["ams_id"] << ", slot_id = " << slot_id

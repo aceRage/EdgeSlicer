@@ -784,11 +784,14 @@ void AMSMaterialsSetting::on_picker_color(wxCommandEvent& event)
 
 void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
 {
-    if(!m_is_third)
+    if (!m_is_third) {
+        BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour not offered, read-only RFID spool (ams " << ams_id << " slot " << slot_id << ")";
         return;
+    }
 
     if (obj->is_in_printing() || obj->can_resume()) {
         if (!obj->is_support_filament_setting_inprinting) {
+            BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour not offered while printing (ams " << ams_id << " slot " << slot_id << ")";
             return;
         }
     }
@@ -808,6 +811,24 @@ void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
     m_color_picker_popup.Position(popup_pos, wxSize(0, 0));
     m_color_picker_popup.set_ams_colours(ams_colors);
     m_color_picker_popup.set_def_colour(m_clr_picker->m_colour);
+
+    // The popup opens to the left of the swatch by its own width + 95. With the dialog by the AMS
+    // panel near the left edge of a screen (the painted AMS view of the H2D / H2C / H3C) that is off
+    // the display, where the popup opens and closes unseen. Keep it whole on the dialog's display,
+    // with the size it has now that its colours are set.
+    {
+        int display = wxDisplay::GetFromWindow(this);
+        const wxRect area   = wxDisplay(display == wxNOT_FOUND ? 0u : unsigned(display)).GetClientArea();
+        const wxRect wanted = m_color_picker_popup.GetRect();
+        const wxRect placed = AmsDialogPlacement::clamp_to_area(wanted, area);
+        if (placed.GetPosition() != wanted.GetPosition())
+            m_color_picker_popup.Move(placed.GetPosition());
+        BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour popup with " << ams_colors.size() << " AMS colours at " << placed.x << ","
+                                << placed.y << " size " << placed.width << "x" << placed.height
+                                << (placed.GetPosition() != wanted.GetPosition() ?
+                                        " (moved on screen from " + std::to_string(wanted.x) + "," + std::to_string(wanted.y) + ")" :
+                                        std::string());
+    }
     m_color_picker_popup.Popup();
 }
 
