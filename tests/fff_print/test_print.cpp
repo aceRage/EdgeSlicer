@@ -11,6 +11,7 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/MixedFilamentCliGates.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Slicing.hpp"
@@ -19,6 +20,7 @@
 #include "test_data.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <initializer_list>
 #include <boost/filesystem/path.hpp>
 #include <boost/nowide/cstdio.hpp>
@@ -3728,4 +3730,115 @@ TEST_CASE("Copies of an object printed over each other are reported as a path co
     // Half of each copy in the other (copies right on top of each other print the same lines, which do not cross).
     CHECK(conflict_of_cubes({ { 0., 5. } }).has_value());
     CHECK_FALSE(conflict_of_cubes({ { 0., 30. } }).has_value());
+}
+
+// OrcaSlicer #17335 runs the object steps of Print::process() on the objects together. EdgeSlicer keeps them object by
+// object in Low RAM mode, which makes Low RAM the reference here: the G-code must not change.
+namespace {
+
+struct MemoryModeScope
+{
+    MemoryMode previous = memory_mode_setting();
+    explicit MemoryModeScope(MemoryMode mode) { set_memory_mode(mode); }
+    ~MemoryModeScope() { set_memory_mode(previous); }
+};
+
+// Five different objects, one of them with copies at three scales (three PrintObjects of one ModelObject), with walls,
+// infill, supports and ironing on.
+void make_plate(Slic3r::Model &model, Slic3r::Print &print, DynamicPrintConfig &config, const std::string &density = "15%")
+{
+    config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", "0.2" }, { "initial_layer_print_height", "0.2" },
+                                    { "sparse_infill_density", density }, { "enable_support", "1" },
+                                    { "ironing_type", "top" }, { "layer_change_gcode", "G92 E0" } });
+    const std::vector<std::pair<TestMesh, Vec3d>> meshes = { { TestMesh::cube_20x20x20, Vec3d(60., 60., 0.) },
+                                                             { TestMesh::overhang, Vec3d(120., 60., 0.) },
+                                                             { TestMesh::pyramid, Vec3d(180., 60., 0.) },
+                                                             { TestMesh::cube_with_hole, Vec3d(60., 150., 0.) } };
+    for (const auto &[mesh, offset] : meshes) {
+        ModelObject *object = model.add_object();
+        object->name        = "object " + std::to_string(model.objects.size());
+        object->add_volume(Test::mesh(mesh));
+        object->add_instance()->set_offset(offset);
+    }
+    ModelObject *copies = model.add_object();
+    copies->name        = "copies";
+    copies->add_volume(make_cube(10., 12., 8.));
+    for (double scale : { 1., 1.5, 0.7 }) {
+        ModelInstance *instance = copies->add_instance();
+        instance->set_offset(Vec3d(130. + 30. * double(copies->instances.size()), 160., 0.));
+        instance->set_scaling_factor(Vec3d(scale, scale, scale));
+    }
+    for (ModelObject *object : model.objects) {
+        object->ensure_on_bed();
+        print.auto_assign_extruders(object);
+    }
+    print.set_status_silent();
+    print.apply(model, config);
+}
+
+// The G-code without its comments (which carry the time of the export).
+std::string gcode_moves(Slic3r::Print &print)
+{
+    std::istringstream in(Test::gcode(print));
+    std::string        out, line;
+    while (std::getline(in, line))
+        if (! line.empty() && line.front() != ';')
+            out += line + '\n';
+    return out;
+}
+
+std::string plate_moves(MemoryMode mode, const std::string &density = "15%")
+{
+    MemoryModeScope    scope(mode);
+    Slic3r::Model      model;
+    Slic3r::Print      print;
+    DynamicPrintConfig config;
+    make_plate(model, print, config, density);
+    REQUIRE(print.objects().size() >= 6);
+    return gcode_moves(print);
+}
+
+} // namespace
+
+TEST_CASE("Objects processed together give the G-code they give one after another", "[Print][ParallelObjects][slow]")
+{
+    const std::string together = plate_moves(MemoryMode::Normal);
+    CHECK(! together.empty());
+    CHECK(together == plate_moves(MemoryMode::Low));
+    // And again, so that a race would have a second chance to show.
+    CHECK(together == plate_moves(MemoryMode::Normal));
+}
+
+TEST_CASE("Objects processed together again after a setting change give a fresh slice's G-code", "[Print][ParallelObjects][slow]")
+{
+    MemoryModeScope    scope(MemoryMode::Normal);
+    Slic3r::Model      model;
+    Slic3r::Print      print;
+    DynamicPrintConfig config;
+    make_plate(model, print, config);
+    print.process();
+    config.set_deserialize_strict({ { "sparse_infill_density", "35%" } });
+    print.apply(model, config);
+    CHECK(gcode_moves(print) == plate_moves(MemoryMode::Normal, "35%"));
+}
+
+TEST_CASE("The status callback is not entered by two objects at once", "[Print][ParallelObjects]")
+{
+    MemoryModeScope    scope(MemoryMode::Normal);
+    Slic3r::Model      model;
+    Slic3r::Print      print;
+    DynamicPrintConfig config;
+    make_plate(model, print, config);
+    std::atomic<int> inside { 0 }, most_inside { 0 }, calls { 0 };
+    print.set_status_callback([&](const PrintBase::SlicingStatus &) {
+        const int now = ++ inside;
+        int       most = most_inside.load();
+        while (now > most && ! most_inside.compare_exchange_weak(most, now)) {}
+        ++ calls;
+        -- inside;
+    });
+    print.process();
+    CHECK(calls > 0);
+    CHECK(most_inside == 1);
 }
