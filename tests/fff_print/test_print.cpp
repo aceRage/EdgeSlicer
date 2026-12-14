@@ -2658,6 +2658,39 @@ TEST_CASE("Print::validate refuses a flow ratio of 0 on a filament only a custom
     CHECK(err.string.find("filament 2") != std::string::npos);
 }
 
+// Ported from OrcaSlicer #18109.
+TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab printers", "[Print][validate][Regression]")
+{
+    // Filament presets use 0 to mark an unsupported plate type; other printers also use it to print on an unheated bed.
+    const bool bbl = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("support_multi_bed_types", new ConfigOptionBool(true));
+    config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
+    config.set_key_value("textured_plate_temp", new ConfigOptionInts{ 0 });
+    config.set_key_value("textured_plate_temp_initial_layer", new ConfigOptionInts{ 0 });
+
+    Slic3r::Model model;
+    Slic3r::Print print;
+    print.is_BBL_printer() = bbl;
+    validate_build_cubes(model, print, config, /*n=*/1, /*overlap=*/false);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = print.validate(&warnings);
+
+    const auto is_bed_type = [](const StringObjectException& e) { return e.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE; };
+    const auto bed_type_warnings = std::count_if(warnings.begin(), warnings.end(), is_bed_type);
+    INFO("BBL " << bbl << ", error: " << err.string);
+    if (bbl) {
+        CHECK(is_bed_type(err));
+        CHECK(bed_type_warnings == 0);
+    } else {
+        CHECK(err.string.empty());
+        CHECK(bed_type_warnings == 1);
+        for (const StringObjectException& w : warnings)
+            if (is_bed_type(w))
+                CHECK(w.is_warning);
+    }
+}
+
 TEST_CASE("Print::validate accepts non-zero flow ratios", "[Print][validate]")
 {
     CHECK(validate_flow_ratios({0.95, 1.05}, 2).string.empty());
@@ -3618,4 +3651,35 @@ TEST_CASE("Print validation warns about crossing sparse infill walls of more tha
     std::vector<StringObjectException> warnings;
     REQUIRE(validate_cubes(config, warnings).string.empty());
     CHECK(count_opt_key(warnings, "sparse_infill_strategy") == (warned ? 1u : 0u));
+}
+
+// Ported from OrcaSlicer #17388 (Edge has no test_conflict_checker.cpp, so the setup is written here).
+TEST_CASE("Overlapping objects are reported at their lowest conflicting layer", "[Print][ConflictChecker]")
+{
+    // Two 20 mm cubes that overlap by 10 mm cross each other's walls on every layer. The layers are checked in
+    // parallel, and the lowest of them is reported, whichever thread finds a conflict first. Before the fix the
+    // first task to finish was reported, so the layer varied: a few slices make a wrong layer likelier to show.
+    for (int run = 0; run < 3; ++run) {
+        INFO("run " << run);
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 } });
+        Slic3r::Model model;
+        Slic3r::Print print;
+        for (double x : { 0., 10. }) {
+            ModelObject *object = model.add_object();
+            object->name        = x == 0. ? "left" : "right";
+            // Not the same mesh twice, so the second object slices its own layers rather than sharing the first's.
+            object->add_volume(make_cube(20., 20., x == 0. ? 20. : 18.));
+            object->add_instance()->set_offset(Vec3d(100. + x, 100., 0.));
+            object->ensure_on_bed();
+            print.auto_assign_extruders(object);
+        }
+        print.set_status_silent();
+        print.apply(model, config);
+        print.process();
+
+        const ConflictResultOpt conflict = print.get_conflict_result();
+        REQUIRE(conflict.has_value());
+        CHECK(std::abs(conflict->_height - print.objects().front()->layers().front()->bottom_z()) < EPSILON);
+    }
 }

@@ -1863,11 +1863,8 @@ void PrintObject::remember_first_layer_for_release()
         return;
     // As get_first_layer_bbox() computes it from the layers (the brim bbox it may return instead is kept anyway).
     const Layer *layer = get_layer(0);
-    const Point  shift = instances()[0].shift_without_plate_offset();
-    for (BoundingBox bb : layer->lslices_bboxes) {
-        bb.translate(shift.x(), shift.y());
-        m_released_first_layer.bbox.merge(bb);
-    }
+    // Orca #17885: all instances, by the same helper get_first_layer_bbox() uses.
+    m_released_first_layer.bbox = first_layer_instances_bbox(*layer);
     // Summed exactly as there (float += double), so the area is the same to the last bit.
     float a = 0;
     for (const ExPolygon &slice : layer->lslices)

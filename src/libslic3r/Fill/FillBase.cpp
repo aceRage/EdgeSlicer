@@ -669,10 +669,20 @@ static inline double take_ccw_limited(Polyline &pl, const Points &contour, const
 static void take(Polyline &pl1, const Polyline &pl2, const Points &contour, size_t idx_start, size_t idx_end, bool clockwise)
 {
 #ifndef NDEBUG
-	assert(idx_start != idx_end);
     assert(pl1.size() >= 2);
     assert(pl2.size() >= 2);
 #endif /* NDEBUG */
+
+    // Orca #18228 (Bambu b049b1e82b): both ends snapped to one contour point (a gyroid crest on the border):
+    // join them instead of looping the contour, which take_cw_full() / take_ccw_full() would walk all around.
+    // EdgeSlicer: our multiline_fill() shifts copies sideways, and a short copy may snap onto both ends of its twin.
+    // Joining those would print the line there and back; keep the old contour walk for that case.
+    if (idx_start == idx_end &&
+        !(pl1.size() == pl2.size() && std::equal(pl1.points.begin(), pl1.points.end(), pl2.points.rbegin()))) {
+        assert(pl1.points.back() == contour[idx_start] && pl2.points.front() == contour[idx_start]);
+        pl1.points.insert(pl1.points.end(), pl2.points.begin() + 1, pl2.points.end());
+        return;
+    }
 
 	{
 		// Reserve memory at pl1 for the connecting contour and pl2.

@@ -998,6 +998,8 @@ public:
     ReleasedFirstLayer      m_released_first_layer;
     // Step 1 of Print::release_slice_data(): remember the first layer while the layers (own or shared) are there.
     void                    remember_first_layer_for_release();
+    // The bbox of `layer`'s slices over all instances, without the plate offset (get_first_layer_bbox()).
+    BoundingBox             first_layer_instances_bbox(const Layer &layer) const;
     // Step 2: free this object's layers and support layers and mark all its steps undone, without the cancel
     // callback (nothing is running on this print). Call clear_shared_object() on every object first.
     void                    release_slice_data();

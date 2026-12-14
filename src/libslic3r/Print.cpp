@@ -4660,34 +4660,35 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
     assert(bed_type_def != nullptr);
 
-	    // ORCA: check if bed type is compatible with all selected filaments
+	    // ORCA: a bed temperature of 0 marks the plate type as unsupported, but other printers also use it for an
+	    // unheated bed (Orca #18109): refused on Bambu Lab printers only, a warning elsewhere.
 	    if (is_BBL_printer() || m_config.support_multi_bed_types.value) {
 	    const t_config_enum_values* bed_type_keys_map = bed_type_def->enum_keys_map;
+	    const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
 	    for (unsigned int extruder_id : extruders) {
-	        const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
-	        for (unsigned int extruder_id : extruders) {
-	            int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
-	            if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
-	                std::string bed_type_name;
-	                for (auto item : *bed_type_keys_map) {
-	                    if (item.second == m_config.curr_bed_type) {
-	                        bed_type_name = item.first;
-	                        break;
-	                    }
+	        int curr_bed_temp = bed_temp_opt->get_at(extruder_id);
+	        if (curr_bed_temp == 0 && bed_type_keys_map != nullptr) {
+	            std::string bed_type_name;
+	            for (auto item : *bed_type_keys_map) {
+	                if (item.second == m_config.curr_bed_type) {
+	                    bed_type_name = item.first;
+	                    break;
 	                }
+	            }
 
-	                StringObjectException except;
-	                except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
-	                except.string += "\n";
-	                except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
-	                except.params.push_back(std::to_string(this->get_plate_index() + 1));
-	                except.params.push_back(L(bed_type_name));
-	                except.params.push_back(std::to_string(extruder_id+1));
-	                except.object = nullptr;
+	            StringObjectException except;
+	            except.string = Slic3r::format(L("Plate %d: %s does not support filament %s"), this->get_plate_index() + 1, L(bed_type_name), extruder_id + 1);
+	            except.string += "\n";
+	            except.type   = STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
+	            except.params.push_back(std::to_string(this->get_plate_index() + 1));
+	            except.params.push_back(L(bed_type_name));
+	            except.params.push_back(std::to_string(extruder_id+1));
+	            except.object = nullptr;
+	            if (is_BBL_printer())
 	                return except;
-	           }
-            }
-        }
+	            add_warning(std::move(except));
+	        }
+	    }
     }
 
     // check if print speed/accel/jerk is higher than the maximum speed of the printer
@@ -5146,6 +5147,24 @@ void  PrintObject::copy_layers_overhang_from_shared_object()
 }
 
 
+// Orca #17885: the first layer's bbox over all instances. Instances share the same slices, but have different
+// positions on the plate (before, only instances()[0] was counted). Shared by get_first_layer_bbox() and the Low RAM
+// copy remember_first_layer_for_release(), so the two cannot drift apart.
+BoundingBox PrintObject::first_layer_instances_bbox(const Layer &layer) const
+{
+    BoundingBox bbox;
+    BoundingBox layer_bbox;
+    for (const BoundingBox &bb : layer.lslices_bboxes)
+        layer_bbox.merge(bb);
+    if (layer_bbox.defined)
+        for (const PrintInstance &instance : instances()) {
+            BoundingBox bb = layer_bbox;
+            bb.translate(instance.shift_without_plate_offset());
+            bbox.merge(bb);
+        }
+    return bbox;
+}
+
 // BBS
 BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)
 {
@@ -5160,13 +5179,7 @@ BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std
     } else if (layer_count() > 0) {
         auto layer = get_layer(0);
         layer_height = layer->height;
-        // only work for object with single instance
-        auto shift = instances()[0].shift_without_plate_offset();
-        for (auto bb : layer->lslices_bboxes)
-        {
-            bb.translate(shift.x(), shift.y());
-            bbox.merge(bb);
-        }
+        bbox = first_layer_instances_bbox(*layer);
         for (auto slice : layer->lslices) {
             a += area(slice);
         }

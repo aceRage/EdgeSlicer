@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <map>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -50,6 +51,9 @@ TEST_CASE("Reserved keyword detection follows the printer kind it is given", "[G
         // nor one trailing a real command is a reserved use.
         {"tag text later in the comment", "; the TYPE:Prime tower marker", false, false},
         {"tag trailing a command", "G1 X10 ;TYPE:Prime tower", false, false},
+        // Orca #17993: the processor takes an indented tag as a tag, so it is a reserved use too.
+        {"indented tag", "  ;TYPE:Prime tower", false, true},
+        {"tab-indented bbl tag", "\t; FEATURE: Outer wall", true, false},
     };
 
     for (const auto &test_case : cases) {
@@ -1008,6 +1012,44 @@ TEST_CASE("Each extrusion weighs its filament's density", "[GCodeProcessor][Cent
     CHECK_THAT((plate - light).dot(dense - light) / (dense - light).squaredNorm(), Catch::Matchers::WithinAbs(0.75, 0.01));
 }
 
+// Ported from OrcaSlicer #18097.
+TEST_CASE("Prime tower volume is credited to the filament that extruded it", "[GCodeProcessor][Regression]")
+{
+    // T0 prints a sparse tower stretch of 2 mm of filament with no tool change block around it, then a
+    // tool change block switches to T1, which purges 1 mm. Both filaments share one nozzle, or each
+    // has its own. (Edge's nozzle_volume is one value and defaults to 0, so no flush split is in play.)
+    const bool own_nozzles = GENERATE(false, true);
+    FullPrintConfig config;
+    config.gcode_flavor.value       = gcfMarlinFirmware;
+    config.filament_diameter.values = { 1.75, 1.75 };
+    config.filament_map.values      = own_nozzles ? std::vector<int>{ 1, 2 } : std::vector<int>{ 1, 1 };
+    if (own_nozzles)
+        config.nozzle_diameter.values = { 0.4, 0.4 };
+    const std::string tower       = "; FEATURE: " + ExtrusionEntity::role_to_string(erWipeTower) + "\n";
+    const std::string tower_start = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start) + "\n";
+    const std::string tower_end   = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n";
+    const std::string gcode = "M83\nG90\nT0\n; CHANGE_LAYER\nG1 X10 Y10 Z0.2 F12000\n" + tower +
+                              "G1 X20 Y10 E1\nG1 X20 Y20 E1\n" + tower_start + "T1\n" + tower + "G1 X30 Y20 E1\n" + tower_end;
+
+    // s_IsBBLPrinter selects the "; FEATURE: " tags this G-code uses.
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = true;
+    GCodeProcessor processor;
+    processor.apply_config(config);
+    processor.initialize("tower.gcode");
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+
+    INFO("own nozzles " << own_nozzles);
+    const std::map<size_t, double> &volumes    = processor.result().print_statistics.wipe_tower_volumes_per_extruder;
+    const double                    mm3_per_mm = PI / 4. * 1.75 * 1.75;
+    REQUIRE(volumes.count(0) == 1);
+    REQUIRE(volumes.count(1) == 1);
+    CHECK_THAT(volumes.at(0), Catch::Matchers::WithinRel(2. * mm3_per_mm, 0.01));
+    CHECK_THAT(volumes.at(1), Catch::Matchers::WithinRel(1. * mm3_per_mm, 0.01));
+}
+
 // Orca #17328: the comment carries the first layer's time, not the start G-code's time. A 50 mm move at
 // F60 (1 mm/s) makes the start block about 50 s, so the two times format to different strings and the
 // check below tells them apart. As upstream sums it, the first layer's time is everything up to the second
@@ -1078,4 +1120,76 @@ TEST_CASE("get_last_z_from_gcode tracks G90/G91 so a relative lift is not absolu
         REQUIRE_FALSE(last_z(gcode, 10.0, z));
         REQUIRE_THAT(z, Catch::Matchers::WithinAbs(42., 1e-9));
     }
+}
+
+// Ported from OrcaSlicer #17993 (tag part; Edge reads ";VG1" as a tag in process_tags()).
+namespace {
+
+struct VirtualFlushEstimate
+{
+    double time;
+    double flush;
+};
+
+// The estimate of G-code with a virtual flush whose lines are indented by `indent`, as in a custom G-code
+// {if} block, streamed through the processor as an export does or loaded from a .gcode file.
+VirtualFlushEstimate estimate_virtual_flush(const std::string &indent, bool load_from_file)
+{
+    const std::string gcode = "M83\nG90\nT0\nG1 X10 Y10 Z0.2 F3000\nG1 X20 Y10 E1 F1200\n" +
+                              indent + "; VFLUSH_START\n" +
+                              indent + ";VG1 E4 F200\n" +
+                              indent + "; VFLUSH_END\n" +
+                              "G1 X30 Y10 E1 F1200\n";
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_extruders(1);
+    config.set_num_filaments(1);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75 };
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin" } });
+
+    GCodeProcessor::s_IsBBLPrinter = true;
+    GCodeProcessor processor;
+    GCodeProcessorResult result;
+    if (load_from_file) {
+        std::string block = "; CONFIG_BLOCK_START\n";
+        for (const std::string &key : config.keys())
+            block += "; " + key + " = " + config.opt_serialize(key) + "\n";
+        block += "; CONFIG_BLOCK_END\n";
+        const boost::filesystem::path temp = Test::scratch_path();
+        const ScopeGuard remove_temp([&temp] { boost::filesystem::remove(temp); });
+        save_string_file(temp, "; generated by OrcaSlicer\n" + gcode + block);
+        processor.process_file(temp.string());
+        result = processor.extract_result();
+    } else {
+        // The DynamicPrintConfig overload is private (it is the file loader's); an export streams with a PrintConfig.
+        FullPrintConfig full_config;
+        full_config.apply(config, true);
+        processor.apply_config(full_config);
+        processor.initialize("stream.gcode");
+        processor.process_buffer(gcode);
+        processor.finalize(false);
+        result = processor.extract_result();
+    }
+    double flush = 0.;
+    for (const auto &[filament, volume] : result.print_statistics.flush_per_filament)
+        flush += volume;
+    return { double(result.print_statistics.modes[size_t(PrintEstimatedStatistics::ETimeMode::Normal)].time), flush };
+}
+
+} // namespace
+
+TEST_CASE("Indented virtual commands and tags count in the estimate like unindented ones", "[GCodeProcessor][Regression]")
+{
+    const bool was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+
+    const bool        load_from_file = GENERATE(false, true);
+    const std::string indent         = GENERATE(std::string("  "), std::string("\t"));
+    CAPTURE(load_from_file, indent.size());
+
+    const VirtualFlushEstimate flat     = estimate_virtual_flush("", load_from_file);
+    const VirtualFlushEstimate indented = estimate_virtual_flush(indent, load_from_file);
+    // The ";VG1 E4" inside the VFLUSH markers flushes 4 mm of the 1.75 mm filament.
+    CHECK_THAT(flat.flush, Catch::Matchers::WithinRel(PI * 0.875 * 0.875 * 4., 1e-4));
+    CHECK_THAT(indented.flush, Catch::Matchers::WithinRel(flat.flush, 1e-6));
+    CHECK_THAT(indented.time, Catch::Matchers::WithinRel(flat.time, 1e-6));
 }

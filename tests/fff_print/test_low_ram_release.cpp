@@ -213,6 +213,63 @@ TEST_CASE("Low RAM release: organic tree support layers are freed and come back 
     require_release_round_trip(Shape::OrganicDeck);
 }
 
+// Orca #17885: get_first_layer_bbox() counted instances()[0] only, and so did the copy Low RAM keeps of it
+// (PrintObject::remember_first_layer_for_release()). Both now span every instance, the same before and after a release.
+TEST_CASE("A released print keeps the first-layer bbox of all instances", "[LowRam][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        // A brim bbox would be returned instead of the slices' one.
+        { "brim_type", "no_brim" },
+        { "skirt_loops", 0 },
+    });
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "cube_copies";
+    object->add_volume(make_cube(10., 10., 4.));
+    // Three copies: 60 mm apart in X from the first to the last, 20 mm in Y.
+    for (const Vec3d &offset : { Vec3d(70., 90., 0.), Vec3d(100., 90., 0.), Vec3d(130., 110., 0.) })
+        object->add_instance()->set_offset(offset);
+    object->ensure_on_bed();
+
+    Print print;
+    print.set_status_silent();
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    const std::string    path = Test::scratch_path().string();
+    GCodeProcessorResult result;
+    print.process();
+    print.export_gcode(path, &result, nullptr);
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject &print_object = *print.objects().front();
+    REQUIRE(print_object.instances().size() == 3);
+    REQUIRE(!print_object.has_brim());
+
+    BoundingBox one;
+    for (const BoundingBox &bb : print_object.get_layer(0)->lslices_bboxes)
+        one.merge(bb);
+    REQUIRE(one.defined);
+
+    const std::vector<FirstLayer> before = first_layers(print);
+    REQUIRE(before.size() == 1);
+    REQUIRE(before.front().bbox.defined);
+    CHECK(std::abs(before.front().bbox.size().x() - (one.size().x() + scaled(60.))) <= scaled(0.01));
+    CHECK(std::abs(before.front().bbox.size().y() - (one.size().y() + scaled(20.))) <= scaled(0.01));
+
+    REQUIRE(print.release_slice_data());
+    REQUIRE(print.objects().front()->layer_count() == 0);
+    const std::vector<FirstLayer> after = first_layers(print);
+    REQUIRE(after.size() == 1);
+    CHECK(after.front().bbox.min == before.front().bbox.min);
+    CHECK(after.front().bbox.max == before.front().bbox.max);
+    CHECK(after.front().area == before.front().area);
+    CHECK(after.front().layer_height == before.front().layer_height);
+
+    boost::nowide::remove(path.c_str());
+}
+
 TEST_CASE("Low RAM release: an unsliced print and an empty result release nothing", "[LowRam]")
 {
     Print              print;
