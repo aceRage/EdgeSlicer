@@ -3232,7 +3232,7 @@ int ModelVolume::extruder_id() const
     return extruder_id;
 }
 
-// Guards the lazily filled cache of ModelVolume::is_splittable(). The PrintObjects made from one
+// Guards the lazily filled caches of the ModelVolumes (is_splittable(), get_extruders()). The PrintObjects made from one
 // ModelObject, one per distinct instance transformation, share its ModelVolumes and run their slicing steps at the same
 // time, so they may ask the same volume at once.
 static std::mutex model_volume_cache_mutex;
@@ -3263,21 +3263,33 @@ std::vector<int> ModelVolume::get_extruders() const
         || this->is_precise_seam()) // Precise Seam is non-printing helper geometry
         return std::vector<int>();
 
-    if (mmu_segmentation_facets.timestamp() != mmuseg_ts) {
+    // The painted filaments are cached by the timestamp of the paint. Several PrintObjects of one ModelObject ask while they
+    // slice at the same time, so the cache is read and written under a lock, as in is_splittable(); the facets are
+    // collected outside it.
+    std::vector<int> volume_extruders;
+    const Timestamp  paint_ts = mmu_segmentation_facets.timestamp();
+    bool             cached   = false;
+    {
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        if (paint_ts == mmuseg_ts) {
+            volume_extruders = mmuseg_extruders;
+            cached           = true;
+        }
+    }
+    if (! cached) {
         std::vector<indexed_triangle_set> its_per_type;
-        mmuseg_extruders.clear();
-        mmuseg_ts = mmu_segmentation_facets.timestamp();
         mmu_segmentation_facets.get_facets(*this, its_per_type);
         for (int idx = 1; idx < its_per_type.size(); idx++) {
             indexed_triangle_set& its = its_per_type[idx];
             if (its.indices.empty())
                 continue;
 
-            mmuseg_extruders.push_back(idx);
+            volume_extruders.push_back(idx);
         }
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        mmuseg_extruders = volume_extruders;
+        mmuseg_ts        = paint_ts;
     }
-
-    std::vector<int> volume_extruders = mmuseg_extruders;
 
     int volume_extruder_id = this->extruder_id();
     if (volume_extruder_id > 0)
