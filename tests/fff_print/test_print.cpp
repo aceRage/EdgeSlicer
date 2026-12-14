@@ -3842,3 +3842,34 @@ TEST_CASE("The status callback is not entered by two objects at once", "[Print][
     CHECK(calls > 0);
     CHECK(most_inside == 1);
 }
+
+// OrcaSlicer #17335 places the seams of up to four objects at once (one at a time in Low RAM mode).
+TEST_CASE("Seams placed on sixteen objects at once are the seams placed one object at a time", "[Print][ParallelObjects][Seam][slow]")
+{
+    const std::string seam = GENERATE(std::string("random"), std::string("aligned"));
+    CAPTURE(seam);
+    auto moves = [&seam](MemoryMode mode) {
+        MemoryModeScope    scope(mode);
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({ { "layer_height", "0.2" }, { "initial_layer_print_height", "0.2" },
+                                        { "seam_position", seam }, { "layer_change_gcode", "G92 E0" } });
+        Slic3r::Model model;
+        Slic3r::Print print;
+        for (int i = 0; i < 16; ++ i) {
+            ModelObject *object = model.add_object();
+            object->name        = "cube " + std::to_string(i);
+            // Each its own size, so that no object shares another's layers.
+            object->add_volume(make_cube(8. + 0.5 * double(i % 4), 8. + 0.5 * double(i / 4), 4. + 0.25 * double(i)));
+            object->add_instance()->set_offset(Vec3d(40. + 25. * double(i % 4), 40. + 25. * double(i / 4), 0.));
+            object->ensure_on_bed();
+            print.auto_assign_extruders(object);
+        }
+        print.set_status_silent();
+        print.apply(model, config);
+        REQUIRE(print.objects().size() == 16);
+        return gcode_moves(print);
+    };
+    const std::string together = moves(MemoryMode::Normal);
+    CHECK(! together.empty());
+    CHECK(together == moves(MemoryMode::Low));
+}
