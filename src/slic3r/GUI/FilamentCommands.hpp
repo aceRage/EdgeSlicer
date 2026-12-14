@@ -114,6 +114,39 @@ inline nlohmann::json rack_change_filament_json(bool load, const std::string& am
     return p;
 }
 
+// The "print" object of an ams_filament_setting command (the Device tab's AMS slot dialog, and the
+// automatic reset in check_ams_filament_valid), without its sequence_id. Bambu Studio's
+// command_ams_filament_settings sends the same keys for every AMS kind:
+//   {command, ams_id, slot_id, tray_id, tray_info_idx (filament id, "GFA00"), setting_id,
+//    tray_color "RRGGBBAA", nozzle_temp_min, nozzle_temp_max, tray_type}
+// An AMS slot is addressed as {ams_id = the unit's id, slot_id = tray_id = the slot}: an AMS 0..3 with
+// slots 0..3, an AMS HT 128+ with slot 0, the H3C's AMS 3H unit 32 with slots 0..8. No ams*4 packing
+// here, unlike ams_change_filament. The single-extruder external spool (VIRTUAL_TRAY_ID 254) is sent
+// as ams_id 255 / tray_id 254, as this fork always has.
+inline nlohmann::json ams_filament_setting_json(int ams_id, int slot_id, const std::string& filament_id, const std::string& setting_id,
+                                                const std::string& tray_color, const std::string& tray_type, int nozzle_temp_min,
+                                                int nozzle_temp_max)
+{
+    int tag_ams_id  = ams_id;
+    int tag_tray_id = slot_id;
+    if (ams_id == BAMBU_EXT_LEFT) {
+        tag_tray_id = BAMBU_EXT_LEFT;
+        tag_ams_id  = BAMBU_EXT_RIGHT;
+    }
+    nlohmann::json p;
+    p["command"]         = "ams_filament_setting";
+    p["ams_id"]          = tag_ams_id;
+    p["slot_id"]         = slot_id;
+    p["tray_id"]         = tag_tray_id;
+    p["tray_info_idx"]   = filament_id;
+    p["setting_id"]      = setting_id;
+    p["tray_color"]      = tray_color;
+    p["nozzle_temp_min"] = nozzle_temp_min;
+    p["nozzle_temp_max"] = nozzle_temp_max;
+    p["tray_type"]       = tray_type;
+    return p;
+}
+
 // The middle of a tray's nozzle range, -1 when it has none (StatusPanel::on_ams_load_curr).
 inline int tray_mid_temp(const std::string& min, const std::string& max)
 {

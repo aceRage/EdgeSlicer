@@ -2337,34 +2337,17 @@ int MachineObject::command_ams_calibrate(int ams_id)
 
 int MachineObject::command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type, int nozzle_temp_min, int nozzle_temp_max)
 {
-    int tag_tray_id = 0;
-    int tag_ams_id  = ams_id;
-    int tag_slot_id = slot_id;
-
-    if (tag_ams_id == VIRTUAL_TRAY_ID) {
-        tag_tray_id = VIRTUAL_TRAY_ID;
-        tag_ams_id  = 255; // TODO: Orca hack
-    } else {
-        tag_tray_id = tag_slot_id;
-    }
-
-
-    BOOST_LOG_TRIVIAL(info) << "command_ams_filament_settings, ams_id = " << tag_ams_id << ", slot_id = " << tag_slot_id << ", tray_id = " << tag_tray_id << ", tray_color = " << tray_color
-                            << ", tray_type = " << tray_type << ", filament_id = " << filament_id
-                            << ", setting_id = " << setting_id << ", temp_min: = " << nozzle_temp_min << ", temp_max: = " << nozzle_temp_max;
+    // The payload is built in one place (FilamentCommands.hpp), unit tested per AMS kind; the
+    // single-extruder external spool (VIRTUAL_TRAY_ID) goes out as ams_id 255 / tray_id 254.
     json j;
-    j["print"]["command"]       = "ams_filament_setting";
-    j["print"]["sequence_id"]   = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["ams_id"]        = tag_ams_id;
-    j["print"]["slot_id"]       = tag_slot_id;
-    j["print"]["tray_id"]       = tag_tray_id;
-    j["print"]["tray_info_idx"] = filament_id;
-    j["print"]["setting_id"]    = setting_id;
-    // format "FFFFFFFF"   RGBA
-    j["print"]["tray_color"]        = tray_color;
-    j["print"]["nozzle_temp_min"]   = nozzle_temp_min;
-    j["print"]["nozzle_temp_max"]   = nozzle_temp_max;
-    j["print"]["tray_type"]         = tray_type;
+    j["print"]                = GUI::FilamentCommands::ams_filament_setting_json(ams_id, slot_id, filament_id, setting_id, tray_color, tray_type,
+                                                                                 nozzle_temp_min, nozzle_temp_max);
+    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+
+    BOOST_LOG_TRIVIAL(info) << "command_ams_filament_settings, ams_id = " << j["print"]["ams_id"] << ", slot_id = " << slot_id
+                            << ", tray_id = " << j["print"]["tray_id"] << ", tray_color = " << tray_color << ", tray_type = " << tray_type
+                            << ", filament_id = " << filament_id << ", setting_id = " << setting_id << ", temp_min: = " << nozzle_temp_min
+                            << ", temp_max: = " << nozzle_temp_max;
 
     return this->publish_json(j.dump());
 }
@@ -5707,10 +5690,7 @@ int MachineObject::parse_json(std::string payload, bool key_field_only)
                             }
                         }
 
-                        if (is_succeed) {
-                            last_cali_version = cali_version;
-                            has_get_pa_calib_tab = true;
-                        }
+                        note_pa_tab_reply(is_succeed);
 
                         if (jj.contains("filaments") && jj["filaments"].is_array()) {
                             try {
@@ -7203,7 +7183,7 @@ void MachineObject::check_ams_filament_valid()
         auto ams_id = ams_pair.first;
         auto &ams = ams_pair.second;
         if (ams && ams->is_rack())
-            continue; // no commands to a rack AMS (H3C AMS 3H) yet
+            continue; // no automatic resets on a rack AMS (H3C AMS 3H); its slot dialog does send ams_filament_setting
         std::ostringstream stream;
         if (ams->nozzle < 0 || ams->nozzle >= m_extder_data.extders.size()) {
             return;

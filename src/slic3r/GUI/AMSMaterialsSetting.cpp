@@ -11,7 +11,10 @@
 #include <wx/colordlg.h>
 #include <wx/dcgraph.h>
 #include "CalibUtils.hpp"
+#include "AmsDialogPlacement.hpp"
 #include "../Utils/ColorSpaceConvert.hpp"
+#include <wx/display.h>
+#include <chrono>
 namespace Slic3r { namespace GUI {
 
 wxDEFINE_EVENT(EVT_SELECTED_COLOR, wxCommandEvent);
@@ -562,6 +565,7 @@ void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
             CalibUtils::select_PA_calib_result(select_index_info);
         }
     }
+    m_close_reason = "reset";
     Close();
 }
 
@@ -738,11 +742,13 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
             obj->command_extrusion_cali_set(cali_tray_id, "", "", k, n);
         }
     }
+    m_close_reason = "confirm";
     Close();
 }
 
 void AMSMaterialsSetting::on_select_close(wxCommandEvent &event)
 {
+    m_close_reason = "close";
     Close();
 }
 
@@ -1083,7 +1089,34 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
     update();
     Layout();
     Fit();
-    ShowModal();
+
+    // Keep the whole dialog on a screen: the caller places it by the AMS panel, with the size it had
+    // the last time it was open. A dialog moved off every display opens where nobody sees it.
+    {
+        int display = wxDisplay::GetFromWindow(this);
+        if (display == wxNOT_FOUND && GetParent())
+            display = wxDisplay::GetFromWindow(GetParent());
+        const wxRect area = wxDisplay(display == wxNOT_FOUND ? 0u : unsigned(display)).GetClientArea();
+        const wxRect placed = AmsDialogPlacement::clamp_to_area(GetRect(), area);
+        if (placed.GetPosition() != GetPosition())
+            Move(placed.GetPosition());
+    }
+
+    const wxRect rect = GetRect();
+    BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: ams " << ams_id << " slot " << slot_id << ", " << (m_is_third ? "editable" : "read-only RFID spool")
+                            << ", " << order_entries.size() << " filaments listed, at " << rect.x << "," << rect.y << " size " << rect.width
+                            << "x" << rect.height;
+    m_close_reason.clear();
+    const auto opened_at = std::chrono::steady_clock::now();
+    const int  result    = ShowModal();
+    const long long open_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - opened_at).count();
+    // A dialog that closes at once without a button pressed is the "it flashes and is gone" report.
+    if (m_close_reason.empty() && open_ms < 1000)
+        BOOST_LOG_TRIVIAL(warning) << "AMS slot dialog: closed after " << open_ms << " ms without a button (result " << result << ")";
+    else
+        BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: closed after " << open_ms << " ms by "
+                                << (m_close_reason.empty() ? std::string("the window") : m_close_reason);
 }
 
 const AMSMaterialsSetting::FilamentInfos *AMSMaterialsSetting::selected_filament_info() const

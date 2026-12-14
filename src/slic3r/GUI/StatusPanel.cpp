@@ -2949,7 +2949,8 @@ void StatusPanel::update_ams(MachineObject *obj)
     if (m_filament_setting_dlg) { m_filament_setting_dlg->obj = obj; }
 
     // Fired by the panel on its own (extrusion_cali_get); a secured printer would reject it as unsigned.
-    if (obj && (obj->last_cali_version != obj->cali_version) && !obj->skip_auto_command_if_secured("extrusion_cali_get")) {
+    // Once per cali_version: the printer's answer, failed or not, settles it (note_pa_tab_reply).
+    if (obj && obj->pa_tab_request_due() && !obj->skip_auto_command_if_secured("extrusion_cali_get")) {
         last_cali_version = obj->cali_version;
         PACalibExtruderInfo cali_info;
         cali_info.nozzle_diameter = obj->nozzle_diameter_or_preset(MAIN_NOZZLE_ID); // Orca #13255
@@ -4244,10 +4245,16 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
                 }
             }
 
+            BOOST_LOG_TRIVIAL(info) << "AMS slot edit: ams " << ams_id << " slot " << slot_id
+                                    << (it == obj->amsList.end() ? " (unit not in the report)" : "")
+                                    << ", read-only RFID spool " << (m_filament_setting_dlg->m_is_third ? "no" : "yes");
             m_filament_setting_dlg->Move(wxPoint(current_position_x, current_position_y));
             m_filament_setting_dlg->Popup(filament, sn_number, temp_min, temp_max, k_val, n_val);
+        } catch (const std::exception &e) {
+            // Used to be swallowed without a word: the dialog then never showed and the log said nothing.
+            BOOST_LOG_TRIVIAL(error) << "AMS slot edit: ams " << ams_id << " slot " << slot_id << " failed: " << e.what();
         } catch (...) {
-            ;
+            BOOST_LOG_TRIVIAL(error) << "AMS slot edit: ams " << ams_id << " slot " << slot_id << " failed (unknown exception)";
         }
     }
 }
@@ -4309,8 +4316,11 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
             m_filament_setting_dlg->Move(wxPoint(current_position_x,current_position_y));
             m_filament_setting_dlg->Popup(filament, sn_number, temp_min, temp_max, k_val, n_val);
         }
+        catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(error) << "External spool edit: ams " << ams_id << " failed: " << e.what();
+        }
         catch (...) {
-            ;
+            BOOST_LOG_TRIVIAL(error) << "External spool edit: ams " << ams_id << " failed (unknown exception)";
         }
     }
 }
