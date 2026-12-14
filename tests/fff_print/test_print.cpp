@@ -15,6 +15,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Slicing.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
 #include "test_data.hpp"
@@ -3872,4 +3873,49 @@ TEST_CASE("Seams placed on sixteen objects at once are the seams placed one obje
     const std::string together = moves(MemoryMode::Normal);
     CHECK(! together.empty());
     CHECK(together == moves(MemoryMode::Low));
+}
+
+// OrcaSlicer #17335: the PrintObjects made from one ModelObject (one per scale here) share its ModelVolume, whose paint
+// caches (ModelVolume::get_extruders(), the MM segmentation) the objects now read at once.
+TEST_CASE("Copies of a painted object at three scales processed together give the G-code they give one at a time", "[Print][ParallelObjects][slow]")
+{
+    auto moves = [](MemoryMode mode) {
+        MemoryModeScope    scope(mode);
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_num_extruders(2);
+        config.set_num_filaments(2);
+        config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75 };
+        config.option<ConfigOptionStrings>("filament_colour")->values  = { "#FF0000", "#0000FF" };
+        config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4 };
+        config.option<ConfigOptionBool>("single_extruder_multi_material")->value = false;
+        config.option<ConfigOptionBool>("enable_prime_tower")->value             = false;
+        config.set_deserialize_strict({ { "layer_height", "0.2" }, { "initial_layer_print_height", "0.2" },
+                                        { "layer_change_gcode", "G92 E0" } });
+        Slic3r::Model model;
+        Slic3r::Print print;
+        ModelObject  *object = model.add_object();
+        object->name         = "painted";
+        ModelVolume  *volume = object->add_volume(TriangleMesh(its_make_cube(12., 12., 6.)));
+        volume->config.set("extruder", 1);
+        // Every other facet in filament 2.
+        TriangleSelector selector(volume->mesh());
+        for (int f = 0; f < int(volume->mesh().its.indices.size()); f += 2)
+            selector.set_facet(f, EnforcerBlockerType(2));
+        REQUIRE(volume->mmu_segmentation_facets.set(selector));
+        for (double scale : { 1., 1.4, 0.8 }) {
+            ModelInstance *instance = object->add_instance();
+            instance->set_offset(Vec3d(60. + 40. * double(object->instances.size()), 100., 0.));
+            instance->set_scaling_factor(Vec3d(scale, scale, scale));
+        }
+        object->ensure_on_bed();
+        print.auto_assign_extruders(object);
+        print.set_status_silent();
+        print.apply(model, config);
+        REQUIRE(print.objects().size() == 3);
+        return gcode_moves(print);
+    };
+    const std::string together = moves(MemoryMode::Normal);
+    CHECK(together.find("T1") != std::string::npos);
+    CHECK(together == moves(MemoryMode::Low));
+    CHECK(together == moves(MemoryMode::Normal));
 }
