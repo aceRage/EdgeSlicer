@@ -172,6 +172,7 @@ protected:
 	ScalableButton*		m_btn_delete_preset;
 	// Filament and Process tabs only: stars the selected preset (favourite filaments / process presets), next to the preset combo.
 	ScalableButton*		m_btn_favorite {nullptr};
+	bool				m_searching {false};
 	int					m_favorite_subscription {0};
 	void				update_favorite_button();
 	//ScalableButton*		m_btn_edit_ph_printer {nullptr};

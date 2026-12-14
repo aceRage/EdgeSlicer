@@ -8284,6 +8284,7 @@ MachineObject* DeviceManager::insert_local_device(const BBLocalMachine& machine,
     auto           it = localMachineList.find(machine.dev_id);
     if (it != localMachineList.end()) {
         obj = it->second;
+        obj->set_dev_ip(machine.dev_ip); // Orca #14840: re-adding a printer with a new IP must not keep the old one
     } else {
         obj = new MachineObject(m_agent, machine.dev_name, machine.dev_id, machine.dev_ip);
         localMachineList.insert(std::make_pair(machine.dev_id, obj));
