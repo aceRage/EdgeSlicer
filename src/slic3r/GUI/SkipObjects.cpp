@@ -1028,6 +1028,10 @@ bool named_as(const std::vector<std::string>& keys, const std::vector<std::strin
 
 } // namespace bdetail
 
+bool has_job_name(const Push& push) { return !job_keys(push).empty(); }
+
+bool is_job_named(const Push& push, const std::string& file_name) { return named_as(job_keys(push), { file_name }); }
+
 int match_record(const Push& push, const std::vector<ArchiveEntry>& records)
 {
     if (push.dev_id.empty()) return -1;
@@ -1097,6 +1101,7 @@ Refusal refusal(const Push& push, const Job* job)
     if (!is_printing(push)) return refuse(409, "not_printing", SkipObjects::Msg::NOT_PRINTING);
     if (!push.supported) return refuse(501, "unsupported", Msg::UNSUPPORTED);
     if (!job) return refuse(409, "not_from_edgeslicer", Msg::NOT_FROM_EDGESLICER);
+    if (job->unavailable.refused()) return job->unavailable;
     if (!job->error.empty()) return refuse(502, "printer_error", job->error);
     if (!job->label_objects || job->objects.empty()) return refuse(409, "labels_off", SkipObjects::Msg::LABELS_OFF);
     if (job->objects.size() > MAX_OBJECTS) return refuse(501, "unsupported", Msg::TOO_MANY);
@@ -1343,6 +1348,7 @@ json index_json(const IndexEntry& e)
     j["label_object_enabled"] = e.job.label_objects;
     j["bed"]                  = bed_json(e.job.bed);
     j["has_footprints"]       = e.job.has_footprints;
+    if (e.fetched) j["fetched"] = true;
     j["objects"]              = json::array();
     j["skipped"]              = json::array();
     for (const SliceObject& o : e.job.objects) {
@@ -1375,6 +1381,7 @@ bool index_from_json(const json& j, IndexEntry& out)
     out.job.bed            = j.contains("bed") ? bed_of_json(j["bed"]) : Bed();
     out.job.has_footprints = j.contains("has_footprints") && j["has_footprints"].is_boolean() && j["has_footprints"].get<bool>();
     out.job.display_names  = true;
+    out.fetched            = j.contains("fetched") && j["fetched"].is_boolean() && j["fetched"].get<bool>();
     std::set<int> skipped;
     if (j.contains("skipped") && j["skipped"].is_array())
         for (const json& v : j["skipped"]) {
@@ -1410,19 +1417,46 @@ bool build_index(const std::string& gcode_3mf, const std::string& dev_id, const 
     // still that plate.
     if (!job.error.empty() && plate >= 1) job = load_job(gcode_3mf, -1, true);
     if (!job.error.empty()) { error = "the sent file can't be read"; return false; }
-    std::vector<std::string> raw;
-    for (const SliceObject& o : job.objects) raw.push_back(o.name.empty() ? std::to_string(o.identify_id) : o.name);
-    const std::vector<std::string> names = copy_names(raw);
-    for (size_t i = 0; i < job.objects.size(); ++i) job.objects[i].name = names[i];
-    job.display_names = true;
-    out.dev_id        = dev_id;
-    out.sent_name     = sent_name;
-    out.file          = base_name(gcode_3mf);
-    out.plate         = job.plate >= 1 ? job.plate : (plate >= 1 ? plate : -1);
-    out.time          = time;
-    job.plate         = out.plate;
-    out.job           = std::move(job);
+    if (!index_job(std::move(job), dev_id, sent_name, base_name(gcode_3mf), plate, time, out)) { error = "the sent file can't be read"; return false; }
     return true;
+}
+
+bool index_job(Job job, const std::string& dev_id, const std::string& sent_name, const std::string& file, int plate, long long time,
+               IndexEntry& out)
+{
+    out = IndexEntry();
+    if (dev_id.empty() || !job.error.empty() || job.unavailable.refused()) return false;
+    if (!job.display_names) {
+        std::vector<std::string> raw;
+        for (const SliceObject& o : job.objects) raw.push_back(o.name.empty() ? std::to_string(o.identify_id) : o.name);
+        const std::vector<std::string> names = copy_names(raw);
+        for (size_t i = 0; i < job.objects.size(); ++i) job.objects[i].name = names[i];
+        job.display_names = true;
+    }
+    out.dev_id    = dev_id;
+    out.sent_name = sent_name;
+    out.file      = file;
+    out.plate     = job.plate >= 1 ? job.plate : (plate >= 1 ? plate : -1);
+    out.time      = time;
+    job.plate     = out.plate;
+    out.job       = std::move(job);
+    return true;
+}
+
+std::vector<SlicePlate> plates_of(const std::string& gcode_3mf)
+{
+    std::vector<SlicePlate> plates;
+    mz_zip_archive          zip;
+    mz_zip_zero_struct(&zip);
+    if (!open_zip_reader(&zip, gcode_3mf)) return plates;
+    try {
+        std::string xml;
+        if (read_entry(zip, "Metadata/slice_info.config", xml, 16u << 20)) plates = parse_slice_info(xml);
+    } catch (...) {
+        plates.clear();
+    }
+    close_zip_reader(&zip);
+    return plates;
 }
 
 std::string index_dir_name(const std::string& dev_id)
@@ -1641,6 +1675,25 @@ void record_send(const std::string& dev_id, const std::string& gcode_3mf, const 
         }
     }
 }
+
+bool pending_begin()
+{
+    Pending&                    p = pending();
+    std::lock_guard<std::mutex> lock(p.m);
+    if (p.quiet) return false;
+    ++p.count;
+    return true;
+}
+
+void pending_end()
+{
+    Pending&                    p = pending();
+    std::lock_guard<std::mutex> lock(p.m);
+    if (p.count > 0) --p.count;
+    p.cv.notify_all();
+}
+
+bool exiting() { return pending().quiet.load(); }
 
 size_t pending_count()
 {

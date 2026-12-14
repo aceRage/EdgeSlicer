@@ -12,7 +12,8 @@
 //   * POST /api/printers/{id}/control action=skip_objects&ids=A,B&confirm=1[&dry_run=1]: one
 //     /printer/gcode/script with an EXCLUDE_OBJECT NAME=<id> line per object.
 //
-// P1 adds Bambu printers, for jobs EdgeSlicer sent (namespace Bambu at the end of this file).
+// P1 adds Bambu printers, for jobs EdgeSlicer sent (namespace Bambu at the end of this file); P2 fetches
+// the file of a Bambu print EdgeSlicer did not send from the printer itself (SkipObjectsFetch.hpp).
 //
 // This file is the part that needs neither wx, the device lists nor the network, so it is unit
 // tested on its own: parsing the Moonraker status, the display names, every check the skip makes,
@@ -340,6 +341,9 @@ struct Job
     // The names are already the display names (a skip index entry stores them so): copy_names is
     // not applied again.
     bool                     display_names { false };
+    // P2: set on a stand-in with no objects while the job is being fetched from the printer, or when
+    // it could not be (SkipObjectsFetch.hpp): refusal() answers this instead of the job.
+    Refusal                  unavailable;
 };
 // Reads a .gcode.3mf. `plate` the 1-based plate the printer runs, -1 = the file's only plate.
 // `footprints`: also scan the plate's G-code (what /objects needs; a row does not).
@@ -366,10 +370,17 @@ struct IndexEntry
     long long   time { 0 };   // unix seconds
     Job         job;          // display_names set, error empty
     std::string id;           // the entry's file stem (<time>_<hash>), set when read or written
+    bool        fetched { false }; // P2: built from the printer's own copy of the file, not a send
 };
 nlohmann::json index_json(const IndexEntry& e);
 // False when `j` is not an index entry (a newer version, a missing dev_id or objects).
 bool           index_from_json(const nlohmann::json& j, IndexEntry& out);
+// An entry for a job already read (load_job): the display names applied (copy_names), `plate` the
+// 1-based plate when the job doesn't say. False for a job with an error or no printer.
+bool           index_job(Job job, const std::string& dev_id, const std::string& sent_name, const std::string& file, int plate,
+                         long long time, IndexEntry& out);
+// The plates of a .gcode.3mf's Metadata/slice_info.config; empty when the file can't be read.
+std::vector<SlicePlate> plates_of(const std::string& gcode_3mf);
 // Reads the sent .gcode.3mf. False, with `error` set, when it can't be read.
 bool           build_index(const std::string& gcode_3mf, const std::string& dev_id, const std::string& sent_name, int plate,
                            long long time, IndexEntry& out, std::string& error);
@@ -398,8 +409,13 @@ void           record_send(const std::string& dev_id, const std::string& gcode_3
                            const std::string& root = std::string());
 // <data_dir>/skip_index
 std::string    index_root();
-// The indexing threads record_send started and that have not finished yet.
+// The indexing threads record_send started (and P2's fetches) that have not finished yet.
 size_t         pending_count();
+// P2: a background job of this module starts (false, and nothing is counted, once the app is exiting)
+// and ends. exiting(): wait_for_pending gave up, so a running job should stop and log nothing more.
+bool           pending_begin();
+void           pending_end();
+bool           exiting();
 // At exit, before logging and the app's statics go: waits up to `max` for those threads. True when none
 // is left. On a timeout the ones still running finish without logging, and record_send does nothing
 // from then on.
@@ -414,6 +430,10 @@ struct ArchiveEntry
     long long      time { 0 };
     nlohmann::json json; // the sidecar: printer {id}, sent_name, plate (0-based), reprints [{time, printer {id}, plate}]
 };
+// Whether the job has a name to look it up by (subtask_name, or a gcode_file that is more than the
+// plate's G-code), and whether `file_name` is one of them (folder, extension and case aside).
+bool has_job_name(const Push& push);
+bool is_job_named(const Push& push, const std::string& file_name);
 // The newest record sent (or reprinted) to this printer whose name is the job's (subtask_name or
 // gcode_file, extension and case aside) and whose plate is the push's when both are known. -1: none.
 int  match_record(const Push& push, const std::vector<ArchiveEntry>& records);
@@ -444,8 +464,9 @@ std::vector<std::string> copy_names(const std::vector<std::string>& names);
 // from the footprints, when loaded.
 State          state_of(const Job& job, const Push& push);
 // Why nothing can be skipped, before the objects matter: 409 offline, 409 not_printing, 501
-// unsupported, 409 not_from_edgeslicer (job null), 409 labels_off, 501 unsupported (more than
-// MAX_OBJECTS). `job` null = no send EdgeSlicer made matched.
+// unsupported, 409 not_from_edgeslicer (job null), the stand-in's own refusal (P2: fetching,
+// fetch_failed, job_mismatch, ...), 409 labels_off, 501 unsupported (more than MAX_OBJECTS). `job` null =
+// no send EdgeSlicer made matched and nothing could be fetched.
 Refusal        refusal(const Push& push, const Job* job);
 // The row field of GET /api/printers.
 nlohmann::json row_json(const Push& push, const Job* job);
@@ -463,8 +484,9 @@ Refusal        check_against(const std::vector<std::string>& ids, const Push& pu
 
 // ---- the shared calls (as the Moonraker ones above) ----
 
-// The job the push names (RemoteControl: the skip index, then the archive, cached), null when no send
-// EdgeSlicer made matches. `footprints`: the outlines are wanted too (GET /objects).
+// The job the push names (RemoteControl: the skip index, then the archive, cached, then - P2 - a fetch
+// from the printer, which may answer a stand-in with `unavailable` set), null when no send EdgeSlicer
+// made matches and nothing can be fetched. `footprints`: the outlines are wanted too (GET /objects).
 using JobFn = std::function<std::shared_ptr<const Job>(const Push& push, bool footprints)>;
 // Whether the job is worth looking up: the printer answers and can skip objects at all.
 bool           wants_job(const Push& p);

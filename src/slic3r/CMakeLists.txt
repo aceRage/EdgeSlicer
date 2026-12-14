@@ -1289,6 +1289,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SkipObjectsDesk.hpp
     GUI/SkipObjectsDialog.cpp
     GUI/SkipObjectsDialog.hpp
+    GUI/SkipObjectsFetch.cpp
+    GUI/SkipObjectsFetch.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)

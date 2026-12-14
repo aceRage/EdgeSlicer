@@ -190,6 +190,7 @@ add_executable(${_TEST_NAME}_tests
     printer_timelapse_tests.cpp
     skip_objects_tests.cpp
     skip_objects_desk_tests.cpp
+    skip_objects_fetch_tests.cpp
     chamber_lights_tests.cpp
     filament_commands_tests.cpp
     ams_dual_layout_tests.cpp
