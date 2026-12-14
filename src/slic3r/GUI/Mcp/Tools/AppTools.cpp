@@ -13,7 +13,11 @@
 #include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/3DScene.hpp"
+#include "slic3r/GUI/GCodeViewer.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/MeshUtils.hpp"
+#include "slic3r/GUI/Showcase/ShowcaseView.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
@@ -27,6 +31,7 @@
 #include "slic3r/Utils/NetworkAgent.hpp"
 
 #include "libslic3r/AgentTestMode.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
@@ -67,6 +72,105 @@ const char* platform_name()
 }
 
 std::string utf8(const wxString& text) { return std::string(text.ToUTF8().data()); }
+
+constexpr double MB = 1024. * 1024.;
+double to_mb(size_t bytes) { return double(bytes) / MB; }
+
+// What one canvas's scene holds: its GLVolumes (one per object volume and instance), their triangles, the geometry
+// still waiting in CPU memory for its first draw, what was sent to the GPU, and the raycasters (AABB trees) used
+// for picking. UI thread.
+json canvas_memory(GLCanvas3D* canvas)
+{
+    if (canvas == nullptr)
+        return nullptr;
+    size_t volumes = 0, triangles = 0, cpu = 0, gpu = 0, raycasters = 0, raycaster_bytes = 0, colour_models = 0;
+    for (const GLVolume* v : canvas->get_volumes().volumes) {
+        if (v == nullptr)
+            continue;
+        ++volumes;
+        triangles += v->model.indices_count() / 3;
+        cpu += v->model.cpu_memory_used();
+        gpu += v->model.gpu_memory_used();
+        for (const GLModel& m : v->mmuseg_models) {
+            cpu += m.cpu_memory_used();
+            gpu += m.gpu_memory_used();
+            ++colour_models;
+        }
+        if (v->mesh_raycaster) {
+            ++raycasters;
+            raycaster_bytes += v->mesh_raycaster->memory_size();
+        }
+    }
+    json out{{"volumes", volumes},
+             {"triangles", triangles},
+             {"geometry_cpu_mb", to_mb(cpu)},
+             {"geometry_gpu_mb", to_mb(gpu)},
+             {"raycasters", raycasters},
+             {"raycasters_mb", to_mb(raycaster_bytes)},
+             {"colour_models", colour_models}};
+    const libvgcode::Viewer& viewer = canvas->get_gcode_viewer().get_libvgcode_viewer();
+    if (const size_t vertices = viewer.get_vertices_count(); vertices > 0)
+        out["gcode_preview"] = {{"vertices", vertices},
+                                {"cpu_mb", to_mb(viewer.get_used_cpu_memory())},
+                                {"gpu_mb", to_mb(viewer.get_used_gpu_memory())}};
+    return out;
+}
+
+// One open project: its meshes (each counted once, however many volumes share it), the G-code results its plates
+// keep, and each canvas's scene. UI thread.
+json project_memory(Plater* plater)
+{
+    std::set<const TriangleMesh*> meshes;
+    size_t mesh_bytes = 0, mesh_triangles = 0;
+    for (const ModelObject* object : plater->model().objects)
+        for (const ModelVolume* volume : object->volumes)
+            if (const TriangleMesh* mesh = &volume->mesh(); meshes.insert(mesh).second) {
+                mesh_bytes += mesh->its.vertices.capacity() * sizeof(stl_vertex) +
+                              mesh->its.indices.capacity() * sizeof(stl_triangle_vertex_indices);
+                mesh_triangles += mesh->its.indices.size();
+            }
+    json plates = json::array();
+    PartPlateList& list = plater->get_partplate_list();
+    for (int i = 0; i < list.get_plate_count(); ++i) {
+        PartPlate* plate = list.get_plate(i);
+        const GCodeProcessorResult* result = plate != nullptr ? plate->get_slice_result() : nullptr;
+        if (result != nullptr && !result->moves.empty())
+            plates.push_back({{"plate", i},
+                              {"moves", result->moves.size()},
+                              {"moves_mb", to_mb(result->moves.capacity() * sizeof(GCodeProcessorResult::MoveVertex))}});
+    }
+    json canvases{{"prepare", canvas_memory(plater->get_view3D_canvas3D())},
+                  {"preview", canvas_memory(plater->get_preview_canvas3D())},
+                  {"assemble", canvas_memory(plater->get_assmeble_canvas3D())}};
+    if (ShowcaseView* showcase = plater->get_showcase_view(); showcase != nullptr)
+        canvases["showcase"] = canvas_memory(showcase->get_canvas3d());
+    return {{"name", utf8(plater->get_project_name())},
+            {"active", plater == wxGetApp().plater()},
+            {"meshes", meshes.size()},
+            {"mesh_triangles", mesh_triangles},
+            {"meshes_mb", to_mb(mesh_bytes)},
+            {"sliced_plates", std::move(plates)},
+            {"canvases", std::move(canvases)}};
+}
+
+// Where the memory is: the process (Windows: private bytes and the process heap's live bytes) and each open project.
+// Counts what the app holds itself; the graphics driver's own copies and the allocators' caches show only in the
+// process totals. UI thread.
+json memory_state()
+{
+    json out{{"private_mb", to_mb(current_process_private_bytes())}, {"heap_live_mb", to_mb(current_process_heap_live_bytes())}};
+    json projects = json::array();
+    if (MainFrame* frame = wxGetApp().mainframe; frame != nullptr) {
+        for (Plater* plater : frame->project_platers())
+            if (plater != nullptr)
+                projects.push_back(project_memory(plater));
+    }
+    if (projects.empty())
+        if (Plater* plater = wxGetApp().plater(); plater != nullptr)
+            projects.push_back(project_memory(plater));
+    out["projects"] = std::move(projects);
+    return out;
+}
 
 // The app as an agent sees it. UI thread.
 json app_state(AutomationRuntime& runtime)
@@ -115,6 +219,7 @@ json app_state(AutomationRuntime& runtime)
     state["objects"]      = plater->model().objects.size();
     state["slicing"]      = plater->is_background_process_slicing();
     state["view"]         = view_state();
+    state["memory"]       = memory_state();
     return state;
 }
 
@@ -190,7 +295,10 @@ void register_app_tools(CommandCatalog& catalog)
         "and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, "
         "whether it is slicing, and `view`: the tab, the camera (type, zoom, forward direction) and on the Preview the "
         "shown layers [first, last, count] with z [bottom, top] in mm. What is going on: open modal dialogs, outermost first, each with its id, title, class "
-        "and whether it is shown; and running jobs.",
+        "and whether it is shown; and running jobs. `memory`: the process's private bytes and heap live bytes (MB, Windows; "
+        "0 elsewhere) and per open project its meshes (count, triangles, MB), the plates holding G-code moves, and per "
+        "canvas (prepare, preview, assemble, showcase) the GLVolumes, triangles, geometry still in CPU memory and on the "
+        "GPU, raycasters (count, MB) and the G-code preview's vertices and CPU/GPU MB.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
             return ToolResult::ok(ctx.run_ui([&runtime] { return app_state(runtime); }));
