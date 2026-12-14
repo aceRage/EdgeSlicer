@@ -3619,3 +3619,34 @@ TEST_CASE("Print validation warns about crossing sparse infill walls of more tha
     REQUIRE(validate_cubes(config, warnings).string.empty());
     CHECK(count_opt_key(warnings, "sparse_infill_strategy") == (warned ? 1u : 0u));
 }
+
+// Ported from OrcaSlicer #17388 (Edge has no test_conflict_checker.cpp, so the setup is written here).
+TEST_CASE("Overlapping objects are reported at their lowest conflicting layer", "[Print][ConflictChecker]")
+{
+    // Two 20 mm cubes that overlap by 10 mm cross each other's walls on every layer. The layers are checked in
+    // parallel, and the lowest of them is reported, whichever thread finds a conflict first. Before the fix the
+    // first task to finish was reported, so the layer varied: a few slices make a wrong layer likelier to show.
+    for (int run = 0; run < 3; ++run) {
+        INFO("run " << run);
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 } });
+        Slic3r::Model model;
+        Slic3r::Print print;
+        for (double x : { 0., 10. }) {
+            ModelObject *object = model.add_object();
+            object->name        = x == 0. ? "left" : "right";
+            // Not the same mesh twice, so the second object slices its own layers rather than sharing the first's.
+            object->add_volume(make_cube(20., 20., x == 0. ? 20. : 18.));
+            object->add_instance()->set_offset(Vec3d(100. + x, 100., 0.));
+            object->ensure_on_bed();
+            print.auto_assign_extruders(object);
+        }
+        print.set_status_silent();
+        print.apply(model, config);
+        print.process();
+
+        const ConflictResultOpt conflict = print.get_conflict_result();
+        REQUIRE(conflict.has_value());
+        CHECK(std::abs(conflict->_height - print.objects().front()->layers().front()->bottom_z()) < EPSILON);
+    }
+}
