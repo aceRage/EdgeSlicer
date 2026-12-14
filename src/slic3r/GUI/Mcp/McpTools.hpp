@@ -36,6 +36,8 @@ void register_plate_tools(CommandCatalog& catalog);   // Plates: plate_list, pla
 void register_preset_tools(CommandCatalog& catalog);  // Presets: preset_list, preset_select, settings_get, settings_set
 // Edge, settings reach (2026-12-12): settings_list_pages, settings_page_select, project_get_settings, project_set_settings.
 void register_reach_tools(CommandCatalog& catalog);
+// Edge: windows that only open next to a live printer, opened on sample data: skip_objects_sample.
+void register_sample_tools(CommandCatalog& catalog);
 
 // ---- schema helpers (Tools/ToolsCommon.cpp) ---------------------------------------------------
 

@@ -43,6 +43,8 @@ const char* kInstructions =
     "say where a printer is, run a program or name a file are refused; the app's preferences cannot be reached.\n"
     "- A command that would ask about unsaved changes refuses instead (`discard`). When the app itself asks "
     "something mid-command the reply is `blocked_by_dialog`: answer with `dialog_answer`, then wait for the job.\n"
+    "- `skip_objects_sample {printer_type, state}` opens the Device tab's Skip objects window on a sample plate, "
+    "for reading and pictures without a printer; nothing is sent. It opens right after the reply.\n"
     "- `app_quit` ends the copy cleanly; it refuses rather than open a dialog.\n"
     "- A call that takes long returns `{status:\"running\", job}`. It keeps running: never retry it; "
     "`app_wait {for:\"job\", job}` waits for its result.\n"
