@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <float.h>
 #include <memory>
+#include <mutex>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
@@ -3231,13 +3232,25 @@ int ModelVolume::extruder_id() const
     return extruder_id;
 }
 
+// Guards the lazily filled cache of ModelVolume::is_splittable(). The PrintObjects made from one
+// ModelObject, one per distinct instance transformation, share its ModelVolumes and run their slicing steps at the same
+// time, so they may ask the same volume at once.
+static std::mutex model_volume_cache_mutex;
+
 bool ModelVolume::is_splittable() const
 {
-    // the call mesh.is_splittable() is expensive, so cache the value to calculate it only once
-    if (m_is_splittable == -1)
-        m_is_splittable = its_is_splittable(this->mesh().its);
-
-    return m_is_splittable == 1;
+    // The call its_is_splittable() is expensive, so cache the value to calculate it only once. The PrintObjects made from
+    // one ModelObject ask at the same time while they prepare their infill, so the cache is read and written under a
+    // lock; the call itself runs outside it, and only callers that find the cache empty at the same time make it twice.
+    {
+        std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+        if (m_is_splittable != -1)
+            return m_is_splittable == 1;
+    }
+    const int splittable = its_is_splittable(this->mesh().its) ? 1 : 0;
+    std::scoped_lock<std::mutex> lock(model_volume_cache_mutex);
+    m_is_splittable = splittable;
+    return splittable == 1;
 }
 
 // BBS
