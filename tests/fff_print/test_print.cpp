@@ -3683,3 +3683,49 @@ TEST_CASE("Overlapping objects are reported at their lowest conflicting layer", 
         CHECK(std::abs(conflict->_height - print.objects().front()->layers().front()->bottom_z()) < EPSILON);
     }
 }
+
+// OrcaSlicer #17335 hashes the conflict checker's grid cells and moves the paths instead of copying them; its other two
+// cases (upstream test_conflict_checker.cpp), with the models set up here as above.
+namespace {
+
+// The conflict result of a print of the given objects, each a cube of its own height (so that none shares another's
+// layers) placed at the given offsets, every copy of an object at one offset, not arranged apart.
+ConflictResultOpt conflict_of_cubes(const std::vector<std::vector<double>> &copies_x_of_objects)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 } });
+    Slic3r::Model model;
+    Slic3r::Print print;
+    for (size_t i = 0; i < copies_x_of_objects.size(); ++ i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube " + std::to_string(i);
+        object->add_volume(make_cube(10., 10., 10. - 0.6 * double(i)));
+        for (double x : copies_x_of_objects[i])
+            object->add_instance()->set_offset(Vec3d(100. + x, 100., 0.));
+        object->ensure_on_bed();
+        print.auto_assign_extruders(object);
+    }
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+    return print.get_conflict_result();
+}
+
+} // namespace
+
+TEST_CASE("Objects apart from each other have no path conflict", "[Print][ConflictChecker]")
+{
+    // 30 mm between the cube origins leaves a 20 mm gap between the 10 mm cubes; 5 mm puts half of each in the other.
+    CHECK_FALSE(conflict_of_cubes({ { 0. }, { 30. } }).has_value());
+    const ConflictResultOpt crossing = conflict_of_cubes({ { 0. }, { 5. } });
+    REQUIRE(crossing.has_value());
+    CHECK(crossing->_obj1 != crossing->_obj2);
+    CHECK(crossing->_height <= 10.);
+}
+
+TEST_CASE("Copies of an object printed over each other are reported as a path conflict", "[Print][ConflictChecker]")
+{
+    // Half of each copy in the other (copies right on top of each other print the same lines, which do not cross).
+    CHECK(conflict_of_cubes({ { 0., 5. } }).has_value());
+    CHECK_FALSE(conflict_of_cubes({ { 0., 30. } }).has_value());
+}
