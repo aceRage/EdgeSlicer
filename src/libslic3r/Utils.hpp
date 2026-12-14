@@ -93,6 +93,13 @@ extern std::string log_memory_info(bool ignore_loglevel = false);
 // Debug-level log line "memory step [where] WorkingSet ...; PrivateBytes ...; Pagefile(peak) ..." (Windows: the
 // peak is the peak commit so far). Nothing below debug level. Marks step boundaries of a slice for memory traces.
 extern void log_memory_step(const char *where);
+// Hands the memory tbbmalloc keeps cached for reuse back to the system (Points, Polygons and the support layers are
+// allocated by tbb::scalable_allocator; freed blocks stay committed in its caches). Measured 2026-12-14 on a test copy:
+// 50-80 MB after a slice, 250-270 MB after a sliced project closes. Logs one info line "memory release [where]" with
+// the private bytes before and after and, on Windows, the process heap's live and committed bytes, handles and GDI / USER
+// objects, so a long session's log tells allocator retention, a heap leak (live bytes keep rising) and a window or
+// bitmap leak apart. EDGE_NO_ALLOC_RELEASE=1 in the environment only logs (A/B runs).
+extern void release_allocator_caches(const char *where);
 extern void disable_multi_threading();
 // Returns the size of physical memory (RAM) in bytes.
 extern size_t total_physical_memory();

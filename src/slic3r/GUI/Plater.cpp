@@ -19882,6 +19882,9 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     // Project strip P4: its notification, preview and the slice / print buttons follow when the project is shown.
     if (defer_while_hidden(evt, &priv::on_process_completed))
         return;
+    // What the slice freed stays committed in tbbmalloc's caches otherwise (Utils.hpp); after this handler has loaded
+    // the result, so its own temporaries go back too.
+    wxGetApp().CallAfter([]() { release_allocator_caches("slice ended"); });
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": enter, m_ignore_event %1%, status %2%")%m_ignore_event %evt.status();
     //BBS:ignore cancel event for some special case
     if (m_ignore_event)

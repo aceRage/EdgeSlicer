@@ -78,6 +78,7 @@
 // We are using quite an old TBB 2017 U7, which does not support global control API officially.
 // Before we update our build servers, let's use the old API, which is deprecated in up to date TBB.
 #include <tbb/tbb.h>
+#include <oneapi/tbb/scalable_allocator.h>
 #if ! defined(TBB_VERSION_MAJOR)
     #include <tbb/version.h>
 #endif
@@ -1897,6 +1898,63 @@ void log_memory_step(const char *where)
     if (logSeverity > boost::log::trivial::debug)
         return;
     BOOST_LOG_TRIVIAL(debug) << "memory step [" << (where ? where : "") << "]" << log_memory_info(true);
+}
+
+#ifdef WIN32
+static size_t process_private_bytes()
+{
+    PROCESS_MEMORY_COUNTERS_EX pmc;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *) &pmc, sizeof(pmc)))
+        return pmc.PrivateUsage;
+    return 0;
+}
+
+// The process heap (the CRT allocates from it): live and committed bytes. HeapSummary is looked up at run time.
+static std::string process_heap_summary()
+{
+    struct HeapSummaryData { DWORD cb; SIZE_T cbAllocated; SIZE_T cbCommitted; SIZE_T cbReserved; SIZE_T cbMaxReserve; };
+    using HeapSummaryFn = BOOL(WINAPI *)(HANDLE, DWORD, HeapSummaryData *);
+    static const HeapSummaryFn fn = reinterpret_cast<HeapSummaryFn>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapSummary")));
+    if (fn == nullptr)
+        return std::string();
+    HeapSummaryData s{};
+    s.cb = sizeof(s);
+    if (!fn(GetProcessHeap(), 0, &s))
+        return std::string();
+    std::string out = "; Heap: " + format_memsize_MB(s.cbAllocated) + " live, " + format_memsize_MB(s.cbCommitted) + " committed";
+    // Handles and GDI / USER objects: a window or bitmap leak shows here long before it shows in memory.
+    DWORD handles = 0;
+    GetProcessHandleCount(GetCurrentProcess(), &handles);
+    out += "; Handles: " + std::to_string(handles) + "; GDI: " + std::to_string(GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS)) +
+           "; USER: " + std::to_string(GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS));
+    return out;
+}
+#endif
+
+void release_allocator_caches(const char *where)
+{
+    static const bool disabled = [] {
+        const char *v = std::getenv("EDGE_NO_ALLOC_RELEASE");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+#ifdef WIN32
+    const size_t before = process_private_bytes();
+#endif
+    int result = -1;
+    if (!disabled)
+        result = scalable_allocation_command(TBBMALLOC_CLEAN_ALL_BUFFERS, nullptr);
+#ifdef WIN32
+    const size_t after = process_private_bytes();
+    BOOST_LOG_TRIVIAL(info) << "memory release [" << (where ? where : "") << "] "
+                            << (disabled ? "off" : (result == TBBMALLOC_OK ? "tbbmalloc released" : "tbbmalloc had nothing"))
+                            << ": PrivateBytes " << format_memsize_MB(before) << " -> " << format_memsize_MB(after)
+                            << process_heap_summary();
+#else
+    BOOST_LOG_TRIVIAL(info) << "memory release [" << (where ? where : "") << "] "
+                            << (disabled ? "off" : (result == TBBMALLOC_OK ? "tbbmalloc released" : "tbbmalloc had nothing"))
+                            << log_memory_info(true);
+#endif
 }
 
 // Returns the size of physical memory (RAM) in bytes.

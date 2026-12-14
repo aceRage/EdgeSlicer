@@ -114,6 +114,8 @@ class MainFrame : public DPIFrame
     wxTimer* m_resume_reconnect_timer{ nullptr };
     // Device page status keep-alive (Moonraker_Mqtt::status_watch_tick), every few seconds.
     wxTimer* m_status_watch_timer{ nullptr };
+    // Every 15 minutes: release_allocator_caches("watch") (Utils.hpp).
+    wxTimer* m_memory_watch_timer{ nullptr };
 
     wxString    m_qs_last_input_file = wxEmptyString;
     wxString    m_qs_last_output_file = wxEmptyString;

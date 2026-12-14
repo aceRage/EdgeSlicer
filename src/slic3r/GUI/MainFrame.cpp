@@ -794,6 +794,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
         }, m_status_watch_timer->GetId());
         m_status_watch_timer->Start(5000);
+
+        // Every 15 minutes: one "memory release [watch]" line (private bytes, the heap's live bytes) and tbbmalloc's caches
+        // back to the system, so a long session's log shows whether memory still grows while nothing is sliced.
+        m_memory_watch_timer = new wxTimer(this);
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+            // Not while a project slices: its threads are using the caches the release would empty.
+            for (const Plater *p : m_platers)
+                if (p != nullptr && p->is_background_process_slicing())
+                    return;
+            release_allocator_caches("watch");
+        }, m_memory_watch_timer->GetId());
+        m_memory_watch_timer->Start(15 * 60 * 1000);
 ;    }
     this->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent &evt) {
 #ifdef __APPLE__
@@ -1309,6 +1321,8 @@ void MainFrame::shutdown(bool isRecreate)
         m_autosave_timer->Stop();
     if (m_status_watch_timer != nullptr)
         m_status_watch_timer->Stop();
+    if (m_memory_watch_timer != nullptr)
+        m_memory_watch_timer->Stop();
 #ifdef _WIN32
 	if (m_hDeviceNotify) {
 		::UnregisterDeviceNotification(HDEVNOTIFY(m_hDeviceNotify));
@@ -1530,6 +1544,7 @@ void MainFrame::destroy_project_plater(Plater *plater)
     plater->model().set_backup_path("");
     plater->Destroy();
     BOOST_LOG_TRIVIAL(info) << "project strip: Plater closed, " << m_platers.size() << " open" << log_memory_info();
+    release_allocator_caches("project closed");
 }
 
 void MainFrame::on_active_project_changed()
