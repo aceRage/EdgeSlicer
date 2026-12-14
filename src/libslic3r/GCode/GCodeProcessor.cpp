@@ -6106,6 +6106,9 @@ void GCodeProcessor::process_filaments(CustomGCode::Type code)
 
     if (code == CustomGCode::ToolChange) {
         m_used_filaments.process_model_cache(this);
+        // Orca #18097: tower extrusion that no Wipe_Tower_End tag closed (a toolchanger's sparse tower stretch) belongs
+        // to the filament that printed it, not the next one.
+        m_used_filaments.process_wipe_tower_cache(this);
         m_used_filaments.process_support_cache(this);
         m_used_filaments.process_total_volume_cache(this);
         //BBS: reset remaining filament
