@@ -1290,6 +1290,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SkipObjectsDesk.hpp
     GUI/SkipObjectsDialog.cpp
     GUI/SkipObjectsDialog.hpp
+    GUI/SkipObjectsFetch.cpp
+    GUI/SkipObjectsFetch.hpp
     GUI/SkipObjectsSample.cpp
     GUI/SkipObjectsSample.hpp
 )

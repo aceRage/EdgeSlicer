@@ -13,6 +13,8 @@
 #include "PrintErrorCommands.hpp"
 #include "RemoteAccess.hpp"
 #include "RemoteEvents.hpp"
+#include "RemoteTimelapse.hpp"
+#include "SkipObjectsFetch.hpp"
 #include "SnapmakerLan.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/Utils/ElegooCanvas.hpp"
@@ -26,6 +28,8 @@
 #include "slic3r/Utils/PrusaLinkStatus.hpp"
 
 #include <boost/log/trivial.hpp>
+
+extern "C" BambuLib* bambulib_get(); // Printer/PrinterFileSystem.cpp: the loaded BambuSource's table
 
 #include <algorithm>
 #include <atomic>
@@ -1354,21 +1358,69 @@ std::string job_key(const SkipObjects::Bambu::Push& p)
     return p.dev_id + "\n" + p.subtask_name + "\n" + p.gcode_file + "\n" + std::to_string(p.plate);
 }
 
-// Null when no send EdgeSlicer made matches. `footprints`: the outlines are wanted too (GET /objects);
-// an index entry always has what it has.
+// P2: the fetch of a print EdgeSlicer did not send, from the printer's own storage over the LAN
+// (SkipObjectsFetch.hpp). The storage is reached as the timelapse routes reach it (RemoteTimelapse:
+// the same refusals, the same tunnel URL, the same per-printer session lock); the fetch runs on a
+// thread of its own.
+SkipObjects::Bambu::FetchResult fetch_from_printer(const SkipObjects::Bambu::Push& push, const std::string& dest,
+                                                   const SkipObjects::Bambu::FetchLimits& limits)
+{
+    using namespace SkipObjects::Bambu;
+    using RemoteTimelapse::StorageAccess;
+    FetchResult              r;
+    RemoteTimelapse::BambuStorage st;
+    switch (RemoteTimelapse::bambu_storage(push.dev_id, st)) {
+    case StorageAccess::Ok: break;
+    case StorageAccess::NoTunnel: r.kind = FetchKind::NoTunnel; return r;
+    case StorageAccess::NotConnected: r.kind = FetchKind::NotConnected; return r;
+    case StorageAccess::NoLan: r.kind = FetchKind::NoLan; return r;
+    case StorageAccess::NoBrowsing: r.kind = FetchKind::NoBrowsing; return r;
+    case StorageAccess::NoStorage: r.kind = FetchKind::NoFile; return r;
+    case StorageAccess::Downloading:
+    case StorageAccess::SlicerBusy: r.kind = FetchKind::Busy; return r;
+    case StorageAccess::NoPrinter: r.kind = FetchKind::Failed; return r;
+    }
+    // One storage conversation with the printer at a time, whoever holds it.
+    std::shared_ptr<std::timed_mutex>  lock_of = RemoteTimelapse::bambu_session_lock(push.dev_id);
+    std::unique_lock<std::timed_mutex> lock(*lock_of, std::defer_lock);
+    if (!lock.try_lock_for(std::chrono::milliseconds(std::min<long long>(30000, limits.remaining_ms())))) {
+        r.kind = FetchKind::Busy;
+        return r;
+    }
+    TunnelTarget target;
+    target.url      = st.url;
+    target.storages = st.storages;
+    const BambuLib* lib = bambulib_get();
+    if (!lib) { r.kind = FetchKind::NoTunnel; return r; }
+    return tunnel_fetch(*lib, target, push, dest, limits);
+}
+
+SkipObjects::Bambu::Fetcher& fetcher()
+{
+    // Never destroyed: a fetch thread the exit gave up on may still finish into it.
+    static SkipObjects::Bambu::Fetcher* f = new SkipObjects::Bambu::Fetcher(fetch_from_printer, SkipObjects::Bambu::Fetcher::Options());
+    return *f;
+}
+
+// Null when no send EdgeSlicer made matches and nothing can be fetched. `footprints`: the outlines are
+// wanted too (GET /objects); an index entry always has what it has. A job neither the skip index nor
+// the archive knows is fetched from the printer (P2): the answer is then the fetched job, or a stand-in
+// saying it is being fetched or why it can't be. GET /objects waits a little for a fetch; a row and a
+// skip never do.
 std::shared_ptr<const SkipObjects::Bambu::Job> bambu_job(const SkipObjects::Bambu::Push& push, bool footprints)
 {
     using namespace SkipObjects::Bambu;
-    const std::string key = job_key(push);
-    const auto        now = std::chrono::steady_clock::now();
+    const std::string key       = job_key(push);
+    const auto        now       = std::chrono::steady_clock::now();
     std::string       path;
-    int               plate = push.plate;
+    int               plate     = push.plate;
+    bool              unmatched = false;
     {
         std::lock_guard<std::mutex> lock(g_jobs_mutex);
         for (const CachedJob& c : g_jobs) {
             if (c.key != key) continue;
             if (!c.matched) {
-                if (now - c.at < std::chrono::seconds(UNMATCHED_TTL_S)) return nullptr;
+                unmatched = now - c.at < std::chrono::seconds(UNMATCHED_TTL_S);
                 break;
             }
             if (!footprints || c.path.empty() || (c.job && c.job->has_footprints)) return c.job;
@@ -1378,41 +1430,46 @@ std::shared_ptr<const SkipObjects::Bambu::Job> bambu_job(const SkipObjects::Bamb
         }
     }
     std::shared_ptr<const SkipObjects::Bambu::Job> job;
-    if (path.empty()) {
-        const JobLookup found = lookup_job(push, index_root(), []() {
-            std::vector<ArchiveEntry> entries;
-            for (const GcodeArchive::Record& r : GcodeArchive::list("")) {
-                ArchiveEntry e;
-                e.id           = r.id;
-                e.path         = r.path;
-                e.file_present = r.file_present;
-                e.time         = r.time;
-                e.json         = r.json;
-                entries.push_back(std::move(e));
+    if (!unmatched) {
+        if (path.empty()) {
+            const JobLookup found = lookup_job(push, index_root(), []() {
+                std::vector<ArchiveEntry> entries;
+                for (const GcodeArchive::Record& r : GcodeArchive::list("")) {
+                    ArchiveEntry e;
+                    e.id           = r.id;
+                    e.path         = r.path;
+                    e.file_present = r.file_present;
+                    e.time         = r.time;
+                    e.json         = r.json;
+                    entries.push_back(std::move(e));
+                }
+                return entries;
+            });
+            if (found.source == JobLookup::Source::Index) {
+                job = std::make_shared<const SkipObjects::Bambu::Job>(found.job);
+                BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is skip index entry " << found.id;
+            } else if (found.source == JobLookup::Source::Archive) {
+                path  = found.path;
+                plate = found.plate;
+                BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is archive record " << found.id;
             }
-            return entries;
-        });
-        if (found.source == JobLookup::Source::Index) {
-            job = std::make_shared<const SkipObjects::Bambu::Job>(found.job);
-            BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is skip index entry " << found.id;
-        } else if (found.source == JobLookup::Source::Archive) {
-            path  = found.path;
-            plate = found.plate;
-            BOOST_LOG_TRIVIAL(info) << "RemoteControl: skip objects: the job on " << push.name << " is archive record " << found.id;
         }
+        if (!job && !path.empty()) job = std::make_shared<const SkipObjects::Bambu::Job>(load_job(path, plate, footprints));
+        std::lock_guard<std::mutex> lock(g_jobs_mutex);
+        g_jobs.erase(std::remove_if(g_jobs.begin(), g_jobs.end(), [&key](const CachedJob& c) { return c.key == key; }), g_jobs.end());
+        CachedJob c;
+        c.key     = key;
+        c.matched = (bool) job;
+        c.path    = path;
+        c.job     = job;
+        c.at      = now;
+        g_jobs.push_back(std::move(c));
+        if (g_jobs.size() > CACHED_JOBS) g_jobs.erase(g_jobs.begin());
     }
-    if (!job && !path.empty()) job = std::make_shared<const SkipObjects::Bambu::Job>(load_job(path, plate, footprints));
-    std::lock_guard<std::mutex> lock(g_jobs_mutex);
-    g_jobs.erase(std::remove_if(g_jobs.begin(), g_jobs.end(), [&key](const CachedJob& c) { return c.key == key; }), g_jobs.end());
-    CachedJob c;
-    c.key     = key;
-    c.matched = (bool) job;
-    c.path    = path;
-    c.job     = job;
-    c.at      = now;
-    g_jobs.push_back(std::move(c));
-    if (g_jobs.size() > CACHED_JOBS) g_jobs.erase(g_jobs.begin());
-    return job;
+    if (job) return job;
+    // P2: only while the printer prints (a row and a skip ask only then; /objects may ask any time).
+    if (!is_printing(push)) return nullptr;
+    return fetcher().job(push, std::chrono::milliseconds(footprints ? FETCH_WAIT_OBJECTS_MS : 0));
 }
 
 // The job lookup the shared calls are given (SkipObjects::Bambu::JobFn).
