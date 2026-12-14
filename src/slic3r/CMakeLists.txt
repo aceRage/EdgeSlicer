@@ -23,6 +23,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/AMSMaterialsSetting.cpp
     GUI/AMSMaterialsSetting.hpp
     GUI/AmsFilamentOrder.hpp
+    GUI/AmsDialogPlacement.hpp
     GUI/FavoriteFilaments.hpp
     GUI/FavoritePresets.hpp
     GUI/FavoriteFilamentsUI.hpp

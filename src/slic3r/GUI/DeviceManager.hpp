@@ -928,6 +928,18 @@ public:
         has_get_pa_calib_tab = false;
         pa_calib_tab.clear();
     }
+    // The PA table (extrusion_cali_get) is asked for once per cali_version (StatusPanel::update_ams).
+    bool pa_tab_request_due() const { return last_cali_version != cali_version; }
+    // The printer's answer to that request. A failed answer settles the cali_version too: the H3C
+    // answers "Cann't find" to the request the panel sends, and asking again on every status push
+    // (about once a second, clearing pa_calib_tab each time) never got another answer.
+    // has_get_pa_calib_tab stays false after a failure, so the history window does not ask either.
+    void note_pa_tab_reply(bool succeeded)
+    {
+        last_cali_version = cali_version;
+        if (succeeded)
+            has_get_pa_calib_tab = true;
+    }
 
     void reset_pa_cali_result() {
         get_pa_calib_result = false;
