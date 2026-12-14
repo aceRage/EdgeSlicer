@@ -39,8 +39,9 @@ void register_sample_tools(CommandCatalog& catalog)
         "`app_wait {for:\"dialog\"}`, then `widget_list {target:\"dialog\"}` (the list's check boxes, Refresh, Skip "
         "selected and Close), `widget_click` on a check box and on Skip selected, `dialog_answer {button:\"Skip\"}` "
         "for the confirm, `window_screenshot {target:\"dialog\"}`, and `dialog_answer {button:\"close\"}` to close it. "
-        "Refused while a modal dialog is open or another call holds the project, like any change. A new call makes a "
-        "new sample.",
+        "The reply lists the sample's `objects` (id, name, skipped, current); in widget_list each object's check box "
+        "is named by its id. Refused while a modal dialog is open or another call holds the project, like any change. "
+        "A new call makes a new sample.",
         object_schema({{"printer_type", enum_prop({"moonraker", "bambu"}, "Which printer's sample; default moonraker")},
                        {"state", enum_prop({"printing", "not_printing", "labels_off"}, "What the sample printer is doing; default printing")}}),
         [](const json& args, ToolContext& ctx) {
@@ -56,12 +57,15 @@ void register_sample_tools(CommandCatalog& catalog)
                 if (app.mainframe == nullptr || app.is_closing())
                     fail("not_ready", "The main window is not up yet");
                 const SkipSample::Plate sample(options);
+                json                    objects = json::array();
+                for (const SkipObjects::Desk::Item& it : sample.view().items)
+                    objects.push_back({{"id", it.id}, {"name", it.name}, {"skipped", it.skipped}, {"current", it.current}});
                 const json              reply{{"queued", true},
                                               {"title", into_u8(_L("Skip objects (sample)"))},
                                               {"printer", sample.printer_name()},
                                               {"printer_type", SkipSample::kind_name(options.kind)},
                                               {"state", SkipSample::mode_name(options.mode)},
-                                              {"objects", sample.view().items.size()},
+                                              {"objects", std::move(objects)},
                                               {"note", "The window opens right after this reply: app_wait {for:\"dialog\"}, then "
                                                        "widget_list {target:\"dialog\"}."}};
                 // Queued: the window is modal, and its loop would hold this call's reply.

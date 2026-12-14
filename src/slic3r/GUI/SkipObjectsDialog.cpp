@@ -425,6 +425,8 @@ void SkipObjectsDialog::rebuild_list()
         const Desk::Item& it  = m_view.items[i];
         auto*             row = new wxBoxSizer(wxHORIZONTAL);
         auto*             cb  = new ::CheckBox(m_list);
+        // Unseen; the check box carries no text of its own, so this is what the MCP inspector (widget_list) names it by.
+        cb->SetName(from_u8(it.id));
         cb->SetValue(m_selection.count(it.id) > 0);
         cb->Enable(Desk::selectable(m_view, int(i)));
         const int index = int(i);
