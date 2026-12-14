@@ -812,6 +812,13 @@ CaliPageSendingPanel::CaliPageSendingPanel(wxWindow* parent, wxWindowID id, cons
         });
 }
 
+CaliPageSendingPanel::~CaliPageSendingPanel()
+{
+    // Orca #18206: the worker reports into m_send_progress_bar, whose controls are children of this panel,
+    // and wxWindow destroys them only after this body returns.
+    CalibUtils::stop_print_worker();
+}
+
 void CaliPageSendingPanel::create(wxWindow* parent)
 {
     auto panel_sizer = new wxBoxSizer(wxVERTICAL);

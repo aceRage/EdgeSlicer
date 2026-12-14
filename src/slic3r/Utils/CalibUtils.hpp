@@ -35,6 +35,9 @@ public:
     CalibUtils(){};
     static std::unique_ptr<Worker> print_worker;
 
+    // Orca #18206: cancels and destroys the print worker. The progress indicator's controls must still be alive when this runs.
+    static void stop_print_worker();
+
     static CalibMode get_calib_mode_by_name(const std::string name, int &cali_stage);
 
     static void calib_PA(const X1CCalibInfos& calib_infos, int mode, wxString& error_message);
