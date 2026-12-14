@@ -27,6 +27,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -178,6 +179,46 @@ Refusal                  check_against(const std::vector<std::string>& ids, cons
                                        std::vector<std::string>& out);
 // The G-code: "EXCLUDE_OBJECT NAME=<id>" per id, joined by "\n".
 std::string              script(const std::vector<std::string>& ids);
+// The form of action=skip_objects as the contract has a client send it: "action=skip_objects&ids=
+// <id>,<id>&confirm=1[&dry_run=1]", each id percent-encoded as UTF-8 (unreserved A-Za-z0-9-._~ kept).
+// The desktop's Skip objects window posts exactly this to the control route the phone uses.
+std::string              control_form(const std::vector<std::string>& ids, bool dry_run = false);
+
+// ---- the shared calls --------------------------------------------------------------------------------
+//
+// What GET /objects, action=skip_objects and a row's skip_objects do once RemoteControl has found the
+// printer. The phone's routes and the desktop's Skip objects window both go through
+// RemoteControl::objects(), prepare_skip_objects() and skip_row(), which call these; the printer's
+// own read is passed in, so the order of the checks and every answer are the same for both and are
+// tested without a printer.
+
+// A Moonraker printer's fresh reading: print_stats.state, exclude_object and the bed.
+struct Reading
+{
+    std::string state;
+    State       skip;
+    Bed         bed;
+};
+// Reads the printer. A refusal (409 offline, 502 printer_error) is answered as it is.
+using ReadFn = std::function<Refusal(Reading& out)>;
+
+// GET /objects: the read, objects_refusal, then objects_json. `printer` is {id, name, kind}.
+struct Answer
+{
+    int            status { 200 };
+    nlohmann::json body;
+};
+Answer         objects_call(const nlohmann::json& printer, const ReadFn& read);
+// action=skip_objects after check_form: the read, then check_against. `reading` is what the command is
+// composed from (status_before), `named` the ids in the printer's spelling.
+Refusal        skip_call(const std::vector<std::string>& ids, const ReadFn& read, Reading& reading, std::vector<std::string>& named);
+// A row's skip_objects for one printer: `target` is what finding it answered (a ph:<id> device's 501,
+// a cloud connect's 501, a printer that is gone), else the read and host_row_json.
+nlohmann::json row_call(const std::string& printer_id, const Refusal& target, const ReadFn& read);
+// A refusal as a row's skip_objects: the reasons a row knows keep their code and message; anything else
+// (no answer, an answer that isn't Moonraker's, a printer that is gone, a busy slicer) is offline, as
+// /api/printers says for a printer its status poll could not read.
+nlohmann::json row_of_refusal(const Refusal& r);
 
 // ==== P1: Bambu printers, for jobs EdgeSlicer sent ===================================================
 //
@@ -419,6 +460,22 @@ ObjectsAnswer  objects_answer(const nlohmann::json& printer, const Push& push, c
 // action=skip_objects, after check_form: refusal(), then P0's check_against on state_of(). `out`
 // receives the identify_ids to send, request order.
 Refusal        check_against(const std::vector<std::string>& ids, const Push& push, const Job* job, std::vector<int>& out);
+
+// ---- the shared calls (as the Moonraker ones above) ----
+
+// The job the push names (RemoteControl: the skip index, then the archive, cached), null when no send
+// EdgeSlicer made matches. `footprints`: the outlines are wanted too (GET /objects).
+using JobFn = std::function<std::shared_ptr<const Job>(const Push& push, bool footprints)>;
+// Whether the job is worth looking up: the printer answers and can skip objects at all.
+bool           wants_job(const Push& p);
+// GET /objects: 404 for a printer the PC doesn't know, else objects_answer on the job (looked up with
+// footprints when wants_job).
+ObjectsAnswer  objects_call(const nlohmann::json& printer, const Push& push, const JobFn& job);
+// action=skip_objects after check_form: 404 unknown printer, check_against on the job (looked up only
+// while printing), then 409 offline when the PC holds no connection that could carry the command.
+Refusal        skip_call(const std::vector<std::string>& ids, const Push& push, const JobFn& job, std::vector<int>& out);
+// A row's skip_objects: row_json on the job (looked up only while printing).
+nlohmann::json row_call(const Push& push, const JobFn& job);
 
 } // namespace Bambu
 

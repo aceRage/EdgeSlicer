@@ -10,6 +10,10 @@
 #include "slic3r/GUI/MultiAceDevicePanel.hpp"
 #include "slic3r/Utils/MultiAceSend.hpp"
 #include "slic3r/GUI/PrinterRowsBridge.hpp"
+#include "slic3r/GUI/SkipObjectsDialog.hpp"
+#include "slic3r/GUI/format.hpp"
+#include "slic3r/GUI/SnapmakerLan.hpp"
+#include "slic3r/GUI/RemoteControl.hpp"
 #include "slic3r/Utils/ElegooCc2.hpp"
 #include "slic3r/Utils/HubHomeLogic.hpp"
 #include "slic3r/Utils/PrintersMonitor.hpp"
@@ -155,6 +159,19 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     bar_sizer->Add(m_device_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(8));
     m_device_choice = new wxChoice(m_device_bar, wxID_ANY);
     bar_sizer->Add(m_device_choice, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM, FromDIP(4));
+    // Skip objects P3: at the right of the bar, for the Moonraker printer the page shows (set_skip_*).
+    bar_sizer->AddStretchSpacer();
+    m_skip_objects = new ::Button(m_device_bar, _L("Skip objects"));
+    m_skip_objects->SetName("skip_objects");
+    m_skip_objects->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+    m_skip_objects->Enable(false);
+    m_skip_objects->Hide();
+    m_skip_objects->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { open_skip_objects(); });
+    bar_sizer->Add(m_skip_objects, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+    m_skip_watch = std::make_unique<SkipObjectsWatch>(
+        [this](const std::string&, const SkipObjects::Desk::ButtonState& state) { apply_skip_objects(state); });
+    m_skip_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) { poll_skip_objects(); }, m_skip_timer.GetId());
     m_device_bar->SetSizer(bar_sizer);
     m_device_bar->Hide();
     m_device_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { load_picked_device(); });
@@ -182,6 +199,7 @@ PrinterWebView::~PrinterWebView()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Start";
     *m_alive = false;
     m_retry_timer.Stop();
+    m_skip_timer.Stop();
     SetEvtHandlerEnabled(false);
     SSWCP::on_webview_delete(m_browser);
 
@@ -325,9 +343,10 @@ void PrinterWebView::load_picked_device()
         apikey = wxString();
     }
     load_url(wurl, apikey);
-    // The Storage tab and the CANVAS card follow the picker.
+    // The Storage tab, the CANVAS card and Skip objects follow the picker.
     set_storage_device(d, "ph:" + d.id, m_canvas_model);
     set_canvas_device(d, m_canvas_model);
+    set_skip_printhost(d);
 }
 
 void PrinterWebView::set_canvas_device(const PrintHostDevices::Device& device, const std::string& preset_model)
@@ -466,7 +485,8 @@ void PrinterWebView::update_bar()
     const bool storage_tab = m_storage != nullptr && m_storage_has_source;
     const bool multiace_tabs = m_multiace != nullptr && m_multiace_enabled;
     // The preset comboboxes call in here often: lay out only when something changed.
-    const int state = (has_devices ? 1 : 0) | (storage_tab ? 2 : 0) | (multiace_tabs ? 4 : 0) | (int(m_view) << 3);
+    const bool skip_btn      = m_skip_objects != nullptr && m_skip_mode != SkipMode::None;
+    const int state = (has_devices ? 1 : 0) | (storage_tab ? 2 : 0) | (multiace_tabs ? 4 : 0) | (skip_btn ? 8 : 0) | (int(m_view) << 4);
     if (state == m_bar_state)
         return;
     m_bar_state = state;
@@ -482,7 +502,9 @@ void PrinterWebView::update_bar()
     m_tab_storage->SetStyle(style(View::Storage), ButtonType::Window);
     m_tab_multiace->SetStyle(style(View::MultiAce), ButtonType::Window);
     m_tab_preflight->SetStyle(style(View::Preflight), ButtonType::Window);
-    m_device_bar->Show(has_devices || storage_tab || multiace_tabs);
+    if (m_skip_objects != nullptr)
+        m_skip_objects->Show(skip_btn);
+    m_device_bar->Show(has_devices || storage_tab || multiace_tabs || skip_btn);
     m_device_bar->Layout();
     Layout();
 }
@@ -496,6 +518,8 @@ void PrinterWebView::sys_color_changed()
         m_tab_storage->Rescale();
         m_tab_multiace->Rescale();
         m_tab_preflight->Rescale();
+        if (m_skip_objects)
+            m_skip_objects->Rescale();
         m_bar_state = -1;
         update_bar();
     }
@@ -519,6 +543,10 @@ void PrinterWebView::msw_rescale()
         m_tab_storage->Rescale();
         m_tab_multiace->Rescale();
         m_tab_preflight->Rescale();
+        if (m_skip_objects) {
+            m_skip_objects->SetStyle(ButtonStyle::Regular, ButtonType::Window);
+            m_skip_objects->Rescale();
+        }
         m_bar_state = -1;
         update_bar();
     }
@@ -740,6 +768,119 @@ wxString PrinterWebView::shared_device_page_url(const std::string& row_id)
 {
     const std::string path = PrintersMonitor::device_page_path(row_id, wxGetApp().dark_mode());
     return path.empty() ? wxString() : wxString::FromUTF8(wxGetApp().page_url(path));
+}
+
+// ---- Skip objects P3 ----------------------------------------------------------------------------------------------
+
+void PrinterWebView::set_skip_printhost(const PrintHostDevices::Device& picked)
+{
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr) {
+        set_skip_none();
+        return;
+    }
+    const DynamicPrintConfig&       cfg    = bundle->printers.get_edited_preset().config;
+    const PrintHostDevices::Device  preset = PrintHostDevices::from_config(cfg);
+    const bool                      has    = !picked.address.empty();
+    const PrintHostDevices::Device& d      = has ? picked : preset;
+    // Only a host type that may be a Klipper printer: Octo/Klipper is the fork's key for both.
+    if (d.address.empty() || !PrintHostDevices::speaks_moonraker(d.host_type)) {
+        set_skip_none();
+        return;
+    }
+    const std::string target = SkipObjects::Desk::printhost_target(PrintHostDevices::normalize_address(cfg.opt_string("print_host")),
+                                                                   has ? picked.id : std::string(),
+                                                                   has ? PrintHostDevices::normalize_address(picked.address) : std::string());
+    set_skip_mode(SkipMode::PrintHost, target, from_u8(d.display_name()));
+}
+
+void PrinterWebView::set_skip_snapmaker() { set_skip_mode(SkipMode::Snapmaker, std::string(), _L("Snapmaker U1")); }
+
+void PrinterWebView::set_skip_none() { set_skip_mode(SkipMode::None, std::string(), wxString()); }
+
+void PrinterWebView::set_skip_mode(SkipMode mode, const std::string& host_target, const wxString& name)
+{
+    if (m_skip_objects == nullptr)
+        return;
+    const bool changed = mode != m_skip_mode || host_target != m_skip_host_target;
+    m_skip_mode        = mode;
+    m_skip_host_target = host_target;
+    m_skip_name        = name;
+    if (!changed)
+        return;
+    m_skip_target.clear();
+    m_skip_watch->clear();
+    // Until the row is read: disabled, saying so.
+    m_skip_objects->Enable(false);
+    m_skip_objects->SetToolTip(_L("Checking whether objects can be skipped..."));
+    update_bar();
+    if (mode == SkipMode::None) {
+        m_skip_timer.Stop();
+        return;
+    }
+    if (!m_skip_timer.IsRunning())
+        m_skip_timer.Start(3000);
+    poll_skip_objects();
+}
+
+void PrinterWebView::poll_skip_objects()
+{
+    if (m_skip_mode == SkipMode::None || m_skip_objects == nullptr) {
+        m_skip_timer.Stop();
+        return;
+    }
+    // Only while somebody can see the button: a Moonraker printer is read over HTTP each time.
+    if (!IsShownOnScreen())
+        return;
+    if (m_skip_mode == SkipMode::PrintHost) {
+        m_skip_watch->poll_printer(m_skip_host_target);
+        return;
+    }
+    // The U1 page: the Device tab's connect when the PC reaches it on the LAN, else the LAN list's
+    // twin of the printer the Device tab connected (looked up on the worker: the list is a file).
+    std::shared_ptr<PrintHost> host;
+    wxGetApp().get_connect_host(host);
+    const bool  on_lan = host && !SnapmakerLan::is_cloud_host(host->get_host());
+    std::string sn;
+    if (!on_lan && wxGetApp().app_config)
+        for (const DeviceInfo& d : wxGetApp().app_config->get_devices())
+            if (d.connected && !d.sn.empty()) {
+                sn = d.sn;
+                break;
+            }
+    m_skip_watch->poll(on_lan ? std::string("u1:lan") : "u1:" + sn, [on_lan, sn]() {
+        std::string lan_id;
+        SnapmakerLan::Device found;
+        if (!on_lan && !sn.empty() && SnapmakerLan::find(sn, found))
+            lan_id = "sm:" + sn;
+        const std::string target = SkipObjects::Desk::snapmaker_target(on_lan, lan_id);
+        return std::make_pair(target, RemoteControl::skip_row(target));
+    });
+}
+
+void PrinterWebView::apply_skip_objects(const SkipObjects::Desk::ButtonState& state)
+{
+    if (m_skip_objects == nullptr || m_skip_mode == SkipMode::None)
+        return;
+    m_skip_target = state.target;
+    m_skip_objects->Enable(state.enable);
+    if (state.enable)
+        m_skip_objects->SetToolTip(state.skipped > 0 ? format_wxstr(_L("Pick objects of this print to skip (%1% of %2% skipped)."),
+                                                                    state.skipped, state.total) :
+                                                       _L("Pick objects of this print to skip."));
+    else
+        m_skip_objects->SetToolTip(skip_objects_text(state.message));
+}
+
+void PrinterWebView::open_skip_objects()
+{
+    if (m_skip_target.empty())
+        return;
+    SkipObjectsDialog dlg(wxGetApp().mainframe, m_skip_target, m_skip_name);
+    dlg.ShowModal();
+    // A skip may have gone out: read the row again now.
+    m_skip_watch->invalidate();
+    poll_skip_objects();
 }
 
 void PrinterWebView::set_device_page_active(bool active)

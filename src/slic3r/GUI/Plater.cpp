@@ -4601,6 +4601,9 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         ams_btn->Show();
         // Honors remember_print_action when the current printer still offers that action.
         p_mainframe->set_print_button_to_default(MainFrame::PrintSelectType::ePrintPlate);
+        // A Bambu printer's Skip objects is on its own Device page (StatusPanel), not above a web page.
+        if (p_mainframe->m_printer_view)
+            p_mainframe->m_printer_view->set_skip_none();
     } else {
         // AMS sync is not tied to the Bambu cloud: a machine reached over LAN reports
         // its AMS just the same.  The old rule (use_bbl_network() only) hid the button
@@ -4710,6 +4713,8 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
                                                                    *ph_picked :
                                                                    PrintHostDevices::from_config(cfg),
                                                                preset_model);
+                // So is Skip objects (a Klipper printer's; the preset's own address when no device is picked).
+                p_mainframe->m_printer_view->set_skip_printhost(ph_picked ? *ph_picked : PrintHostDevices::Device());
             }
             is_sm_page = false;
 
@@ -4733,6 +4738,14 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
                     p_mainframe->m_printer_view->set_storage_source(PrinterStoragePanel::Source());
                 if (!takes_printhost_row)
                     p_mainframe->m_printer_view->set_canvas_device(PrintHostDevices::Device(), std::string());
+                // Skip objects: the U1 page's printer (the Device tab's connect); nothing for any other
+                // page that is not a print host's (a print-host row keeps what it was given).
+                if (!takes_printhost_row) {
+                    if (is_snapmaker_u1)
+                        p_mainframe->m_printer_view->set_skip_snapmaker();
+                    else
+                        p_mainframe->m_printer_view->set_skip_none();
+                }
             }
 
             if (is_snapmaker_u1) {

@@ -1285,6 +1285,10 @@ set(SLIC3R_GUI_SOURCES
     Utils/MultiAceDevice.hpp
     GUI/SkipObjects.cpp
     GUI/SkipObjects.hpp
+    GUI/SkipObjectsDesk.cpp
+    GUI/SkipObjectsDesk.hpp
+    GUI/SkipObjectsDialog.cpp
+    GUI/SkipObjectsDialog.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)

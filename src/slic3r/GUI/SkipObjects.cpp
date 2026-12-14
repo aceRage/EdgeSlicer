@@ -422,6 +422,72 @@ std::string script(const std::vector<std::string>& ids)
     return s;
 }
 
+std::string control_form(const std::vector<std::string>& ids, bool dry_run)
+{
+    static const char* hex = "0123456789ABCDEF";
+    std::string        csv;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (i) csv += ',';
+        for (char ch : ids[i]) {
+            const unsigned char c = (unsigned char) ch;
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~') {
+                csv += ch;
+            } else {
+                csv += '%';
+                csv += hex[c >> 4];
+                csv += hex[c & 15];
+            }
+        }
+    }
+    return "action=skip_objects&ids=" + csv + "&confirm=1" + (dry_run ? "&dry_run=1" : "");
+}
+
+// ---- the shared calls --------------------------------------------------------------------------------
+
+Answer objects_call(const json& printer, const ReadFn& read)
+{
+    Answer  a;
+    Reading reading;
+    Refusal r = read ? read(reading) : refuse(502, "printer_error", "the printer could not be read");
+    if (!r.refused()) r = objects_refusal(reading.state, reading.skip);
+    if (r.refused()) {
+        a.status = r.status;
+        a.body   = error_json(r);
+        return a;
+    }
+    a.body = objects_json(printer, reading.state, reading.skip, reading.bed);
+    return a;
+}
+
+Refusal skip_call(const std::vector<std::string>& ids, const ReadFn& read, Reading& reading, std::vector<std::string>& named)
+{
+    named.clear();
+    reading = Reading();
+    const Refusal r = read ? read(reading) : refuse(502, "printer_error", "the printer could not be read");
+    if (r.refused()) return r;
+    return check_against(ids, reading.state, reading.skip, named);
+}
+
+json row_of_refusal(const Refusal& r)
+{
+    static const char* known[] = { "not_printing", "labels_off", "unsupported", "not_from_edgeslicer", "offline" };
+    for (const char* code : known)
+        if (r.code == code) return unavailable_json(r.code, r.message.empty() ? std::string(Msg::OFFLINE) : r.message);
+    return unavailable_json("offline", Msg::OFFLINE);
+}
+
+json row_call(const std::string& printer_id, const Refusal& target, const ReadFn& read)
+{
+    if (target.refused()) return row_of_refusal(target);
+    if (read_only_target(printer_id)) return unavailable_json("unsupported", Msg::READ_ONLY);
+    Reading       reading;
+    const Refusal r = read ? read(reading) : refuse(502, "printer_error", "the printer could not be read");
+    // A printer the status read could not reach is offline for the row, whatever the read said
+    // (describe_hosts answers the same for one its poll could not read).
+    if (r.refused()) return unavailable_json("offline", Msg::OFFLINE);
+    return host_row_json(printer_id, reading.state, reading.skip);
+}
+
 // ==== P1: Bambu printers ============================================================================
 
 namespace Bambu {
@@ -1102,6 +1168,46 @@ Refusal check_against(const std::vector<std::string>& ids, const Push& push, con
     if (r.refused()) return r;
     for (const std::string& id : named) out.push_back(std::atoi(id.c_str()));
     return Refusal();
+}
+
+// ---- the shared calls ----
+
+bool wants_job(const Push& p) { return p.online && p.supported; }
+
+ObjectsAnswer objects_call(const json& printer, const Push& push, const JobFn& job)
+{
+    ObjectsAnswer a;
+    if (!push.found) {
+        const Refusal r = refuse(404, "no_printer", "no such printer: " + push.dev_id);
+        a.status        = r.status;
+        a.body          = error_json(r);
+        return a;
+    }
+    std::shared_ptr<const Job> j;
+    if (wants_job(push) && job) j = job(push, true);
+    return objects_answer(printer, push, j.get());
+}
+
+Refusal skip_call(const std::vector<std::string>& ids, const Push& push, const JobFn& job, std::vector<int>& out)
+{
+    out.clear();
+    if (!push.found) return refuse(404, "no_printer", "no such printer: " + push.dev_id);
+    std::shared_ptr<const Job> j;
+    if (wants_job(push) && is_printing(push) && job) j = job(push, false);
+    const Refusal r = check_against(ids, push, j.get(), out);
+    if (r.refused()) return r;
+    if (!push.connected) {
+        out.clear();
+        return refuse(409, "offline", Msg::NOT_CONNECTED);
+    }
+    return Refusal();
+}
+
+json row_call(const Push& push, const JobFn& job)
+{
+    std::shared_ptr<const Job> j;
+    if (wants_job(push) && is_printing(push) && job) j = job(push, false);
+    return row_json(push, j.get());
 }
 
 // ---- the skip index ----
