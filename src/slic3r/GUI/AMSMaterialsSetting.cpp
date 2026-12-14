@@ -458,12 +458,12 @@ void AMSMaterialsSetting::enable_confirm_button(bool en)
 {
     m_tip_readonly->SetLabelText(wxEmptyString);
 
-    if (!en) {
-        m_button_confirm->Show(obj->is_support_filament_setting_inprinting);
-    }
-    else {
-        m_button_confirm->Show(en);
-    }
+    // As Bambu Studio's update_filament_editing: while printing (en false) the filament list, Confirm
+    // and Reset are offered only when the firmware allows slot edits while printing.
+    const bool editable = en || obj->is_support_filament_setting_inprinting;
+    m_button_confirm->Show(editable);
+    m_button_reset->Show(editable);
+    m_comboBox_filament->Enable(editable);
 
     if (!m_is_third) {
         m_tip_readonly->Hide();
@@ -480,6 +480,7 @@ void AMSMaterialsSetting::enable_confirm_button(bool en)
         m_tip_readonly->Wrap(FromDIP(380));
         m_tip_readonly->Show(!en);
     }
+    Layout();
 }
 
 void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
@@ -786,12 +787,25 @@ void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
 {
     if (!m_is_third) {
         BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour not offered, read-only RFID spool (ams " << ams_id << " slot " << slot_id << ")";
+        MessageDialog msg_dlg(this, _L("This Bambu spool's colour and type are read from its RFID tag and cannot be changed here."),
+                              wxEmptyString, wxICON_INFORMATION | wxOK);
+        msg_dlg.ShowModal();
         return;
     }
 
+    // Bambu Studio's rule (AMSMaterialsSetting::update_filament_editing): while the printer prints or
+    // is paused, slot settings are editable only when the firmware says so (flag3 bit 3,
+    // is_support_filament_setting_inprinting), for every slot alike. It used to return here without
+    // a word, so the click looked like a popup that flashed and vanished: say why instead.
     if (obj->is_in_printing() || obj->can_resume()) {
         if (!obj->is_support_filament_setting_inprinting) {
-            BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour not offered while printing (ams " << ams_id << " slot " << slot_id << ")";
+            BOOST_LOG_TRIVIAL(info) << "AMS slot dialog: colour not offered while printing (ams " << ams_id << " slot " << slot_id
+                                    << ", status " << obj->print_status << ", firmware allows edits while printing: no)";
+            MessageDialog msg_dlg(this,
+                                  is_virtual_tray() ? _L("Setting Virtual slot information while printing is not supported") :
+                                                      _L("Setting AMS slot information while printing is not supported"),
+                                  wxEmptyString, wxICON_INFORMATION | wxOK);
+            msg_dlg.ShowModal();
             return;
         }
     }
