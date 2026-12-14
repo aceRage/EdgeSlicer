@@ -7,6 +7,7 @@
 #include "MsgDialog.hpp"
 #include "RemoteAccess.hpp"
 #include "RemoteControl.hpp"
+#include "SkipObjectsSample.hpp"
 #include "format.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/CheckBox.hpp"
@@ -276,11 +277,13 @@ struct SkipObjectsDialog::Session
     SkipObjectsDialog* owner { nullptr };
 };
 
-SkipObjectsDialog::SkipObjectsDialog(wxWindow* parent, const std::string& printer, const wxString& printer_name)
-    : DPIDialog(parent ? parent : static_cast<wxWindow*>(wxGetApp().mainframe), wxID_ANY, _L("Skip objects"), wxDefaultPosition,
-                wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+SkipObjectsDialog::SkipObjectsDialog(wxWindow* parent, const std::string& printer, const wxString& printer_name, SkipObjectsSource source)
+    : DPIDialog(parent ? parent : static_cast<wxWindow*>(wxGetApp().mainframe), wxID_ANY,
+                source.title.IsEmpty() ? _L("Skip objects") : source.title, wxDefaultPosition, wxDefaultSize,
+                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
     , m_printer(printer)
     , m_printer_name(printer_name)
+    , m_source(std::move(source))
 {
     using namespace skipdlg_detail;
     m_session        = std::make_shared<Session>();
@@ -372,19 +375,28 @@ void SkipObjectsDialog::set_busy(bool busy, const wxString& text)
 void SkipObjectsDialog::load()
 {
     set_busy(true, _L("Reading the objects from the printer..."));
-    std::shared_ptr<Session> session = m_session;
-    const std::string        printer = m_printer;
+    std::shared_ptr<Session>    session = m_session;
+    const std::string           printer = m_printer;
+    std::function<Desk::View()> read    = m_source.read;
     // A worker thread: a Moonraker printer is read over HTTP, a Bambu job's skip index or archive from
-    // disk; RemoteControl::objects asks the GUI thread itself for what lives there.
-    std::thread([session, printer]() {
+    // disk; RemoteControl::objects asks the GUI thread itself for what lives there. A sample reads its
+    // own plate.
+    std::thread([session, printer, read]() {
         RemoteControl::ObjectsAnswer a;
         a.status = 0;
+        Desk::View view;
+        bool       done = false;
         try {
-            a = RemoteControl::objects(printer);
+            if (read) {
+                view = read();
+                done = true;
+            } else {
+                a = RemoteControl::objects(printer);
+            }
         } catch (const std::exception& e) {
             BOOST_LOG_TRIVIAL(warning) << "SkipObjectsDialog: reading the objects failed: " << e.what();
         } catch (...) {}
-        Desk::View view = Desk::parse_view(a.status, a.body);
+        if (!done) view = Desk::parse_view(a.status, a.body);
         RemoteAccess::post_to_main([session, view]() {
             if (session->owner != nullptr) session->owner->on_loaded(view);
         });
@@ -515,15 +527,24 @@ void SkipObjectsDialog::on_skip()
     set_busy(true, format_wxstr(_L_PLURAL("Skipping %1% object...", "Skipping %1% objects...", n), n));
     std::shared_ptr<Session> session = m_session;
     const std::string        printer = m_printer;
-    // The phone's own route: the same form, checks against a fresh read, refusals and job.
-    std::thread([session, printer, ids]() {
+    auto                     skip    = m_source.skip;
+    // The phone's own route: the same form, checks against a fresh read, refusals and job. A sample
+    // answers from its own plate.
+    std::thread([session, printer, ids, skip]() {
         std::pair<int, std::string> res { 500, std::string() };
+        Desk::SendAnswer            a;
+        bool                        done = false;
         try {
-            res = RemoteAccess::get().monitor_skip_objects(printer, ids);
+            if (skip) {
+                a    = skip(ids);
+                done = true;
+            } else {
+                res = RemoteAccess::get().monitor_skip_objects(printer, ids);
+            }
         } catch (const std::exception& e) {
             BOOST_LOG_TRIVIAL(warning) << "SkipObjectsDialog: the skip failed: " << e.what();
         } catch (...) {}
-        const Desk::SendAnswer a = Desk::parse_send(res.first, res.second);
+        if (!done) a = Desk::parse_send(res.first, res.second);
         RemoteAccess::post_to_main([session, a]() {
             if (session->owner != nullptr) session->owner->on_sent(a);
         });
@@ -544,18 +565,25 @@ void SkipObjectsDialog::on_sent(const Desk::SendAnswer& a)
 void SkipObjectsDialog::follow_job(int job)
 {
     std::shared_ptr<Session> session = m_session;
+    auto                     job_fn  = m_source.job;
     // Like a pause on the phone: the job ends once the printer answered (a Bambu printer is watched for
     // up to ten seconds); never longer than a minute here.
-    std::thread([session, job]() {
+    std::thread([session, job, job_fn]() {
         Desk::JobAnswer   a;
         const long long   until = skipdlg_detail::steady_ms() + 60000;
         while (skipdlg_detail::steady_ms() < until) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             std::pair<int, std::string> res { 404, std::string() };
+            bool                        done = false;
             try {
-                res = RemoteAccess::get().monitor_job(job);
+                if (job_fn) {
+                    a    = job_fn(job);
+                    done = true;
+                } else {
+                    res = RemoteAccess::get().monitor_job(job);
+                }
             } catch (...) {}
-            a = Desk::parse_job(res.first, res.second);
+            if (!done) a = Desk::parse_job(res.first, res.second);
             if (a.finished) break;
             if (RemoteAccess::gui_closing()) return; // the main window is going away
         }
@@ -601,6 +629,35 @@ void SkipObjectsDialog::on_sys_color_changed()
     rebuild_list();
     update_state();
     m_canvas->Refresh();
+}
+
+// ---- the sample ---------------------------------------------------------------------------------------------------
+
+SkipObjectsSource skip_objects_sample_source(const Desk::Sample::Options& options)
+{
+    // The plate and the job's progress live as long as the window's source (and any worker still holding it).
+    auto plate = std::make_shared<Desk::Sample::Plate>(options);
+    auto asks  = std::make_shared<std::atomic<int>>(0);
+
+    SkipObjectsSource src;
+    src.title = _L("Skip objects (sample)");
+    src.read  = [plate]() { return plate->view(); };
+    src.skip  = [plate, asks](const std::vector<std::string>& ids) {
+        // As long as a printer takes to answer the route, about.
+        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        const std::pair<int, std::string> res = plate->skip(ids);
+        asks->store(0);
+        BOOST_LOG_TRIVIAL(info) << "SkipObjectsDialog: sample skip of " << ids.size() << " objects answered " << res.first;
+        return Desk::parse_send(res.first, res.second);
+    };
+    src.job = [asks](int) {
+        // The job ends on the second look (about a second), as a printer lists the objects as skipped.
+        Desk::JobAnswer a;
+        a.finished = asks->fetch_add(1) >= 1;
+        a.ok       = a.finished;
+        return a;
+    };
+    return src;
 }
 
 // ---- a button's state ---------------------------------------------------------------------------------------------

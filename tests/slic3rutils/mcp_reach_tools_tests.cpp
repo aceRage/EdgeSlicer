@@ -179,3 +179,26 @@ TEST_CASE("an object, a part and a height range take the keys their rows offer",
     }
     CHECK_FALSE(override_target_takes(OverrideTarget::Global, "wall_loops"));
 }
+
+// Edge: skip_objects_sample opens the Skip objects window on a sample plate (SkipObjectsSample.hpp). It opens a window, so
+// it is a change: a job under the mutate guard, refused behind another dialog.
+TEST_CASE("skip_objects_sample is registered as a change and takes a printer type and a state", "[Mcp][SkipObjects]")
+{
+    const NativeCommand& sample = tool("skip_objects_sample");
+    CHECK(sample.listed);
+    CHECK_FALSE(sample.read_only);
+    CHECK_FALSE(sample.inline_call);
+    CHECK(sample.guard == GuardClass::Mutate);
+    CHECK(sample.group == "The GUI");
+    CHECK(sample.description.size() > 100);
+    CHECK(sample.description.find("Skip objects (sample)") != std::string::npos);
+
+    CHECK(check("skip_objects_sample", "{}").empty());
+    CHECK(check("skip_objects_sample", R"({"printer_type": "bambu"})").empty());
+    CHECK(check("skip_objects_sample", R"({"printer_type": "moonraker", "state": "labels_off"})").empty());
+    CHECK(check("skip_objects_sample", R"({"state": "not_printing"})").empty());
+    CHECK_FALSE(check("skip_objects_sample", R"({"printer_type": "elegoo"})").empty());
+    CHECK_FALSE(check("skip_objects_sample", R"({"state": "paused"})").empty());
+    CHECK_FALSE(check("skip_objects_sample", R"({"empty": true})").empty());
+    CHECK_FALSE(check("skip_objects_sample", R"({"printer": "host"})").empty());
+}

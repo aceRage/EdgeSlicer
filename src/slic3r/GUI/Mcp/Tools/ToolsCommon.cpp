@@ -35,6 +35,7 @@ const CommandCatalog& edge_commands()
         register_plate_tools(*built);
         register_preset_tools(*built);
         register_reach_tools(*built);
+        register_sample_tools(*built);
         built->seal();
         return built;
     }();
