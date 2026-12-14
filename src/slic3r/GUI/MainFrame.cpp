@@ -674,6 +674,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         if (m_project_strip != nullptr)
             m_project_strip->save_session_for_restart();
 
+        // Orca #18227: shutdown() ends an open name editor, which then reads its row; reset() deletes the rows.
+        if (ObjectList* obj_list = wxGetApp().obj_list())
+            obj_list->cancel_item_editing();
         m_plater->reset();
         // Project strip: the parked projects' temporary files (each one by its own path).
         if (m_project_strip != nullptr)

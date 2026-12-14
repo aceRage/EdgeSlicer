@@ -475,6 +475,11 @@ class TestCopy:
         command += ['"%s"' % a if " " in a else a for a in self.args]
         env = dict(os.environ)
         env["EDGESLICER_NO_HUB"] = "1"
+        # Its own WebView2 folder in the scratch data folder. Without it this copy uses the copy's folder
+        # (WebView2Copies/<install dir>), which the owner's own run of the same install also uses. WebView2 lets
+        # a second process into a folder only with the same browser options, and ours differ (the switches
+        # below, the theme in the user agent), so whichever started second showed blank web pages (Home, sign-in).
+        env.setdefault("WEBVIEW2_USER_DATA_FOLDER", str(self.datadir / "webview2"))
         # WebView2's own background traffic (component updates, telemetry) is outside the app's reach; these are
         # the browser's documented switches for it.
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = ("--disable-background-networking --disable-component-update "

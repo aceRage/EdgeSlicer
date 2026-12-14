@@ -3837,10 +3837,10 @@ bool GUI_App::on_init_inner()
         g_active_splash = scrn;
         scrn->HoldOpenDuringStartup();
         wxYield();
-        wxString loadingText = _L("Loading configuration");
-        std::string languageCode = app_config->get_language_code();
-        loadingText += languageCode == "zh-cn" || languageCode == "zh" ? dots + dots : dots;
-        scrn->SetText(loadingText, 5);
+        // Bambu Studio c328d9908e: the splash closes itself on a mouse click or key press, so the local
+        // `scrn` may already be gone once wxYield() has processed pending events. Go through g_active_splash,
+        // which the splash's destructor clears.
+        set_startup_splash_phase(_L("Loading configuration"), 5);
     }
     BOOST_LOG_TRIVIAL(info) << "loading systen presets...";
     preset_bundle = new PresetBundle();

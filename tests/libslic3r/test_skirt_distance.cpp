@@ -28,6 +28,27 @@ TEST_CASE("Real skirt distance includes the width of the skirt loops", "[Arrange
     CHECK(get_real_skirt_dist(skirt_config(3, 0., 0.42)) == Approx(1.26));
 }
 
+// Orca #17416 (skirt part): the first layer line width can be a percent of the nozzle diameter.
+TEST_CASE("Real skirt distance reads a percent first layer line width against the nozzle", "[Arrange][Skirt]")
+{
+    DynamicPrintConfig cfg = skirt_config(2, 2., 0.5);
+    cfg.set_key_value("nozzle_diameter", new ConfigOptionFloats({ 0.4 }));
+    cfg.set_key_value("initial_layer_line_width", new ConfigOptionFloatOrPercent(125., true));
+    // Two loops 125% as wide as the 0.4 mm nozzle: 2 + 2 * 0.5, not 2 + 2 * 125.
+    CHECK(get_real_skirt_dist(cfg) == Approx(3.).margin(1e-4));
+}
+
+TEST_CASE("Real skirt distance falls back to the line width, then the nozzle", "[Arrange][Skirt]")
+{
+    DynamicPrintConfig cfg = skirt_config(2, 2., 0.);
+    cfg.set_key_value("nozzle_diameter", new ConfigOptionFloats({ 0.4 }));
+    cfg.set_key_value("line_width", new ConfigOptionFloatOrPercent(150., true));
+    CHECK(get_real_skirt_dist(cfg) == Approx(2. + 2 * 0.6).margin(1e-4));
+
+    cfg.set_key_value("line_width", new ConfigOptionFloatOrPercent(0., false));
+    CHECK(get_real_skirt_dist(cfg) == Approx(2. + 2 * 0.4).margin(1e-4));
+}
+
 TEST_CASE("Real skirt distance is zero without a skirt", "[Arrange][Skirt]")
 {
     CHECK(get_real_skirt_dist(skirt_config(0, 2., 0.5)) == Approx(0.));

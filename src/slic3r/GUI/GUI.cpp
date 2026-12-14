@@ -19,6 +19,7 @@
 
 #include <wx/filename.h>
 #include <wx/filesys.h>
+#include <wx/weakref.h>
 
 #if __APPLE__
 #import <IOKit/pwr_mgt/IOPMLib.h>
@@ -291,8 +292,14 @@ void show_error(wxWindow* parent, const wxString& message, bool has_code_excerpt
         RemoteAccess::get().note_attention("show_error: " + std::string(message.ToUTF8().data()).substr(0, 120), "not shown");
         return;
     }
-    wxGetApp().CallAfter([=] {
-        ErrorDialog msg(parent, message, has_code_excerpts);
+    // Orca #18356: the parent may be destroyed before the deferred call runs (bed shape dialog
+    // closed with invalid input), so keep a weak reference instead of the raw pointer.
+    wxWeakRef<wxWindow> weak_parent(parent);
+    const bool has_parent = parent != nullptr;
+    wxGetApp().CallAfter([weak_parent, has_parent, message, has_code_excerpts] {
+        if (has_parent && !weak_parent)
+            return;
+        ErrorDialog msg(weak_parent.get(), message, has_code_excerpts);
         msg.ShowModal();
     });
 }
