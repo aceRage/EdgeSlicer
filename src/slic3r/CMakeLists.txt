@@ -634,6 +634,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Mcp/Tools/PresetTools.cpp
     GUI/Mcp/Tools/ProjectTools.cpp
     GUI/Mcp/Tools/ReachTools.cpp
+    GUI/Mcp/Tools/SampleTools.cpp
     GUI/Mcp/McpReachKeys.cpp
     GUI/Mcp/Tools/ViewTools.cpp
     GUI/Mcp/UiInspector.cpp
@@ -1291,6 +1292,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SkipObjectsDialog.hpp
     GUI/SkipObjectsFetch.cpp
     GUI/SkipObjectsFetch.hpp
+    GUI/SkipObjectsSample.cpp
+    GUI/SkipObjectsSample.hpp
 )
 
 add_subdirectory(GUI/DeviceTab)

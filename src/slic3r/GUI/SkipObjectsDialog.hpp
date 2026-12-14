@@ -37,11 +37,32 @@ class SkipObjectsCanvas;
 // marked for translation in SkipObjectsDialog.cpp), else as the hub wrote it.
 wxString skip_objects_text(const std::string& english);
 
+namespace SkipObjects { namespace Desk { namespace Sample {
+struct Options;
+}}} // namespace SkipObjects::Desk::Sample
+
+// Where the window reads the list and sends a skip. Empty (the default): the printer itself, through the
+// calls the phone uses. A sample (skip_objects_sample_source) answers from memory instead. Each function
+// runs on a worker thread.
+struct SkipObjectsSource
+{
+    std::function<SkipObjects::Desk::View()>                                        read;
+    std::function<SkipObjects::Desk::SendAnswer(const std::vector<std::string>& ids)> skip;
+    std::function<SkipObjects::Desk::JobAnswer(int job)>                             job;
+    wxString                                                                       title; // empty: "Skip objects"
+};
+
+// A sample plate (SkipObjectsSample.hpp), for looking at the window without a printer: nothing is sent
+// anywhere, a skip marks the objects in this source's own plate after a short delay, and the title says
+// it is a sample. Each call makes a new plate.
+SkipObjectsSource skip_objects_sample_source(const SkipObjects::Desk::Sample::Options& options);
+
 class SkipObjectsDialog : public DPIDialog
 {
 public:
-    // `printer` is the hub id: a Bambu dev_id, "host", "connect" or "sm:<id>".
-    SkipObjectsDialog(wxWindow* parent, const std::string& printer, const wxString& printer_name);
+    // `printer` is the hub id: a Bambu dev_id, "host", "connect" or "sm:<id>". `source` empty: the printer.
+    SkipObjectsDialog(wxWindow* parent, const std::string& printer, const wxString& printer_name,
+                      SkipObjectsSource source = SkipObjectsSource());
     ~SkipObjectsDialog() override;
 
     // From the canvas: the object at `index` was clicked.
@@ -67,6 +88,7 @@ private:
 
     std::string                    m_printer;
     wxString                       m_printer_name;
+    SkipObjectsSource              m_source;
     std::shared_ptr<Session>       m_session;
     SkipObjects::Desk::View        m_view;
     SkipObjects::Desk::Selection   m_selection;
