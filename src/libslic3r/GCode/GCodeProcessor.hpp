@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <vector>
 #include <mutex>
 #include <string>
@@ -489,6 +490,18 @@ inline bool is_bbl_special_tool_command(int tool_number)
             void reset();
         };
 
+        // Klipper SAVE_GCODE_STATE: what RESTORE_GCODE_STATE puts back.
+        // Edge has no m_axis_origin_known / m_axis_position_known (Orca #18006 dropped those fields).
+        struct KlipperGCodeState
+        {
+            AxisCoords origin;                     // G92 offsets, mm
+            AxisCoords position;                   // mm, used by RESTORE_GCODE_STATE MOVE=1
+            float e_position;                      // E in G-code coordinates at save time, mm
+            EPositioningType global_positioning_type;
+            EPositioningType e_local_positioning_type;
+            float feedrate;                        // mm/s
+        };
+
         struct CpColor
         {
             unsigned char counter;
@@ -919,6 +932,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
         AxisCoords m_end_position; // mm
         AxisCoords m_origin; // mm
         CachedPosition m_cached_position;
+        // Klipper SAVE_GCODE_STATE states by NAME.
+        std::unordered_map<std::string, KlipperGCodeState> m_klipper_gcode_states;
         bool m_wiping;
         bool m_flushing;
         // Between "; VFLUSH_START" and "; VFLUSH_END" (VFlush_Start_Tag).
@@ -1267,6 +1282,10 @@ inline bool is_bbl_special_tool_command(int tool_number)
 
         // Klipper SET_VELOCITY_LIMIT
         void process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& line);
+
+        // Klipper SAVE_GCODE_STATE / RESTORE_GCODE_STATE
+        void process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line);
+        void process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& line);
 
         // Set extrude factor override percentage
         void process_M221(const GCodeReader::GCodeLine& line);
