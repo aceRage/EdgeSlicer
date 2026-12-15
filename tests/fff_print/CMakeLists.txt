@@ -113,6 +113,7 @@ add_executable(${_TEST_NAME}_tests
 	test_low_ram_release.cpp
 	test_post_process_after_slicing.cpp
 	test_tree_support.cpp
+	test_tree_support_path_anchors.cpp
 	test_organic_foot_gap.cpp
 	test_support_overlap_check.cpp
 	test_support_interface.cpp
