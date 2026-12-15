@@ -979,6 +979,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
         ExtrusionRole m_extrusion_role;
         unsigned char m_extruder_id;
         unsigned char m_last_extruder_id;
+        // Number of the last T command, even one naming a tool with no filament; -1 before any.
+        int m_selected_tool{-1};
         // False until the G-code selects its first filament. m_extruder_id starts at 0 only as a placeholder
         // (BambuStudio / OrcaSlicer start at -1): the first selection is a load, not a change away from filament 0.
         bool m_filament_selected;
@@ -1225,6 +1227,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
 
         // Set extruder temperature
         void process_M104(const GCodeReader::GCodeLine& line);
+        // Store the nozzle temperature an M104 or M109 sets for the tool its T names
+        void set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature);
 
         // Set fan speed
         void process_M106(const GCodeReader::GCodeLine& line);

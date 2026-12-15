@@ -1463,6 +1463,7 @@ void GCodeProcessor::reset()
     m_extrusion_role = erNone;
     m_extruder_id = 0;
     m_last_extruder_id = 0;
+    m_selected_tool = -1;
     m_filament_selected = false;
     m_locked_filament = -1;
     m_extruder_colors.resize(MIN_EXTRUDERS_COUNT);
@@ -3926,7 +3927,23 @@ void GCodeProcessor::process_M104(const GCodeReader::GCodeLine& line)
 {
     float new_temp;
     if (line.has_value('S', new_temp))
-        m_extruder_temps[m_extruder_id] = new_temp;
+        set_nozzle_temperature(line, new_temp);
+}
+
+void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
+{
+    const int filament_id = static_cast<int>(m_extruder_id);
+    float     tool;
+    // Bambu firmware numbers its physical extruders, so T is not read there.
+    // Edge has no is_imex; IDEX printers here number T as tools, which match filaments.
+    if (s_IsBBLPrinter || !line.has_value('T', tool) ||
+        static_cast<int>(tool) == (m_selected_tool >= 0 ? m_selected_tool : filament_id)) {
+        m_extruder_temps[filament_id] = temperature;
+        return;
+    }
+    // Another tool: it heats the filament of the same number, if there is one.
+    if (tool >= 0.f && static_cast<size_t>(tool) < m_extruder_temps.size())
+        m_extruder_temps[static_cast<size_t>(tool)] = temperature;
 }
 
 void GCodeProcessor::process_M106(const GCodeReader::GCodeLine& line)
@@ -4009,18 +4026,8 @@ void GCodeProcessor::process_M108(const GCodeReader::GCodeLine& line)
 void GCodeProcessor::process_M109(const GCodeReader::GCodeLine& line)
 {
     float new_temp;
-    if (line.has_value('R', new_temp)) {
-        float val;
-        if (line.has_value('T', val)) {
-            size_t eid = static_cast<size_t>(val);
-            if (eid < m_extruder_temps.size())
-                m_extruder_temps[eid] = new_temp;
-        }
-        else
-            m_extruder_temps[m_extruder_id] = new_temp;
-    }
-    else if (line.has_value('S', new_temp))
-        m_extruder_temps[m_extruder_id] = new_temp;
+    if (line.has_value('R', new_temp) || line.has_value('S', new_temp))
+        set_nozzle_temperature(line, new_temp);
 }
 
 void GCodeProcessor::process_M132(const GCodeReader::GCodeLine& line)
@@ -4366,6 +4373,7 @@ void GCodeProcessor::process_T(const std::string_view command)
             if ((m_flavor != gcfRepRapFirmware && m_flavor != gcfRepRapSprinter) || new_extruder != -1)
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
         } else {
+            m_selected_tool = static_cast<int>(new_extruder);
             // Per-nozzle process P4: a G-code that names assigned tools is read back in filaments.
             unsigned char id = static_cast<unsigned char>(filament_of_output_tool(new_extruder));
             // EdgeSlicer print modes (Copy / Mirror): the T commands pick nozzles for the copy macro, not filaments.
