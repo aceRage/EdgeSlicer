@@ -420,6 +420,11 @@ void AppConfig::set_defaults()
         set_bool("show_splash_screen", true);
     }
 
+    // Orca #16467: 24-hour clock stays the default; Preferences > General can switch to 12-hour.
+    if (get("use_12h_time_format").empty()) {
+        set_bool("use_12h_time_format", false);
+    }
+
     if(get("auto_arrange").empty()) {
         set_bool("auto_arrange", true);
     }
