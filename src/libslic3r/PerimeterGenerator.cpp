@@ -1070,14 +1070,10 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
     double min_width_top_surface = std::max(double(ext_perimeter_spacing / 2. + 10), scale_(config->min_width_top_surface.get_abs_value(unscale_(perimeter_width))));
 
     // get the Polygons upper the polygon this layer
-    Polygons upper_polygons_series_clipped;
-    if (object_config->interface_shells || (has_bounded_paint_depth && object_config->paint_depth_solid_interfaces)) {
-        auto upper_slicer_same_region = to_expolygons(this->upper_slices_same_region->surfaces);
-        upper_polygons_series_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(upper_slicer_same_region, last_box);
-    } else
-        upper_polygons_series_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->upper_slices, last_box);
-
-    upper_polygons_series_clipped          = offset(upper_polygons_series_clipped, min_width_top_surface);
+    // Edge: keep the paint-depth same-region path next to interface_shells.
+    const bool        use_same_region = object_config->interface_shells || (has_bounded_paint_depth && object_config->paint_depth_solid_interfaces);
+    const ExPolygons  upper_same_region = use_same_region ? to_expolygons(this->upper_slices_same_region->surfaces) : ExPolygons();
+    const ExPolygons &upper             = use_same_region ? upper_same_region : *this->upper_slices;
 
     // set the clip to a virtual "second perimeter"
     fill_clip = offset_ex(orig_polygons, -double(ext_perimeter_spacing));
@@ -1099,7 +1095,25 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
     }
     ExPolygons delete_bridge = diff_ex(orig_polygons, bridge_checker, ApplySafetyOffset::Yes);
 
-    ExPolygons top_polygons = diff_ex(delete_bridge, upper_polygons_series_clipped, ApplySafetyOffset::Yes);
+    auto uncovered_by = [&](const ExPolygons &covering) {
+        return diff_ex(delete_bridge, offset(ClipperUtils::clip_clipper_polygons_with_subject_bbox(covering, last_box), float(min_width_top_surface)),
+                       ApplySafetyOffset::Yes);
+    };
+    ExPolygons top_polygons = uncovered_by(upper);
+    // ORCA: no walls are rerouted round features too narrow for two walls a side, such as lettering.
+    if (! top_polygons.empty() && ! top_fill_replaces_inner_walls(*this->config)) {
+        ExPolygons wide_upper;
+        bool       has_narrow = false;
+        for (const ExPolygon &ex : upper)
+            if (const BoundingBox bbox = get_extents(ex); last_box.overlap(bbox)) {
+                if (last_box.contains(bbox) && offset_ex(ex, -float(ext_perimeter_spacing + perimeter_spacing)).empty())
+                    has_narrow = true;
+                else
+                    wide_upper.emplace_back(ex);
+            }
+        if (has_narrow)
+            top_polygons = uncovered_by(wide_upper);
+    }
     // get the not-top surface, from the "real top" but enlarged by external_infill_margin (and the
     // min_width_top_surface we removed a bit before)
     ExPolygons temp_gap = diff_ex(top_polygons, fill_clip);
