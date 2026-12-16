@@ -789,7 +789,7 @@ TEST_CASE("U1 tower cool dwell: none without the tower pre-cool", "[U1TowerCoolD
     }
 }
 
-TEST_CASE("U1 tower cool dwell: a tool that comes back soon (A-B-A)", "[U1TowerCoolDwell][slow]")
+TEST_CASE("U1 tower cool dwell: a tool that comes back soon (A-B-A)", "[U1TowerCoolDwell]")
 {
     // Tool A (T0) cools 30 s on the tower (rate 0.5, 20 C, cap 30); tool B (T1) has no target, so A's absence is the rest of
     // its change, B's purge and B's printing. Over a sweep of preheat_time the quick-return replacer's window (that long
