@@ -3,6 +3,7 @@
 
 #include <libslic3r/TriangleMesh.hpp>
 #include <libslic3r/AABBTreeIndirect.hpp>
+#include <libslic3r/AABBMesh.hpp>
 
 #include <limits>
 #include <random>
@@ -276,4 +277,37 @@ TEST_CASE("First ray hit matches the depth-first search on a real mesh", "[AABBI
     CHECK(cmp.rays > 5000);
     CHECK(cmp.hits > cmp.rays / 4);
     CHECK(cmp.mismatches == 0);
+}
+
+// EDGE (project memory 2026-12-14): every GLVolume's picking raycaster owns an AABBMesh. It used to build a
+// vertex-face index and a face-neighbour index nobody read (40 bytes per triangle on top of the tree). The tree
+// is all it keeps now: at most 2 * next power of two nodes of 32 bytes per triangle, and the queries are unchanged.
+TEST_CASE("AABBMesh keeps only its tree and still answers ray and distance queries", "[AABBIndirect]")
+{
+    const indexed_triangle_set sphere = its_make_sphere(10., PI / 180.);
+    REQUIRE(sphere.indices.size() > 50000);
+    const AABBMesh emesh(sphere, true);
+
+    const size_t triangles  = sphere.indices.size();
+    const size_t tree_bound = (2 * next_highest_power_of_2(triangles) - 1) * sizeof(AABBTreeIndirect::Tree3f::Node);
+    CAPTURE(triangles, emesh.memory_size(), tree_bound);
+    CHECK(emesh.memory_size() <= tree_bound + 1024);
+    CHECK(emesh.memory_size() >= triangles * sizeof(AABBTreeIndirect::Tree3f::Node));
+
+    // A ray from below along +Z hits the bottom of the sphere at z = -10, on a face whose normal points down.
+    const AABBMesh::hit_result hit = emesh.query_ray_hit(Vec3d(0.01, 0.02, -50.), Vec3d(0., 0., 1.));
+    REQUIRE(hit.is_hit());
+    CHECK(hit.distance() == Approx(40.).margin(0.05));
+    CHECK(hit.normal().z() < -0.99);
+    CHECK(emesh.normal_by_face_id(hit.face()).z() < -0.99);
+    // Both crossings of the sphere.
+    CHECK(emesh.query_ray_hits(Vec3d(0.01, 0.02, -50.), Vec3d(0., 0., 1.)).size() == 2);
+
+    // A copy queries the same mesh with its own tree.
+    const AABBMesh copy(emesh);
+    CHECK(copy.memory_size() == emesh.memory_size());
+    int   face = -1;
+    Vec3d closest;
+    CHECK(std::sqrt(copy.squared_distance(Vec3d(0., 0., 20.), face, closest)) == Approx(10.).margin(0.05));
+    CHECK(face >= 0);
 }
