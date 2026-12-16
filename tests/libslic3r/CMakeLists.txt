@@ -147,6 +147,7 @@ add_executable(${_TEST_NAME}_tests
 	test_bambu_extruder_map.cpp
 	test_bambu_dual_nozzle_sync.cpp
 	test_bambu_idle_precool.cpp
+	test_precool_field_use.cpp
 	test_export_stl_part.cpp
 	test_step_export.cpp
 	test_step_names.cpp
@@ -189,6 +190,7 @@ add_executable(${_TEST_NAME}_tests
 	test_cli_amf_inch.cpp
 	test_cli_output.cpp
 	test_preset_compat_and_cli.cpp
+	test_preset_bundle_full_config.cpp
 	test_mixed_nozzle.cpp
 	test_nozzle_process.cpp
 	test_tool_slots.cpp

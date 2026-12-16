@@ -3601,6 +3601,24 @@ size_t physical_extruder_for_filament(const PrintConfig &config, unsigned int fi
 // printer (a single-extruder multi-material printer, or a map no longer than the nozzle list, as on Bambu Lab printers).
 size_t virtual_tool_count(const ConfigBase &config);
 inline bool has_virtual_tools(const ConfigBase &config) { return virtual_tool_count(config) > 0; }
+// Edge (U1 pre-cool design, tests/design_u1_precool_preheat.md section 6): a printer whose Type 2 prime tower can pre-cool
+// the outgoing tool. Not a Bambu Lab printer, more than one extruder, not single-extruder multi-material, no virtual
+// tools (U1 multiACE, D12), wipe_tower_type Type 2. The other conditions (enable_pre_heating, ooze prevention, the tower,
+// a target) are checked where it is used.
+bool tower_precool_printer(const ConfigBase &config, bool is_bbl_printer);
+// Edge (D7): which filament precooling fields the slicer reads on this printer, for the filament Multimaterial page.
+struct PreCoolFieldUse
+{
+    // "Extruder change" precooling target: enable_pre_heating on a Bambu Lab multi-nozzle printer (two nozzles, or rack
+    // hotends driven as extruders) or on a tower_precool_printer().
+    bool extruder_change_target = false;
+    // "Extruder change" travel time after ramming: a Bambu Lab multi-nozzle printer always (its tower reads it without the
+    // switch), a tower_precool_printer() with enable_pre_heating.
+    bool extruder_change_travel = false;
+    // "Hotend change" target and travel time: a Bambu Lab rack not driven as separate extruders (H2C).
+    bool hotend_change = false;
+};
+PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer);
 // The same mapping from the raw values, for callers that only hold a DynamicPrintConfig or the
 // preset bundle (the support overhang highlight in the 3D view).
 // `assignment` is filament_nozzle_assignment (per-nozzle process P2): a filament with an entry 1..nozzle_count

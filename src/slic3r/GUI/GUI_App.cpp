@@ -63,6 +63,7 @@
 #include <exception>
 #include <cstdlib>
 #include <clocale>
+#include <cwchar>
 #include <regex>
 #include <thread>
 #include <string_view>
@@ -213,6 +214,7 @@
 #include "dark_mode.hpp"
 #include "wx/headerctrl.h"
 #include "wx/msw/headerctrl.h"
+#include <windows.h>
 
 typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
     HANDLE hProcess,
@@ -238,6 +240,10 @@ typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
 #include <boost/beast/core/detail/base64.hpp>
 #include <boost/nowide/fstream.hpp>
 #endif // ENABLE_THUMBNAIL_GENERATOR_DEBUG
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include <locale.h>
+#endif
 
 // Needed for forcing menu icons back under gtk2 and gtk3
 #if defined(__WXGTK20__) || defined(__WXGTK3__)
@@ -5935,13 +5941,25 @@ void GUI_App::force_menu_update()
 #endif //_MSW_DARK_MODE
 #endif //__WINDOWS__
 
+#if defined(_MSW_DARK_MODE) && defined(__WINDOWS__)
+static BOOL CALLBACK retheme_tooltip_window(HWND hwnd, LPARAM)
+{
+    wchar_t class_name[32] = {};
+    if (GetClassNameW(hwnd, class_name, int(std::size(class_name))) != 0 &&
+        std::wcscmp(class_name, L"tooltips_class32") == 0)
+        NppDarkMode::SetDarkExplorerTheme(hwnd);
+    return TRUE;
+}
+#endif
+
 void GUI_App::force_colors_update()
 {
 #ifdef _MSW_DARK_MODE
 #ifdef __WINDOWS__
     NppDarkMode::SetDarkMode(dark_mode());
-    if (WXHWND wxHWND = wxToolTip::GetToolTipCtrl())
-        NppDarkMode::SetDarkExplorerTheme((HWND)wxHWND);
+
+    // Retheme existing native tooltips after switching light/dark mode.
+    EnumThreadWindows(GetCurrentThreadId(), retheme_tooltip_window, 0);
     NppDarkMode::SetDarkTitleBar(mainframe->GetHWND());
 
 
@@ -8691,6 +8709,7 @@ bool GUI_App::load_language(wxString language, bool initial)
         }
     }
 
+    bool use_environment_locale = false;
     // Generic fallback chain for all platforms
     if (locale_language_info == nullptr || !wxLocale::IsAvailable(locale_language_info->Language)) {
         auto try_locale = [](const wxLanguageInfo* candidate) -> const wxLanguageInfo* {
@@ -8707,6 +8726,15 @@ bool GUI_App::load_language(wxString language, bool initial)
                                         % fallback_locale_info->CanonicalName.ToUTF8().data() % language_info->CanonicalName.ToUTF8().data();
             locale_language_info = fallback_locale_info;
         }
+#if !defined(_WIN32) && !defined(__APPLE__)
+        // Uses the environment's locale last, since wxLocale::IsAvailable() can't report it (the AppImage forces LC_ALL=C).
+        else if (locale_t environment_locale = newlocale(LC_ALL_MASK, "", locale_t(0))) {
+            freelocale(environment_locale);
+            use_environment_locale = true;
+            BOOST_LOG_TRIVIAL(info) << boost::format("No locale for %1% or its fallbacks is installed. Using the environment locale instead.")
+                                        % language_info->CanonicalName.ToUTF8().data();
+        }
+#endif
     }
 
     if (initial) {
@@ -8743,7 +8771,10 @@ bool GUI_App::load_language(wxString language, bool initial)
         //}
     }
 
-    if (locale_language_info == nullptr || ! wxLocale::IsAvailable(locale_language_info->Language)) {
+    const std::string locale_name = use_environment_locale ? "the environment locale" : into_u8(locale_language_info->CanonicalName);
+    BOOST_LOG_TRIVIAL(trace) << boost::format("Switching wxLocales to %1%") % locale_name;
+
+    if (!use_environment_locale && (locale_language_info == nullptr || ! wxLocale::IsAvailable(locale_language_info->Language))) {
     	// Loading the language dictionary failed.
         wxString message = "Switching EdgeSlicer to language " + language_info->CanonicalName + " failed.";
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -8763,10 +8794,13 @@ bool GUI_App::load_language(wxString language, bool initial)
     //FIXME wxWidgets cause havoc if the current locale is deleted. We just forget it causing memory leaks for now.
     m_wxLocale.release();
     m_wxLocale = Slic3r::make_unique<wxLocale>();
-    m_wxLocale->Init(locale_language_info->Language);
+    // Defers the wxstd catalog until after SetLanguage() below, so it matches the dictionary's language.
+    if (!m_wxLocale->Init(use_environment_locale ? wxLANGUAGE_DEFAULT : locale_language_info->Language, wxLOCALE_DONT_LOAD_DEFAULT))
+        BOOST_LOG_TRIVIAL(error) << boost::format("Failed to set the locale to %1%") % locale_name;
     // Override language at the active wxTranslations class (which is stored in the active m_wxLocale)
     // to load possibly different dictionary, for example, load Czech dictionary for Slovak language.
     wxTranslations::Get()->SetLanguage(language_dict);
+    wxTranslations::Get()->AddStdCatalog();
     m_wxLocale->AddCatalog(SLIC3R_APP_KEY);
     m_imgui->set_language(into_u8(language_info->CanonicalName));
 

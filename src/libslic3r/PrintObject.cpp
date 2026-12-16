@@ -2183,9 +2183,12 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "support_anchor_gap"
             || opt_key == "support_anchor_count"
             || opt_key == "support_anchor_spacing") {
-            // Support anchors (Support/SupportAnchors.hpp) are added to the support layers after the generators;
-            // nothing at slice time reads them.
+            // Support anchors (Support/SupportAnchors.hpp) are added to the support layers after the generators.
             steps.emplace_back(posSupportMaterial);
+            // Off or not decides whether the anchor paint is a support enforcer (append_anchor_paint_enforcers), which
+            // the over-support classifier reads at slice time (slice_support_annotations): re-slice for it.
+            if (opt_key == "support_anchors" && this->any_region_over_support())
+                steps.emplace_back(posSlice);
         } else if (
                opt_key == "brim_fins"
             || opt_key == "brim_fin_radius"
@@ -2638,9 +2641,30 @@ void PrintObject::slice_support_annotations(std::vector<Polygons> &enforcers, st
     this->project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers);
     // The overhangs the fin walls hold get no support (no-op with the walls off).
     this->append_fin_wall_blockers(blockers);
+    // Painted anchor points enforce support too (as in the generators).
+    this->append_anchor_paint_enforcers(enforcers);
     for (Polygons &blocker : blockers)
         if (! blocker.empty())
             blocker = expand(union_(blocker), float(1000. * SCALED_EPSILON));
+}
+
+void PrintObject::append_anchor_paint_enforcers(std::vector<Polygons> &enforcers) const
+{
+    // Off: the anchor paint does nothing at all, as before.
+    if (m_config.support_anchors.value == samOff)
+        return;
+    std::vector<Polygons> painted;
+    this->project_and_append_custom_facets(false, EnforcerBlockerType::ANCHOR, painted);
+    if (painted.empty())
+        return;
+    // Exactly like enforcer paint (owner 2026-12-16): no blocker is taken out here. The generators add the enforcer
+    // areas after they have removed the blockers from the overhangs, so anchor paint wins over support blockers,
+    // blocker paint and the fin walls' held areas, as enforcer paint does.
+    if (enforcers.size() < painted.size())
+        enforcers.resize(painted.size());
+    for (size_t i = 0; i < painted.size(); ++ i)
+        if (! painted[i].empty())
+            polygons_append(enforcers[i], std::move(painted[i]));
 }
 
 // Ultra (over-support surfaces, Stage 5): over_support_surfaces moved to PrintRegionConfig so a

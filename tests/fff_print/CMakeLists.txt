@@ -55,6 +55,7 @@ add_executable(${_TEST_NAME}_tests
 	test_wipe_tower_data.cpp
 	test_object_prime_towers.cpp
 	test_u1_multiace.cpp
+	test_u1_tower_precool.cpp
 	test_nozzle_process_gcode.cpp
 	test_tool_slots_gcode.cpp
 	test_nozzle_widths_gcode.cpp
@@ -78,6 +79,7 @@ add_executable(${_TEST_NAME}_tests
 	test_precise_z_height.cpp
 	test_printobject.cpp
 	test_spiral_vase_bottom.cpp
+	test_spiral_vase.cpp
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
 	test_brim_filament.cpp
@@ -114,6 +116,7 @@ add_executable(${_TEST_NAME}_tests
 	test_post_process_after_slicing.cpp
 	test_tree_support.cpp
 	test_organic_foot_gap.cpp
+	test_ooze_prevention_bambu.cpp
 	test_support_overlap_check.cpp
 	test_support_interface.cpp
 	test_support_patterns.cpp
@@ -150,6 +153,7 @@ add_executable(${_TEST_NAME}_tests
 	test_region_print_order.cpp
 	test_adaptive_pa.cpp
 	test_tool_ordering.cpp
+	test_semm_flush_order.cpp
 	test_adaptive_pressure_advance.cpp
 	test_cooling_filter_gcode.cpp
 	test_tool_part_fans.cpp
