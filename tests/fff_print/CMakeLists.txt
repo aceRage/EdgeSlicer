@@ -78,6 +78,7 @@ add_executable(${_TEST_NAME}_tests
 	test_precise_z_height.cpp
 	test_printobject.cpp
 	test_spiral_vase_bottom.cpp
+	test_spiral_vase.cpp
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
 	test_brim_filament.cpp

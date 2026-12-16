@@ -160,6 +160,42 @@ TEST_CASE("Tree hybrid with zero base pattern spacing finishes slicing", "[Suppo
     REQUIRE(! print.objects().front()->support_layers().empty());
 }
 
+// Orca #18113: normal support enforcers used to bypass "On build plate only" and
+// rest on the model. After the port they follow the same restriction as automatic supports.
+TEST_CASE("Build-plate-only support excludes a support enforcer on the model", "[SupportMaterial][Regression]")
+{
+    const bool build_plate_only = GENERATE(false, true);
+    CAPTURE(build_plate_only);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",              1 },
+        { "support_type",                "normal(manual)" },
+        { "support_on_build_plate_only", build_plate_only },
+        { "layer_height",                0.2 },
+    });
+
+    Print print;
+    Model model;
+    // support_capital() with a 40x40x2 mm base under it, as in upstream's test: the enforcer
+    // must sit above a printed part of the model, not above the bare bed.
+    TriangleMesh capital_on_base = make_cube(40, 40, 2);
+    capital_on_base.merge(support_capital());
+    init_print({ capital_on_base }, print, model, config, false);
+
+    // This enforcer is under the cap but above the broad printed base. Without
+    // the build-plate restriction it creates support that starts on the base.
+    TriangleMesh enforcer = make_cube(4, 4, 4);
+    enforcer.translate(4, 4, 10);
+    model.objects.front()->add_volume(std::move(enforcer), ModelVolumeType::SUPPORT_ENFORCER);
+    print.apply(model, config);
+    print.process();
+
+    bool has_support = false;
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        has_support |= !layer->support_fills.entities.empty();
+    REQUIRE(has_support == !build_plate_only);
+}
+
 // Orca #18352
 TEST_CASE("A grid support column keeps its fill lines below a distant lower support", "[SupportMaterial][Regression]")
 {
