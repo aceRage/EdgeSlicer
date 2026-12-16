@@ -2922,7 +2922,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloats,              hotend_heating_rate))
     ((ConfigOptionFloats,              hotend_cooling_rate_on_rack)) // BBS 2.9.1 H3C: idle hotend in the rack
     ((ConfigOptionBool,                enable_pre_heating))  // BBS: idle-nozzle pre-cooling / pre-heating (GCode/PreCoolingInjector)
-    ((ConfigOptionFloat,               tower_precool_max_time)) // Edge (U1 tower cool phase 3): cap of the computed tower dwell, s
     ((ConfigOptionInts,                nozzle_flush_dataset))
     ((ConfigOptionStrings,             filament_extruder_variant))
     ((ConfigOptionInts,                filament_self_index))
@@ -2985,6 +2984,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     // (see VolumetricSpeedFit). Here for the same macro nesting limit.
     ((ConfigOptionBoolsNullable,      filament_adaptive_volumetric_speed))
     ((ConfigOptionStrings,            volumetric_speed_coefficients))
+    // Edge (tower cool phase 3): printer, cap of the outgoing tool's computed cool-down dwell on the Type 2 tower (s).
+    // Here for the same macro nesting limit.
+    ((ConfigOptionFloat,              tower_precool_max_time))
 )
 
 // BBS 2.9.2 P3C idle-nozzle floor, a class of its own: GCodeConfig and PrintConfig are at
