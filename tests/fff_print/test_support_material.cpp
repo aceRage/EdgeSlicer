@@ -176,7 +176,11 @@ TEST_CASE("Build-plate-only support excludes a support enforcer on the model", "
 
     Print print;
     Model model;
-    init_print({ support_capital() }, print, model, config, false);
+    // support_capital() with a 40x40x2 mm base under it, as in upstream's test: the enforcer
+    // must sit above a printed part of the model, not above the bare bed.
+    TriangleMesh capital_on_base = make_cube(40, 40, 2);
+    capital_on_base.merge(support_capital());
+    init_print({ capital_on_base }, print, model, config, false);
 
     // This enforcer is under the cap but above the broad printed base. Without
     // the build-plate restriction it creates support that starts on the base.
