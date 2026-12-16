@@ -12370,6 +12370,27 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
 
             const auto &printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
 
+            // The entry is the printer_variant plus "mm" ("0.4mm", or "0.4+0.6mm" for a mixed-nozzle
+            // machine), so strip the unit instead of cutting at three characters.
+            wxString diameter = diameter_combo->GetValue();
+            if (diameter.EndsWith("mm"))
+                diameter.RemoveLast(2);
+
+            // OrcaSlicer #17659: a user preset that changed its nozzle, saved or not, stands for that
+            // nozzle (PresetBundle::printer_preset_variant()): picking it keeps the preset. Device sync
+            // and mixed-nozzle / rack machines stay on the paths below (P7 extra sizes, per-tool combos).
+            // Per-nozzle process P7: with a size set for the project, picking the preset's own size
+            // still goes on, to clear that size. Read now, not when the combo was built.
+            PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+            const Preset &edited        = preset_bundle->printers.get_edited_preset();
+            const std::vector<double> project_sizes = preset_bundle->effective_nozzle_diameters();
+            const std::vector<double> preset_sizes  = preset_bundle->preset_nozzle_diameters();
+            const bool project_size_set = i < project_sizes.size() && i < preset_sizes.size() && project_sizes[i] > 0. &&
+                                          preset_sizes[i] > 0. && !same_nozzle_diameter(project_sizes[i], preset_sizes[i]);
+            if (!project_size_set && PresetBundle::printer_preset_variant(edited) == diameter.ToStdString() &&
+                !has_mixed_nozzle_diameters(edited.config))
+                return;
+
             // Per-nozzle process P7: a size no printer preset of this family has is the project's nozzle size.
             const int sel = diameter_combo->GetSelection();
             if (sel >= int(variant_count) && size_t(sel - int(variant_count)) < extra_sizes.size()) {
@@ -12377,12 +12398,6 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
                 wxGetApp().CallAfter([this, d]() { set_tool_nozzle_size(-1, d); });
                 return;
             }
-
-            // The entry is the printer_variant plus "mm" ("0.4mm", or "0.4+0.6mm" for a mixed-nozzle
-            // machine), so strip the unit instead of cutting at three characters.
-            wxString diameter = diameter_combo->GetValue();
-            if (diameter.EndsWith("mm"))
-                diameter.RemoveLast(2);
 
             // Mixed nozzle sizes (Phase 3): this picker chooses the BASE printer preset (a
             // printer_variant), and selecting one replaces the whole nozzle_diameter vector with
@@ -12410,7 +12425,9 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
                 }
             }
 
-            auto preset          = wxGetApp().preset_bundle->get_similar_printer_preset({}, diameter.ToStdString());
+            // OrcaSlicer #17659: a pick of the nozzle combo prefers the user presets of the variant.
+            // Device sync and printer-model switch keep get_similar_printer_preset().
+            auto preset = preset_bundle->get_printer_preset_of_variant(diameter.ToStdString());
             if (preset == nullptr) {
                 BOOST_LOG_TRIVIAL(error) << "get the similar printer preset fail";
                 return;
@@ -12453,8 +12470,12 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
                                                            "Edit them per extruder under Printer settings -> Extruder N. "
                                                            "Picking a size here sets the base printer preset and gives every extruder that diameter."),
                                                         from_u8(nozzle_diameter_summary(printer_cfg))));
-        } else if (const auto *pv_opt = printer_cfg.option<ConfigOptionString>("printer_variant")) {
-            diam_str = from_u8(pv_opt->value);
+        } else {
+            // OrcaSlicer #17659: a user preset that changed its nozzle, saved or not, reads that
+            // nozzle, not the variant it inherited (PresetBundle::printer_preset_variant()).
+            diam_str = from_u8(PresetBundle::printer_preset_variant(bundle.printers.get_edited_preset()));
+            if (!diam_str.empty() && diameter_combo->FindString(diam_str + "mm") == wxNOT_FOUND)
+                diameter_combo->AppendString(diam_str + "mm");
         }
 
         diameter_combo->SetValue(diam_str.empty() ? wxString() : diam_str + "mm");
@@ -13127,6 +13148,81 @@ public:
     }
 };
 
+// H2C flush fix PR 2 (design D4): the last project load found a damaged flushing volume matrix
+// (PresetBundle::flush_matrix_needs_recalc(): a non-zero diagonal, as an earlier version left in projects made from
+// Bambu Studio's per-nozzle list). Its values sit on the wrong filament pairs, so every pair is recalculated from the
+// filament colours the way the Flushing volumes dialog's Re-calculate does it, and a notice says so. A clean matrix is
+// never touched (the flag is only set for a damaged one).
+static void repair_loaded_flush_matrix()
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    Plater       *plater = wxGetApp().plater();
+    if (bundle == nullptr || plater == nullptr)
+        return;
+    // The notice belongs to the project it was shown for: the next project load takes it away (it does not fade).
+    if (NotificationManager *nm = plater->get_notification_manager())
+        nm->close_notification_of_type(NotificationType::FlushVolumesRepaired);
+    if (!bundle->flush_matrix_needs_recalc())
+        return;
+    bundle->clear_flush_matrix_needs_recalc();
+    ConfigOptionFloats *matrix_opt = bundle->project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
+    if (matrix_opt == nullptr)
+        return;
+
+    const std::vector<std::string> colours = plater->get_extruder_colors_from_plater_config(nullptr, false);
+    const size_t                   n       = colours.size();
+    const DynamicPrintConfig       full_config   = bundle->full_config();
+    const std::vector<int>         min_flush     = get_min_flush_volumes(full_config);
+    const std::string              printer_model = bundle->printers.get_edited_preset().config.opt_string("printer_model");
+    const auto                    &multi_colour  = bundle->ams_multi_color_filment;
+    std::vector<std::vector<wxColour>> filament_colours(n);
+    for (size_t i = 0; i < n; ++i) {
+        if (i < multi_colour.size() && !multi_colour[i].empty())
+            for (const std::string &c : multi_colour[i])
+                filament_colours[i].emplace_back(c);
+        else
+            filament_colours[i].emplace_back(colours[i]);
+    }
+
+    // As WipingPanel::calc_flushing_volumes(): raw volumes (the multiplier is applied when used), [from * n + to].
+    std::vector<double> matrix(n * n, 0.);
+    for (size_t from = 0; from < n; ++from) {
+        const bool from_support = is_support_filament(int(from));
+        for (size_t to = 0; to < n; ++to) {
+            if (from == to)
+                continue;
+            int volume = 0;
+            if (is_support_filament(int(to)))
+                volume = Slic3r::g_flush_volume_to_support;
+            else {
+                Slic3r::FlushVolCalculator calculator(from < min_flush.size() ? min_flush[from] : 0, Slic3r::g_max_flush_volume, printer_model);
+                for (const wxColour &a : filament_colours[from])
+                    for (const wxColour &b : filament_colours[to])
+                        volume = std::max(volume, calculator.calc_flush_vol(a.Alpha(), a.Red(), a.Green(), a.Blue(), b.Alpha(), b.Red(), b.Green(), b.Blue()));
+                if (from_support)
+                    volume = std::max(volume, Slic3r::g_min_flush_volume_from_support);
+            }
+            matrix[from * n + to] = volume;
+        }
+    }
+    matrix_opt->values = std::move(matrix);
+    BOOST_LOG_TRIVIAL(warning) << "Project flush_volumes_matrix had a non-zero diagonal (scrambled); recalculated for " << n << " filaments";
+    // The per-printer copy in the app config (new projects start from it) gets the repaired matrix too.
+    bundle->export_selections(*wxGetApp().app_config);
+
+    if (NotificationManager *nm = plater->get_notification_manager()) {
+        nm->push_notification(NotificationType::FlushVolumesRepaired, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                              _u8L("The flushing volumes saved in this project were damaged (a Bambu Studio project read by an earlier "
+                                   "version) and have been recalculated from the filament colours. Check them under Flushing volumes "
+                                   "and save the project to keep them."));
+    }
+    // The project now differs from its file; once the load has settled its dirty state.
+    wxGetApp().CallAfter([] {
+        if (Plater *p = wxGetApp().plater())
+            p->set_plater_dirty(true);
+    });
+}
+
 // A project opened with some of its values put back to the system presets' (PresetBundle::project_value_resets()):
 // a notification lists them and offers "Keep project values", which opens the project's settings again keeping them
 // (the presets then show as modified).
@@ -13183,6 +13279,7 @@ static void notify_project_value_resets()
             wxGetApp().load_current_presets(false, false);
             bundle->update_multi_material_filament_presets();
             plater->on_filaments_change(bundle->filament_presets.size());
+            repair_loaded_flush_matrix(); // the reload read the project's damaged matrix again
             plater->replace_incompatible_nozzle_processes();
             plater->update_project_dirty_from_presets();
             plater->update();
@@ -15712,6 +15809,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             // to avoid black (default) colors for Extruders in the ObjectList,
                             // when for extruder colors are used filament colors
                             q->on_filaments_change(preset_bundle->filament_presets.size());
+                            // H2C flush fix PR 2: a damaged flushing volume matrix is recalculated (with a notice).
+                            repair_loaded_flush_matrix();
                             is_project_file = true;
 
                             // Restore the user's preferred printer instead of the printer embedded in the
@@ -22416,6 +22515,8 @@ void Plater::reset_project_dirty_after_save()
     // Saved (or a new project): "Keep project values" would reload the settings the project was opened with.
     wxGetApp().preset_bundle->forget_project_value_resets();
     get_notification_manager()->close_notification_of_type(NotificationType::ProjectValuesReset);
+    // A new project, or the repaired flushing volumes are saved: the repair notice has done its job.
+    get_notification_manager()->close_notification_of_type(NotificationType::FlushVolumesRepaired);
 }
 void Plater::reset_project_dirty_initial_presets() { p->reset_project_dirty_initial_presets(); }
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW

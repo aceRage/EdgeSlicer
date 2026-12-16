@@ -216,6 +216,17 @@ TEST_CASE("LazyFaceStrings reads like the vector of every value pushed", "[LowRa
 
     LazyFaceStrings never;
     CHECK(never.empty());
+
+    // set() after empty push_backs materializes storage (OpenSCAD p1 paint on import).
+    LazyFaceStrings assign_later;
+    for (int i = 0; i < 5; ++i)
+        assign_later.push_back(std::string());
+    CHECK_FALSE(assign_later.has_values());
+    assign_later.set(2, "4");
+    CHECK(assign_later.has_values());
+    CHECK(assign_later[0].empty());
+    CHECK(assign_later[2] == "4");
+    CHECK(assign_later[4].empty());
 }
 
 TEST_CASE("A 3MF with paint on a few triangles and an unpainted object loads as before", "[LowRam][3mf]")

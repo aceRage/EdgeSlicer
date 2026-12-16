@@ -33,6 +33,7 @@ add_executable(${_TEST_NAME}_tests
 	test_surface_collision.cpp
 	test_zip_extract.cpp
 	test_zip_open.cpp
+	test_miniz_unaligned.cpp
 	test_custom_models.cpp
 	test_model_browser_rules.cpp
 	test_layerling.cpp
@@ -226,6 +227,7 @@ add_executable(${_TEST_NAME}_tests
 	test_calib_settings.cpp
 	test_calib.cpp
 	test_preset_printer_type.cpp
+	test_printer_preset_of_variant.cpp
 	test_stale_filament_index.cpp
 	test_profile_load_util.cpp
 	test_printer_model_specs.cpp

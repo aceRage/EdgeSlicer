@@ -2180,6 +2180,12 @@ void ModelObject::ensure_on_bed(bool allow_negative_z, bool force)
         translate_instances(z_offset * Vec3d::UnitZ());
 }
 
+void ModelObject::ensure_on_bed_after_boolean(bool was_sinking)
+{
+    if (!was_sinking || this->min_z() >= SINKING_Z_THRESHOLD)
+        this->ensure_on_bed();
+}
+
 void ModelObject::bake_instance_transformation_into_volumes(bool update_assembly)
 {
     if (this->instances.empty())
