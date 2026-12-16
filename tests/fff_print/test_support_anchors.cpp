@@ -1304,6 +1304,23 @@ size_t support_layers_near(const PrintObject &po, const Point &p, double z, doub
     return n;
 }
 
+// A 30 mm cube lifted 5 mm on a 10 x 10 mm post at its -X/-Y corner, so the object stands on the bed (a lifted
+// object with no support under it is refused by the G-code export). World: cube x/y 85..115, z 5..35; post x/y 85..95.
+// The cube is the first volume (paint_anchor_spot paints it); the object frame's origin is world (85, 85, 0).
+ModelObject *add_post_cube(AnchorPrint &p)
+{
+    ModelObject *object = p.model.add_object();
+    object->name        = "post_cube";
+    TriangleMesh cube(its_make_cube(30., 30., 30.));
+    cube.translate(0.f, 0.f, 5.f);
+    object->add_volume(std::move(cube));
+    object->add_volume(TriangleMesh(its_make_cube(10., 10., 5.)));
+    object->add_instance()->set_offset(Vec3d(85., 85., 0.));
+    object->auto_drop = false;
+    object->ensure_on_bed();
+    return object;
+}
+
 size_t support_extrusions(const PrintObject &po)
 {
     size_t n = 0;
@@ -1333,11 +1350,14 @@ TEST_CASE("Anchor paint enforces support: anchor paint alone gets support under 
     const anchors::AnchorPlan plan = anchors::plan_support_anchors(p.po());
     CHECK(plan.painted_unreachable == 0);
     CHECK(! plan.tines.empty());
+    // Painted: the tine is at the spot. Auto: the automatic site (the cube is lifted) plans first and puts its tines on
+    // the support the paint made, so the painted pick is left out as crowded; they stand within the spacing of it.
+    const double reach = mode == "painted" ? 1.5 : 5.;
     bool at_spot = false;
     for (const anchors::Tine &t : plan.tines)
-        at_spot |= (t.point - centred(105., 100.)).cast<double>().norm() <= scaled<double>(1.5);
+        at_spot |= (t.point - centred(105., 100.)).cast<double>().norm() <= scaled<double>(reach);
     CHECK(at_spot);
-    if (style == "normal(manual)") {
+    if (style == "normal(manual)" && mode == "painted") {
         const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
         REQUIRE(gap != nullptr);
         bool dot = false;
@@ -1352,7 +1372,7 @@ TEST_CASE("Anchor paint enforces support: Support anchors Off leaves the paint i
     const std::string style = GENERATE(std::string("normal(manual)"), std::string("tree(manual)"));
     CAPTURE(style);
     AnchorPrint p;
-    ModelObject *o = add_cube(p, 30., 5.);
+    ModelObject *o = add_post_cube(p);
     paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
     process(p, manual_painted_config(style, std::string(), "off"));
     CHECK(support_extrusions(p.po()) == 0);
@@ -1365,12 +1385,11 @@ TEST_CASE("Anchor paint enforces support: a support blocker over the paint wins"
     const std::string tree_style = combo.substr(combo.find(':') + 1);
     CAPTURE(style, tree_style);
     AnchorPrint p;
-    ModelObject *o = add_cube(p, 30., 5.);
+    ModelObject *o = add_post_cube(p);
     paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
-    // A blocker box round the painted spot, through the cube's bottom: world x 98..112, y 93..107, z 3..7 (the cube's
-    // object frame starts at its corner, world (85, 85, 5)).
+    // A blocker box round the painted spot, through the cube's bottom: world x 98..112, y 93..107, z 3..7.
     TriangleMesh box = make_cube(14., 14., 4.);
-    box.translate(13.f, 8.f, -2.f);
+    box.translate(13.f, 8.f, 3.f);
     o->add_volume(std::move(box), ModelVolumeType::SUPPORT_BLOCKER);
     process(p, manual_painted_config(style, tree_style));
     CHECK(support_layers_near(p.po(), centred(105., 100.), 4.5) == 0);
@@ -1381,7 +1400,7 @@ TEST_CASE("Anchor paint enforces support: no anchor paint, nothing added", "[Sup
 {
     SECTION("a manual support type with anchors on and no paint makes no support") {
         AnchorPrint p;
-        add_cube(p, 30., 5.);
+        add_post_cube(p);
         process(p, manual_painted_config("normal(manual)", std::string(), "auto"));
         CHECK(support_extrusions(p.po()) == 0);
         std::vector<Polygons> enforcers, blockers;
