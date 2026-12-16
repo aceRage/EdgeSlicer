@@ -161,7 +161,6 @@ public:
     explicit MeshRaycaster(std::shared_ptr<const TriangleMesh> mesh)
         : m_mesh(std::move(mesh))
         , m_emesh(*m_mesh, true) // calculate epsilon for triangle-ray intersection from an average edge length
-        , m_normals(its_face_normals(m_mesh->its))
     {
         assert(m_mesh);
     }
@@ -228,10 +227,14 @@ public:
     // The mesh the facet indices returned above refer to (shared with the ModelVolume for scene raycasters).
     const std::shared_ptr<const TriangleMesh> &get_mesh() const { return m_mesh; }
 
+    // Bytes this raycaster holds of its own (its AABB tree); the shared mesh is not counted.
+    size_t memory_size() const { return sizeof(MeshRaycaster) - sizeof(AABBMesh) + m_emesh.memory_size(); }
+
 private:
     std::shared_ptr<const TriangleMesh> m_mesh;
     AABBMesh m_emesh;
-    std::vector<stl_normal> m_normals;
+    // EDGE (project memory 2026-12-14): no per-facet normal table any more (12 bytes per triangle in every
+    // GLVolume's raycaster); get_triangle_normal() and get_closest_point() compute the facet's normal when asked.
 };
 
 struct PickingModel
