@@ -1288,18 +1288,18 @@ size_t support_layers_near(const PrintObject &po, const Point &p, double z, doub
     for (const SupportLayer *sl : po.support_layers()) {
         if (sl->print_z > z - EPSILON)
             continue;
-        bool near = false;
+        bool hit = false;
         for (const ExtrusionEntity *ee : leaves(*sl)) {
             for (const Polyline &pl : ee->as_polylines())
                 for (const Point &q : pl.points)
                     if ((q - p).cast<double>().norm() <= scaled<double>(r)) {
-                        near = true;
+                        hit = true;
                         break;
                     }
-            if (near)
+            if (hit)
                 break;
         }
-        n += near ? 1 : 0;
+        n += hit ? 1 : 0;
     }
     return n;
 }
