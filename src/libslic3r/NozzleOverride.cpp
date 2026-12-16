@@ -187,6 +187,22 @@ bool process_fits_finest_project_nozzle(const std::vector<std::string> &compatib
     return false;
 }
 
+double project_plate_nozzle_size(const std::vector<double> &preset_sizes, const std::vector<double> &effective_sizes)
+{
+    if (preset_sizes.empty() || !(preset_sizes.front() > 0.) || has_mixed_nozzle_diameters(preset_sizes) || effective_sizes.empty())
+        return 0.;
+    double finest = 0.;
+    for (double d : effective_sizes)
+        if (d > 0. && (finest <= 0. || d < finest))
+            finest = d;
+    if (!(finest > 0.))
+        return 0.;
+    if (has_mixed_nozzle_diameters(effective_sizes))
+        return finest;
+    // One size on every nozzle: the preset's own (its list as it is), or another one the preset was not cut for.
+    return same_nozzle_diameter(finest, preset_sizes.front()) ? 0. : finest;
+}
+
 double finest_nozzle_plate_process_size(const ConfigBase &config)
 {
     const auto *variant = dynamic_cast<const ConfigOptionString *>(config.option("printer_variant"));
@@ -195,14 +211,14 @@ double finest_nozzle_plate_process_size(const ConfigBase &config)
     const std::vector<double> variant_sizes = printer_variant_sizes(variant->value);
     if (variant_sizes.size() != 1)
         return 0.; // a printer preset cut for mixed sizes (U1 0.4+0.6) has processes of its own
-    const std::vector<double> sizes = effective_nozzle_diameters(config);
-    if (!has_mixed_nozzle_diameters(sizes))
-        return 0.;
-    double finest = 0.;
-    for (double d : sizes)
-        if (d > 0. && (finest <= 0. || d < finest))
-            finest = d;
+    const std::vector<double> sizes  = effective_nozzle_diameters(config);
+    const double              finest = project_plate_nozzle_size(variant_sizes, sizes);
     if (!(finest > 0.) || same_nozzle_diameter(finest, variant_sizes.front()))
+        return 0.;
+    // Owner bug 2026-12-14: one size on every nozzle other than the preset's (H2D 0.4 preset with two 0.8 nozzles), only on the
+    // printers whose Plate lists that size's processes (PresetBundle::plate_process_nozzle). A single-nozzle printer keeps today's
+    // reference (the printer_variant's size).
+    if (!has_mixed_nozzle_diameters(sizes) && !supports_nozzle_processes(config))
         return 0.;
     // The size every named printer gives, 0 when they name none or disagree.
     auto named_size = [](const std::vector<std::string> &names) {

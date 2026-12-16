@@ -179,6 +179,9 @@ enum class NotificationType
     MixedSublayerVariableLayerHeight,
     // EdgeSlicer: a Bambu Studio project's mixed filament slots were converted to mixed rows on open. Appended.
     MixedSublayerBambuImport,
+    // EdgeSlicer: a project's flushing volumes were damaged (a scrambled Bambu per-nozzle list) and were recalculated
+    // from the filament colours on open (H2C flush fix PR 2). One at a time. Appended.
+    FlushVolumesRepaired,
 };
 
 class NotificationManager
