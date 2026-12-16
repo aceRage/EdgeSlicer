@@ -8604,7 +8604,8 @@ if (is_marlin_flavor)
         // prime tower pre-cool of the outgoing tool. The filament Multimaterial page greys its fields by this switch.
         optgroup->append_single_option_line("enable_pre_heating");
         // Edge (tower cool phase 3, D2/D3): how long the outgoing tool cools on the tower. hotend_cooling_rate shows its
-        // first value, which the tower reads for every tool (Bambu Lab printers keep one per extruder variant: hidden there).
+        // first value, which the tower reads for every tool unless the profile lists one per tool or extruder variant
+        // (Bambu Lab printers keep one per extruder variant: hidden there).
         optgroup->append_single_option_line("hotend_cooling_rate", "", 0);
         optgroup->append_single_option_line("tower_precool_max_time");
 
