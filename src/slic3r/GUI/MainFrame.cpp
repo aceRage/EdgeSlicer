@@ -3,6 +3,7 @@
 #include "PrintSelectKeys.hpp"
 
 #include <wx/control.h>
+#include <wx/display.h>
 #include <wx/panel.h>
 #include <wx/notebook.h>
 #include <wx/listbook.h>
@@ -1199,6 +1200,12 @@ void MainFrame::apply_window_size_preset(AspectRatio ratio, SizeWH fixed)
         int x = pos.x, y = pos.y;
         keep_in_work_area(x, y, outer, wa.x, wa.y, work);
         SetSize(x, y, outer.w, outer.h);
+        // Read back what the window got; if the frame added something unexpected, correct once by the difference.
+        SizeWH got = capture_size();
+        if (got.w != capture.w || got.h != capture.h) {
+            SetSize(x, y, outer.w + capture.w - got.w, outer.h + capture.h - got.h);
+            got = capture_size();
+        }
 
         m_has_last_preset_ratio = true;
         m_last_preset_ratio     = reduce_ratio(ratio.w, ratio.h);
@@ -1206,7 +1213,7 @@ void MainFrame::apply_window_size_preset(AspectRatio ratio, SizeWH fixed)
         if (m_aspect_locked)
             m_aspect = m_last_preset_ratio;
         BOOST_LOG_TRIVIAL(info) << "[MainFrame] window size preset: capture " << capture.w << "x" << capture.h
-                                << ", outer " << outer.w << "x" << outer.h;
+                                << ", outer " << outer.w << "x" << outer.h << ", got " << got.w << "x" << got.h;
     };
     if (was_maximized)
         CallAfter(apply);
