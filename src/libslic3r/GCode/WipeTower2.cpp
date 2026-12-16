@@ -2347,16 +2347,15 @@ float WipeTower2::predict_ramming_end_x(int old_tool, float layer_height) const
 
 // Edge (U1 tower pre-cool, design 6.3 row 5): no-extrusion travel along the current row of the tower for `seconds`,
 // while the outgoing tool cools (the Bambu tower's reverse travel after its ram, WipeTower.cpp). Back and forth between
-// where the ram ended and the row's end behind it, an even number of passes, so the head ends where it started and the
-// rest of the tool change is unchanged. At most the travel speed; slower when the row is short for the time.
+// where the ram ended and the farther end of the row, an even number of passes, so the head ends where it started and
+// the rest of the tool change is unchanged. At most the travel speed; slower when the row is short for the time.
 void WipeTower2::precool_travel_moves(WipeTowerWriter2& writer, float xl, float xr, float seconds) const
 {
     const float x0 = writer.x();
     const float y  = writer.y();
-    // Back over the ram: the ram just went right when m_left_to_right is set, so its lines lie to the left.
-    float x_far = m_left_to_right ? xl : xr;
-    if (std::abs(x_far - x0) < 1.f)
-        x_far = m_left_to_right ? xr : xl;
+    // The farther end: a short ram (first layer) ends near one edge, and shuttling a couple of millimetres twenty
+    // times at a crawl would keep the nozzle over one spot.
+    const float x_far = std::abs(xl - x0) >= std::abs(xr - x0) ? xl : xr;
     const float length = std::abs(x_far - x0);
     if (seconds <= 0.f || length < 1.f)
         return;
