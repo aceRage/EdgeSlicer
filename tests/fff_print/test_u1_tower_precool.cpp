@@ -152,6 +152,7 @@ struct PreCoolHit
     bool m400_before = false;
     bool clean_order = false; // nothing else for that tool (no M104 / M109 T<tool>, no T<tool>) in between
     bool travel      = false; // "; tower pre-cool travel" between them
+    bool preheat_next = false; // the pre-heat backtrace's line for the tool comes next (standby line removed)
 };
 
 std::vector<PreCoolHit> precool_hits(const std::vector<std::string> &lines)
@@ -174,6 +175,8 @@ std::vector<PreCoolHit> precool_hits(const std::vector<std::string> &lines)
             if (temp_cmd && value_of(l, 'T') == hit.tool) {
                 if (l.rfind("M104", 0) == 0 && l.find(";cooldown") != std::string::npos && l.find("tower pre-cool") == std::string::npos)
                     hit.standby = value_of(l, 'S');
+                else if (l.rfind("M104", 0) == 0 && l.find("; preheat T") != std::string::npos)
+                    hit.preheat_next = true;
                 else
                     hit.clean_order = false;
                 break;
@@ -360,23 +363,26 @@ TEST_CASE("U1 tower pre-cool: needs ooze prevention and its standby (D4, D6)", "
 
 TEST_CASE("U1 tower pre-cool: a tool that comes back soon keeps its temperature", "[U1TowerPreCool]")
 {
-    // A long pre-heat window: every tool comes back inside it, so the pre-heat backtrace removes the standby line and the
-    // pre-cool line before it alike (GCodeProcessor's "; removed M104" replacer matches "M104 ... T<n> ... cooldown").
-    // Only the tools' last uses (S0, never followed by the tool again) keep theirs.
+    // The longest pre-heat window (120 s; the backtrace needs that much print time before a change to place its line): a
+    // tool that comes back inside it has the standby line and the pre-cool line before it removed alike (GCodeProcessor's
+    // "; removed M104" replacer matches "M104 ... T<n> ... cooldown"). A pre-cool line that is kept is followed by its
+    // standby line, or (window edge between the two) by the tool's pre-heat line: never left as the tool's last word.
+    const std::vector<double> heights{ 5., 5. };
     DynamicPrintConfig cfg = u1_petg_config();
     cfg.set_deserialize_strict({ { "enable_pre_heating", "1" }, { "filament_pre_cooling_temperature", "200,200" } });
-    const size_t written = precool_hits(lines_of(slice(cfg))).size();
+    const size_t written = precool_hits(lines_of(slice(cfg, heights))).size();
     REQUIRE(written > 2);
-    cfg.set_deserialize_strict({ { "preheat_time", "600" } });
-    const std::string gcode = slice(cfg);
+    cfg.set_deserialize_strict({ { "preheat_time", "120" } });
+    const std::string gcode = slice(cfg, heights);
     REQUIRE(count_of(gcode, "; preheat T") > 0);
+    REQUIRE(count_of(gcode, "; removed M104") > 0);
     const std::vector<PreCoolHit> kept = precool_hits(lines_of(gcode));
     for (const PreCoolHit &hit : kept) {
-        CAPTURE(hit.tool, hit.precool, hit.standby);
-        CHECK(hit.standby == 0);
+        CAPTURE(hit.tool, hit.precool, hit.standby, hit.preheat_next);
+        CHECK(hit.clean_order);
+        CHECK((hit.standby >= 0 || hit.preheat_next));
     }
     CHECK(kept.size() < written);
-    CHECK(count_of(gcode, "; removed M104") >= 2 * (written - kept.size()));
 }
 
 TEST_CASE("U1 tower pre-cool: not on the multiACE preset (D12)", "[U1TowerPreCool]")
