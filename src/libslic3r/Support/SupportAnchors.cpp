@@ -887,10 +887,8 @@ AnchorPlan plan_support_anchors(const PrintObject &object, const PrintObjectConf
         // A painted steep side asks for a horizontal tine whatever the direction says (design 2.3).
         if (ps.side)
             made += plan_painted_side(s, ps);
-        if (made == 0 && ! crowded_hit) {
-            if (plan.painted_unreachable ++ == 0)
-                plan.first_unreachable_z = ps.field.empty() ? (ps.side ? ps.side_zmin : ps.z_min) : layers[ps.field.front().first]->bottom_z();
-        }
+        if (made == 0 && ! crowded_hit)
+            ++plan.painted_unreachable;
     }
     return plan;
 }
@@ -904,9 +902,6 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
     report.sites   = plan.sites;
     report.dropped = plan.dropped;
     report.tines   = plan.tines.size();
-    report.painted_unreachable = plan.painted_unreachable;
-    report.first_unreachable_z = plan.first_unreachable_z;
-    report.no_side = plan.no_side;
     for (const Tine &t : plan.tines)
         report.horizontal += t.horizontal ? 1 : 0;
     if (plan.tines.empty())
@@ -961,32 +956,6 @@ AnchorReport generate_support_anchors(PrintObject &object, const std::function<v
     if (inserted)
         support_layer_util::relink_support_layers(object);
 
-    // D7: a tip touching the part (gap 0) welds when it prints in the part's own material type, or in whatever
-    // filament is loaded when no interface filament is set (flush into support may then repaint it to any filament).
-    {
-        const PrintConfig &pcfg = object.print()->config();
-        const bool matching = object.config().support_filament_matching.value;
-        std::vector<std::string> part_types;
-        for (unsigned int e : object.object_extruders())
-            if (e < pcfg.filament_type.values.size())
-                part_types.push_back(pcfg.filament_type.get_at(e));
-        for (const Tine &t : plan.tines) {
-            if (t.gap_layers > 0)
-                continue;
-            // No interface filament set, or support filament matching on (it moves interface paths, tines included, to
-            // the object's own filaments after this pass): the tine may print in any of the object's filaments.
-            if (t.filament <= 0 || matching) {
-                report.weld = report.weld_any_filament = true;
-                continue;
-            }
-            const size_t e = size_t(t.filament - 1);
-            if (e >= pcfg.filament_type.values.size())
-                continue;
-            const bool soluble = e < pcfg.filament_soluble.values.size() && pcfg.filament_soluble.get_at(e);
-            if (! soluble && std::find(part_types.begin(), part_types.end(), pcfg.filament_type.get_at(e)) != part_types.end())
-                report.weld = true;
-        }
-    }
     return report;
 }
 

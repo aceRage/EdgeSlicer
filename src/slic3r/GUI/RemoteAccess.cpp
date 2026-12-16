@@ -3308,13 +3308,13 @@ RemoteAccess::ApiResponse RemoteAccess::api_presets()
         if (Tab* ftab = wxGetApp().get_tab(Preset::TYPE_FILAMENT); ftab && ftab->get_combo_box())
             j["filament_editing"] = std::max(0, ftab->get_combo_box()->get_filament_idx()); // PR F: the slot the Filament tab edits
         // The sidebar's nozzle notebook: the visible variants of this printer model, and the
-        // one in use (Sidebar::update_nozzle_settings reads printer_variant, not nozzle_diameter).
+        // one in use (Sidebar::update_nozzle_settings, OrcaSlicer #17659: the variant the preset
+        // stands for, which is the nozzle when a user profile changed it).
         nlohmann::json nozzles;
         nozzles["choices"] = nlohmann::json::array();
         for (const std::string& d : bundle->printers.diameters_of_selected_printer())
             nozzles["choices"].push_back(d);
-        const ConfigOptionString* variant = bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_variant");
-        nozzles["current"] = variant ? variant->value : "";
+        nozzles["current"] = PresetBundle::printer_preset_variant(bundle->printers.get_edited_preset());
         j["nozzles"]       = nozzles;
         j["dirty"]["printer"]  = bundle->printers.current_is_dirty();
         j["dirty"]["process"]  = bundle->prints.current_is_dirty();
@@ -3388,14 +3388,15 @@ RemoteAccess::ApiResponse RemoteAccess::api_select_preset(const std::string& typ
             // The sidebar's nozzle combo: the same printer preset with another variant. force so a
             // phone selection never raises the transfer/discard dialog, then the two refreshes the
             // desktop's own device-driven nozzle sync performs (Plater.cpp ~2252).
-            // get_similar_printer_preset falls back to *some* preset of the model when nothing
-            // matches, so the choice is checked against the list the combo offers first.
+            // get_printer_preset_of_variant (OrcaSlicer #17659) prefers a user preset of the picked
+            // variant; the old lookup is kept for device sync and printer-model switch. The choice is
+            // still checked against the list the combo offers first, so a size no variant has is refused.
             const std::vector<std::string> choices = bundle->printers.diameters_of_selected_printer();
             if (std::find(choices.begin(), choices.end(), name) == choices.end()) {
                 *result = { 404, "this printer has no " + name + " nozzle (see /api/presets nozzles.choices)" };
                 return;
             }
-            Preset* preset = bundle->get_similar_printer_preset({}, name);
+            Preset* preset = bundle->get_printer_preset_of_variant(name);
             if (!preset) { *result = { 404, "no printer preset with nozzle " + name }; return; }
             preset->is_visible = true;
             if (preset->name == bundle->printers.get_selected_preset_name()) { *result = { 200, "" }; return; }

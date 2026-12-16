@@ -1000,6 +1000,47 @@ std::vector<std::vector<float>> flush_matrix_for_changes(const std::vector<doubl
     return table;
 }
 
+FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments)
+{
+    if (filaments == 0 || values.empty())
+        return FlushMatrixLoad::Clean;
+    // Any entry [i][i] of `blocks` blocks of m x m above the epsilon. One filament never flushes, so its single
+    // entry is meaningless and never counts.
+    auto dirty_diagonal = [&values](size_t m, size_t blocks) {
+        if (m < 2)
+            return false;
+        for (size_t b = 0; b < blocks; ++b)
+            for (size_t i = 0; i < m; ++i)
+                if (std::abs(values[b * m * m + i * m + i]) > FLUSH_MATRIX_DIAGONAL_EPSILON)
+                    return true;
+        return false;
+    };
+    // Per nozzle only when the length decides it (the filaments == 0 form): nozzle_nums equal squares and not one
+    // square. 2 x m x m never is a perfect square; 4 x m x m always is and stays one matrix (a U1's 4 x 4 for two
+    // filaments). A list of another filament count than the project's is made one m x m all the same, so the resize
+    // after it keeps each value on its pair instead of scrambling the list.
+    const FlushMatrixLayout layout = flush_matrix_layout(values.size(), nozzle_nums);
+    if (layout.per_nozzle()) {
+        const size_t        m     = layout.filaments;
+        const bool          dirty = dirty_diagonal(m, layout.blocks);
+        std::vector<double> one(m * m, 0.);
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = 0; j < m; ++j) {
+                if (i == j)
+                    continue;
+                double v = 0.;
+                for (size_t b = 0; b < layout.blocks; ++b)
+                    v = std::max(v, values[b * m * m + i * m + j]);
+                one[i * m + j] = v;
+            }
+        values = std::move(one);
+        return dirty ? FlushMatrixLoad::Damaged : FlushMatrixLoad::Collapsed;
+    }
+    if (values.size() == filaments * filaments && dirty_diagonal(filaments, 1))
+        return FlushMatrixLoad::Damaged;
+    return FlushMatrixLoad::Clean;
+}
+
 // Parse the per-extruder nozzle-stat encoding "VolumeType#count|VolumeType#count|..." into a map per extruder.
 std::vector<std::map<NozzleVolumeType, int>> get_extruder_nozzle_stats(const std::vector<std::string>& strs)
 {
@@ -12052,7 +12093,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Drop centre lines shorter than");
     def->category = L("Quality");
     def->tooltip = L("Arachne only. Open centre lines shorter than this many times their own width are not printed, which "
-    "saves short starts and stops. Higher values remove more and longer lines.\n\n"
+    "saves short starts and stops. Higher values remove more and longer lines. "
+    "A short wall that is all there is of an island, such as the tip of a spike, is always kept.\n\n"
     "NOTE: Bottom and top surfaces always use 0.5 to prevent visual gaps on the outside of the model. "
     "Adjust 'One wall threshold' in the Advanced settings below to adjust the sensitivity of what is considered a top-surface. "
     "'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled.");
