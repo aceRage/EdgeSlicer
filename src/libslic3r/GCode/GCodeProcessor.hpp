@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <vector>
 #include <mutex>
 #include <string>
@@ -489,6 +490,18 @@ inline bool is_bbl_special_tool_command(int tool_number)
             void reset();
         };
 
+        // Klipper SAVE_GCODE_STATE: what RESTORE_GCODE_STATE puts back.
+        // Edge has no m_axis_origin_known / m_axis_position_known (Orca #18006 dropped those fields).
+        struct KlipperGCodeState
+        {
+            AxisCoords origin;                     // G92 offsets, mm
+            AxisCoords position;                   // mm, used by RESTORE_GCODE_STATE MOVE=1
+            float e_position;                      // E in G-code coordinates at save time, mm
+            EPositioningType global_positioning_type;
+            EPositioningType e_local_positioning_type;
+            float feedrate;                        // mm/s
+        };
+
         struct CpColor
         {
             unsigned char counter;
@@ -741,7 +754,16 @@ inline bool is_bbl_special_tool_command(int tool_number)
             double role_cache;
             std::map<ExtrusionRole, std::pair<double, double>> filaments_per_role;
 
+            // Tracks how far each filament is retracted behind the nozzle tip (in mm^3),
+            // used on SEMM printers with filament ramming (e.g. Prusa MMU) so cooling,
+            // stamping, and loading moves inside the cooling tube are not counted as extrusion.
+            std::vector<double> filament_retracted_volume;
+            bool recent_toolchange{ false };
+
             void reset();
+
+            void on_toolchange() { recent_toolchange = true; }
+            double apply_retraction_tracking(double extruded_volume, size_t filament_id, double parking_volume, double extra_loading_volume);
 
             void increase_support_caches(double extruded_volume);
             void increase_model_caches(double extruded_volume);
@@ -919,11 +941,16 @@ inline bool is_bbl_special_tool_command(int tool_number)
         AxisCoords m_end_position; // mm
         AxisCoords m_origin; // mm
         CachedPosition m_cached_position;
+        // Klipper SAVE_GCODE_STATE states by NAME.
+        std::unordered_map<std::string, KlipperGCodeState> m_klipper_gcode_states;
         bool m_wiping;
         bool m_flushing;
         // Between "; VFLUSH_START" and "; VFLUSH_END" (VFlush_Start_Tag).
         bool m_virtual_flushing;
         bool m_wipe_tower;
+        bool m_track_retracted_filament{ false };
+        float m_parking_position{ 0.0f };
+        float m_extra_loading_move{ 0.0f };
         float m_remaining_volume;
         bool m_manual_filament_change{ false };
         // BBS pre-cooling: where the time estimator booked each synchronising wait (a tool change, G4,
@@ -979,6 +1006,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
         ExtrusionRole m_extrusion_role;
         unsigned char m_extruder_id;
         unsigned char m_last_extruder_id;
+        // Number of the last T command, even one naming a tool with no filament; -1 before any.
+        int m_selected_tool{-1};
         // False until the G-code selects its first filament. m_extruder_id starts at 0 only as a placeholder
         // (BambuStudio / OrcaSlicer start at -1): the first selection is a load, not a change away from filament 0.
         bool m_filament_selected;
@@ -1225,6 +1254,8 @@ inline bool is_bbl_special_tool_command(int tool_number)
 
         // Set extruder temperature
         void process_M104(const GCodeReader::GCodeLine& line);
+        // Store the nozzle temperature an M104 or M109 sets for the tool its T names
+        void set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature);
 
         // Set fan speed
         void process_M106(const GCodeReader::GCodeLine& line);
@@ -1267,6 +1298,10 @@ inline bool is_bbl_special_tool_command(int tool_number)
 
         // Klipper SET_VELOCITY_LIMIT
         void process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& line);
+
+        // Klipper SAVE_GCODE_STATE / RESTORE_GCODE_STATE
+        void process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line);
+        void process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& line);
 
         // Set extrude factor override percentage
         void process_M221(const GCodeReader::GCodeLine& line);

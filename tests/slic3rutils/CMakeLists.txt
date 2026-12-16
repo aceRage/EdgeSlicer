@@ -162,6 +162,7 @@ add_executable(${_TEST_NAME}_tests
     preset_quarantine_tests.cpp
     test_flow_variant_edit.cpp
     change_opt_value_tests.cpp
+    test_config_value_formatter.cpp
     option_group_line_tests.cpp
     test_field_number_text.cpp
     layer_range_edit_tests.cpp
