@@ -604,15 +604,13 @@ static int physical_heater_for(const ConfigOptionInts &pem, int filament_id)
     return pem.values[size_t(filament_id)];
 }
 
-std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
+std::optional<int> OozePrevention::standby_temperature(GCode& gcodegen, double print_z) const
 {
-    std::string gcode;
-
     // U1 multiACE: tools T4 and up share the four heads, and the printer decides at print time which head and slot serves
     // each tool. A standby or "last use" temperature for the tool just put down could be the head the next tool prints
     // with, so the head temperatures are left to the tool change G-code (M109 for the incoming tool) and the printer.
     if (has_virtual_tools(gcodegen.config()))
-        return gcode;
+        return std::nullopt;
 
     unsigned int extruder_id        = gcodegen.writer().extruder()->id();
 
@@ -656,23 +654,9 @@ std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
                 is_last_use = tool_ordering.is_last_extrusion_layer(print_z, f);
     }
 
-    // From upstream c93acbd2 (bcbb8746 went back to a bare pop_back()): never pop_back() on an
-    // empty set_temperature() result and never assume the trailing newline. With wait == false
-    // the writer always returns "M104 ...\n" (or G10 on RRF), so the output is the same as
-    // upstream's; the guard only keeps a future empty return from being undefined behaviour.
-    auto append_cooldown = [&gcode](std::string temp_cmd) {
-        if (temp_cmd.empty())
-            return;
-        if (temp_cmd.back() == '\n')
-            temp_cmd.pop_back();
-        temp_cmd += " ;cooldown\n"; // marker for GCodeProcessor so it can suppress the commands when needed
-        gcode += temp_cmd;
-    };
-
     if (is_last_use) {
         // Toolhead has finished its last layer -> turn off heater completely (0 °C)
-        append_cooldown(gcodegen.writer().set_temperature(0, false, extruder_id));
-        return gcode;
+        return 0;
     }
 
     const auto&  filament_idle_temp = gcodegen.config().idle_temperature;
@@ -681,14 +665,67 @@ std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
         // Use the delta value from print config.
         if (gcodegen.config().standby_temperature_delta.value != 0) {
             // we assume that heating is always slower than cooling, so no need to block
-            append_cooldown(gcodegen.writer().set_temperature(this->_get_temp(gcodegen) + gcodegen.config().standby_temperature_delta.value,
-                                                              false, extruder_id));
+            return this->_get_temp(gcodegen) + gcodegen.config().standby_temperature_delta.value;
         }
-    } else {
-        // Use the value from filament settings. That one is absolute, not delta.
-        append_cooldown(gcodegen.writer().set_temperature(filament_idle_temp.get_at(extruder_id), false, extruder_id));
+        return std::nullopt;
     }
+    // Use the value from filament settings. That one is absolute, not delta.
+    return filament_idle_temp.get_at(extruder_id);
+}
 
+// From upstream c93acbd2 (bcbb8746 went back to a bare pop_back()): never pop_back() on an
+// empty set_temperature() result and never assume the trailing newline. With wait == false
+// the writer always returns "M104 ...\n" (or G10 on RRF), so the output is the same as
+// upstream's; the guard only keeps a future empty return from being undefined behaviour.
+// The ";cooldown" marker lets GCodeProcessor suppress the command when the tool is needed again soon.
+static std::string cooldown_line(std::string temp_cmd, const char *marker)
+{
+    if (temp_cmd.empty())
+        return temp_cmd;
+    if (temp_cmd.back() == '\n')
+        temp_cmd.pop_back();
+    temp_cmd += marker;
+    temp_cmd += '\n';
+    return temp_cmd;
+}
+
+std::string OozePrevention::pre_toolchange(GCode& gcodegen, double print_z)
+{
+    const std::optional<int> standby = this->standby_temperature(gcodegen, print_z);
+    if (!standby)
+        return {};
+    // The int goes to set_temperature()'s unsigned parameter as it always did.
+    return cooldown_line(gcodegen.writer().set_temperature(*standby, false, gcodegen.writer().extruder()->id()), " ;cooldown");
+}
+
+std::string OozePrevention::tower_precool(GCode& gcodegen, double print_z) const
+{
+    // Edge (U1 tower pre-cool, design 6.2-6.4): fills the Type 2 tower's [tower_precool_gcode] at the start of the outgoing
+    // tool's unload. The tower writes the placeholder only for a real tool change of a tool changer with
+    // enable_pre_heating, ooze prevention, a standby line and a target below the print temperature
+    // (WipeTower2::tower_precool_target()); this side adds the GCode state: the current print temperature (first layer
+    // too) and the standby target that follows at the change (D3: P = max(target, standby), the target alone on the
+    // tool's last use), so the standby line can only keep or lower the temperature.
+    const PrintConfig &config = gcodegen.config();
+    if (!this->enable || gcodegen.is_BBL_Printer() || !config.enable_pre_heating.value || has_virtual_tools(config) ||
+        gcodegen.writer().extruder() == nullptr)
+        return {};
+    const unsigned int extruder_id = gcodegen.writer().extruder()->id();
+    const int target = config.filament_pre_cooling_temperature.values.empty() ? 0 : config.filament_pre_cooling_temperature.get_at(extruder_id);
+    const int print_temp = this->_get_temp(gcodegen);
+    if (target <= 0 || target >= print_temp)
+        return {};
+    const std::optional<int> standby = this->standby_temperature(gcodegen, print_z);
+    if (!standby)
+        return {};
+    const int temperature = *standby == 0 ? target : std::max(target, *standby);
+    if (temperature >= print_temp)
+        return {};
+    // M400 first, as Bambu's nozzle-change block does, so the cool-down does not start during the travel to the tower.
+    std::string gcode = "M400\n";
+    gcode += cooldown_line(gcodegen.writer().set_temperature(temperature, false, extruder_id), " ;cooldown tower pre-cool");
+    if (!gcode.empty() && gcode.back() == '\n')
+        gcode.pop_back(); // the tower's placeholder line ends it
     return gcode;
 }
 
@@ -2016,10 +2053,12 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
 
     const bool needs_toolchange = gcodegen.writer().need_toolchange(new_extruder_id);
     const bool will_go_down     = !is_approx(z, current_z);
+    // Edge (U1 tower pre-cool, D5): a tool with no ram that travels on the tower while it pre-cools goes there first too.
     const bool is_ramming       = (gcodegen.config().single_extruder_multi_material) ||
                             (!gcodegen.config().single_extruder_multi_material &&
                              get_value_at(gcodegen.config(), gcodegen.config().filament_multitool_ramming,
-                                          ConfigFlowDomain::Filament, (unsigned int) tcr.initial_tool));
+                                          ConfigFlowDomain::Filament, (unsigned int) tcr.initial_tool)) ||
+                            tcr.precool_visit;
     // Orca #13703: user-facing override (Printer Settings > Multimaterial > Wipe tower > "Tool change on wipe tower").
     // Forces the toolhead to travel over the wipe tower before issuing Tx even on multi-toolhead
     // printers without ramming, where the tool change would otherwise be emitted in place (potentially over the part).
@@ -2125,6 +2164,7 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     gcode += tower_acceleration();
 
     std::string toolchange_gcode_str;
+    std::string tower_precool_str;
     std::string deretraction_str;
     std::string restore_layer_z_str;
     if (tcr.priming || (new_extruder_id >= 0 && needs_toolchange)) {
@@ -2143,6 +2183,10 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             restore_layer_z_str += gcodegen.writer().unretract();
             check_add_eol(restore_layer_z_str);
         }
+        // Edge (U1 tower pre-cool): the outgoing tool's pre-cool at the start of its unload, while it is still the
+        // writer's tool (set_extruder() below writes its standby line).
+        if (!tcr.priming && tcr_rotated_gcode.find("[tower_precool_gcode]") != std::string::npos)
+            tower_precool_str = gcodegen.m_ooze_prevention.tower_precool(gcodegen, tcr.print_z);
         // Orca #15035: where the head is before the tool change; set_extruder() may leave the last position
         // undefined (Edge), and the in-place entry routing below starts from here then.
         const bool  pos_before_toolchange_defined = gcodegen.last_pos_defined();
@@ -2202,6 +2246,8 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     config.set_key_value("change_filament_gcode", new ConfigOptionString(toolchange_gcode_str));
     config.set_key_value("deretraction_from_wipe_tower_generator", new ConfigOptionString(deretraction_str));
     config.set_key_value("restore_layer_z_before_toolchange", new ConfigOptionString(restore_layer_z_str));
+    // Edge (U1 tower pre-cool): WipeTower2::toolchange_Unload() writes [tower_precool_gcode] only where it may act.
+    config.set_key_value("tower_precool_gcode", new ConfigOptionString(tower_precool_str));
     config.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
     config.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
     config.set_key_value("toolchange_z", new ConfigOptionFloat(z));

@@ -706,6 +706,39 @@ size_t virtual_tool_count(const ConfigBase &config)
     return map->values.size() > nozzle->values.size() ? map->values.size() : 0;
 }
 
+bool tower_precool_printer(const ConfigBase &config, bool is_bbl_printer)
+{
+    if (is_bbl_printer)
+        return false;
+    const auto *nozzle = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *semm   = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    const auto *tower  = config.option<ConfigOptionEnum<WipeTowerType>>("wipe_tower_type");
+    return nozzle != nullptr && nozzle->values.size() > 1 && (semm == nullptr || !semm->value) && !has_virtual_tools(config) &&
+           (tower == nullptr || tower->value == WipeTowerType::Type2);
+}
+
+PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer)
+{
+    const auto *pre_heating = printer.option<ConfigOptionBool>("enable_pre_heating");
+    const auto *nozzles     = printer.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *rack_counts = printer.option<ConfigOptionInts>("extruder_max_nozzle_count");
+    const auto *as_extruder = printer.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    const bool  switch_on   = pre_heating != nullptr && pre_heating->value;
+    const bool  two_nozzles = nozzles != nullptr && nozzles->values.size() > 1;
+    const bool  rack        = rack_counts != nullptr && std::any_of(rack_counts->values.begin(), rack_counts->values.end(), [](int c) { return c > 1; });
+    // hotend_as_extruder(const PrintConfig &) from the raw values: the rack hotends of one extruder each keep a filament.
+    const bool hotend_as_extruder = (as_extruder != nullptr && as_extruder->value) ||
+                                    (rack && nozzles != nullptr && nozzles->values.size() == 1 && rack_counts->values.size() == 1);
+    const bool bbl_multi_nozzle   = is_bbl_printer && (two_nozzles || hotend_as_extruder);
+    const bool tool_changer       = tower_precool_printer(printer, is_bbl_printer);
+
+    PreCoolFieldUse use;
+    use.extruder_change_target = switch_on && (bbl_multi_nozzle || tool_changer);
+    use.extruder_change_travel = bbl_multi_nozzle || (switch_on && tool_changer);
+    use.hotend_change          = is_bbl_printer && rack && !hotend_as_extruder;
+    return use;
+}
+
 bool flush_into_prime_tower_supported(const std::string &printer_model)
 {
     // PR 2: the A1 and A1 mini, experimental (their flush is slicer G-code like the X1's, but the template also hands the
@@ -3834,7 +3867,9 @@ void PrintConfigDef::init_fff_params()
     // pre-cool itself does not need it. Read only when the printer sets enable_pre_heating.
     def = this->add("filament_pre_cooling_temperature", coInts);
     def->label = L("Extruder change");
-    def->tooltip = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled.");
+    def->tooltip = L("To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled. "
+                     "Other tool changers (Enable pre-heating and Ooze prevention on): the outgoing tool is set to this temperature "
+                     "when it starts ramming on the prime tower, never below its standby temperature.");
     def->sidetext = "°C";
     def->min = 0;
     def->mode = comAdvanced;
@@ -3862,7 +3897,9 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_travel_time", coFloats);
     def->label    = L("Extruder change");
     def->tooltip  = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
-                      "the ramming is complete. The setting define the travel time.");
+                      "the ramming is complete. The setting define the travel time. "
+                      "Other tool changers: used with the precooling target, the outgoing tool travels over the prime tower "
+                      "for this time while it cools, and a tool without ramming then visits the tower too.");
     def->sidetext = L("s");
     def->min      = 0;
     def->mode     = comAdvanced;
@@ -5900,10 +5937,16 @@ void PrintConfigDef::init_fff_params()
     // BBS: BambuStudio PrintConfig.cpp:2642. The printer cools an idle nozzle between uses and
     // heats it back in time for its next use (GCode/PreCoolingInjector: "M104 T<hotend> S<t> N0
     // ;Multi extruder pre cooling/heating"). Set by the Bambu H2D, H2D Pro, H2C and X2D profiles.
+    // Edge (U1 pre-cool design, D2): shown in Printer > Multimaterial > Advanced. On a non-Bambu tool
+    // changer it turns on the prime tower pre-cool of the outgoing tool (WipeTower2, with ooze prevention).
     def = this->add("enable_pre_heating", coBool);
-    def->label = "Enable pre-heating";
-    def->tooltip = "Cool an idle nozzle between uses and heat it back before it prints again.";
-    def->mode = comDevelop;
+    def->label = L("Enable pre-heating");
+    def->tooltip = L("Bambu Lab printers with several nozzles: the printer cools an idle nozzle between uses and heats it back "
+                     "before it prints again.\n"
+                     "Other tool changers: the outgoing tool starts cooling to its filament's precooling target "
+                     "(Filament > Multimaterial) while it rams on the prime tower, before it is put away. This needs the "
+                     "prime tower and Ooze prevention, which still sets the standby temperature and heats the tool back.");
+    def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("nozzle_flush_dataset", coInts);
