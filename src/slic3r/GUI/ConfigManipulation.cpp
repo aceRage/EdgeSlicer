@@ -1298,8 +1298,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
 
     toggle_field("single_extruder_multi_material", !is_BBL_Printer);
 
-    toggle_field("ooze_prevention", !bSEMM);
+    // Ooze prevention never acts with single extruder multi-material or on a Bambu Lab printer (the G-code generator
+    // ignores it there, and the slicer refuses it on a Bambu Lab printer). A box that is already ticked (an old project or preset) stays clickable so it can be turned off.
     bool have_ooze_prevention = config->opt_bool("ooze_prevention");
+    toggle_field("ooze_prevention", have_ooze_prevention || (!bSEMM && !is_BBL_Printer));
     toggle_line("standby_temperature_delta", have_ooze_prevention);
     toggle_line("preheat_time", have_ooze_prevention);
     int preheat_steps = config->opt_int("preheat_steps");
