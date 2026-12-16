@@ -678,6 +678,7 @@ set(lisbslic3r_sources
     MemoryMode.cpp
     MemoryMode.hpp
     PrintBase.hpp
+    WarningText.hpp
     SlicingStatusCollector.hpp
     PrintConfig.cpp
     PrintConfig.hpp
