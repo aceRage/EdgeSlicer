@@ -4657,6 +4657,10 @@ void TabPrint::use_one_process()
     m_preset_bundle->clear_nozzle_processes();
     m_tools_expanded = false;
     BOOST_LOG_TRIVIAL(info) << "per-nozzle process P9: one process for every nozzle again (per-nozzle choices and changes cleared)";
+    // Owner bug 2026-12-14: the Plate's process now prints every nozzle. Made for another size than the project's nozzles (a 0.4
+    // process on an H2D set to two 0.8), it is replaced by one of their size, with a notification, as a nozzle size change does.
+    if (wxGetApp().plater() != nullptr)
+        wxGetApp().plater()->replace_incompatible_nozzle_processes();
     refresh_tool_selector();
     toggle_options();
     if (wxGetApp().plater() != nullptr) {
