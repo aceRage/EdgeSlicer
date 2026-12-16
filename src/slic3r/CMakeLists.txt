@@ -1150,6 +1150,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/HubAnnounce.hpp
     Utils/PrintersMonitor.cpp
     Utils/PrintersMonitor.hpp
+    Utils/WorkList.cpp
+    Utils/WorkList.hpp
     Utils/HubHandover.hpp
     Utils/HubQuit.hpp
     Utils/WebLoadRetry.hpp
