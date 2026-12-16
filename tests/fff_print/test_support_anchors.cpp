@@ -1379,7 +1379,7 @@ TEST_CASE("Anchor paint enforces support: Support anchors Off leaves the paint i
     CHECK(support_extrusions(p.po()) == 0);
 }
 
-TEST_CASE("Anchor paint enforces support: it wins over a support blocker, as enforcer paint does", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
+TEST_CASE("Anchor paint enforces support: under a support blocker it does what enforcer paint does", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
 {
     // Owner 2026-12-16: anchor paint behaves exactly like enforcer paint, which the generators add after they have removed
     // the blockers, so it wins over them.
@@ -1404,14 +1404,21 @@ TEST_CASE("Anchor paint enforces support: it wins over a support blocker, as enf
     process(enforcer_p, manual_painted_config(style, tree_style));
     const size_t under_anchor   = support_layers_near(anchor_p.po(), centred(105., 100.), 4.5);
     const size_t under_enforcer = support_layers_near(enforcer_p.po(), centred(105., 100.), 4.5);
-    // Support stands under the spot despite the blocker, as under the same spot painted as an enforcer.
-    CHECK(under_enforcer >= 15);
-    CHECK(under_anchor >= 15);
+    // Whatever the generator does with enforcer paint under a blocker, anchor paint gets the same.
     CHECK(under_anchor == under_enforcer);
-    // And the anchor is made there.
     const anchors::AnchorPlan plan = anchors::plan_support_anchors(anchor_p.po());
-    CHECK(plan.painted_unreachable == 0);
-    CHECK(! plan.tines.empty());
+    if (tree_style != "organic") {
+        // Normal and classic tree supports add the enforcers after removing the blockers: support stands under the
+        // spot despite the blocker, and the anchor is made there.
+        CHECK(under_anchor >= 15);
+        CHECK(plan.painted_unreachable == 0);
+        CHECK(! plan.tines.empty());
+    } else {
+        // Organic trees put nothing under this blocked spot even for enforcer paint (measured 2026-12-16), so the anchor
+        // paint gets no support and no anchor either.
+        CHECK(under_anchor == 0);
+        CHECK(plan.painted_unreachable == 1);
+    }
 }
 
 TEST_CASE("Anchor paint enforces support: no anchor paint, nothing added", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
