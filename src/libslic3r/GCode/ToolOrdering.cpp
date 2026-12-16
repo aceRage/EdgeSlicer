@@ -2818,7 +2818,10 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume()
     // taken holds: a two-extruder printer whose filaments the grouping placed this pass, or a project with one matrix per
     // nozzle.
     bool order_by_nozzle = false;
-    if ((print_config->purge_in_prime_tower && print_config->single_extruder_multi_material) || m_wipe_tower_type1) {
+    // A single-extruder multi-material printer flushes these volumes at each change, in the prime tower or by the
+    // firmware from the flush length (blobifier / ERCF / Box Turtle with purge-in-tower off). Keep Edge's per-nozzle
+    // matrix and by-object / Ultra grouping path inside this branch.
+    if (print_config->single_extruder_multi_material || m_wipe_tower_type1) {
         // A change flushes on the nozzle the new filament prints from, from the filament that nozzle last held, by that
         // nozzle's matrix. A single matrix (or any other length) is read as the square it always was.
         const size_t nozzle_nums = print_config->nozzle_diameter.values.size();
