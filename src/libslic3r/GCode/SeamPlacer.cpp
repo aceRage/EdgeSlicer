@@ -23,6 +23,8 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/MemoryMode.hpp"
+#include "libslic3r/ParallelForFirstError.hpp"
 #include "libslic3r/I18N.hpp"
 
 #include "libslic3r/Geometry/Curves.hpp"
@@ -425,20 +427,18 @@ struct GlobalModelInfo {
   }
 
   float calculate_point_visibility(const Vec3f &position) const {
-    std::vector<size_t> points = find_nearby_points(mesh_samples_tree, position, mesh_samples_radius);
-    if (points.empty()) {
-      return 1.0f;
-    }
-
     auto compute_dist_to_plane = [](const Vec3f &position, const Vec3f &plane_origin, const Vec3f &plane_normal) {
       Vec3f orig_to_point = position - plane_origin;
       return std::abs(orig_to_point.dot(plane_normal));
     };
 
+    // OrcaSlicer #17335: accumulated in the order find_nearby_points() lists the samples, without collecting them first:
+    // this runs for every seam candidate.
+    bool  any_sample = false;
     float total_weight = 0;
     float total_visibility = 0;
-    for (size_t i = 0; i < points.size(); ++i) {
-      size_t sample_idx = points[i];
+    visit_nearby_points(mesh_samples_tree, position, mesh_samples_radius, [&](size_t sample_idx) {
+      any_sample = true;
 
       Vec3f sample_point = this->mesh_samples.positions[sample_idx];
       Vec3f sample_normal = this->mesh_samples.normals[sample_idx];
@@ -447,10 +447,9 @@ struct GlobalModelInfo {
       weight += (mesh_samples_radius - (position - sample_point).norm());
       total_visibility += weight * mesh_samples_visibility[sample_idx];
       total_weight += weight;
-    }
+    });
 
-    return total_visibility / total_weight;
-
+    return any_sample ? total_visibility / total_weight : 1.0f;
   }
 
 #ifdef DEBUG_FILES
@@ -1606,7 +1605,7 @@ void pick_random_seam_point(const std::vector<SeamCandidate> &perimeter_points, 
 void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info,
                                         PreciseSeam::PreciseSeamWarnings *warnings) {
   using namespace SeamPlacerImpl;
-  PrintObjectSeamData &seam_data = m_seam_per_object.emplace(po, PrintObjectSeamData { }).first->second;
+  PrintObjectSeamData &seam_data = m_seam_per_object.at(po);
   seam_data.layers.resize(po->layer_count());
 
   tbb::parallel_for(tbb::blocked_range<size_t>(0, po->layers().size()),
@@ -1643,7 +1642,7 @@ void SeamPlacer::calculate_candidates_visibility(const PrintObject *po,
                                                  const SeamPlacerImpl::GlobalModelInfo &global_model_info) {
   using namespace SeamPlacerImpl;
 
-  std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+  std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                     [&layers, &global_model_info](tbb::blocked_range<size_t> r) {
                       for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
@@ -1659,7 +1658,7 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po) 
   using namespace SeamPlacerImpl;
   using PerimeterDistancer = AABBTreeLines::LinesDistancer<Linef>;
 
-  std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+  std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                     [po, &layers](tbb::blocked_range<size_t> r) {
                       std::unique_ptr<PerimeterDistancer> prev_layer_distancer;
@@ -1867,7 +1866,7 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
 #endif
 
   //gather vector of all seams on the print_object - pair of layer_index and seam__index within that layer
-  const std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+  const std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
   std::vector<std::pair<size_t, size_t>> seams;
   for (size_t layer_idx = 0; layer_idx < layers.size(); ++layer_idx) {
     const std::vector<SeamCandidate> &layer_perimeter_points = layers[layer_idx].points;
@@ -2089,16 +2088,33 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
   m_seam_per_object.clear();
   m_precise_seam_warnings = std::make_unique<PreciseSeam::PreciseSeamWarnings>();
 
-  for (const PrintObject *po : print.objects()) {
+  // OrcaSlicer #17335: up to four objects at once, each running its own parallel loops. The entries are made first,
+  // so that the objects only look up their own. An object's seams do not depend on the other objects' seams.
+  // EdgeSlicer: one object at a time in Low RAM mode, as the objects' visibility samples and candidates are large.
+  const std::vector<const PrintObject*> objects(print.objects().begin(), print.objects().end());
+  m_seam_per_object.reserve(objects.size());
+  for (const PrintObject *po : objects)
+    m_seam_per_object.emplace(po, PrintObjectSeamData { });
+  const size_t objects_at_once  = low_memory_mode() ? 1 : 4;
+  const size_t objects_per_task = std::max<size_t>(1, (objects.size() + objects_at_once - 1) / objects_at_once);
+  parallel_for_first_error(objects.size(), objects_per_task, [&](size_t i) {
+    const PrintObject *po = objects[i];
     throw_if_canceled_func();
-    init_object(print, po, po->config().seam_position.value, po->config().seam_prefer_part_joints.value, true,
-                throw_if_canceled_func);
-  }
+    init_object_seams(print, po, po->config().seam_position.value, po->config().seam_prefer_part_joints.value, true,
+                      throw_if_canceled_func);
+  });
 }
 
 void SeamPlacer::init_object(const Print &print, const PrintObject *po, SeamPosition configured_seam_preference,
                              bool prefer_part_joints, bool use_painted_seams,
                              const std::function<void(void)> &throw_if_canceled_func) {
+  m_seam_per_object.emplace(po, PrintObjectSeamData { });
+  init_object_seams(print, po, configured_seam_preference, prefer_part_joints, use_painted_seams, throw_if_canceled_func);
+}
+
+void SeamPlacer::init_object_seams(const Print &print, const PrintObject *po, SeamPosition configured_seam_preference,
+                                   bool prefer_part_joints, bool use_painted_seams,
+                                   const std::function<void(void)> &throw_if_canceled_func) {
   using namespace SeamPlacerImpl;
   {
     SeamComparator comparator { configured_seam_preference };
@@ -2115,7 +2131,7 @@ void SeamPlacer::init_object(const Print &print, const PrintObject *po, SeamPosi
       // (plan_object_seams) even when use_painted_seams is false. Gate on the volume list.
       PreciseSeam::init_precise_seam_data(global_model_info.precise_seam_strong_volumes,
                                           global_model_info.precise_seam_weak_volumes,
-                                          m_seam_per_object[po].has_precise_seam_strong_volumes,
+                                          m_seam_per_object.at(po).has_precise_seam_strong_volumes,
                                           po->model_object());
       if (!global_model_info.precise_seam_strong_volumes.empty() ||
           !global_model_info.precise_seam_weak_volumes.empty()) {
@@ -2151,14 +2167,14 @@ void SeamPlacer::init_object(const Print &print, const PrintObject *po, SeamPosi
         << "SeamPlacer: calculate_overhangs and layer embdedding: end";
     throw_if_canceled_func();
     if (has_part_joints) {
-      mark_part_joint_centers(m_seam_per_object[po].layers);
+      mark_part_joint_centers(m_seam_per_object.at(po).layers);
       throw_if_canceled_func();
     }
     if (configured_seam_preference != spNearest) { // For spNearest, the seam is picked in the place_seam method with actual nozzle position information
       BOOST_LOG_TRIVIAL(debug)
           << "SeamPlacer: pick_seam_point : start";
       //pick seam point
-      std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
+      std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.at(po).layers;
       tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                         [&layers, configured_seam_preference, comparator](tbb::blocked_range<size_t> r) {
                           for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
@@ -2183,11 +2199,11 @@ void SeamPlacer::init_object(const Print &print, const PrintObject *po, SeamPosi
           << "SeamPlacer: align_seam_points : end";
     }
 
-    if (m_seam_per_object[po].has_precise_seam_strong_volumes)
-      PreciseSeam::restore_precise_seam_positions(m_seam_per_object[po].layers);
+    if (m_seam_per_object.at(po).has_precise_seam_strong_volumes)
+      PreciseSeam::restore_precise_seam_positions(m_seam_per_object.at(po).layers);
 
 #ifdef DEBUG_FILES
-    debug_export_points(m_seam_per_object[po].layers, po->bounding_box(), comparator);
+    debug_export_points(m_seam_per_object.at(po).layers, po->bounding_box(), comparator);
 #endif
   }
 }

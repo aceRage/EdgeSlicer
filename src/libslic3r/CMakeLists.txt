@@ -627,6 +627,7 @@ set(lisbslic3r_sources
     Optimize/Optimizer.hpp
     Orient.cpp
     Orient.hpp
+    ParallelForFirstError.hpp
     ParameterUtils.cpp
     ParameterUtils.hpp
     pchheader.cpp
@@ -677,6 +678,7 @@ set(lisbslic3r_sources
     MemoryMode.cpp
     MemoryMode.hpp
     PrintBase.hpp
+    WarningText.hpp
     SlicingStatusCollector.hpp
     PrintConfig.cpp
     PrintConfig.hpp

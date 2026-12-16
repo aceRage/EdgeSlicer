@@ -548,8 +548,8 @@ std::vector<unsigned int> parse_cyclic_order(const std::string& str, unsigned in
 
 namespace GroupReorder {
 // Each extruder's filaments x filaments flush matrix the filament grouping scores maps with, times its flush
-// multiplier: one flush_volumes_matrix block per nozzle, or the single matrix whole for every nozzle. Exposed for
-// unit testing.
+// multiplier: one flush_volumes_matrix block per nozzle, or the single matrix whole for every nozzle. The diagonal is
+// always 0 (a filament never flushes into itself), whatever the project's matrix says. Exposed for unit testing.
 std::vector<std::vector<std::vector<float>>> prepare_flush_matrices(const PrintConfig &print_config);
 } // namespace GroupReorder
 
