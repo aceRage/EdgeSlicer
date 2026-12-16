@@ -1404,38 +1404,7 @@ void PrintObject::generate_support_material()
         if (m_config.support_anchors.value != samOff && this->has_support() && m_layers.size() > 1 && !m_shared_object) {
             m_print->set_status(50, L("Generating support anchors"));
             const anchors::AnchorReport ar = anchors::generate_support_anchors(*this, [this]() { this->throw_if_canceled(); });
-            if (ar.weld)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    ar.weld_any_filament ?
-                        (m_config.support_filament_matching.value ?
-                            Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) and support filament "
-                                                "matching is on, so they may print in any of the object's filaments and weld to the "
-                                                "part. Removing them leaves small pips. Turn matching off and set a support interface "
-                                                "filament of another material to avoid that."),
-                                           this->model_object()->name) :
-                            Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) and no support interface filament "
-                                                "is set, so they print in whatever filament is loaded, which may be any of the object's "
-                                                "filaments, and weld to the part. Removing them leaves small pips. Set a support interface "
-                                                "filament of another material to avoid that."),
-                                           this->model_object()->name)) :
-                        Slic3r::format(_u8L("Object %1%: its support anchors touch it (anchor gap 0) in the same material as the part, "
-                                            "so they weld to it. Removing them leaves small pips. Use a support interface filament of "
-                                            "another material to avoid that."),
-                                       this->model_object()->name),
-                    PrintStateBase::SlicingSupportAnchorsWeld);
-            if (ar.painted_unreachable > 0)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    Slic3r::format(_u8L("Object %1%: %2% painted anchor point(s) got no anchor, because no support stands under them "
-                                        "within reach (the first at Z %3% mm). Paint a support enforcer under them."),
-                                   this->model_object()->name, ar.painted_unreachable, Slic3r::float_to_string_decimal_point(ar.first_unreachable_z, 2)),
-                    PrintStateBase::SlicingSupportAnchorsUnreachable);
-            if (ar.no_side)
-                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                    Slic3r::format(_u8L("Object %1%: no horizontal support anchors could be made, because no support stands beside "
-                                        "its lowest layers (a flat bottom has support only under it). Vertical anchors still hold it "
-                                        "when the anchor direction is Both."),
-                                   this->model_object()->name),
-                    PrintStateBase::SlicingSupportAnchorsNoSide);
+            BOOST_LOG_TRIVIAL(info) << "Support anchors on " << this->model_object()->name << ": " << ar.tines << " tines at " << ar.sites << " sites, " << ar.dropped << " dropped";
         }
         // Ultra (support groups, plan 2026-09-02 3.7): both this feature and support filament
         // matching (Chameleon) write SupportLayer::interface_by_extruder, so running both would
