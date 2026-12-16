@@ -4570,18 +4570,13 @@ void PresetBundle::apply_plate_keys_to_tool_view()
 
 double PresetBundle::plate_process_nozzle() const
 {
-    // Only where this project's sizes made the mix: a printer preset cut for mixed sizes (U1 0.4+0.6) has processes of its own.
-    const std::vector<double> preset = this->preset_nozzle_diameters();
-    if (preset.empty() || has_mixed_nozzle_diameters(preset) || !supports_nozzle_processes(this->nozzle_tool_config()))
+    // Only where this project's sizes differ from the printer preset's: a printer preset cut for mixed sizes (U1 0.4+0.6) has
+    // processes of its own. Owner bug 2026-12-14: also one size other than the preset's on every nozzle (an H2D 0.4 preset set to
+    // two 0.8 nozzles whose variant did not follow: a project switched in, the sidebar's Diameter, a user or changed printer
+    // preset): the Plate listed the 0.4 processes, so "Use one process" printed both 0.8 nozzles with a 0.4 process.
+    if (!supports_nozzle_processes(this->nozzle_tool_config()))
         return 0.;
-    const std::vector<double> sizes = this->effective_nozzle_diameters();
-    if (!has_mixed_nozzle_diameters(sizes))
-        return 0.;
-    double smallest = 0.;
-    for (double d : sizes)
-        if (d > 0. && (smallest <= 0. || d < smallest))
-            smallest = d;
-    return smallest;
+    return project_plate_nozzle_size(this->preset_nozzle_diameters(), this->effective_nozzle_diameters());
 }
 
 std::vector<NozzleProcessCandidate> PresetBundle::nozzle_process_replacement_candidates(double nozzle) const
