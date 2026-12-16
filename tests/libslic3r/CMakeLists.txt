@@ -33,6 +33,7 @@ add_executable(${_TEST_NAME}_tests
 	test_surface_collision.cpp
 	test_zip_extract.cpp
 	test_zip_open.cpp
+	test_miniz_unaligned.cpp
 	test_custom_models.cpp
 	test_model_browser_rules.cpp
 	test_layerling.cpp
@@ -48,9 +49,14 @@ add_executable(${_TEST_NAME}_tests
 	test_appconfig_auto_slice.cpp
 	test_appconfig_recent_projects.cpp
 	test_upload_name.cpp
+	test_warning_text_dedup.cpp
 	test_device_info_json.cpp
 	test_memory_guard_policy.cpp
 	test_aabbindirect.cpp
+	test_model_volume_caches.cpp
+	test_parallel_for_first_error.cpp
+	test_expolygon_contains.cpp
+	test_kdtree_visit_nearby.cpp
 	test_lightning.cpp
 	test_arachne.cpp
 	test_arachne_walls.cpp
@@ -223,6 +229,7 @@ add_executable(${_TEST_NAME}_tests
 	test_calib_settings.cpp
 	test_calib.cpp
 	test_preset_printer_type.cpp
+	test_printer_preset_of_variant.cpp
 	test_stale_filament_index.cpp
 	test_profile_load_util.cpp
 	test_printer_model_specs.cpp

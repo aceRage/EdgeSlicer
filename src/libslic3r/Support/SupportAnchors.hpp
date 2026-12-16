@@ -116,10 +116,8 @@ struct AnchorPlan
     size_t             dropped { 0 };
     // Object layers of gap between a tip and the part (support_anchor_gap rounded up), at the automatic site.
     size_t             gap_layers { 0 };
-    // Painted patches that got no tine (no support within reach under them, or no downward-facing paint), and the
-    // height of the first.
+    // Painted patches that got no tine (no support within reach under them, or no downward-facing paint).
     size_t             painted_unreachable { 0 };
-    double             first_unreachable_z { 0. };
     // Horizontal tines were asked for the automatic site (direction Horizontal or Both) and none could be made: a flat
     // bottom has no support beside it.
     bool               no_side { false };
@@ -130,14 +128,7 @@ struct AnchorReport
     size_t tines { 0 };
     size_t sites { 0 };
     size_t dropped { 0 };
-    // D7: a tip at gap 0 in the part's own material type, or with no interface filament set.
-    bool   weld { false };
-    // ... of which: printed with a "don't care" interface filament (may become any of the object's filaments).
-    bool   weld_any_filament { false };
-    size_t painted_unreachable { 0 };
-    double first_unreachable_z { 0. };
     size_t horizontal { 0 };
-    bool   no_side { false };
 };
 
 // --- pure helpers, exposed for the unit tests -----------------------------------------------------------------

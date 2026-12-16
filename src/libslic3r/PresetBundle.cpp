@@ -2629,6 +2629,21 @@ bool PresetBundle::parse_flush_volume_list(const std::string &src, std::vector<d
     return !out.empty();
 }
 
+// H2C flush fix PR 2: a matrix the app config kept for the printer (written by export_selections()) may be a Bambu
+// per-nozzle list or a matrix an earlier version scrambled from one. A per-nozzle list becomes one matrix; a damaged
+// one is not applied (the project keeps the matrix it has, resized as before), so a new project never inherits it.
+bool PresetBundle::normalize_stored_flush_matrix(std::vector<double> &values) const
+{
+    const ConfigOptionFloats *nozzle_diameter = this->printers.get_selected_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    const size_t              nozzle_nums     = nozzle_diameter != nullptr ? nozzle_diameter->size() : 1;
+    if (normalize_loaded_flush_matrix(values, nozzle_nums, this->filament_presets.size()) == FlushMatrixLoad::Damaged) {
+        BOOST_LOG_TRIVIAL(warning) << "Stored flush_volumes_matrix of " << this->printers.get_selected_preset_name()
+                                   << " has a non-zero diagonal (scrambled); not applied";
+        return false;
+    }
+    return true;
+}
+
 void PresetBundle::update_selections(AppConfig &config)
 {
     std::string initial_printer_profile_name    = printers.get_selected_preset_name();
@@ -2659,7 +2674,8 @@ void PresetBundle::update_selections(AppConfig &config)
     EnsureFilamentVolumeTypesAligned(project_config, filament_presets.size());
     std::vector<double> flush_values;
     if (config.has_printer_setting(initial_printer_profile_name, "flush_volumes_matrix") &&
-        parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_matrix"), flush_values)) {
+        parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_matrix"), flush_values) &&
+        normalize_stored_flush_matrix(flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = flush_values;
     }
     if (config.has_printer_setting(initial_printer_profile_name, "flush_volumes_vector") &&
@@ -2858,7 +2874,8 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     EnsureFilamentVolumeTypesAligned(project_config, filament_presets.size());
     std::vector<double> flush_values;
     if (config.has_printer_setting(initial_printer_profile_name, "flush_volumes_matrix") &&
-        parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_matrix"), flush_values)) {
+        parse_flush_volume_list(config.get_printer_setting(initial_printer_profile_name, "flush_volumes_matrix"), flush_values) &&
+        normalize_stored_flush_matrix(flush_values)) {
         project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = flush_values;
     }
     if (config.has_printer_setting(initial_printer_profile_name, "flush_volumes_vector") &&
@@ -3408,6 +3425,67 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
             return preset.second;
     }
     return printer_presets.begin()->second;
+}
+
+// OrcaSlicer #17659: the variant a printer preset stands for where a nozzle is picked. A user preset that changed its nozzle
+// diameter keeps the printer_variant of the preset it is based on ("0.4" on a 0.8 copy of the 0.4 preset): it stands
+// for its nozzle. A system preset, a variant naming no diameter and nozzles of several diameters stay as they are.
+std::string PresetBundle::printer_preset_variant(const Preset &preset)
+{
+    const auto *variant_opt = preset.config.option<ConfigOptionString>("printer_variant");
+    const auto *nozzles     = preset.config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (variant_opt == nullptr)
+        return {};
+    const std::string &variant = variant_opt->value;
+    if (preset.is_system || preset.is_default || nozzles == nullptr || nozzles->values.empty() ||
+        std::any_of(nozzles->values.begin(), nozzles->values.end(), [nozzles](double d) { return std::abs(d - nozzles->values.front()) > EPSILON; }))
+        return variant;
+    // The diameter as the sidebar writes it: "0.4", "0.25", "1.0".
+    std::string nozzle = float_to_string_decimal_point(nozzles->values.front(), 2);
+    nozzle.erase(nozzle.find_last_not_of('0') + 1);
+    if (nozzle.back() == '.')
+        nozzle += '0';
+    // "0.4", "0.4 High Flow" and "0.4+0.6" name a 0.4 nozzle.
+    const std::string named = variant.substr(0, variant.find_first_not_of("0123456789."));
+    return named.empty() || named == nozzle ? variant : nozzle;
+}
+
+// OrcaSlicer #17659: the preset a pick of the nozzle switches to: in the sidebar's nozzle combo and by the phone
+// nozzle API. A user preset (one based on another preset) switches to a user preset when the printer has one of the
+// variant, else to a system preset, and a system preset the other way round. The presets a custom printer is made of
+// are its system presets here. The variant of a preset is the one it stands for (printer_preset_variant()).
+Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_variant)
+{
+    const Preset      &selected      = printers.get_selected_preset();
+    const std::string &printer_model = selected.config.opt_string("printer_model");
+    const auto         is_user       = [this](const Preset &preset) { return printers.get_preset_base(preset) != &preset; };
+    std::map<std::string, Preset*> candidates;
+    if (!printer_model.empty() && !printer_variant.empty())
+        for (const bool user : {is_user(selected), !is_user(selected)}) {
+            for (auto &preset : printers.m_presets)
+                if (preset.config.opt_string("printer_model") == printer_model && printer_preset_variant(preset) == printer_variant &&
+                    is_user(preset) == user)
+                    candidates.insert({preset.name, &preset});
+            if (!candidates.empty())
+                break;
+        }
+    // No preset of the variant, as the combo's entry of an edited nozzle diameter no preset has: left to
+    // get_similar_printer_preset() as before this lookup, which can end at the model's first preset by name.
+    if (candidates.empty())
+        return get_similar_printer_preset({}, printer_variant);
+    // Of those, the preset named like the selected one with the variant swapped, then the first by name that is
+    // based on the preset named like the selected preset's base, then the first by name.
+    for (const Preset *from : {&selected, &printers.get_selected_preset_base()}) {
+        // Only a system preset has an alias of its own: a user preset saved in this session has none.
+        std::string name = from->is_system && !from->alias.empty() ? from->alias : from->name;
+        boost::replace_all(name, printer_preset_variant(*from), printer_variant);
+        for (auto &preset : candidates) {
+            const Preset *named = from == &selected ? preset.second : printers.get_preset_base(*preset.second);
+            if (named != nullptr && named->name == name)
+                return preset.second;
+        }
+    }
+    return candidates.begin()->second;
 }
 
 //BBS: check whether this is the only edited filament
@@ -4570,18 +4648,13 @@ void PresetBundle::apply_plate_keys_to_tool_view()
 
 double PresetBundle::plate_process_nozzle() const
 {
-    // Only where this project's sizes made the mix: a printer preset cut for mixed sizes (U1 0.4+0.6) has processes of its own.
-    const std::vector<double> preset = this->preset_nozzle_diameters();
-    if (preset.empty() || has_mixed_nozzle_diameters(preset) || !supports_nozzle_processes(this->nozzle_tool_config()))
+    // Only where this project's sizes differ from the printer preset's: a printer preset cut for mixed sizes (U1 0.4+0.6) has
+    // processes of its own. Owner bug 2026-12-14: also one size other than the preset's on every nozzle (an H2D 0.4 preset set to
+    // two 0.8 nozzles whose variant did not follow: a project switched in, the sidebar's Diameter, a user or changed printer
+    // preset): the Plate listed the 0.4 processes, so "Use one process" printed both 0.8 nozzles with a 0.4 process.
+    if (!supports_nozzle_processes(this->nozzle_tool_config()))
         return 0.;
-    const std::vector<double> sizes = this->effective_nozzle_diameters();
-    if (!has_mixed_nozzle_diameters(sizes))
-        return 0.;
-    double smallest = 0.;
-    for (double d : sizes)
-        if (d > 0. && (smallest <= 0. || d < smallest))
-            smallest = d;
-    return smallest;
+    return project_plate_nozzle_size(this->preset_nozzle_diameters(), this->effective_nozzle_diameters());
 }
 
 std::vector<NozzleProcessCandidate> PresetBundle::nozzle_process_replacement_candidates(double nozzle) const
@@ -5416,6 +5489,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
     m_keep_project_values = false;
     m_project_value_resets.clear();
     m_last_project_load.reset();
+    m_flush_matrix_needs_recalc = false;
     std::unique_ptr<LastProjectLoad> this_load;
     if (is_external) {
         this_load = std::make_unique<LastProjectLoad>();
@@ -5822,6 +5896,21 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         if (!config.has("extruder_rack_nozzle_override"))
             this->project_config.set_key_value("extruder_rack_nozzle_override", new ConfigOptionStrings());
         this->project_config.apply_only(config, s_project_options);
+        // H2C flush fix PR 2: a Bambu per-nozzle flush list becomes the one matrix the GUI edits (before the resize in
+        // update_multi_material_filament_presets() below would read it as one square and scramble it); a damaged one
+        // (non-zero diagonal, as that scramble left in saved projects) is recalculated by the GUI from the colours.
+        if (is_external) {
+            ConfigOptionFloats       *matrix          = this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
+            const ConfigOptionFloats *nozzle_diameter = this->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+            if (matrix != nullptr) {
+                const FlushMatrixLoad res = normalize_loaded_flush_matrix(matrix->values, nozzle_diameter != nullptr ? nozzle_diameter->size() : 1,
+                                                                          num_filaments);
+                m_flush_matrix_needs_recalc = res == FlushMatrixLoad::Damaged;
+                if (res != FlushMatrixLoad::Clean)
+                    BOOST_LOG_TRIVIAL(info) << "Project flush_volumes_matrix "
+                                            << (res == FlushMatrixLoad::Damaged ? "damaged (non-zero diagonal), to be recalculated" : "per nozzle, made one matrix");
+            }
+        }
         m_nozzle_process_printer = this->printers.get_selected_preset_name();
         m_nozzle_override_model  = nozzle_override_model_key(this->printers);
         this->note_filament_routing_layout(); // the project's filament map belongs to its own printer
@@ -6935,6 +7024,15 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
 
     // Now verify if flush_volumes_matrix has proper size (it is used to deduce number of extruders in wipe tower generator):
     std::vector<double> old_matrix = this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+    // H2C flush fix PR 2: a per-nozzle list that reached here some other way is made one matrix first, never read as
+    // one floor(sqrt) square (which put its values on the wrong pairs). Loads normalize before this already.
+    {
+        const ConfigOptionFloats *nozzle_diameter = this->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+        if (flush_matrix_layout(old_matrix.size(), nozzle_diameter != nullptr ? nozzle_diameter->size() : 1).per_nozzle()) {
+            normalize_loaded_flush_matrix(old_matrix, nozzle_diameter->size(), old_num_filaments);
+            this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = old_matrix;
+        }
+    }
     size_t old_number_of_filaments = size_t(sqrt(old_matrix.size())+EPSILON);
     if (num_filaments != old_number_of_filaments) {
         // First verify if purging volumes presets for each extruder matches number of extruders

@@ -3,6 +3,7 @@
 #include "PrintSelectKeys.hpp"
 
 #include <wx/control.h>
+#include <wx/display.h>
 #include <wx/panel.h>
 #include <wx/notebook.h>
 #include <wx/listbook.h>
@@ -1064,6 +1065,23 @@ WXLRESULT MainFrame::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam
         }
         break;
 
+    /* View > Window size > Lock aspect ratio: keep the capture (client) rect's ratio while an edge or
+     * corner is dragged. Maximize, snap and DPI moves do not send WM_SIZING and stay free (design D7).
+     * The adjusted rect then goes on to wx and DefWindowProc as usual. */
+    case WM_SIZING:
+        if (m_aspect_locked && wParam >= WMSZ_LEFT && wParam <= WMSZ_BOTTOMRIGHT) {
+            RECT*        rc     = reinterpret_cast<RECT*>(lParam);
+            const wxSize min_sz = GetMinSize();
+            const wxSize max_sz = GetMaxSize();
+            const SizeWH min_outer { (std::max)(0, min_sz.x), (std::max)(0, min_sz.y) };
+            const SizeWH max_outer { max_sz.x > 0 ? max_sz.x : GetSystemMetrics(SM_CXMAXTRACK),
+                                     max_sz.y > 0 ? max_sz.y : GetSystemMetrics(SM_CYMAXTRACK) };
+            int l = rc->left, t = rc->top, r = rc->right, b = rc->bottom;
+            constrain_sizing_rect(SizingEdge(int(wParam)), l, t, r, b, m_aspect, capture_insets(), min_outer, max_outer);
+            rc->left = l; rc->top = t; rc->right = r; rc->bottom = b;
+        }
+        break;
+
     case WM_GETMINMAXINFO: {
         auto mmi = (MINMAXINFO*) lParam;
         HandleGetMinMaxInfo(mmi);
@@ -1100,6 +1118,184 @@ void MainFrame::on_system_resume()
     BOOST_LOG_TRIVIAL(info) << "[MainFrame] system resume; MQTT sessions will be bounced in "
                             << MqttReconnectPolicy::RESUME_SETTLE_MS << " ms";
     m_resume_reconnect_timer->StartOnce(int(MqttReconnectPolicy::RESUME_SETTLE_MS));
+}
+
+// ---- View > Window size (tests/design_window_aspect_presets.md) ----
+
+Insets MainFrame::capture_insets() const
+{
+#ifdef __WIN32__
+    // Same numbers as WM_NCCALCSIZE above (not maximized): the invisible resize borders on the left,
+    // right and bottom, and 1 px at the top. Read at the time of use, so they follow the DPI.
+    RECT border;
+    SetRectEmpty(&border);
+    AdjustWindowRectEx(&border, GetWindowLongPtr(GetHandle(), GWL_STYLE) & ~WS_CAPTION, FALSE, 0);
+    return { -border.left, 1, border.right, border.bottom };
+#else
+    // macOS and Linux: the frame is what a capture records (design D1).
+    return {};
+#endif
+}
+
+SizeWH MainFrame::capture_size() const
+{
+#ifdef __WIN32__
+    const wxSize sz = GetClientSize();
+#else
+    const wxSize sz = GetSize();
+#endif
+    return { sz.x, sz.y };
+}
+
+static SizeWH window_min_outer(const wxWindow* win)
+{
+    const wxSize min_sz = win->GetMinSize();
+    return { (std::max)(0, min_sz.x), (std::max)(0, min_sz.y) };
+}
+
+bool MainFrame::window_preset_fits(SizeWH capture) const
+{
+    const wxRect wa = wxDisplay(this).GetClientArea();
+    return preset_fits(capture, { wa.width, wa.height }, capture_insets(), window_min_outer(this));
+}
+
+void MainFrame::apply_window_size_preset(AspectRatio ratio, SizeWH fixed)
+{
+    // "Restore previous size" goes back to the state before the first preset (session only, D9).
+    const bool record_prev = !m_has_prev_window;
+    if (record_prev) {
+        m_prev_window_maximized = IsMaximized() || IsFullScreen();
+        m_prev_window_rect      = m_prev_window_maximized ? wxRect() : GetRect();
+    }
+
+    // Leave full screen and un-maximize first, then size once the restore has settled (D7).
+    const bool was_maximized = IsMaximized() || IsFullScreen();
+    if (IsFullScreen())
+        ShowFullScreen(false);
+    if (IsMaximized())
+        Maximize(false);
+
+    auto apply = [this, ratio, fixed, record_prev]() {
+        if (record_prev) {
+            if (m_prev_window_rect.IsEmpty())
+                m_prev_window_rect = GetRect(); // the normal rect of a window that was maximized
+            m_has_prev_window = true;
+        }
+        const wxRect wa = wxDisplay(this).GetClientArea();
+        const SizeWH work { wa.width, wa.height };
+        const Insets insets    = capture_insets();
+        const SizeWH min_outer = window_min_outer(this);
+        SizeWH capture = fixed;
+        if (capture.w <= 0)
+            capture = largest_fit(ratio, work, insets, min_outer);
+        else if (!preset_fits(capture, work, insets, min_outer))
+            capture = {}; // greyed in the menu; never size to something other than the label (D4)
+        if (capture.w <= 0 || capture.h <= 0) {
+            BOOST_LOG_TRIVIAL(info) << "[MainFrame] window size preset " << ratio.w << ":" << ratio.h << " does not fit this display";
+            return;
+        }
+        const SizeWH outer { capture.w + insets.horz(), capture.h + insets.vert() };
+        // Keep the top-left corner on the same monitor, nudged back into the work area (D11).
+        const wxPoint pos = GetPosition();
+        int x = pos.x, y = pos.y;
+        keep_in_work_area(x, y, outer, wa.x, wa.y, work);
+        SetSize(x, y, outer.w, outer.h);
+        // Read back what the window got; if the frame added something unexpected, correct once by the difference.
+        SizeWH got = capture_size();
+        if (got.w != capture.w || got.h != capture.h) {
+            SetSize(x, y, outer.w + capture.w - got.w, outer.h + capture.h - got.h);
+            got = capture_size();
+        }
+
+        m_has_last_preset_ratio = true;
+        m_last_preset_ratio     = reduce_ratio(ratio.w, ratio.h);
+        // A preset of another ratio while locked: the lock follows it, so the next drag keeps the new ratio.
+        if (m_aspect_locked)
+            m_aspect = m_last_preset_ratio;
+        BOOST_LOG_TRIVIAL(info) << "[MainFrame] window size preset: capture " << capture.w << "x" << capture.h
+                                << ", outer " << outer.w << "x" << outer.h << ", got " << got.w << "x" << got.h;
+    };
+    if (was_maximized)
+        CallAfter(apply);
+    else
+        apply();
+}
+
+void MainFrame::restore_previous_window_size()
+{
+    if (!m_has_prev_window)
+        return;
+    const bool   was_maximized = IsMaximized() || IsFullScreen();
+    const wxRect rect          = m_prev_window_rect;
+    const bool   maximize      = m_prev_window_maximized;
+    m_has_prev_window          = false;
+    if (IsFullScreen())
+        ShowFullScreen(false);
+    if (IsMaximized())
+        Maximize(false);
+    auto apply = [this, rect, maximize]() {
+        if (!rect.IsEmpty())
+            SetSize(rect);
+        if (maximize)
+            Maximize(true);
+    };
+    if (was_maximized)
+        CallAfter(apply);
+    else
+        apply();
+}
+
+void MainFrame::set_aspect_lock(bool locked)
+{
+    m_aspect_locked = locked;
+    if (locked)
+        m_aspect = lock_ratio(capture_size(), m_has_last_preset_ratio ? &m_last_preset_ratio : nullptr);
+    BOOST_LOG_TRIVIAL(info) << "[MainFrame] aspect lock " << (locked ? "on " : "off ") << m_aspect.w << ":" << m_aspect.h;
+}
+
+void MainFrame::append_window_size_menu(wxMenu* viewMenu)
+{
+    wxMenu* size_menu = new wxMenu();
+    struct Preset { AspectRatio ratio; SizeWH size; };
+    // Design D2. Sizes are real screen pixels of the recorded rectangle (D3).
+    const Preset groups[2][2] = { { { { 16, 9 }, { 1920, 1080 } }, { { 16, 9 }, { 1280, 720 } } },
+                                  { { { 4, 3 }, { 1440, 1080 } }, { { 4, 3 }, { 1024, 768 } } } };
+    for (int g = 0; g < 2; ++g) {
+        if (g > 0)
+            size_menu->AppendSeparator();
+        for (const Preset& p : groups[g]) {
+            const wxString label = wxString::Format("%d:%d - %d x %d", p.ratio.w, p.ratio.h, p.size.w, p.size.h);
+            append_menu_item(size_menu, wxID_ANY, label,
+                wxString::Format(_L("Resize the window so a window capture records exactly %d x %d pixels"), p.size.w, p.size.h),
+                [this, p](wxCommandEvent&) { apply_window_size_preset(p.ratio, p.size); }, "", this,
+                [this, p]() { return window_preset_fits(p.size); }, this);
+        }
+        const AspectRatio ratio = groups[g][0].ratio;
+        const wxString ratio_text = wxString::Format("%d:%d", ratio.w, ratio.h);
+        append_menu_item(size_menu, wxID_ANY, wxString::Format(_L("%s - largest that fits"), ratio_text),
+            _L("Resize the window to the largest size of this aspect ratio that fits the screen"),
+            [this, ratio](wxCommandEvent&) { apply_window_size_preset(ratio, {}); }, "", this,
+            [this, ratio]() {
+                const wxRect wa = wxDisplay(this).GetClientArea();
+                return largest_fit(ratio, { wa.width, wa.height }, capture_insets(), window_min_outer(this)).w > 0;
+            },
+            this);
+    }
+    size_menu->AppendSeparator();
+#ifdef __WIN32__
+    // The lock is Windows only in v1 (D10): macOS follows with setAspectRatio:, Linux later.
+    append_menu_check_item(size_menu, wxID_ANY, _L("Lock aspect ratio"),
+        _L("Keep the window's aspect ratio while resizing it by an edge or corner"),
+        [this](wxCommandEvent&) { set_aspect_lock(!m_aspect_locked); }, this,
+        []() { return true; }, [this]() { return m_aspect_locked; }, this);
+#endif
+    append_menu_item(size_menu, wxID_ANY, _L("Restore previous size"),
+        _L("Return the window to its size from before the first window size preset"),
+        [this](wxCommandEvent&) { restore_previous_window_size(); }, "", this,
+        [this]() { return m_has_prev_window; }, this);
+
+    append_submenu(viewMenu, size_menu, wxID_ANY, _L("Window size"), _L("Window size presets for screen recording"), "",
+        []() { return true; }, this);
 }
 
 void  MainFrame::show_log_window()
@@ -4114,6 +4310,9 @@ void MainFrame::init_menubar_as_editor()
                        m_plater->is_sidebar_enabled();
             },
             this);
+
+        // Window size presets and the aspect-ratio lock, for screen recording.
+        append_window_size_menu(viewMenu);
 
         viewMenu->AppendSeparator();
         append_menu_check_item(viewMenu, wxID_ANY, _L("Show 3Dconnexion Settings"), _L("Show/Hide 3Dconnexion devices settings dialog"),
