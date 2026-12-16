@@ -233,7 +233,9 @@ public:
     void update_stage_value(wxString stage, int val);
     void update_progress_percent(wxString percent, wxString icon);
     void update_left_time(wxString time);
-    void update_left_time(int mc_left_time);
+    void update_left_time(int mc_left_time, bool is_printing_finished = false);
+    // The estimated end time, or a status such as "Finished", under the progress bar.
+    void update_end_time(const wxString& text);
     void update_layers_num(bool show, wxString num = wxEmptyString);
     void show_priting_use_info(bool show, wxString time = wxEmptyString, wxString weight = wxEmptyString);
     void show_profile_info(bool show, wxString profile = wxEmptyString);
