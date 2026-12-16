@@ -808,7 +808,8 @@ namespace {
 
 // Paints anchor points (a disc of `radius` mm of the surface) around `world`, a point on the first volume's surface in
 // world coordinates, with the surface's outward normal there.
-void paint_anchor_spot(ModelObject &object, const Vec3d &world, const Vec3d &world_normal, float radius = 1.5f)
+void paint_anchor_spot(ModelObject &object, const Vec3d &world, const Vec3d &world_normal, float radius = 1.5f,
+                       EnforcerBlockerType state = EnforcerBlockerType::ANCHOR)
 {
     ModelVolume                *mv  = object.volumes.front();
     const Transform3d           m   = object.instances.front()->get_matrix() * mv->get_matrix();
@@ -847,7 +848,7 @@ void paint_anchor_spot(ModelObject &object, const Vec3d &world, const Vec3d &wor
     sel.select_patch(facet,
                      std::make_unique<TriangleSelector::Sphere>(p.cast<float>(), (p + n * 50.).cast<float>(), radius, linear,
                                                                 TriangleSelector::ClippingPlane()),
-                     EnforcerBlockerType::ANCHOR, linear, true, 0.f);
+                     state, linear, true, 0.f);
     mv->supported_facets.set(sel);
 }
 
@@ -1378,22 +1379,39 @@ TEST_CASE("Anchor paint enforces support: Support anchors Off leaves the paint i
     CHECK(support_extrusions(p.po()) == 0);
 }
 
-TEST_CASE("Anchor paint enforces support: a support blocker over the paint wins", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
+TEST_CASE("Anchor paint enforces support: it wins over a support blocker, as enforcer paint does", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
 {
+    // Owner 2026-12-16: anchor paint behaves exactly like enforcer paint, which the generators add after they have removed
+    // the blockers, so it wins over them.
     const std::string combo      = GENERATE(as<std::string>{}, "normal(manual):", "tree(manual):organic", "tree(manual):tree_hybrid");
     const std::string style      = combo.substr(0, combo.find(':'));
     const std::string tree_style = combo.substr(combo.find(':') + 1);
     CAPTURE(style, tree_style);
-    AnchorPrint p;
-    ModelObject *o = add_post_cube(p);
-    paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
     // A blocker box round the painted spot, through the cube's bottom: world x 98..112, y 93..107, z 3..7.
-    TriangleMesh box = make_cube(14., 14., 4.);
-    box.translate(13.f, 8.f, 3.f);
-    o->add_volume(std::move(box), ModelVolumeType::SUPPORT_BLOCKER);
-    process(p, manual_painted_config(style, tree_style));
-    CHECK(support_layers_near(p.po(), centred(105., 100.), 4.5) == 0);
-    CHECK(anchors::plan_support_anchors(p.po()).painted_unreachable == 1);
+    auto add_blocker = [](ModelObject &o) {
+        TriangleMesh box = make_cube(14., 14., 4.);
+        box.translate(13.f, 8.f, 3.f);
+        o.add_volume(std::move(box), ModelVolumeType::SUPPORT_BLOCKER);
+    };
+    AnchorPrint anchor_p, enforcer_p;
+    ModelObject *a = add_post_cube(anchor_p);
+    paint_anchor_spot(*a, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
+    add_blocker(*a);
+    ModelObject *e = add_post_cube(enforcer_p);
+    paint_anchor_spot(*e, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.), 1.5f, EnforcerBlockerType::ENFORCER);
+    add_blocker(*e);
+    process(anchor_p, manual_painted_config(style, tree_style));
+    process(enforcer_p, manual_painted_config(style, tree_style));
+    const size_t under_anchor   = support_layers_near(anchor_p.po(), centred(105., 100.), 4.5);
+    const size_t under_enforcer = support_layers_near(enforcer_p.po(), centred(105., 100.), 4.5);
+    // Support stands under the spot despite the blocker, as under the same spot painted as an enforcer.
+    CHECK(under_enforcer >= 15);
+    CHECK(under_anchor >= 15);
+    CHECK(under_anchor == under_enforcer);
+    // And the anchor is made there.
+    const anchors::AnchorPlan plan = anchors::plan_support_anchors(anchor_p.po());
+    CHECK(plan.painted_unreachable == 0);
+    CHECK(! plan.tines.empty());
 }
 
 TEST_CASE("Anchor paint enforces support: no anchor paint, nothing added", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
@@ -1403,8 +1421,8 @@ TEST_CASE("Anchor paint enforces support: no anchor paint, nothing added", "[Sup
         add_post_cube(p);
         process(p, manual_painted_config("normal(manual)", std::string(), "auto"));
         CHECK(support_extrusions(p.po()) == 0);
-        std::vector<Polygons> enforcers, blockers;
-        p.po().append_anchor_paint_enforcers(enforcers, blockers);
+        std::vector<Polygons> enforcers;
+        p.po().append_anchor_paint_enforcers(enforcers);
         CHECK(enforcers.empty());
     }
     SECTION("with paint the projection holds the painted spot") {
@@ -1412,8 +1430,8 @@ TEST_CASE("Anchor paint enforces support: no anchor paint, nothing added", "[Sup
         ModelObject *o = add_cube(p, 30., 5.);
         paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
         process(p, painted_config());
-        std::vector<Polygons> enforcers, blockers;
-        p.po().append_anchor_paint_enforcers(enforcers, blockers);
+        std::vector<Polygons> enforcers;
+        p.po().append_anchor_paint_enforcers(enforcers);
         REQUIRE(! enforcers.empty());
         bool holds = false;
         for (const Polygons &layer : enforcers)

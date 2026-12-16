@@ -2642,13 +2642,13 @@ void PrintObject::slice_support_annotations(std::vector<Polygons> &enforcers, st
     // The overhangs the fin walls hold get no support (no-op with the walls off).
     this->append_fin_wall_blockers(blockers);
     // Painted anchor points enforce support too (as in the generators).
-    this->append_anchor_paint_enforcers(enforcers, blockers);
+    this->append_anchor_paint_enforcers(enforcers);
     for (Polygons &blocker : blockers)
         if (! blocker.empty())
             blocker = expand(union_(blocker), float(1000. * SCALED_EPSILON));
 }
 
-void PrintObject::append_anchor_paint_enforcers(std::vector<Polygons> &enforcers, const std::vector<Polygons> &blockers) const
+void PrintObject::append_anchor_paint_enforcers(std::vector<Polygons> &enforcers) const
 {
     // Off: the anchor paint does nothing at all, as before.
     if (m_config.support_anchors.value == samOff)
@@ -2657,19 +2657,14 @@ void PrintObject::append_anchor_paint_enforcers(std::vector<Polygons> &enforcers
     this->project_and_append_custom_facets(false, EnforcerBlockerType::ANCHOR, painted);
     if (painted.empty())
         return;
+    // Exactly like enforcer paint (owner 2026-12-16): no blocker is taken out here. The generators add the enforcer
+    // areas after they have removed the blockers from the overhangs, so anchor paint wins over support blockers,
+    // blocker paint and the fin walls' held areas, as enforcer paint does.
     if (enforcers.size() < painted.size())
         enforcers.resize(painted.size());
-    for (size_t i = 0; i < painted.size(); ++ i) {
-        if (painted[i].empty())
-            continue;
-        // Unlike a painted enforcer (which the generators add after the blockers, so it wins), a support blocker or the
-        // fin walls' held areas win over anchor paint: blocked anchor points get neither support nor an anchor.
-        // Expanded by the generators' own epsilon, so no sliver of the anchor patch survives along a blocker's edge.
-        if (i < blockers.size() && ! blockers[i].empty())
-            polygons_append(enforcers[i], diff(painted[i], expand(union_(blockers[i]), float(1000. * SCALED_EPSILON))));
-        else
+    for (size_t i = 0; i < painted.size(); ++ i)
+        if (! painted[i].empty())
             polygons_append(enforcers[i], std::move(painted[i]));
-    }
 }
 
 // Ultra (over-support surfaces, Stage 5): over_support_surfaces moved to PrintRegionConfig so a

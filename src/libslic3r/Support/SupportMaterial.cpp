@@ -1448,8 +1448,8 @@ struct SupportAnnotations
         object.project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers_layers);
         // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
         object.append_fin_wall_blockers(blockers_layers);
-        // Painted anchor points enforce support too, less the blockers. No-op with Support anchors Off.
-        object.append_anchor_paint_enforcers(enforcers_layers, blockers_layers);
+        // Painted anchor points enforce support too, like enforcer paint (added after the blockers, so they win). No-op with Support anchors Off.
+        object.append_anchor_paint_enforcers(enforcers_layers);
 
         // Expand the blocker a bit. Custom blockers produce strips
         // spanning just the projection between the two slices.
