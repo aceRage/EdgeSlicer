@@ -1053,6 +1053,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             // These options only affect G-code export or they are just notes without influence on the generated G-code,
             // so there is nothing to invalidate.
             steps.emplace_back(psGCodeExport);
+            // Edge (U1 tower pre-cool): with enable_pre_heating the Type 2 tower reads whether ooze prevention has a
+            // standby target (WipeTower2::tower_precool_target()). Gating on the old config is safe: the switch
+            // invalidates psWipeTower itself when it is part of the same diff.
+            if (opt_key == "standby_temperature_delta" && m_config.enable_pre_heating.value)
+                steps.emplace_back(psWipeTower);
         } else if (steps_ignore.find(opt_key) != steps_ignore.end()) {
             // These steps have no influence on the G-code whatsoever. Just ignore them.
         } else if (
@@ -1106,6 +1111,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             // nothing), so they are planned again when it moves.
             if ((opt_key == "wipe_tower_x" || opt_key == "wipe_tower_y" || opt_key == "wipe_tower_rotation_angle")
                 && (WipeTower2::wait_for_temp_enabled(m_config) || m_tool_ordering.shared_pass().watches_positions))
+                steps.emplace_back(psWipeTower);
+            // Edge (U1 tower pre-cool): the Type 2 tower pre-cools only with ooze prevention on
+            // (WipeTower2::tower_precool_target()); same old-config gating as above.
+            else if (opt_key == "ooze_prevention" && m_config.enable_pre_heating.value)
                 steps.emplace_back(psWipeTower);
             // S3 review (c): a skirt over more than one layer or a draft shield refuses the groups (decision 14).
             else if ((opt_key == "skirt_loops" || opt_key == "skirt_height" || opt_key == "draft_shield")
@@ -4065,6 +4074,24 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (shared_tool)
             warn(L("Two filaments are set to print on the same nozzle. The G-code names each filament's own tool, so map "
                    "the filaments to that nozzle when you send the print."), "filament_nozzle_assignment");
+    }
+
+    // Edge (U1 tower pre-cool, D6): the switch and a precooling target are set on a tool changer, but the tower pre-cool
+    // cannot act (WipeTower2::tower_precool_target(): it needs ooze prevention, and the prime tower to cool on).
+    if (m_config.enable_pre_heating.value && extruders.size() > 1 && tower_precool_printer(m_config, this->is_BBL_printer()) &&
+        std::any_of(extruders.begin(), extruders.end(), [this](unsigned int e) {
+            return !m_config.filament_pre_cooling_temperature.values.empty() && m_config.filament_pre_cooling_temperature.get_at(e) > 0;
+        })) {
+        std::vector<std::string> missing;
+        if (!m_config.ooze_prevention.value)
+            missing.emplace_back(_u8L("Ooze prevention (Process > Multimaterial)"));
+        if (!this->has_wipe_tower())
+            missing.emplace_back(_u8L("the prime tower"));
+        if (!missing.empty())
+            warn(Slic3r::format(_u8L("Enable pre-heating and a filament precooling target are set, but the outgoing tool is not "
+                                     "pre-cooled on the prime tower without %1%."),
+                                missing.size() == 1 ? missing.front() : missing.front() + _u8L(" and ") + missing.back()),
+                 m_config.ooze_prevention.value ? "enable_prime_tower" : "ooze_prevention");
     }
 
     if (this->has_wipe_tower() && ! m_objects.empty()) {

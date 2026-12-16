@@ -264,6 +264,10 @@ public:
         // through the gap to here before it goes on to start_pos.
         bool  has_gap_entry = false;
         Vec2f gap_entry     = Vec2f::Zero();
+
+        // Edge (U1 tower pre-cool, D5): the outgoing tool has no ram but travels on the tower while it pre-cools
+        // (filament_ramming_travel_time), so the head goes to the tower before the change, as for a ram (WipeTower2).
+        bool  precool_visit = false;
 	};
 
     struct box_coordinates
