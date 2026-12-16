@@ -34,6 +34,7 @@
 
 // BBS
 #include "BBLTopbar.hpp"
+#include "WindowAspect.hpp"
 #include "PrinterWebView.hpp"
 #include "StreamPanel.hpp"
 #include "PrintersPanel.hpp"
@@ -232,6 +233,25 @@ protected:
 #ifdef __WIN32__
     WXLRESULT MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam) override;
 #endif
+
+    // View > Window size (presets for screen recording; tests/design_window_aspect_presets.md).
+    // The lock and "Restore previous size" are session only (not saved).
+    bool        m_aspect_locked { false };
+    AspectRatio m_aspect { 16, 9 };
+    bool        m_has_last_preset_ratio { false };
+    AspectRatio m_last_preset_ratio { 16, 9 };
+    bool        m_has_prev_window { false };
+    wxRect      m_prev_window_rect;
+    bool        m_prev_window_maximized { false };
+    void        append_window_size_menu(wxMenu* viewMenu);
+    // fixed = {0,0}: the largest size of `ratio` that fits the window's display.
+    void        apply_window_size_preset(AspectRatio ratio, SizeWH fixed);
+    void        set_aspect_lock(bool locked);
+    void        restore_previous_window_size();
+    bool        window_preset_fits(SizeWH capture) const;
+    // Outer window rect minus the rect a window capture records (Windows: client area).
+    Insets      capture_insets() const;
+    SizeWH      capture_size() const;
 
     // The PC woke from sleep (WM_POWERBROADCAST resume on Windows): after a
     // short settle, ask every live MQTT client to re-establish its session,
