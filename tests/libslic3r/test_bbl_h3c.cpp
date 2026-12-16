@@ -12,7 +12,9 @@
 
 #include <boost/filesystem.hpp>
 
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace Slic3r;
 
@@ -491,4 +493,102 @@ TEST_CASE("H3C: a change into a hotend that already holds the filament flushes n
     CHECK(bad_preheat == 0);
     CHECK(inside_span == 0);
     CHECK(inline_m632 == 0);
+}
+
+// Bambu Studio 20261118 H3C change_filament template (catch-up PR 4, A-H3C-2 / C6): M620.10 R and both M983.3 R read
+// new_extruder_retracted_length, the retraction the incoming filament's rack hotend was left with. Bambu Studio keys
+// that state by hotend on handle_hotend_as_extruder machines (Extruder::retracted_slot_id); keyed by filament_map
+// (all 1 on the H3C) every change would read what the outgoing filament retracted, also into an empty hotend.
+TEST_CASE("H3C: M620.10 R / M983.3 R are the incoming hotend's parked retraction", "[BblH3C][HotendAsExtruder]")
+{
+    PresetBundle &b = h3c_bundle();
+    REQUIRE(b.printers.select_preset_by_name("Bambu Lab H3C 0.4 nozzle", true));
+    REQUIRE(b.prints.select_preset_by_name("0.20mm Standard @BBL H3C", true));
+    b.set_num_filaments(2, std::vector<std::string>{ "#E01919", "#1919E0" });
+    b.filament_presets = { "Bambu PLA Basic @BBL H3C", "Bambu PLA Basic @BBL H3C" };
+    DynamicPrintConfig cfg = b.full_config_secure();
+    REQUIRE(cfg.opt_bool("handle_hotend_as_extruder"));
+    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
+    // As the case above: a big flush between the two filaments puts them on two hotends (no flush on any change).
+    cfg.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({ 0., 300., 300., 0. }));
+
+    Print print;
+    Model model;
+    for (int i = 0; i < 2; ++i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube" + std::to_string(i);
+        TriangleMesh cube = Test::mesh(Test::TestMesh::cube_20x20x20);
+        cube.scale(Vec3f(0.5f, 0.5f, 0.25f));
+        object->add_volume(std::move(cube));
+        object->add_instance();
+        object->center_around_origin();
+        object->instances.front()->set_offset(Vec3d(150. + 30. * i, 160., 0.));
+        object->ensure_on_bed();
+        object->volumes.front()->config.set("extruder", i + 1);
+    }
+    print.is_BBL_printer() = true;
+    print.apply(model, cfg);
+    print.validate();
+    print.set_status_silent();
+    const std::string gcode = Test::gcode(print);
+
+    auto r_of = [](const std::string &line) {
+        const size_t r = line.rfind(" R");
+        return r == std::string::npos ? -1. : std::atof(line.c_str() + r + 2);
+    };
+    struct Change
+    {
+        int                 next = -1;
+        std::vector<double> r620, r983;
+    };
+    std::vector<Change> changes;
+    bool                in_span = false, printed_before_first_change = false;
+    const size_t        start_end = gcode.find("\n; MACHINE_START_GCODE_END");
+    REQUIRE(start_end != std::string::npos);
+    for (size_t start = start_end + 1; start < gcode.size();) {
+        const size_t      end  = gcode.find('\n', start);
+        const std::string line = gcode.substr(start, (end == std::string::npos ? gcode.size() : end) - start);
+        start                  = end == std::string::npos ? gcode.size() : end + 1;
+        if (line == "; FilamentChangeGCodeStart") {
+            in_span = true;
+            changes.emplace_back();
+        } else if (line == "; FilamentChangeGCodeEnd")
+            in_span = false;
+        else if (!in_span) {
+            if (changes.empty() && line.rfind("; FEATURE:", 0) == 0)
+                printed_before_first_change = true;
+        } else if (line.rfind("M620 S", 0) == 0 && line.size() > 7 && line.back() == 'A')
+            changes.back().next = std::atoi(line.c_str() + 6);
+        else if (line.rfind("M620.10 R", 0) == 0)
+            changes.back().r620.push_back(r_of(line));
+        else if (line.rfind("M983.3 ", 0) == 0 && line.find(" R") != std::string::npos)
+            changes.back().r983.push_back(r_of(line));
+    }
+    REQUIRE(changes.size() > 5); // both cubes on every layer
+
+    // The hotends (= filaments here) switched away from so far. Before the first change span either nothing was
+    // printed (the span loads the first filament) or the other filament was.
+    std::vector<bool> left(2, false);
+    int               prev  = printed_before_first_change ? 1 - changes.front().next : -1;
+    size_t            zeros = 0;
+    for (size_t i = 0; i < changes.size(); ++i) {
+        const Change &c = changes[i];
+        INFO("change " << i << " into filament " << c.next << ", previous " << prev);
+        REQUIRE((c.next == 0 || c.next == 1));
+        REQUIRE(c.r620.size() == 1);
+        REQUIRE(c.r983.size() == 2); // the normal and the power-loss-resume branch
+        CHECK(c.r983[0] == Approx(c.r620[0]));
+        CHECK(c.r983[1] == Approx(c.r620[0]));
+        if (prev >= 0)
+            left[size_t(prev)] = true;
+        if (left[size_t(c.next)])
+            CHECK(c.r620[0] > 0.); // parked, retracted by the tool change retraction
+        else {
+            CHECK(c.r620[0] == Approx(0.)); // an empty hotend, never switched away from
+            ++zeros;
+        }
+        prev = c.next;
+    }
+    CHECK(zeros >= 1);
+    CHECK(zeros <= 2);
 }
