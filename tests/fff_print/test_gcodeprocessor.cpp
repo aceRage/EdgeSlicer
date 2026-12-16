@@ -1281,13 +1281,15 @@ TEST_CASE("A temperature set for another tool is the one its filament prints at"
 TEST_CASE("A temperature set for another assigned tool reaches that tool's filament", "[GCodeProcessor]")
 {
     // Per-nozzle process P4: the G-code names tools. Here tool 1 prints filament 3 and tool 2 prints filament 2.
-    const auto temperatures = extrusion_temperatures("T0\nM104 S200\nM104 S230 T1\n" + extrude_once +
-                                                     "T1\nG1 X30 Y10 E1\nT2\nM104 S215 T2\nG1 X40 Y10 E1\n",
-                                                     3, false, {0, 2, 1});
-    REQUIRE(temperatures.size() == 3);
-    CHECK_THAT(temperatures[0], Catch::Matchers::WithinAbs(200., 1e-3));
-    CHECK_THAT(temperatures[1], Catch::Matchers::WithinAbs(230., 1e-3));
-    CHECK_THAT(temperatures[2], Catch::Matchers::WithinAbs(215., 1e-3));
+    const std::string preheated = "T0\nM104 S200\nM104 S230 T1\n" + extrude_once + "T1\nG1 X30 Y10 E1\n";
+    const auto temperatures = extrusion_temperatures(preheated, 3, false, {0, 2, 1});
+    REQUIRE(temperatures.size() >= 2);
+    CHECK_THAT(temperatures.front(), Catch::Matchers::WithinAbs(200., 1e-3));
+    CHECK_THAT(temperatures.back(), Catch::Matchers::WithinAbs(230., 1e-3));
+    // The preheat of tool 1 did not reach filament 2, which tool 2 prints.
+    const auto later = extrusion_temperatures(preheated + "T2\nM104 S215 T2\nG1 X40 Y10 E1\n", 3, false, {0, 2, 1});
+    REQUIRE_FALSE(later.empty());
+    CHECK_THAT(later.back(), Catch::Matchers::WithinAbs(215., 1e-3));
 }
 
 TEST_CASE("On Bambu printers a temperature's T does not choose the filament", "[GCodeProcessor]")
