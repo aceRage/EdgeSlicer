@@ -3602,6 +3602,17 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
+    // Ooze prevention does not act with single extruder multi-material or on a Bambu Lab printer (Bambu's own idle-nozzle
+    // pre-cooling covers it); the G-code generator ignores it there. Refuse it here so an old project or preset that has
+    // it on does not slice as if it did something: on a Bambu Lab printer always (H2D, H2D Pro, H2C and X2D keep SEMM 0),
+    // and with single extruder multi-material only with the prime tower, as before. Several shipped non-Bambu processes
+    // turn it on for SEMM single-nozzle printers (Lulzbot Taz Pro S, FELIX), which must keep slicing without a tower.
+    if (m_config.ooze_prevention &&
+        (this->is_BBL_printer() || (m_config.single_extruder_multi_material && this->has_wipe_tower())))
+        return { L("Ooze prevention is not supported on this printer (single-extruder multi-material or Bambu Lab). "
+                   "Turn off Process > Multimaterial > Ooze prevention > Enable."),
+                 nullptr, "ooze_prevention" };
+
     // EdgeSlicer print modes: Single prints with the filament of its tool's slot, which the project must have.
     if (m_print_mode.mode == pmSingle && size_t(m_print_mode.filament) >= m_config.filament_diameter.size())
         return { Slic3r::format(_u8L("Single mode prints with tool %1%, but the project has no filament for that slot. "
@@ -4127,9 +4138,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
         if (! m_config.use_relative_e_distances)
             return { L("The Wipe Tower is currently only supported with the relative extruder addressing (use_relative_e_distances=1).") };
-
-        if (m_config.ooze_prevention && m_config.single_extruder_multi_material)
-            return {L("Ooze prevention is only supported with the wipe tower when 'single_extruder_multi_material' is off.")};
             
 #if 0
         if (m_config.gcode_flavor != gcfRepRapSprinter && m_config.gcode_flavor != gcfRepRapFirmware &&
