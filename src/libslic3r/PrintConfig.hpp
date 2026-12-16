@@ -1682,6 +1682,26 @@ std::vector<std::vector<float>> flush_matrix_for_changes(const std::vector<doubl
 double flush_volume_for_change(const std::vector<double> &values, size_t nozzle_nums, const std::vector<int> &filament_map,
                               size_t from, size_t to, size_t filaments = 0);
 
+// What the GUI does with a flush_volumes_matrix it loads (from a project or the per-printer app config), for a
+// project of `filaments` filaments on a printer of `nozzle_nums` nozzles. The GUI edits one filaments x filaments
+// matrix, so:
+// - Bambu Studio's per-nozzle list (nozzle_nums blocks of filaments x filaments, a length that is not a perfect
+//   square) becomes one matrix with the larger value of the blocks per pair, diagonal 0 (H2C design D3). It used to
+//   be read as one floor(sqrt(size)) square, which scrambled it (values on the wrong pairs, non-zero diagonal).
+// - A filaments x filaments matrix with a non-zero diagonal is damaged: no writer of this app, Orca or Bambu Studio
+//   puts anything but 0 there (the dialog's diagonal is read-only, Re-calculate and every resize write 0), and the
+//   scramble above always did. Its values are left as they are and the caller recalculates them (design D4).
+// Any other length is left alone for the resize in update_multi_material_filament_presets(), as before.
+enum class FlushMatrixLoad
+{
+    Clean,     // left as it was
+    Collapsed, // a clean per-nozzle list made one matrix
+    Damaged,   // to be recalculated from the colours: a non-zero diagonal (in the matrix or in a per-nozzle block)
+};
+FlushMatrixLoad normalize_loaded_flush_matrix(std::vector<double> &values, size_t nozzle_nums, size_t filaments);
+// A diagonal entry above this (mm3) counts as non-zero; below it is float noise (Bambu files carry denormals).
+constexpr double FLUSH_MATRIX_DIAGONAL_EPSILON = 0.5;
+
 // Ultra (dual-nozzle): slice one nozzle's sub-matrix out of a packed multi-nozzle flush matrix.
 // extruder_id == size_t(-1) (or nozzle_nums == 1) returns the whole (single-nozzle) matrix unchanged.
 // With filament_nums given, a list of exactly filament_nums x filament_nums values is the one matrix every

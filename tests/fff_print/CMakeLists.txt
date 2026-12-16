@@ -79,6 +79,7 @@ add_executable(${_TEST_NAME}_tests
 	test_precise_z_height.cpp
 	test_printobject.cpp
 	test_spiral_vase_bottom.cpp
+	test_spiral_vase.cpp
 	test_second_internal_bridge.cpp
 	test_skirt_brim.cpp
 	test_brim_filament.cpp
@@ -115,6 +116,7 @@ add_executable(${_TEST_NAME}_tests
 	test_post_process_after_slicing.cpp
 	test_tree_support.cpp
 	test_organic_foot_gap.cpp
+	test_ooze_prevention_bambu.cpp
 	test_support_overlap_check.cpp
 	test_support_interface.cpp
 	test_support_patterns.cpp

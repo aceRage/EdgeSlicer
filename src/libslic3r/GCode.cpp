@@ -622,8 +622,8 @@ std::optional<int> OozePrevention::standby_temperature(GCode& gcodegen, double p
     // ooze_prevention enabled), plus the shared-heater case below when
     // physical_extruder_map maps several filaments onto one heater. SEMM/AMS/MMU
     // never reach here: init_ooze_prevention() only sets m_ooze_prevention.enable
-    // when single_extruder_multi_material is off, so (like upstream bcbb8746)
-    // there is no separate SEMM check below.
+    // when single_extruder_multi_material is off and the printer is not a Bambu Lab
+    // one, so (like upstream bcbb8746) there is no separate SEMM check below.
     //  - Bambu (H2/H2C/H2D) printers are excluded outright: they map filaments to
     //    physical nozzles through a separate grouping/virtual-filament layer
     //    (MultiNozzleUtils::LayeredNozzleGroupResult, MixedFilamentManager) where
@@ -4123,7 +4123,9 @@ static void init_gcode_processor(const PrintConfig& config, GCodeProcessor& proc
 
 static void init_ooze_prevention(const Print& print, OozePrevention& ooze_prevention)
 {
-    ooze_prevention.enable = print.config().ooze_prevention.value && !print.config().single_extruder_multi_material;
+    // Off with single extruder multi-material and on every Bambu Lab printer (H2D, H2D Pro, H2C and X2D keep SEMM 0):
+    // those use their own idle-nozzle pre-cooling. Print::validate() refuses the setting there too.
+    ooze_prevention.enable = print.config().ooze_prevention.value && !print.ooze_prevention_unsupported();
 }
 
 // Count tool/filament changes across the print from the tool ordering. Used as a fallback when no
@@ -7329,7 +7331,8 @@ void GCode::_print_first_layer_extruder_temperatures(
                     target_temp = temp;
                     continue;
                 }
-                if (print.config().ooze_prevention.value) {
+                // Same rule as init_ooze_prevention() (m_ooze_prevention is not set up yet when the start G-code runs).
+                if (print.config().ooze_prevention.value && !print.ooze_prevention_unsupported()) {
                     if (print.config().idle_temperature.get_at(tool_id) == 0)
                         temp += print.config().standby_temperature_delta.value;
                     else
