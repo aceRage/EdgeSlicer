@@ -49,6 +49,7 @@ add_executable(${_TEST_NAME}_tests
 	test_appconfig_auto_slice.cpp
 	test_appconfig_recent_projects.cpp
 	test_upload_name.cpp
+	test_warning_text_dedup.cpp
 	test_device_info_json.cpp
 	test_memory_guard_policy.cpp
 	test_aabbindirect.cpp
@@ -189,6 +190,7 @@ add_executable(${_TEST_NAME}_tests
 	test_cli_amf_inch.cpp
 	test_cli_output.cpp
 	test_preset_compat_and_cli.cpp
+	test_preset_bundle_full_config.cpp
 	test_mixed_nozzle.cpp
 	test_nozzle_process.cpp
 	test_tool_slots.cpp
@@ -228,6 +230,7 @@ add_executable(${_TEST_NAME}_tests
 	test_calib_settings.cpp
 	test_calib.cpp
 	test_preset_printer_type.cpp
+	test_printer_preset_of_variant.cpp
 	test_stale_filament_index.cpp
 	test_profile_load_util.cpp
 	test_printer_model_specs.cpp

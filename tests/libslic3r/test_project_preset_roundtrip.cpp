@@ -1289,3 +1289,58 @@ TEST_CASE("Keep project values still works after the app switched to the preferr
     CHECK(loader->printers.get_selected_preset_name() == X1C);
     CHECK(loader->prints.get_edited_preset().config.opt_int("top_shell_layers") == 9);
 }
+
+// H2C flush fix PR 2: a project's flush_volumes_matrix as the GUI loader leaves it (PresetBundle::load_config_model,
+// before update_multi_material_filament_presets() resizes it). Bambu Studio writes one 3 x 3 block per nozzle on a
+// two-extruder printer; earlier versions read that as one 4 x 4 square and saved the scramble.
+TEST_CASE("A project's flush matrix loads per its layout and a scrambled one is flagged", "[Preset][Bundle][FlushMatrixLoad]")
+{
+    DynamicPrintConfig project;
+    {
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, H2D, "0.20mm Standard @BBL H2D", "Bambu PLA Basic @BBL H2D");
+        bundle->set_num_filaments(3, std::vector<std::string>{ "#E01919", "#1943E0", "#FFFFFF" });
+        bundle->filament_presets = { "Bambu PLA Basic @BBL H2D", "Bambu PLA Basic @BBL H2D", "Bambu PLA Basic @BBL H2D" };
+        bundle->update_compatible(PresetSelectCompatibleType::Never);
+        project = bundle->full_config_secure();
+    }
+    REQUIRE(project.option<ConfigOptionStrings>("filament_colour")->values.size() == 3);
+    REQUIRE(project.option<ConfigOptionFloats>("nozzle_diameter")->values.size() == 2);
+
+    auto open_with_matrix = [&project](const std::vector<double> &matrix) {
+        DynamicPrintConfig file = project;
+        file.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = matrix;
+        auto bundle = bbl_bundle();
+        select_machine(*bundle, H2D, "0.20mm Standard @BBL H2D", "Bambu PLA Basic @BBL H2D");
+        bundle->load_config_model("flush.3mf", std::move(file));
+        return bundle;
+    };
+    auto matrix_of = [](const PresetBundle &bundle) { return bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values; };
+
+    SECTION("Bambu's 2 x 3 x 3 list becomes one 3 x 3 with the larger value per pair")
+    {
+        // block 0 [from][to], then block 1
+        const std::vector<double> list = { 0, 500, 120, 130, 0, 610, 140, 150, 0,
+                                           0, 110, 520, 530, 0, 160, 540, 550, 0 };
+        auto bundle = open_with_matrix(list);
+        CHECK_FALSE(bundle->flush_matrix_needs_recalc());
+        CHECK(matrix_of(*bundle) == std::vector<double>{ 0, 500, 520, 530, 0, 610, 540, 550, 0 });
+    }
+    SECTION("a clean 3 x 3 is untouched")
+    {
+        const std::vector<double> clean = { 0, 210, 220, 230, 0, 240, 250, 260, 0 };
+        auto bundle = open_with_matrix(clean);
+        CHECK_FALSE(bundle->flush_matrix_needs_recalc());
+        CHECK(matrix_of(*bundle) == clean);
+    }
+    SECTION("the scramble of that list (read as one 4 x 4) is flagged for the recalculation, values as they were")
+    {
+        const std::vector<double> scrambled = { 0, 500, 120, 0, 0, 610, 0, 110, 520 }; // non-zero diagonal 0 / 0 / 520
+        auto bundle = open_with_matrix(scrambled);
+        CHECK(bundle->flush_matrix_needs_recalc());
+        CHECK(matrix_of(*bundle) == scrambled);
+        // The flag belongs to that load only.
+        bundle->load_config_model("flush2.3mf", DynamicPrintConfig(project));
+        CHECK_FALSE(bundle->flush_matrix_needs_recalc());
+    }
+}
