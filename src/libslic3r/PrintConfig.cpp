@@ -5922,8 +5922,9 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloats({ 0 }));
 
     // Edge (tower cool phase 3, D2): also sizes the outgoing tool's dwell on the Type 2 prime tower of other tool changers
-    // (WipeTower2), with tower_precool_max_time. Shown in Printer > Multimaterial > Advanced there (index 0, one value
-    // read for every tool); Bambu Lab printers keep one value per extruder variant and do not show it.
+    // (WipeTower2), with tower_precool_max_time. Shown in Printer > Multimaterial > Advanced there (index 0, read for
+    // every tool when the list has one value; a profile listing one per tool or variant, such as the Sovol M1D, keeps
+    // the others); Bambu Lab printers keep one value per extruder variant and do not show it.
     def = this->add("hotend_cooling_rate", coFloats);
     def->label = L("Hotend cooling rate");
     def->tooltip = L("How fast an idle hotend cools, in degrees per second.\n"
