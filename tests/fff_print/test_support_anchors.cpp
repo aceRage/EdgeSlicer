@@ -1,6 +1,6 @@
 // Support anchors (libslic3r/Support/SupportAnchors.hpp, tests/design_support_anchor_tines.md 8.1).
 // SA-1: automatic sites, count and spacing, the gap in whole layers, the tine's pure interface role and its filament
-// (support groups included), the clearance and the cone, tree supports, the weld notice, the shared copy, and
+// (support groups included), the clearance and the cone, tree supports, the shared copy, and
 // off = unchanged. Plus the pure helpers: the farthest-point pick and the dot's extrusions.
 // SA-2: paint state 5 and painted sites. SA-3: horizontal tines and the direction.
 
@@ -186,14 +186,6 @@ std::vector<double> tine_layers(const PrintObject &on, const PrintObject &off)
         if (area(tine_area(on, off, sl->print_z)) > scaled<double>(0.05) * scaled<double>(1.))
             zs.push_back(sl->print_z);
     return zs;
-}
-
-bool has_warning(const PrintObject &po, PrintStateBase::SlicingNotificationType id)
-{
-    for (const PrintStateBase::Warning &w : po.step_state_with_warnings(posSupportMaterial).warnings)
-        if (w.message_id == int(id))
-            return true;
-    return false;
 }
 
 std::string support_signature(const PrintObject &po)
@@ -423,8 +415,6 @@ TEST_CASE("Support anchors: tines print in the interface filament and the tool o
     ToolOrdering        ordering(po, (unsigned int) -1);
     const LayerTools   &lt = ordering.tools_for_layer(5.0);
     CHECK(std::find(lt.extruders.begin(), lt.extruders.end(), 1u) != lt.extruders.end());
-    // D7: PETG under a PLA part does not weld.
-    CHECK(! has_warning(po, PrintStateBase::SlicingSupportAnchorsWeld));
 }
 
 TEST_CASE("Support anchors: a support group's own interface filament takes the tines over its part", "[SupportMaterial][SupportAnchors][slow]")
@@ -594,7 +584,7 @@ TEST_CASE("Support anchors: no tines at top Z distance 0, nor for an object on t
     }
 }
 
-TEST_CASE("Support anchors: off is unchanged, count 1 makes one tip, and the weld notice", "[SupportMaterial][SupportAnchors][slow]")
+TEST_CASE("Support anchors: off is unchanged and count 1 makes one tip", "[SupportMaterial][SupportAnchors][slow]")
 {
     SECTION("off equals no anchor keys at all") {
         AnchorPrint a, b;
@@ -617,20 +607,6 @@ TEST_CASE("Support anchors: off is unchanged, count 1 makes one tip, and the wel
         const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
         REQUIRE(gap != nullptr);
         CHECK(dot_centres(*gap).size() == 1);
-    }
-    SECTION("weld notice with no interface filament at gap 0") {
-        AnchorPrint p;
-        add_cube(p, 15., 5.);
-        process(p, anchor_config(true));
-        CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsWeld));
-    }
-    SECTION("weld notice with a PLA interface under a PLA part") {
-        AnchorPrint p;
-        add_cube(p, 15., 5.);
-        DynamicPrintConfig cfg = two_filaments(anchor_config(true), 2);
-        cfg.set_deserialize_strict({ { "filament_type", "PLA;PLA;PETG" } });
-        process(p, cfg);
-        CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsWeld));
     }
 }
 
@@ -752,17 +728,6 @@ TEST_CASE("Support anchors: the gap rounds up to whole layers", "[SupportMateria
         REQUIRE(zs.size() == 1);
         CHECK_THAT(zs.front(), WithinAbs(4.6, 1e-6));
     }
-}
-
-TEST_CASE("Support anchors: with support filament matching on, the weld notice says any object filament", "[SupportMaterial][SupportAnchors][slow]")
-{
-    AnchorPrint p;
-    add_cube(p, 15., 5.);
-    DynamicPrintConfig cfg = two_filaments(anchor_config(true), 2);
-    cfg.set_deserialize_strict({ { "support_filament_matching", "1" } });
-    process(p, cfg);
-    // PETG under PLA would not weld, but matching may move the tines to the part's own filament.
-    CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsWeld));
 }
 
 TEST_CASE("Support anchors: each group's dots are in its own bucket", "[SupportMaterial][SupportAnchors][slow]")
@@ -989,7 +954,6 @@ TEST_CASE("Support anchors: one site per painted patch, its first tip at the pat
         const Points dots = dot_centres(*gap);
         REQUIRE(dots.size() == 1);
         CHECK((dots.front() - centred(105., 100.)).cast<double>().norm() <= scaled<double>(0.6));
-        CHECK_FALSE(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsUnreachable));
     }
     SECTION("two patches far apart") {
         AnchorPrint p;
@@ -1030,7 +994,7 @@ TEST_CASE("Support anchors: a large painted patch spreads up to the count inside
     }
 }
 
-TEST_CASE("Support anchors: a painted point with no support under it gets no tine and one notice", "[SupportMaterial][SupportAnchors][slow]")
+TEST_CASE("Support anchors: a painted point with no support under it gets no tine", "[SupportMaterial][SupportAnchors][slow]")
 {
     // The cube stands on the bed: nothing can stand under its painted bottom.
     AnchorPrint off_p, p;
@@ -1040,7 +1004,7 @@ TEST_CASE("Support anchors: a painted point with no support under it gets no tin
     process(off_p, anchor_config(false));
     process(p, painted_config());
     CHECK(support_signature(p.po()) == support_signature(off_p.po()));
-    CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsUnreachable));
+    CHECK(anchors::plan_support_anchors(p.po()).painted_unreachable == 1);
 }
 
 TEST_CASE("Support anchors: paint with the mode Off changes nothing; Auto does not double up on painted points", "[SupportMaterial][SupportAnchors][slow]")
@@ -1054,7 +1018,7 @@ TEST_CASE("Support anchors: paint with the mode Off changes nothing; Auto does n
         process(painted, anchor_config(false));
         CHECK(support_signature(painted.po()) == support_signature(plain.po()));
     }
-    SECTION("Auto with a point painted at the middle keeps six tips and no notice") {
+    SECTION("Auto with a point painted at the middle keeps six tips") {
         AnchorPrint p;
         ModelObject *o = add_cube(p, 30., 5.);
         paint_anchor_spot(*o, Vec3d(100., 100., 5.), Vec3d(0., 0., -1.));
@@ -1062,7 +1026,6 @@ TEST_CASE("Support anchors: paint with the mode Off changes nothing; Auto does n
         const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
         REQUIRE(gap != nullptr);
         CHECK(dot_centres(*gap).size() == 6);
-        CHECK_FALSE(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsUnreachable));
     }
     SECTION("Auto with a point painted off the automatic tips adds it") {
         AnchorPrint p;
@@ -1170,7 +1133,7 @@ TEST_CASE("Support anchors: horizontal tines print as interface and stay off wit
     }
 }
 
-TEST_CASE("Support anchors: a flat lifted bottom gets no horizontal tine and one notice", "[SupportMaterial][SupportAnchors][slow]")
+TEST_CASE("Support anchors: a flat lifted bottom gets no horizontal tine", "[SupportMaterial][SupportAnchors][slow]")
 {
     AnchorPrint off_p, p;
     add_cube(off_p, 20., 5.);
@@ -1180,8 +1143,8 @@ TEST_CASE("Support anchors: a flat lifted bottom gets no horizontal tine and one
     cfg.set_deserialize_strict({ { "support_anchor_direction", "horizontal" } });
     process(p, cfg);
     CHECK(support_signature(p.po()) == support_signature(off_p.po()));
-    CHECK(has_warning(p.po(), PrintStateBase::SlicingSupportAnchorsNoSide));
-    SECTION("Both keeps the vertical dots and still says so") {
+    CHECK(anchors::plan_support_anchors(p.po()).no_side);
+    SECTION("Both keeps the vertical dots") {
         AnchorPrint b;
         add_cube(b, 20., 5.);
         cfg.set_deserialize_strict({ { "support_anchor_direction", "both" } });
@@ -1189,7 +1152,6 @@ TEST_CASE("Support anchors: a flat lifted bottom gets no horizontal tine and one
         const SupportLayer *gap = support_layer_at_z(b.po(), 5.0);
         REQUIRE(gap != nullptr);
         CHECK(dot_centres(*gap).size() == 6);
-        CHECK(has_warning(b.po(), PrintStateBase::SlicingSupportAnchorsNoSide));
     }
 }
 

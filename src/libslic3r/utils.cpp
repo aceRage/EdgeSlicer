@@ -1899,6 +1899,34 @@ void log_memory_step(const char *where)
     BOOST_LOG_TRIVIAL(debug) << "memory step [" << (where ? where : "") << "]" << log_memory_info(true);
 }
 
+size_t current_process_private_bytes()
+{
+#ifdef WIN32
+    PROCESS_MEMORY_COUNTERS_EX pmc;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *) &pmc, sizeof(pmc)))
+        return pmc.PrivateUsage;
+#endif
+    return 0;
+}
+
+size_t current_process_heap_live_bytes()
+{
+#ifdef WIN32
+    // HeapSummary is looked up at run time (Windows 10 and later).
+    struct HeapSummaryData { DWORD cb; SIZE_T cbAllocated; SIZE_T cbCommitted; SIZE_T cbReserved; SIZE_T cbMaxReserve; };
+    using HeapSummaryFn = BOOL(WINAPI *)(HANDLE, DWORD, HeapSummaryData *);
+    static const HeapSummaryFn fn = reinterpret_cast<HeapSummaryFn>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapSummary")));
+    if (fn != nullptr) {
+        HeapSummaryData s{};
+        s.cb = sizeof(s);
+        if (fn(GetProcessHeap(), 0, &s))
+            return s.cbAllocated;
+    }
+#endif
+    return 0;
+}
+
 // Returns the size of physical memory (RAM) in bytes.
 // http://nadeausoftware.com/articles/2012/09/c_c_tip_how_get_physical_memory_size_system
 size_t total_physical_memory()
