@@ -12370,6 +12370,27 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
 
             const auto &printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
 
+            // The entry is the printer_variant plus "mm" ("0.4mm", or "0.4+0.6mm" for a mixed-nozzle
+            // machine), so strip the unit instead of cutting at three characters.
+            wxString diameter = diameter_combo->GetValue();
+            if (diameter.EndsWith("mm"))
+                diameter.RemoveLast(2);
+
+            // OrcaSlicer #17659: a user preset that changed its nozzle, saved or not, stands for that
+            // nozzle (PresetBundle::printer_preset_variant()): picking it keeps the preset. Device sync
+            // and mixed-nozzle / rack machines stay on the paths below (P7 extra sizes, per-tool combos).
+            // Per-nozzle process P7: with a size set for the project, picking the preset's own size
+            // still goes on, to clear that size. Read now, not when the combo was built.
+            PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+            const Preset &edited        = preset_bundle->printers.get_edited_preset();
+            const std::vector<double> project_sizes = preset_bundle->effective_nozzle_diameters();
+            const std::vector<double> preset_sizes  = preset_bundle->preset_nozzle_diameters();
+            const bool project_size_set = i < project_sizes.size() && i < preset_sizes.size() && project_sizes[i] > 0. &&
+                                          preset_sizes[i] > 0. && !same_nozzle_diameter(project_sizes[i], preset_sizes[i]);
+            if (!project_size_set && PresetBundle::printer_preset_variant(edited) == diameter.ToStdString() &&
+                !has_mixed_nozzle_diameters(edited.config))
+                return;
+
             // Per-nozzle process P7: a size no printer preset of this family has is the project's nozzle size.
             const int sel = diameter_combo->GetSelection();
             if (sel >= int(variant_count) && size_t(sel - int(variant_count)) < extra_sizes.size()) {
@@ -12377,12 +12398,6 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
                 wxGetApp().CallAfter([this, d]() { set_tool_nozzle_size(-1, d); });
                 return;
             }
-
-            // The entry is the printer_variant plus "mm" ("0.4mm", or "0.4+0.6mm" for a mixed-nozzle
-            // machine), so strip the unit instead of cutting at three characters.
-            wxString diameter = diameter_combo->GetValue();
-            if (diameter.EndsWith("mm"))
-                diameter.RemoveLast(2);
 
             // Mixed nozzle sizes (Phase 3): this picker chooses the BASE printer preset (a
             // printer_variant), and selecting one replaces the whole nozzle_diameter vector with
@@ -12410,7 +12425,9 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
                 }
             }
 
-            auto preset          = wxGetApp().preset_bundle->get_similar_printer_preset({}, diameter.ToStdString());
+            // OrcaSlicer #17659: a pick of the nozzle combo prefers the user presets of the variant.
+            // Device sync and printer-model switch keep get_similar_printer_preset().
+            auto preset = preset_bundle->get_printer_preset_of_variant(diameter.ToStdString());
             if (preset == nullptr) {
                 BOOST_LOG_TRIVIAL(error) << "get the similar printer preset fail";
                 return;
@@ -12453,8 +12470,12 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
                                                            "Edit them per extruder under Printer settings -> Extruder N. "
                                                            "Picking a size here sets the base printer preset and gives every extruder that diameter."),
                                                         from_u8(nozzle_diameter_summary(printer_cfg))));
-        } else if (const auto *pv_opt = printer_cfg.option<ConfigOptionString>("printer_variant")) {
-            diam_str = from_u8(pv_opt->value);
+        } else {
+            // OrcaSlicer #17659: a user preset that changed its nozzle, saved or not, reads that
+            // nozzle, not the variant it inherited (PresetBundle::printer_preset_variant()).
+            diam_str = from_u8(PresetBundle::printer_preset_variant(bundle.printers.get_edited_preset()));
+            if (!diam_str.empty() && diameter_combo->FindString(diam_str + "mm") == wxNOT_FOUND)
+                diameter_combo->AppendString(diam_str + "mm");
         }
 
         diameter_combo->SetValue(diam_str.empty() ? wxString() : diam_str + "mm");

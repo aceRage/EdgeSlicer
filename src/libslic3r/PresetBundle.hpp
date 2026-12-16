@@ -419,7 +419,12 @@ public:
                                                                                                std::string &      preset_setting_id);
 
     Preset *                    get_similar_printer_preset(std::string printer_model, std::string printer_variant);
-    
+    // OrcaSlicer #17659: the variant a printer preset stands for where a nozzle is picked: its printer_variant, or its nozzle
+    // diameter when it is a user preset that changed the nozzle and kept the variant of the preset it is based on.
+    static std::string          printer_preset_variant(const Preset &preset);
+    // OrcaSlicer #17659: the preset of the selected printer's variant `printer_variant` a pick of the nozzle switches to.
+    Preset *                    get_printer_preset_of_variant(const std::string &printer_variant);
+
     PresetCollection            prints;
     PresetCollection            sla_prints;
     PresetCollection            filaments;
@@ -912,7 +917,9 @@ public:
     // apply_nozzle_diameter_override) and nozzle_diameter_override set: what the Tabs list nozzle sizes and widths from.
     DynamicPrintConfig          printer_config_with_project_sizes() const;
     // Owner report 2026-12-01: the nozzle size the Plate's process list is cut for when this project's sizes mix nozzle sizes on a
-    // printer preset of one size (H2D 0.4 preset carrying a 0.8 and a 0.2): the finest one. 0 = the printer preset's list.
+    // printer preset of one size (H2D 0.4 preset carrying a 0.8 and a 0.2): the finest one. Owner bug 2026-12-14: also their one
+    // size when every nozzle carries a size other than the preset's (H2D 0.4 preset with two 0.8). 0 = the printer preset's list.
+    // The rule: project_plate_nozzle_size (NozzleOverride.hpp).
     double                      plate_process_nozzle() const;
     // Owner hand test 2026-12-03: a process replaced because it was made for another nozzle size (extruder -1 = the Plate).
     struct ProcessReplacement
