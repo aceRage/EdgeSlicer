@@ -1,0 +1,259 @@
+#include "WorkListPage.hpp"
+#include "WorkList.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <sstream>
+
+#include <boost/nowide/fstream.hpp>
+
+namespace Slic3r {
+namespace WorkListPage {
+
+using json = nlohmann::json;
+
+static bool parse_rev(const std::string& s, long long& out)
+{
+    if (s.empty() || s.size() > 18) return false;
+    for (char c : s)
+        if (c < '0' || c > '9') return false;
+    out = std::atoll(s.c_str());
+    return true;
+}
+
+static bool plain_id(const std::string& s) { return WorkList::valid_job_id(s); }
+
+Message parse_message(const std::string& raw)
+{
+    Message m;
+    if (raw.size() > 64 * 1024) return m;
+    if (raw == "worklist_get") { m.kind = Message::Kind::Get; return m; }
+    if (raw == "worklist_history") { m.kind = Message::Kind::History; return m; }
+    if (raw == "worklist_pause:0" || raw == "worklist_pause:1") {
+        m.kind   = Message::Kind::Pause;
+        m.paused = raw.back() == '1';
+        return m;
+    }
+    if (raw.compare(0, 15, "worklist_plate:") == 0) {
+        const std::string id = raw.substr(15);
+        if (!WorkList::valid_target_id(id)) return m;
+        m.kind = Message::Kind::Plate;
+        m.id   = id;
+        return m;
+    }
+    if (raw == "worklist_add_files") { m.kind = Message::Kind::AddFiles; return m; }
+    if (raw.compare(0, 19, "worklist_add_files:") == 0) {
+        const std::string id = raw.substr(19);
+        if (!WorkList::valid_target_id(id)) return m;
+        m.kind = Message::Kind::AddFiles;
+        m.id   = id;
+        return m;
+    }
+    if (raw.compare(0, 14, "worklist_move:") == 0) {
+        // <rev>:<id>:<before>
+        const std::string rest = raw.substr(14);
+        const size_t      a    = rest.find(':');
+        if (a == std::string::npos) return m;
+        const size_t b = rest.find(':', a + 1);
+        if (b == std::string::npos) return m;
+        long long rev = 0;
+        if (!parse_rev(rest.substr(0, a), rev)) return m;
+        const std::string id = rest.substr(a + 1, b - a - 1), before = rest.substr(b + 1);
+        if (!plain_id(id) || (!before.empty() && !plain_id(before)) || id == before) return m;
+        m.kind   = Message::Kind::Move;
+        m.rev    = rev;
+        m.id     = id;
+        m.before = before;
+        return m;
+    }
+    if (raw.compare(0, 16, "worklist_remove:") == 0) {
+        const std::string rest = raw.substr(16);
+        const size_t      a    = rest.find(':');
+        if (a == std::string::npos) return m;
+        long long rev = 0;
+        if (!parse_rev(rest.substr(0, a), rev) || !plain_id(rest.substr(a + 1))) return m;
+        m.kind = Message::Kind::Remove;
+        m.rev  = rev;
+        m.id   = rest.substr(a + 1);
+        return m;
+    }
+    if (raw.compare(0, 14, "worklist_edit:") == 0) {
+        const json j = json::parse(raw.substr(14), nullptr, false);
+        if (j.is_discarded() || !j.is_object()) return m;
+        if (!j.contains("id") || !j["id"].is_string() || !plain_id(j["id"].get<std::string>())) return m;
+        if (!j.contains("rev") || !j["rev"].is_number_integer() || j["rev"].get<long long>() < 0) return m;
+        json body = { { "rev", j["rev"] } };
+        // Only what the tab edits in this PR. Never a start rule, a mapping or a payload.
+        if (j.contains("hold")) {
+            if (!j["hold"].is_boolean()) return m;
+            body["hold"] = j["hold"];
+        }
+        if (j.contains("note")) {
+            if (!j["note"].is_string() || j["note"].get<std::string>().size() > 1000) return m;
+            body["note"] = j["note"];
+        }
+        if (j.contains("not_before")) {
+            if (!j["not_before"].is_number_integer() || j["not_before"].get<long long>() < 0) return m;
+            body["not_before"] = j["not_before"];
+        }
+        if (j.contains("target")) {
+            const json& t = j["target"];
+            if (!t.is_object() || t.size() != 1) return m;
+            if (t.contains("printer")) {
+                if (!t["printer"].is_string() || !WorkList::valid_target_id(t["printer"].get<std::string>())) return m;
+            } else if (t.contains("model")) {
+                if (!t["model"].is_string() || t["model"].get<std::string>().empty() || t["model"].get<std::string>().size() > 200)
+                    return m;
+            } else {
+                return m;
+            }
+            body["target"] = t;
+        }
+        if (body.size() == 1) return m; // nothing to change
+        m.kind = Message::Kind::Edit;
+        m.id   = j["id"].get<std::string>();
+        m.rev  = j["rev"].get<long long>();
+        m.body = body;
+        return m;
+    }
+    return m;
+}
+
+// ---- file meta ---------------------------------------------------------------------------------------
+
+static std::string trim(const std::string& s)
+{
+    size_t b = 0, e = s.size();
+    while (b < e && std::isspace((unsigned char) s[b])) ++b;
+    while (e > b && std::isspace((unsigned char) s[e - 1])) --e;
+    return s.substr(b, e - b);
+}
+
+static std::vector<std::string> split(const std::string& s, const char* seps)
+{
+    std::vector<std::string> out;
+    std::string              cur;
+    for (char c : s) {
+        if (std::strchr(seps, c) != nullptr) {
+            out.push_back(trim(cur));
+            cur.clear();
+        } else {
+            cur += c;
+        }
+    }
+    out.push_back(trim(cur));
+    return out;
+}
+
+long long parse_duration(const std::string& s)
+{
+    long long total = 0, num = 0;
+    bool      have_num = false, any = false;
+    for (char c : s) {
+        if (c >= '0' && c <= '9') {
+            num      = num * 10 + (c - '0');
+            have_num = true;
+            if (num > 100000000) return 0;
+        } else if (have_num && (c == 'd' || c == 'h' || c == 'm' || c == 's')) {
+            total += num * (c == 'd' ? 86400 : c == 'h' ? 3600 : c == 'm' ? 60 : 1);
+            num      = 0;
+            have_num = false;
+            any      = true;
+        } else if (c == ' ') {
+            continue;
+        } else {
+            return 0;
+        }
+    }
+    return have_num || !any ? 0 : total;
+}
+
+FileMeta read_gcode_meta(const std::string& text)
+{
+    FileMeta           m;
+    std::istringstream in(text);
+    std::string        line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] != ';') continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = trim(line.substr(1, eq - 1));
+        const std::string val = trim(line.substr(eq + 1));
+        if (key == "printer_model" && m.printer_model.empty()) {
+            m.printer_model = val.size() > 200 ? std::string() : val;
+        } else if (key == "nozzle_diameter" && m.nozzles.empty()) {
+            for (const std::string& p : split(val, ",;")) {
+                char*        end = nullptr;
+                const double d   = std::strtod(p.c_str(), &end);
+                if (p.empty() || end == p.c_str() || !std::isfinite(d) || d <= 0 || d > 5) {
+                    m.nozzles.clear();
+                    break;
+                }
+                m.nozzles.push_back(d);
+            }
+        } else if (key == "filament_type" && m.filament_types.empty()) {
+            m.filament_types = split(val, ";,");
+        } else if (key == "filament_colour" && m.filament_colours.empty()) {
+            m.filament_colours = split(val, ";,");
+        } else if (key.compare(0, 23, "estimated printing time") == 0 && m.estimated_time_s == 0) {
+            m.estimated_time_s = parse_duration(val);
+        }
+    }
+    return m;
+}
+
+FileMeta read_file_meta(const std::string& path)
+{
+    std::string lower = path;
+    for (char& c : lower) c = (char) std::tolower((unsigned char) c);
+    if (lower.size() < 6 || lower.compare(lower.size() - 6, 6, ".gcode") != 0) return FileMeta();
+    boost::nowide::ifstream f(path, std::ios::binary);
+    if (!f) return FileMeta();
+    constexpr std::streamoff CHUNK = 256 * 1024;
+    f.seekg(0, std::ios::end);
+    const std::streamoff size = f.tellg();
+    if (size <= 0) return FileMeta();
+    std::string text;
+    auto        read_at = [&](std::streamoff at, std::streamoff n) {
+        std::string buf((size_t) n, '\0');
+        f.clear();
+        f.seekg(at);
+        f.read(&buf[0], n);
+        buf.resize((size_t) std::max<std::streamoff>(0, f.gcount()));
+        return buf;
+    };
+    if (size <= 2 * CHUNK) {
+        text = read_at(0, size);
+    } else {
+        text = read_at(0, CHUNK);
+        std::string tail = read_at(size - CHUNK, CHUNK);
+        const size_t nl  = tail.find('\n'); // drop the cut first line
+        text += "\n" + (nl == std::string::npos ? std::string() : tail.substr(nl + 1));
+    }
+    return read_gcode_meta(text);
+}
+
+json add_body(const std::string& path, const FileMeta& meta, const std::string& printer_id, long long rev)
+{
+    json nozzles = json::array();
+    for (double d : meta.nozzles) nozzles.push_back(d);
+    json fil = json::array();
+    for (size_t i = 0; i < meta.filament_types.size(); ++i)
+        fil.push_back({ { "index", (int) i }, { "type", meta.filament_types[i] },
+                        { "colour", i < meta.filament_colours.size() ? meta.filament_colours[i] : std::string() } });
+    const size_t slash = path.find_last_of("/\\");
+    std::string  title = slash == std::string::npos ? path : path.substr(slash + 1);
+    json        job   = { { "title", title },
+                          { "sliced_for", { { "printer_model", meta.printer_model }, { "nozzles", nozzles } } },
+                          { "filaments", fil },
+                          { "estimated_time_s", meta.estimated_time_s },
+                          { "start", "manual" } };
+    job["target"] = printer_id.empty() ? json{ { "model", meta.printer_model } } : json{ { "printer", printer_id } };
+    return json{ { "rev", rev }, { "file", path }, { "job", job } };
+}
+
+} // namespace WorkListPage
+} // namespace Slic3r

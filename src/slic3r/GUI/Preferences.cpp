@@ -1719,6 +1719,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             // (Basic / Advanced / Bambu); toggling it no longer writes user_mode. update_mode() re-reads
             // the level (Advanced and Bambu reach comDevelop) and the curved tops developer gate.
             Slic3r::GUI::wxGetApp().update_mode();
+            // The Work List tab comes and goes with Developer mode (D22, until PR 5).
+            if (MainFrame* mf = Slic3r::GUI::wxGetApp().mainframe)
+                mf->update_worklist_tab();
         }
 
         // webview  dump_vedio
