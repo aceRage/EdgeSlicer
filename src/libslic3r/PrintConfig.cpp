@@ -10482,8 +10482,10 @@ void PrintConfigDef::init_fff_params()
                      "(lifted above the bed, or resting on it on a point or a sliver), plus every patch painted with "
                      "\"Paint anchor points\" in Support painting. A tine needs an underside wider than its tip, so a "
                      "rounded or steep bottom (a ball) gets no vertical tine; horizontal ones (Anchor direction) can hold it.\n"
-                     "Painted: only the painted patches. A painted patch with no support under it gets no anchor "
-                     "(paint a support enforcer there).\n\n"
+                     "Painted: only the painted patches.\n"
+                     "With Auto or Painted the painted patches also act as support enforcers: support is made under "
+                     "them, as under enforcer paint, so they need no enforcer paint of their own. A support blocker over "
+                     "a painted patch wins: it gets neither support nor an anchor.\n\n"
                      "Each layer that holds tines gets one more visit by each interface filament they print with that "
                      "would not print there otherwise (a tool change on multi-filament printers; support groups may "
                      "each have their own interface filament).");

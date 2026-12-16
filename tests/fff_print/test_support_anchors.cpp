@@ -1265,3 +1265,141 @@ TEST_CASE("Support anchors: a cube on its edge gets horizontal tines spread alon
             if (vertical[i]->base_layer == vertical[j]->base_layer)
                 CHECK(unscaled<double>((vertical[i]->point - vertical[j]->point).cast<double>().norm()) >= spacing - 0.05);
 }
+
+// --- Anchor paint enforces support (owner 2026-12-16) -------------------------------------------------------------------
+// Patches painted with "Paint anchor points" act as painted support enforcers (PrintObject::append_anchor_paint_enforcers),
+// so a manual support type, which supports only what is enforced, makes support under them and the anchor attaches.
+
+namespace {
+
+DynamicPrintConfig manual_painted_config(const std::string &style, const std::string &tree_style = std::string(), const char *mode = "painted")
+{
+    DynamicPrintConfig cfg = anchor_config(true, style.c_str());
+    cfg.set_deserialize_strict({ { "support_anchors", mode } });
+    if (! tree_style.empty())
+        cfg.set_deserialize_strict({ { "support_style", tree_style } });
+    return cfg;
+}
+
+// Support layers below `z` (mm) with a support extrusion within `r` mm of `p` (the object's centred frame).
+size_t support_layers_near(const PrintObject &po, const Point &p, double z, double r = 3.)
+{
+    size_t n = 0;
+    for (const SupportLayer *sl : po.support_layers()) {
+        if (sl->print_z > z - EPSILON)
+            continue;
+        bool near = false;
+        for (const ExtrusionEntity *ee : leaves(*sl)) {
+            for (const Polyline &pl : ee->as_polylines())
+                for (const Point &q : pl.points)
+                    if ((q - p).cast<double>().norm() <= scaled<double>(r)) {
+                        near = true;
+                        break;
+                    }
+            if (near)
+                break;
+        }
+        n += near ? 1 : 0;
+    }
+    return n;
+}
+
+size_t support_extrusions(const PrintObject &po)
+{
+    size_t n = 0;
+    for (const SupportLayer *sl : po.support_layers())
+        n += leaves(*sl).size();
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("Anchor paint enforces support: anchor paint alone gets support under it and the anchor", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
+{
+    // Manual support types support only what is enforced: before, anchor paint alone got no support and no anchor.
+    // "type:style" pairs; one GENERATE, so no generator runs conditionally.
+    const std::string combo      = GENERATE(as<std::string>{}, "normal(manual):", "tree(manual):organic", "tree(manual):tree_slim", "tree(manual):tree_hybrid");
+    const std::string style      = combo.substr(0, combo.find(':'));
+    const std::string tree_style = combo.substr(combo.find(':') + 1);
+    const std::string mode       = GENERATE(as<std::string>{}, "painted", "auto");
+    CAPTURE(style, tree_style, mode);
+    AnchorPrint p;
+    ModelObject *o = add_cube(p, 30., 5.);
+    paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
+    process(p, manual_painted_config(style, tree_style, mode.c_str()));
+    // Support stands under the painted spot, all the way down.
+    CHECK(support_layers_near(p.po(), centred(105., 100.), 4.5) >= 15);
+    // And the anchor is made there.
+    const anchors::AnchorPlan plan = anchors::plan_support_anchors(p.po());
+    CHECK(plan.painted_unreachable == 0);
+    CHECK(! plan.tines.empty());
+    bool at_spot = false;
+    for (const anchors::Tine &t : plan.tines)
+        at_spot |= (t.point - centred(105., 100.)).cast<double>().norm() <= scaled<double>(1.5);
+    CHECK(at_spot);
+    if (style == "normal(manual)") {
+        const SupportLayer *gap = support_layer_at_z(p.po(), 5.0);
+        REQUIRE(gap != nullptr);
+        bool dot = false;
+        for (const Point &d : dot_centres(*gap))
+            dot |= (d - centred(105., 100.)).cast<double>().norm() <= scaled<double>(0.6);
+        CHECK(dot);
+    }
+}
+
+TEST_CASE("Anchor paint enforces support: Support anchors Off leaves the paint inert", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
+{
+    const std::string style = GENERATE(std::string("normal(manual)"), std::string("tree(manual)"));
+    CAPTURE(style);
+    AnchorPrint p;
+    ModelObject *o = add_cube(p, 30., 5.);
+    paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
+    process(p, manual_painted_config(style, std::string(), "off"));
+    CHECK(support_extrusions(p.po()) == 0);
+}
+
+TEST_CASE("Anchor paint enforces support: a support blocker over the paint wins", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
+{
+    const std::string combo      = GENERATE(as<std::string>{}, "normal(manual):", "tree(manual):organic", "tree(manual):tree_hybrid");
+    const std::string style      = combo.substr(0, combo.find(':'));
+    const std::string tree_style = combo.substr(combo.find(':') + 1);
+    CAPTURE(style, tree_style);
+    AnchorPrint p;
+    ModelObject *o = add_cube(p, 30., 5.);
+    paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
+    // A blocker box round the painted spot, through the cube's bottom: world x 98..112, y 93..107, z 3..7 (the cube's
+    // object frame starts at its corner, world (85, 85, 5)).
+    TriangleMesh box = make_cube(14., 14., 4.);
+    box.translate(13.f, 8.f, -2.f);
+    o->add_volume(std::move(box), ModelVolumeType::SUPPORT_BLOCKER);
+    process(p, manual_painted_config(style, tree_style));
+    CHECK(support_layers_near(p.po(), centred(105., 100.), 4.5) == 0);
+    CHECK(anchors::plan_support_anchors(p.po()).painted_unreachable == 1);
+}
+
+TEST_CASE("Anchor paint enforces support: no anchor paint, nothing added", "[SupportMaterial][SupportAnchors][AnchorEnforce][slow]")
+{
+    SECTION("a manual support type with anchors on and no paint makes no support") {
+        AnchorPrint p;
+        add_cube(p, 30., 5.);
+        process(p, manual_painted_config("normal(manual)", std::string(), "auto"));
+        CHECK(support_extrusions(p.po()) == 0);
+        std::vector<Polygons> enforcers, blockers;
+        p.po().append_anchor_paint_enforcers(enforcers, blockers);
+        CHECK(enforcers.empty());
+    }
+    SECTION("with paint the projection holds the painted spot") {
+        AnchorPrint p;
+        ModelObject *o = add_cube(p, 30., 5.);
+        paint_anchor_spot(*o, Vec3d(105., 100., 5.), Vec3d(0., 0., -1.));
+        process(p, painted_config());
+        std::vector<Polygons> enforcers, blockers;
+        p.po().append_anchor_paint_enforcers(enforcers, blockers);
+        REQUIRE(! enforcers.empty());
+        bool holds = false;
+        for (const Polygons &layer : enforcers)
+            for (const Polygon &poly : layer)
+                holds |= poly.contains(centred(105., 100.));
+        CHECK(holds);
+    }
+}

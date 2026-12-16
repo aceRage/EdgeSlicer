@@ -365,8 +365,8 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
     if (ImGui::IsItemHovered())
         m_imgui->tooltip(_L("Paint points on the underside of the part where a support anchor (a small tine of support interface "
                             "material) must hold it. Left mouse button paints, right mouse button erases. Used when the object's "
-                            "Support anchors are Auto (on top of the automatic ones) or Painted (only these); support must stand "
-                            "under the painted points."),
+                            "Support anchors are Auto (on top of the automatic ones) or Painted (only these). The painted points "
+                            "also enforce support under them, so they need no enforcer paint; a support blocker over them wins."),
                          max_tooltip_width);
     if (m_paint_anchors && ! was_anchors)
         m_paint_stabilizers = m_paint_fins = false;

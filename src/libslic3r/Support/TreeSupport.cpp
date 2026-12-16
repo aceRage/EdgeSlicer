@@ -1002,6 +1002,8 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
     m_object->project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers);
     // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
     m_object->append_fin_wall_blockers(blockers);
+    // Painted anchor points enforce support too, less the blockers. No-op with Support anchors Off.
+    m_object->append_anchor_paint_enforcers(enforcers, blockers);
 
     if (is_auto(stype) && config_remove_small_overhangs) {
         // remove small overhangs

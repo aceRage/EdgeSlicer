@@ -895,6 +895,11 @@ public:
     // detect_surfaces_type, which runs long before the support generator does.
     // docs/superpowers/specs/2026-09-05-over-support-surfaces.md
     void                        slice_support_annotations(std::vector<Polygons> &enforcers, std::vector<Polygons> &blockers) const;
+    // Patches painted with "Paint anchor points" (EnforcerBlockerType::ANCHOR) act as painted support enforcers, so
+    // support stands under them and the anchors (Support/SupportAnchors.hpp) attach: appends their per-layer projection,
+    // less the given (raw, unexpanded) `blockers`, to `enforcers`. No-op with Support anchors Off or no anchor paint.
+    // Every site that projects the ENFORCER paint for support calls it after building its blockers.
+    void                        append_anchor_paint_enforcers(std::vector<Polygons> &enforcers, const std::vector<Polygons> &blockers) const;
     std::vector<Polygons>       slice_support_enforcers() const { return this->slice_support_volumes(ModelVolumeType::SUPPORT_ENFORCER); }
 
     // Ultra (over-support surfaces / walls): the one slice-time reconstruction of "where will the
