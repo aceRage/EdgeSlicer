@@ -227,6 +227,7 @@ add_executable(${_TEST_NAME}_tests
 	test_calib_settings.cpp
 	test_calib.cpp
 	test_preset_printer_type.cpp
+	test_printer_preset_of_variant.cpp
 	test_stale_filament_index.cpp
 	test_profile_load_util.cpp
 	test_printer_model_specs.cpp

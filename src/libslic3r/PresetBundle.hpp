@@ -419,7 +419,12 @@ public:
                                                                                                std::string &      preset_setting_id);
 
     Preset *                    get_similar_printer_preset(std::string printer_model, std::string printer_variant);
-    
+    // OrcaSlicer #17659: the variant a printer preset stands for where a nozzle is picked: its printer_variant, or its nozzle
+    // diameter when it is a user preset that changed the nozzle and kept the variant of the preset it is based on.
+    static std::string          printer_preset_variant(const Preset &preset);
+    // OrcaSlicer #17659: the preset of the selected printer's variant `printer_variant` a pick of the nozzle switches to.
+    Preset *                    get_printer_preset_of_variant(const std::string &printer_variant);
+
     PresetCollection            prints;
     PresetCollection            sla_prints;
     PresetCollection            filaments;
