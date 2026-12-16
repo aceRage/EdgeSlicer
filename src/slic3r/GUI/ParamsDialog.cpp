@@ -2,12 +2,17 @@
 #include "I18N.hpp"
 #include "ParamsPanel.hpp"
 #include "GUI_App.hpp"
+#include "MainFrame.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
 
 #include "libslic3r/Utils.hpp"
 
 #include <boost/log/trivial.hpp>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace pt = boost::property_tree;
 typedef pt::ptree JSON;
@@ -40,10 +45,19 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
                                            << event.IsShown() << "); keeping the existing window disabler";
                 return;
             }
+#ifdef _WIN32
+            // Created before the main window is shown, so wx left the dialog without an owner and the main window
+            // could cover it, e.g. when a dropdown opens. Own it only while shown: a hidden owned dialog appears
+            // in the taskbar peek of the main window (#17124).
+            ::SetWindowLongPtr(GetHWND(), GWLP_HWNDPARENT, LONG_PTR(wxGetApp().mainframe->GetHWND()));
+#endif
             m_winDisabler = new wxWindowDisabler(this);
         } else {
             delete m_winDisabler;
             m_winDisabler = nullptr;
+#ifdef _WIN32
+            ::SetWindowLongPtr(GetHWND(), GWLP_HWNDPARENT, 0);
+#endif
         }
     });
 	Bind(wxEVT_CLOSE_WINDOW, [this](auto& event) {
