@@ -19,6 +19,9 @@ namespace GUI{
 
 wxDECLARE_EVENT(EVT_DIFF_DIALOG_TRANSFER, SimpleEvent);
 
+// Formats one config option for the unsaved-changes and compare-presets trees.
+wxString get_string_value(std::string opt_key, const DynamicPrintConfig& config);
+
 // ----------------------------------------------------------------------------
 //                  ModelNode: a node inside DiffModel
 // ----------------------------------------------------------------------------
