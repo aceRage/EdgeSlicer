@@ -46,6 +46,7 @@
 #include "libslic3r/ZipWorkCleaner.hpp"
 #include "ModelBrowserPanel.hpp"
 #include "LayerlingPanel.hpp"
+#include "WebViewDialog.hpp"
 #include "slic3r/Utils/DiscordPresence.hpp"
 
 #ifdef __WINDOWS__
@@ -1665,6 +1666,12 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
                 mf->m_home->refresh_models_entry();
         }
 
+        // Recent-project timestamps on the start page follow the clock format.
+        if (param == "use_12h_time_format") {
+            if (MainFrame* mf = wxGetApp().mainframe; mf != nullptr && mf->m_webview != nullptr)
+                mf->m_webview->SendRecentList(-1);
+        }
+
         #ifdef __WXMSW__
         if (param == "associate_3mf") {
              bool pbool = app_config->get("associate_3mf") == "true" ? true : false;
@@ -2485,6 +2492,10 @@ wxWindow* PreferencesDialog::create_page_general()
     std::vector<wxString> DefaultPage = {_L("Home"), _L("Prepare")};
     add_row(sec, create_item_combobox(_L("Default Page"), row(sec), _L("Set the page opened on startup."), "default_page", DefaultPage));
     add_row(sec, create_item_checkbox(_L("Show splash screen"), row(sec), _L("Show the splash screen during startup."), 50, "show_splash_screen"));
+    add_row(sec, create_item_checkbox(_L("Use 12-hour time format"), row(sec),
+        _L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+           "24-hour format."),
+        50, "use_12h_time_format"));
     add_row(sec, create_item_checkbox(_L("Show \"Tip of the day\" notification after start"), row(sec), _L("If enabled, useful hints are displayed at startup."), 50, "show_hints"));
     add_row(sec, create_item_checkbox(_L("Allow only one EdgeSlicer instance"), row(sec),
     #if __APPLE__
