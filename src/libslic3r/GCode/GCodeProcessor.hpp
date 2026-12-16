@@ -741,7 +741,16 @@ inline bool is_bbl_special_tool_command(int tool_number)
             double role_cache;
             std::map<ExtrusionRole, std::pair<double, double>> filaments_per_role;
 
+            // Tracks how far each filament is retracted behind the nozzle tip (in mm^3),
+            // used on SEMM printers with filament ramming (e.g. Prusa MMU) so cooling,
+            // stamping, and loading moves inside the cooling tube are not counted as extrusion.
+            std::vector<double> filament_retracted_volume;
+            bool recent_toolchange{ false };
+
             void reset();
+
+            void on_toolchange() { recent_toolchange = true; }
+            double apply_retraction_tracking(double extruded_volume, size_t filament_id, double parking_volume, double extra_loading_volume);
 
             void increase_support_caches(double extruded_volume);
             void increase_model_caches(double extruded_volume);
@@ -924,6 +933,9 @@ inline bool is_bbl_special_tool_command(int tool_number)
         // Between "; VFLUSH_START" and "; VFLUSH_END" (VFlush_Start_Tag).
         bool m_virtual_flushing;
         bool m_wipe_tower;
+        bool m_track_retracted_filament{ false };
+        float m_parking_position{ 0.0f };
+        float m_extra_loading_move{ 0.0f };
         float m_remaining_volume;
         bool m_manual_filament_change{ false };
         // BBS pre-cooling: where the time estimator booked each synchronising wait (a tool change, G4,
