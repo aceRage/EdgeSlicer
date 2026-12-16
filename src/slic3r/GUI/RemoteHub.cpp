@@ -8561,9 +8561,33 @@ bool HubServer::instance_quit(long pid, bool discard) { return instance_post(pid
 // Loopback-only: the slicer instances and the hub's own page (GET /hub/) talk to these.
 json HubServer::printer_row(const std::string& id)
 {
-    for (const json& row : printers_json())
-        if (row.is_object() && row.contains("id") && row["id"].is_string() && row["id"].get<std::string>() == id) return row;
+    for (json row : printers_json())
+        if (row.is_object() && row.contains("id") && row["id"].is_string() && row["id"].get<std::string>() == id) {
+            // One spelling of the model for the Work List's checks, as the Reprint list compares
+            // them: a Bambu code ("C12") becomes its name ("Bambu Lab P1S").
+            const std::string m = row.contains("model_key") && row["model_key"].is_string() && !row["model_key"].get<std::string>().empty()
+                                      ? row["model_key"].get<std::string>()
+                                      : (row.contains("model") && row["model"].is_string() ? row["model"].get<std::string>() : std::string());
+            row["model_key"] = GcodeArchive::canonical_model(m, GcodeArchive::model_names());
+            return row;
+        }
     return json();
+}
+
+// The same spelling for what a job names: the model its file was sliced for and a pool's model.
+static void canonical_job_models(json& b)
+{
+    const auto& names = GcodeArchive::model_names();
+    auto canon = [&](json& obj, const char* key) {
+        if (obj.is_object() && obj.contains(key) && obj[key].is_string() && !obj[key].get<std::string>().empty())
+            obj[key] = GcodeArchive::canonical_model(obj[key].get<std::string>(), names);
+    };
+    if (b.contains("job") && b["job"].is_object()) {
+        json& j = b["job"];
+        if (j.contains("sliced_for")) canon(j["sliced_for"], "printer_model");
+        if (j.contains("target")) canon(j["target"], "model");
+    }
+    if (b.contains("target")) canon(b["target"], "model");
 }
 
 void HubServer::handle_worklist(tcp::socket& client, Request& r)
@@ -8580,8 +8604,9 @@ void HubServer::handle_worklist(tcp::socket& client, Request& r)
         if (r.content_type.compare(0, 16, "application/json") != 0) { respond_json(client, 415, json_error("Content-Type must be application/json")); return; }
         std::string body;
         if (!read_small_body(client, r, body, 256 * 1024)) { respond_json(client, 413, json_error("request too large")); return; }
-        const json b = json::parse(body, nullptr, false);
+        json b = json::parse(body, nullptr, false);
         if (b.is_discarded() || !b.is_object()) { respond_json(client, 400, json_error("bad JSON")); return; }
+        canonical_job_models(b);
         // A printer-targeted job is checked against the hub's own row for that printer.
         auto target_row = [&](const json& target) {
             if (!target.is_object() || !target.contains("printer") || !target["printer"].is_string()) return json();
