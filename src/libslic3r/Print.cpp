@@ -21,6 +21,7 @@
 #include <set>
 #include "LocalZOrderOptimizer.hpp"
 #include "MixedSublayer.hpp"
+#include "ParallelForFirstError.hpp"
 #include "ShortestPath.hpp"
 #include "Thread.hpp"
 #include "Time.hpp"
@@ -3601,6 +3602,17 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
+    // Ooze prevention does not act with single extruder multi-material or on a Bambu Lab printer (Bambu's own idle-nozzle
+    // pre-cooling covers it); the G-code generator ignores it there. Refuse it here so an old project or preset that has
+    // it on does not slice as if it did something: on a Bambu Lab printer always (H2D, H2D Pro, H2C and X2D keep SEMM 0),
+    // and with single extruder multi-material only with the prime tower, as before. Several shipped non-Bambu processes
+    // turn it on for SEMM single-nozzle printers (Lulzbot Taz Pro S, FELIX), which must keep slicing without a tower.
+    if (m_config.ooze_prevention &&
+        (this->is_BBL_printer() || (m_config.single_extruder_multi_material && this->has_wipe_tower())))
+        return { L("Ooze prevention is not supported on this printer (single-extruder multi-material or Bambu Lab). "
+                   "Turn off Process > Multimaterial > Ooze prevention > Enable."),
+                 nullptr, "ooze_prevention" };
+
     // EdgeSlicer print modes: Single prints with the filament of its tool's slot, which the project must have.
     if (m_print_mode.mode == pmSingle && size_t(m_print_mode.filament) >= m_config.filament_diameter.size())
         return { Slic3r::format(_u8L("Single mode prints with tool %1%, but the project has no filament for that slot. "
@@ -4126,9 +4138,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
         if (! m_config.use_relative_e_distances)
             return { L("The Wipe Tower is currently only supported with the relative extruder addressing (use_relative_e_distances=1).") };
-
-        if (m_config.ooze_prevention && m_config.single_extruder_multi_material)
-            return {L("Ooze prevention is only supported with the wipe tower when 'single_extruder_multi_material' is off.")};
             
 #if 0
         if (m_config.gcode_flavor != gcfRepRapSprinter && m_config.gcode_flavor != gcfRepRapFirmware &&
@@ -7523,6 +7532,53 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": total object counts %1% in current print, need to slice %2%")%m_objects.size()%need_slicing_objects.size();
     BOOST_LOG_TRIVIAL(info) << "Starting the slicing process." << log_memory_info();
+
+    // OrcaSlicer #17335: runs a step on the objects `needs` selects and `skip` on the others. A step of an object reads
+    // that object and the print's configuration only, which the support step has always relied on, so the objects run
+    // the step together: one after another, each object's serial parts and slowest layers kept most of the cores idle.
+    // Each object's step runs isolated in the TBB arena; the first failing object's error is rethrown, as before.
+    // Nothing enforces that rule. In particular, the PrintObjects made from one ModelObject, one per distinct instance
+    // transformation, share its ModelVolumes, whose lazily filled caches are not all guarded: a step must not fill them
+    // (ModelVolume::is_splittable() and get_extruders() are the exceptions, under a lock; ModelObject::min_z() and max_z()
+    // are filled below, before the steps).
+    // EdgeSlicer keeps the objects in m_objects order, one after another, as before:
+    // - with a slicing pipeline plugin active: its hooks run between the objects;
+    // - in Low RAM mode: objects slicing at the same time would hold their working data at the same time;
+    // - on a plate printed through several nozzle diameters: the plate's bed slab plan (AdaptiveLayerMerge) and the
+    //   support merge plan read other objects' first layers and plate-wide state while the objects slice.
+    const bool objects_in_order = m_pipeline_plugin_active || low_memory_mode() || this->uses_multiple_nozzle_diameters();
+    BOOST_LOG_TRIVIAL(info) << "Slicing steps run " << (objects_in_order ? "object by object" : "on the objects together");
+    auto for_each_object_step = [this, objects_in_order](auto &&needs, auto &&process, auto &&skip) {
+        if (objects_in_order) {
+            for (PrintObject *obj : m_objects)
+                if (needs(obj))
+                    process(obj);
+                else
+                    skip(obj);
+            return;
+        }
+        std::vector<PrintObject*> objects;
+        for (PrintObject *obj : m_objects)
+            if (needs(obj))
+                objects.push_back(obj);
+        if (objects.size() == 1)
+            process(objects.front());
+        else if (objects.size() > 1)
+            parallel_for_first_error(objects.size(), 1, [&process, &objects](size_t i) { process(objects[i]); });
+        // EdgeSlicer: the objects that take another object's layers are marked after the others ran the step, not
+        // before (as upstream does): the infill step warns from the first layer of the object they share.
+        for (PrintObject *obj : m_objects)
+            if (! needs(obj))
+                skip(obj);
+    };
+    if (! objects_in_order)
+        // Filled lazily and unguarded; the objects of one ModelObject would fill them at once (Auto-Drop's floating gap).
+        for (PrintObject *obj : m_objects)
+            if (! obj->model_object()->instances.empty()) {
+                obj->model_object()->min_z();
+                obj->model_object()->max_z();
+            }
+
     if (!use_cache) {
         // Fire the SlicingPipeline hook for `obj` iff it just (re)computed `pstep` this pass.
         auto hook_after = [this](PrintObject* obj, bool was_done, PrintObjectStep pstep, SlicingPipelineStepPlugin sstep) {
@@ -7556,8 +7612,8 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                         obj->invalidate_step_from_worker(step);
         }
 
-        for (PrintObject *obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+        auto needs_slicing = [&need_slicing_objects](PrintObject *obj) { return need_slicing_objects.count(obj) != 0; };
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 if (m_pipeline_plugin_active) {
                     // Slice on its own first so the Slice boundary is hookable before the perimeters.
                     // Same object order as without a plugin: this object's slices, then its perimeters.
@@ -7573,27 +7629,21 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 const bool was_done = obj->is_step_done(posPerimeters);
                 obj->make_perimeters();   // slices first unless posSlice is already done
                 hook_after(obj, was_done, posPerimeters, SlicingPipelineStepPlugin::posPerimeters);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posSlice))
                     obj->set_done(posSlice);
                 if (obj->set_started(posPerimeters))
                     obj->set_done(posPerimeters);
-            }
-        }
-        for (PrintObject *obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+            });
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posEstimateCurledExtrusions);
                 obj->estimate_curled_extrusions();
                 hook_after(obj, was_done, posEstimateCurledExtrusions, SlicingPipelineStepPlugin::posEstimateCurledExtrusions);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posEstimateCurledExtrusions))
                     obj->set_done(posEstimateCurledExtrusions);
-            }
-        }
-        for (PrintObject *obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+            });
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 if (m_pipeline_plugin_active) {
                     // infill() prepares first; run that step on its own so its boundary is hookable.
                     const bool prepare_was_done = obj->is_step_done(posPrepareInfill);
@@ -7603,32 +7653,29 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 const bool was_done = obj->is_step_done(posInfill);
                 obj->infill();
                 hook_after(obj, was_done, posInfill, SlicingPipelineStepPlugin::posInfill);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posPrepareInfill))
                     obj->set_done(posPrepareInfill);
                 if (obj->set_started(posInfill)) {
-                    // A sharing object follows its source in m_objects, so the source's
-                    // first layer is filled by now; warn on this copy too, by its own name.
+                    // A sharing object follows its source in m_objects, and for_each_object_step() marks it after
+                    // the objects that ran the step, so the source's first layer is filled by now; warn on this
+                    // copy too, by its own name.
                     if (const PrintObject *src = obj->get_shared_object())
                         obj->warn_if_first_layer_prints_nothing(*src);
                     obj->set_done(posInfill);
                 }
-            }
-        }
-        for (PrintObject *obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+            });
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posIroning);
                 obj->ironing();
                 hook_after(obj, was_done, posIroning, SlicingPipelineStepPlugin::posIroning);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posIroning))
                     obj->set_done(posIroning);
-            }
-        }
+            });
 
-        // ZAA (Z contouring): after infill and ironing, before path simplification.
+        // ZAA (Z contouring): after infill and ironing, before path simplification. OrcaSlicer #17335 keeps Z contouring
+        // object by object, and so does EdgeSlicer (curved tops share this step).
         // EdgeSlicer, curved tops (P2): an object with curved tops on runs this step after its supports
         // (below), so the curved block is checked against the final support layers.
         for (PrintObject *obj : m_objects) {
@@ -7682,17 +7729,14 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
                 hook_after(obj, was_done, posContouring, SlicingPipelineStepPlugin::posContouring);
             }
 
-        for (PrintObject* obj : m_objects) {
-            if (need_slicing_objects.count(obj) != 0) {
+        for_each_object_step(needs_slicing, [&](PrintObject *obj) {
                 const bool was_done = obj->is_step_done(posDetectOverhangsForLift);
                 obj->detect_overhangs_for_lift();
                 hook_after(obj, was_done, posDetectOverhangsForLift, SlicingPipelineStepPlugin::posDetectOverhangsForLift);
-            }
-            else {
+            }, [](PrintObject *obj) {
                 if (obj->set_started(posDetectOverhangsForLift))
                     obj->set_done(posDetectOverhangsForLift);
-            }
-        }
+            });
     }
     else {
         for (PrintObject *obj : m_objects) {
@@ -8138,23 +8182,21 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
     }
     //BBS
-    for (PrintObject *obj : m_objects) {
-        if (((!use_cache)&&(need_slicing_objects.count(obj) != 0))
-            || (use_cache &&(re_slicing_objects.count(obj) != 0))){
+    for_each_object_step([&](PrintObject *obj) {
+            return (!use_cache && need_slicing_objects.count(obj) != 0) || (use_cache && re_slicing_objects.count(obj) != 0);
+        }, [&](PrintObject *obj) {
             const bool was_done = obj->is_step_done(posSimplifyPath);
             obj->simplify_extrusion_path();
             if (m_pipeline_plugin_active && !was_done && obj->is_step_done(posSimplifyPath))
                 run_pipeline_hook(SlicingPipelineStepPlugin::posSimplifyPath, obj);
-        }
-        else {
+        }, [](PrintObject *obj) {
             if (obj->set_started(posSimplifyPath))
                 obj->set_done(posSimplifyPath);
             if (obj->set_started(posSimplifyInfill))
                 obj->set_done(posSimplifyInfill);
             if (obj->set_started(posSimplifySupportPath))
                 obj->set_done(posSimplifySupportPath);
-        }
-    }
+        });
 
     // BBS
     bool has_adaptive_layer_height = false;

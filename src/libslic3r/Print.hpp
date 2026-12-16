@@ -2102,6 +2102,10 @@ public:
     //SoftFever
     bool &is_BBL_printer() { return m_isBBLPrinter; }
     const bool is_BBL_printer() const { return m_isBBLPrinter; }
+    // Ooze prevention never acts with single extruder multi-material or on a Bambu Lab printer (which has its own
+    // idle-nozzle pre-cooling). The G-code generator ignores the setting there; validate() refuses it on a Bambu Lab
+    // printer, and with single extruder multi-material when the prime tower is on.
+    bool ooze_prevention_unsupported() const { return m_config.single_extruder_multi_material.value || m_isBBLPrinter; }
     // Orca #12781: the wipe tower generator this print uses. Bambu Lab printers always get Type1;
     // the rest follow wipe_tower_type (default Type2). Same rule as resolve_wipe_tower_type(), plus
     // the GUI's vendor flag.

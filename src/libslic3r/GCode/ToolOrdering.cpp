@@ -2164,8 +2164,14 @@ std::vector<FlushMatrix> prepare_flush_matrices(const PrintConfig& print_config)
         if (flush_matrix.size() < filament_nums * filament_nums)
             flush_matrix.resize(filament_nums * filament_nums, 0.f);
         std::vector<std::vector<float>> wipe_volumes;
-        for (unsigned int i = 0; i < filament_nums; ++i)
+        for (unsigned int i = 0; i < filament_nums; ++i) {
             wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * filament_nums, flush_matrix.begin() + (i + 1) * filament_nums));
+            // A filament never flushes into itself (the G-code writer skips f -> f). A non-zero diagonal (a project
+            // whose per-nozzle list was read as one square, design_h2c_rack_nozzle_grouping.md) made the grouping
+            // charge matrix[f][f] on every layer a filament has a nozzle to itself, so filaments shared a rack
+            // nozzle while free ones were left. The command line zeroes its config's diagonal before slicing.
+            wipe_volumes.back()[i] = 0.f;
+        }
         nozzle_flush_mtx.emplace_back(wipe_volumes);
     }
     auto flush_multiplies = (effective_prime_volume_mode(print_config) == PrimeVolumeMode::pvmFast) ? print_config.flush_multiplier_fast.values : std::vector<double>{};
