@@ -236,6 +236,32 @@ FileMeta read_file_meta(const std::string& path)
     return read_gcode_meta(text);
 }
 
+json page_rows(const json& rows, long long now)
+{
+    json out = json::array();
+    if (!rows.is_array()) return out;
+    for (const json& row : rows) {
+        if (!row.is_object() || !row.contains("id") || !row["id"].is_string()) continue;
+        const std::string id = row["id"].get<std::string>();
+        if (!WorkList::valid_target_id(id)) continue;
+        const WorkList::Printer p = WorkList::printer_from_row(row, now);
+        // As Store::plate_clear: a row the hub marks stale is no fact.
+        const bool stale = row.contains("stale") && !(row["stale"].is_boolean() && !row["stale"].get<bool>());
+        auto       str   = [&](const char* k) {
+            return row.contains(k) && row[k].is_string() ? row[k].get<std::string>() : std::string();
+        };
+        std::string name = str("alias");
+        if (name.empty()) name = str("name");
+        if (name.empty()) name = id;
+        std::string model = str("model_key");
+        if (model.empty()) model = str("model");
+        std::string state = !p.online ? "offline" : stale || p.state.empty() ? "unknown" : p.state;
+        out.push_back({ { "id", id }, { "name", name }, { "model", model }, { "online", p.online }, { "state", state },
+                        { "plate_offered", !stale && WorkList::can_confirm_plate(p) } });
+    }
+    return out;
+}
+
 json add_body(const std::string& path, const FileMeta& meta, const std::string& printer_id, long long rev)
 {
     json nozzles = json::array();

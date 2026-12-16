@@ -1,6 +1,7 @@
 #include "WorkListPanel.hpp"
 
 #include "GUI.hpp"
+#include "GcodeArchive.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "RemoteAccess.hpp"
@@ -16,6 +17,7 @@
 #include <wx/webview.h>
 
 #include <cctype>
+#include <ctime>
 #include <thread>
 #include <vector>
 
@@ -124,7 +126,12 @@ void WorkListPanel::OnScriptMessage(wxWebViewEvent& evt)
     case WLP::Message::Kind::Move: call("move", "POST", "/jobs/" + m.id + "/move", json{ { "rev", m.rev }, { "before", m.before } }); break;
     case WLP::Message::Kind::Remove: call("remove", "POST", "/jobs/" + m.id + "/remove", json{ { "rev", m.rev } }); break;
     case WLP::Message::Kind::Edit: call("edit", "POST", "/jobs/" + m.id, m.body); break;
-    case WLP::Message::Kind::AddFiles: add_files(m.id); break;
+    case WLP::Message::Kind::AddFiles: {
+        // Not inside the web view's message callback: the file picker runs its own modal loop.
+        const std::string id = m.id;
+        CallAfter([this, id]() { add_files(id); });
+        break;
+    }
     case WLP::Message::Kind::Invalid:
         if (raw.compare(0, 9, "worklist_") == 0)
             BOOST_LOG_TRIVIAL(warning) << "WorkListPanel: refused message \"" << raw.substr(0, 80) << "\"";
@@ -149,8 +156,18 @@ void WorkListPanel::get_list()
         payload["read_only"] = RemoteHub::no_hub();
         if (list.first == 200) payload["list"] = parse_body(list.second);
         else payload["error"] = error_of(list);
-        const json rows = printers.first == 200 ? parse_body(printers.second) : json();
-        payload["printers"] = rows.is_object() && rows.contains("printers") ? rows["printers"] : json::array();
+        json rows = printers.first == 200 ? parse_body(printers.second) : json();
+        // One spelling of each row's model, as the hub compares them (a Bambu code becomes its name).
+        if (rows.is_object() && rows.contains("printers") && rows["printers"].is_array())
+            for (json& r : rows["printers"]) {
+                if (!r.is_object()) continue;
+                std::string m = r.contains("model_key") && r["model_key"].is_string() ? r["model_key"].get<std::string>() : std::string();
+                if (m.empty() && r.contains("model") && r["model"].is_string()) m = r["model"].get<std::string>();
+                r["model_key"] = GcodeArchive::canonical_model(m, GcodeArchive::model_names());
+            }
+        // The page reads only the Work List's own words for a row (state, plate_offered).
+        payload["printers"] = WLP::page_rows(rows.is_object() && rows.contains("printers") ? rows["printers"] : json::array(),
+                                             (long long) std::time(nullptr));
         RemoteAccess::post_to_app([this, alive, reading, payload]() {
             *reading = false;
             auto a   = alive.lock();
@@ -241,7 +258,7 @@ void WorkListPanel::add_files(const std::string& printer_id)
             for (int attempt = 0; attempt < 2; ++attempt) {
                 try { res = RemoteHub::worklist_call("POST", "/jobs", WLP::add_body(path, meta, printer_id, rev).dump()); } catch (...) {}
                 const json b = parse_body(res.second);
-                if (res.first == 409 && b.is_object() && b.value("code", std::string()) == "stale") {
+                if (res.first == 409 && b.is_object() && b.contains("code") && b["code"].is_string() && b["code"].get<std::string>() == "stale") {
                     rev = read_rev(); // somebody else changed the list: once more on the new rev
                     continue;
                 }

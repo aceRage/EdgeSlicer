@@ -65,6 +65,13 @@ FileMeta    read_gcode_meta(const std::string& text);
 FileMeta    read_file_meta(const std::string& path);
 long long   parse_duration(const std::string& s); // "1d 2h 3m 4s" -> seconds, 0 when unreadable
 
+// The hub's printer rows as the page shows them: {id, name, model, online, state, plate_offered}.
+// `state` is the Work List's own word (WorkList::normalise_state: idle, printing, finished ...;
+// "offline", "unknown" when the row does not say or is out of date), and `plate_offered` is the
+// hub's own rule for "Plate is clear" (Store::plate_clear), so the page never guesses from the
+// vendors' status words. Rows that are not Work List targets (host, connect) are left out.
+nlohmann::json page_rows(const nlohmann::json& rows, long long now);
+
 // The POST /hub/worklist/jobs body for one file: to `printer_id` when given, else to the pool of
 // the model the file was sliced for. Start rule manual (D5).
 nlohmann::json add_body(const std::string& path, const FileMeta& meta, const std::string& printer_id, long long rev);

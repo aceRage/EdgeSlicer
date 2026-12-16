@@ -197,3 +197,40 @@ TEST_CASE("Work List page: reading a file's head and tail", "[WorkList]")
     CHECK(read_file_meta((dir / "x.gcode.3mf").string()).printer_model.empty());
     fs::remove_all(dir);
 }
+
+TEST_CASE("Work List page: printer rows in the Work List's own words", "[WorkList]")
+{
+    const long long now  = 1800000000;
+    const json      rows = json::array({
+        // A Snapmaker U1 standing idle, watched and current: the plate may be confirmed.
+        { { "id", "sm:U1-1" }, { "name", "U1 left" }, { "model", "Snapmaker U1" }, { "online", true }, { "watched", true },
+          { "status_at", now - 2 }, { "print_status", "standby" }, { "stale", false } },
+        // Printing: no plate button.
+        { { "id", "sm:U1-2" }, { "name", "U1 right" }, { "online", true }, { "watched", true }, { "print_status", "printing" } },
+        // Idle but the hub's row is stale.
+        { { "id", "sm:U1-3" }, { "online", true }, { "watched", true }, { "print_status", "standby" }, { "stale", true } },
+        // A word nobody knows.
+        { { "id", "ph:moon-1" }, { "alias", "Voron" }, { "online", true }, { "watched", true }, { "status", "INIT" } },
+        // Offline.
+        { { "id", "ph:moon-2" }, { "online", false }, { "watched", false }, { "status", "standby" } },
+        // Not watched (a cloud list row): idle, but no plate.
+        { { "id", "ph:moon-3" }, { "online", true }, { "watched", false }, { "status", "complete" } },
+        // Not Work List targets, and garbage.
+        { { "id", "host" }, { "online", true } }, { { "id", "connect" } }, 5, { { "name", "no id" } } });
+    const json out = page_rows(rows, now);
+    REQUIRE(out.size() == 6);
+    CHECK(out[0] == json({ { "id", "sm:U1-1" }, { "name", "U1 left" }, { "model", "Snapmaker U1" }, { "online", true },
+                           { "state", "idle" }, { "plate_offered", true } }));
+    CHECK(out[1]["state"] == "printing");
+    CHECK(out[1]["plate_offered"] == false);
+    CHECK(out[2]["state"] == "unknown");
+    CHECK(out[2]["plate_offered"] == false);
+    CHECK(out[2]["name"] == "sm:U1-3");
+    CHECK(out[3]["name"] == "Voron");
+    CHECK(out[3]["state"] == "unknown");
+    CHECK(out[3]["plate_offered"] == false);
+    CHECK(out[4]["state"] == "offline");
+    CHECK(out[5]["state"] == "finished");
+    CHECK(out[5]["plate_offered"] == false);
+    CHECK(page_rows(json::object(), now).empty());
+}
