@@ -2354,10 +2354,10 @@ void WipeTower2::precool_travel_moves(WipeTowerWriter2& writer, float xl, float 
     const float x0 = writer.x();
     const float y  = writer.y();
     // Back over the ram: the ram just went right when m_left_to_right is set, so its lines lie to the left.
-    float far = m_left_to_right ? xl : xr;
-    if (std::abs(far - x0) < 1.f)
-        far = m_left_to_right ? xr : xl;
-    const float length = std::abs(far - x0);
+    float x_far = m_left_to_right ? xl : xr;
+    if (std::abs(x_far - x0) < 1.f)
+        x_far = m_left_to_right ? xr : xl;
+    const float length = std::abs(x_far - x0);
     if (seconds <= 0.f || length < 1.f)
         return;
     const float max_speed = std::max(1.f, m_travel_speed);                       // mm/s
@@ -2367,7 +2367,7 @@ void WipeTower2::precool_travel_moves(WipeTowerWriter2& writer, float xl, float 
     const float feedrate   = float(passes) * length / seconds * 60.f;           // mm/min, total time = seconds
     writer.append("; tower pre-cool travel\n");
     for (int pass = 0; pass < passes; ++pass)
-        writer.travel(pass % 2 == 0 ? far : x0, y, feedrate);
+        writer.travel(pass % 2 == 0 ? x_far : x0, y, feedrate);
 }
 
 // Ram the hot material out of the melt zone, retract the filament into the cooling tubes and let it cool.
