@@ -387,7 +387,11 @@ Decision decide(const Job& job, const Printer& p, const Rule& rule, const PlateT
     // The target. A printer-targeted job only ever goes to its printer; a pool job to its model.
     if (!job.target_printer.empty() && job.target_printer != p.id) return Decision::no(Block::NeedsAttention);
     if (job.target_printer.empty() && !is_pool(job)) return Decision::no(Block::NeedsAttention);
-    if (!model_matches(job.model.empty() ? job.target_model : job.model, p.model)) return Decision::no(Block::ModelMismatch);
+    // A file whose model could not be read (design 7.2) may only go to one named printer and never
+    // starts by itself; a person's Start onto that printer is allowed.
+    const bool unread_model = job.model.empty() && !job.target_printer.empty() && trigger == Trigger::Manual;
+    if (!unread_model && !model_matches(job.model.empty() ? job.target_model : job.model, p.model))
+        return Decision::no(Block::ModelMismatch);
     if (!lane_includes(job, p)) return Decision::no(Block::ModelMismatch); // a pool of another model
 
     // Rule 2 (type) and rule 1 (switches, schedule).

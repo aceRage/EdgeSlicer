@@ -282,6 +282,14 @@ TEST_CASE("work list: decide - a manual Start skips the automatic-only rules, no
         CHECK(s.run(Trigger::Manual).reason == Block::LanePaused);
     }
     {
+        // A file whose model could not be read: a person may start it on its one named printer,
+        // the scheduler never.
+        Scene s;
+        s.j.model = "";
+        CHECK(s.run(Trigger::Manual).start);
+        CHECK(s.run(Trigger::Auto).reason == Block::ModelMismatch);
+    }
+    {
         // A Bambu printer with no LAN route: Export / Hand off only, never a send (D11).
         Scene s;
         s.p.kind         = "bambu";
