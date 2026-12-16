@@ -219,15 +219,19 @@ TEST_CASE("Ooze prevention: the U1 and other non-Bambu tool changers still accep
 
 TEST_CASE("Ooze prevention: the generator ignores it on an H2D (an old project that skips validate)", "[OozePrevention]")
 {
-    // One model for both slices: the object label ids in the G-code come from the model objects.
+    // Prime tower off: that is where main wrote ooze prevention's ";cooldown" standby lines on an H2D (with the tower on
+    // the slice came out the same either way). One model for both slices: the object label ids in the G-code come from
+    // the model objects.
     std::string gcode[2];
     Model       model;
     for (int ooze = 0; ooze < 2; ++ooze) {
         Print print;
-        apply_and_validate(print, model, machine_config(H2D, 2, ooze == 1, true), 2, true);
+        apply_and_validate(print, model, machine_config(H2D, 2, ooze == 1, false), 2, true);
         print.set_status_silent();
         gcode[ooze] = without_config_block(Test::gcode(print));
     }
     REQUIRE_FALSE(gcode[0].empty());
+    // Two filaments change on every layer, so ooze prevention would have parked the idle nozzle.
+    CHECK_THAT(gcode[1], !Contains(";cooldown"));
     CHECK(gcode[1] == gcode[0]);
 }
