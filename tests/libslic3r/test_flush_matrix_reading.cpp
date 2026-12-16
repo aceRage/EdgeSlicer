@@ -523,3 +523,134 @@ TEST_CASE("The per-nozzle layer order stays fast with sixteen filaments on one n
     for (size_t layer = 0; layer < layers.size(); ++layer)
         CHECK(by_extruder[layer].size() == layers[layer].size());
 }
+
+// H2C flush fix PR 2: what the GUI makes of a flush_volumes_matrix it loads (normalize_loaded_flush_matrix).
+namespace {
+
+// A clean Bambu per-nozzle list: zero diagonals, block 0 larger above the diagonal, block 1 larger below it.
+std::vector<double> clean_bambu_list(size_t n, size_t blocks = 2)
+{
+    std::vector<double> values(blocks * n * n, 0.);
+    for (size_t b = 0; b < blocks; ++b)
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = 0; j < n; ++j)
+                if (i != j)
+                    values[b * n * n + i * n + j] = 100. + 10. * double(i) + double(j) + ((i < j) == (b == 0) ? 300. : 0.);
+    return values;
+}
+
+// What the readers before the fix made of a list: one floor(sqrt(size)) square, cut (or padded) to n x n.
+std::vector<double> scrambled_by_old_reader(const std::vector<double> &list, size_t n)
+{
+    const size_t        old_n = size_t(std::sqrt(double(list.size())) + 1e-9);
+    std::vector<double> out;
+    for (size_t i = 0; i < n; ++i)
+        for (size_t j = 0; j < n; ++j)
+            out.push_back(i < old_n && j < old_n ? list[i * old_n + j] : (i == j ? 0. : 280.));
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("A Bambu per-nozzle flush list loads as one matrix of the larger value per pair", "[FlushMatrix][FlushMatrixLoad]")
+{
+    for (size_t n : { 2, 3, 4, 10 }) {
+        INFO("filaments " << n);
+        const std::vector<double> list   = clean_bambu_list(n);
+        std::vector<double>       values = list;
+        CHECK(normalize_loaded_flush_matrix(values, 2, n) == FlushMatrixLoad::Collapsed);
+        REQUIRE(values.size() == n * n);
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = 0; j < n; ++j) {
+                const double expected = i == j ? 0. : std::max(list[i * n + j], list[n * n + i * n + j]);
+                CHECK(values[i * n + j] == expected);
+            }
+    }
+    SECTION("a list of another filament count is made one matrix of its own size, for the resize after it")
+    {
+        std::vector<double> values = clean_bambu_list(3);
+        CHECK(normalize_loaded_flush_matrix(values, 2, 4) == FlushMatrixLoad::Collapsed);
+        CHECK(values.size() == 9);
+    }
+    SECTION("float noise on a block diagonal (Bambu files carry denormals) is not damage")
+    {
+        std::vector<double> values = clean_bambu_list(3);
+        values[0]                  = 1.04632e-311;
+        values[9 + 4]              = 0.25;
+        CHECK(normalize_loaded_flush_matrix(values, 2, 3) == FlushMatrixLoad::Collapsed);
+        CHECK(values[0] == 0.);
+        CHECK(values[4] == 0.);
+    }
+}
+
+TEST_CASE("A clean single flush matrix loads untouched", "[FlushMatrix][FlushMatrixLoad]")
+{
+    SECTION("N x N on two nozzles")
+    {
+        for (size_t n : { 1, 2, 3, 10 }) {
+            INFO("filaments " << n);
+            const std::vector<double> clean  = block_of(clean_bambu_list(n), n, 0);
+            std::vector<double>       values = clean;
+            CHECK(normalize_loaded_flush_matrix(values, 2, n) == FlushMatrixLoad::Clean);
+            CHECK(values == clean);
+        }
+    }
+    SECTION("a U1's 4 x 4 default kept for two filaments is one square, not four 2 x 2 blocks")
+    {
+        // tests/data/support_corpus/twopart_modifier_group.3mf: 16 values, 2 filaments, 4 nozzles.
+        const std::vector<double> four = { 0, 280, 280, 280, 280, 0, 280, 280, 280, 280, 0, 280, 280, 280, 280, 0 };
+        std::vector<double>       values = four;
+        CHECK(normalize_loaded_flush_matrix(values, 4, 2) == FlushMatrixLoad::Clean);
+        CHECK(values == four);
+    }
+    SECTION("one nozzle, any length, and an empty list")
+    {
+        std::vector<double> values = clean_bambu_list(3, 1);
+        const std::vector<double> before = values;
+        CHECK(normalize_loaded_flush_matrix(values, 1, 3) == FlushMatrixLoad::Clean);
+        CHECK(values == before);
+        std::vector<double> odd(10, 280.);
+        CHECK(normalize_loaded_flush_matrix(odd, 2, 3) == FlushMatrixLoad::Clean);
+        CHECK(odd.size() == 10);
+        std::vector<double> none;
+        CHECK(normalize_loaded_flush_matrix(none, 2, 3) == FlushMatrixLoad::Clean);
+    }
+    SECTION("one filament: its single entry never counts")
+    {
+        std::vector<double> one = { 140. };
+        CHECK(normalize_loaded_flush_matrix(one, 2, 1) == FlushMatrixLoad::Clean);
+        CHECK(one == std::vector<double>{ 140. });
+    }
+}
+
+TEST_CASE("A flush matrix scrambled from a per-nozzle list is found damaged", "[FlushMatrix][FlushMatrixLoad]")
+{
+    SECTION("the old floor(sqrt) reading of 2 x N x N leaves a non-zero diagonal; values are left for the recalculation")
+    {
+        for (size_t n : { 3, 4, 10 }) {
+            INFO("filaments " << n);
+            const std::vector<double> scrambled = scrambled_by_old_reader(clean_bambu_list(n), n);
+            std::vector<double>       values    = scrambled;
+            CHECK(normalize_loaded_flush_matrix(values, 2, n) == FlushMatrixLoad::Damaged);
+            CHECK(values == scrambled);
+        }
+    }
+    SECTION("the Franky H2C project's matrix (EdgeSlicer 2.4.9.13): diagonal 0, 647, 334, ...")
+    {
+        std::vector<double> values(100, 300.);
+        const double        diagonal[10] = { 0, 647, 334, 222, 287, 319, 545, 311, 900, 262 };
+        for (size_t i = 0; i < 10; ++i)
+            values[i * 10 + i] = diagonal[i];
+        CHECK(normalize_loaded_flush_matrix(values, 2, 10) == FlushMatrixLoad::Damaged);
+    }
+    SECTION("a per-nozzle list with a non-zero block diagonal is made one matrix and recalculated")
+    {
+        // tests/data/bambu_compat_3mf/auto_pa_line_dual.3mf (Bambu Studio 02.00.02.01) has 585, 294, ... there.
+        std::vector<double> values = clean_bambu_list(3);
+        values[9 + 4]              = 585.;
+        CHECK(normalize_loaded_flush_matrix(values, 2, 3) == FlushMatrixLoad::Damaged);
+        REQUIRE(values.size() == 9);
+        for (size_t i = 0; i < 3; ++i)
+            CHECK(values[i * 3 + i] == 0.);
+    }
+}

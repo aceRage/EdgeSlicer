@@ -516,6 +516,10 @@ public:
         { if (m_last_project_load) m_last_project_load->printer = this->printers.get_selected_preset_name(); }
     // The project is saved or replaced: nothing to keep any more.
     void                        forget_project_value_resets() { m_project_value_resets.clear(); m_last_project_load.reset(); }
+    // H2C flush fix PR 2: the last load_config_model() found a damaged flush_volumes_matrix (normalize_loaded_flush_matrix):
+    // the GUI recalculates it from the filament colours and says so, then clears this.
+    bool                        flush_matrix_needs_recalc() const { return m_flush_matrix_needs_recalc; }
+    void                        clear_flush_matrix_needs_recalc() { m_flush_matrix_needs_recalc = false; }
     // The vendor profile versions the current presets are based on, "<vendor id>=<version>", written into a
     // project as "profile_vendor_versions": on open, presets of a vendor whose installed version still matches keep
     // the project's values.
@@ -1041,6 +1045,10 @@ private:
     // What the last project load put back (project_value_resets()), and the project's settings as they came in, kept
     // only while there is something for keep_project_values() to restore.
     std::vector<ProjectValueReset> m_project_value_resets;
+    bool                           m_flush_matrix_needs_recalc{ false };
+    // Normalize a flush_volumes_matrix read from the selected printer's app config entry (Snapmaker #876) before it is
+    // used; false when it is damaged and must not be applied.
+    bool                           normalize_stored_flush_matrix(std::vector<double> &values) const;
     struct LastProjectLoad
     {
         std::string        name_or_path;
