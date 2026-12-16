@@ -143,6 +143,7 @@ add_executable(${_TEST_NAME}_tests
     remote_error_actions_tests.cpp
     plate_focus_hide_tests.cpp
     dialog_work_area_tests.cpp
+    window_aspect_tests.cpp
     gizmo_volume_refs_tests.cpp
     gizmo_rectangle_selection_tests.cpp
     gizmo_view_size_tests.cpp
