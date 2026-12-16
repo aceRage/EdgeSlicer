@@ -736,6 +736,7 @@ PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer
     use.extruder_change_target = switch_on && (bbl_multi_nozzle || tool_changer);
     use.extruder_change_travel = bbl_multi_nozzle || (switch_on && tool_changer);
     use.hotend_change          = is_bbl_printer && rack && !hotend_as_extruder;
+    use.tower_dwell            = switch_on && tool_changer;
     return use;
 }
 
@@ -5920,9 +5921,34 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionFloats({ 0 }));
 
+    // Edge (tower cool phase 3, D2): also sizes the outgoing tool's dwell on the Type 2 prime tower of other tool changers
+    // (WipeTower2), with tower_precool_max_time. Shown in Printer > Multimaterial > Advanced there (index 0, one value
+    // read for every tool); Bambu Lab printers keep one value per extruder variant and do not show it.
     def = this->add("hotend_cooling_rate", coFloats);
+    def->label = L("Hotend cooling rate");
+    def->tooltip = L("How fast an idle hotend cools, in degrees per second.\n"
+                     "Tool changers with Enable pre-heating: the outgoing tool stays over the prime tower after its ram "
+                     "for (print temperature - precooling target) / this rate seconds while it cools, at most the "
+                     "Maximum tower cool-down time, plus the filament's Travel time after ramming. 0 means no computed time.");
+    def->sidetext = "°C/s"; // no translation, as "°C"
+    def->min = 0;
+    def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{ 2 });
+
+    // Edge (tower cool phase 3, D3): the cap of the computed dwell above. 0 keeps the tower pre-cool of PR 2 (the
+    // filament's travel time only).
+    def = this->add("tower_precool_max_time", coFloat);
+    def->label = L("Maximum tower cool-down time");
+    def->tooltip = L("Tool changers with Enable pre-heating: the longest time the outgoing tool waits over the prime "
+                     "tower, moving, for its nozzle to cool to the filament's precooling target (computed from the "
+                     "Hotend cooling rate). Slicing shows a notice when this limit cuts the time. The filament's Travel "
+                     "time after ramming is added on top. 0 means no computed cool-down time.");
+    def->sidetext = L("s");
+    def->min = 0;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(15.));
 
     def = this->add("hotend_heating_rate", coFloats);
     def->nullable = true;

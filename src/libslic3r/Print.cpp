@@ -1249,6 +1249,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "filament_pre_cooling_temperature"
             || opt_key == "filament_pre_cooling_temperature_nc"
             || opt_key == "hotend_cooling_rate"
+            || opt_key == "tower_precool_max_time" // Edge: tower cool phase 3, the dwell WipeTower2 writes
             || opt_key == "wipe_tower_cone_angle"
             || opt_key == "wipe_tower_extra_spacing"
             || opt_key == "wipe_tower_max_purge_speed"

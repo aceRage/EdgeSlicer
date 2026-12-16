@@ -2922,6 +2922,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloats,              hotend_heating_rate))
     ((ConfigOptionFloats,              hotend_cooling_rate_on_rack)) // BBS 2.9.1 H3C: idle hotend in the rack
     ((ConfigOptionBool,                enable_pre_heating))  // BBS: idle-nozzle pre-cooling / pre-heating (GCode/PreCoolingInjector)
+    ((ConfigOptionFloat,               tower_precool_max_time)) // Edge (U1 tower cool phase 3): cap of the computed tower dwell, s
     ((ConfigOptionInts,                nozzle_flush_dataset))
     ((ConfigOptionStrings,             filament_extruder_variant))
     ((ConfigOptionInts,                filament_self_index))
@@ -3617,6 +3618,10 @@ struct PreCoolFieldUse
     bool extruder_change_travel = false;
     // "Hotend change" target and travel time: a Bambu Lab rack not driven as separate extruders (H2C).
     bool hotend_change = false;
+    // Edge (tower cool phase 3, tests/design_u1_tower_cool_phase3.md 5.3): the printer's hotend_cooling_rate and
+    // tower_precool_max_time, which size the outgoing tool's dwell on the tower: enable_pre_heating on a
+    // tower_precool_printer(). (Bambu Lab printers keep their per-variant rate hidden.)
+    bool tower_dwell = false;
 };
 PreCoolFieldUse precool_field_use(const ConfigBase &printer, bool is_bbl_printer);
 // The same mapping from the raw values, for callers that only hold a DynamicPrintConfig or the
