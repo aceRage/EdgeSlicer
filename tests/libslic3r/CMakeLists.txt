@@ -51,6 +51,10 @@ add_executable(${_TEST_NAME}_tests
 	test_device_info_json.cpp
 	test_memory_guard_policy.cpp
 	test_aabbindirect.cpp
+	test_model_volume_caches.cpp
+	test_parallel_for_first_error.cpp
+	test_expolygon_contains.cpp
+	test_kdtree_visit_nearby.cpp
 	test_lightning.cpp
 	test_arachne.cpp
 	test_arachne_walls.cpp

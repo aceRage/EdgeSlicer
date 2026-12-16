@@ -11,14 +11,17 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/MixedFilamentCliGates.hpp"
+#include "libslic3r/MemoryMode.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Slicing.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
 #include "test_data.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <initializer_list>
 #include <boost/filesystem/path.hpp>
 #include <boost/nowide/cstdio.hpp>
@@ -3682,4 +3685,237 @@ TEST_CASE("Overlapping objects are reported at their lowest conflicting layer", 
         REQUIRE(conflict.has_value());
         CHECK(std::abs(conflict->_height - print.objects().front()->layers().front()->bottom_z()) < EPSILON);
     }
+}
+
+// OrcaSlicer #17335 hashes the conflict checker's grid cells and moves the paths instead of copying them; its other two
+// cases (upstream test_conflict_checker.cpp), with the models set up here as above.
+namespace {
+
+// The conflict result of a print of the given objects, each a cube of its own height (so that none shares another's
+// layers) placed at the given offsets, every copy of an object at one offset, not arranged apart.
+ConflictResultOpt conflict_of_cubes(const std::vector<std::vector<double>> &copies_x_of_objects)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 } });
+    Slic3r::Model model;
+    Slic3r::Print print;
+    for (size_t i = 0; i < copies_x_of_objects.size(); ++ i) {
+        ModelObject *object = model.add_object();
+        object->name        = "cube " + std::to_string(i);
+        object->add_volume(make_cube(10., 10., 10. - 0.6 * double(i)));
+        for (double x : copies_x_of_objects[i])
+            object->add_instance()->set_offset(Vec3d(100. + x, 100., 0.));
+        object->ensure_on_bed();
+        print.auto_assign_extruders(object);
+    }
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+    return print.get_conflict_result();
+}
+
+} // namespace
+
+TEST_CASE("Objects apart from each other have no path conflict", "[Print][ConflictChecker]")
+{
+    // 30 mm between the cube origins leaves a 20 mm gap between the 10 mm cubes; 5 mm puts half of each in the other.
+    CHECK_FALSE(conflict_of_cubes({ { 0. }, { 30. } }).has_value());
+    const ConflictResultOpt crossing = conflict_of_cubes({ { 0. }, { 5. } });
+    REQUIRE(crossing.has_value());
+    CHECK(crossing->_obj1 != crossing->_obj2);
+    CHECK(crossing->_height <= 10.);
+}
+
+TEST_CASE("Copies of an object printed over each other are reported as a path conflict", "[Print][ConflictChecker]")
+{
+    // Half of each copy in the other (copies right on top of each other print the same lines, which do not cross).
+    CHECK(conflict_of_cubes({ { 0., 5. } }).has_value());
+    CHECK_FALSE(conflict_of_cubes({ { 0., 30. } }).has_value());
+}
+
+// OrcaSlicer #17335 runs the object steps of Print::process() on the objects together. EdgeSlicer keeps them object by
+// object in Low RAM mode, which makes Low RAM the reference here: the G-code must not change.
+namespace {
+
+struct MemoryModeScope
+{
+    MemoryMode previous = memory_mode_setting();
+    explicit MemoryModeScope(MemoryMode mode) { set_memory_mode(mode); }
+    ~MemoryModeScope() { set_memory_mode(previous); }
+};
+
+// Five different objects, one of them with copies at three scales (three PrintObjects of one ModelObject), with walls,
+// infill, supports and ironing on.
+void make_plate(Slic3r::Model &model, Slic3r::Print &print, DynamicPrintConfig &config, const std::string &density = "15%")
+{
+    config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", "0.2" }, { "initial_layer_print_height", "0.2" },
+                                    { "sparse_infill_density", density }, { "enable_support", "1" },
+                                    { "ironing_type", "top" }, { "layer_change_gcode", "G92 E0" } });
+    const std::vector<std::pair<TestMesh, Vec3d>> meshes = { { TestMesh::cube_20x20x20, Vec3d(60., 60., 0.) },
+                                                             { TestMesh::overhang, Vec3d(120., 60., 0.) },
+                                                             { TestMesh::pyramid, Vec3d(180., 60., 0.) },
+                                                             { TestMesh::cube_with_hole, Vec3d(60., 150., 0.) } };
+    for (const auto &[mesh, offset] : meshes) {
+        ModelObject *object = model.add_object();
+        object->name        = "object " + std::to_string(model.objects.size());
+        object->add_volume(Test::mesh(mesh));
+        object->add_instance()->set_offset(offset);
+    }
+    ModelObject *copies = model.add_object();
+    copies->name        = "copies";
+    copies->add_volume(make_cube(10., 12., 8.));
+    for (double scale : { 1., 1.5, 0.7 }) {
+        ModelInstance *instance = copies->add_instance();
+        instance->set_offset(Vec3d(130. + 30. * double(copies->instances.size()), 160., 0.));
+        instance->set_scaling_factor(Vec3d(scale, scale, scale));
+    }
+    for (ModelObject *object : model.objects) {
+        object->ensure_on_bed();
+        print.auto_assign_extruders(object);
+    }
+    print.set_status_silent();
+    print.apply(model, config);
+}
+
+// The G-code without its comments (which carry the time of the export).
+std::string gcode_moves(Slic3r::Print &print)
+{
+    std::istringstream in(Test::gcode(print));
+    std::string        out, line;
+    while (std::getline(in, line))
+        if (! line.empty() && line.front() != ';')
+            out += line + '\n';
+    return out;
+}
+
+std::string plate_moves(MemoryMode mode, const std::string &density = "15%")
+{
+    MemoryModeScope    scope(mode);
+    Slic3r::Model      model;
+    Slic3r::Print      print;
+    DynamicPrintConfig config;
+    make_plate(model, print, config, density);
+    REQUIRE(print.objects().size() >= 6);
+    return gcode_moves(print);
+}
+
+} // namespace
+
+TEST_CASE("Objects processed together give the G-code they give one after another", "[Print][ParallelObjects][slow]")
+{
+    const std::string together = plate_moves(MemoryMode::Normal);
+    CHECK(! together.empty());
+    CHECK(together == plate_moves(MemoryMode::Low));
+    // And again, so that a race would have a second chance to show.
+    CHECK(together == plate_moves(MemoryMode::Normal));
+}
+
+TEST_CASE("Objects processed together again after a setting change give a fresh slice's G-code", "[Print][ParallelObjects][slow]")
+{
+    MemoryModeScope    scope(MemoryMode::Normal);
+    Slic3r::Model      model;
+    Slic3r::Print      print;
+    DynamicPrintConfig config;
+    make_plate(model, print, config);
+    print.process();
+    config.set_deserialize_strict({ { "sparse_infill_density", "35%" } });
+    print.apply(model, config);
+    CHECK(gcode_moves(print) == plate_moves(MemoryMode::Normal, "35%"));
+}
+
+TEST_CASE("The status callback is not entered by two objects at once", "[Print][ParallelObjects]")
+{
+    MemoryModeScope    scope(MemoryMode::Normal);
+    Slic3r::Model      model;
+    Slic3r::Print      print;
+    DynamicPrintConfig config;
+    make_plate(model, print, config);
+    std::atomic<int> inside { 0 }, most_inside { 0 }, calls { 0 };
+    print.set_status_callback([&](const PrintBase::SlicingStatus &) {
+        const int now = ++ inside;
+        int       most = most_inside.load();
+        while (now > most && ! most_inside.compare_exchange_weak(most, now)) {}
+        ++ calls;
+        -- inside;
+    });
+    print.process();
+    CHECK(calls > 0);
+    CHECK(most_inside == 1);
+}
+
+// OrcaSlicer #17335 places the seams of up to four objects at once (one at a time in Low RAM mode).
+TEST_CASE("Seams placed on sixteen objects at once are the seams placed one object at a time", "[Print][ParallelObjects][Seam][slow]")
+{
+    const std::string seam = GENERATE(std::string("random"), std::string("aligned"));
+    CAPTURE(seam);
+    auto moves = [&seam](MemoryMode mode) {
+        MemoryModeScope    scope(mode);
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({ { "layer_height", "0.2" }, { "initial_layer_print_height", "0.2" },
+                                        { "seam_position", seam }, { "layer_change_gcode", "G92 E0" } });
+        Slic3r::Model model;
+        Slic3r::Print print;
+        for (int i = 0; i < 16; ++ i) {
+            ModelObject *object = model.add_object();
+            object->name        = "cube " + std::to_string(i);
+            // Each its own size, so that no object shares another's layers.
+            object->add_volume(make_cube(8. + 0.5 * double(i % 4), 8. + 0.5 * double(i / 4), 4. + 0.25 * double(i)));
+            object->add_instance()->set_offset(Vec3d(40. + 25. * double(i % 4), 40. + 25. * double(i / 4), 0.));
+            object->ensure_on_bed();
+            print.auto_assign_extruders(object);
+        }
+        print.set_status_silent();
+        print.apply(model, config);
+        REQUIRE(print.objects().size() == 16);
+        return gcode_moves(print);
+    };
+    const std::string together = moves(MemoryMode::Normal);
+    CHECK(! together.empty());
+    CHECK(together == moves(MemoryMode::Low));
+}
+
+// OrcaSlicer #17335: the PrintObjects made from one ModelObject (one per scale here) share its ModelVolume, whose paint
+// caches (ModelVolume::get_extruders(), the MM segmentation) the objects now read at once.
+TEST_CASE("Copies of a painted object at three scales processed together give the G-code they give one at a time", "[Print][ParallelObjects][slow]")
+{
+    auto moves = [](MemoryMode mode) {
+        MemoryModeScope    scope(mode);
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_num_extruders(2);
+        config.set_num_filaments(2);
+        config.option<ConfigOptionFloats>("filament_diameter")->values = { 1.75, 1.75 };
+        config.option<ConfigOptionStrings>("filament_colour")->values  = { "#FF0000", "#0000FF" };
+        config.option<ConfigOptionFloats>("nozzle_diameter")->values   = { 0.4, 0.4 };
+        config.option<ConfigOptionBool>("single_extruder_multi_material")->value = false;
+        config.option<ConfigOptionBool>("enable_prime_tower")->value             = false;
+        config.set_deserialize_strict({ { "layer_height", "0.2" }, { "initial_layer_print_height", "0.2" },
+                                        { "layer_change_gcode", "G92 E0" } });
+        Slic3r::Model model;
+        Slic3r::Print print;
+        ModelObject  *object = model.add_object();
+        object->name         = "painted";
+        ModelVolume  *volume = object->add_volume(TriangleMesh(its_make_cube(12., 12., 6.)));
+        volume->config.set("extruder", 1);
+        // Every other facet in filament 2.
+        TriangleSelector selector(volume->mesh());
+        for (int f = 0; f < int(volume->mesh().its.indices.size()); f += 2)
+            selector.set_facet(f, EnforcerBlockerType(2));
+        REQUIRE(volume->mmu_segmentation_facets.set(selector));
+        for (double scale : { 1., 1.4, 0.8 }) {
+            ModelInstance *instance = object->add_instance();
+            instance->set_offset(Vec3d(60. + 40. * double(object->instances.size()), 100., 0.));
+            instance->set_scaling_factor(Vec3d(scale, scale, scale));
+        }
+        object->ensure_on_bed();
+        print.auto_assign_extruders(object);
+        print.set_status_silent();
+        print.apply(model, config);
+        REQUIRE(print.objects().size() == 3);
+        return gcode_moves(print);
+    };
+    const std::string together = moves(MemoryMode::Normal);
+    CHECK(together.find("T1") != std::string::npos);
+    CHECK(together == moves(MemoryMode::Low));
+    CHECK(together == moves(MemoryMode::Normal));
 }
