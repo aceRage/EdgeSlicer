@@ -12366,7 +12366,7 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             diameter_combo->Enable(false);
         }
 
-        diameter_combo->Bind(wxEVT_COMBOBOX, [this, diameter_combo, i, extra_sizes, variant_count = diameters.size()](wxCommandEvent& event) {
+        diameter_combo->Bind(wxEVT_COMBOBOX, [this, diameter_combo, i, extra_sizes, overridden, variant_count = diameters.size()](wxCommandEvent& event) {
 
             const auto &printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
 
@@ -12379,9 +12379,11 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             // OrcaSlicer #17659: a user preset that changed its nozzle, saved or not, stands for that
             // nozzle (PresetBundle::printer_preset_variant()): picking it keeps the preset. Device sync
             // and mixed-nozzle / rack machines stay on the paths below (P7 extra sizes, per-tool combos).
+            // Per-nozzle process P7: with a size set for the project, picking the preset's own size
+            // still goes on, to clear that size.
             PresetBundle *preset_bundle = wxGetApp().preset_bundle;
             const Preset &edited        = preset_bundle->printers.get_edited_preset();
-            if (PresetBundle::printer_preset_variant(edited) == diameter.ToStdString() &&
+            if (!overridden && PresetBundle::printer_preset_variant(edited) == diameter.ToStdString() &&
                 !has_mixed_nozzle_diameters(edited.config))
                 return;
 
