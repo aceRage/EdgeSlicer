@@ -3941,9 +3941,13 @@ void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, 
         m_extruder_temps[filament_id] = temperature;
         return;
     }
-    // Another tool: it heats the filament of the same number, if there is one.
-    if (tool >= 0.f && static_cast<size_t>(tool) < m_extruder_temps.size())
-        m_extruder_temps[static_cast<size_t>(tool)] = temperature;
+    // Another tool: it heats that tool's filament, if there is one.
+    // Per-nozzle process P4: the writer names assigned tools, so T is read back as a filament.
+    if (tool < 0.f)
+        return;
+    const size_t other_filament = filament_of_output_tool(static_cast<unsigned int>(tool));
+    if (other_filament < m_extruder_temps.size())
+        m_extruder_temps[other_filament] = temperature;
 }
 
 void GCodeProcessor::process_M106(const GCodeReader::GCodeLine& line)
