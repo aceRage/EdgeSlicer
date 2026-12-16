@@ -2227,6 +2227,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
                                          (long long) std::chrono::duration_cast<std::chrono::seconds>(
                                              std::chrono::system_clock::now() - m->last_push_time).count() :
                                          (long long) -1;
+                // The Work List (design 4.2 rule 3): only the printer's own push over a live
+                // session is a watched fact, dated when it arrived.
+                p["watched"]   = m->is_connected() && rs.source == "report";
+                p["status_at"] = m->m_push_count > 0 ? (long long) std::chrono::system_clock::to_time_t(m->last_push_time) : 0LL;
             }
             p["percent"]      = m->mc_print_percent;
             p["left_time_s"]  = m->mc_left_time;
@@ -2355,6 +2359,10 @@ RemoteAccess::ApiResponse RemoteAccess::api_printers(int plate, bool watching)
             (*out)["configured"] = std::move(kept);
         }
     } catch (...) {}
+    // Every row says whether its state is a watched fact (the Work List, design 4.2 rule 3). A
+    // source that did not say is not watched: unknown is never idle.
+    for (nlohmann::json& p : (*out)["printers"])
+        if (p.is_object() && !p.contains("watched")) p["watched"] = false;
     // Every row is a printer set up here (see `configured` above).
     if ((*out).contains("configured") && (*out)["configured"].is_array())
         for (const nlohmann::json& p : (*out)["printers"])

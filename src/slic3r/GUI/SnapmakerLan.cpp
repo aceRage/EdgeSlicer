@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -1120,6 +1121,10 @@ void list_printers(json& printers)
         p["left_time_s"]    = left_time_s(s);
         p["task"]           = s.filename;
         p["login_required"] = s.login_required;
+        // The Work List (design 4.2 rule 3): a printer that answered (and wants no login) is
+        // watched; status_at is when that reading was taken.
+        p["watched"]        = s.online && !s.login_required && s.age_ms >= 0;
+        p["status_at"]      = s.age_ms >= 0 ? (long long) std::time(nullptr) - s.age_ms / 1000 : 0LL;
         p["can_upload"]     = s.online && !s.login_required;
         p["can_print"]      = s.online && !s.login_required;
         p["bed_temp"]       = s.bed_temp;
