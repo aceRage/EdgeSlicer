@@ -234,6 +234,8 @@ static std::vector<std::pair<TreeSupportSettings, std::vector<size_t>>> group_me
     print_object.project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers_layers);
     // The overhangs the fin walls hold (Support/FinWalls.hpp) get no support. No-op with the walls off.
     print_object.append_fin_wall_blockers(blockers_layers);
+    // Painted anchor points enforce support too, like enforcer paint (added after the blockers, so they win). No-op with Support anchors Off.
+    print_object.append_anchor_paint_enforcers(enforcers_layers);
     const int                support_threshold      = config.support_threshold_angle.value;
     const bool               support_threshold_auto = support_threshold == 0;
     // +1 makes the threshold inclusive
