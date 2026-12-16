@@ -9087,8 +9087,14 @@ void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_
         }
     }
 
-    if (need_recreate_gui)
-        recreate_GUI(_L("Changing application language"));
+    if (need_recreate_gui) {
+        // Language sets pending_language; region switch only sets recreate_GUI (Edge-only).
+        const wxString recreate_msg = pending_language.empty() ? _L("Change Region")
+                                                               : _L("Changing application language");
+        recreate_GUI(recreate_msg);
+        if (pending_language.empty())
+            update_publish_status();
+    }
 }
 
 bool GUI_App::has_unsaved_preset_changes() const
