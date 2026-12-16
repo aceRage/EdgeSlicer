@@ -963,6 +963,19 @@ private:
 
     // BBS
     Print* m_curr_print = nullptr;
+    // OrcaSlicer #17335: the layers of every object below the layer being exported, which needs_retraction() searches for
+    // overhangs a travel crosses: collected once per z range rather than once per travel.
+    struct OverhangLayersCache
+    {
+        bool                     valid = false;
+        float                    z_min = 0.f;
+        float                    z_max = 0.f;
+        std::vector<size_t>      idx_of_object_sorted;
+        // Of each object, sorted by the area of their overhangs' bounding box, largest first.
+        std::vector<LayerPtrs>   layers_of_objects;
+        std::vector<BoundingBox> boundingBox_for_objects;
+        VecOfPoints              objects_instances_shift;
+    } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
     // BBS (new_extruder_retracted_length): the retraction each extruder was left with when the head last
     // switched away from it, by logical extruder (filament_map - 1), as Bambu Studio's per-extruder retraction

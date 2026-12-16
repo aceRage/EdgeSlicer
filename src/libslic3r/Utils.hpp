@@ -93,6 +93,10 @@ extern std::string log_memory_info(bool ignore_loglevel = false);
 // Debug-level log line "memory step [where] WorkingSet ...; PrivateBytes ...; Pagefile(peak) ..." (Windows: the
 // peak is the peak commit so far). Nothing below debug level. Marks step boundaries of a slice for memory traces.
 extern void log_memory_step(const char *where);
+// Windows: the process's private bytes, and the live bytes of the process heap (the CRT's malloc; tbbmalloc's pools
+// are outside it). 0 where not measured (other platforms, or the call failed).
+extern size_t current_process_private_bytes();
+extern size_t current_process_heap_live_bytes();
 extern void disable_multi_threading();
 // Returns the size of physical memory (RAM) in bytes.
 extern size_t total_physical_memory();
