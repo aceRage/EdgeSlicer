@@ -79,7 +79,7 @@ static std::string sval(const json& j, const char* key)
 static json error_body(const std::string& code, const std::string& text) { return json{ { "error", text }, { "code", code } }; }
 static Reply err(int status, const std::string& code, const std::string& text) { return Reply{ status, error_body(code, text) }; }
 
-static std::string lower(std::string s)
+static std::string lower_ascii_name(std::string s)
 {
     for (char& c : s) c = (char) std::tolower((unsigned char) c);
     return s;
@@ -93,7 +93,7 @@ static bool ends_with(const std::string& s, const std::string& tail)
 // A file name the store keeps: the extension stays, everything odd becomes '_'.
 static std::string safe_name(const std::string& name)
 {
-    const std::string l   = lower(name);
+    const std::string l   = lower_ascii_name(name);
     const std::string ext = ends_with(l, ".gcode.3mf") ? ".gcode.3mf" : ".gcode";
     std::string       stem = name.substr(0, name.size() - std::min(name.size(), ext.size()));
     std::string       out;
@@ -336,14 +336,14 @@ Reply Store::add(const json& body, const json& printer_row, const std::string& s
     const fs::path            src = upath(file);
     if (file.empty() || !fs::is_regular_file(src, ec)) return err(400, "no_file", "The file to queue was not found.");
     const std::string name = ustr(src.filename());
-    const std::string lname = lower(name);
+    const std::string lname = lower_ascii_name(name);
     if (!ends_with(lname, ".gcode") && !ends_with(lname, ".gcode.3mf"))
         return err(400, "not_sliced", "Only sliced files (.gcode, .gcode.3mf) can be queued.");
     const std::uintmax_t size = fs::file_size(src, ec);
     if (ec || size == 0) return err(400, "no_file", "The file to queue is empty or cannot be read.");
     if (!thumb.empty()) {
         const fs::path t = upath(thumb);
-        if (!ends_with(lower(thumb), ".png") || !fs::is_regular_file(t, ec) || fs::file_size(t, ec) > MAX_THUMBNAIL_BYTES)
+        if (!ends_with(lower_ascii_name(thumb), ".png") || !fs::is_regular_file(t, ec) || fs::file_size(t, ec) > MAX_THUMBNAIL_BYTES)
             return err(400, "bad_thumbnail", "The thumbnail must be a PNG file under 4 MB.");
     }
 
