@@ -13136,7 +13136,12 @@ static void repair_loaded_flush_matrix()
 {
     PresetBundle *bundle = wxGetApp().preset_bundle;
     Plater       *plater = wxGetApp().plater();
-    if (bundle == nullptr || plater == nullptr || !bundle->flush_matrix_needs_recalc())
+    if (bundle == nullptr || plater == nullptr)
+        return;
+    // The notice belongs to the project it was shown for: the next project load takes it away (it does not fade).
+    if (NotificationManager *nm = plater->get_notification_manager())
+        nm->close_notification_of_type(NotificationType::FlushVolumesRepaired);
+    if (!bundle->flush_matrix_needs_recalc())
         return;
     bundle->clear_flush_matrix_needs_recalc();
     ConfigOptionFloats *matrix_opt = bundle->project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
@@ -13185,7 +13190,6 @@ static void repair_loaded_flush_matrix()
     bundle->export_selections(*wxGetApp().app_config);
 
     if (NotificationManager *nm = plater->get_notification_manager()) {
-        nm->close_notification_of_type(NotificationType::FlushVolumesRepaired);
         nm->push_notification(NotificationType::FlushVolumesRepaired, NotificationManager::NotificationLevel::WarningNotificationLevel,
                               _u8L("The flushing volumes saved in this project were damaged (a Bambu Studio project read by an earlier "
                                    "version) and have been recalculated from the filament colours. Check them under Flushing volumes "
@@ -22490,6 +22494,8 @@ void Plater::reset_project_dirty_after_save()
     // Saved (or a new project): "Keep project values" would reload the settings the project was opened with.
     wxGetApp().preset_bundle->forget_project_value_resets();
     get_notification_manager()->close_notification_of_type(NotificationType::ProjectValuesReset);
+    // A new project, or the repaired flushing volumes are saved: the repair notice has done its job.
+    get_notification_manager()->close_notification_of_type(NotificationType::FlushVolumesRepaired);
 }
 void Plater::reset_project_dirty_initial_presets() { p->reset_project_dirty_initial_presets(); }
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
