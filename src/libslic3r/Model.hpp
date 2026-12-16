@@ -626,6 +626,10 @@ public:
     // `force`: an explicit "put this on the bed" action (Drop, the sinking icon, auto-orient; D10) drops
     // it once and leaves the flag as it is.
     void ensure_on_bed(bool allow_negative_z = false, bool force = false);
+    // After a mesh boolean (Orca #18014): put the object back on the bed unless it was sinking and still
+    // is. A result may sit above the bed, or a few microns below it (mcut nudges coplanar tools). An
+    // object with Auto-Drop off is left where it is.
+    void ensure_on_bed_after_boolean(bool was_sinking);
     // Orca #17617: moves the rotation, scale and mirror of the first instance into the volumes and takes it out of
     // every instance (and, with update_assembly, out of every initialised assembly pose), so that no instance moves:
     // the volumes are shared by all of them. Then ensure_on_bed(), which keeps the Z of an object with Auto-Drop off.
