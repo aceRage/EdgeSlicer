@@ -12366,7 +12366,7 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             diameter_combo->Enable(false);
         }
 
-        diameter_combo->Bind(wxEVT_COMBOBOX, [this, diameter_combo, i, extra_sizes, overridden, variant_count = diameters.size()](wxCommandEvent& event) {
+        diameter_combo->Bind(wxEVT_COMBOBOX, [this, diameter_combo, i, extra_sizes, variant_count = diameters.size()](wxCommandEvent& event) {
 
             const auto &printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
 
@@ -12380,10 +12380,14 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
             // nozzle (PresetBundle::printer_preset_variant()): picking it keeps the preset. Device sync
             // and mixed-nozzle / rack machines stay on the paths below (P7 extra sizes, per-tool combos).
             // Per-nozzle process P7: with a size set for the project, picking the preset's own size
-            // still goes on, to clear that size.
+            // still goes on, to clear that size. Read now, not when the combo was built.
             PresetBundle *preset_bundle = wxGetApp().preset_bundle;
             const Preset &edited        = preset_bundle->printers.get_edited_preset();
-            if (!overridden && PresetBundle::printer_preset_variant(edited) == diameter.ToStdString() &&
+            const std::vector<double> project_sizes = preset_bundle->effective_nozzle_diameters();
+            const std::vector<double> preset_sizes  = preset_bundle->preset_nozzle_diameters();
+            const bool project_size_set = i < project_sizes.size() && i < preset_sizes.size() && project_sizes[i] > 0. &&
+                                          preset_sizes[i] > 0. && !same_nozzle_diameter(project_sizes[i], preset_sizes[i]);
+            if (!project_size_set && PresetBundle::printer_preset_variant(edited) == diameter.ToStdString() &&
                 !has_mixed_nozzle_diameters(edited.config))
                 return;
 
