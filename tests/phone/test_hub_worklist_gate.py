@@ -14,6 +14,8 @@ What it checks:
   W6  a hub restart turns a job found in Sending into Unknown (notice), never re-sent
   W7  a Work List file that is not JSON is set aside on load, the list starts empty
   W8  there is no start / dispatch route yet (404)
+  W9  models compare in one spelling: a file sliced for "Bambu Lab P1S" goes to a row whose model is
+      the code C12, a file sliced for another Bambu model does not
 
 usage: test_hub_worklist_gate.py --install=<install dir> --datadir=<scratch dir, wiped>
 """
@@ -40,6 +42,7 @@ WL = os.path.join(HUB, "worklist")
 U1 = "sm:GATE-WL-U1"          # fresh, idle
 U1_BUSY = "sm:GATE-WL-BUSY"   # fresh, printing
 U1_OLD = "sm:GATE-WL-OLD"     # last heard a day ago (stale)
+P1S = "01P00AGATE0001"        # a Bambu row naming its model by code (C12 = Bambu Lab P1S)
 
 fails = []
 
@@ -112,8 +115,10 @@ def seed_printers():
 
     with open(os.path.join(HUB, "printers.json"), "w", encoding="utf-8") as f:
         json.dump({"printers": [row(U1, "standby", now_ms), row(U1_BUSY, "printing", now_ms, printing=True),
-                                row(U1_OLD, "standby", now_ms - 24 * 3600 * 1000)],
-                   "configured": [U1, U1_BUSY, U1_OLD]}, f)
+                                row(U1_OLD, "standby", now_ms - 24 * 3600 * 1000),
+                                row(P1S, "IDLE", now_ms, kind="bambu", model="C12", status_source="report", lan_mode=True,
+                                    print_status="IDLE")],
+                   "configured": [U1, U1_BUSY, U1_OLD, P1S]}, f)
 
 
 def body(d):
@@ -226,6 +231,15 @@ try:
     for sub in ("/jobs/%s/start" % id2, "/jobs/%s/dispatch" % id2, "/rules"):
         st, _ = post(sub, {"rev": 0})
         check(st == 404, "POST %s is 404 (%s)" % (sub, st))
+
+    print("W9 one spelling of a model")
+    _, L = get()
+    st, s = post("/jobs", {"rev": L.get("rev"), "file": GCODE, "job": job({"printer": P1S}, "Bambu Lab P1S")})
+    check(st == 200, "a P1S file goes to the row that says C12 (%s %s)" % (st, s.get("code")))
+    st, s = post("/jobs", {"rev": s.get("rev"), "file": GCODE, "job": job({"printer": P1S}, "C12")})
+    check(st == 200, "... and so does one whose file names the code (%s %s)" % (st, s.get("code")))
+    st, s = post("/jobs", {"rev": s.get("rev"), "file": GCODE, "job": job({"printer": P1S}, "Bambu Lab X1 Carbon")})
+    check(st == 409 and s.get("code") == "model_mismatch", "an X1C file does not (%s %s)" % (st, s.get("code")))
 finally:
     stop_hub(proc, hj)
 
