@@ -93,10 +93,12 @@ DynamicPrintConfig machine_config(const Machine &m, size_t filaments, bool ooze,
     return cfg;
 }
 
-// One 20 x 20 x 2 mm cube per filament. Returns validate()'s error text (empty when it accepts the plate).
+// One 20 x 20 x 2 mm cube per filament, added to an empty model (a model that has objects is used as it is). Returns
+// validate()'s error text (empty when it accepts the plate).
 std::string apply_and_validate(Print &print, Model &model, const DynamicPrintConfig &cfg, size_t filaments, bool bbl)
 {
-    for (size_t i = 0; i < filaments; ++i) {
+    const bool add_objects = model.objects.empty();
+    for (size_t i = 0; add_objects && i < filaments; ++i) {
         TriangleMesh cube = Test::mesh(Test::TestMesh::cube_20x20x20);
         cube.scale(Vec3f(1.f, 1.f, 0.1f));
         ModelObject *object = model.add_object();
@@ -217,10 +219,11 @@ TEST_CASE("Ooze prevention: the U1 and other non-Bambu tool changers still accep
 
 TEST_CASE("Ooze prevention: the generator ignores it on an H2D (an old project that skips validate)", "[OozePrevention]")
 {
+    // One model for both slices: the object label ids in the G-code come from the model objects.
     std::string gcode[2];
+    Model       model;
     for (int ooze = 0; ooze < 2; ++ooze) {
         Print print;
-        Model model;
         apply_and_validate(print, model, machine_config(H2D, 2, ooze == 1, true), 2, true);
         print.set_status_silent();
         gcode[ooze] = without_config_block(Test::gcode(print));
