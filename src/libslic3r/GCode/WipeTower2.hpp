@@ -34,6 +34,11 @@ public:
     // M109 can never disagree. SEMM runs its own unload/load temperature sequence; the GUI hides
     // the option there but a profile may still carry it set.
     static bool wait_for_temp_enabled(const PrintConfig& config);
+    // Edge (U1 tower pre-cool, design 6.2): the filament's precooling target the tower pre-cool may use, or 0 when it
+    // cannot act: enable_pre_heating off, ooze prevention off or SEMM, not a tower_precool_printer(), no standby line
+    // (idle_temperature and standby_temperature_delta both 0), or no target. Whether the target is below the print
+    // temperature is checked at each change.
+    static int tower_precool_target(const PrintConfig& config, size_t filament);
     // Orca #15035: whether the tower cuts wall openings ("skip points") at the toolchange entries
     // (Edge: wipe_tower_wall_gap, Bambu's prime_tower_skip_points). Shared with the entry routing in
     // GCode.cpp so the router and the tower agree. Edge's cone wall has the gaps too.
@@ -303,6 +308,11 @@ public:
         int                 interface_temperature = 0;
         float               run_in_distance       = 0.f;
         float               extra_prime_length    = 0.f;
+        // Edge (U1 tower pre-cool, design 6.2): the filament's "Extruder change" precooling target when the tower
+        // pre-cool can act for it (enable_pre_heating, ooze prevention with a standby target, a tower_precool_printer()),
+        // else 0; and its travel time after the ram (filament_ramming_travel_time, 0 without a target).
+        int                 precool_target      = 0;
+        float               precool_travel_time = 0.f;
     };
 
     const std::map<float, Polylines>& get_outer_wall() const { return m_outer_wall; }
@@ -373,6 +383,8 @@ private:
     // Orca #15035: the current toolchange prints no ram, so its box was planned as whole wipe rows that
     // continue the previous block's row lattice, and the wipe fills the box (set by emit_planned_tool_change()).
     bool   m_whole_row_wipe               = false;
+    // Edge (U1 tower pre-cool, D5): the current tool change's unload travelled to the tower with no ram (ToolChangeResult::precool_visit).
+    bool   m_precool_visit                = false;
     bool   m_wipe_tower_filament_forced   = false; // wipe_tower_filament > 0
 
     // Edge: Type 2 material-category bands (see set_material_blocks()). All of this stays at its default, and
@@ -577,12 +589,16 @@ private:
     float stagger_offset_for(size_t layer_id, const WipeTowerInfo::ToolChange &tc, size_t tc_idx_in_normal) const;
     WipeTower::ToolChangeResult emit_planned_tool_change(const WipeTowerInfo::ToolChange *tool_change);
 
+    // Edge (U1 tower pre-cool): the no-extrusion travel after the ram (see the .cpp).
+    void precool_travel_moves(WipeTowerWriter2& writer, float xl, float xr, float seconds) const;
+
 	void toolchange_Unload(
 		WipeTowerWriter2 &writer,
 		const WipeTower::box_coordinates  &cleaning_box,
 		const std::string&	 	current_material,
 		const int 				old_temperature,
-		const int 				new_temperature);
+		const int 				new_temperature,
+		bool                tower_precool = false); // Edge: a real tool change, where the tower pre-cool may act
 
     // Orca #15144: wait_for_temp > 0 with wait_for_temp_on_wipe_tower on blocks for that temperature
     // here (the Tn was issued without a wait): parked beside the tower when wait_beside_tower,
