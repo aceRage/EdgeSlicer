@@ -14987,20 +14987,10 @@ std::string GCode::reset_adaptive_pa(double pa)
 // 0 from fdm_machine_common), so the per-extruder state is kept here whatever that option says: the retraction
 // the outgoing filament is left with (after the tool change retraction) becomes its extruder's, and the incoming
 // extruder's is returned (0 before its first use). Called once per tool change, before the tool changes.
-// Bambu Studio Extruder::retracted_slot_id(): with handle_hotend_as_extruder (H3C, P3C: one extruder, several rack
-// hotends, filament_map all 1) the state belongs to the filament's hotend instead, or every filament would read
-// what the previously printed one retracted, also on the first visit to an empty hotend. Our hotend of a filament
-// is nozzle_key_for_filament's (the grouping's nozzle id at this layer, else one hotend per filament).
 double GCode::incoming_extruder_retracted_length(int previous_filament, unsigned int new_filament)
 {
     const std::vector<int> &fmap = m_config.filament_map.values;
-    const bool              by_hotend = hotend_as_extruder(m_config);
-    auto slot = [this, &fmap, by_hotend](int filament) -> size_t {
-        if (by_hotend && filament >= 0) {
-            const int key = nozzle_key_for_filament(filament);
-            if (key >= 1000)
-                return size_t(key - 1000);
-        }
+    auto slot = [&fmap](int filament) -> size_t {
         return filament >= 0 && size_t(filament) < fmap.size() && fmap[size_t(filament)] >= 1 ? size_t(fmap[size_t(filament)] - 1) : size_t(0);
     };
     if (previous_filament >= 0 && m_writer.extruder() != nullptr) {

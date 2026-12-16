@@ -496,10 +496,11 @@ TEST_CASE("H3C: a change into a hotend that already holds the filament flushes n
 }
 
 // Bambu Studio 20261118 H3C change_filament template (catch-up PR 4, A-H3C-2 / C6): M620.10 R and both M983.3 R read
-// new_extruder_retracted_length, the retraction the incoming filament's rack hotend was left with. Bambu Studio keys
-// that state by hotend on handle_hotend_as_extruder machines (Extruder::retracted_slot_id); keyed by filament_map
-// (all 1 on the H3C) every change would read what the outgoing filament retracted, also into an empty hotend.
-TEST_CASE("H3C: M620.10 R / M983.3 R are the incoming hotend's parked retraction", "[BblH3C][HotendAsExtruder]")
+// new_extruder_retracted_length, how far the incoming filament is retracted. It must match what the slicer itself
+// unretracts after the change: the net E of the E-only moves between the change span and the first extrusion.
+// (Our writer keeps one shared retraction state on this single-extruder machine; Bambu Studio keeps one per rack
+// hotend. Keying only the placeholder by hotend would print R0 into an empty hotend and then unretract 2 mm.)
+TEST_CASE("H3C: M620.10 R / M983.3 R equal the slicer's own unretract after the change", "[BblH3C][HotendAsExtruder]")
 {
     PresetBundle &b = h3c_bundle();
     REQUIRE(b.printers.select_preset_by_name("Bambu Lab H3C 0.4 nozzle", true));
@@ -508,9 +509,10 @@ TEST_CASE("H3C: M620.10 R / M983.3 R are the incoming hotend's parked retraction
     b.filament_presets = { "Bambu PLA Basic @BBL H3C", "Bambu PLA Basic @BBL H3C" };
     DynamicPrintConfig cfg = b.full_config_secure();
     REQUIRE(cfg.opt_bool("handle_hotend_as_extruder"));
-    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
-    // As the case above: a big flush between the two filaments puts them on two hotends (no flush on any change).
+    // As the case above: a big flush between the two filaments puts them on two hotends.
     cfg.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({ 0., 300., 300., 0. }));
+    const bool tower = GENERATE(true, false);
+    cfg.set_key_value("enable_prime_tower", new ConfigOptionBool(tower));
 
     Print print;
     Model model;
@@ -532,63 +534,72 @@ TEST_CASE("H3C: M620.10 R / M983.3 R are the incoming hotend's parked retraction
     print.set_status_silent();
     const std::string gcode = Test::gcode(print);
 
+    std::vector<std::string> lines;
+    for (size_t start = 0; start < gcode.size();) {
+        const size_t end = gcode.find('\n', start);
+        lines.emplace_back(gcode.substr(start, (end == std::string::npos ? gcode.size() : end) - start));
+        start = end == std::string::npos ? gcode.size() : end + 1;
+    }
     auto r_of = [](const std::string &line) {
         const size_t r = line.rfind(" R");
         return r == std::string::npos ? -1. : std::atof(line.c_str() + r + 2);
     };
+    auto word = [](const std::string &line, char axis, double &value) {
+        for (size_t p = line.find(' '); p != std::string::npos; p = line.find(' ', p + 1))
+            if (p + 1 < line.size() && line[p + 1] == axis) {
+                value = std::atof(line.c_str() + p + 2);
+                return true;
+            }
+        return false;
+    };
+
     struct Change
     {
-        int                 next = -1;
         std::vector<double> r620, r983;
+        double              unretract = 0.;
     };
     std::vector<Change> changes;
-    bool                in_span = false, printed_before_first_change = false;
-    const size_t        start_end = gcode.find("\n; MACHINE_START_GCODE_END");
-    REQUIRE(start_end != std::string::npos);
-    for (size_t start = start_end + 1; start < gcode.size();) {
-        const size_t      end  = gcode.find('\n', start);
-        const std::string line = gcode.substr(start, (end == std::string::npos ? gcode.size() : end) - start);
-        start                  = end == std::string::npos ? gcode.size() : end + 1;
+    bool                in_span = false, after_span = false;
+    for (const std::string &line : lines) {
         if (line == "; FilamentChangeGCodeStart") {
-            in_span = true;
+            in_span    = true;
+            after_span = false;
             changes.emplace_back();
-        } else if (line == "; FilamentChangeGCodeEnd")
-            in_span = false;
-        else if (!in_span) {
-            if (changes.empty() && line.rfind("; FEATURE:", 0) == 0)
-                printed_before_first_change = true;
-        } else if (line.rfind("M620 S", 0) == 0 && line.size() > 7 && line.back() == 'A')
-            changes.back().next = std::atoi(line.c_str() + 6);
-        else if (line.rfind("M620.10 R", 0) == 0)
-            changes.back().r620.push_back(r_of(line));
-        else if (line.rfind("M983.3 ", 0) == 0 && line.find(" R") != std::string::npos)
-            changes.back().r983.push_back(r_of(line));
+        } else if (line == "; FilamentChangeGCodeEnd") {
+            in_span    = false;
+            after_span = true;
+        } else if (in_span) {
+            if (line.rfind("M620.10 R", 0) == 0)
+                changes.back().r620.push_back(r_of(line));
+            else if (line.rfind("M983.3 ", 0) == 0 && line.find(" R") != std::string::npos)
+                changes.back().r983.push_back(r_of(line));
+        } else if (after_span && (line.rfind("G1 ", 0) == 0 || line.rfind("G0 ", 0) == 0)) {
+            double e = 0., xy = 0.;
+            if (!word(line, 'E', e))
+                continue;
+            if (word(line, 'X', xy) || word(line, 'Y', xy)) {
+                if (e > 0.)
+                    after_span = false; // the first extrusion
+            } else
+                changes.back().unretract += e;
+        }
     }
+    INFO("prime tower " << tower);
     REQUIRE(changes.size() > 5); // both cubes on every layer
-
-    // The hotends (= filaments here) switched away from so far. Before the first change span either nothing was
-    // printed (the span loads the first filament) or the other filament was.
-    std::vector<bool> left(2, false);
-    int               prev  = printed_before_first_change ? 1 - changes.front().next : -1;
-    size_t            zeros = 0;
+    size_t zeros = 0;
     for (size_t i = 0; i < changes.size(); ++i) {
         const Change &c = changes[i];
-        INFO("change " << i << " into filament " << c.next << ", previous " << prev);
-        REQUIRE((c.next == 0 || c.next == 1));
+        INFO("change " << i);
         REQUIRE(c.r620.size() == 1);
         REQUIRE(c.r983.size() == 2); // the normal and the power-loss-resume branch
         CHECK(c.r983[0] == Approx(c.r620[0]));
         CHECK(c.r983[1] == Approx(c.r620[0]));
-        if (prev >= 0)
-            left[size_t(prev)] = true;
-        if (left[size_t(c.next)])
-            CHECK(c.r620[0] > 0.); // parked, retracted by the tool change retraction
-        else {
-            CHECK(c.r620[0] == Approx(0.)); // an empty hotend, never switched away from
+        CHECK(c.r620[0] == Approx(c.unretract).margin(1e-3));
+        if (c.r620[0] < 1e-3)
             ++zeros;
-        }
-        prev = c.next;
     }
-    CHECK(zeros >= 1);
-    CHECK(zeros <= 2);
+    // Only the first load comes from an unretracted extruder; every later change parks the outgoing filament
+    // with the tool change retraction.
+    CHECK(zeros <= 1);
 }
+
