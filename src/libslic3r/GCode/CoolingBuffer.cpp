@@ -839,8 +839,10 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 line.feedrate = new_pos[4];
                 // Edge (consistent layer time): the filament this move extrudes.
                 line.extruded = std::max(0.f, dif[3]);
+                // Never a move without XY (an unretract with its own F in the tower's wall gaps).
                 line.clt_pace = m_parse_pace && (line.type & CoolingLine::TYPE_HAS_F) && ! (line.type & CoolingLine::TYPE_ADJUSTABLE) &&
-                                line.extruded > 0.f && line.length > 0.f && line.feedrate > 0.f;
+                                line.extruded > 0.f && line.length > 0.f && line.feedrate > 0.f &&
+                                ((line.type & (CoolingLine::TYPE_G2 | CoolingLine::TYPE_G3)) || dif[0] != 0.f || dif[1] != 0.f);
                 assert((line.type & CoolingLine::TYPE_ADJUSTABLE) == 0 || line.feedrate > 0.f);
                 if (line.length > 0)
                     line.time = line.length / line.feedrate;

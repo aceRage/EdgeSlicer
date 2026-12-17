@@ -902,6 +902,9 @@ TEST_CASE("The time tower is there for one filament only with the mode and the t
     std::vector<TriangleMesh> meshes{ std::move(pyramid) };
     init_print(std::move(meshes), print, model, config);
     CHECK(print.consistent_layer_time_tower() == std::get<1>(case_));
+    // A second apply (the GUI applies on every change) keeps it.
+    print.apply(model, config);
+    CHECK(print.consistent_layer_time_tower() == std::get<1>(case_));
     const std::string gcode = Slic3r::Test::gcode(print);
     CHECK(print.has_wipe_tower() == std::get<1>(case_));
     const TowerParse tower = parse_tower(gcode);
@@ -917,17 +920,23 @@ TEST_CASE("The time tower keeps its geometry, paces only its loops and is printe
     GCodeProcessorResult reference_result;
     const Parsed         reference = parse(slice_pyramid(reference_config, reference_result));
 
+    // The X1C's rib wall and the default rectangle.
+    const std::string wall = GENERATE(std::string("rectangle"), std::string("rib"));
+    CAPTURE(wall);
+    DynamicPrintConfig paced_config = tower_config(8., "prime_tower"), unpaced_config = tower_config(1., "prime_tower");
+    paced_config.set_deserialize_strict("wipe_tower_wall_type", wall);
+    unpaced_config.set_deserialize_strict("wipe_tower_wall_type", wall);
     // Target 8 s: the tip layers are short and pace the tower; target 1 s: nothing is short, the tower is not paced.
     GCodeProcessorResult result, unpaced_result;
-    const std::string    gcode         = slice_pyramid(tower_config(8., "prime_tower"), result);
-    const std::string    unpaced_gcode = slice_pyramid(tower_config(1., "prime_tower"), unpaced_result);
+    const std::string    gcode         = slice_pyramid(paced_config, result);
+    const std::string    unpaced_gcode = slice_pyramid(unpaced_config, unpaced_result);
     const TowerParse     tower         = parse_tower(gcode);
     const TowerParse     unpaced       = parse_tower(unpaced_gcode);
     REQUIRE(!tower.moves.empty());
     REQUIRE(tower.moves.size() == unpaced.moves.size());
 
-    SECTION("the tower is the same on every layer above the first")
     {
+        INFO("the tower is the same on every layer above the first");
         std::vector<BoundingBoxf> boxes(tower.layers);
         std::vector<double>       extruded(tower.layers, 0.);
         std::vector<int>          count(tower.layers, 0);
@@ -952,8 +961,8 @@ TEST_CASE("The time tower keeps its geometry, paces only its loops and is printe
         }
         CHECK(compared > 20);
     }
-    SECTION("only the paced loops are slowed down")
     {
+        INFO("only the paced loops are slowed down");
         size_t slowed = 0, paced = 0;
         for (size_t i = 0; i < tower.moves.size(); ++i) {
             const TowerMove &m = tower.moves[i], &u = unpaced.moves[i];
@@ -975,14 +984,23 @@ TEST_CASE("The time tower keeps its geometry, paces only its loops and is printe
         CHECK(slowed > 0);
         CHECK(gcode.find(" pace=") != std::string::npos);
     }
-    SECTION("the head goes from the wait to the tower, never straight to the part")
     {
-        REQUIRE(!tower.after_wait.empty());
-        for (ExtrusionRole role : tower.after_wait)
-            CHECK(role == erWipeTower);
+        INFO("the head goes from the wait to the tower, never straight to the part");
+        // The paced loops usually cover what a layer lacks; with no extra loop the wall is the conditioning loop
+        // and nothing is paced, so the short layers wait.
+        for (const char *crossing : { "0", "1" }) {
+            CAPTURE(crossing);
+            DynamicPrintConfig waiting = paced_config;
+            waiting.set_deserialize_strict({ { "consistent_layer_time_tower_loops", "0" }, { "reduce_crossing_wall", crossing } });
+            GCodeProcessorResult waiting_result;
+            const TowerParse     waited = parse_tower(slice_pyramid(waiting, waiting_result));
+            REQUIRE(!waited.after_wait.empty());
+            for (ExtrusionRole role : waited.after_wait)
+                CHECK(role == erWipeTower);
+        }
     }
-    SECTION("the outer walls keep their speed and extrusion")
     {
+        INFO("the outer walls keep their speed and extrusion");
         const Parsed on = parse(gcode);
         REQUIRE(on.outer.size() == reference.outer.size());
         for (size_t i = 0; i < on.outer.size(); ++i) {

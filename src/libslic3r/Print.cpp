@@ -3652,14 +3652,15 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             // PR 4: the time tower needs the prime tower switched on (design D8: never switched on for the user) and
             // a Bambu-style (Type 1) tower; with sparse tower layers skipped or combined it is off too.
             if (consistent_layer_time_tower_requested(m_config) && !this->consistent_layer_time_tower()) {
-                if (!m_config.enable_prime_tower.value)
-                    warn(L("Consistent layer time prints no time tower: \"Enable prime tower\" is off. Turn it on to use the "
-                           "prime tower for the time a layer lacks."),
-                         "enable_prime_tower");
-                else if (this->wipe_tower_type() != WipeTowerType::Type1)
+                // The tower type first: on a Type 2 printer the prime tower of one filament is switched off anyway.
+                if (this->wipe_tower_type() != WipeTowerType::Type1)
                     warn(L("Consistent layer time prints no time tower on this printer yet (it needs the Bambu Lab style "
                            "prime tower): short layers only wait."),
                          "consistent_layer_time_tower");
+                else if (!m_config.enable_prime_tower.value)
+                    warn(L("Consistent layer time prints no time tower: \"Enable prime tower\" is off. Turn it on to use the "
+                           "prime tower for the time a layer lacks."),
+                         "enable_prime_tower");
                 else if (wipe_tower_sparse_layers_skipped(m_config) || wipe_tower_sparse_layers_combined(m_config))
                     warn(L("Consistent layer time prints no time tower while the prime tower skips or combines sparse "
                            "layers. Turn \"No sparse layers\" and \"Combine sparse layers\" off to use it."),

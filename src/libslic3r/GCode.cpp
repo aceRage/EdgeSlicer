@@ -11548,7 +11548,10 @@ LayerResult GCode::process_layer(const Print& print,
                     gcode += this->retract(false, false, LiftType::NormalLift);
                     m_writer.add_object_change_labels(gcode);
                     const Vec2f offset = m_writer.get_xy_offset();
-                    gcode += m_writer.travel_to_xy(*over + Vec2d(offset.x(), offset.y()), "move over the time tower");
+                    const Vec2d to     = *over + Vec2d(offset.x(), offset.y());
+                    gcode += m_writer.travel_to_xy(to, "move over the time tower");
+                    // The tower's travel then plans from here, not from the part.
+                    this->set_last_pos(Point(scale_(to.x() - m_origin.x()), scale_(to.y() - m_origin.y())));
                 }
             }
             gcode += this->min_layer_time_pause_block(print, layers, single_object_instance_idx, clt_target, clt_wait,
