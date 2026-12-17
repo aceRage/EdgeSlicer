@@ -265,6 +265,8 @@ set(lisbslic3r_sources
     ExtrusionEntityCollection.cpp
     ExtrusionEntityCollection.hpp
     ContourZ.cpp
+    CurveModel.cpp
+    CurveModel.hpp
     ContourZ.hpp
     CurvedTops.cpp
     CurvedTops.hpp
@@ -460,6 +462,8 @@ set(lisbslic3r_sources
     #GCodeSender.hpp
     GCode/SmallAreaInfillFlowCompensator.cpp
     GCode/SmallAreaInfillFlowCompensator.hpp
+    GCode/SmallAreaInfillFlowCompensationModel.cpp
+    GCode/SmallAreaInfillFlowCompensationModel.hpp
     GCode/SpiralVase.cpp
     GCode/SpiralVase.hpp
     GCode/WipePathHelpers.cpp

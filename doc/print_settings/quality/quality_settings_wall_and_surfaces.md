@@ -117,12 +117,11 @@ This is a native implementation of @Alexander-T-Moss [Small Area Flow Compensati
 
 ### Flow Compensation Model
 
-The model uses a list of Extrusion Length and Flow Correction Factor value pairs. Each pair defines how much flow should be used for a specific Extrusion Length.  
-For values between the listed points, the flow is calculated using linear interpolation.
+The model is a curve through Extrusion Length (mm) and Flow Correction Factor points. Open the editor with the **Set** button next to the setting to drag points on the graph, edit them in a table, or import/export CSV. Lengths and factors must strictly increase; the first length must be 0 and the last factor must be 1. Between points the slicer interpolates with PCHIP (the same curve the graph draws).
 
 ![flow-compensation-model-graph](https://github.com/SoftFever/OrcaSlicer/blob/main/doc/images/Wall-Order/flow-compensation-model-graph.png?raw=true)
 
-For example for the following model:
+Default points:
 
 | Extrusion Length | Flow Correction Factor |
 |------------------|------------------------|
@@ -137,17 +136,4 @@ For example for the following model:
 | 5                | 0.952                  |
 | 10               | 1                      |
 
-You should write it as:
-
-```c++
-0,0;
-0.2,0.4444;
-0.4,0.6145;
-0.6,0.7059;
-0.8,0.7619;
-1.5,0.8571;
-2,0.8889;
-3,0.9231;
-5,0.9520;
-10,1;
-```
+See also [docs/HLSD/curve-editor.md](../../../docs/HLSD/curve-editor.md).

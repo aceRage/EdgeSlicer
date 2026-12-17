@@ -753,7 +753,8 @@ void ConfigOptionsGroup::back_to_config_value(const DynamicPrintConfig& config, 
         else if (m_opt_map.find(opt_key) == m_opt_map.end() ||
                  // This option don't have corresponded field
                  opt_key == "printable_area" || opt_key == "compatible_printers" || opt_key == "compatible_prints" ||
-                 opt_key == "thumbnails" || opt_key == "bed_custom_texture" || opt_key == "bed_custom_model") {
+                 opt_key == "thumbnails" || opt_key == "bed_custom_texture" || opt_key == "bed_custom_model" ||
+                 opt_key == "small_area_infill_flow_compensation_model") {
         value = get_config_value(config, opt_key);
         set_value(opt_key, value);
         this->change_opt_value(opt_key, get_value(opt_key));
